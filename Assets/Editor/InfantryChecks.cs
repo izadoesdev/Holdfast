@@ -760,6 +760,34 @@ namespace Siltline.Editor
             watcher.People[1].Position=start-Vector2.up*2;
             guard.Dive(bank,start-Vector2.up,recover+1);
             Check(guard.DiveUntil>recover+1 && guard.DiveGoal.y>start.y+3,"clear landing still blocked");
+
+            // A returning party already has a walking casualty. Take fire halfway across the cut.
+            var returning=new Section(1,1,Role.Line,"Rescue",start-Vector2.right*3,0,bank,6) { Isolated=false };
+            var hurt=returning.People[1];
+            hurt.Previous=hurt.Position=start-Vector2.right*3;
+            Check(hurt.Accept(bank,start+Vector2.right*12,1),"wounded return refused");
+            bool hit=false,lowOutside=false,resumed=false;
+            for (int tick=1;tick<=200 && !resumed;tick++)
+            {
+                hurt.Previous=hurt.Position;
+                hurt.CheckPassage(bank.Routes);
+                hurt.Step(bank,tick);
+                bool cut=bank.Sheltered(hurt.Position);
+                bool low=cut || hurt.UnderFire(tick);
+                var report=new PersonReport(hurt,tick);
+                Check(report.Duty==Duty.Returning && report.Sheltered==(cut && hurt.CoveredHere(bank,hurt.Position,tick)) &&
+                    FieldHud.Status(report)==(low ? "Low move" : "Limping") &&
+                    Skirmish.BodyHeight(bank,hurt)==Skirmish.BodyHeight(bank,hurt.Position,true,low ? Stance.Crouch : Stance.Stand),
+                    "returning casualty crossed the bank with stale cover, height or gait");
+                if (!hit && cut && hurt.Position.x>=start.x)
+                {
+                    hurt.Suppress(start-Vector2.right*5,.08f,tick);
+                    hit=true;
+                }
+                if (hit && !cut) { lowOutside|=low; resumed=!low; }
+            }
+            Check(lowOutside && resumed,"returner did not stay low through fire and resume the limp");
+
             p.Position=p.Previous=start;
             p.Facing=Vector2.right;
             p.Suppress(start+Vector2.left*20,.1f,0);
@@ -912,6 +940,24 @@ namespace Siltline.Editor
                 lens.orthographicSize=50;
                 Frame(upstairs.Position,0);
                 Check((view.Member(group,upstairs.Slot)-outside).sqrMagnitude<.01f,"overview returned the casualty upstairs");
+
+                var entrant=residents.People[1];
+                entrant.Position=entrant.Previous=farm.Door;
+                entrant.Health=Condition.Injured;
+                residents.OrderedStance=Stance.Stand;
+                Check(entrant.Hold(game.Map,farm,1),"wounded sentry refused entry");
+                int entryTick=farm.DoorFreeAt+1;
+                entrant.Suppress(farm.Door+Vector2.right*5,.08f,entryTick);
+                entrant.Step(game.Map,entryTick);
+                Check(entrant.CrossingDoor && entrant.Sheltered && entrant.Stance==Stance.Crouch &&
+                    FieldHud.Status(new PersonReport(entrant,entryTick))=="Entering" &&
+                    Mathf.Abs(Skirmish.BodyHeight(game.Map,entrant)-entrant.FloorHeight-1.02f)<.001f,
+                    "outdoor stance persisted across the threshold");
+                Check(entrant.Accept(game.Map,farm.Door+(farm.Door-farm.Center).normalized*6,2),"door reversal refused");
+                for (int i=0;i<40 && entrant.Inside;i++) entrant.Step(game.Map,++entryTick);
+                Check(!entrant.Inside && entrant.Walking && !entrant.Sheltered,"leaving retained room cover");
+                entrant.Step(game.Map,++entryTick);
+                Check(entrant.Stance==Stance.Stand,"leaving lost the outdoor stance order");
 
                 // Reveal sees [J,X,P,Q,H], direct sight [J,P,Q]. Index 2
                 // would put P on Q's helper J, close enough to pass the reach check.
@@ -1379,9 +1425,14 @@ namespace Siltline.Editor
                 aidTeam.OrderedStance=null;
                 for (int i=0;i<24;i++) Stride();
                 Check(Playing("Limp"),"limp did not return after clearing the stance order");
-                walker.Suppress(walker.Position+Vector2.right*5,.08f,walkTick);
-                Stride();
-                Check(walker.Stance!=Stance.Stand,"wounded walker stayed upright under fire");
+                var crossing=walker.Position+Vector2.up*1.5f;
+                game.Map.Excavate(crossing-Vector2.right*4,crossing+Vector2.right*4);
+                for (int i=0;i<20 && !game.Map.Sheltered(walker.Position);i++) Stride();
+                Check(walker.Sheltered && walker.Stance==Stance.Crouch,"wounded walker stood over the lip");
+                walker.Suppress(walker.Position-Vector2.up*5,.08f,walkTick);
+                for (int i=0;i<16;i++) Stride();
+                Check(Playing("CrouchWalk") && FieldHud.Status(new PersonReport(walker,walkTick))=="Low move",
+                    "wounded walker stayed upright under fire");
 
                 // These two recruits span the authored height range (0.939 to 1.061).
                 var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));

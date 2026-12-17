@@ -1330,6 +1330,8 @@ namespace Siltline
             }
             DropContact(tick);
             Inside = true;
+            Stance=Stance.Crouch;
+            UpdateCover(map,tick);
             exiting = false;
             reached = -1;
             Way(0);
@@ -1577,6 +1579,7 @@ namespace Siltline
             if (target!=null && !target.Collapsed) Hold(map,target,LastOrder);
             else if (target!=null) Goal=Position;
             else if (Goal!=Position) Route(map,Goal,Team.Party>=0 ? Duty.Returning : Duty.Moving);
+            UpdateCover(map,tick);
         }
     }
 }

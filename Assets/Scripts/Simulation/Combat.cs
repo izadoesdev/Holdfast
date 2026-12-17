@@ -871,6 +871,14 @@ namespace Siltline
             Duty=Duty.Recovering;
         }
 
+        void UpdateCover(Battlefield map,int tick)
+        {
+            bool cover=map.Sheltered(Position,out bool onFloor);
+            InTrench=onFloor && !Inside && (!Walking || AwaitingPostRoute);
+            Sheltered=Inside || InTrench || (cover || !Walking && map.NearBarrier(Position)) &&
+                CoveredHere(map,Position,tick);
+        }
+
         void React(Battlefield map,int tick)
         {
             // A sighting far off is watched, not ducked from; fire is another matter (Suppress).
@@ -899,17 +907,11 @@ namespace Siltline
                 !Serving && Team.Work==null && Team.ArrivalOrder!=LastOrder && tick>=DiveUntil &&
                 RecentReport(tick) is Sighting report)
                 face=(report.Position-Position).normalized;
-            bool cover=map.Sheltered(Position,out bool onFloor);
-            InTrench=onFloor && !Inside && (!Walking || AwaitingPostRoute);
-            Sheltered=Inside || InTrench || (cover || !Walking && map.NearBarrier(Position)) &&
-                CoveredHere(map,Position,tick);
+            UpdateCover(map,tick);
             bool stayLow=tick<lowUntil && !Sheltered && patient==null && Helper==null &&
                 Building==null && Team.Work==null && Team.Party<0 && !Serving;
-            // Only a quiet walk in the open can relax the injured crouch.
-            bool guardWound=Health==Condition.Injured && (!Walking || pendingFoot || InPassage || Ducked ||
-                Duty is not (Duty.Moving or Duty.Returning) || !Undisturbed(tick));
             Stance=Inside ? Stance.Crouch : (Pinned || stayLow) && !Withdrawing(tick) ? Stance.Prone :
-                alert || Sheltered || patient!=null || guardWound || Serving ? Stance.Crouch : Stance.Stand;
+                alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;
             if (!Sheltered) Stance=Stance.Prone;

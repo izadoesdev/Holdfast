@@ -1371,9 +1371,10 @@ namespace Siltline
                 Duty.Carrying => p.Dragging?"Dragging":"Carrying", Duty.Assisting => p.Approaching?"To aid":"Helping",
                 Duty.SeekingShelter => "To cover",
                 Duty.Working => "Working", Duty.Holding => "At post", Duty.Resting => "Resting",
-                Duty.Moving => p.Stance==Stance.Prone ? "Crawling" : p.Running ? "Running" :
+                Duty.Returning when p.Condition!=Condition.Injured => "Returning",
+                Duty.Moving or Duty.Returning => p.Stance==Stance.Prone ? "Crawling" : p.Running ? "Running" :
                     p.Stance==Stance.Crouch ? "Low move" : p.Condition==Condition.Injured ? "Limping" : "Moving",
-                Duty.Recovering => "Recovery", Duty.Returning => "Returning",
+                Duty.Recovering => "Recovery",
                 _ => p.Condition==Condition.Injured ? "Hurt" : p.Condition==Condition.Exhausted ? "Winded" :
                     p.InTrench ? p.Vigil switch { Vigil.Watching=>"On watch", Vigil.Alert=>"Alert", Vigil.Resting=>"Resting", _=>"In trench" } : p.Stance==Stance.Prone ? "Prone" : p.Stance==Stance.Crouch ? "Crouched" : p.Sheltered ? "In cover" : "Ready"
             };

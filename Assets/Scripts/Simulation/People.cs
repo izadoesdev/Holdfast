@@ -1292,6 +1292,13 @@ namespace Siltline
                 !UnderFire(tick) && (TrenchDuty || !HasNews(tick)) && HullGap>=36 && !Team.Overwatch)
                 Regroup(map,tick);
             TravelStep(map,tick);
+            if (Health==Condition.Injured && Walking && Duty is Duty.Moving or Duty.Returning)
+            {
+                // Use the same end of the step as the shot height and roll call at a trench lip.
+                UpdateCover(map,tick);
+                if (!Sheltered && !pendingFoot && !InPassage && !Ducked && Stance==Stance.Crouch &&
+                    Team.OrderedStance==null && Undisturbed(tick)) Stance=Stance.Stand;
+            }
             if (Building != null && !Walking && patient == null && Duty != Duty.Resting) Approach(map,tick);
         }
     }
