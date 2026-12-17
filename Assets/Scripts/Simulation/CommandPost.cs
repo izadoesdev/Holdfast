@@ -427,7 +427,7 @@ namespace Siltline
             OnMission=mission!=null;
             MissionTarget=mission?.Target ?? default;
             MissionAim=OnMission ? MissionTarget+mission.Offset : default;
-            Paused=Working && s.Work.ResumeAt>tick;
+            Paused=Working && (s.Work.Stalled || s.Work.ResumeAt>tick);
             Response = Reply==OrderReply.HeldUp ? "Held up: no way through" : s.Response;
             People = buffer ?? new PersonReport[s.People.Length];
             GarrisonName = null;

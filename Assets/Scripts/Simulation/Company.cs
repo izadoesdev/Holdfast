@@ -28,7 +28,7 @@ namespace Siltline
         {
             Role.Line => "Volunteers", Role.Medic => "Rescue crew",
             Role.Guard => "Town guard", Role.Drone => "Survey crew",
-            Role.Warden => "Dorna Utility",
+            Role.Warden => "Dorna Utility", Role.Mole => "Dorel Excavator",
             Role.Hauler when this!=FieldBus => "Branik Flatbed",
             _ => Name
         };
@@ -41,7 +41,7 @@ namespace Siltline
             Role.AFV => "Sova relay",
             Role.Tank => "Grom heavy tank",
             Role.Hauler => "Kedr supply truck",
-            Role.Ambulance => "Lipa ambulance",
+            Role.Ambulance => "Lipa ambulance", Role.Mole => "Krot excavator",
             _ => Name
         };
         // Infantry share a rig and swap uniforms. Vehicles use a complete faction model.
@@ -109,10 +109,10 @@ namespace Siltline
         }
 
         // Retain model, portrait, radio and order IDs across roster changes.
-        internal static bool Retired(Role role) => role is Role.Scout or Role.Specialist or Role.Engineer or Role.Mole or Role.Workshop;
+        internal static bool Retired(Role role) => role is Role.Scout or Role.Specialist or Role.Engineer or Role.Workshop;
         // The rest of the roster uses the standard rig with Free Towns paint.
         internal static bool HasDistrictModel(Role role) => role is Role.Line or Role.Medic or Role.Guard or
-            Role.AntiArmor or Role.Drone or Role.Warden or Role.Hauler;
+            Role.AntiArmor or Role.Drone or Role.Warden or Role.Mole or Role.Hauler;
 
         public static readonly Profile[] Roster =
         {
@@ -122,7 +122,7 @@ namespace Siltline
             new Profile("Engineers", "", Travel.Foot, 4, 70, 2.46f),
             new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 135, 2.28f),
             new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 175,crew:2,seats:6),
-            new Profile("Excavator", "", Travel.Wheel, 1, 125),
+            new Profile("Excavator", "Builds every structure and digs trenches. Order infantry to help at the work site.", Travel.Wheel, 1, 125),
             new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,105,crew:2,cargo:360,seats:12),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,135,crew:3,seats:4),
             new Profile("Workshop", "", Travel.Wheel,1,145,crew:2,seats:4),
@@ -642,7 +642,7 @@ namespace Siltline
         OrderDetails details;
         internal OrderDetails Details => details;
         internal Intent? Order => details.Kind;
-        internal Assignment PendingWork => null;
+        internal Assignment PendingWork;
         internal (bool run,Vector2 heading)? PendingMove;
         internal StaffRequest Staffing;
         internal SupplyLine Supply;
@@ -803,7 +803,10 @@ namespace Siltline
         public bool Stalled => StalledSince>=0;
         internal int CancelAt => StalledSince+Production.RefundSeconds*Production.TicksPerSecond;
         internal int ResumeAt, StalledSince=-1;
-        // Keep fractional ticks when several trench fronts share the excavation rate.
+        // One physical machine per site. Assistants only contribute while it works.
+        internal int RetryAt;
+        public bool Excavating { get; internal set; }
+        public int Helpers { get; internal set; }
         internal double Completed;
         public float Done { get => (float)Completed; set => Completed=value; }
         public float Length, Yaw;

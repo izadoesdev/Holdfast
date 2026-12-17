@@ -920,7 +920,7 @@ namespace Siltline
         public static float Radius(Group group) => group.Role switch
         {
             Role.Tank => 4.5f, Role.IFV => 3.6f,
-            Role.Hauler => 4.3f,
+            Role.Mole => 3.9f, Role.Hauler => 4.3f,
             Role.Warden or Role.AFV or Role.Ambulance => 3.3f, _ => .67f
         };
 
@@ -1459,8 +1459,8 @@ namespace Siltline
             var p=camera.WorldToViewportPoint(at);
             if (Profile.Roster[(int)role].Human)
                 return p.x>-.16f && p.x<1.16f && p.y>-.4f && p.y<1.25f;
-            // A vehicle nose can still fill the view after its anchor leaves the screen.
-            float extent=5.5f/(2*camera.orthographicSize);
+            // The boom can still fill the view after its anchor leaves the screen.
+            float extent=(role==Role.Mole ? 7.4f : 5.5f)/(2*camera.orthographicSize);
             float x=Mathf.Max(.16f,extent/camera.aspect);
             return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent) && p.y<1+Mathf.Max(.25f,extent);
         }

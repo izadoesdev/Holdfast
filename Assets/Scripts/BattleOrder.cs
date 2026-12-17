@@ -96,7 +96,7 @@ namespace Siltline
             var force=game.Of(side);
             var result=new Receipt();
             Assignment work=null;
-            if (Kind is Request.Watch or Request.CancelWork)
+            if (Kind is Request.Watch or Request.CancelWork or Request.Help)
             {
                 work=force.WorkByTicket(Ticket);
                 if (work==null) return new Receipt { Error=Stale };
@@ -134,13 +134,15 @@ namespace Siltline
                         return new Receipt { Error=reason };
                     int first=force.Works.Count;
                     result.Error=Connect
-                        ? game.PlaceConnected(type,Point,Yaw,null,false,Path,out result.Linked,side)
-                        : game.Commission(type,Point,Path,Yaw,null,false,side,Shape);
+                        ? game.PlaceConnected(type,Point,Yaw,Teams,true,Path,out result.Linked,side)
+                        : game.Commission(type,Point,Path,Yaw,Teams,true,side,Shape);
                     if (result.Ok && type==Works.Outpost) game.SetWatch(force.Works[first],Watch);
                     break;
-                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,side:side); break;
-                case Request.Fortify: result.Error=game.Fortify(House,side:side); break;
-                case Request.Help: return new Receipt { Error=Stale };
+                case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,true,side); break;
+                case Request.Fortify: result.Error=game.Fortify(House,helpers:Teams,side:side); break;
+                case Request.Help:
+                    if (!game.Help(work,Teams)) result.Error="Select available infantry or an idle excavator";
+                    break;
                 case Request.CancelWork: game.Cancel(work); break;
                 // A teammate may have changed other teams on this ticket in transit.
                 case Request.Watch: result.Error=game.SetWatch(work,work.Watch.With(Watch,Flag)); break;
@@ -307,7 +309,7 @@ namespace Siltline
                 case Request.Unload: return Unit?.Stats.Seats>0 && Target==null && Teams.Count==0;
                 case Request.Garrison: return House!=null && Unit!=null;
                 case Request.Fortify: return House!=null;
-                case Request.Help: return false;
+                case Request.Help: return Ticket>0 && Teams.Count>0;
                 case Request.Man: return House!=null;
                 case Request.Occupy: return Path!=null && Teams.Count>0;
                 case Request.Convert: return House!=null && (uint)Value<Blueprint.Catalog.Length && Blueprint.Of((Works)Value).Adaptable;

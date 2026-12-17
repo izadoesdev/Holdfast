@@ -1140,7 +1140,7 @@ namespace Siltline.Editor
             var infantry=player.Groups[0];
             int left=first.Approach(infantry,0,false);
             int right=first.Approach(player.Groups[1],1<<left,false);
-            Require(player.Groups.Count==3 && player.Groups[2].Role==Role.Hauler &&
+            Require(player.Groups.Count==4 && player.Groups[3].Role==Role.Mole && player.Groups[2].Role==Role.Hauler &&
                 infantry.Role==Role.Line && left!=right && player.Move(infantry,first.BlockCenter(left)) &&
                 player.Move(player.Groups[1],first.BlockCenter(right)),"opening orders");
             while (player.CompanyScore==0 && player.Ticks<150*Production.TicksPerSecond) player.Tick();

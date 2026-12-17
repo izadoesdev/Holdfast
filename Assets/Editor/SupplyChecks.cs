@@ -153,7 +153,7 @@ namespace Siltline.Editor
             foreach (var side in new[]{game.Company,game.Rival})
             {
                 var teams=game.Sections(side.Side);
-                Require(teams.Count==3 && teams[0].Role==Role.Line && teams[1].Role==Role.Line &&
+                Require(teams.Count==4 && teams[3].Role==Role.Mole && teams[0].Role==Role.Line && teams[1].Role==Role.Line &&
                     teams[2].Role==Role.Hauler && teams[2].Reserve==teams[2].Capacity && teams[2].Reserve>0,
                     "Missing opening truck or changed opening shortcuts");
                 Require(side.Count==teams.Count && side.Supplies==game.Rules.Supplies && side.Personnel==0 &&

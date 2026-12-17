@@ -81,7 +81,7 @@ namespace Siltline
                 new(Role.Line),new(Role.Medic),new(Role.Guard),
                 new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
             ("Vehicles","Ground vehicles",new Choice[] {
-                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden) }),
+                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
             ("Support","Support vehicles, convoys and Reaper Drone",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Hauler,Action.Fleet),new(Profile.FieldBus) })
         };
@@ -855,6 +855,7 @@ namespace Siltline
         string VehiclePurpose(Profile unit) => unit==Profile.FieldBus ? "Park to extend radio coverage" :
             unit.Family switch
             {
+                Role.Mole => "Build structures and dig trenches",
                 Role.Hauler => "Resupply units and bases",
                 Role.Ambulance => "Park to treat nearby casualties",
                 Role.AFV => "Extend radio coverage",

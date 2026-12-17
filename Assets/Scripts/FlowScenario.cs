@@ -394,7 +394,7 @@ namespace Siltline
             steady("Support refocus");
             yield return FieldClick(Action.Recruit);
             yield return FieldClick(Action.Tab,3);
-            Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && !hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Tank) && hud.HasPanelControl(Action.Buy,(int)Role.IFV) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.AFV),"wrong faction choices in Vehicles");
             yield return FieldClick(Action.Tab,2);

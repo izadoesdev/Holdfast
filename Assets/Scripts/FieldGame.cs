@@ -23,7 +23,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -156,6 +156,8 @@ namespace Siltline
         internal bool ShowTrench => TrenchNeeded>0 && (Mode==Tool.Occupy || aimTrench || Pulse<=0);
         internal Vector2 MissionPoint => hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse;
         public Group First => Selection.Count > 0 ? Selection[0] : null;
+        internal bool CanHelp => Selection.Exists(g=>(g.Stats.Human || g.Role==Role.Mole) && Game.CanOrder(g));
+        List<Group> SelectedExcavator => First?.Role==Role.Mole ? new List<Group>{First} : null;
         internal bool VehiclesOnly => First!=null && !Selection.Exists(g=>g.Stats.Human);
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
         internal double SimulationMs, FieldMs, MarksMs;
@@ -1679,6 +1681,14 @@ namespace Siltline
                     if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
                     if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
                 }
+                var work=hit.action is Action.WorkSite or Action.PlanWatch ? Game.Own.WorkByTicket(hit.value) :
+                    !OverHud ? HoveredWork : null;
+                if (!fortify && work!=null && CanHelp)
+                {
+                    var response=Order(new(Request.Help){Teams=Selection,Ticket=work.Ticket});
+                    Result(response.Error,"Work ordered / "+work.Label);
+                    return;
+                }
                 if (BoardTarget(hit) is Group vehicle)
                 {
                     var (sent,total,error)=BoardSquads(vehicle,issue:true);
@@ -1871,10 +1881,10 @@ namespace Siltline
                 if (!Plan.Line && Conversion==null) PreviewSite();
                 bool connect=AccessLength>0 && !Plan.Line && Conversion==null;
                 var receipt=Conversion!=null
-                    ? Order(new(Request.Convert,value:(int)Construction){House=Conversion})
+                    ? Order(new(Request.Convert,value:(int)Construction){House=Conversion,Teams=SelectedExcavator})
                     : Order(new(Request.Commission,value:(int)Construction)
                     {
-                        Point=at,Yaw=BuildYaw,Connect=connect,Path=connect ? AccessRoute : path,Watch=Watch,Shape=Shape
+                        Point=at,Yaw=BuildYaw,Teams=SelectedExcavator,Connect=connect,Path=connect ? AccessRoute : path,Watch=Watch,Shape=Shape
                     });
                 if (receipt.Pending)
                 {
@@ -2436,7 +2446,7 @@ namespace Siltline
                     break;
                 case Action.Adapt:
                     if (House==null) break;
-                    string issue=Order(new(Request.Convert,value:id){House=House}).Error;
+                    string issue=Order(new(Request.Convert,value:id){House=House,Teams=SelectedExcavator}).Error;
                     Result(issue,$"{House.Name} / {Blueprint.Of((Works)id).Service} planned");
                     if (issue==null) House=null;
                     break;
@@ -3106,7 +3116,7 @@ namespace Siltline
         {
             if (fortify)
             {
-                string error=Order(new(Request.Fortify){House=b}).Error;
+                string error=Order(new(Request.Fortify){House=b,Teams=SelectedExcavator}).Error;
                 if (error==null) Mark(b.Door);
                 Result(error,$"{(b.Damaged ? "Repair and fortify" : "Fortify")} {b.Name}  /  {Structure.Price} supplies");
                 return;

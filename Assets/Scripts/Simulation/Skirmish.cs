@@ -183,6 +183,8 @@ namespace Siltline
                     DeployOpening(Role.Line);
                     DeployOpening(Role.Hauler);
                 }
+                // Keep the infantry and truck on the same number keys in every mode.
+                DeployOpening(Role.Mole);
             }
             OpeningCount=Company.Count;
             foreach (var f in sides)

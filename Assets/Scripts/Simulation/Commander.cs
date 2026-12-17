@@ -1212,6 +1212,7 @@ namespace Siltline
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder)
             {
+                if (own.Serials[(int)Role.Mole]>0) Need(Role.Mole);
                 if (sawArmor>0) Need(Role.AntiArmor);
                 // The first truck staffs a full squad. Preserve the next loads
                 // for three pairs of sections on a five-town map before buying vehicles.

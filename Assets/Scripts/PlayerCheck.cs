@@ -1537,7 +1537,7 @@ namespace Siltline
                 f.Supplies=1000;
                 f.Personnel=60;
                 foreach (var step in CheckRecruitment(mouse,f)) yield return step;
-                var starter=game.Groups[game.OpeningCount-1];
+                var starter=game.Groups[2];
                 foreach (var step in CheckTruckOrders(mouse,f,starter)) yield return step;
                 int firstArrival=f.Count;
                 foreach (var role in new[]{Role.Sniper,Role.Hauler})
@@ -3223,7 +3223,7 @@ namespace Siltline
                 ? null : "Settled Grand bazaar debris disagrees with the footprint or firing height");
         }
 
-        // Direct construction, from a blocked plot through the finished shell.
+        // Excavator construction, from a blocked plot through the finished shell.
         static IEnumerator Placing(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -3593,7 +3593,7 @@ namespace Siltline
             Save(lens,target,"Defences");
             field.Act(Action.Back);
 
-            // Two direct orders share a trench junction, with no assigned group.
+            // One excavator follows two orders sharing a trench junction.
             System.Collections.Generic.List<Vector2> line=null, branch=null;
             for (int i=0;i<400 && branch==null;i++)
             {
@@ -4998,7 +4998,7 @@ namespace Siltline
             rig.Frame(Vector2.Lerp(from,to,t),near*Mathf.Pow(far/near,t));
         }
 
-        // A direct trench order leaves the squad free to occupy it when ready.
+        // The excavator digs while the squad stays available to occupy the line.
         static IEnumerator DigAndOccupy(FieldGame field,RenderTexture target,Section team,Vector2 at)
         {
             var game=field.Game;
@@ -9092,7 +9092,8 @@ namespace Siltline
             {
                 var units=Sections(army.Side);
                 bool assault=Rules.Mode==BattleMode.Breakthrough && army.Side==1;
-                if (units.Count!=(assault ? 4 : 3) || assault && units[3].Role!=Role.Line ||
+                if (units.Count!=(assault ? 5 : 4) || units[units.Count-1].Role!=Role.Mole ||
+                    assault && units[3].Role!=Role.Line ||
                     units[0].Role!=Role.Line || units[1].Role!=Role.Line || units[2].Role!=Role.Hauler)
                     throw new InvalidOperationException($"Incorrect {Rules.Mode} opening for {army.Side} on {Map.Layout.Name}");
             }

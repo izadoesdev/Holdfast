@@ -23,6 +23,7 @@ namespace Siltline
         internal readonly Vector2 ImpactDirection;
         internal readonly Weapon ImpactWeapon;
         internal readonly bool Digging, BuildingWork, HandWork, Helping, Shouldered, BeingDragged;
+        internal readonly Vector2? BucketOffset;
         public readonly float Speed, Turn, Effort, Lift;
         public readonly Duty Pose;
         public readonly Condition Health;
@@ -55,6 +56,8 @@ namespace Siltline
             Rack=actor.Rack;
             Pose = actor.Duty;
             BusDeployed=actor.BusDeployed;
+            BucketOffset=Pose==Duty.Working && actor.Team.Role==Role.Mole &&
+                actor.Team.Work is { Type:Works.Trench } trench ? trench.Along(trench.Metres)-Position : null;
             Health = actor.Health;
             InjuryTick = actor.InjuryTick;
             HeadImpact = actor.HeadImpact;
@@ -1886,6 +1889,21 @@ namespace Siltline
             }
             int i=phase/interval;
             return Mathf.SmoothStep(Sample(i),Sample(i+1),(phase%interval)/(float)interval);
+        }
+
+        internal bool FaceWork(Battlefield map,Vector2 toward)
+        {
+            float angle=Vector2.SignedAngle(Facing,toward);
+            float step=Team.Vehicle.PivotRate*Skirmish.Step;
+            if (Mathf.Abs(angle)<step) return true;
+            float yaw=Mathf.Clamp(angle,-step,step);
+            var next=Rotate(Facing,yaw);
+            if (map.Routes.WreckStep(Driver,Position,Facing,Position,next))
+            {
+                Facing=next;
+                Turn=yaw/step;
+            }
+            return false;
         }
 
         internal void TurnOnFoot(Vector2 forward)

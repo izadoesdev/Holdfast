@@ -1026,6 +1026,7 @@ namespace Siltline
 
         string StructureError(Force f,Structure b)
         {
+            if (!HasExcavator(f)) return NoExcavator;
             if (!Present(f,b.Center)) return OutsideArea;
             if (!CanWorkOn(f,b)) return "Building unavailable";
             if (NearestThreat(f,b.Center,DefenceStandoff,out _,nearest:false)) return NearEnemy;
@@ -1048,7 +1049,8 @@ namespace Siltline
         {
             var f=Of(side);
             if (FortifyError(f,b) is string error) return error;
-            Book(f,new Assignment { Type=Works.Fortify, Side=side, Start=b.Center, End=b.Center, Building=b });
+            Book(f,new Assignment { Type=Works.Fortify, Side=side, Start=b.Center, End=b.Center, Building=b },
+                helpers ?? (selected==null ? null : new[]{selected}));
             return null;
         }
 
@@ -1073,7 +1075,7 @@ namespace Siltline
             var f=Of(side);
             if (AdaptError(f,house,type) is string error) return error;
             var job=new Assignment { Type=type, Side=side, Building=house, Start=house.Center, End=house.Center, Yaw=house.Yaw };
-            Book(f,job);
+            Book(f,job,selection,queue);
             Desk(side).LogAt(Ticks,job.Label+" / "+house.Name);
             return null;
         }

@@ -220,8 +220,8 @@ namespace Siltline
         {
             get
             {
-                // Include the field truck without taking a recruitment slot.
-                int slots=5;
+                // The opening truck and excavator leave the same room for recruits.
+                int slots=6;
                 if (OpenCountry && !Sites[0].Lost) slots+=OpenSlots;
                 foreach (var s in Sites)
                 {

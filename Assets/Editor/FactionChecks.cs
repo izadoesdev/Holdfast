@@ -30,7 +30,7 @@ namespace Siltline
                     throw new System.InvalidOperationException($"Factions: crew calls changed with map end or collided: {opening} / {calls}");
                 opening=calls;
 
-                string error=Slots(union,frontier) ?? DirectWork(game,union) ?? DirectWork(game,frontier)
+                string error=Slots(union,frontier) ?? MachineWork(game,union) ?? MachineWork(game,frontier)
                     ?? Stations(game,union,frontier);
                 if (error!=null)
                     throw new System.InvalidOperationException($"Factions: Union {side}, Frontier {-side}, tick {game.Ticks}: {error}");
@@ -53,13 +53,15 @@ namespace Siltline
             return a==b+1 ? null : $"Depot slots gained: Union {a}, Frontier {b}, expected difference 1";
         }
 
-        static string DirectWork(Skirmish game,Force f)
+        static string MachineWork(Skirmish game,Force f)
         {
             var home=f.Sites[0];
             var at=f.Yard+Vector2.right*(15*f.Side);
             var job=new Assignment { Side=f.Side, Type=Works.Bunker, Start=at, End=at };
             f.AddWork(job);
             game.Viewer=f.Side;
+            for (int t=0;t<20*45 && !job.Excavating;t++) game.Tick();
+            if (!job.Excavating) return "Excavator did not arrive for "+f.Faction;
             int stock=home.Ammo;
             foreach (int ammo in new[]{0,1})
             {
@@ -74,7 +76,7 @@ namespace Siltline
                     return $"{f.Faction} stock {ammo}, estimate {seconds}s, progress {job.Done-before}";
             }
             home.Ammo=stock;
-            f.Works.Remove(job);
+            game.Cancel(job);
             return null;
         }
 

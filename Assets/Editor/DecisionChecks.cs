@@ -2306,11 +2306,13 @@ namespace Siltline.Editor
             var at=spot.Value;
             PlotClearance(game,at);
             Require(game.Commission(Works.Bunker,at,at)==null && !line.Pending,
-                "Direct construction commandeered a squad");
+                "Construction commandeered a squad");
             var work=game.Company.Works[0];
             game.Tick();
-            Require(work.Done>0 && line.Issued==0 && game.Sections(1)[line.Id].Work==null,
-                "Direct work did not start on the first tick");
+            Require(work.Done==0 && line.Issued==0 && game.Sections(1)[line.Id].Work==null &&
+                game.Groups[3].Issued>0,"construction failed to wait for its excavator");
+            for (int i=0;i<60*20 && work.Done==0;i++) game.Tick();
+            Require(work.Done>0 && work.Excavating && work.Helpers==0,"unassisted excavator did not start");
 
             const int tick=13*60*20;
             var own=new Force(-1,vale.home,"Test",0){ Supplies=350,Personnel=30 };

@@ -199,6 +199,7 @@ namespace Siltline
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
             record.Boarding=null;
+            record.PendingWork=null;
             // A change of assignment releases the standing purchase immediately.
             // A task performed at the current post keeps that assignment.
             bool mission=intent==Intent.Mission;
@@ -229,13 +230,16 @@ namespace Siltline
         {
             if (serial!=record.Issued || serial<=s.LastReceived) return false;
             s.LastReceived=serial;
-            if (building?.Collapsed==true || !possible || !s.Leader.Mobile)
+            bool cancelled=record.Order==Intent.Work && record.PendingWork==null;
+            record.PendingWork=null;
+            if (cancelled || building?.Collapsed==true || !possible || !s.Leader.Mobile)
             {
                 s.ResumeOnMission=false;
-                s.Respond(building?.Collapsed==true ? building.Name+" collapsed" : "Unable to proceed",OrderReply.Refused);
+                s.Respond(cancelled ? "Job cancelled" : building?.Collapsed==true ? building.Name+" collapsed" : "Unable to proceed",OrderReply.Refused);
                 network.Report(s,Supported(s));
                 return false;
             }
+            StopWork(s);
             s.LastOrder=serial;
             s.Accepted=record.Details;
             s.Mission=null;
@@ -244,17 +248,19 @@ namespace Siltline
 
         void Transmit(Section s, Intent intent, Vector2 at, string text, Structure building = null,
             bool run=false, Vector2 arrival=default,Vector2[] posts=null,StaffRequest staffing=null,
-            MovePurpose purpose=MovePurpose.Other,bool finishCare=false)
+            MovePurpose purpose=MovePurpose.Other,bool finishCare=false,Assignment work=null)
         {
             var network=RadioFor(s.Side);
             var record=Desk(s.Side).Units[s.Id];
             var task=posts!=null ? Tasking.Trench : intent switch
             {
-                Intent.Garrison => Tasking.Building,
+                Intent.Garrison => Tasking.Building, Intent.Work => Tasking.Work,
                 Intent.Hold or Intent.SupplyWait => Tasking.Hold, _ => run ? Tasking.Run : Tasking.Move
             };
             int serial=IssueOrder(s,intent,at,text,task,building,posts,staffing,purpose);
+            record.PendingWork=work;
             var payload=new LanHash(RadioEvent.Order);
+            payload.Add(work?.Ticket ?? -1);
             payload.Add(serial); payload.Order(record.Details);
             payload.Add(at); payload.Add(arrival); payload.Add(run); payload.Add(finishCare);
             int reported=0;
@@ -270,6 +276,7 @@ namespace Siltline
             {
                 if (!ReceiveOrder(s,record,serial,network,building:building)) return;
                 s.Respond("Copy: "+text.ToLowerInvariant(),OrderReply.Acknowledged);
+                s.Work=work;
                 var post=building;
                 if (finishCare)
                 {
@@ -331,7 +338,8 @@ namespace Siltline
                     for (int i = 0; i < s.People.Length; ++i)
                     {
                         Person person = s.People[i];
-                        Vector2 point = s.MarchOrder==serial ? person.MarchGoal :
+                        Vector2 point = work!=null && s.Stats.Human ? HelperSpot(work,person,i) :
+                            s.MarchOrder==serial ? person.MarchGoal :
                             person==guide ? s.Destination : halt ? person.Position : at+s.Slot(i,heading,serial);
                         // A halt or an unassigned walker stops wherever the message arrives.
                         bool unassigned=posts!=null && point==default;
@@ -647,12 +655,7 @@ namespace Siltline
         {
             var plan=Blueprint.Of(type);
             var f=crew==null ? Own : Of(crew.Side);
-            float work=plan.RequiredWork(length), total=work;
-            // Other active fronts share the rate until they finish or this stroke does.
-            if (type==Works.Trench)
-                foreach (var job in f.Works)
-                    if (job.Type==type && !job.Stalled) total+=Mathf.Min(work,job.Total-job.Done);
-            return Mathf.CeilToInt(total/WorkRate(f,plan,at));
+            return Mathf.CeilToInt(plan.RequiredWork(length)/WorkRate(f,plan,at));
         }
 
         public string BuildError(Works type, Group selected = null) => BuildError(Own,type);
@@ -664,6 +667,7 @@ namespace Siltline
             var plan=Blueprint.Of(type);
             if (Winner!=0) return new OrderCheck("Battle over");
             if (!plan.Placeable) return new OrderCheck("Choose a building to fortify");
+            if (!HasExcavator(f)) return new OrderCheck(NoExcavator);
             int minimum=plan.Line && type!=Works.Trench ? plan.Cost*3 : plan.Cost;
             var cost=OrderCheck.Cost(f,minimum,plan.Staff);
             if (!cost.Success) return cost;
@@ -727,7 +731,7 @@ namespace Siltline
         {
             if (InBaseArea(f,p)) return true;
             foreach (var team in Teams(f.Side))
-                if (!team.Isolated && !team.Wiped && team.Leader.Mobile &&
+                if (!team.Safe && !team.Isolated && !team.Wiped && team.Leader.Mobile &&
                     DistanceSquared(team.Leader.Position,p) < PresenceReach*PresenceReach) return true;
             return false;
         }
@@ -987,15 +991,15 @@ namespace Siltline
         public string Commission(Works type, Vector2 a, Vector2 b, Group selected = null, float yaw = 0)
         {
             var path = Blueprint.Of(type).Line ? new List<Vector2>{ a,b } : null;
-            return Commission(type,a,path,yaw);
+            return Commission(type,a,path,yaw,selected==null ? null : new[]{selected});
         }
 
         // Selections and shift never replace a unit's field orders.
         public string Commission(Works type,Vector2 at,List<Vector2> path,float yaw,IList<Group> builders=null,bool queue=false,
             int side=1,TrenchShape shape=TrenchShape.Drawn) =>
-            Commission(Of(side),type,at,path,yaw,shape:shape).Error;
+            Commission(Of(side),type,at,path,yaw,builders,queue,shape).Error;
 
-        internal OrderCheck Commission(Force f,Works type,Vector2 at,List<Vector2> path,float yaw,List<Section> crews=null,
+        internal OrderCheck Commission(Force f,Works type,Vector2 at,List<Vector2> path,float yaw,IList<Group> crews=null,
             bool queue=false,TrenchShape shape=TrenchShape.Drawn)
         {
             var plan=Blueprint.Of(type);
@@ -1019,11 +1023,11 @@ namespace Siltline
                 job.Path.AddRange(route);
                 job.Measure();
             }
-            Book(f,job);
+            Book(f,job,crews,queue);
             return default;
         }
 
-        void Book(Force f,Assignment job)
+        void Book(Force f,Assignment job,IList<Group> selection=null,bool queue=false)
         {
             job.Paid = job.Conversion ? job.Plan.ConversionCost : Price(job.Type,job.Length);
             job.Staff = job.Conversion ? 1 : job.Plan.Staff;
@@ -1031,6 +1035,8 @@ namespace Siltline
             f.Personnel -= job.Staff;
             f.AddWork(job);
             if (job.Building==null && job.Type!=Works.Trench) Clear(f,job);
+            if (selection!=null) Help(job,selection,queue);
+            DispatchExcavator(job);
         }
 
         public Assignment WorkAt(Vector2 p)
@@ -1214,8 +1220,188 @@ namespace Siltline
             return false;
         }
 
+        const float ExcavatorReach=7.5f;
+        const string NoExcavator="Recruit an excavator under Vehicles";
+
+        internal string ExcavatorStatus(Assignment job)
+        {
+            if (job.RetryAt>Ticks) return "Approach blocked";
+            foreach (var g in Desk(job.Side).Units)
+                if (g.Role==Role.Mole && g.Ready && (g.PendingWork==job || Team(g).Work==job))
+                    return g.WorkBlocked ? "Excavator blocked" : "Excavator en route";
+            return HasExcavator(Of(job.Side)) ? "Awaiting excavator" : "Recruit excavator";
+        }
+
+        bool HasExcavator(Force f)
+        {
+            foreach (var g in Desk(f.Side).Units)
+                if (g.Role==Role.Mole && g.Ready) return true;
+            return false;
+        }
+
+        static float FaceDistance(Assignment job,Vector2 at) => job.Line ?
+            Vector2.Distance(at,job.Along(job.Metres)) : job.Away(at)-(job.Building?.Radius ?? 0);
+
+        // Park off the footprint. For a moving cut, reach a few metres ahead
+        // along its shoulder, going round obstructions on the normal wheel map.
+        bool WorkPad(Assignment job,Section machine,out Vector2 pad)
+        {
+            var from=machine.Position;
+            var target=job.Start;
+            var direction=from-target;
+            if (job.Line)
+            {
+                var face=job.Along(job.Metres);
+                target=job.Along(job.Metres+2.5f);
+                direction=Vector2.Perpendicular(target-face);
+                if (Vector2.Dot(direction,from-face)<0) direction=-direction;
+            }
+            if (direction.sqrMagnitude<.01f) direction=Vector2.right;
+            direction.Normalize();
+            for (int i=0;i<12;i++)
+            {
+                float angle=(i%2==0 ? -i/2 : (i+1)/2)*Mathf.PI/6;
+                var axis=direction*Mathf.Cos(angle)+Vector2.Perpendicular(direction)*Mathf.Sin(angle);
+                float radius=job.Line ? 0 : job.Building?.Radius ?? job.Plan.Radius;
+                var point=target+axis*(radius+4.35f);
+                if (!Map.Routes.NearestReachable(from,point,Travel.Wheel,out pad,3)) continue;
+                float reach=FaceDistance(job,pad);
+                if (reach<2.8f || reach>ExcavatorReach-.4f || job.Line && job.Away(pad)<2.6f ||
+                    WreckInWay(Role.Mole,pad,pad,-axis)) continue;
+                return true;
+            }
+            pad=from;
+            return false;
+        }
+
+        Vector2 HelperSpot(Assignment job,Person member,int index)
+        {
+            int n=member.Team.People.Length;
+            Vector2 point;
+            if (job.Line)
+            {
+                float along=Mathf.Lerp(job.Metres,job.Length,(index+.5f)/n);
+                point=job.Along(along);
+                var axis=job.Along(along+.6f)-job.Along(along-.6f);
+                point+=Vector2.Perpendicular(axis).normalized*(job.Plan.Width*.5f+.55f);
+            }
+            else
+            {
+                float angle=(index+.5f)*2*Mathf.PI/n;
+                var axis=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+                point=job.Building!=null ? job.Start+axis*(job.Building.Radius+1.25f) :
+                    Footprint.ToWorld(Vector2.Scale(axis,new Vector2(job.Plan.Width,job.Plan.Depth)*.5f+
+                        Vector2.one*1.5f)/Mathf.Max(Mathf.Abs(axis.x),Mathf.Abs(axis.y)),job.Start,job.Yaw);
+            }
+            return Map.Routes.NearestReachable(member.Position,point,Travel.Foot,out var open,3) ? open : point;
+        }
+
+        static void StopWork(Section crew)
+        {
+            if (crew.Work==null) return;
+            crew.Work=null;
+            foreach (var p in crew.People)
+                if (p.Duty==Duty.Working) p.Duty=p.Inside ? Duty.Holding : Duty.Waiting;
+        }
+
+        // Only an explicit order can take people off their current assignment.
+        internal bool Help(Assignment job,IList<Group> selection,bool queue=false)
+        {
+            if (selection==null || !Of(job.Side).Works.Contains(job)) return false;
+            bool sent=false;
+            foreach (var g in selection)
+            {
+                if (g.Side!=job.Side || !Orderable(g) || g.Role!=Role.Mole && !g.Stats.Human) continue;
+                var crew=Team(g);
+                if (crew.Work==job || g.PendingWork==job) { sent=true; continue; }
+                if (queue && (crew.Work!=null || g.PendingWork!=null)) continue;
+                if (g.Role==Role.Mole) sent|=DispatchExcavator(job,crew);
+                else
+                {
+                    Transmit(crew,Intent.Work,job.Focus,"Help with "+job.Label,work:job);
+                    sent=true;
+                }
+            }
+            return sent;
+        }
+
+        bool DispatchExcavator(Assignment job,Section selected=null)
+        {
+            var best=selected;
+            float distance=float.MaxValue;
+            var units=Desk(job.Side).Units;
+            foreach (var team in Teams(job.Side))
+            {
+                if (team.Role!=Role.Mole || team.Safe || team.Wiped || team.Isolated || !team.Leader.Mobile) continue;
+                var g=units[team.Id];
+                if (g.PendingWork==job || team.Work==job) return false;
+                if (selected!=null || team.Work!=null || team.InboundOrder || !g.AllowsDispatch ||
+                    team.Leader.TravelPending || g.PendingWork!=null) continue;
+                float d=DistanceSquared(team.Position,job.Start);
+                if (d<distance) { best=team; distance=d; }
+            }
+            if (best==null) return false;
+            if (!WorkPad(job,best,out var pad))
+            {
+                job.RetryAt=Ticks+5*Production.TicksPerSecond;
+                return false;
+            }
+            job.RetryAt=0;
+            Transmit(best,Intent.Work,pad,job.Type==Works.Trench ? "Dig trench" : "Build "+job.Label,work:job);
+            return true;
+        }
+
+        bool Operate(Section team,Assignment job)
+        {
+            var p=team.Leader;
+            if (!p.Mobile || team.Isolated || team.Wiped || p.TravelPending || !p.HasTeamOrder) return false;
+            var reach=FaceDistance(job,p.Position);
+            if (reach>ExcavatorReach || reach<2.5f)
+            {
+                if (WorkPad(job,team,out var pad) && (pad-p.Position).sqrMagnitude>.1f &&
+                    p.Accept(Map,pad,team.LastOrder)) team.Destination=pad;
+                else
+                {
+                    EndApproach(team);
+                    team.Respond("No clear excavator approach",OrderReply.Unreachable);
+                    job.RetryAt=Ticks+5*Production.TicksPerSecond;
+                    team.NextReport=Ticks;
+                }
+                return false;
+            }
+            if (job.Stalled || p.UnderFire(Ticks))
+            {
+                if (p.Duty==Duty.Working) p.Duty=Duty.Waiting;
+                return false;
+            }
+            var toward=job.Line ? job.Along(job.Metres)-p.Position : job.Start-p.Position;
+            if (job.Type!=Works.Trench && !p.FaceWork(Map,toward)) return false;
+            p.Duty=Duty.Working;
+            return true;
+        }
+
+        void Assist(Section team,Assignment w)
+        {
+            float reach=w.Line ? w.Plan.Width*.5f+2.2f : 3+(w.Building?.Radius ?? 0);
+            foreach (var p in team.People)
+            {
+                if (!w.Excavating || !p.Mobile || p.TravelPending || !p.HasTeamOrder || p.Inside ||
+                    p.Duty is not (Duty.Waiting or Duty.Working) || p.UnderFire(Ticks) || p.Pinned ||
+                    p.DiveUntil>Ticks || p.Helper!=null || w.Away(p.Position)>reach)
+                {
+                    if (p.Duty==Duty.Working) p.Duty=Duty.Waiting;
+                    continue;
+                }
+                p.Duty=Duty.Working;
+                var look=w.Line ? NearestOnPath(w,p.Position) : w.Start;
+                if ((look-p.Position).sqrMagnitude>.01f) p.TurnOnFoot(look-p.Position);
+                ++w.Helpers;
+            }
+        }
+
         void EndApproach(Section s)
         {
+            StopWork(s);
             foreach (var member in s.People) member.EndApproach(Map);
             s.Garrison=null;
             s.Accepted.Building=null;
@@ -1225,6 +1411,15 @@ namespace Siltline
         bool Release(Assignment job,bool completed)
         {
             if (!Of(job.Side).Works.Remove(job)) return false;
+            foreach (var team in Teams(job.Side))
+            {
+                var group=Desk(job.Side).Units[team.Id];
+                if (group.PendingWork==job) group.PendingWork=null;
+                if (team.Work!=job) continue;
+                EndApproach(team);
+                team.Respond(completed ? job.Label+" complete" : "Job cancelled");
+                team.NextReport=Ticks;
+            }
             if (!completed && job.Laid>0) LayWall(job,job.Laid,true);
             if (job.AccessFor!=null) job.AccessFor.Access=null;
             if (job.Access!=null) job.Access.AccessFor=null;
@@ -1269,14 +1464,15 @@ namespace Siltline
 
         void AdvanceWork(Force f)
         {
-            int fronts=0;
+            if (f.Works.Count==0) return;
             for (int i=0;i<f.Works.Count;)
             {
                 var w=f.Works[i];
                 var at=w.Line ? w.Along(w.Metres) : w.Start;
                 bool lost=w.Building!=null && !CanWorkOn(f,w.Building);
                 w.Contested=UnderAttack(w,at);
-                // A field order survives its squad moving on, including automatic gun crewing.
+                w.Excavating=false;
+                w.Helpers=0;
                 bool supported=w.Building!=null ? Present(f,at) : !w.Plan.NeedsBase || InBaseArea(f,at);
                 if (!supported || w.Contested)
                 {
@@ -1289,25 +1485,33 @@ namespace Siltline
                     CancelJob(w);
                     continue;
                 }
-                if (!w.Stalled && w.Type==Works.Trench) ++fronts;
                 i++;
             }
 
-            // Free excavation shares one rate. Splitting a stroke cannot speed it up.
+            var teams=Teams(f.Side);
+            foreach (var team in teams)
+                if (team.Role==Role.Mole && team.Work is Assignment job)
+                    job.Excavating=Operate(team,job);
+            foreach (var team in teams)
+                if (team.Stats.Human && team.Work is Assignment job) Assist(team,job);
             for (int i=0;i<f.Works.Count;)
             {
                 var w=f.Works[i];
-                if (!w.Stalled) AdvanceWork(f,w,fronts);
+                if (w.Excavating) AdvanceWork(f,w);
+                else if (!w.Stalled && w.RetryAt<=Ticks && Ticks%Production.TicksPerSecond==0)
+                    DispatchExcavator(w);
                 if (i<f.Works.Count && f.Works[i]==w) i++;
             }
         }
 
-        void AdvanceWork(Force f,Assignment w,int fronts)
+        void AdvanceWork(Force f,Assignment w)
         {
             w.LastWorkTick=Ticks;
             bool trench=w.Type==Works.Trench;
             if (w.Done==0 && !trench) Map.ClearGrowth(w,Ticks);
-            w.Completed+=(double)WorkRate(f,w.Plan,w.Start)/Production.TicksPerSecond/(trench ? fronts : 1);
+            // Six helpers add 60% to one machine. Extra squads cannot multiply a single bucket.
+            double rate=WorkRate(f,w.Plan,w.Start)*(1+.1*System.Math.Min(6,w.Helpers));
+            w.Completed+=rate/Production.TicksPerSecond;
             if (w.Type==Works.Sandbags && w.Progress<1)
             {
                 float length=Mathf.Floor(w.Metres*2)*.5f;

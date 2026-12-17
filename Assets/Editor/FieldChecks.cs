@@ -395,7 +395,7 @@ namespace Siltline.Editor
             string recovery=Recovery(vale);
             string soak=Soak(vale);
             string load=Load();
-            return $"Alder passed: {camera}, quiet opening, direct construction, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
+            return $"Alder passed: {camera}, quiet opening, excavator construction, purchases, comms, independent orders, rescue, {combat}, earthworks, {works}, {defences}, {buildings}, {movement}, {battle}; "+
                 $"edges: {edges}; {formation}; {bounding}; determinism {determinism}; {conquest}; {fortress}; {offensive}; {recovery}; {soak}; {load}.";
         }
 
@@ -436,7 +436,7 @@ namespace Siltline.Editor
                 foreach (var side in new[]{a.Company,a.Rival})
                 {
                     var units=a.Sections(side.Side);
-                    Require(side.Count==3 && units.Count==3 && units[0].Role==Role.Line &&
+                    Require(side.Count==4 && units.Count==4 && units[3].Role==Role.Mole && units[0].Role==Role.Line &&
                         units[1].Role==Role.Line && units[2].Role==Role.Hauler,
                         $"starting company on side {side.Side}, {difficulty}");
                 }
@@ -751,14 +751,15 @@ namespace Siltline.Editor
                         Require(model.transform.Find(unit.Model+"_"+part),unit.Model+" missing "+part);
                         Require(rival.transform.Find(variant+"_"+part),variant+" missing "+part);
                     }
-                    var hull=model.transform.Find(unit.Model).GetComponent<MeshFilter>().sharedMesh;
-                    var other=rival.transform.Find(variant).GetComponent<MeshFilter>().sharedMesh;
+                    var shell=role==Role.Mole ? "_Cab" : "";
+                    var hull=model.transform.Find(unit.Model+shell).GetComponent<MeshFilter>().sharedMesh;
+                    var other=rival.transform.Find(variant+shell).GetComponent<MeshFilter>().sharedMesh;
                     Require(other.vertexCount!=hull.vertexCount && (free ? unit.NameFor(Faction.FreeTowns) : unit.RivalName)!=unit.Name,
                         unit.Model+" has no distinct opposing body or name");
                     Pivot("Debris");
                     Pivot("Breach");
                     if (Profile.Armored(role)) { Pivot("Turret"); Pivot("Turret_Detail"); Pivot("Cradle"); Pivot("Emitter"); }
-                    if (role is Role.Tank or Role.IFV)
+                    if (role is Role.Tank or Role.IFV or Role.Mole)
                     {
                         Pivot("Roll0_Detail"); Pivot("BeltL_Detail"); Pivot("BeltR_Detail");
                     }
@@ -769,6 +770,15 @@ namespace Siltline.Editor
                         Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast");
                     }
                     if (role==Role.IFV) Pivot("Gate_Detail");
+                    if (role==Role.Mole)
+                    {
+                        Pivot("Cab"); Pivot("Boom"); Pivot("Stick"); Pivot("Bucket");
+                        foreach (string joint in new[]{"Lift","Reach","Curl"})
+                        {
+                            Pivot(joint+"Ram_Detail");
+                            Pivot(joint+"Rod_Detail");
+                        }
+                    }
                     if (role==Role.Ambulance) { Pivot("DoorL"); Pivot("DoorR"); Pivot("Step_Detail"); }
                     if (role is Role.Hauler or Role.IFV) Pivot("Gate");
                     if (role==Role.Hauler) { Pivot("Freight"); Pivot("Canopy"); Pivot("Bow_Detail"); }
@@ -911,7 +921,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(vale);
             var units=game.Teams(1);
-            Require(game.Bases==1 && game.Groups.Count==3 && units[0].Role==Role.Line && units[1].Role==Role.Line &&
+            Require(game.Bases==1 && game.Groups.Count==4 && units[3].Role==Role.Mole && units[0].Role==Role.Line && units[1].Role==Role.Line &&
                 units[2].Role==Role.Hauler && units[2].Reserve==units[2].Capacity && units[2].Capacity>0,
                 "opening needs two rifle squads and a loaded field truck");
             Require(game.Map.Cuts.Count==0 && game.Personnel==0,"no prebuilt trenches or recruits");
@@ -3016,7 +3026,7 @@ namespace Siltline.Editor
             Require(game.Commission(Works.ForwardBase,site,site)!=null,"base without staff");
             Require(game.Commission(Works.Trench,start,start)!=null,"zero length");
             Require(game.Commission(Works.Trench,start,end)==null,"dig request");
-            Require(game.Groups.All(g=>!g.Pending),"digging issued squad orders");
+            Require(game.Groups.All(g=>g.Role==Role.Mole || !g.Pending),"digging issued squad orders");
             game.Cancel(game.WorksInProgress[0]);
             Advance(game,3);
             Require(game.Supplies==100 && game.Map.Cuts.Count==0 && game.WorksInProgress.Count==0,"cancel and refund");
@@ -3090,8 +3100,8 @@ namespace Siltline.Editor
             Require(game.Commission(Works.Trench,a,path,0,null,false)==null,"drawn trench refused");
             var job=game.WorksInProgress[0];
             Require(job.Path.SequenceEqual(path),"default trench moved a drawn corner");
-            for (int t=0;t<200 && job.Dug<3;t++) game.Tick();
-            Require(job.Dug>=3 && job.Progress<1 && job.LastWorkTick==game.Ticks,"direct excavation made no partial cut");
+            for (int t=0;t<20*45 && job.Dug<3;t++) game.Tick();
+            Require(job.Dug>=3 && job.Progress<1 && job.LastWorkTick==game.Ticks,"excavator made no partial cut");
             int cuts=game.Map.Cuts.Count;
             game.Cancel(job);
             Advance(game,3);
@@ -3112,7 +3122,7 @@ namespace Siltline.Editor
             var stock=game.Company.Supplies;
             int plansBefore=game.Company.Works.Count;
             var linePath=new List<Vector2>{a,b};
-            var noBuilders=new List<Section>();
+            var noBuilders=new List<Group>();
             var wall=Siltline.Works.Sandbags;
             game.Company.Supplies=Skirmish.Price(wall,Vector2.Distance(a,b))-1;
             var shortfall=game.Commission(game.Company,wall,a,linePath,0,noBuilders,false);
@@ -3125,21 +3135,23 @@ namespace Siltline.Editor
             Require(game.Commission(wall,a,linePath,0,null,false)==null,"sandbag order");
             for (int t=0;t<20*70 && Ours()==0;t++) game.Tick();
             Require(Ours()>0,"sandbags never appeared");
+            for (int t=0;t<20*60 && game.Company.Works.Count>0;t++) game.Tick();
+            Require(game.Company.Works.Count==0,"sandbags not finished");
 
             var nest=ClearSite(game,Works.MGNest,vale.home+new Vector2(-2,30));
             Require(game.Commission(Works.MGNest,nest,nest)==null,"first job");
             var bunker=ClearSite(game,Works.Bunker,nest+new Vector2(8,4));
             Require(game.Commission(Works.Bunker,bunker,bunker)==null,"second job");
-            Advance(game,2);
-            Require(game.Company.Works.Count==2 && game.Company.Works.All(w=>w.Done>0 && w.LastWorkTick==game.Ticks),
-                "two sites did not advance together without crews");
+            for (int t=0;t<20*60 && game.Company.Works[0].Done==0;t++) game.Tick();
+            Require(game.Company.Works.Count==2 && game.Company.Works[0].Done>0 && game.Company.Works[1].Done==0,
+                "one machine must work on exactly one site");
             Structure Built(Vector2 at,string model)
             {
                 foreach (var s in game.Structures) if (s.Model==model && (s.Center-at).sqrMagnitude<1) return s;
                 return null;
             }
             for (int t=0;t<20*200 && game.Company.Works.Count>0;t++) game.Tick();
-            Require(Built(nest,"MGNest")!=null && Built(bunker,"Bunker")!=null,"parallel jobs incomplete");
+            Require(Built(nest,"MGNest")!=null && Built(bunker,"Bunker")!=null,"queued jobs incomplete");
 
             var clinic=ClearSite(game,Works.Clinic,vale.home+new Vector2(-14,-20));
             Require(game.Commission(Works.Clinic,clinic,clinic)==null,"clinic order");
@@ -3176,8 +3188,8 @@ namespace Siltline.Editor
             game.Move(squad,yard);
             Advance(game,25);
             Require(game.Commission(Siltline.Works.Bunkhouse,yard,null,0,null,false)==null,"bunkhouse site on the squad");
-            Advance(game,8);
             var project=game.WorksInProgress.Find(w => w.Type==Siltline.Works.Bunkhouse);
+            for (int t=0;t<20*120 && project?.Done==0;t++) game.Tick();
             Require(project!=null && project.Progress>0,"bunkhouse failed to start");
             int inside=0;
             string who="";
@@ -3191,7 +3203,7 @@ namespace Siltline.Editor
             Require(inside==0,$"{inside} still standing on the site:{who} at {game.Ticks*Skirmish.Step:F0} s");
             for (int t=0;t<20*60 && game.WorksInProgress.Contains(project);t++) game.Tick();
             Require(game.Sites.Exists(site=>site.Type==Works.Bunkhouse),"bunkhouse never opened");
-            return $"sandbags, parallel nest and bunker, clinic, bunkhouse and a {job.Path.Count}-point zigzag branch";
+            return $"sandbags, queued nest and bunker, clinic, bunkhouse and a {job.Path.Count}-point zigzag branch";
         }
 
         // The resident force builds and recruits from its own trucks and comes for

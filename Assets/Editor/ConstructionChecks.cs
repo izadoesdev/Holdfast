@@ -14,7 +14,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
-            DirectWork();
+            Excavation();
             var kit=new FieldView.ConstructionKit();
             foreach (var plan in Blueprint.Catalog)
             {
@@ -27,13 +27,19 @@ namespace Siltline.Editor
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Trench }),"duplicate trench");
         }
 
-        static void DirectWork()
+        static void Excavation()
         {
             var layout=Vale.Load();
             layout.props=Array.Empty<Vale.Prop>();
             Array.Clear(layout.levels,0,layout.levels.Length);
             var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
             var force=game.Company;
+            var machine=game.Groups[3];
+            void Until(Func<bool> done,string action,int seconds=90)
+            {
+                for (int i=0;i<seconds*Production.TicksPerSecond && !done();i++) game.Tick();
+                Require(done(),$"{action} / excavator {machine.Position} to {machine.Destination} / {machine.Activity}");
+            }
             var start=force.Yard+new Vector2(18,20);
             var bend=start+Vector2.right*3.25f;
             var end=bend+Vector2.up*8.5f;
@@ -60,7 +66,8 @@ namespace Siltline.Editor
             var cut=force.Works[0];
             Require(cut.Path.Count==3 && cut.Path[1]==bend && game.DirectBuildSeconds(Works.Trench,20)==10,
                 "freehand corner or digging rate changed");
-            for (int i=0;i<2*Production.TicksPerSecond;i++) game.Tick();
+            Require(cut.Done==0 && game.Groups[0].Issued==0,"booking a trench borrowed a squad");
+            Until(()=>cut.Dug>=4,"excavator did not reach the first bend");
             var cuts=game.Map.Cuts;
             Require(cut.Dug==4 && cuts.Exists(c=>c.b==bend) && cuts.Exists(c=>c.a==bend) &&
                 game.WorkAt(start)==null && game.WorkAt(end)==cut,"excavation cut a corner or left the dug prefix selectable");
@@ -71,21 +78,35 @@ namespace Siltline.Editor
 
             var run=force.Yard+new Vector2(18,36);
             var second=run+Vector2.up*7;
-            Require(game.Commission(Works.Trench,run,run+Vector2.right*6)==null &&
-                game.BuildSeconds(Works.Trench,6,null,second)==6 &&
-                game.Commission(Works.Trench,second,second+Vector2.right*6)==null,"missing parallel cut estimate");
+            game.Stop(machine);
+            Until(()=>machine.Holding,"stop order was not received");
+            Require(game.Commission(Works.Trench,run,run+Vector2.right*12)==null &&
+                game.BuildSeconds(Works.Trench,6,null,second)==3 &&
+                game.Commission(Works.Trench,second,second+Vector2.right*6)==null,"trench queue or work time");
+            var first=force.Works[0];
+            var next=force.Works[1];
+            var help=new BattleOrder(Request.Help){ Ticket=first.Ticket,Teams=new(){game.Groups[0]} };
+            Require(help.Apply(game).Ok,"infantry could not join the trench");
+            Until(()=>game.CurrentWork(game.Groups[0])==first && !game.Sections(1)[0].Leader.TravelPending,
+                "helpers never arrived");
             for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
-            Require(force.Works[0].Dug==1 && force.Works[1].Dug==1,"splitting a trench multiplied excavation speed");
-            game.Cancel(force.Works[0]);
-            for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
-            Require(force.Works[0].Dug==3,"remaining trench did not regain the full digging rate");
-            game.Cancel(force.Works[0]);
+            Require(first.Done==0 && next.Done==0 && first.Helpers==0,"infantry dug without a machine");
+            Require(game.Help(first,new[]{machine}),"excavator did not take over");
+            Until(()=>first.Excavating && first.Helpers>0,"crew did not help");
+            Require(first.Done>0 && next.Done==0,"excavator did two jobs at once");
+            var progress=first.Done;
+            game.Tick();
+            Require(first.Done-progress>Blueprint.Of(Works.Trench).DirectRate*Skirmish.Step,"helpers added no work");
+            game.Cancel(first);
+            Require(!help.Apply(game).Ok,"cancelled work still accepted helpers");
+            Until(()=>next.Dug>0,"excavator did not take the next job");
+            game.Cancel(next);
 
             force.Personnel=5;
             var plot=game.FindSite(force,Works.Bunkhouse,force.Yard,0,24);
-            Require(plot.HasValue && game.Commission(Works.Bunkhouse,plot.Value,plot.Value)==null,"missing direct site");
+            Require(plot.HasValue && game.Commission(Works.Bunkhouse,plot.Value,plot.Value)==null,"missing construction site");
             var site=force.Works[0];
-            game.Tick();
+            Until(()=>site.Done>0,"excavator did not begin the bunkhouse");
             float before=site.Done;
             foreach (var p in game.People) p.NextRound=int.MaxValue;
             var enemy=game.StageCheck(-1,Role.Hauler,site.Start+Vector2.up*10);
@@ -111,8 +132,8 @@ namespace Siltline.Editor
             Require(game.Commission(Works.Trench,remote,remote+Vector2.up*6)==null,"could not start a field trench");
             support.Safe=true;
             game.Tick();
-            Require(!game.Present(force,remote) && force.Works[0].Done>0 && !force.Works[0].Stalled,
-                "leaving a field order stopped its progress");
+            Require(!game.Present(force,remote) && force.Works[0].Done==0 && !force.Works[0].Stalled,
+                "a remote field order dug ahead of the excavator or lost its place");
             game.Cancel(force.Works[0]);
             Require(game.Commission(Works.Trench,remote,remote+Vector2.up*6)!=null,"started a new trench without local control");
             support.Safe=false;
@@ -120,13 +141,14 @@ namespace Siltline.Editor
             house.PendingDamage=.001f;
             game.Tick();
             Require(force.Works[0].Contested && force.Works[0].Done==0,"repair ignored an incoming hit");
-            for (int i=0;i<17*Production.TicksPerSecond && force.Works.Count>0;i++) game.Tick();
+            Until(()=>force.Works.Count==0,"field repair");
             Require(house.Integrity==1 && house.Fortification==1,"repair never resumed");
             Require(game.Adapt(house,Works.Clinic)==null,"could not commission a local conversion");
-            game.Tick();
             var conversion=force.Works[0];
+            Until(()=>conversion.Done>0,"conversion");
             before=conversion.Done;
             support.Safe=true;
+            game.Sections(1)[machine.Id].Safe=true;
             game.Tick();
             Require(before>0 && conversion.Stalled && !conversion.Contested && conversion.Done==before,
                 "losing ground did not pause the conversion");

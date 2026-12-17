@@ -1255,7 +1255,7 @@ namespace Siltline.Editor
                 var entrance=market.Center+(army.Yard-market.Center).normalized*reach;
                 Require(map.Routes.OpenSegment(entrance,market.Center,Travel.Foot),"blocked market alley from "+army.Side);
                 var teams=game.Sections(army.Side);
-                Require(teams.Count==3 && teams[0].Role==Role.Line && teams[1].Role==Role.Line && teams[2].Role==Role.Hauler,
+                Require(teams.Count==4 && teams[3].Role==Role.Mole && teams[0].Role==Role.Line && teams[1].Role==Role.Line && teams[2].Role==Role.Hauler,
                     "wrong Red Salt opening at "+army.Side);
                 foreach (var team in teams)
                     Require(map.Routes.Reachable(team.Leader.Position,market.Center,team.Stats.Travel),
@@ -1307,10 +1307,10 @@ namespace Siltline.Editor
 
             first.Integrity=next.Integrity=other.Integrity=.25f;
             game.Tick();
-            Require(conversion!=null && game.WorkAt(next.Center)==conversion && conversion.Done>0 &&
-                game.WorkAt(first.Center)?.Done>0 && game.Personnel==0,"direct work failed to progress");
+            Require(conversion!=null && game.WorkAt(next.Center)==conversion && conversion.Done==0 &&
+                game.WorkAt(first.Center)?.Done==0 && game.Personnel==0,"conversion advanced ahead of the machine");
             foreach (var group in game.Groups)
-                Require(group.Issued==0,"construction commandeered "+group.Call);
+                Require(group.Role==Role.Mole || group.Issued==0,"construction commandeered "+group.Call);
             first.PendingDamage=next.PendingDamage=other.PendingDamage=.004f;
             game.Tick();
             Require(game.WorkAt(next.Center)==null && game.Supplies==supplies+conversion.CancellationRefund &&

@@ -149,7 +149,7 @@ namespace Siltline
                 Step.Move => HasUnit ? "The dotted line shows your order." : "Select an available unit first.",
                 Step.Recruit => play.Display.RecruitProgress(),
                 Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
-                    "Drag on clear ground. Esc cancels." : "No selection or supplies needed.",
+                    "Drag on clear ground. Esc cancels." : "Your excavator digs it for free.",
                 Step.Reports => "Show takes you to the reported location.",
                 Step.Capture => play.Paused ? "Space resumes the battle." : "Only infantry can capture ground.",
                 _ => null

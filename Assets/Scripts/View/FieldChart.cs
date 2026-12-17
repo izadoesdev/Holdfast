@@ -455,7 +455,12 @@ namespace Siltline
 
         string WorkLabel(Assignment job)
         {
-            if (!job.Stalled) return Percent(Mathf.Min(.99f,job.Progress));
+            if (!job.Stalled)
+            {
+                if (!job.Excavating) return Game.ExcavatorStatus(job);
+                string percent=Percent(Mathf.Min(.99f,job.Progress));
+                return job.Helpers>0 ? Join(percent,Phrase(" · {0} helping",job.Helpers)) : percent;
+            }
             string reason=job.Contested ? "Contested" : job.Building!=null ? "Move closer" : "Base offline";
             return Join(reason,Phrase(" · Cancels in {0}s",Mathf.CeilToInt((job.CancelAt-Game.Ticks)*Skirmish.Step)));
         }
@@ -946,7 +951,9 @@ namespace Siltline
                     Join(" / ",info) : " / Request teams");
             }
             else if (over && action==Action.Enemy && target.Contains(mouse)) hint=SiteAction(EnemySite(id));
-            else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
+            else if (over && action is Action.WorkSite or Action.PlanWatch)
+                hint=play.CanHelp ? WorkHint : action==Action.PlanWatch ?
+                    "Change the teams requested for this outpost" : "Select infantry and right-click to help";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
             else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.OwnGroups[id]);
@@ -1307,8 +1314,7 @@ namespace Siltline
                 string status=!inspect ? WorkLabel(job) : job.Line && job.CancellationRefund==0 ? "Delete to cancel" :
                     Phrase("Del cancels / {0} supplies back",job.CancellationRefund);
                 Marker(at,title,status,
-                    Glyph(job.Type),amber,job.Type==Works.Outpost?Action.PlanWatch:job.Building!=null?Action.Structure:Action.Block,
-                    job.Type==Works.Outpost?job.Ticket:job.Building?.Id??0,
+                    Glyph(job.Type),amber,job.Type==Works.Outpost ? Action.PlanWatch : Action.WorkSite,job.Ticket,
                     bounds,JobKey|job.Ticket,line:job.Line ? job : null);
             }
             foreach (var g in Units)
@@ -1709,7 +1715,7 @@ namespace Siltline
                 seconds=Mathf.CeilToInt(seconds*conversionQuote.Total/conversionQuote.Plan.Work);
                 conversionQuote.Building=null;
             }
-            return Phrase("~{0} s",seconds);
+            return Phrase("~{0} s on site",seconds);
         }
 
         bool PlacementBlocked => !play.OverHud && play.Invalid!=null && !(play.Linking && play.PreviewLength==0);

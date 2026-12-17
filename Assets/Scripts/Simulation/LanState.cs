@@ -311,7 +311,7 @@ namespace Siltline
                     Add(w.Paid); Add(w.Staff); Add(w.Dug); Add(w.Laid); Add(w.Length);
                     long work=System.BitConverter.DoubleToInt64Bits(w.Completed);
                     Add((uint)work); Add((uint)(work>>32));
-                    Add(w.Contested); Add(w.StalledSince); Add(w.ResumeAt); JobRef(f,w.AccessFor);
+                    Add(w.Contested); Add(w.StalledSince); Add(w.ResumeAt); Add(w.RetryAt); JobRef(f,w.AccessFor);
                     Add(w.Path.Count);
                     foreach (var point in w.Path) Exact(point);
                     if (w.Type==Works.Outpost)
@@ -423,6 +423,7 @@ namespace Siltline
                 }
                 Add(g.Contact); Add(g.UnderFire); Add(g.PinnedDown); Add(g.LastFireReport);
                 Order(g.Details); Order(s.Accepted);
+                JobRef(f,g.PendingWork); JobRef(f,s.Work);
                 if (s.AwaitingOrder(g) && g.PendingMove is { } move)
                 {
                     Add(true); Add(move.run); Add(move.heading);

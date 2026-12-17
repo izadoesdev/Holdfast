@@ -1089,7 +1089,7 @@ namespace Siltline.Editor
                 request.Write(writer,game);
                 data.Position=0;
                 using var reader=new BinaryReader(data);
-                bool retired=role is Role.Scout or Role.Specialist or Role.Engineer or Role.Mole or Role.Workshop;
+                bool retired=role is Role.Scout or Role.Specialist or Role.Engineer or Role.Workshop;
                 Require(Profile.Retired(role)==retired && f.Offers(profile)!=retired,"Wrong recruitment status: "+role);
                 try
                 {

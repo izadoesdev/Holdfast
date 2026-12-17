@@ -424,6 +424,7 @@ namespace Siltline
             return percents[n] ??= n+"% done";
         }
         readonly Dictionary<(string,string,string,string),string> joined = new();
+        const string WorkHint="Right-click to work here  /  Infantry help while the excavator works";
         string Join(string a,string b,string c=null,string d=null)
         {
             var key=(a,b,c,d);
@@ -655,7 +656,8 @@ namespace Siltline
             {
                 var work=play.HoveredWork;
                 // The line marker already shows progress and cancellation clear of the stroke.
-                if (!work.Line || !slots.TryGetValue(JobKey|work.Ticket,out var marker) || marker.Frame!=labelFrame)
+                if (play.CanHelp) hint=WorkHint;
+                else if (!work.Line || !slots.TryGetValue(JobKey|work.Ticket,out var marker) || marker.Frame!=labelFrame)
                     hint=Join(work.Label,"  /  ",WorkLabel(work),"  /  Delete cancels");
             }
             if (hint==null && play.Prefs.Hints.Enabled && !pointerOnPanel && !play.Dragging && !play.Aiming &&
