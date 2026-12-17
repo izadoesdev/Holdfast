@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from mathutils import Vector
 
-from mesh import Atlas, Model, MODELS, Part, rotation
+from mesh import Atlas, Model, MODELS, Part, authored, rotation
 from paint import image, noise, rgb
 
 COLORS = {
@@ -742,48 +742,14 @@ def brush():
 
 
 def boulders():
-    def build(m,fine):
-        rnd = Random(11)
-        for i in range(7):
-            s = 1.17/(1+i*.52)
-            x,z = (0,0) if i==0 else (rnd.uniform(-1.25,1.25),rnd.uniform(-1.1,1.1))
-            first = len(m.verts)
-            if not fine:
-                m.bulb((x,.16*s,z),(1.05*s,.72*s,1.15*s),"rock"+str(i%3),8,5,
-                       rotation(13,i*64,12),lambda: rnd.uniform(.65,1.17))
-                continue
-            # Close up: more facets, broad fractured planes and a flattened bed.
-            m.bulb((x,.16*s,z),(1.05*s,.72*s,1.15*s),"rock"+str(i%3),14,8,rotation(13,i*64,12))
-            cuts = [(Vector((rnd.uniform(-1,1),rnd.uniform(-.3,1),rnd.uniform(-1,1))).normalized(),
-                     rnd.uniform(.55,.85)) for _ in range(6)]
-            center = Vector((x,.16*s,z))
-            for k in range(first,len(m.verts)):
-                v = Vector(m.verts[k])-center
-                for normal,depth in cuts:
-                    reach = v.dot(normal)-depth*s
-                    if reach > 0:
-                        v -= normal*reach*.85
-                v *= 1+.04*sin(7*v.x/s+3*v.z/s)
-                m.verts[k] = tuple(center+v)
-    def ledge(m,fine):
-        # Tilted beds of fractured rock, with thin flakes around the foot.
-        rnd=Random(128)
-        for i in range(12 if fine else 5):
-            x,z=cos(i*2.4)*min(1.29,i*.37),sin(i*2.4)*min(1.17,i*.41)
-            size=1.72/(1+i*.44)
-            m.block((x,.22*size-.096,z),(size,size*.68,size*.91),"rock"+str(i%3),
-                    size*.15,rotation(12,rnd.uniform(-13,13),-19+i*.9))
-    def scree(m,fine):
-        rnd=Random(127)
-        for i in range(26 if fine else 9):
-            a=i*2.4
-            r=min(1.43,.38*i)*rnd.uniform(.68,1.03)
-            size=.89/(1+i*.25)
-            m.bulb((r*cos(a),size*.23,r*sin(a)),(size,size*.54,size*.82),
-                   "rock"+str(i%3),8 if fine else 5,4,rotation(7,i*47,9))
+    # Each LOD1 shares its master's mesh. The Blender modifiers reduce
+    # the faces and fit each stone back to its original bounds.
+    def build(part, _fine):
+        part.fit(authored("Stone",part.name),(0,0,0),(1,1,1))
+
     m=Plant("Stone",build)
-    alternative(m,"Ledge",ledge)
-    alternative(m,"Scree",scree)
+    alternative(m,"Ledge",build)
+    alternative(m,"Scree",build)
     return m
 
 
