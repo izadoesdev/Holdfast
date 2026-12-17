@@ -121,16 +121,22 @@ namespace Siltline
                     yield return null;
                     Verify(field.StepsThisFrame is >4 and <=8 && match.Ticks-frozen==field.StepsThisFrame,
                         "unbounded or uncounted recovery");
-                    yield return Until(()=>lan.Confirmed>=through && lan.PendingTicks==0,"catching the moving host");
+                    // A running host can publish the next frame before this guest
+                    // draws. Drain the stall to one update, then require exact sync
+                    // at the shared pause, when the stream has a fixed endpoint.
+                    yield return Until(()=>lan.Confirmed>=through && lan.PendingTicks<=field.StepsThisFrame,
+                        "catching the moving host");
                 }
                 if (host || seat==2)
                 {
-                    Verify(!lan.Paused && lan.VotingOnPause && lan.VoteNeeded==3,"stall changed the clock or voters");
+                    Verify(!lan.Paused && lan.VotingOnPause && lan.VoteNeeded==3,
+                        $"recovery tick {match.Ticks}, pending {lan.PendingTicks}, paused {lan.Paused}, vote {lan.VoteId}, needed {lan.VoteNeeded}");
                     field.Act(Action.VoteYes,lan.VoteId);
                 }
                 if (!lan.Paused) yield return Until(()=>lan.Paused,"recovery checkpoint");
                 int at=match.Ticks;
                 Verify(AllSeated() && lan.HandoverTick<0 && lan.Speed==4 && field.Game==match,"lost seat during stall");
+                Verify(host || lan.PendingTicks==0 && lan.Confirmed==at,"guest still behind at recovery checkpoint");
                 uint hash=match.LanFingerprint();
                 // All three guests must see the same pause before the majority resumes.
                 if (!host) field.Act(Action.Pause);
