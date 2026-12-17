@@ -1789,17 +1789,8 @@ namespace Siltline
             return true;
         }
 
-        void Scatter(Grenade round,Structure building)
-        {
-            if (building!=null) return;
-            var at=round.Landing.Ground();
-            var area=Nearby(at,4);
-            for (int y=area.yMin;y<area.yMax;y++)
-            for (int x=area.xMin;x<area.xMax;x++)
-            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
-                if (p.Mobile && p.Team.Stats.Human && !p.Inside && DistanceSquared(p.Position,at)<16 && new Look(p,Ticks).Sees(Map,at,.3f))
-                    p.Dive(Map,at,Ticks,this);
-        }
+        internal void Scatter(Grenade round,Structure building) =>
+            Explode(BlastCharge.Grenade,round.Landing,round.Side,building,warningUntil:round.Explosion);
 
         internal void Blast(Grenade round,Structure building)
         {
@@ -1810,7 +1801,7 @@ namespace Siltline
         }
 
         void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,
-            Vector3? muzzle=null,Person screen=null)
+            Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
             var at=impact.Ground();
             // Trace from the incoming side of the surface. Keep range and push at the contact.
@@ -1824,7 +1815,8 @@ namespace Siltline
                     if (work.Model is "Bunker" or "MGNest" && !work.Collapsed && work.Contains(at,.1f))
                     { sourceRoom=work; break; }
             // Both sides' vehicles and wrecks can screen a burst, regardless of the intended target.
-            var reach=Vector2.one*charge.PressureRadius;
+            float radius=warningUntil.HasValue ? charge.FragmentRadius : charge.PressureRadius;
+            var reach=Vector2.one*radius;
             var hulls=ShotHulls(at-reach,at+reach);
             screen??=struck;
             var hullOrigin=impact;
@@ -1833,8 +1825,8 @@ namespace Siltline
                 (screen==struck || ShotPath.Crosses(Map,screen,impact,impact,out _)) &&
                 ShotPath.Crosses(Map,screen,from,impact,out float time))
                 hullOrigin=Vector3.MoveTowards(Vector3.Lerp(from,impact,time),from,.01f);
-            float reach2=charge.PressureRadius*charge.PressureRadius;
-            var area=Nearby(at,charge.PressureRadius);
+            float reach2=radius*radius;
+            var area=Nearby(at,radius);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
@@ -1842,14 +1834,23 @@ namespace Siltline
                 if (p==struck || !p.Mobile || p.Team.Isolated) continue;
                 var delta=p.Position-at;
                 float d2=delta.sqrMagnitude;
-                if (d2>=reach2) continue;
+                if (d2>reach2) continue;
                 var room=p.Inside ? p.Building : null;
                 float floor=Map.SightBase(p.Position,room)+p.FloorHeight;
                 bool human=p.Team.Stats.Human;
                 float body=floor+(!human ? 1.5f : p.Stance==Stance.Prone ? .37f : p.AtPost && !p.Ducked ? 1.02f : .8f);
                 float dy=impact.y-body;
-                if (d2+dy*dy>=reach2) continue;
-                float d=Mathf.Sqrt(d2+dy*dy);
+                float distance2=d2+dy*dy;
+                if (warningUntil.HasValue ? distance2>reach2 : distance2>=reach2) continue;
+                // Landing and burst test the same physical openings against current cover and occupants.
+                if (warningUntil is int until)
+                {
+                    if (!human || !OpenToBlast(p,room,body)) continue;
+                    if (room!=null) p.DuckForGrenade(Ticks,until);
+                    else p.Dive(Map,at,Ticks,this);
+                    continue;
+                }
+                float d=Mathf.Sqrt(distance2);
                 var away=d2>.000001f ? delta.normalized : -p.Facing;
                 if (!human)
                 {
@@ -1878,7 +1879,7 @@ namespace Siltline
                         if (room.TwoStorey && p.Lift<(room.HasTerrace ? Structure.RoofLevel : Structure.Upstairs)) return false;
                         return !ShotPath.Crosses(Map,room,at.World(body),end);
                     }
-                    if (room==building && charge==BlastCharge.Grenade && !room.CanAdapt) return true;
+                    if (room==building && charge==BlastCharge.Grenade && !room.CanAdapt) return !CrossesHull(end);
                     bool raised=p.AtPost && !p.Ducked && p.Stance!=Stance.Prone && room.HasPort(p.Post);
                     // A guard in the hall can be exposed through a breached door without occupying a firing port.
                     bool inHall=room.CanAdapt && !p.AtPost;

@@ -45,6 +45,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"MGNest");
             GrenadeCover(flat);
             GrenadeHull(flat,start);
+            GrenadeWarnings(flat,start);
             CommittedShell(flat);
             HullBlast(flat,start);
             HullScreen(flat,start);
@@ -1652,6 +1653,9 @@ namespace Siltline.Editor
                     house.Model+" moved the arc or passed a grenade through solid cover");
                 var outside=squad[2];
                 outside.Previous=outside.Position=stop.Landing.Ground()+face*1.1f;
+                game.Scatter(stop,room);
+                Check(guard.GrenadeCoverUntil==0 && (outside.DiveUntil>game.Ticks || outside.FlinchTick==game.Ticks) &&
+                    outside.Injuries==0 && outside.Strain==0,"warning crossed the sill or missed the exposed side");
                 game.Blast(stop,room);
                 Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"a low burst reached through the sill");
                 Check(!outside.Mobile || outside.DiveUntil>game.Ticks,"the same wall shielded the exposed side");
@@ -1664,8 +1668,13 @@ namespace Siltline.Editor
                     Check(room==null && z>ShotPath.BunkerBack && z<ShotPath.BunkerFace,
                         "grenade passed through the back of a recessed gun slit");
                 }
-                else Check(room==house && (open.Landing.Ground()-high).sqrMagnitude<.00001f,
-                    "a clear window rejected the grenade");
+                else
+                {
+                    Check(room==house && (open.Landing.Ground()-high).sqrMagnitude<.00001f,
+                        "a clear window rejected the grenade");
+                    game.Scatter(open,room);
+                    Check(guard.Ducked && guard.DiveUntil==0,"a grenade inside the room did not warn its guard");
+                }
                 game.Blast(open,room);
                 Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"an exposed guard ignored a burst at the opening");
             }
@@ -1686,6 +1695,8 @@ namespace Siltline.Editor
             var live=game.GrenadeFlight(thrower,target,aim,out var room);
             Check(room==null && live.Landing.z>face.y && live.Landing.y<game.Map.Elevation(face)+.2f,
                 "grenade passed through the side of an intervening vehicle or hung on its armor");
+            game.Scatter(live,room);
+            Check(target.DiveUntil==0 && target.FlinchTick<0 && hull.Injuries==0,"a grenade warning ignored armor or caused damage");
             game.Blast(live,room);
             Check(hull.Injuries==1 && target.Injuries==0 && target.Strain>0,"grenade missed the hull or bypassed its cover");
             hull.Wound(false,game.Ticks,damage:Profile.Durability(hull.Team.Role));
@@ -1697,6 +1708,59 @@ namespace Siltline.Editor
                 "scrapping a wreck blocked the next throw or moved the committed grenade");
             game.Blast(clear,null);
             Check(!target.Mobile || target.DiveUntil>game.Ticks,"the scrapped hull still screened the next burst");
+        }
+
+        static void GrenadeWarnings(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var line=game.StageCheck(1,Role.Line,at+Vector2.right*12).People;
+            line[0].Position=at+Vector2.up*4.35f;
+            line[1].Position=at-Vector2.up*4.55f;
+            Grenade Land(Vector3 p) => new(p,p,1,game.Ticks-Grenade.Flight);
+            game.Scatter(Land(at.World(game.Map.Elevation(at)+.12f)),null);
+            Check(line[0].DiveUntil>game.Ticks && line[1].DiveUntil==0 && line[1].FlinchTick<0,
+                "grenade warning missed the outer fragment band or reached past it");
+
+            foreach (bool roof in new[]{false,true})
+            {
+                game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var map=game.Map;
+                var house=roof ? new Structure(game.Structures.Count,"PostOffice",null,new Vector2(210,211),31,5,
+                    map.Routes,map.Yard) : game.Structures[0];
+                if (roof) map.Structures.Add(house);
+                var guard=game.StageCheck(-1,roof ? Role.Scout : Role.Line,house.Door).Leader;
+                guard.Previous=guard.Position=house.Door;
+                Check(guard.Hold(map,house,1),"missing grenade lookout");
+                int tick=0;
+                while (!guard.AtPost && tick<400) guard.Step(map,++tick);
+                Check(guard.AtPost && house.IsRoof(guard.Post)==roof,"grenade lookout missed its floor");
+                var face=house.Facing(guard.Post);
+                float floor=map.Natural(house.Center)+guard.FloorHeight;
+                var visible=roof ? Land((guard.Position-face).World(floor+.12f)) :
+                    Land((house.Port(guard.Post)+face*.65f).World(floor+house.PortHeight(guard.Post)));
+                game.Scatter(visible,roof ? house : null);
+                Check(guard.Ducked && guard.DiveUntil==0 && guard.Injuries==0,"window or terrace warning missed");
+                if (roof) continue;
+                guard.Cover(visible.Explosion+1);
+                guard.MeetAtDoor();
+                while (!guard.AtDoorway && tick<800) guard.Step(map,++tick);
+                Check(guard.AtDoorway && !guard.Ducked,"guard failed to return to the door");
+                var doorway=house.Doorway;
+                var outside=doorway+(doorway-house.Center).normalized*1.65f;
+                var first=Land(doorway.World(floor+.12f));
+                game.Scatter(first,house);
+                Check(guard.Ducked && guard.GrenadeCoverUntil==first.Explosion+1,"missed the first doorway warning");
+                game.Tick();
+                var second=Land(outside.World(map.Elevation(outside)+.12f));
+                game.Scatter(second,null);
+                Check(guard.GrenadeCoverUntil==first.Explosion+1,"closed door extended the warning");
+                house.BreakOrigin=doorway;
+                house.Integrity=.6f;
+                game.Scatter(second,null);
+                guard.Cover(second.Explosion);
+                Check(guard.Ducked && guard.GrenadeCoverUntil==second.Explosion+1 && guard.DiveUntil==0,
+                    "the first fuse ended cover after a second throw through the breach");
+            }
         }
 
         static void CommittedShell(Vale flat)
