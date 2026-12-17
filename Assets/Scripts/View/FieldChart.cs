@@ -1509,12 +1509,12 @@ namespace Siltline
             }
         }
 
+        Rect FeedbackArea => Station!=null ? BesideStation : Dispatches ? new Rect(0,0,ticker.x,h) : FieldArea;
+
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
         {
-            var area=bounds ?? FieldArea;
             bool fieldTip=hover && !ExpandedMap && !ResearchOpen && play.Mode==Tool.Select;
-            if (fieldTip && Station!=null) area=BesideStation;
-            if (fieldTip && Dispatches) area.xMax=ticker.x;
+            var area=bounds ?? (fieldTip ? FeedbackArea : FieldArea);
             float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
             position.x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
@@ -1555,7 +1555,7 @@ namespace Siltline
             if (!ExpandedMap && play.Mode==Tool.Select && play.Rig.Span<64 &&
                 play.HoveredStructure is { CanAdapt:true, Collapsed:false })
             {
-                Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,15);
+                Toast(text,15);
                 return;
             }
             float y=mouse.y<107?mouse.y+38:mouse.y-32;
@@ -1570,8 +1570,8 @@ namespace Siltline
         }
 
         // Messages sit centred over the field, above the unit card.
-        void Toast(string text) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),paper,16,
-            bounds:Station==null ? null : BesideStation);
+        void Toast(string text,int size=16) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),
+            paper,size,bounds:FeedbackArea);
 
         internal string PlacementReason(string error)
         {
