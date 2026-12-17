@@ -241,6 +241,7 @@ namespace Siltline.Editor
         static void Roster() => RosterChecks.Run();
         static void Research(Vale vale) => ResearchChecks.Run(vale);
         static string Load() => LoadChecks.Run();
+        static string LoadRedSalt() => LoadChecks.Run(District.RedSalt);
         static string Duel() => DuelChecks.Run();
         static string JevStock() => DuelChecks.Match(false,false);
         static string Jev() => DuelChecks.Match(true,false);

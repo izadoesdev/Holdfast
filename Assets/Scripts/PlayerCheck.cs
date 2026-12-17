@@ -620,6 +620,13 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
+            bool redSaltLoad=Flag("-check-load-redsalt");
+            if (redSaltLoad)
+            {
+                field.Act(Action.District,(int)District.RedSalt);
+                field.Restart(field.Setup);
+                Require(field.Game.Map.Layout.Id==District.RedSalt ? null : "Load scenario did not deploy on Red Salt");
+            }
             var hud=FindAnyObjectByType<FieldHud>();
             var lens=field.Rig.Lens;
             var target=Flag("-cinematic") ? new RenderTexture(1920,1080,24,RenderTextureFormat.ARGB32) :
@@ -2337,7 +2344,7 @@ namespace Siltline
                 yield return Soak(field,lens,target);
             else if (Flag("-check-destruction"))
                 yield return Destruction(field,lens);
-            else if (Flag("-check-load"))
+            else if (redSaltLoad || Flag("-check-load"))
                 yield return Load(field,lens,target);
             else if (Flag("-check-closeup"))
                 yield return CloseUp(field,lens,target);
@@ -3992,17 +3999,14 @@ namespace Siltline
         static IEnumerator Load(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
-            game.StageWorst(12);
+            var front=game.StageWorst(12);
             field.Act(Action.Speed);
-            int row=game.Map.Layout.bridges[0];
-            foreach (int z in game.Map.Layout.bridges)
-                if (Mathf.Abs(z-FieldSize.Standard.Height/2)<Mathf.Abs(row-FieldSize.Standard.Height/2)) row=z;
-            var bridge=new Vector2(game.Map.Layout.middle[row],row);
+            Require(field.MatchSpeed==FieldGame.MaxSpeed ? null : "Load scenario missed full speed");
             var home=game.Company.Yard;
             var thorn=game.Rival.Sites[0].Position;
             // Staging puts both armies down at once, which play never does: let
             // a second pass for every figure to be made before measuring.
-            field.Rig.Frame(bridge);
+            field.Rig.Frame(front);
             for (int i=0;i<60;i++) yield return null;
             Timings.On=true;
             Timings.Reset();
@@ -4018,11 +4022,11 @@ namespace Siltline
                 if (frame%300==0)
                     switch (frame/300%5)
                     {
-                        case 0: field.Rig.Frame(bridge); break;
-                        case 1: field.Rig.Inspect(Vector2.Lerp(home,bridge,.3f),false); break;
+                        case 0: field.Rig.Frame(front); break;
+                        case 1: field.Rig.Inspect(Vector2.Lerp(home,front,.3f),false); break;
                         case 2: field.Rig.Overview(); break;
-                        case 3: field.Rig.Frame(Vector2.Lerp(thorn,bridge,.3f)); break;
-                        default: field.Rig.Inspect(bridge,false); break;
+                        case 3: field.Rig.Frame(Vector2.Lerp(thorn,front,.3f)); break;
+                        default: field.Rig.Inspect(front,false); break;
                     }
                 yield return null;
                 double now=clock.Elapsed.TotalMilliseconds;
@@ -4039,7 +4043,7 @@ namespace Siltline
                     // Its wall time appears in the next sample. Report it without
                     // dropping the sample or changing any performance threshold.
                     double before=clock.Elapsed.TotalMilliseconds;
-                    Save(lens,target,"Load");
+                    Save(lens,target,game.Map.Layout.Id==District.RedSalt ? "LoadRedSalt" : "Load");
                     captureMs=clock.Elapsed.TotalMilliseconds-before;
                 }
             }
@@ -9216,11 +9220,9 @@ namespace Siltline
             return people.Count;
         }
 
-        // The heaviest moment the checks know: two full armies meeting at the
-        // middle bridge, both sides digging and building behind them, and trucks
-        // and armour pushing over that bridge from both banks at once, while both
-        // commanders keep playing. Returns the vehicles in the convoy.
-        internal System.Collections.Generic.List<Person> StageWorst(int squads)
+        // Both armies converge while their commanders keep building and digging.
+        // Return the same front to the camera, including on maps without a bridge.
+        internal Vector2 StageWorst(int squads)
         {
             StageSecondDiggers();
             foreach (var f in sides) { f.Supplies+=8000; f.Personnel+=800; }
@@ -9228,38 +9230,44 @@ namespace Siltline
             Prebuild(Works.Bunkhouse);
             Prebuild(Rival,Works.Research);
             Prebuild(Rival,Works.Bunkhouse);
-            int row=Map.Layout.bridges[0];
-            foreach (int z in Map.Layout.bridges)
-                if (Mathf.Abs(z-FieldSize.Standard.Height/2)<Mathf.Abs(row-FieldSize.Standard.Height/2)) row=z;
-            var bridge=new Vector2(Map.Layout.middle[row],row+.5f);
+            var focus=Map.Size.Center; // Salt Market on Red Salt.
+            var front=focus;
+            if (Map.Layout.bridges.Length>0)
+            {
+                int row=Map.Layout.bridges[0];
+                foreach (int z in Map.Layout.bridges)
+                    if (Mathf.Abs(z-focus.y)<Mathf.Abs(row-focus.y)) row=z;
+                // Frame the bridge row, but stage the columns at its cell centres.
+                focus=new Vector2(Map.Layout.middle[row],row);
+                front=new Vector2(focus.x,row+.5f);
+            }
             var blueLine=new System.Collections.Generic.List<Section>();
             var redLine=new System.Collections.Generic.List<Section>();
             for (int i=0;i<squads;i++)
             {
                 var offset=new Vector2(34+(i%3)*10,(i/3-(squads/3-1)*.5f)*22);
-                blueLine.Add(StageCheck(1,i%4==3 ? Role.Guard : Role.Line,bridge-offset));
-                redLine.Add(StageCheck(-1,i%4==3 ? Role.Guard : Role.Line,bridge+offset));
+                blueLine.Add(StageCheck(1,i%4==3 ? Role.Guard : Role.Line,front-offset));
+                redLine.Add(StageCheck(-1,i%4==3 ? Role.Guard : Role.Line,front+offset));
             }
-            var convoy=new System.Collections.Generic.List<Person>();
+            float rear=Mathf.Min(115,Mathf.Min(front.x,Map.Width-front.x)-6);
             var vehicles=new[]{ Role.Hauler,Role.Tank,Role.Hauler,Role.IFV,Role.Ambulance,Role.Hauler };
             for (int i=0;i<vehicles.Length;i++)
             {
                 // Keep both convoys on the map, even at the narrow west bank.
                 // Offset the files between infantry rows and keep 9 m headway.
-                float rear=Mathf.Min(115,Mathf.Min(bridge.x,FieldSize.Standard.Width-bridge.x)-6);
                 var back=new Vector2(rear-18+(i/2)*9,(i%2)*10-5);
-                var west=StageCheck(1,vehicles[i],bridge-back);
-                var east=StageCheck(-1,vehicles[i],bridge+back);
-                convoy.Add(west.Leader);
-                convoy.Add(east.Leader);
-                Transmit(west,Intent.Move,bridge+back,"Move");
-                Transmit(east,Intent.Move,bridge-back,"Move");
+                var west=StageCheck(1,vehicles[i],front-back);
+                var east=StageCheck(-1,vehicles[i],front+back);
+                if (west.Position.x>=front.x || east.Position.x<=front.x)
+                    throw new System.InvalidOperationException("Load convoys must approach from opposite sides of the front");
+                Transmit(west,Intent.Move,front+back,"Move");
+                Transmit(east,Intent.Move,front-back,"Move");
             }
             // Diggers and engineers at work behind each line.
             foreach (var f in sides)
             {
                 var home=f.Yard;
-                var toward=(bridge-home).normalized;
+                var toward=(front-home).normalized;
                 var across=Vector2.Perpendicular(toward);
                 var crews=new System.Collections.Generic.List<Section>();
                 for (int i=0;i<3;i++) crews.Add(StageCheck(f.Side,Role.Mole,home+toward*(30+i*6)+across*(i*8-8)));
@@ -9283,7 +9291,7 @@ namespace Siltline
                 Transmit(blueLine[i],Intent.Move,redLine[(i*5)%redLine.Count].Position,"Move");
                 Transmit(redLine[i],Intent.Move,blueLine[(i*7)%blueLine.Count].Position,"Move");
             }
-            return convoy;
+            return focus;
         }
 
         // Where the time goes, per system, over the next ticks.
