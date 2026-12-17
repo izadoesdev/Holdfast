@@ -68,6 +68,9 @@ namespace Siltline
         public bool Minimal { get; private set; }
         public int SelectedPerson { get; private set; } = -1;
         int selectedPersonKey;
+        internal bool ShowsMember(int slot,int key) =>
+            First is { } g && (uint)slot<g.Reports.Length && g.Reports[slot].Key==key;
+        bool InspectionCurrent => SelectedPerson<0 || ShowsMember(SelectedPerson,selectedPersonKey);
         // The camera rides along with the selected person (I); any steering ends it.
         public bool Following => following && SelectedPerson >= 0 && First != null;
         public bool Muted => tones.mute;
@@ -1123,8 +1126,7 @@ namespace Siltline
             if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
                 House=null;
             // A replacement takes the slot, but the old member's local view lasts until the new roll call.
-            if (SelectedPerson>=0 && (First==null || SelectedPerson>=First.Reports.Length ||
-                First.Reports[SelectedPerson].Key!=selectedPersonKey)) SelectedPerson=-1;
+            if (!InspectionCurrent) SelectedPerson=-1;
             // A lost rider stops the camera without dismissing the player's current panel.
             if (following && (SelectedPerson<0 || !First.Reports[SelectedPerson].CanFollow))
             {
@@ -1482,9 +1484,9 @@ namespace Siltline
             if (drawers.Aid) Act(Action.Aid);
             if (drawers.Build) Act(Action.Build);
             if (drawers.Traffic) Act(Action.Traffic);
-            if (k.iKey.wasPressedThisFrame && First != null)
+            if (k.iKey.wasPressedThisFrame && First != null && InspectionCurrent)
             {
-                bool inspected=!Following && (uint)SelectedPerson<First.Reports.Length && First.Reports[SelectedPerson].CanFollow;
+                bool inspected=!Following && SelectedPerson>=0 && First.Reports[SelectedPerson].CanFollow;
                 Act(Action.Inspect,inspected ? SelectedPerson : First.FollowSlot(Following ? SelectedPerson : -1));
             }
         }

@@ -42,7 +42,8 @@ namespace Siltline
         Texture2D sheet;
         Material printMaterial;
         float[][] widths;
-        readonly List<(Rect rect,Action action,int id)> hits = new(96);
+        readonly List<(Rect rect,Action action,int id,int memberKey)> hits = new(96);
+        Group drawnUnit;
         public override Texture mainTexture => sheet;
         public float Scale { get; private set; } = 1;
         public float Inset { get; private set; }
@@ -191,6 +192,7 @@ namespace Siltline
         void ClearHits()
         {
             hits.Clear();
+            drawnUnit=play.First;
             fieldHits=0;
             lastHit=null;
         }
@@ -207,7 +209,14 @@ namespace Siltline
                 lastHit=(p,labels,best);
             }
             fieldLabel=best>=0 && best<fieldHits;
-            return best<0 ? (Action.Ground,0) : (hits[best].action,hits[best].id);
+            if (best<0) return (Action.Ground,0);
+            var hit=hits[best];
+            // A guest can receive a replacement between drawing the card and taking input.
+            // Recheck even a cached hit and keep stale clicks off the ground underneath.
+            if (hit.action is Action.Person or Action.Inspect &&
+                (drawnUnit!=play.First || play.Selection.Count!=1 || !play.ShowsMember(hit.id,hit.memberKey)))
+                return (Action.Block,0);
+            return (hit.action,hit.id);
         }
 
         // Panels win over the field. Among field marks under the pointer the
@@ -231,7 +240,8 @@ namespace Siltline
 
         bool Hitbox(Rect r,Action action,string text = null,int id = 0)
         {
-            hits.Add((r,action,id));
+            int key=action is Action.Person or Action.Inspect ? drawnUnit.Reports[id].Key : 0;
+            hits.Add((r,action,id,key));
             if (hover!=(action,id) || !r.Contains(mouse)) return false;
             hint = text;
             return true;

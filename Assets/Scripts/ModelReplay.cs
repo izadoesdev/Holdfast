@@ -225,15 +225,25 @@ namespace Siltline
             Require(guard.People[1]!=volunteer ? null : $"No replacement at the base, recovered={volunteer.Recovered}");
             Require(group.Reports[1].Key==volunteer.Key && !field.Following && field.SelectedPerson==1
                 ? null : "Lost the member card before the replacement report");
-            while (group.Reports[1].Key==volunteer.Key && game.Ticks<deadline && game.Winner==0) game.Tick();
-            yield return null;
+            // Deliver the new roll call between the last painted portrait and input, as on a guest.
             Canvas.ForceUpdateCanvases();
+            var portrait=hud.ControlCenter(Action.Person,1);
+            int issued=group.Issued;
+            Require(hud.Hit(portrait,out _)==(Action.Person,1) ? null : "Missing casualty portrait");
+            while (group.Reports[1].Key==volunteer.Key && game.Ticks<deadline && game.Winner==0) game.Tick();
             Require(group.Reports[1].Key==guard.People[1].Key ? null : "Replacement never reported in");
-            Require(field.First==group && field.SelectedPerson<0 && hud.HasPanelControl(Action.Person,1)
-                ? null : "Replacement inherited the old card or lost the squad row");
+            Require(hud.Hit(portrait,out var label).action==Action.Block && !label
+                ? null : "Cached casualty portrait targeted its replacement or exposed the field");
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            Point(mouse,portrait,left:true);
+            Point(mouse,portrait);
+            yield return PressKey(UnityEngine.InputSystem.Key.I);
+            Canvas.ForceUpdateCanvases();
+            Require(field.First==group && field.SelectedPerson<0 && !field.Following && !field.Rig.Gliding &&
+                group.Issued==issued && hud.HasPanelControl(Action.Person,1)
+                ? null : "Stale input moved the camera, issued an order or followed the replacement");
             field.Rig.Center(group.Reports[1].Position);
-            field.Act(Action.Person,1);
-            yield return null;
+            yield return Click(mouse,hud.ControlCenter(Action.Person,1),sameFrame:true);
             Require(field.SelectedPerson==1 && !field.Following ? null : "Could not inspect the new volunteer");
             Save(lens,target,"FreeReplacementCard");
         }
