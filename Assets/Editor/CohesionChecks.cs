@@ -709,30 +709,34 @@ namespace Siltline.Editor
             Check(!cancelled.Walking && cancelled.LastOrder==2,"old route replaced a new order");
             Check(!tired.Walking && tired.Position==stop,"queue completion restarted a cancelled walk");
 
-            // A post across the wall needs a real exit. The first step toward
-            // the destination would climb the bank before the route is ready.
+            // The click is in the river. A post must use the exact walkable
+            // endpoint from the preview, even when it closes during the search.
+            var post=path[^1];
+            Check(nav.Free(post,Travel.Foot) && !nav.OpenSegment(start,post,Travel.Foot),
+                "expected a walkable post across the wall");
             map.Excavate(start-Vector2.up*3,start+Vector2.up*3);
-            map.Excavate(goal-Vector2.up*3,goal+Vector2.up*3);
+            map.Excavate(post-Vector2.up*3,post+Vector2.up*3);
             var guard=new Section(2,-1,Role.Line,"Posts",start,-1,map,120).Leader;
             guard.Team.LastOrder=guard.Team.MarchOrder=guard.Team.TrenchOrder=1;
-            guard.MarchGoal=goal;
+            guard.MarchGoal=post;
             var edge=guard.Previous=guard.Position=start+Vector2.right*.6f;
             nav.NewTick(100);
-            Check(guard.Accept(map,goal,1) && guard.StepsLeft==1 && !guard.FollowingTrench,"post route did not queue");
+            Check(guard.Accept(map,post,1),"post order refused");
+            Check(guard.StepsLeft==1 && !guard.FollowingTrench,"post route did not queue: "+guard.Trace(nav));
             guard.Step(map,100);
             Check(guard.Position==edge && guard.InTrench && !guard.AtTrench &&
                 !guard.KeepsTrench(map,edge+Vector2.right*.15f) && guard.KeepsTrench(map,edge+Vector2.up*.15f),
                 "pending route allowed a step or a shove up the bank");
-            nav.Scenery(goal,0,Travel.Foot,false);
+            nav.Scenery(post,0,Travel.Foot,false);
             nav.NewTick(101);
-            Check(guard.HeldUp && guard.Destination==goal,"queued approach ignored a closed post");
-            nav.Scenery(goal,0,Travel.Foot,true);
+            Check(guard.HeldUp && guard.Destination==post,"queued approach ignored a closed post");
+            nav.Scenery(post,0,Travel.Foot,true);
             for (int tick=102;tick<=300 && guard.Position==edge;tick++)
             {
                 nav.NewTick(tick);
                 guard.Step(map,tick);
             }
-            Check(guard.Position!=edge && guard.StepsLeft>1 && guard.Destination==goal && !guard.Stalled,
+            Check(guard.Position!=edge && guard.StepsLeft>1 && guard.Destination==post && !guard.Stalled,
                 "reopened post never released the walker onto the detour");
         }
 
