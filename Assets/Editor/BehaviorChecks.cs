@@ -872,7 +872,7 @@ namespace Siltline.Editor
             {
                 Check(map.ClearSight(a.Ground(),a.y,b.Ground(),b.y)==clear &&
                     map.ClearSight(b.Ground(),b.y,a.Ground(),a.y)==clear &&
-                    map.ClearViewAt(b.Ground(),b.y,a.Ground(),a.y)==clear &&
+                    map.ClearViewAt(b.Ground(),b.y,a.Ground(),a.y)==clear && map.ClearWalls(a,b)==clear &&
                     ShotPath.Crosses(map,house,a,b)!=clear,"sight and fire disagreed at stage "+house.Stage);
             }
             Sight(P(-5,0,6.45f),P(5,0,6.45f),false);
@@ -1334,9 +1334,13 @@ namespace Siltline.Editor
                 (back.Point-P(.3f,.228f)).sqrMagnitude<.000001f && ShotPath.First(map,a,b,true).Passed &&
                 ShotPath.First(map,P(2.45f,-1),P(2.45f,1)).Anchored,
                 "the last rotated segment lost a face, the barrel margin or overhead clearance");
-            Check(!map.ClearSight(a.Ground(),1,b.Ground(),1) &&
-                map.ClearSight(P(.62f,-4).Ground(),1,P(.62f,4).Ground(),1),
+            var clear=P(.62f,-4);
+            var end=P(.62f,4);
+            Check(!map.ClearSight(a.Ground(),1,b.Ground(),1) && map.ClearSight(clear.Ground(),1,end.Ground(),1),
                 "sight and fire disagreed at the end of a rotated wall");
+            map.BlockRect(joint,0,4,4);
+            Check(!map.ClearSight(clear.Ground(),1,end.Ground(),1) && map.ClearWalls(clear,end) && !map.ClearWalls(a,b) &&
+                map.ClearWalls(clear-Vector3.up*2,end-Vector3.up*2),"dust treated a sight obstacle or terrain as masonry");
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)

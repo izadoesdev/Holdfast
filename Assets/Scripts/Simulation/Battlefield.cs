@@ -1150,10 +1150,15 @@ namespace Siltline
             return true;
         }
 
-        internal bool AboveGround(Vector3 a,Vector3 b) =>
-            ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,terrainOnly:true);
+        enum SightLayer { All, Terrain, Walls }
 
-        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,bool terrainOnly=false)
+        internal bool AboveGround(Vector3 a,Vector3 b) =>
+            ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Terrain);
+
+        internal bool ClearWalls(Vector3 a,Vector3 b) =>
+            ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Walls);
+
+        bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer=SightLayer.All)
         {
             if (ReverseSight(a,start,b,end))
             {
@@ -1216,9 +1221,11 @@ namespace Siltline
 
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)
             {
-                float top=terrainOnly ? float.NegativeInfinity : cell.Obstacle;
+                float top=layer==SightLayer.All ? cell.Obstacle : float.NegativeInfinity;
                 if (top>low && from==null && into==null) return false;
-                if (!terrainOnly && cell.Walls!=null && cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested)) return false;
+                if (layer!=SightLayer.Terrain && cell.Walls!=null &&
+                    cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested)) return false;
+                if (layer==SightLayer.Walls) return true;
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);
                 bool cut=hasExcavation && cell.Ceiling>low && dugTiles[Tile(x,z)];
