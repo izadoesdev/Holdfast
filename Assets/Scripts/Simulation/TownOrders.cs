@@ -274,7 +274,17 @@ namespace Siltline
                 if (d>=closest) continue;
                 // A correction can put a marching section inside the warning.
                 if (Vector2.Dot(from-point,to-from)>=0 && (to-point).sqrMagnitude>=FireClearance*FireClearance) continue;
-                if ((Battlefield.NearestOnLine(point,from,to)-point).sqrMagnitude>=FireClearance*FireClearance) continue;
+                var pass=Battlefield.NearestOnLine(point,from,to);
+                float gap=(pass-point).sqrMagnitude;
+                if (gap>=FireClearance*FireClearance)
+                {
+                    if (map==null || gap>=FireReach*FireReach) continue;
+                    // A wall near the closest pass can force the march into fire.
+                    // shortcut: probe the starting survey near the pass, use route bends if roll calls carry them.
+                    float reach=Mathf.Sqrt(FireReach*FireReach-gap);
+                    if (map.Routes.OpenSegment(Vector2.MoveTowards(pass,from,reach),
+                        Vector2.MoveTowards(pass,to,reach),Travel.Foot)) continue;
+                }
                 closest=d;
                 danger=point;
             }

@@ -88,6 +88,7 @@ namespace Siltline.Editor
             OutpostReports(vale);
             MortarReports(field);
             MortarApproach(vale,field);
+            MortarDetour(vale,field);
             ScreenedApproach(vale,field);
             PendingFlank(vale,field);
             TownReports(vale,field);
@@ -464,6 +465,63 @@ namespace Siltline.Editor
             desk.Receive(new RollCall(mortar,209),210);
             ai.Think(desk,210,false);
             Require(!ai.Orders.Exists(d=>d.Group==g.Id),"A mortar correction superseded a newer player order");
+        }
+
+        static void MortarDetour(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,1);
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,map:field,towns:new[]{town});
+            var survey=ai.PlanningMap.Routes;
+            var from=town.Center+Vector2.right*68;
+            var gate=from+new Vector2(-28,13);
+            var aim=gate+Vector2.up*42;
+            // The uncorrected target also lies inside the waiting radius, beside a clear stretch.
+            var target=from+new Vector2(-1,61);
+            // The straight leg clears the aim by 55 m. Every route through the gate comes within 44 m.
+            survey.Wall(new Vector2(gate.x,0),gate-Vector2.up*2);
+            survey.Wall(gate+Vector2.up*2,new Vector2(gate.x,field.Height));
+            Require(survey.Reachable(from,town.Center,Travel.Foot) && !survey.OpenSegment(from,town.Center,Travel.Foot),
+                "Missing forced detour at the town gate");
+            var desk=new CommandPost();
+            Register(desk,field,Role.Line,from,1);
+            var g=desk.Units[0];
+            g.Position=from;
+            var crew=Register(desk,field,Role.Mortar,vale.home,1);
+            crew.Mission=new FireMission { Target=target };
+            void Review(int tick)
+            {
+                g.ReportedAt=tick;
+                ai.Think(desk,tick,false);
+            }
+            void Correct(int tick,Vector2 point)
+            {
+                crew.Mission.Offset=point-target;
+                desk.Receive(new RollCall(crew,tick),tick);
+                Review(tick);
+            }
+            void Approach(int tick)
+            {
+                Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==town.Center),"Safe detour stayed closed");
+                ReportMove(g,tick-1,town.Center);
+                Correct(tick,aim);
+                Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==from),"Relief headed through a gate inside mortar fire");
+                ReportMove(g,tick,from);
+            }
+            Correct(2,target);
+            Approach(3);
+            crew.Mission.Offset=default;
+            Review(203);
+            Require(!ai.Orders.Exists(d=>d.Group==g.Id),"A hidden correction reopened the detour");
+            Correct(204,target);
+            Approach(205);
+            int expires=205+CommandPost.Expiry;
+            Review(expires-1);
+            Require(!ai.Orders.Exists(d=>d.Group==g.Id),"The gate warning expired early");
+            Review(expires);
+            Approach(expires+1);
+            ReportMove(g,expires+1,from+Vector2.right*32);
+            Correct(expires+202,target);
+            Require(g.EnRoute && !ai.Orders.Exists(d=>d.Group==g.Id),"A reopened detour displaced a newer player run");
         }
 
         static void ScreenedApproach(Vale vale,Battlefield field)
