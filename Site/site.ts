@@ -165,70 +165,13 @@ if (options) options.addEventListener("change", event => {
   }
 })
 
-const viewer = document.querySelector(".viewer")
-if (viewer) {
-  const buttons = [...viewer.querySelectorAll<HTMLButtonElement>("[data-view]")]
-  const locations = document.querySelectorAll<HTMLElement>(".location")
-  const scenes = document.querySelectorAll(".scene")
-  const particles = document.querySelector(".weather")!
-  let selected = 0
-  let requested = 0
-
-  const show = async (index: number) => {
-    requested = (index + scenes.length) % scenes.length
-    const target = requested
-    const image = scenes[target].querySelector("img")!
-    if (target === selected) {
-      viewer.removeAttribute("aria-busy")
-      return
-    }
-    viewer.setAttribute("aria-busy", "true")
-    if (image.complete && !image.naturalWidth) image.srcset = image.srcset
-    try {
-      await image.decode()
-    } catch {
-      if (target !== requested) return
-      viewer.removeAttribute("aria-busy")
-      requested = selected
-      notify("District artwork couldn’t load. Try another district.")
-      return
-    }
-    if (target !== requested) return
-    viewer.removeAttribute("aria-busy")
-    statusBox.textContent = ""
-    selected = target
-    const thumbnail = buttons[selected].querySelector("img")!
-    if (thumbnail.hidden) thumbnail.src = image.currentSrc
-    buttons.forEach((button,i) => {
-      const current = selected === i
-      scenes[i].classList.toggle("current", current)
-      button.setAttribute("aria-pressed", String(current))
-      locations[i].hidden = !current
-    })
-    particles.classList.toggle("snow", ["basin","frostmill"].includes(buttons[selected].dataset.view!))
-  }
-
-  buttons.forEach((button, i) => {
-    const thumbnail = button.querySelector("img")!
-    thumbnail.hidden = thumbnail.complete && !thumbnail.naturalWidth
-    thumbnail.addEventListener("error", () => { thumbnail.hidden = true })
-    thumbnail.addEventListener("load", () => { thumbnail.hidden = false })
-    button.addEventListener("click", () => show(i))
-  })
-  viewer.querySelectorAll<HTMLButtonElement>("[data-step]").forEach(button => {
-    button.addEventListener("click", () => show(requested + Number(button.dataset.step)))
-  })
-  const hero = document.querySelector(".hero")!
+const hero = document.querySelector(".hero")
+if (hero) {
   new IntersectionObserver(([entry]) => {
     hero.classList.toggle("away", !entry.isIntersecting)
   }).observe(hero)
-  document.addEventListener("keydown", event => {
-    if (hero.classList.contains("away") || event.target instanceof HTMLInputElement || dialog?.open || event.altKey || event.ctrlKey || event.metaKey) return
-    if (event.key === "ArrowRight") show(requested + 1)
-    if (event.key === "ArrowLeft") show(requested - 1)
-  })
+  const particles = hero.querySelector(".weather")!
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    // Same drifting motes as the game menu. Switch to snowfall on winter maps.
     for (let i = 0; i < 62; i++) {
       const mote = document.createElement("i")
       mote.style.cssText = `left:${Math.random()*100}%;top:${Math.random()*100}%;--size:${Math.random()*2.5+1}px;--speed:${Math.random()*6+4}s;--offset:-${Math.random()*10}s`
@@ -237,7 +180,7 @@ if (viewer) {
   }
 }
 
-// A worked example of Town Control with the default Alder Reach deliveries.
+// A worked example of Town Control with standard deliveries on Red Salt.
 function walkthrough(lesson: Element) {
   const towns = lesson.querySelectorAll<HTMLButtonElement>("[data-town]")
   const route = lesson.querySelector("line")!
@@ -252,7 +195,7 @@ function walkthrough(lesson: Element) {
     route.setAttribute("x2", x!)
     route.setAttribute("y2", y!)
     for (const marker of towns) marker.setAttribute("aria-pressed", String(marker === town))
-    send.textContent = "Send scouts to " + name
+    send.textContent = "Send infantry to " + name
     lesson.querySelector(".target")!.textContent = name!
   }
   for (const town of towns) town.addEventListener("click", () => selectTown(town))

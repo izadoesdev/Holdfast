@@ -1,57 +1,49 @@
-export const pitch = "Capture and hold towns in a single‑player RTS. Every soldier has a personality, and in modes like Conquest, the rival AI remembers its mistakes."
+export const pitch = "Capture and hold towns on Red Salt. Every soldier has a personality, and in modes like Conquest, the rival AI remembers its mistakes."
 
-export const districts = [
-  {
-    id: "alder", name: "Alder Reach", season: "Low Water",
-    description: "Farms and orchards surround a mill, with six crossings connecting both sides of the river.",
-    landscape: "Two engineers look out over the Alder River at dawn.",
-  },
-  {
-    id: "frostmill", name: "Frostmill", season: "First Snow",
-    description: "Four road bridges cross the reservoir narrows near the snowy harbor and freight yards. The viaduct carries only rail traffic.",
-    landscape: "A crane towers over the snowy harbor near the rail viaduct.",
-  },
-  {
-    id: "hollow", name: "Dry Hollow", season: "Dry Season",
-    description: "A saddle connects grassy ridges, and only four buildings across the district can be entered.",
-    landscape: "A supply convoy follows a dirt road through the sunlit hills.",
-  },
-  {
-    id: "basin", name: "White Basin", season: "Deep Snow",
-    description: "Snowy shelves surround a bowl with two passes and a road around the outside.",
-    landscape: "Two engineers cross the moonlit snow above the outer road.",
-  },
-]
+export const redSalt = {
+  id: "red-salt", name: "Red Salt", season: "High Desert",
+  description: "The road from West Wells to East Gate crosses Salt Market at the centre of Red Salt. Take the northern road through Quarry or the southern road through Kilns to go around the market.",
+  landscape: "Red Salt with Salt Market at the centre, your base to the southwest and the rival base to the northeast.",
+  width: 1280, height: 1024,
+  // Metres from the southwest corner, as in Town.District.
+  towns: [
+    ["West Wells", 284, 266], ["Quarry", 395, 794], ["Salt Market", 640, 512],
+    ["Kilns", 885, 230], ["East Gate", 996, 758],
+  ] as const,
+}
+
+export const mapImage = `/media/${redSalt.id}.png`
 
 export type Chapter = {
   id: string
   title: string
   intro: string
-  scene: string
+  scene?: string
   notes: [string, string][]
 }
 
 export const guide: Chapter = {
   id: "guide", title: "How to play",
-  intro: "You command Blue in Alder Reach, where five towns earn points for whoever holds them. The first company to reach 4,500 points wins.",
-  scene: "The starting company at FOB Alder with the build menu open.",
+  intro: "Start Town Control on Red Salt with two six-person infantry squads and a loaded supply truck. Send one squad to West Wells and keep the other ready for Salt Market.",
   notes: [
-    ["Your starting company", "Begin with four engineers and an excavator. Town Control also gives you scouts at deployment."],
-    ["Command map", "Press <kbd>M</kbd> to see the latest position reports. Your orders take time to reach people."],
-    ["Giving orders", "Select a unit and right-click to move it. Press <kbd>Space</kbd> to pause while issuing orders."],
-    ["How to win", "Each uncontested town earns one point per second. Hold three for 25 minutes to reach the default target."],
+    ["Start a battle", "Choose Learn to play for training, or Single player and <kbd>Enter</kbd> to deploy. After a battle, <kbd>Enter</kbd> starts a rematch. New battle returns to setup."],
+    ["Your first order", "Pan with <kbd>WASD</kbd> and scroll to zoom. Click a squad, then right-click a flag beside the score. A left-click just moves the camera."],
+    ["Recruit a squad", "Click People and press <kbd>1</kbd> on the Infantry tab. The first delivery brings six people. Free Towns calls its infantry Volunteers."],
+    ["Draw a trench", "Press <kbd>T</kbd> and drag near your base. Release on green. Your squad keeps moving while the trench takes shape. <a href='/systems/construction/'>Build and repair</a> directly on the field."],
+    ["Check your orders", "Press <kbd>L</kbd> for Radio or <kbd>M</kbd> for the map. A gold order is waiting for a reply."],
+    ["Hold a flag", "Keep infantry alone in the circle for 20 seconds to claim a neutral flag. A contested flag stops scoring."],
+    ["Pause and recover", "Press <kbd>Space</kbd> to pause for orders and again to let time pass. <kbd>Esc</kbd> cancels a tool. Open Training in the Field guide with <kbd>F1</kbd> to resume or retry skipped steps. Settings → Controls also links to the shortcuts."],
   ],
 }
 
 export const modes: Chapter = {
   id: "game-modes", title: "Game modes",
   intro: "Choose between four victory conditions before you deploy.",
-  scene: "The five flags in Alder Reach, from Ferry to East Mill, on the command map.",
   notes: [
-    ["Town Control", "Each uncontested town earns one point per second for its owner. The first company to reach the chosen score, 4,500 by default, wins."],
-    ["Conquest", "Take every enemy forward operating base and keep at least one of yours. There’s no time limit."],
-    ["Holdout", "Keep control of Alder until time runs out, or finish early by taking every enemy base."],
-    ["Breakthrough", "Take control of Thorn before the deadline, regardless of other enemy bases."],
+    ["Town Control", "Each uncontested town earns one point per second for its owner. Reach the goal with a lead to win. The default is 4,500 points. A tie plays on."],
+    ["Conquest", "Keep a base and take every enemy base. There’s no time limit."],
+    ["Holdout", "Defend FOB Alder until time runs out. The opposing army must take it before the deadline."],
+    ["Breakthrough", "Take FOB Thorn before time runs out. The opposing army must defend it."],
   ],
 }
 
@@ -59,9 +51,10 @@ export const systems = [
   {
     id: "orders", title: "Orders and reports",
     intro: "A squad keeps moving until it hears your order to halt.",
-    scene: "The command map shows the last reported positions of friendly groups in Alder Reach.",
     notes: [
-      ["Seen and heard", "Select a name to see when that person last saw something and when they heard about it. Another squad can confirm a report only if it recently saw the same person or vehicle."],
+      ["Selecting units", "Click one unit in a mixed selection to pick it alone. <kbd>Tab</kbd> selects mobile units without posted or reserved duties. Click a portrait to inspect, press <kbd>I</kbd> to follow or <kbd>F</kbd> to return."],
+      ["Squad orders", "Choose Suppress or a stance on the squad card. Auto lets soldiers choose their own stance. <kbd>X</kbd> holds position, while <kbd>/</kbd> holds fire."],
+      ["Seen and heard", "Click a portrait to see when that person last saw something and when they heard about it. Another squad can confirm a report only if it recently saw the same person or vehicle."],
       ["What reaches your map", "A squad report can include older check-ins from individual people. A late sighting can’t overwrite a newer one."],
       ["Acknowledgment", "Group orders appear gold until acknowledged. Press <kbd>L</kbd> to open the radio log."],
       ["Command map", "Press <kbd>M</kbd> to view the latest reports. Old sightings stay where reported, become question marks and eventually disappear."],
@@ -76,7 +69,7 @@ export const systems = [
     notes: [
       ["Personality", "Every soldier has one of five personalities. Experience increases composure regardless of personality."],
       ["Independent decisions", "Each person has their own route, observations and physical condition. A medic can interrupt a journey for an urgent case."],
-      ["Individual view", "Select a person’s name to see what they know. Press <kbd>I</kbd> to follow them."],
+      ["Individual view", "Click a portrait to see what that person knows. Press <kbd>I</kbd> to follow them."],
       ["Fatigue", "Running tires people out. A tired recruit carrying a thermos can use it once while resting."],
       ["Regrouping", "Press <kbd>J</kbd> to locate the farthest member of a squad or <kbd>C</kbd> to regroup it."],
       ["Service records", "Each person keeps a service record of their last three reported milestones."],
@@ -87,6 +80,7 @@ export const systems = [
     intro: "Staff a bunkhouse first and your squad must wait for the second truck.",
     scene: "A loaded field supply truck in company colors.",
     notes: [
+      ["At the top of the field", "Click Supplies to see the supply map or Delivery to find your main base. People opens Recruit. Slots opens Units when the roster is enabled. Inspect depot labels without changing deliveries. Right-clicks on the supply map issue no field orders."],
       ["Deliveries", "The first truck brings 90 supplies and six people. Later deliveries bring 90 supplies and three people."],
       ["Convoys", "Additional convoy trucks shorten the time between deliveries. The current load keeps its original arrival time."],
       ["Field supply", "Trucks choose a destination using reported shortages, cargo already on the way, priority and distance."],
@@ -96,7 +90,6 @@ export const systems = [
   {
     id: "outposts", title: "Outposts",
     intro: "When the radio fails, a runner can bring the stock report back.",
-    scene: "Scouts approach an outpost with a team on the way from FOB Alder.",
     notes: [
       ["Delivery priority", "Select an outpost to see which base supplies it, change its delivery priority or pause deliveries."],
       ["Reserved positions", "Requesting a team reserves its places while people walk to the outpost."],
@@ -106,32 +99,37 @@ export const systems = [
   },
   {
     id: "construction", title: "Construction",
-    intro: "Cancel a trench halfway through and the ground stays dug.",
-    scene: "An excavator digging a bend in a trench, with the site’s progress visible.",
+    intro: "Build on the battlefield with nothing selected. Your squads keep their orders.",
     notes: [
-      ["Ground preparation", "Excavators level the ground before construction. Hold <kbd>Shift</kbd> while placing a building to queue the job."],
-      ["Trenches", "Press <kbd>T</kbd> and drag to dig a trench. Trenches cost only work time and can join together."],
-      ["Building reuse", "Adapting an existing building halves the supply cost, rounded up, and requires just one person."],
+      ["Buildings", "Press <kbd>Z</kbd> for Build. Pick a card, check the price and time, then click a green site. Leave the delivery road clear."],
+      ["Facing and fit", "Drag to face a building. Use <kbd>Q</kbd> or <kbd>E</kbd> to turn, <kbd>R</kbd> for a quarter turn and <kbd>V</kbd> for free placement. Use <kbd>C</kbd> for the suggested site or turn on Fit nearby."],
+      ["Draw a trench", "Press <kbd>T</kbd> and drag over clear ground. As drawn follows your hand. Straight joins the ends. Zigzag adds bends. Release on green."],
+      ["Adjust the line", "You can also click both ends. In As drawn, <kbd>V</kbd> pins a bend and <kbd>Backspace</kbd> or Undo point removes one. Repeat or <kbd>Shift</kbd> chains clicked ends. Cancel, <kbd>Esc</kbd> or right-click exits."],
+      ["Taking cover", "Dig in on the squad card places a short trench with one click. To use a finished trench, choose Occupy or right-click it with infantry selected."],
+      ["Cancel work", "Leave placement and point at unfinished work. Press <kbd>Delete</kbd> or <kbd>Backspace</kbd> to cancel it."],
+      ["Time and supplies", "Trenches cost time but no supplies. Active cuts share 2 m per second. Bends take longer. Sandbags, wire and tank traps cost supplies by the metre."],
+      ["Work near a base", "Union builds 35% faster within 20 m of a stocked, uncontested base, depot or outpost. Trenches take the same time for everyone."],
+      ["Repair or adapt", "Click an existing building to repair and fortify it or fit a service. <a href='/systems/buildings/'>Compare building options</a>."],
       ["New forward bases", "Each opens a recruitment queue, adds three unit slots and establishes a supply road."],
     ],
   },
   {
     id: "buildings", title: "Buildings",
     intro: "Convert a house into a medbay and save 32 supplies. A purpose-built clinic treats people faster.",
-    scene: "The roof lifts to reveal the occupied upper floor of a farmhouse.",
     notes: [
-      ["Building services", "Adapt houses, barns, mills and hangars to host one service each. A collapse cancels work and redirects people on the way."],
+      ["Building services", "Click a building to fit a medbay, supply depot, radio station or bunkhouse. Each needs one person and half the usual supplies, rounded up. A collapse cancels work and redirects people on the way."],
       ["Structural damage", "As condition falls below 75%, 50% and 25%, positions nearest the original damage close and their occupants move out."],
-      ["Repairs", "Repair a damaged building for 35 supplies."],
+      ["Repairs", "Click a building for Fortify or Repair and fortify, both 35 supplies. <kbd>Alt</kbd>+right-click fortifies directly. To occupy it with infantry, choose Send inside or right-click."],
     ],
   },
   {
     id: "recruitment", title: "Recruitment",
     intro: "Additional bases let you recruit multiple squads at the same time.",
-    scene: "New recruits walking into the district from the edge of the map.",
     notes: [
-      ["Your first squad", "Recruit a squad for 100 supplies and six people. Orders reserve supplies, people and a unit slot."],
-      ["Choosing a unit", "Every faction starts with its full roster available. Union and Frontier can order a carrier for 175 supplies, an IFV for 250 or a tank for 330."],
+      ["Reinforcements", "Recruit a squad for 100 supplies and six people. Orders reserve supplies, people and a unit slot."],
+      ["Infantry", "Press <kbd>R</kbd> for Recruit. Cards 1–7 order infantry, medics, gunners, an AT team, mortars, marksmen and drones. Free Towns calls its infantry Volunteers, its medics Rescue crew, its gunners Town guard and its drone team Survey crew."],
+      ["Vehicles", "Cards 1–4 order a tank, infantry support vehicle, radio relay and carrier. Free Towns uses a utility pickup in the fourth slot."],
+      ["Support", "Cards 1–3 order a supply truck, ambulance and convoy truck. Free Towns can use 4 for a command bus."],
       ["Parallel queues", "Queue up to four orders per base. Each base processes one at a time, so different bases can recruit simultaneously."],
       ["Rally points", "Press <kbd>G</kbd> to set where newly recruited units gather."],
       ["Refunds", "Losing a base refunds unfinished orders. A blocked exit holds up everyone behind the first group."],
@@ -140,13 +138,10 @@ export const systems = [
   {
     id: "movement", title: "Movement and terrain",
     intro: "People can vault low barriers that vehicles must find a way around.",
-    scene: "Footprints alongside parallel vehicle tracks in the snow.",
     notes: [
       ["On foot", "People can vault low barriers when moving through the district."],
-      ["Ground vehicles", "The carrier has four wheels and the relay has six. Your tank has side skirts and your IFV has a rear ramp. The rival tank has exposed wheels and its IFV has two rear doors."],
-      ["Support vehicles", "Your supply truck has a canvas cover. Rival trucks carry exposed crates. Both fleets use a pulse mark on ambulances and a crane on workshops."],
-      ["Turning space", "Wheeled vehicles turn in arcs, while tracked excavators can pivot in place."],
-      ["Snow", "Movement leaves visible tracks in the snow."],
+      ["Transport", "Select infantry and right-click a parked friendly vehicle. Once everyone is aboard, drive to cover and press <kbd>Shift</kbd>+<kbd>U</kbd> to unload. Only people on foot can take a flag."],
+      ["Turning space", "Give wheeled vehicles room to turn. Leave the delivery lane at your base clear."],
       ["Changing pace", "Hold <kbd>Shift</kbd> and right-click to run. Vehicles keep their normal pace."],
     ],
   },
@@ -165,9 +160,8 @@ export const systems = [
   {
     id: "sound", title: "Field sound",
     intro: "Clear the tree a bird is singing in and the birdsong stops.",
-    scene: "A convoy follows the road past the mill toward the bridge.",
     notes: [
-      ["Working machinery", "Digging arms add hydraulic sounds. Engines follow vehicle speed and distance, while tracks and tires sound different."],
+      ["Vehicles", "Engines follow vehicle speed and distance, while tracks and tires sound different."],
       ["Environmental sound", "Individual trees carry birdsong. Smaller sounds recede as you zoom out."],
       ["Radio traffic", "Slow links add hiss. A second squad can confirm a sighting only if its own recent observations match."],
     ],
@@ -175,7 +169,6 @@ export const systems = [
   {
     id: "commander", title: "Rival commander",
     intro: "Your rival knows a town is contested before anyone reports who is there.",
-    scene: "The resident force building up its base at FOB Thorn.",
     notes: [
       ["Shared rules", "The rival commander pays the same prices and receives deliveries on the same schedule."],
       ["Town Control", "The commander counts groups already on the way before assigning more people to a town."],
@@ -245,9 +238,9 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
     ["Cancel an order", "Cancel before dispatch to recover the supplies, people and unit slot."],
   ]],
   construction: ["Start a building project", [
-    ["Excavator only", "An excavator can help with the first 40% of an eligible building. People must finish the job."],
-    ["Add a crew", "Idle crews take available jobs and continue construction after the ground is ready."],
-    ["Open a base", "The first two new forward bases also speed up communications across your company."],
+    ["Plan a site", "Place a bunkhouse in a friendly base area. Check that you have 90 supplies and two people to staff it."],
+    ["Enemy nearby", "A recent enemy report can block placement. Move the plan back towards your base or secure the ground and try again."],
+    ["Place the order", "Click when the outline turns green. The bunkhouse adds two unit slots when finished."],
   ]],
   buildings: ["Choose a medical facility", [
     ["Convert a house", "A medbay costs 33 supplies, needs one person and takes 55% of the normal construction work."],

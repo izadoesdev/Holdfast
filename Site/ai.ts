@@ -1,3 +1,5 @@
+import { mapImage } from "./guide.ts"
+
 // The order and names match the five people in the formation capture.
 const squad = [
   ["Bauer", "Careful", "Bauer looks twice and takes breaks sooner on long walks."],
@@ -15,9 +17,9 @@ const situations = [
 ]
 
 const viewpoints = [
-  ["Your scouts", "Your scouts know they’re at Ferry. Their map shows what they’ve seen and what they’ve heard from others."],
-  ["Rival commander", "The flag tells the rival that Ferry is contested. It reveals nothing about who is there."],
-  ["Report arrives", "If someone spots a scout, the rival learns where the scout was at the time of the sighting. Old sightings fade from the map."],
+  ["Your squad", "Your infantry are at Salt Market. Their map shows what they’ve seen and what they’ve heard from others."],
+  ["Rival commander", "The flag tells the rival that Salt Market is contested. It reveals nothing about who is there."],
+  ["Report arrives", "If someone spots your infantry, the rival learns where they were at the time of the sighting. Old sightings fade from the map."],
 ]
 
 export const demonstrations = [
@@ -101,7 +103,7 @@ export const intelligence = `
     <section id="reports" class="feature pair intelligence">
       <div class="brief">
         <h2>Everyone has their own map</h2>
-        <p>Ferry is contested. Switch views to see what each side knows.</p>
+        <p>Salt Market is contested. Switch views to see what each side knows.</p>
         <div class="views" role="group" aria-label="Compare the information available">
           ${viewpoints.map(([name],i)=>`<button aria-controls="view-${i}" aria-pressed="${i===0}">${name}</button>`).join("")}
         </div>
@@ -111,18 +113,20 @@ export const intelligence = `
         <a href="/systems/orders/">Explore reports</a>
       </div>
       <div class="chart">
-        ${frame("ferry", "Your scouts at the flag in Ferry, which is marked as contested.",890,520)}
+        <picture><img src="${mapImage}" loading="lazy" alt="Salt Market in the middle of the salt flats on Red Salt."></picture>
         <div class="report-map" aria-hidden="true">
-          ${frame("chart", "",520,304)}
-          <span class="flag">Ferry<small>Contested</small></span>
-          <span class="sighting">Scout · Last seen</span>
+          <picture><img src="${mapImage}" loading="lazy" alt=""></picture>
+          <span class="sighting" style="left:55%">Infantry · Last seen</span>
+        </div>
+        <div class="report-map" style="visibility:visible" aria-hidden="true">
+          <span class="flag" style="left:50%;bottom:calc(50% + 13px)">Salt Market<small>Contested</small></span>
         </div>
       </div>
     </section>
 
     <section id="memory" class="feature pair">
       <div class="memory-panel">
-        <div class="day">${frame("memory", "Frostmill in changing light as time passes.",880,6446)}</div>
+        <div class="day"><img src="${mapImage}" loading="lazy" alt="" style="transform:none;opacity:calc(1 - var(--minute,0) / 10)"></div>
         <div class="time">
           <label for="elapsed">Remaining influence of one failure</label>
           <output for="elapsed">100%</output>
