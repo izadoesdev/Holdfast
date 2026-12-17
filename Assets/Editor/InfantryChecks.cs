@@ -1182,6 +1182,7 @@ namespace Siltline.Editor
                 var section=game.Groups[friend.Team.Id];
                 var medic=people.Find(p=>p.Team.Side>0 && p.Team.Role==Role.Medic);
                 var pickup=center+Vector2.down*6;
+                game.Map.Excavate(pickup-Vector2.up*3,pickup+Vector2.up*3);
                 friend.Position=friend.Previous=pickup;
                 friend.Health=Condition.Unable;
                 medic.Position=medic.Previous=pickup+Vector2.right;
@@ -1196,23 +1197,34 @@ namespace Siltline.Editor
                 Carry(friend,medic,pickup,medic.Position);
                 Frame(pickup,.29f);
                 float lifting=seatBone.position.y;
+                float liftMarker=view.Member(section,friend.Slot).y;
                 Frame(pickup,.29f);
                 var shoulder=seatBone.position;
                 Check(Drawn(passenger) && Drawn(porter) && lifting<shoulder.y &&
                     (shoulder-supportBone.position).sqrMagnitude<.10f && supportBone.localScale.sqrMagnitude<.001f,
                     "overview skipped the lift or lost the patient");
+                var carriedMarker=view.Member(section,friend.Slot);
+                Check(passenger.position.y<liftMarker && liftMarker<carriedMarker.y &&
+                    Mathf.Abs(carriedMarker.y-porter.position.y)<.001f,"the marker stayed on the trench floor during pickup");
+                Check(view.LocateMember(section,friend.Slot)==carriedMarker.Ground() && carriedMarker.Ground()!=pickup,
+                    "the member card located the trailing patient instead of the visible carry");
                 lens.orthographicSize=21;
                 Frame(pickup,0);
                 Check((seatBone.position-shoulder).sqrMagnitude<.000004f,"paused zoom moved the passenger");
                 lens.orthographicSize=50;
                 medic.Dragging=true;
-                Frame(pickup,.48f);
+                Frame(pickup,.24f);
+                float lowering=view.Member(section,friend.Slot).y;
+                Frame(pickup,.24f);
+                Check(lowering<carriedMarker.y && lowering>passenger.position.y &&
+                    view.Member(section,friend.Slot)==passenger.position,"the marker skipped set-down onto the trench floor");
                 Check(Drawn(passenger) && Drawn(porter) && seatBone.position.y<lifting,
                     "overview lost the patient while lowering into a drag");
                 Check(medic.Accept(game.Map,medic.Position,medic.LastOrder+1) && friend.Helper==null,
                     "halt did not release the overview pair");
                 Frame(pickup,0);
-                Check(!Drawn(passenger) && !Drawn(porter) && view.Member(section,friend.Slot).Ground()==pickup,
+                Check(!Drawn(passenger) && !Drawn(porter) && view.Member(section,friend.Slot).Ground()==pickup &&
+                    view.LocateMember(section,friend.Slot)==pickup,
                     "release left an active rig or a marker on the helper");
             }
             finally

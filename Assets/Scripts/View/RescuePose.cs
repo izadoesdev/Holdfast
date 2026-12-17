@@ -144,7 +144,7 @@ namespace Siltline
             LoadPoint shoulder,hip;
             Vector3 wristLag,bootLag;
             int carrier;
-            float elapsed,startWeight;
+            float elapsed,startWeight,carrierFloor;
             bool supported;
             public float Weight { get; private set; }
             float Bend => 4*Weight*(1-Weight);
@@ -161,7 +161,7 @@ namespace Siltline
             {
                 // Selection can draw before the first late shoulder sample.
                 if (!supported) return f.Shouldered && Weight<1 ? markerStart : f.DisplayPoint;
-                return Travel(f,markerStart,centre,f.DisplayPoint).Ground().World(f.DisplayPoint.y);
+                return Travel(f,markerStart,centre.Ground().World(carrierFloor),f.DisplayPoint);
             }
 
             public void Sample(Figure f,bool lift,float phase,float dt,bool returning)
@@ -207,6 +207,8 @@ namespace Siltline
                         var anchor=helper.Upper.Passenger;
                         var rest=shoulders+(helper.Body.forward*.19f+up*.12f)*helper.Stature;
                         centre=anchor && helper.Carry!=null ? Vector3.Lerp(rest,anchor.position,helper.Carry.weight) : rest;
+                        // The trailing patient can still be on the other side of a bank.
+                        carrierFloor=helper.DisplayPoint.y;
                         grip=Palm(arms,5);
                         // The two ends of a passenger sweep opposite arcs in a
                         // turn. Follow the actual support, even between strides.

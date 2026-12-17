@@ -2150,12 +2150,12 @@ namespace Siltline
                     if (action==Action.Inspect && !person.CanFollow) break;
                     BeginNavigation(id);
                     selectedPersonKey=person.Key;
-                    // A vacancy can already have a new occupant before the next report.
-                    if (action==Action.Person) Rig.Look(person.CanFollow ? Game.FriendlyMotion(First,id,1).Position : person.Position);
+                    var memberPoint=View.LocateMember(First,id);
+                    if (action==Action.Person) Rig.Look(memberPoint);
                     else
                     {
                         following = true;
-                        Rig.Inspect(person.Position,First.Stats.Human);
+                        Rig.Inspect(memberPoint,First.Stats.Human);
                     }
                     break;
                 case Action.LocateBase:

@@ -385,6 +385,7 @@ namespace Siltline
             public Evacuation Load;
             public float Transfer;
             public bool InTransfer => Shouldered || Transfer>0;
+            public Vector3? CarryMarker => InTransfer && Placed && !CarryHidden ? Load.Marker(this) : null;
             public string ClipName;
             public int ActiveIndex=-1, SampleCuts=-1;
             public Vector2 SamplePoint;
@@ -887,8 +888,22 @@ namespace Siltline
             var f=groups[group.Id][member];
             // Labels, selection and follow use the displayed person. The
             // trailing simulation anchor stays available to the ground solve.
-            return f.InTransfer && f.Placed && !f.CarryHidden ? f.Load.Marker(f) : f.DisplayPoint;
+            return f.CarryMarker ?? f.DisplayPoint;
         }
+
+        internal Vector2 LocateMember(Group group,int member)
+        {
+            ref readonly var report=ref group.Reports[member];
+            // A vacancy can already have a new occupant before the next report.
+            if (!report.CanFollow) return report.Position;
+            if (group.Id<groups.Count)
+            {
+                var f=groups[group.Id][member];
+                if (f.Person.Key==report.Key && f.CarryMarker is Vector3 marker) return marker.Ground();
+            }
+            return game.FriendlyMotion(group,member,1).Position;
+        }
+
         public int VisibleGroups => groups.Count;
         public static float Radius(Group group) => group.Role switch
         {
