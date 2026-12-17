@@ -208,6 +208,8 @@ namespace Siltline
             bool main=play.Menu==Panel.Main;
             bool mode=action is Action.Setup or Action.Lan;
             var box=new Rect(x,y,main ? 462 : 392,mode ? 80 : index==0 ? 62 : 46);
+            // Pause links never overlap. Highlight the new bounds on the first draw after a menu change.
+            if (!main && box.Contains(mouse)) hover=(action,id);
             bool hot=Hitbox(box,action,id:id);
             if (focused) ActionBand(box,hot);
             else if (mode || hot) ControlFace(box,hot);

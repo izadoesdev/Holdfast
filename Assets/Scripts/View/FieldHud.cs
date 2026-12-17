@@ -462,9 +462,7 @@ namespace Siltline
             }
             else if (vertexCount>0) sheetMesh.RecalculateBounds();
             canvasRenderer.SetMesh(sheetMesh);
-            // The first draw after a layout change suppresses hover until its hits exist.
             drawnPause=PauseKey;
-            if (drawnPause.HasValue && hover!=Hit(play.Pointer,out _)) drawnPause=null;
             BuildMs = FieldGame.Elapsed(ref started);
             Timings.Add(Timings.Part.Hud,BuildMs);
             Timings.Add(Timings.Part.View,BuildMs);

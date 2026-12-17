@@ -80,6 +80,20 @@ namespace Siltline
     {
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
 
+        internal bool ShowsPauseHighlights(Action pointed)
+        {
+            bool Face(Action action,Color32 tint)
+            {
+                var box=hits.First(hit=>hit.action==action).rect;
+                var a=new Vector3(box.x*Scale,-box.y*Scale);
+                var b=new Vector3(box.xMax*Scale,-box.yMax*Scale);
+                for (int i=0;i<vertexCount;i+=4)
+                    if (positions[i]==a && positions[i+2]==b && tints[i].Equals(tint)) return true;
+                return false;
+            }
+            return Face(Action.Back,amber) && Face(pointed,raised);
+        }
+
         internal void CheckCounterSeparation()
         {
             for (int a=0;a<shownCount;a++)
@@ -945,20 +959,38 @@ namespace Siltline
                     Require(dirty ? null : "Pause hover did not redraw");
                 }
                 finally { hud.UnregisterDirtyVerticesCallback(Redraw); }
+                IEnumerator ReturnToPause(Action pointed)
+                {
+                    var still=field.Pointer;
+                    var escape=Escape();
+                    // Inspect both the opening draw and the retained one on key release.
+                    while (escape.MoveNext())
+                    {
+                        yield return escape.Current;
+                        Canvas.ForceUpdateCanvases();
+                        Require(field.Menu==Panel.Pause && field.Pointer==still && hud.Hit(still,out _)==(pointed,0) &&
+                            hud.FocusedMenuAction==Action.Back && hud.ShowsPauseHighlights(pointed) ?
+                            null : $"Pause lost keyboard focus or stationary hover over {pointed}");
+                    }
+                }
                 yield return Click(mouse,hud.ControlCenter(Action.Options));
                 Require(field.Menu==Panel.Options?null:"Settings should open from pause");
                 steady("Settings");
-                yield return Escape();
-                Require(field.Menu==Panel.Pause?null:"Settings should return to pause");
+                yield return ReturnToPause(Action.Options);
                 yield return Click(mouse,hud.ControlCenter(Action.Restart));
                 Require(field.Menu==Panel.Confirm?null:"Restart should require confirmation");
                 steady("Restart confirmation");
-                yield return Escape();
+                yield return ReturnToPause(Action.Restart);
                 Require(field.Menu==Panel.Pause && tick>0 && field.Game.Ticks==tick?null:"Pause navigation advanced the match");
+                yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
+                Require(hud.FocusedMenuAction==Action.Options ? null : "Stationary hover took keyboard focus");
                 yield return Escape();
                 Require(field.Menu==Panel.Field && !field.Paused?null:"Escape should resume the battle");
                 steady("Resume");
                 field.Act(Action.Pause);
+                yield return ReturnToPause(Action.Restart);
+                yield return Escape();
+                steady("Reopen pause");
                 yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 Require(hud.Keys && hud.Tab==2?null:"Recruit heading did not show numbered orders");
                 var company=field.Game.Company;
@@ -985,8 +1017,7 @@ namespace Siltline
                 Require(field.Menu==Panel.Pause?null:"Sidebar menu unavailable over map");
                 yield return Click(mouse,hud.ControlCenter(Action.Leave));
                 Require(field.Menu==Panel.Leave?null:"Leave should require confirmation");
-                yield return Escape();
-                Require(field.Menu==Panel.Pause?null:"Cancel leave should return to pause");
+                yield return ReturnToPause(Action.Leave);
                 yield return Click(mouse,hud.ControlCenter(Action.Back));
                 Require(field.Menu==Panel.Field && hud.ExpandedMap && field.Paused?null:"Lost map or manual pause");
                 field.Act(Action.Chart);
