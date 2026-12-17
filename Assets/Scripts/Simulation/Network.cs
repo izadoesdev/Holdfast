@@ -98,7 +98,7 @@ namespace Siltline
         {
             if (warmed) return;
             warmed=true;
-            var f=new Force(1,Company.Yard,"Warm",0);
+            var f=new Force(1,Company.Yard,"Warm",0,size:Map.Size);
             f.Sites[0].Ammo=Load;
             var run=new SupplyRun(Company.Yard);
             var post=new Site { Type=Works.ForwardBase, Side=1, Position=Company.Yard+Vector2.right*20, Name="Warm",

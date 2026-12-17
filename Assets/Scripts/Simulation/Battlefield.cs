@@ -550,9 +550,10 @@ namespace Siltline
                 bool rock = prop.model == "Stone";
                 BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size);
             }
-            // The two search sites stand on the outer relays: a farmhouse and a mill.
-            Structures.Add(new Structure(0,"Farm","Orchard",layout.relays[0],12,3.6f,Routes));
-            Structures.Add(new Structure(1,"Mill","Sawmill",layout.relays[2],-34,3.6f,Routes));
+            // The two search sites stand on the outer relays.
+            bool desert=layout.Id==District.RedSalt;
+            Structures.Add(new Structure(0,"Farm",desert ? "Well House" : "Orchard",layout.relays[0],12,3.6f,Routes));
+            Structures.Add(new Structure(1,"Mill",desert ? "Salt Works" : "Sawmill",layout.relays[2],-34,3.6f,Routes));
             foreach (var prop in enterable)
             {
                 Structures.Add(new Structure(Structures.Count,prop.model,null,

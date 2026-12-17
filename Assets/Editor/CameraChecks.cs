@@ -298,7 +298,7 @@ namespace Siltline.Editor
                 {
                     var p=points[i].Ground();
                     int row=Mathf.RoundToInt(p.y);
-                    if (row<0 || row>FieldSize.Standard.Height) continue;
+                    if (row<0 || row>field.Height) continue;
                     Require(Mathf.Abs(flow[i].y-Mathf.Max(0,-field.Bed(p)))<.001f,"river depth left the bed");
                     Require(Mathf.Abs(p.x-flow[i].w-field.Layout.middle[row])<.001f,"piers left the channel");
                     if (flow[i].z>0) wakes.Add(row);
@@ -347,12 +347,12 @@ namespace Siltline.Editor
             const int size=Landscape.Size;
             var layout=field.Layout;
             var data=Landscape.GroundBuffer();
-            var ground=new float[FieldSize.Standard.Width];
-            var water=new float[FieldSize.Standard.Width];
+            var ground=new float[field.Width];
+            var water=new float[field.Width];
             var tile=new Mesh();
             try
             {
-                foreach (int edge in new[]{0,FieldSize.Standard.Height})
+                foreach (int edge in new[]{0,field.Height})
                 {
                     int direction=edge==0 ? -1 : 1;
                     for (int row=0;row<Landscape.ApronRows;row++)
@@ -370,7 +370,7 @@ namespace Siltline.Editor
 
             void Section(int edge,int tileZ,float z)
             {
-                float centre=layout.HasRiver ? layout.middle[edge] : Middle.x;
+                float centre=layout.HasRiver ? layout.middle[edge] : field.Size.Center.x;
                 float width=layout.HasRiver ? layout.halfWidth[edge] : 0;
                 ApronProfile(points,indices,z,water);
                 bool left=false,right=false;
