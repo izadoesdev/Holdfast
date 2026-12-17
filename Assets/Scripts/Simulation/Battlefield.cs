@@ -440,17 +440,17 @@ namespace Siltline
                 }
                 Top=Mathf.Max(Top,wall[0].top);
             }
-            internal void RemoveBank(TrenchBanks.Cut cut)
+            internal void RefreshBank(TrenchBanks.Cut cut,bool keep)
             {
                 for (int i=0;i<Walls.Length;i++)
                 {
                     if (Walls[i].bank!=cut) continue;
-                    if (Walls.Length==1) Walls=null;
-                    else
-                    {
-                        Walls[i]=Walls[^1];
-                        Array.Resize(ref Walls,Walls.Length-1);
-                    }
+                    // Preserve swap-remove then append order without resizing a retained overlap.
+                    Walls[i]=Walls[^1];
+                    if (keep) Walls[^1]=cut.Wall[0];
+                    else if (Walls.Length==1) Walls=null;
+                    else if (Walls.Length==2 && Walls[0].bank is { } other) Walls=other.Wall;
+                    else Array.Resize(ref Walls,Walls.Length-1);
                     Update();
                     return;
                 }
@@ -801,22 +801,20 @@ namespace Siltline
                 EditSight(z*Width+x).AddWall(wall);
         }
 
-        // Retire both courses at a new junction without erasing independent
-        // barriers, canopy or a neighbouring run in the same metre.
+        readonly HashSet<int> bankCells=new();
+        readonly List<int> nextBankCells=new(8);
+
         internal void SetBank(TrenchBanks.Cut cut,List<TrenchBanks.Sack> bags)
         {
             if (cut.Unchanged(bags)) return;
-            foreach (int index in cut.Cells) EditSight(index).RemoveBank(cut);
-            cut.Cells.Clear();
+            bankCells.Clear();
+            nextBankCells.Clear();
             cut.Bags.Clear();
-            if (bags.Count==0) return;
             cut.Bags.AddRange(bags);
             float top=float.NegativeInfinity;
             foreach (var bag in bags)
-                top=Mathf.Max(top,bag.At.y+bag.Rise+Mathf.Abs(bag.Tilt));
-            var wall=new[]{(building:(Structure)null,top:top+.001f,bag:-1,bank:cut)};
-            foreach (var bag in bags)
             {
+                top=Mathf.Max(top,bag.At.y+bag.Rise+Mathf.Abs(bag.Tilt));
                 float dx=Mathf.Abs(bag.Along.x),dz=Mathf.Abs(bag.Along.y);
                 var extent=new Vector2(dx*bag.Half+dz*bag.Width,dz*bag.Half+dx*bag.Width)+Vector2.one*.001f;
                 var low=bag.At.Ground()-extent;
@@ -825,11 +823,21 @@ namespace Siltline
                 for (int x=Mathf.Max(0,Mathf.FloorToInt(low.x));x<=high.x && x<Width;x++)
                 {
                     int index=z*Width+x;
-                    if (cut.Cells.Contains(index)) continue;
-                    cut.Cells.Add(index);
-                    EditSight(index).AddWall(wall);
+                    if (bankCells.Add(index)) nextBankCells.Add(index);
                 }
             }
+            if (nextBankCells.Count!=0)
+            {
+                cut.Wall??=new (Structure,float,int,TrenchBanks.Cut)[1];
+                cut.Wall[0]=(null,top+.001f,-1,cut);
+            }
+            // Only new cells need another entry. Keep the survey's first-touch order.
+            foreach (int index in cut.Cells) EditSight(index).RefreshBank(cut,bankCells.Remove(index));
+            cut.Cells.Clear();
+            cut.Cells.AddRange(nextBankCells);
+            if (bankCells.Count==0) return;
+            foreach (int index in cut.Cells)
+                if (bankCells.Contains(index)) EditSight(index).AddWall(cut.Wall);
         }
 
         public void Rubble(Structure b) => Silhouette(b);

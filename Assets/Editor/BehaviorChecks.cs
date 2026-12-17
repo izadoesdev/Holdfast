@@ -1447,6 +1447,35 @@ namespace Siltline.Editor
             Check(SameShot(map,a,b).Passed && Sees(a,b) && Sees(b,a) && map.ClearWalls(a,b),
                 "a new junction left an invisible parapet or stale sight result");
 
+            // One course straddles two sight tiles. Only its right cell overlaps the next bank.
+            var stack=new TrenchBanks.Cut();
+            var neighbor=new TrenchBanks.Cut();
+            TrenchBanks.Sack Course(float y,float x=64) => new(new Vector3(x,y,160.5f),Vector2.right,.27f,0,.065f,.15f,0);
+            var left=new Vector2(63.88f,160.5f);
+            var right=new Vector2(64.12f,160.5f);
+            bool Lane(Vector2 through,float y,bool clear)
+            {
+                var p=(through-Vector2.up).World(y);
+                var q=(through+Vector2.up).World(y);
+                return Sees(p,q)==clear && Sees(q,p)==clear && map.ClearWalls(p,q)==clear;
+            }
+            map.SetBank(stack,new(){Course(.29f),Course(.44f)});
+            map.SetBank(neighbor,new(){Course(.32f,64.5f)});
+            Check(Lane(left,.44f,false) && Lane(right,.44f,false),"a stacked course missed one side of a sight tile");
+            map.SetBank(stack,new(){Course(.29f)});
+            Check(Lane(left,.44f,true) && Lane(right,.44f,true) && Lane(right,.29f,false) &&
+                Mathf.Abs(map.WallTop(left)-.356f)<.0001f && Mathf.Abs(map.WallTop(right)-.386f)<.0001f,
+                "lowering one course left its old top or lost the overlapping bank");
+            map.SetBank(stack,new(){Course(.29f,63.7f)});
+            Check(Lane(left,.29f,false) && Lane(right,.29f,true),"a shortened course closed the junction");
+            map.SetBank(stack,new(){Course(.29f),Course(.44f)});
+            Check(Lane(left,.44f,false) && Lane(right,.44f,false),"restoring the upper course left a clear tile");
+            map.SetBank(stack,new());
+            Check(float.IsNegativeInfinity(map.WallTop(left)) && Lane(right,.29f,true) && Lane(new Vector2(64.5f,160.5f),.32f,false),
+                "opening the junction retained an old wall or erased the neighboring bank");
+            map.SetBank(neighbor,new());
+            Check(float.IsNegativeInfinity(map.WallTop(right)),"a retired bank left a duplicate in the shared cell");
+
             var center=at+Vector2.right*120;
             const float yaw=37;
             game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=center,End=center,Yaw=yaw });

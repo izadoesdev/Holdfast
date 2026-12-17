@@ -71,6 +71,7 @@ namespace Siltline
             internal float Reach;
             internal readonly List<Sack> Bags=new(6);
             internal readonly List<int> Cells=new(8);
+            internal (Structure building,float top,int bag,Cut bank)[] Wall;
 
             internal bool Unchanged(List<Sack> next)
             {
