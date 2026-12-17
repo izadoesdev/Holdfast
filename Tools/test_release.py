@@ -402,6 +402,26 @@ class Release(unittest.TestCase):
             self.assertEqual({item.name: small.extractfile(item).read() for item in small if item.isfile()},
                              {"Siltline/"+name: full.read(name) for name in full.namelist()})
 
+    def test_mac_draft_reuses_only_successful_checks_for_the_same_player(self):
+        with patch.object(tool, "cmd_scenario", side_effect=tool.Failure("bad menu")) as launch:
+            with self.assertRaises(tool.Failure):
+                release_mac.checked_player()
+            launch.side_effect = None
+            first = release_mac.checked_player()
+            self.assertEqual(launch.call_args.args[0].names, ["smoke", "menus", "free"])
+            self.assertEqual(launch.call_args.args[0].app, str(tool.release_folder("mac")))
+            (tool.ROOT/"README.md").write_text("guide edit")
+            self.assertEqual(release_mac.checked_player(), first)
+            self.unity.assert_called_once()
+            self.assertEqual(launch.call_count, 2)
+            self.source.write_text("different game")
+            self.assertNotEqual(release_mac.checked_player(), first)
+            self.assertEqual(launch.call_count, 3)
+            with patch.object(release_mac, "SCENARIOS", ("free",)):
+                release_mac.checked_player()
+            self.assertEqual(launch.call_count, 4)
+            self.assertEqual(self.unity.call_count, 2)
+
     def test_mac_patch_finds_only_the_published_base(self):
         archive = self.outputs/"Siltline-mac.zip"
         old = archive.parent.parent/"Earlier"/archive.name

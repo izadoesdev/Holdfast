@@ -463,88 +463,49 @@ See the [player manual for all controls](MANUAL.md#controls), or press **F1** an
 
 ## Platform releases
 
-With the Mac IL2CPP, Windows Mono and Web modules installed, run
-`SILTLINE_PRIORITY=1 python3 Tools/siltline.py build --release --platform mac`
-and `python3 Tools/siltline.py package mac`. Repeat with `windows` and `web`.
-`Builds/Platforms` contains the unpacked Mac, Windows and Web games and
-`Siltline-<platform>.zip` archives. Keep the Windows executable with its
-data and runtime folders. Run `python3 Builds/Platforms/Web/serve_web.py`
-and open http://127.0.0.1:8080/ in a WebGL 2 desktop browser.
+### Mac patch
 
-Use `--installer` for the downloads linked from the release notes.
-The Mac disk image uses the signed app and its built-in icon. The portable
-Windows installer needs `makensis` and `7zz` (Homebrew packages `makensis`
-and `sevenzip`). It extracts into a new folder without administrator access.
-Keep the original ZIP names for games that already check for updates.
-
-For a Mac patch, start with a clean checkout and a GitHub draft targeting
-its full commit SHA. In the verification checkout, run one command.
+Use the clean verification checkout with Unity's Mac IL2CPP module and
+GitHub CLI. Point the draft for the new version at the full commit SHA.
+Run this command there, including after an interrupted upload.
 
 ```sh
 python3 Tools/release_mac.py
 ```
 
-The runner finds the last published Mac ZIP by checksum or downloads it
-once. It builds a signed universal app and checks Union, Frontier and Free
-Towns. The ZIP uploads while the disk image and patch are built. Retrying
-the same commit reuses verified outputs under `Builds/Release-<short SHA>`
-and skips matching uploads. A mismatched asset stops the release. Check
-the installer and upgrade before publishing the draft.
+The runner builds the signed universal app, checks all three factions and
+prepares the draft. Open **Holdfast-Mac.dmg** and check the upgrade from
+the previous release before publishing. Keep the **Siltline-mac.zip** name
+for existing players.
 
-For repeat releases, use `--reuse` on both steps from the first run.
+The runner uses `Builds/Release-v<version>`. It reuses passed checks only
+for the same verified build and scenario list. A guide edit can reuse the
+game. Changing the game reruns the checks. The ZIP uploads while the disk
+image and update are prepared. Matching uploads stay in place. Inspect
+the draft if an existing file has a different checksum.
 
-```sh
-SILTLINE_PRIORITY=1 python3 Tools/siltline.py build --release --platform windows --reuse &&
-python3 Tools/siltline.py package windows --reuse --installer
-```
+<details>
+<summary>Local packages, Windows and Web</summary>
 
-Substitute `mac` for the disk image. Omit `--installer` for `web`.
-Matching inputs and player files skip Unity. A matching verified ZIP
-skips compression too. If packaging reports
-stale files, rerun both steps. Rebuilds with `--reuse` keep the last player
-in place until success. Modified or untracked old output is saved under
-`Builds/Platforms/.previous-*` for manual removal after verification.
-
-Add `--small` on the Mac to repack the same desktop game as a smaller
-`.tar.xz`. With `--reuse`, unchanged archives skip compression. The
-filename includes the first 16 characters of the ZIP's SHA-256 digest.
-Keep it intact so the updater can match the two files.
-
-On Mac, the updater tries filesystem compression for newly unpacked
-game data. It keeps a compressed file only when its contents match and
-it uses less disk space. For a manual install on APFS, you can also
-store a compressed copy of the app.
-From the folder containing the extracted app, choose an empty destination
-and run the following with Apple's built-in archive tool.
+Install the Unity module for the target. For a local Mac package, run
 
 ```sh
-mkdir Small && aa archive -D Holdfast.app -a raw | aa extract -d Small -afsc lzfse -afsc-all
+python3 Tools/siltline.py build --release --platform mac --reuse &&
+python3 Tools/siltline.py package mac --reuse --installer
 ```
 
-The copy in `Small` uses filesystem compression. Compare disk usage with
-`du -sh Holdfast.app Small/Holdfast.app`. The file lengths stay the same.
+Outputs go to `Builds/Platforms`. A failed rebuild leaves the last player
+in place. Modified or untracked outputs are preserved in `.previous-*`
+folders. For a smaller update add `--previous <published ZIP>` to the
+package command, keeping the old ZIP outside the output folder.
+`--small` also produces a digest-named `.tar.xz` for compatible clients.
 
-For desktop updates, pass the previous published ZIP for the same platform
-when packaging the new build. Keep that ZIP outside the output folder.
+For Windows use `windows` in both commands. The portable installer needs
+`makensis` and `7zz` (Homebrew packages `makensis` and `sevenzip`). Keep
+the executable, data and runtime folders together. For Web use `web`,
+omit `--installer` and follow the [Web instructions](Tools/Web-README.md).
 
-```sh
-python3 Tools/siltline.py package mac --reuse --installer --small --previous Builds/Release120Final/Siltline-mac.zip
-python3 Tools/siltline.py package windows --reuse --installer --small --previous Builds/Release120Final/Siltline-windows.zip
-```
-
-With `--reuse`, the packager can skip building the patch when both ZIPs
-and the patch still match their recorded SHA-256 hashes. Replacing the
-previous ZIP with a different build of the same version invalidates the patch.
-
-Publish the installer, ZIP and any matching update for each shipping platform. The extra compressed archive is optional. The updater checks the installed
-version and the ZIP's digest, then verifies the selected file independently.
-The packager omits unchanged resources and splits changed Unity resources
-into blocks. It sends each missing block once, even when it occurs in several
-places. The installer rebuilds both resources in staging and verifies their
-SHA-256 hashes before replacing the game. The packager skips a patch
-that would be as large as the ZIP. Clients through 1.1.0 use the ZIP.
-Version 1.1.1 also understands patches. The new updater can use the
-`.tar.xz` when the system supports it.
+</details>
 
 ## Reports and decisions
 
