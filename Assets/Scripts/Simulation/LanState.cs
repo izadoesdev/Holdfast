@@ -299,7 +299,7 @@ namespace Siltline
             {
                 Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
-                Add(report.Building); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
+                Add(report.Building); Add(report.Post); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
                 Add((int)report.Stance); Add(report.Strain); Add(report.Pinned); Add(report.UnderFire);
                 Add(report.Ammo); Add(report.Reserve);
                 if (report.PostOrder>=0)

@@ -1054,6 +1054,7 @@ namespace Siltline
         // stairs or on the upper floor of a farmhouse or mill.
         public float Lift { get; private set; }
         public bool AtPost => Inside && hall.Count == 0 && !exiting && !Meeting && Post >= 0;
+        internal int ReportedPost => AtPost ? Post : -1;
         internal bool Meeting { get; private set; }
         internal bool AtDoorway => Meeting && hall.Count==0;
         internal bool SeekingEntry => Mobile && HasTeamOrder && Team.Accepted.Kind==Intent.Garrison &&

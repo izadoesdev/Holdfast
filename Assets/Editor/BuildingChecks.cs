@@ -250,7 +250,11 @@ namespace Siltline.Editor
             Require(enemy.low.Position==enemy.high.Position && down.Sees(map,enemy.low) && !down.Sees(map,enemy.high) &&
                 new Look(own.high,tick).Sees(map,enemy.high),"street slits did not separate the two floors");
             int lower=enemy.low.Post;
+            var beforeExit=new PersonReport(enemy.low,tick);
             enemy.low.LeaveRoom(map);
+            Require(beforeExit.Post==lower && new PersonReport(enemy.low,tick).Post<0 &&
+                new PersonReport(enemy.high,tick).Post==enemy.high.Post && enemy.high.Post!=lower,
+                "roll call confused two floors or reported a departing watch");
             for (int i=0;i<200 && enemy.low.Inside;i++) enemy.low.Step(map,++tick);
             own.high.See(enemy.high,tick);
             var upper=own.high.Seen.Value;

@@ -313,6 +313,7 @@ namespace Siltline
         internal readonly PersonalKit Kit;
         public readonly Disposition Temper;
         public readonly int Experience, Injuries, Building;
+        internal readonly int Post;
         internal int GradeIndex
         {
             get
@@ -399,6 +400,7 @@ namespace Siltline
             AidPercent=p.Health is Condition.Injured or Condition.Unable ?
                 (byte)Mathf.Clamp((int)(p.Aid*100),0,99) : (byte)0;
             Building = p.Inside ? p.Building.Id : -1;
+            Post = p.ReportedPost;
             IndoorPosition=p.IndoorPosition;
             Entry=p.Building?.ReportFor(p,tick) ?? default;
         }
@@ -433,7 +435,7 @@ namespace Siltline
             : this(key,at,source,position,facing,Profile.Roster[(int)shape]) {}
 
         internal Sighting(Person subject,int at,string source)
-            : this(subject.Key,at,source,subject.Position,subject.Facing,subject.Team.Stats,subject.AtPost ? subject.Post : -1) {}
+            : this(subject.Key,at,source,subject.Position,subject.Facing,subject.Team.Stats,subject.ReportedPost) {}
 
         internal Sighting(int key, int at, string source, Vector2 position, Vector2 facing, Profile stats,int post=-1)
         {
