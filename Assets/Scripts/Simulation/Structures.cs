@@ -282,18 +282,24 @@ namespace Siltline
 
         internal void SetDoor(Routes routes,Vector2 anchor) => Door=Doorstep(routes,anchor);
 
+        const float DoorClearance=1.2f;
+        internal static Vector2 RearDoor(Vector2 center,float yaw,float radius) =>
+            Footprint.ToWorld(new Vector2(0,-radius-DoorClearance),center,yaw);
+
         // The nearest open ground in front of the opening that connects to the
         // rest of the district, widening out past fences, stones and trees.
         Vector2 Doorstep(Routes routes, Vector2 anchor)
         {
             if (Model=="Outpost" && routes.Reachable(Doorway,anchor,Travel.Foot)) return Doorway;
-            for (float reach = 1.2f; reach < 7; reach += .8f)
+            var first=RearDoor(Center,Yaw,Radius);
+            for (float reach = DoorClearance; reach < 7; reach += .8f)
                 for (int k = 0; k < 5; ++k)
                 {
-                    var p = FromModel(new Vector2((k+1)/2*(k%2 == 0 ? .9f : -.9f),-Radius-reach));
+                    var p = k==0 && reach==DoorClearance ? first :
+                        FromModel(new Vector2((k+1)/2*(k%2 == 0 ? .9f : -.9f),-Radius-reach));
                     if (routes.Reachable(p,anchor,Travel.Foot)) return p;
                 }
-            routes.Nearest(FromModel(new Vector2(0,-Radius-1.2f)),Travel.Foot,out var door);
+            routes.Nearest(first,Travel.Foot,out var door);
             return door;
         }
 

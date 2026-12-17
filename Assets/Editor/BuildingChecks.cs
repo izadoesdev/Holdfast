@@ -40,6 +40,14 @@ namespace Siltline.Editor
         {
             var routes=new Routes();
             var house=new Structure(0,"PostOffice","Watch",new Vector2(40,40),31,4,routes);
+            var approachPoint=Structure.RearDoor(house.Center,house.Yaw,house.Radius);
+            var anchor=new Vector2(20,20);
+            house.SetDoor(routes,anchor);
+            Require(house.Door==approachPoint,"rotated approach disagrees with placement");
+            routes.Block(approachPoint,.8f,Travel.Foot);
+            house.SetDoor(routes,anchor);
+            Require(house.Door!=approachPoint && routes.Reachable(house.Door,anchor,Travel.Foot),
+                "blocked entry lost its alternate approach");
             int roof=-1;
             for (int i=0;i<house.Capacity;i++)
             {
