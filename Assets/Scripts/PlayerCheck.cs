@@ -3172,6 +3172,10 @@ namespace Siltline
             var outward=(house.Door-house.Center).normalized.World(0);
             float ground=game.Map.Natural(house.Center);
             Vector3 Front(float x,float y) => house.ToWorld(new Vector2(x,-house.Half.y)).World(ground+y);
+            var normal=(house.ToWorld(Vector2.down)-house.Center).World(0).normalized;
+            bool Supported(float depth) => field.View.WallClearance(house.Id,Front(1,1.8f)+normal*depth,normal)>0;
+            Require(!Supported(.0025f) && Supported(.0015f) && !Supported(-.0025f) && Supported(-.0015f)
+                ? null : "Rotated plaster lost the 2 mm impact tolerance on one side");
             bool Stamp(float x,float y,float size=0,float depth=.5f)
             {
                 var p=Front(x,y);

@@ -1101,21 +1101,28 @@ namespace Siltline
             // split need not coincide, particularly after deformation.
             var ground=b.StandingLower;
             var upper=b.StandingUpper;
+            var right=Vector3.Cross(Vector3.up,normal);
             foreach (var (filter,original,_,upstairs) in b.Sections)
             {
                 if ((!ground || filter.transform!=ground.transform) && (!upper || filter.transform!=upper.transform)) continue;
                 var mesh=b.Broken.TryGetValue(filter,out var part) ? part.copy : original;
-                if (!wallTopology.TryGetValue(original,out var wallIndices))
-                    wallTopology.Add(original,wallIndices=original.triangles);
                 var cache=upstairs ? (b.UpperWall??=new()) : (b.LowerWall??=new());
                 var points=cache.Points(mesh,filter.transform.localToWorldMatrix,b.WallRevision);
-                var right=Vector3.Cross(Vector3.up,normal);
                 wallVertices.Clear();
+                int onPlane=0;
                 foreach (var point in points)
                 {
                     var d=point-at;
-                    wallVertices.Add(new Vector3(Vector3.Dot(d,right),d.y,Vector3.Dot(d,normal)));
+                    // Retain the index and use z as the on-plane flag for every incident triangle.
+                    if (Mathf.Abs(Vector3.Dot(d,normal))>.002f) wallVertices.Add(default);
+                    else
+                    {
+                        wallVertices.Add(new Vector3(Vector3.Dot(d,right),d.y,1));
+                        ++onPlane;
+                    }
                 }
+                if (onPlane<3) continue;
+                var wallIndices=wallTopology[original];
                 wallEdges.Clear();
                 bool supported=false;
                 for (int i=0;i<wallIndices.Length;i+=3)
@@ -1123,7 +1130,7 @@ namespace Siltline
                     var p=wallVertices[wallIndices[i]];
                     var q=wallVertices[wallIndices[i+1]];
                     var r=wallVertices[wallIndices[i+2]];
-                    if (Mathf.Abs(p.z)>.002f || Mathf.Abs(q.z)>.002f || Mathf.Abs(r.z)>.002f) continue;
+                    if (p.z==0 || q.z==0 || r.z==0) continue;
                     float a=Cross(p,q), c=Cross(q,r), d=Cross(r,p);
                     if (Mathf.Abs(a+c+d)<1e-7f) continue;
                     supported|=(a>=0 && c>=0 && d>=0) || (a<=0 && c<=0 && d<=0);
@@ -1167,17 +1174,25 @@ namespace Siltline
             if (!renderer || !renderer.TryGetComponent<MeshFilter>(out var filter)) return;
             var mesh=filter.sharedMesh;
             if (!mesh || !mesh.isReadable || mesh.subMeshCount!=1) return;
+            if (!wallTopology.TryGetValue(mesh,out var shell) &&
+                (renderer==b.Whole || renderer==b.Ground || renderer==b.ShellDamaged ||
+                 renderer==b.UpperShell || renderer==b.UpperDamaged))
+            {
+                shell=mesh.triangles;
+                wallTopology.Add(mesh,shell);
+                if (wallVertices.Capacity<mesh.vertexCount) wallVertices.Capacity=mesh.vertexCount;
+            }
             if (!lowWalls.TryGetValue(mesh,out var low))
             {
                 var local=b.Body.worldToLocalMatrix*filter.transform.localToWorldMatrix;
-                low=CutInterior(mesh,local,b.Data.Model,upper,room);
+                low=CutInterior(mesh,local,b.Data.Model,upper,room,shell);
                 low.UploadMeshData(true);
                 lowWalls.Add(mesh,low);
             }
             b.Sections.Add((filter,mesh,low,upper));
         }
 
-        internal static Mesh CutInterior(Mesh mesh,Matrix4x4 local,string model,bool upper,bool room)
+        internal static Mesh CutInterior(Mesh mesh,Matrix4x4 local,string model,bool upper,bool room,int[] shell=null)
         {
             float top=Structure.FloorFor(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : .58f);
             var inverse=local.inverse;
@@ -1189,7 +1204,7 @@ namespace Siltline
             // Keep the tops of the wall blocks that actually cross the cut.
             // Opposite edges meet across the FBX's split normals. A lintel
             // shares corners with both jambs, but has no sides reaching down.
-            var indices=mesh.triangles;
+            var indices=shell ?? mesh.triangles;
             var rim=new HashSet<(Vector3,Vector3)>();
             for (int i=0;i<indices.Length;i+=3)
             {
@@ -1198,6 +1213,8 @@ namespace Siltline
                 if (!above[b] && above[c] && above[a]) rim.Add((vertices[a],vertices[c]));
                 if (!above[c] && above[a] && above[b]) rim.Add((vertices[b],vertices[a]));
             }
+            // Compact only the cutaway. Impacts need the original triangles above the sill.
+            var kept=shell==null ? indices : new int[indices.Length];
             int count=0;
             for (int i=0;i<indices.Length;i+=3)
             {
@@ -1213,9 +1230,9 @@ namespace Siltline
                     var v=local.MultiplyVector(vertices[c]-vertices[a]);
                     if (Vector3.Cross(u,v).normalized.y<.999f) continue;
                 }
-                indices[count++]=a;
-                indices[count++]=b;
-                indices[count++]=c;
+                kept[count++]=a;
+                kept[count++]=b;
+                kept[count++]=c;
             }
             for (int i=0;i<vertices.Length;i++)
             {
@@ -1226,7 +1243,7 @@ namespace Siltline
             }
             var low=Object.Instantiate(mesh);
             low.vertices=vertices;
-            low.SetTriangles(indices,0,count,0);
+            low.SetTriangles(kept,0,count,0);
             return low;
         }
 
