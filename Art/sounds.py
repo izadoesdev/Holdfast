@@ -649,6 +649,16 @@ def diesel(seed, seconds, firing, bright, decay, chug, clatter, rumble_cut, whin
     return level(circular(x, "lowpass", 4200))
 
 
+def turbine(seed):
+    """Compressor whine over broadband intake and exhaust. Track clatter is independent."""
+    rng = np.random.default_rng(seed)
+    n = RATE*4
+    exhaust = circular(rng.standard_normal(n), "bandpass", (46, 280))
+    intake = circular(rng.standard_normal(n), "bandpass", (640, 2300))
+    spool = .19*tone(n, 813, 2, .005)+.09*tone(n, 1626, 2, .005)+.11*tone(n, 372, 3, .003)
+    return level(exhaust/np.std(exhaust)+(.31*intake/np.std(intake)+spool)*(1+.08*drift(rng,n,3)))
+
+
 def tracked(seed):
     """Low, uneven paired pulses under the rougher engine and transmission.
     Cyclic pitch drift avoids a stationary buzz when the vehicle is stopped."""
@@ -691,6 +701,21 @@ def tracks(seed, seconds=4.0, links=19):
     squeal = (ring(rng.standard_normal(n), 1700, 25)+.7*ring(rng.standard_normal(n), 2600, 35))*shriek
     x = loop/np.std(loop)+.8*rumble/np.std(rumble)+.24*squeal/np.std(squeal)
     return level(x)
+
+
+def rail(seed):
+    """Steel tread rumble and paired wheelset impacts at the rail joints."""
+    rng = np.random.default_rng(seed)
+    n = 4*RATE
+    rumble = circular(rng.standard_normal(n), "bandpass", (65, 430))
+    impacts = np.zeros(n)
+    size = int(.085*RATE)
+    for joint in range(5):
+        for axle in (0, .09, .36, .45):
+            at = int((joint*.8+axle)*RATE)
+            hit = knock(rng, size, 110, 500, .017)+.32*plate(rng, size, .51)*fade(size, .022)
+            strike(impacts, at, rng.uniform(.7, 1)*hit)
+    return level(rumble/np.std(rumble)+.82*impacts/np.std(impacts))
 
 
 def tyres(seed, seconds=2.0):
@@ -760,9 +785,14 @@ def fire(seed, seconds=4.0):
 
 LOOPS = {
     "EngineTrack": lambda: tracked(6000),
+    "EngineTurbine": lambda: turbine(6001),
+    "EngineCrawler": lambda: diesel(6002, 4, 54, 1100, .004, .45, 24, 190, .031),
+    "EnginePetrol": lambda: diesel(6003, 4, 82, 1020, .002, .17, 9, 300, 0),
+    "EngineBlower": lambda: diesel(6004, 4, 132, 1150, .003, .37, 30, 290, .14),
     # A wheeled truck or armoured car: lighter and rattlier, about 70 firings a second.
     "EngineTruck": lambda: diesel(6100, 3.0, 70, 1500, .003, .35, 55, 220, .05),
     "Tracks": lambda: tracks(6200),
+    "Rail": lambda: rail(6250),
     "Tyres": lambda: tyres(6300),
     "Turret": lambda: turret(6600),
     "Hydraulic": lambda: hydraulic(6700),

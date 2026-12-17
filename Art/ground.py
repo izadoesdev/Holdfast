@@ -760,8 +760,7 @@ def place_objects():
                 out[-1]["variety"]=crop
     out[:wild]=[p for p in out[:wild] if p["model"] not in ("Tuft","Brush") or
             meadow[int((NORTH-p["z"])*2),int((p["x"]+32)*2)]]
-    # Piers start at the zero contour and point towards the channel. Keep
-    # their skiffs parallel to the bank and the middle clear for river traffic.
+    # Piers start at the zero contour and point towards the channel.
     for z,side,house in [(123,1,True),(157,-1,False),(164,1,True),(243,1,False),
                          (281,1,True),(317,-1,False),(364,1,True)]:
         x=mid[z+32]+side*rad[z+32]
@@ -769,8 +768,6 @@ def place_objects():
                 abs(p["z"]-z)<2.25 and -.72<(x-p["x"])*side<4.99)]
         put("Landing",x,z,1,-90*side,-1)
         if house: out[-1]["variety"]="NetLoft" if z==123 else "Boathouse"
-        put("Landing",x-side*4.17,z,.91,180 if side<0 else 0,-1)
-        out[-1]["variety"]="Skiff"
 
     # Road furniture follows spline tangents. Keep crossroads, driveways,
     # bridge decks and existing solid scenery clear.
@@ -1217,7 +1214,7 @@ def bake():
         d.line(p,"#474e3f",round(breadth*1.82+5),joint="curve")
         d.line(p,"#e8ce96" if breadth>=4 else "#c5b592",round(breadth*1.82),joint="curve")
     for item in props:
-        if item["model"]=="Landing" and item.get("variety")!="Skiff":
+        if item["model"]=="Landing":
             a,b=plan(item["x"],item["z"])
             tip=a+13*(1 if item["yaw"]>0 else -1)
             d.line((a,b,tip,b),"#ebd69e",6)

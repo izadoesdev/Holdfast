@@ -2542,11 +2542,11 @@ namespace Siltline
         internal bool Backing => wheels.Reversing || reversePoint.HasValue && Walking && steps[cursor]==reversePoint;
         internal bool Aligning => Team.Stats.Travel==Travel.Wheel && !Walking && !Tracked && face!=Vector2.zero;
         AxleLayout Axles => Team.Vehicle.Axles;
-        float TurnRadius => Tracked ? 4.6f : Axles.Radius;
+        float TurnRadius => Tracked ? VehicleLibrary.TrackDetourRadius : Axles.Radius;
         internal float Rack => wheels.Rack;
         bool Tracked => Team.Vehicle?.Tracked==true;
         internal float Payload => Team.Role==Role.Hauler ? Mathf.Clamp01((float)Team.Reserve/Team.Capacity) : 0;
-        float ServiceBrake => Tracked ? VehicleLibrary.TrackBrake : Team.Role==Role.Hauler ? WheelSteer.TruckBrake(Payload) : VehicleLibrary.WheelBrake;
+        float ServiceBrake => Tracked ? VehicleLibrary.TrackBrake : Team.Role==Role.Hauler ? VehicleLibrary.TruckBrake(Payload) : VehicleLibrary.WheelBrake;
 
         internal Vector2 BrakePoint(Routes nav)
         {
@@ -2572,7 +2572,7 @@ namespace Siltline
                 if (next==reversePoint && Vector2.Dot(next-Position,Facing)<0)
                 {
                     float remaining=Vector2.Dot(Position-next,Facing);
-                    float limitBack=Routes.StopSpeed(remaining,ServiceBrake,1.8f*Headway);
+                    float limitBack=Routes.StopSpeed(remaining,ServiceBrake,VehicleLibrary.TrackReverseSpeed*Headway);
                     float reverseSpeed=RoadUser.ChangeSpeed(current,limitBack,VehicleLibrary.TrackThrust,ServiceBrake);
                     float reverse=Headway>0 ? Mathf.Min(remaining,reverseSpeed*Skirmish.Step) : 0;
                     var back=Position-Facing*reverse;
@@ -2651,7 +2651,7 @@ namespace Siltline
             float bend = Vector2.SignedAngle(Facing,next-Position);
             float steeringLimit=speed*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,56,Mathf.Abs(bend))));
             limit=Mathf.Min(limit,Mathf.Min(steeringLimit,speed*Headway));
-            float decel=Headway<.6f?8.5f:braking;
+            float decel=Headway<.6f ? VehicleLibrary.EmergencyBrake : braking;
             float nextSpeed=RoadUser.ChangeSpeed(current,limit,VehicleLibrary.TrackThrust,decel);
             current=Driver!=null ? Driver.CheckSpeed(current,nextSpeed,braking) : nextSpeed;
             float rate = Mathf.Lerp(Team.Vehicle.PivotRate,Team.Vehicle.MovingTurnRate,current/Team.Speed);

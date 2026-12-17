@@ -586,6 +586,18 @@ namespace Siltline.Editor
             Sample(Vector2.up,right);
             Check(Mathf.Abs(motor.Traverse-holding)<.001f && motor.Load>motor.SpeedFraction && motor.SpeedFraction>0,
                 "lost traverse or engine pickup on departure");
+
+            foreach (var order in VehicleLibrary.Deliveries)
+            {
+                var drive=order.Traction;
+                bool train=order.Route==AidRoute.Rail;
+                Check((train ? drive==VehicleLibrary.Locomotive : drive.Model=="Free"+order.Model && drive.Axles.Wheelbase>0) &&
+                    Resources.Load<AudioClip>("Field/Sounds/"+drive.Engine) && Resources.Load<AudioClip>("Field/Sounds/"+drive.RunningGear),
+                    order.Name+" has no matching motor or running gear");
+            }
+            const int stop=DeliverySchedule.TravelTicks, depart=stop+DeliverySchedule.UnloadTicks;
+            Check(FieldView.RailAt(stop)==FieldView.RailAt(depart) && FieldView.RailAt(stop-20)==FieldView.RailAt(depart+20) &&
+                FieldView.RailAt(stop-20).x<FieldView.RailAt(stop).x,"shunter moved during unloading or missed its return path");
         }
 
         public static void Run()

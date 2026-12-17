@@ -1289,7 +1289,7 @@ namespace Siltline
             var rim=new Color(.34f,.39f,.4f);
             var lamp=scouting ? new Color(.32f,.89f,1) : new Color(1,.54f,.12f);
             float rotorSpeed=Skirmish.DroneRotorSpeed(Mathf.Lerp(team.PreviousFlight,team.Flight,fraction));
-            var lean=Vector2.Lerp(team.PreviousDroneLean,team.DroneLean,fraction)*(rotorSpeed/Skirmish.DroneRotorHz);
+            var lean=Vector2.Lerp(team.PreviousDroneLean,team.DroneLean,fraction)*(rotorSpeed/VehicleLibrary.DroneRotorHz);
             float yaw=Mathf.LerpAngle(team.PreviousDroneYaw,team.DroneYaw,fraction);
             var heading=Quaternion.FromToRotation(Vector3.up,lean.World(1))*Quaternion.AngleAxis(yaw,Vector3.up);
             float size=Mathf.Clamp(pixel*18,1,4.8f);
@@ -1306,11 +1306,11 @@ namespace Siltline
                 return;
             }
             var normal=heading*Vector3.up;
-            float arm=Skirmish.DroneMotorDiagonal*.5f;
-            float span=Skirmish.DroneUnfoldedWidth*.5f-Skirmish.DroneMotorRadius;
+            float arm=VehicleLibrary.DroneMotorDiagonal*.5f;
+            float span=VehicleLibrary.DroneUnfoldedWidth*.5f-VehicleLibrary.DroneMotorRadius;
             float reach=Mathf.Sqrt(arm*arm-span*span);
-            var a=across*(Skirmish.DroneRotorDiameter*.5f);
-            var b=ahead*(Skirmish.DroneRotorDiameter*.5f);
+            var a=across*(VehicleLibrary.DroneRotorDiameter*.5f);
+            var b=ahead*(VehicleLibrary.DroneRotorDiameter*.5f);
             // Two blades fill a disc in a 1/30 s exposure. Solid blades would strobe in flight.
             float blur=Mathf.SmoothStep(0,1,rotorSpeed*2/30);
             var disc=new Color(.16f,.19f,.2f,.12f*blur);
@@ -1322,7 +1322,7 @@ namespace Siltline
                 var motor=center+(i<2 ? across : -across)*span+fore*reach;
                 var hub=motor+normal*(.04f*size);
                 Streak(motor,center+fore*.056f,toward,.017f*size,shell,rim);
-                Streak(motor,hub,toward,Skirmish.DroneMotorRadius*size,shell,rim);
+                Streak(motor,hub,toward,VehicleLibrary.DroneMotorRadius*size,shell,rim);
                 for (int j=0;j<4;j++)
                 {
                     Quad(hub,hub+a,hub+(a+b)*.7071f,hub+b,root,disc,disc,disc);
@@ -1336,9 +1336,9 @@ namespace Siltline
                 Quad(hub-blade-chord,hub-blade+chord,hub+blade+chord,hub+blade-chord,tint,tint);
             }
             // Use the folded envelope for the centre body.
-            var nose=center+ahead*(Skirmish.DroneFoldedLength*.5f);
-            var tail=center-ahead*(Skirmish.DroneFoldedLength*.5f);
-            var side=across*(Skirmish.DroneFoldedWidth*.5f);
+            var nose=center+ahead*(VehicleLibrary.DroneFoldedLength*.5f);
+            var tail=center-ahead*(VehicleLibrary.DroneFoldedLength*.5f);
+            var side=across*(VehicleLibrary.DroneFoldedWidth*.5f);
             var crown=normal*(.034f*size);
             var flank=Vector3.Dot(across,toward)<0 ? side : -side;
             bool front=Vector3.Dot(ahead,toward)<0;

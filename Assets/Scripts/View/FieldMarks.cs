@@ -546,7 +546,7 @@ namespace Siltline
                     var point=play.WorldMouse;
                     bool valid=play.Invalid==null;
                     Ring(point,Mathf.Max(1,stroke*7),stroke*2,valid ? amber : risk);
-                    if (valid) Ring(point,Skirmish.DroneRadius,stroke*2,ivory,4);
+                    if (valid) Ring(point,VehicleLibrary.DroneRadius,stroke*2,ivory,4);
                 }
             }
             if (preview)

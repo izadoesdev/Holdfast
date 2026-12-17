@@ -4,12 +4,9 @@ namespace Siltline
 {
     public sealed partial class Trenchworks
     {
-        Transform derrick, lighter, hoist, sling;
-        const float Pulley=7.8f, Rigging=1.62f, Freeboard=.68f, Bob=.038f;
-        static readonly Vector3 berth=Vale.Quay.World(0)-Vector3.right*Vale.CraneReach;
+        Transform derrick, hoist, sling;
+        const float Pulley=7.8f, Rigging=1.62f;
         static readonly Color32 pine=new(117,69,33,255), oxide=new(75,24,13,255);
-
-        static Vector3 Cleat(int side) => new(1.12f,.8f,side*3.47f);
 
         // All points in each batch are relative to its pivot. The changing
         // cable length is a transform, never a mesh rebuild.
@@ -63,15 +60,11 @@ namespace Siltline
                     Drum(new Vector3(side*postX,.25f,at),Vector3.up,.19f,.14f,steel,8);
                     Drum(new Vector3(side*postX,.35f,at),Vector3.up,.182f,.065f,frost,8,3);
                 }
-                // The line stays inside the tall cleat throughout the lighter's bob.
-                var post=new Vector3(-postX,.2f,side*2*pitch);
-                Spar(post,berth-origin+Cleat(side),.035f,ivory);
-                for (int i=0;i<3;i++)
-                    Drum(post+Vector3.up*(-.14f+i*.051f),Vector3.up,.206f,.047f,ivory);
             }
-            Freight(.8f,0,-4.9f,2.1f);
-            Freight(.8f,0,-3.75f,2.1f);
-            Freight(1.35f,.99f,-4.43f,1);
+            // One crane reach either side of the pedestal. The south stack
+            // supports the moving crate when the cable pays out.
+            Freight(0,0,-Vale.CraneReach-.56f,2.1f);
+            Freight(0,0,-Vale.CraneReach+.56f,2.1f);
             for (int i=0;i<3;i++)
             {
                 var basePoint=new Vector3(-1.4f,.46f,-4.77f+i*.82f);
@@ -87,32 +80,6 @@ namespace Siltline
             FinishSection("North quay · bonded warehouse");
 
             origin=Vector3.zero;
-            Box(0,.09f,0,2.53f,.91f,8.2f,oxide);
-            Box(0,.527f,0,2.62f,.265f,8.24f,teal);
-            Box(0,Freeboard-.05f,0,2.41f,.1f,8,wood,0);
-            for (int i=-10;i<=10;i++) Box(0,Freeboard-.008f,i*.38f,2.36f,.022f,.35f,i%3==0?wood:pine,0);
-            for (int s=-1;s<=1;s+=2)
-            {
-                Box(s*1.27f,.72f,0,.105f,.16f,8.2f,steel);
-                var cleat=Cleat(s);
-                Box(cleat.x,cleat.y,cleat.z,.13f,.26f,.4f,black);
-                for (int i=-2;i<=2;i++)
-                    Drum(new Vector3(s*1.32f,.48f,i*1.63f),Vector3.right,.235f,.15f,black);
-            }
-            Freight(0,Freeboard,-2.05f,1.82f);
-            Freight(0,Freeboard,1.96f,1.82f);
-            Box(0,1.31f,3.31f,2.14f,1.37f,1.22f,ivory);
-            Box(0,1.64f,3.31f,2.16f,.46f,1.25f,glass);
-            for (int i=-1;i<=1;i++) Box(i*.68f,1.64f,3.31f,.054f,.49f,1.28f,teal);
-            for (int side=-1;side<=1;side+=2)
-            {
-                Box(side*1.13f,1,0,.052f,.063f,5.21f,ivory);
-                for (int i=-3;i<=3;i++) Box(side*1.13f,.85f,i*.84f,.045f,.35f,.045f,steel);
-            }
-            Box(0,2.02f,3.31f,2.34f,.105f,1.4f,red);
-            Box(0,2.1f,3.31f,2.3f,.08f,1.35f,frost,3);
-            lighter=FinishSection("Timber lighter");
-
             // The jib points down local -X. Both ropes pass over the head
             // sheave, so the hook stays vertical while the carriage slews.
             Box(0,2.41f,0,2.83f,.42f,1.98f,gold);
@@ -209,15 +176,12 @@ namespace Siltline
 
         internal void HarborTime(float time)
         {
-            float bob=Bob*Mathf.Sin(time*1.84f);
-            lighter.localPosition=berth+Vector3.up*bob;
             float t=Mathf.PingPong(time,12);
             float turn=Mathf.SmoothStep(0,1,Mathf.InverseLerp(3,9,t));
             float lift=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.7f,3.5f,Mathf.Min(t,12-t)));
-            // Pay out to the lowest waterline. Only a load resting on the deck follows its motion.
-            float floor=Mathf.Lerp(Freeboard-Bob,Vale.WharfDeck,turn);
-            float height=Mathf.Max(Freeboard+bob,Mathf.Lerp(floor,3.94f,lift));
-            var rotation=Quaternion.Euler(0,90*turn,0);
+            float floor=Vale.WharfDeck+.966f*(1-turn);
+            float height=Mathf.Lerp(floor,3.94f,lift);
+            var rotation=Quaternion.Euler(0,180*turn-90,0);
             derrick.localRotation=rotation;
             var offset=rotation*Vector3.left*Vale.CraneReach;
             sling.SetLocalPositionAndRotation(Vale.Quay.World(height)+offset,rotation);

@@ -1,6 +1,6 @@
 """Free Towns volunteers in patched work coats and municipal surplus."""
 from mesh import UV_INSET, rotation
-from people import LIVERY, garment, headwear, panel, trooper
+from people import garment, headwear, panel, trooper
 from uniform import UNIFORM
 from wardrobe import FACES, option
 
@@ -180,7 +180,8 @@ class Volunteer(Workwear):
 
 
 def models():
-    for role in LIVERY:
+    from hud import FREE_INFANTRY
+    for role in FREE_INFANTRY:
         model = trooper(role,workwear=Volunteer() if role=="Line" else Workwear(role))
         model.name = "Free"+role
         model.rival = True  # Export bind pose only, sharing the regular role's clips.

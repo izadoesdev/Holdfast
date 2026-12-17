@@ -393,7 +393,7 @@ namespace Siltline
         }
 
         const float CruiseSpeed=VehicleLibrary.ConvoySpeed;
-        float ServiceBrake => WheelSteer.TruckBrake(Payload);
+        float ServiceBrake => VehicleLibrary.TruckBrake(Payload);
         const int TurnBackTicks=30*Production.TicksPerSecond;
         const int retryAfter=5*Production.TicksPerSecond;
         float bestRemaining;

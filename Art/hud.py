@@ -48,14 +48,17 @@ PORTRAITS = models+["Bust"+key for key in infantry]+[
     # Later roles go on the end, so no earlier slot moves.
     "Mortar","BustMortar","Drone","BustDrone"]
 # Free Towns use the motor pool slot for the Branik bus. Shared works
-# keep the ordinary portrait. The last four cells belong to the art collection.
+# keep the ordinary portrait. Leave retired role indices vacant.
 SHARED = {"Cut","Frame","Bunker","MGNest","Sandbags","Wire","TankTraps","Stores"}
 FREE_PORTRAITS = [
     name if name in SHARED else "FreeFieldBus" if name=="MotorPool" else
     "BustFree"+name[4:] if name.startswith("Bust") else "Free"+name
     for name in PORTRAITS
-] + ["FreeBradley","FreeMarten","FreeBowser","FreeHighland"]
-FREE_EDITOR = set(FREE_PORTRAITS)-SHARED
+]
+FREE_INFANTRY = ("Line","Scout","Medic","Engineer","Guard","AntiArmor","Drone")
+FREE_EDITOR = {"Free"+name for name in (*FREE_INFANTRY,"Warden","Mole","Hauler","FieldBus",
+                "Command","Clinic","Barracks","Watchtower","Depot","Relay","Bunkhouse")}
+FREE_EDITOR.update("BustFree"+name for name in FREE_INFANTRY)
 assert len(FREE_PORTRAITS)<=48, "portrait sheet overlaps icons"
 
 
@@ -125,6 +128,8 @@ def muster_portraits(path, names=(), sheet=None):
         sheet = load(path,MUSTER_SIZE)
     roles = {name.removeprefix("Bust").removeprefix("Free") for name in names} & set(MUSTER_ROLES)
     for i,role in enumerate(MUSTER_ROLES):
+        if path==FREE_MUSTER and role not in FREE_INFANTRY:
+            continue
         if roles and role not in roles:
             continue
         for face in range(FACES_PER_ROLE):

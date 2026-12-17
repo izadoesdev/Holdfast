@@ -281,7 +281,7 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             var team=game.StageCheck(1,Role.Drone,game.Map.Layout.home+Vector2.right*25);
             var group=game.Groups[team.Id];
-            float height=Skirmish.DroneReleaseHeight;
+            float height=VehicleLibrary.DroneReleaseHeight;
             void CheckTransfer(bool rising)
             {
                 Require(game.DronePose(group,1,out var pose),"Drone vanished during transfer");
@@ -299,7 +299,7 @@ namespace Siltline.Editor
                 game.Tick();
             }
             float cruiseTurns=team.RotorTurns-team.PreviousRotorTurns;
-            Require(group.Activity=="Scouting" && Mathf.Abs(height-Skirmish.DroneHeight)<.001f,
+            Require(group.Activity=="Scouting" && Mathf.Abs(height-VehicleLibrary.DroneHeight)<.001f,
                 "Idle team did not reach the survey height");
             Require(firstTurns>0 && firstTurns<cruiseTurns && cruiseTurns>1,"Rotors did not spin up");
             var corner=new Vector2(2,2);
@@ -344,7 +344,7 @@ namespace Siltline.Editor
                 if (group.FlightState==DroneState.Recalling) CheckTransfer(false);
                 game.Tick();
                 if (team.Flight==0 && team.PreviousFlight>0)
-                    landed=Mathf.Abs(height-Skirmish.DroneReleaseHeight)<.05f && !game.DronePose(group,1,out _) &&
+                    landed=Mathf.Abs(height-VehicleLibrary.DroneReleaseHeight)<.05f && !game.DronePose(group,1,out _) &&
                         team.RotorTurns-team.PreviousRotorTurns<cruiseTurns;
                 moved |= team.Leader.Walking;
             }
@@ -367,14 +367,14 @@ namespace Siltline.Editor
             game.AdvancePoseClock(); // Refresh the spatial index without moving the drone.
             var point=team.DronePoint;
             Require(Vector2.Dot(team.DroneLean,team.Position-point)>0,"Drone banked away from its orbit");
-            float reach=Skirmish.DroneRadius-.5f;
+            float reach=VehicleLibrary.DroneRadius-.5f;
             Require(reach>96,"Drone edge still inside the old scouting radius");
             var people=game.StageCheck(-1,Role.Medic,point).People;
             var edge=people[0];
             var outside=people[1];
             var hidden=people[2];
             edge.Position=point+Vector2.up*reach;
-            outside.Position=point+Vector2.up*(Skirmish.DroneRadius+.5f);
+            outside.Position=point+Vector2.up*(VehicleLibrary.DroneRadius+.5f);
             hidden.Position=point+Vector2.left*reach;
             foreach (var p in people)
                 Require(game.Map.Routes.Free(p.Position,Travel.Foot),"Drone range fixture needs open ground");

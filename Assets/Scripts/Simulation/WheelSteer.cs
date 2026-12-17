@@ -32,9 +32,8 @@ namespace Siltline
         // More freight slows the launch and extends the planned stop.
         // The emergency brake and the speed governor are independent.
         static float Thrust(RoadUser driver) => driver?.TruckLoad is float load
-            ? VehicleLibrary.TruckThrust/(1+.35f*load) : Acceleration;
+            ? VehicleLibrary.TruckAcceleration(load) : Acceleration;
 
-        internal static float TruckBrake(float load) => VehicleLibrary.WheelBrake/(1+.12f*load);
         internal const float RackRate=VehicleLibrary.RackRate;
         internal float Rack { get; private set; }
         internal static float TruckRadius => AxleLayout.Truck.Radius;
@@ -256,7 +255,7 @@ namespace Siltline
                 }
             }
             if (shift) limit=0;
-            float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? 8.5f : shift ? 2*brake : brake);
+            float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? VehicleLibrary.EmergencyBrake : shift ? 2*brake : brake);
             speed=driver!=null ? driver.CheckSpeed(speed,nextSpeed,brake) : nextSpeed;
             // Brake in the old gear. Traffic can check the other end only
             // after it sees the new gear on the next tick.

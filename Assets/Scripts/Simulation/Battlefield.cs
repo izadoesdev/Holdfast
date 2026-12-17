@@ -70,8 +70,6 @@ namespace Siltline
         internal static readonly Vector2 Quay=new(77.5f,154), BondStore=new(83.5f,154);
         internal static readonly Vector2 LowerLift=new(305,260), LiftTower=new(334,260), UpperLift=new(365,260);
         internal const float WharfDeck=1.32f, CraneReach=4.35f;
-        internal float LaunchDrift(float z) => Id==District.Frostmill
-            ? Mathf.SmoothStep(.27f,1.22f,Mathf.InverseLerp(6,15,Mathf.Abs(z-Quay.y))) : 1.22f;
         // Shared by the scenery and route grid. Dimensions are the solid
         // objects only; leave the space beneath wires and overhangs open.
         internal enum Fixture { Logs, Boards, Transformer, Lorry, Estate, Saloon, Stall }

@@ -3,7 +3,7 @@ from math import cos, sin, pi
 
 from free_freight import log_stack
 from free_light import cab as support_cab, chassis as support_chassis, stripes
-from machines import FieldModel, SIDES, breach, debris, fender, lights, wheels
+from machines import FieldModel, SIDES, fender, lights, wheels
 
 
 def chassis(name, w, end, r, stations, paint, belt, back):
@@ -376,62 +376,7 @@ def vans():
         yield m
 
 
-def field_bus():
-    """Branik command coach. The single rear axle sits at the hauler bogie's centre."""
-    m = FieldModel("FreeFieldBus")
-    support_chassis(m,(-2.736,2.2875),1.035,.57,.437,1.23,-4.145,4.086,1.56,
-                    "olive",(.95,1,4.242))
-    cabin(m,1.23,-4.145,4.059,1.56,3.04,.19,.064,"olive",8,"cream",entry=(-1,3))
-    m.rounded((0,.837,-4.15),(2.47,.25,.23),"alloy",.041)
-    m.rounded((0,1.214,-4.153),(1.193,.388,.082),"grille",.032)
-    lights(m,.924,1.253,-4.145)
-    m.rounded((0,2.844,-4.056),(1.41,.255,.173),"trim",.032,side={(1,0):"serial"})
-    for s in SIDES:
-        # Tied canvas shades on the last three window bays.
-        m.bar((s*1.186,1.58,2.485),(s*1.079,2.96,2.485),.08,2.96,"tarp")
-        for z in (1.056,2.011,2.966,3.921):
-            m.bar((s*1.226,1.58,z),(s*1.119,2.96,z),.036,.055,"web")
-        m.block((s*1.234,1.031,3.564),(.033,.419,.854),"louver")
-        m.detail.block((s*.947,2.912,4.066),(.19,.065,.052),"red")
-    # Stowed canvas awning over the folding door, clipped to the gutter.
-    m.lathe((-1.21,3.062,-1.88),(-1.21,3.062,1.93),
-            [(0,.103),(.04,.145),(.37,.129),(.69,.143),(.955,.149),(1,.094)],"canvasroll",12)
-    for z in (-1.64,-.44,.76,1.71):
-        m.pipe((-1.21,3.062,z-.043),(-1.21,3.062,z+.043),.155,"web",n=12)
-        m.bar((-1.003,3.022,z),(-1.212,2.931,z),.066,.092,"alloy")
-        m.detail.block((-1.356,3.062,z),(.031,.118,.122),"steel")
-    for z in (-1.373,-.41,.553):
-        m.rounded((1.237,.988,z),(.051,.524,.924),"alloy",.021)
-        m.block((1.264,.988,z),(.026,.443,.845),"panel")
-        m.detail.block((1.29,1.126,z),(.043,.058,.18),"rim")
-
-    m.rounded((0,3.226,1.139),(1.62,.314,2.53),"cream",.085)
-    for z in (.54,1.71):
-        m.pipe((0,3.38,z),(0,3.41,z),.481,"grille",n=20)
-        for i in range(-3,4):
-            m.detail.block((0,3.416,z+i*.113),(.686,.017,.028),"alloy")
-    m.lathe((0,3.078,-1.88),(0,3.615,-1.88),[(0,.53),(.37,.53),(.7,.44),
-            (.93,.26),(1,.094)],"white",20)
-    m.tube([(0,3.11,-1.39),(0,3.11,-.32),(.932,3.11,-.32),(.932,3.11,3.35)],.027,"coal")
-    # The aerial folds forward along the clear strip beside the roof fans.
-    m.rounded((.815,3.127,3.35),(.57,.156,.577),"alloy",.047)
-    m.pipe((.932,3.166,3.35),(.932,3.316,3.35),.113,"rubber")
-    m.pipe((.805,3.318,3.35),(1.059,3.318,3.35),.079,"steel",cap="alloy")
-    mast=m.joint("Mast",(.932,3.318,3.35))
-    mast.lathe(mast.pivot,(.932,3.673,3.35),
-               [(0,.081),(.37,.102),(.72,.092),(1,.062)],"steel",10)
-    mast.pipe((.932,3.493,3.35),(.932,3.569,3.35),.102,"team")
-    mast.pipe(mast.pivot,(.932,4.236,3.35),.052,"alloy",.041,n=8)
-    mast.pipe((.932,4.235,3.35),(.932,5.344,3.35),.033,"steel",.016,n=8)
-    mast.pipe((.932,4.187,3.35),(.932,4.271,3.35),.055,"team",n=8)
-    mast.pipe((.932,5.32,3.35),(.932,5.407,3.35),.031,"amber",n=8)
-    debris(m,1.25,4.16)
-    breach(m,(-.267,3.093,-.823),.671)
-    return m
-
-
 def models():
     yield from cars()
     yield from trucks()
     yield from vans()
-    yield field_bus()

@@ -1,19 +1,21 @@
 namespace Siltline
 {
-    internal enum AidRoute { Road, Rail }
-    internal enum AidLoad { People, Supplies }
+    public enum AidRoute { Road, Rail }
+    public enum AidLoad { People, Supplies }
 
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
-    internal sealed class DistrictAid
+    public sealed class DistrictAid
     {
-        internal readonly string Model, Building, Crew, Kit;
-        internal readonly string Name, BuildingName, CrewName, KitName;
-        internal readonly AidRoute Route;
-        internal readonly AidLoad Load;
-        internal int Id { get; private set; }
-        internal int Recruits => Load==AidLoad.People ? 4 : -3;
+        public readonly string Model, Building, Crew, Kit;
+        public readonly string Name, BuildingName, CrewName, KitName;
+        public readonly AidRoute Route;
+        public readonly AidLoad Load;
+        public VehicleSpec Traction => Route==AidRoute.Rail ? VehicleLibrary.Locomotive :
+            Load==AidLoad.People ? VehicleLibrary.DistrictBus : VehicleLibrary.Logger;
+        public int Id { get; private set; }
+        public int Recruits => Load==AidLoad.People ? 4 : -3;
         // One passenger takes the space of 20 supplies on the scheduled shipment.
-        internal int Stores => -20*Recruits;
+        public int Stores => -20*Recruits;
 
         DistrictAid(AidRoute route,AidLoad load,string model,string name,string building,string crew,string kit)
         {

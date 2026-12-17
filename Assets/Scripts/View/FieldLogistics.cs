@@ -143,6 +143,14 @@ namespace Siltline
         AidTrip aidTrip;
         internal Vector3? AidPosition => aidTrip!=null && game.Map.Size.Inside(aidTrip.Position.Ground())
             ? aidTrip.Position : null;
+        // The cab and its sound follow the same outbound, dwell and return clock.
+        internal static Vector3 RailAt(float tick)
+        {
+            const int tripTicks=2*DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks;
+            float leg=Mathf.SmoothStep(0,1,Mathf.Min(tick,tripTicks-tick)/DeliverySchedule.TravelTicks);
+            return Vale.Railway(Mathf.Lerp(VehicleLibrary.RailStart,VehicleLibrary.RailEnd,leg));
+        }
+
         sealed class AidTrip
         {
             public readonly DistrictAid Order;
@@ -150,7 +158,7 @@ namespace Siltline
             public Vector3 Position => body.position;
             readonly Vector2 half;
             readonly WheelBed support;
-            readonly List<(Transform pivot,float rate)> wheels=new(8);
+            readonly List<(Transform pivot,Vector3 bind,float rate)> wheels=new(12);
             Vector3 lastRail;
             float railMetres;
 
@@ -161,7 +169,7 @@ namespace Siltline
                 BindWheels(pieces);
                 if (order.Route==AidRoute.Rail)
                 {
-                    engine=view.Model("FreeShunter",side,out var locomotive);
+                    engine=view.Model(VehicleLibrary.Shunter,side,out var locomotive);
                     BindWheels(locomotive);
                     return;
                 }
@@ -179,7 +187,7 @@ namespace Siltline
                 {
                     var pivot=piece.transform;
                     if (piece.name.Contains("_Wheel") && pivot.localPosition.y>0)
-                        wheels.Add((pivot,-Mathf.Rad2Deg/pivot.localPosition.y));
+                        wheels.Add((pivot,pivot.localPosition,-Mathf.Rad2Deg/pivot.localPosition.y));
                 }
             }
 
@@ -206,32 +214,37 @@ namespace Siltline
                 }
                 else
                 {
-                    // Both vehicles wait if a blockage stops the dispatch clock.
-                    const int tripTicks=2*DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks;
-                    float tick=arrival.TripTick(fraction);
-                    float leg=Mathf.SmoothStep(0,1,Mathf.Min(tick,tripTicks-tick)/DeliverySchedule.TravelTicks);
                     // Between the viaduct and the freight sheds, before the
                     // first crossing. Follow the coupling length around bends.
-                    float x=Mathf.Lerp(-44,108,leg);
-                    var cab=Vale.Railway(x);
+                    var cab=RailAt(arrival.TripTick(fraction));
+                    float x=cab.x;
                     if (lastRail!=Vector3.zero)
                         railMetres+=(cab-lastRail).magnitude*Mathf.Sign(x-lastRail.x);
                     lastRail=cab;
                     travel=railMetres;
-                    Rail(engine,x,2.3f);
-                    x-=8.68f;
-                    for (int i=0;i<2;i++) x+=(cab-Vale.Railway(x)).magnitude-8.68f;
-                    Rail(body,x,2.88f);
+                    Rail(engine,x,VehicleLibrary.ShunterHalfBase);
+                    x-=VehicleLibrary.CoupledCentres;
+                    for (int i=0;i<2;i++) x+=(cab-Vale.Railway(x)).magnitude-VehicleLibrary.CoupledCentres;
+                    Rail(body,x,VehicleLibrary.CoachHalfBase);
                 }
-                foreach (var wheel in wheels)
-                    wheel.pivot.localRotation=Quaternion.AngleAxis(travel*wheel.rate,Vector3.right);
+                foreach (var (pivot,bind,rate) in wheels)
+                {
+                    pivot.localRotation=Quaternion.AngleAxis(travel*rate,Vector3.right);
+                    if (!engine) continue;
+                    // The rigid body spans both bogies. Follow the rail under
+                    // each wheelset independently at the ends of the grade.
+                    var car=pivot.parent;
+                    var patch=car.TransformPoint(0,0,bind.z);
+                    var rail=Vale.Railway(patch.x)+Vector3.up*VehicleLibrary.RailHeight;
+                    pivot.localPosition=bind+car.InverseTransformVector(rail-patch);
+                }
             }
 
             static void Rail(Transform car,float x,float wheelbase)
             {
                 var rear=Vale.Railway(x-wheelbase);
                 var front=Vale.Railway(x+wheelbase);
-                car.SetPositionAndRotation((rear+front)*.5f+Vector3.up*.133f,Quaternion.LookRotation(rear-front));
+                car.SetPositionAndRotation((rear+front)*.5f+Vector3.up*VehicleLibrary.RailHeight,Quaternion.LookRotation(rear-front));
             }
         }
 

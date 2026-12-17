@@ -852,7 +852,22 @@ namespace Siltline
             if (arrival.Visible)
             {
                 var at = offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
-                Add(rig,int.MaxValue,Profile.Roster[(int)Role.Hauler],new Motion(at,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline),duck);
+                var truck=Profile.Roster[(int)Role.Hauler];
+                var delivery=new Motion(at,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline);
+                var aid=game.Own.AidInTransit;
+                // A road booking replaces the truck. A rail booking accompanies it.
+                if (game.Own.RoadCarrier==null) Add(rig,int.MaxValue,truck,delivery,duck);
+                if (aid!=null)
+                {
+                    if (aid.Route==AidRoute.Rail)
+                    {
+                        var cab=FieldView.RailAt(arrival.TripTick(fraction));
+                        var step=FieldView.RailAt(arrival.TripTick(1))-FieldView.RailAt(arrival.TripTick(0));
+                        delivery=new Motion(cab.Ground(),Vector2.right,step.magnitude/Skirmish.Step,
+                            arrival.State,arrival.Loaded,idle:offline);
+                    }
+                    Add(rig,int.MaxValue/2-aid.Id,truck,delivery,duck,aid.Traction);
+                }
             }
             for (int i = 0; i < game.Sites.Count; ++i)
             {
@@ -867,10 +882,10 @@ namespace Siltline
 
         }
 
-        void Add(FieldCamera rig,int key,Profile profile,in Motion pose,float duck)
+        void Add(FieldCamera rig,int key,Profile profile,in Motion pose,float duck,VehicleSpec machine=null)
         {
             var role=profile.Family;
-            var machine=VehicleLibrary.For(profile,key<0 ? game.Foe.Faction : game.Own.Faction);
+            machine??=VehicleLibrary.For(profile,key<0 ? game.Foe.Faction : game.Own.Faction);
             var (gain,pan,distance,ground)=Place(rig,pose.Position);
             float air=Muffle(distance), level=gain*machine.Volume*duck;
             var body=Trace(pose.Position,height:1.1f);

@@ -1,3 +1,4 @@
+using static Siltline.VehicleLibrary;
 using UnityEngine;
 
 namespace Siltline
@@ -30,18 +31,7 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         internal System.Collections.Generic.List<Section> Drones => Picture(Viewer).Drones;
-        internal const float DroneRadius=144, DroneHeight=14, DroneOrbit=42, DroneOrbitRate=.28f;
-        internal const float DroneTransferSeconds=3, DroneReleaseHeight=2, DroneSpoolSeconds=.36f;
-
-        // Mavic 3 Enterprise, normal mode. Metres, metres per second and degrees.
-        internal const float DroneMotorDiagonal=.3801f, DroneRotorDiameter=.2388f;
-        internal const float DroneUnfoldedWidth=.283f, DroneFoldedLength=.221f, DroneFoldedWidth=.0963f;
-        internal const float DroneNormalSpeed=15, DroneMaxTilt=30, DroneMaxYawRate=200;
         static readonly float MaxDroneLean=Mathf.Tan(DroneMaxTilt*Mathf.Deg2Rad);
-
-        // Mavic 3M proxy: 173 blade passes per second in hover, two blades per rotor.
-        internal const float DroneRotorHz=173*.5f;
-        internal const float DroneMotorRadius=.015f; // Motor housing including the arm fairing.
         internal static float DroneRotorSpeed(float flight) =>
             Mathf.SmoothStep(0,DroneRotorHz,flight*DroneTransferSeconds/DroneSpoolSeconds);
 

@@ -1883,45 +1883,47 @@ namespace Siltline
             if (!shot.Anchored) at=body.TransformPoint(local)+normal*.035f;
         }
 
-        // The markers are siblings in the untouched prefab. Only the turret's
-        // box needs to move from vehicle space into its pivot's frame.
-        static (Bounds Box,bool Traverses)[] BindPlates(Transform body,string asset)
+        // Bounds are authored in bind space. Resolve each moving joint before
+        // the clone builds its turret, loader or excavator hierarchy.
+        static (Bounds Box,int Joint)[] BindPlates(Transform body,string asset)
         {
-            if (!body.Find(asset+"_HitHullMin")) return null;
-            var turret=body.Find(asset+"_Turret");
-            if (!turret) return null;
-            var names=new[]{"Hull","TrackL","TrackR","Engine","Turret"};
-            var plates=new (Bounds,bool)[names.Length];
-            for (int i=0;i<names.Length;i++)
+            var plates=new List<(Bounds,int)>(8);
+            string prefix=asset+"_Hit";
+            foreach (Transform min in body)
             {
-                string prefix=asset+"_Hit"+names[i];
-                var min=body.Find(prefix+"Min");
-                var max=body.Find(prefix+"Max");
-                if (!min || !max) return null;
+                string marker=min.name;
+                if (!marker.StartsWith(prefix,System.StringComparison.Ordinal) ||
+                    !marker.EndsWith("Min",System.StringComparison.Ordinal)) continue;
+                string name=marker.Substring(prefix.Length,marker.Length-prefix.Length-3);
+                var max=body.Find(prefix+name+"Max");
                 var box=new Bounds(min.localPosition,Vector3.zero);
                 box.Encapsulate(max.localPosition);
-                if (box.size.x<=0 || box.size.y<=0 || box.size.z<=0) return null;
-                bool traverses=names[i]=="Turret";
-                if (traverses) box.center-=turret.localPosition;
-                plates[i]=(box,traverses);
+                var joint=name switch
+                {
+                    "Cargo"=>body.Find(asset+"_Freight"),
+                    "Engine"=>body.Find(asset+"_Cab"),
+                    "Turret" or "Cab" or "Boom" or "Stick" or "Bucket"=>body.Find(asset+"_"+name),
+                    _=>null
+                };
+                if (joint) box.center-=joint.localPosition;
+                plates.Add((box,joint ? joint.GetSiblingIndex() : -1));
             }
-            return plates;
+            return plates.ToArray();
         }
 
         // Prefer the first incoming face. A grazing hit on the broader
         // simulation hull may miss every plate, so keep its nearest edge.
         internal static Transform PlateContact(VehicleRig rig,Vector3 from,ref Vector3 at,ref Vector3 normal)
         {
-            if (rig.Plates==null) return null;
             var travel=at-from;
             Ray Approach(Transform frame) => new(frame.InverseTransformPoint(from),frame.InverseTransformDirection(travel));
             var body=Approach(rig.Body);
             Transform part=null;
             float gap=float.PositiveInfinity, first=float.PositiveInfinity;
-            foreach (var (box,traverses) in rig.Plates)
+            foreach (var (box,frame) in rig.Plates)
             {
-                var frame=traverses ? rig.Turret : rig.Body;
-                var ray=traverses ? Approach(frame) : body;
+                if (frame==rig.Cargo && !frame.gameObject.activeSelf) continue;
+                var ray=frame==rig.Body ? body : Approach(frame);
                 var min=box.min;
                 var max=box.max;
                 for (int axis=0;axis<3;axis++)

@@ -118,13 +118,13 @@ namespace Siltline
                     var first=from+across*(side*.74f);
                     var last=to+next*(side*.74f);
                     Block((first+last)*.5f+y*.084f,(last-first)*.505f,y*.047f,across*.052f,black,2);
-                    Face((first+last)*.5f+y*.133f,(last-first)*.505f,across*.052f,y,
+                    Face((first+last)*.5f+y*VehicleLibrary.RailHeight,(last-first)*.505f,across*.052f,y,
                          new Color32(111,113,109,255),2);
                 }
                 if (i%64==63 || i==sleepers-1) FinishSection("Frostmill line "+i/64);
             }
 
-            // Riveted through truss. Keep the middle span clear for launches.
+            // Riveted through truss across the channel.
             origin=Vale.Railway(Vale.WestPier);
             var masonry=new Color32(73,77,82,255);
             float span=Vale.EastPier-Vale.WestPier;

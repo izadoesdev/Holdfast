@@ -13,7 +13,7 @@ namespace Siltline
         public static int FirstRecruits => Profile.Roster[(int)Role.Line].Personnel;
         // Allow four more seconds on either leg for the road beyond the
         // boundary. Even the shortest fleet cycle leaves the lane empty.
-        internal const int TravelTicks = 220, UnloadTicks = 60;
+        internal const int TravelTicks = VehicleLibrary.DeliveryTravelTicks, UnloadTicks = VehicleLibrary.DeliveryUnloadTicks;
         readonly Vector2 gate, bay, approach, terminus;
         internal Vector2 Approach => approach;
         int tick, due=First*20, last=-10000;

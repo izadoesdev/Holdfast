@@ -220,7 +220,7 @@ namespace Siltline
                 if (airOffset.sqrMagnitude<.0001f) { airOffset=default; centering=false; }
             }
             var station=Game.Own.Air.Station;
-            airOffset=Game.Map.Size.Clamp(station+Vector2.ClampMagnitude(airOffset,Skirmish.DroneRadius))-station;
+            airOffset=Game.Map.Size.Clamp(station+Vector2.ClampMagnitude(airOffset,VehicleLibrary.DroneRadius))-station;
         }
 
         void AirShot()

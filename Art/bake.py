@@ -23,9 +23,6 @@ import streets
 import valley
 import works
 import free_people
-import free_light
-import free_fleet
-import free_freight
 import free_works
 import free_cars
 import free_municipal
@@ -33,19 +30,15 @@ import free_rail
 
 
 def free_aid():
-    for family in (free_cars,free_municipal,free_rail):
-        for model in family.models():
-            if model.name in ("FreeDistrictBus","FreeLogger","FreePassenger","FreeFreight"):
-                model.portrait_folder = hud.FREE_PREVIEWS/family.__name__.removeprefix("free_")
-                yield model
-            elif model.name=="FreeShunter":
-                yield model
+    for model in machines.aid():
+        if model.name!="FreeShunter":
+            model.portrait_folder = hud.FREE_PREVIEWS/machines.AID[model.name]
+        yield model
 
 
 def free_machines():
-    for family in (free_light, free_freight, free_fleet, free_works):
-        yield from family.models()
-    yield free_cars.field_bus()
+    yield from machines.district()
+    yield from free_works.models()
 
 
 def rival_people():
@@ -186,7 +179,8 @@ def studio(scene):
 
 
 def muster_sheet(chosen, free=False):
-    roles = {"Free"+role if free else role for role in hud.MUSTER_ROLES}
+    roles = {"Free"+role if free else role for role in hud.MUSTER_ROLES
+             if not free or role in hud.FREE_INFANTRY}
     family = "free_people" if free else "people"
     path = hud.FREE_MUSTER if free else hud.MUSTER
     selected = roles if chosen is None or family in chosen else roles & chosen
@@ -338,7 +332,7 @@ def display_model(group, offset):
 def free_collection(scene, mat, stage):
     """Pack the whole art collection without putting display models in the player."""
     import free_civic, free_crews, free_industry, free_props, free_reserve, free_rural
-    families = (free_people, free_light, free_freight, free_fleet, free_works,
+    families = (free_people, machines, free_works,
                 free_crews, free_cars, free_municipal, free_rural, free_reserve,
                 free_rail, free_civic, free_industry, free_props)
     groups = []
@@ -346,7 +340,9 @@ def free_collection(scene, mat, stage):
         label = family.__name__.removeprefix("free_")
         row = bpy.data.collections.new(label.title())
         scene.collection.children.link(row)
-        for model in family.models():
+        for model in (machines.district() if family is machines else family.models()):
+            if model.name in machines.AID:
+                model = machines.Vehicle(model.name,model.atlas)
             group = bpy.data.collections.new(model.name)
             assert group.name==model.name, model.name
             row.children.link(group)
@@ -356,8 +352,7 @@ def free_collection(scene, mat, stage):
                 rig,rest = make_skin(model,group,paint)
                 key_motion(rig,rest,model.name.removeprefix("Free"),stand_only=True)
             else:
-                for part in model.parts:
-                    part.object(paint,group)
+                model.assemble(paint,group)
             for obj in group.objects:
                 obj.hide_render = obj.name.endswith(("_Site","_Frame","_Debris","_Breach","_LOD1"))
             bpy.context.view_layer.update()
@@ -389,6 +384,7 @@ def bake():
     if chosen is None:
         # Runtime fallback materials still use these sheets, even without a kit FBX.
         paint.paint_kit(MODELS)
+        machines.paint_fleet()
     groups = []
     rendered = []
     free_rendered = []
@@ -462,6 +458,9 @@ def save_library(scene, groups, name="Siltline", columns=8, pitch=20):
     scene.frame_set(0)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.object.select_all(action="DESELECT")
+    # Appending a vehicle also brings its preview materials. Pack only the
+    # shared atlas images used by the finished collection.
+    bpy.data.orphans_purge(do_recursive=True)
     if "FINISHED" not in bpy.ops.file.pack_all():
         raise SystemExit("Could not pack the model library")
     path = ROOT / "Art" / f"{name}.blend"

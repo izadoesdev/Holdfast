@@ -251,7 +251,7 @@ namespace Siltline.Editor
                 var f=game.Own;
                 var order=new BattleOrder(Request.Strike,value:enemy.Key){Ticket=f.Air.Ticket};
                 var at=enemy.Position;
-                enemy.Position=station+Vector2.up*(Skirmish.DroneRadius+1);
+                enemy.Position=station+Vector2.up*(VehicleLibrary.DroneRadius+1);
                 game.Headquarters.Receive(new Sighting(enemy.Key,0,"Old report",at,Vector2.left,Role.Line),0);
                 game.AirContacts(1,visible);
                 Require(!visible.Exists(p=>p.Key==enemy.Key) && !order.Apply(game).Ok,"old report gave live sight");
@@ -284,7 +284,7 @@ namespace Siltline.Editor
             }
             Require(Drawn(),"visible wreck missing");
             var spot=wreck.Position;
-            wreck.Position=station+Vector2.left*(Skirmish.DroneRadius+1);
+            wreck.Position=station+Vector2.left*(VehicleLibrary.DroneRadius+1);
             Require(!Drawn(),"wreck revealed outside view");
             wreck.Position=spot;
             Require(Drawn(),"returning wreck remained hidden");

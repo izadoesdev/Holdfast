@@ -400,7 +400,7 @@ namespace Siltline
             float heat=Mathf.Clamp01(1-v.Age/1.35f);
             if (zoom<42)
             {
-                var vertical=rig.Plates!=null && Mathf.Abs(rig.ContactFace.y)>.99f ? Vector3.forward : Vector3.up;
+                var vertical=Mathf.Abs(rig.ContactFace.y)>.99f ? Vector3.forward : Vector3.up;
                 var across=direct ? rig.ContactPart.TransformDirection(Vector3.Cross(vertical,rig.ContactFace))*scale : breach.right*scale;
                 var along=direct ? rig.ContactPart.TransformDirection(vertical)*scale : breach.forward*scale;
                 Puff(source,across*.93f,along*.68f,new Color(.023f,.017f,.012f,.84f));

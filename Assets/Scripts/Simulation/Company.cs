@@ -86,10 +86,7 @@ namespace Siltline
         };
 
         public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV;
-        public static int Durability(Role role) => role switch
-        {
-            Role.Tank=>20, Role.Warden or Role.IFV=>12, Role.AFV=>9, _=>1
-        };
+        public static int Durability(Role role) => VehicleLibrary.Durability(role);
         public float Eye => Human ? 1.59f : 2.24f;
 
         Profile(string name, string description, Travel travel, int members, int cost, float speed=0, int crew = 0, int cargo = 0, int relay = 0)
@@ -133,7 +130,7 @@ namespace Siltline
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,120,2.3f),
-            new Profile("Drones", $"Scouts a {Skirmish.DroneRadius:0} m radius while idle. Recalls the drone to move or work.", Travel.Foot,2,100,2.8f)
+            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move or work.", Travel.Foot,2,100,2.8f)
         };
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
