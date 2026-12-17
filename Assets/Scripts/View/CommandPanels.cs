@@ -1518,14 +1518,14 @@ namespace Siltline
             bool picking=play.Mode==Tool.ForceTarget;
             bool shared=!mixedFire && !picking;
             PanelPlate(row,ink);
-            var key=new Rect(row.x,row.y,104,row.height);
+            var key=new Rect(row.x,row.y,90,row.height);
             Paint(key,slate);
-            OrderLink(key,"Force target",Action.ForceTarget,"Press P, then left-click a visible enemy. You can also right-click an enemy.",
+            OrderLink(key,"Force target",Action.ForceTarget,"Press P, then left-click a visible enemy. In Select mode, right-click one directly.",
                 picking || shared && !hold && target.HasValue);
-            key=new Rect(key.xMax+2,row.y,82,row.height);
+            key=new Rect(key.xMax+2,row.y,68,row.height);
             Paint(key,slate);
             OrderLink(key,"Hold fire",Action.HoldFire,"Toggle hold fire without stopping movement   [/]",shared && hold);
-            key=new Rect(key.xMax+2,row.y,94,row.height);
+            key=new Rect(key.xMax+2,row.y,78,row.height);
             Paint(key,slate);
             OrderLink(key,"Fire at will",Action.FireAtWill,"Clear the target and resume automatic fire without changing movement   Shift+P",
                 shared && !hold && !suppress && !target.HasValue);

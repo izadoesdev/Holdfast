@@ -1320,9 +1320,9 @@ namespace Siltline
             ("Give orders",new[] {
                 ("Right-click","Move, occupy, help or target"),
                 ("Right-drag","Set arrival direction"),
-                ("P then left-click","Force target on an enemy"),
+                ("P then left-click","Force target on a visible enemy"),
                 ("/","Toggle hold fire"),
-                ("Shift+P","Fire at will, clear target"),
+                ("Shift+P","Clear target and fire at will"),
                 ("Ctrl+Click","Right-click if enabled"),
                 ("Cmd+Click","Order on Mac if enabled"),
                 ("Shift+Right-click","Run or queue help"),
