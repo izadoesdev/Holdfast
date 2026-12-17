@@ -1354,6 +1354,35 @@ namespace Siltline.Editor
                 for (int i=0;i<16;i++) Frame(aidAt,.05f);
                 Check(!aide.Helping && !treatment.enabled,"treatment continued after release");
 
+                var walker=aidTeam.People[2];
+                walker.Position=walker.Previous=aidAt+Vector2.right*5;
+                walker.Health=Condition.Injured;
+                Check(walker.Accept(game.Map,walker.Position+Vector2.up*20,1),"injured march refused");
+                int walkTick=1;
+                void Stride()
+                {
+                    walker.Previous=walker.Position;
+                    walker.Step(game.Map,++walkTick);
+                    Frame(walker.Position,Skirmish.Step);
+                }
+                for (int i=0;i<20;i++) Stride();
+                var gait=BodyAt(view.Member(game.Groups[aidTeam.Id],walker.Slot)).GetComponentInChildren<Animation>();
+                bool Playing(string clip) => gait[clip].enabled && gait[clip].weight>.99f;
+                Check(Playing("Limp") && !walker.Running &&
+                    FieldHud.Status(new PersonReport(walker,walkTick))=="Limping","wounded march missed the upright limp");
+                aidTeam.OrderedStance=Stance.Crouch;
+                for (int i=0;i<16;i++) Stride();
+                Check(Playing("CrouchWalk"),"limp overrode a low move");
+                aidTeam.OrderedStance=Stance.Prone;
+                Stride();
+                Check(walker.Stance==Stance.Prone,"limp overrode a crawl");
+                aidTeam.OrderedStance=null;
+                for (int i=0;i<24;i++) Stride();
+                Check(Playing("Limp"),"limp did not return after clearing the stance order");
+                walker.Suppress(walker.Position+Vector2.right*5,.08f,walkTick);
+                Stride();
+                Check(walker.Stance!=Stance.Stand,"wounded walker stayed upright under fire");
+
                 // These two recruits span the authored height range (0.939 to 1.061).
                 var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));
                 var target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;

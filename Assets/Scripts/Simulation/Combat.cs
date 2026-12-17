@@ -904,8 +904,11 @@ namespace Siltline
                 CoveredHere(map,Position,tick);
             bool stayLow=tick<lowUntil && !Sheltered && patient==null && Helper==null &&
                 Building==null && Team.Work==null && Team.Party<0 && !Serving;
+            // Only a quiet walk in the open can relax the injured crouch.
+            bool guardWound=Health==Condition.Injured && (!Walking || pendingFoot || InPassage || Ducked ||
+                Duty is not (Duty.Moving or Duty.Returning) || !Undisturbed(tick));
             Stance=Inside ? Stance.Crouch : (Pinned || stayLow) && !Withdrawing(tick) ? Stance.Prone :
-                alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
+                alert || Sheltered || patient!=null || guardWound || Serving ? Stance.Crouch : Stance.Stand;
             if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
                 Building!=null || Team.Party>=0 || tick<DiveUntil) return;
             if (!Sheltered) Stance=Stance.Prone;
