@@ -292,23 +292,29 @@ namespace Siltline.Editor
                 rig.Body.position=at.World(map.Natural(at));
                 rig.Deploy(Role.Mole,new Motion(unit,1,0),0,0,false,map);
                 var pad=rig.Cab.localRotation;
+                float slew=rig.Spec.Slew*Skirmish.Step;
+                Check(slew>0,"excavator has no cab slew rate");
                 unit.Team.Work=new Assignment { Type=Works.Trench, Start=at+Vector2.right*6 };
                 var cut=new Motion(unit,1,1);
                 rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
                 var first=rig.Cab.localRotation;
                 rig.Deploy(Role.Mole,cut,0,0,true,map);
-                Check(Quaternion.Angle(pad,first) is >0 and <5 && first==rig.Cab.localRotation,
+                float turnStep=Quaternion.Angle(pad,first);
+                Check(turnStep>0 && turnStep<=slew+.001f && first==rig.Cab.localRotation,
                     "cab snapped to a new cut or kept turning on pause");
-                for (int i=0;i<16;i++) rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
-                Check((rig.Bucket.position.Ground()-unit.Team.Work.Start).magnitude<.1f,
+                // Sample the wrist as soon as the cab finishes its quarter turn, before the spoil swing.
+                for (int i=1;i<Mathf.CeilToInt(90/slew) && rig.Work<1;i++)
+                    rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
+                Check(rig.Work==1 && (rig.Bucket.position.Ground()-unit.Team.Work.Start).magnitude<.1f,
                     "excavator did not reach the new cut after leaving the pad");
                 var right=rig.Cab.localRotation;
                 unit.Team.Work=new Assignment { Type=Works.Trench, Start=at+Vector2.left*6 };
                 var opposite=new Motion(unit,1,2);
                 rig.Deploy(Role.Mole,opposite,Skirmish.Step,0,true,map);
-                Check(Quaternion.Angle(right,rig.Cab.localRotation) is >0 and <15,
+                turnStep=Quaternion.Angle(right,rig.Cab.localRotation);
+                Check(turnStep>0 && turnStep<=slew+.001f,
                     "changing trench sides spun the cab in one sample");
-                for (int i=0;i<16;i++) rig.Deploy(Role.Mole,opposite,Skirmish.Step,0,true,map);
+                for (int i=1;i<Mathf.CeilToInt(180/slew);i++) rig.Deploy(Role.Mole,opposite,Skirmish.Step,0,true,map);
                 Check(rig.Bucket.position.x<at.x,"cab never reached the opposite side");
 
                 // Cancel the return to the pad after just one sample. Work

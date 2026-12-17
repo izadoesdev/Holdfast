@@ -392,7 +392,7 @@ namespace Siltline
                 }
             }
 
-            void Arm(float yaw,float raise,float bend,float curl,float travel,float dt=0)
+            float Arm(float yaw,float raise,float bend,float curl,float travel,float dt=0)
             {
                 var target=Quaternion.AngleAxis(yaw,Vector3.up);
                 // A new cut can be on the opposite side without a duty change.
@@ -407,9 +407,10 @@ namespace Siltline
                 liftRam.Align();
                 reachRam.Align();
                 curlRam.Align();
+                return travel;
             }
 
-            void MoveBucket(Vector3 target,float pitch,float travel,float dt)
+            float MoveBucket(Vector3 target,float pitch,float travel,float dt)
             {
                 // The cab slews about the chassis centre, but the boom is mounted
                 // off-centre. Keep that lateral offset when aiming the wrist.
@@ -427,7 +428,7 @@ namespace Siltline
                 float bend=Mathf.Clamp(restBend-Mathf.Acos(Mathf.Clamp(cosine,-1,1))*Mathf.Rad2Deg,-58,35);
                 var wrist=Stick.localPosition+Quaternion.AngleAxis(bend,Vector3.right)*Bucket.localPosition;
                 float raise=Mathf.Clamp(Vector3.SignedAngle(wrist,reach,Vector3.right),-29,32);
-                Arm(yaw,raise,bend,Mathf.Clamp(pitch-raise-bend,-52,66),travel,dt);
+                return Arm(yaw,raise,bend,Mathf.Clamp(pitch-raise-bend,-52,66),travel,dt);
             }
 
             internal static Vector3 PadRake(float side,float curl,float swing) =>
@@ -442,8 +443,6 @@ namespace Siltline
                 float lift=Ramp(.24f,.53f)-Ramp(.8f,1);
                 float swing=Ramp(.42f,.65f)-Ramp(.72f,.96f);
                 float curl=Ramp(.09f,.32f)-Ramp(.61f,.76f);
-                Spill=Mathf.SmoothStep(0,1,Work)*(Ramp(.64f,.71f)-Ramp(.75f,.84f));
-
                 Vector2 cut;
                 if (pose.BucketOffset is Vector2 offset)
                     cut=pose.Position+offset+Vector2.Perpendicular(offset.normalized)*(1.86f*swing);
@@ -452,7 +451,10 @@ namespace Siltline
                     // On a building pad rake a strip toward the tracks.
                     cut=Cab.parent.TransformPoint(PadRake(Boom.localPosition.x,curl,swing)).Ground();
                 }
-                MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,travel,dt);
+                // A long slew can outlast the nominal deployment stroke.
+                float moved=MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,travel,dt);
+                Work=Mathf.Lerp(Work,1,moved);
+                Spill=Mathf.SmoothStep(0,1,Work)*(Ramp(.64f,.71f)-Ramp(.75f,.84f));
             }
 
             // Consume this frame's share of the remaining stroke from the
@@ -465,6 +467,7 @@ namespace Siltline
                 {
                     armPose=target;
                     stroke=DigCycle=Spill=0;
+                    if (service) Work=0;
                 }
                 // Reversing a new slew can leave the arm fully extended while
                 // the work light is barely on. Give the fold its own full stroke.
@@ -472,9 +475,12 @@ namespace Siltline
                 float start=stroke;
                 stroke=placed ? Mathf.MoveTowards(stroke,1,step) : 1;
                 float share=stroke==1 ? 1 : Mathf.InverseLerp(Mathf.SmoothStep(0,1,start),1,Mathf.SmoothStep(0,1,stroke));
-                Work=service ? stroke : placed ? Mathf.MoveTowards(Work,0,step) : 0;
                 if (service) Dig(pose,placed ? dt : 0,map,share);
-                else Arm(0,5,0,0,share);
+                else
+                {
+                    Work=placed ? Mathf.MoveTowards(Work,0,step) : 0;
+                    Arm(0,5,0,0,share);
+                }
             }
 
             void Transfer(in Motion pose,float dt,bool placed,float collapse)
