@@ -10,9 +10,11 @@ namespace Siltline
         internal Structure Wall;
         internal Vector3 Normal, Point, Bend;
         internal const float BunkerBack=1.68f, BunkerFace=1.795f;
-        internal bool Anchored, Hull, Ground, Outside;
+        internal Person Contact;
+        internal bool Anchored, Ground, Outside;
+        internal bool Hull => Contact!=null && !Contact.Team.Stats.Human;
         internal bool Blocked => Wall!=null || Ground;
-        internal bool Passed => !Blocked && !Hull;
+        internal bool Passed => !Blocked && Contact==null;
         internal float Time;
         float after;
         Vector3 start, delta;
@@ -63,13 +65,17 @@ namespace Siltline
         // Keep the launch curve. Only the part ahead of the round can hit a
         // rebuilt wall. A vacated aim point can be passed on that same curve.
         internal static ShotPath Remaining(Battlefield map,Vector3 from,Vector3 aim,bool rocket,
-            float after,float range,Person hull=null)
+            float after,float range,Person target=null)
         {
             var travel=aim-from;
             float end=Mathf.Max(1,range/Mathf.Max(.01f,travel.magnitude));
             var path=new ShotPath { after=after, Time=rocket ? Clock(end) : end,
                 Point=aim, Bend=rocket ? Arc(travel) : default };
-            if (hull!=null) path.CheckHull(map,hull,from,aim);
+            if (target!=null)
+            {
+                if (target.Team.Stats.Human) path.CheckBody(map,target,from,aim);
+                else path.CheckHull(map,target,from,aim);
+            }
             var a=At(from,aim,path.Bend,after);
             var b=At(from,aim,path.Bend,path.Time);
             path.Find(map,from,aim,map.ShotCandidates(a.Ground(),b.Ground()),a,b);
@@ -99,13 +105,13 @@ namespace Siltline
                 if (!OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,.228f,Battlefield.BagHeight)) continue;
                 Ground=true;
                 Wall=null;
-                Hull=false;
+                Contact=null;
             }
             if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
             {
                 Ground=!Outside;
                 Wall=null;
-                Hull=false;
+                Contact=null;
                 Normal=Outside ? default : Vector3.up;
             }
             if (Blocked || Outside || Time!=1) Trim(from,Time);
@@ -131,12 +137,23 @@ namespace Siltline
             return Surface(map,from,to,lo,mid,a,m) || Surface(map,from,to,mid,hi,m,b);
         }
 
+        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim)
+        {
+            // ResolveBodies uses the same shoulder spacing and prone reach.
+            const float radius=Skirmish.BodyGap*.5f;
+            bool low=p.Stance==Stance.Prone;
+            var center=low ? p.Position-p.Facing*.28f : p.Position;
+            float top=Skirmish.BodyHeight(map,p)+(low ? .15f : .32f);
+            if (OrientedBox(from,aim,center,p.Facing,map.Elevation(p.Position),low ? .84f : radius,radius,top))
+                Contact=p;
+        }
+
         void CheckHull(Battlefield map,Person vehicle,Vector3 from,Vector3 aim)
         {
             var half=Routes.WreckSize(vehicle.Team.Role);
             float top=Mathf.Max(vehicle.Team.Stats.Eye,Skirmish.BodyHeight(map,vehicle));
             if (OrientedBox(from,aim,vehicle.Position,vehicle.Facing,map.SightBase(vehicle.Position,null),half.x,half.y,top))
-                Hull=true;
+                Contact=vehicle;
         }
 
         bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top)
@@ -291,7 +308,7 @@ namespace Siltline
             // Equal-time contacts keep original map order across cell boundaries.
             if (enter==Time && Wall!=null && Wall.Id<=b.Id) return;
             Time=enter;
-            Hull=false;
+            Contact=null;
             Wall=b;
             if (face<0) Normal=-(b.ToWorld(delta.Ground())-b.Center).World(delta.y).normalized;
             else if (face==1) Normal=VerticalNormal(enter);

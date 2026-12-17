@@ -110,10 +110,9 @@ namespace Siltline
             if (source.Strike==strike && source.Impact.Equals(Impact)) return;
             Restart=elapsed;
             Progress=path.Time>0 ? Mathf.Clamp01(after/path.Time) : 0;
-            // A vehicle moving under the same incoming round adjusts the
-            // face, without continually rescheduling the hit as it drives.
+            // Small movements change the contact without continually postponing it.
             if (path.Time<=after) FlightTicks=elapsed+1;
-            else if (strike!=Strike.Armor || source.Strike!=Strike.Armor)
+            else if (source.Strike!=strike || !Hit)
                 FlightTicks=Mathf.Max(elapsed+1,Duration(Weapon,Vector3.Distance(Muzzle,Impact)));
         }
 
@@ -1489,15 +1488,17 @@ namespace Siltline
             // Trace to the incoming face even when the chassis now overlaps
             // the old aim point. A wreck remains solid until it is removed.
             bool armor=round.intended==Strike.Armor;
-            bool vacated=round.intended==Strike.Person && round.window!=null &&
-                (after>1 || !target.AtPost || target.Building!=round.window ||
-                    (round.window.PortOrigin(target.Post)-round.aim.Ground()).sqrMagnitude>.0001f);
+            bool person=round.intended==Strike.Person;
+            bool body=person && round.window==null && target.Mobile && !target.Inside && !target.Team.Isolated;
+            bool continueRay=armor || person && (round.window==null || after>1 || !target.Mobile ||
+                !target.AtPost || target.Building!=round.window || target.Ducked ||
+                (round.window.PortOrigin(target.Post)-round.aim.Ground()).sqrMagnitude>.0001f);
             var path=ShotPath.Remaining(Map,shot.Muzzle,round.aim,shot.Weapon==Weapon.Launcher,after,
-                armor || vacated ? round.range : 0,armor && target.HullPresent(Ticks) ? target : null);
-            bool through=vacated || round.intended==Strike.Pass || armor && (!path.Hull || path.Time>1);
+                continueRay ? round.range : 0,body || armor && target.HullPresent(Ticks) ? target : null);
+            bool through=continueRay || round.intended==Strike.Pass;
             bool pass=path.Outside || through && path.Passed;
             var strike=path.Wall!=null ? Strike.Wall : path.Hull ? Strike.Armor : pass ? Strike.Pass :
-                through || path.Ground ? Strike.Ground : round.intended;
+                path.Contact!=null ? Strike.Person : through || path.Ground ? Strike.Ground : round.intended;
             // Ignore sub-millimetre jitter in flight, then publish the exact face.
             if (strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :

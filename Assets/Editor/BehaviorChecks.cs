@@ -1050,7 +1050,38 @@ namespace Siltline.Editor
             ChangingCover(flat,at);
             TurningHull(flat,at);
             CommittedFire(flat,at);
+            DivingTarget(flat,at);
             LauncherImpacts(flat,at);
+        }
+
+        static void DivingTarget(Vale flat,Vector2 at)
+        {
+            foreach (bool dive in new[]{false,true})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var map=game.Map;
+                var ruin=new Structure(map.Structures.Count,"Ruin","Rubble",at+Vector2.right*103,0,4,map.Routes);
+                map.Structures.Add(ruin);
+                var squad=game.StageCheck(-1,Role.Sniper,at+Vector2.right*90);
+                var target=squad.Leader;
+                target.Previous=target.Position=at+Vector2.right*90;
+                squad.People[1].Position=target.Position-Vector2.up*8;
+                foreach (var p in squad.People) p.NextRound=int.MaxValue;
+                var aim=target.Position.World(Skirmish.BodyHeight(map,target));
+                var shot=new Shot(at.World(2.1f),aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Person);
+                game.StageFlight(shot,target);
+                if (dive) target.Dive(map,target.Position-Vector2.up,game.Ticks);
+                else target.Position+=Vector2.up*.12f;
+                while (game.Ticks<game.Shots[0].LandingTick) game.Tick();
+                var landed=game.Shots[0];
+                Check(Mathf.Abs(landed.Impact.z-aim.z)<.001f && landed.Muzzle==shot.Muzzle,"shell followed a moving soldier");
+                if (dive)
+                    Check(target.Position.y>aim.z+3 && target.Injuries==0 && !landed.Hit &&
+                        landed.WallId==ruin.Id && landed.Impact.x>aim.x,"a clear dive did not pass the shell on to the ruin");
+                else Check(landed.Strike==Strike.Person && target.Injuries==1 && target.InjuryTick==shot.LandingTick,
+                    "an overlapping shoulder escaped or delayed the strike");
+            }
         }
 
         static void CommittedFire(Vale flat,Vector2 at)
