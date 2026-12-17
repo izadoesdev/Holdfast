@@ -819,7 +819,7 @@ namespace Siltline.Editor
             medic.Team.LastOrder=medic.Team.MarchOrder=1;
             medic.MarchGoal=medic.Position+Vector2.up*.75f;
             Check(patient.Accept(map,goal,2) && medic.Accept(map,medic.MarchGoal,1) &&
-                patient.Helper==medic && patient.Duty==Duty.Resting && !patient.Walking && !medic.Walking,
+                patient.Helper==medic && patient.Duty==Duty.Resting && patient.Goal==goal && !patient.Walking && !medic.Walking,
                 "a new post started a route during treatment");
             medic.Suppress(at+Vector2.right*20,.2f,112);
             patient.ReceiveAid(.999f);
@@ -830,12 +830,19 @@ namespace Siltline.Editor
             patient.Step(map,113);
             Check(patient.Health==Condition.Fit && patient.Helper==null && patient.Stance==Stance.Prone &&
                 patient.Position==at && !patient.Walking,"discharge resumed the march under pressure");
-            team.OrderedStance=Stance.Prone;
+            int release=patient.RestUntil;
+            team.LastOrder=team.MarchOrder=team.TrenchOrder=3;
+            patient.MarchGoal=goal=corner+Vector2.left*3.5f;
+            Check(release>114 && patient.Accept(map,goal,3) && patient.Goal==goal &&
+                patient.Duty==Duty.Resting && !patient.Walking,"a later post cut short recovery");
             int next=114;
             for (;next<=220 && !patient.Walking;next++)
             {
+                if (next==release) team.OrderedStance=Stance.Prone;
                 patient.See(new Sighting(90,next,"Contact",at+Vector2.right*20,Vector2.left,Role.Line));
                 patient.Step(map,next);
+                if (next<release) Check(patient.Position==at && !patient.Walking && patient.Stance==Stance.Prone,
+                    "a changed post lifted the patient before the helper's pressure cleared");
             }
             Check(patient.FollowingTrench && patient.Destination==goal && patient.Stance==Stance.Prone,
                 "recovery lost the trench order or stood up to resume it");
@@ -876,6 +883,24 @@ namespace Siltline.Editor
                 $"carrier reached {refuge} but left the patient on the bank at {fallen.Position}");
             Check(fallen.Aid==0 && fallen.AidFingerprint(next)!=beforePickup,
                 "a completed drop-off looked like a fresh pickup before treatment");
+
+            // A walking wound can start its own rest before the helper arrives.
+            var squad=new Section(2,1,Role.AntiArmor,"Screen",at,-1,map,60);
+            var launcher=squad.Leader;
+            var partner=squad.People[1];
+            launcher.Position=launcher.Goal=at;
+            partner.Position=partner.Goal=at+Vector2.up;
+            launcher.Wound(false,1);
+            launcher.Step(map,1);
+            Check(launcher.Duty==Duty.Resting,"walking casualty skipped the first rest");
+            partner.Assist(map,launcher,tick:2);
+            partner.Suppress(at+Vector2.right*20,.2f,2);
+            launcher.Aid=.999f;
+            partner.Step(map,2);
+            Check(launcher.Health==Condition.Fit && launcher.Stance==Stance.Prone,"late treatment raised a resting casualty");
+            launcher.Target=new Section(3,-1,Role.Tank,"Tank",at+Vector2.right*40,-1,map,80).Leader;
+            launcher.Step(map,3);
+            Check(launcher.CanShoot && launcher.Stance==Stance.Prone,"aiming overrode recovery under fire");
         }
 
         static void TrenchTraffic(Vale flat,Vector2 at)

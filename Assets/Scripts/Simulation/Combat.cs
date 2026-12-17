@@ -632,6 +632,7 @@ namespace Siltline
             }
             SetInjuryCue();
             Health=!Team.Stats.Human ? Condition.Dead : severe || Health==Condition.Injured ? Condition.Unable : Condition.Injured;
+            needsInjuryRest=Team.Stats.Human;
             Aid=lastAid=0;
             Release();
             if (Mobile) return;

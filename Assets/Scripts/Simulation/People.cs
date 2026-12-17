@@ -162,8 +162,8 @@ namespace Siltline
         int aidProgressAt, settledInjury=-1;
         bool NeedsPickup => Health==Condition.Unable && settledInjury!=Injuries;
         float aidDistance;
-        bool tending, resumeAfterAid;
-        int interruptedOrder = -1, restedInjuries, committedUntil;
+        bool tending, resumeAfterAid, needsInjuryRest;
+        int interruptedOrder = -1, committedUntil;
         int exposedSince=-1;
 
         float Composure => (Temper switch
@@ -253,8 +253,9 @@ namespace Siltline
             Goal = at;
             if (Relocate(at)) return true;
             if (!Mobile || patient!=null) return true;
-            // OnMarch can only plan the new post once the pair separates.
-            if (Helper!=null && (Duty==Duty.Resting || Helper.tending))
+            // Keep the latest post through treatment and any remaining pressure after discharge.
+            if (Helper!=null && (Duty==Duty.Resting || Helper.tending) ||
+                Duty==Duty.Resting && needsInjuryRest && TrenchDuty)
             {
                 StopAidRoute();
                 Duty=Duty.Resting;
@@ -967,13 +968,24 @@ namespace Siltline
             if (Health==Condition.Injured) Helper?.EndCarry();
             else Helper?.Release();
             Duty = AtPost ? Duty.Holding : Duty.Resting;
-            if (OnMarch) interruptedOrder=LastOrder;
-            // The helper may step after the patient. Restore mobility low
-            // before the next observation, without clearing real pressure.
-            if (!Inside && (Health==Condition.Injured || Team.OrderedStance==Stance.Prone))
-                Stance=Stance.Prone;
+            // A walking casualty may have rested before the final dose.
+            needsInjuryRest=!Inside;
+            if (!Inside)
+            {
+                // The helper can finish after the patient's turn.
+                RestAfterInjury(TreatedAt);
+                if (Health==Condition.Injured || Team.OrderedStance==Stance.Prone) Stance=Stance.Prone;
+            }
             NextCheck=0;
             StopAidRoute();
+        }
+
+        void RestAfterInjury(int tick)
+        {
+            // A sighting alone mustn't delay the march once pressure lifts.
+            if (OnMarch) interruptedOrder=LastOrder;
+            RestUntil=Mathf.Max(RestUntil,pressureUntil);
+            if (Helper!=null || tick>=0 && (tick<RestUntil || UnderFire(tick))) Stance=Stance.Prone;
         }
 
         (int routes,int cuts,int cleared)? missedRefuge;
@@ -1058,20 +1070,14 @@ namespace Siltline
             }
             bool ready=tick>=nextCover;
             React(map,tick);
-            if (resting && !Inside && (Helper!=null || Injuries>restedInjuries))
-            {
-                // A collapse already interrupted this march. A sighting alone
-                // mustn't keep the recovered walker here once pressure lifts.
-                if (OnMarch) interruptedOrder=LastOrder;
-                RestUntil=Mathf.Max(RestUntil,pressureUntil);
-                if (Helper!=null || tick<RestUntil || UnderFire(tick)) Stance=Stance.Prone;
-            }
+            bool recovering=resting && !Inside && (Helper!=null || needsInjuryRest);
+            if (recovering) RestAfterInjury(tick);
             bool alert=tick<alarmUntil || Strain>=.3f;
             if (!alert || Sheltered) exposedSince=-1;
             else if (exposedSince<0) exposedSince=tick;
             if (Inside || patient != null || Helper != null || tick < DiveUntil ||
                 Building != null || Team.Party >= 0) return;
-            if (Launcher && !Pinned && Team.Work==null && !InPassage && !pendingFoot &&
+            if (Launcher && !recovering && !Pinned && Team.Work==null && !InPassage && !pendingFoot &&
                 Duty is Duty.Waiting or Duty.Moving or Duty.Resting && tick>=ThrowUntil)
             {
                 if (tick==fallBackAt && !Sheltered && !HoldingStation && !TrenchDuty && LastOrder==Team.LastOrder)
@@ -1138,7 +1144,7 @@ namespace Siltline
             // Injury and exhaustion share one condition slot. A wounded walker
             // still needs a physical break, without losing their injury.
             bool spent = Health == Condition.Exhausted || Fatigue > .91f;
-            bool hurt = Health == Condition.Injured && Injuries > restedInjuries;
+            bool hurt = Health == Condition.Injured && needsInjuryRest;
             // Take a quiet break before exhaustion on long open legs.
             // Never search for a refuge just because the walk was long.
             bool winded=Fatigue>(Temper==Disposition.Careful ? .81f : .87f) &&
@@ -1176,7 +1182,7 @@ namespace Siltline
                 }
             }
             if (Walking && !quiet) interruptedOrder = LastOrder;
-            restedInjuries = Injuries;
+            needsInjuryRest=false;
             RestUntil = tick + Mathf.RoundToInt(105-100*Composure) + Key%19 + (hurt ? 42 : 0);
             if (!AtTrench && !Sheltered && (!spent || hurt || !quiet) && SeekRefuge(map,tick)) return;
             steps.Clear();
@@ -1251,7 +1257,7 @@ namespace Siltline
                 Fatigue < (Health == Condition.Injured ? .48f : .62f) &&
                 (Building != null || Team.Party >= 0 || Strain < RestThreshold*.55f))
             {
-                restedInjuries = Injuries;
+                needsInjuryRest=false;
                 committedUntil = tick + 100 + Key%41;
                 nextCover = Mathf.Max(nextCover,committedUntil);
                 Route(map,Goal,Team.Party >= 0 ? Duty.Returning : Duty.Moving);

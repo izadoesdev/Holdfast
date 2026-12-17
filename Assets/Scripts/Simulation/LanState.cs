@@ -66,6 +66,7 @@ namespace Siltline
         {
             var h=Skirmish.LanHash.Start;
             h.Add(NeedsPickup);
+            h.Add(needsInjuryRest);
             h.Add(resumeAfterAid);
             h.Add(patient?.Key ?? -1);
             if (patient!=null)

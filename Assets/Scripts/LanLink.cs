@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Earlier peers can keep carrying across a newly dug bank.
-        internal const uint Protocol = 0x534C0018;
+        // Earlier peers can start a new trench move before recovery ends.
+        internal const uint Protocol = 0x534C0019;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

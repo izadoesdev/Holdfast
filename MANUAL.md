@@ -121,7 +121,9 @@ Right-click a finished trench to occupy it if there's room. Drag from a
 trench to set the facing while keeping the marked positions. If a passage
 closes on the way, troops wait and retry from cover. A blocked medic
 leaves the casualty available to another helper. If they're already
-together, the medic can treat them in place. Moving between separate
+together, the medic can treat them in place. If you change a recovering
+soldier's trench post under fire, they stay low until the pressure eases
+and then head for the latest post. Moving between separate
 trenches can take troops across open ground. To leave a trench,
 start the move on open ground. To enter an ordinary house, select
 infantry, click the house and choose **Reinforce**.
