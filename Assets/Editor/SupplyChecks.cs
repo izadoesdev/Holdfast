@@ -951,8 +951,9 @@ namespace Siltline.Editor
             // so only one half load should leave the yard, even as the second road opens.
             var pair=new Skirmish(Vale.Load());
             var first=pair.Prebuild(Works.ForwardBase);
-            var second=pair.Prebuild(Works.ForwardBase);
-            Require(first!=null && second!=null,"No room for two freight roads");
+            Require(first!=null,"No room for the first freight road");
+            var (second,post)=Network(pair,pair.Company,PostRoster.Empty);
+            post.Target=0;
             var yard=pair.Sites[0];
             yard.Ammo=2*Skirmish.Load;
             first.Target=Skirmish.Load;
@@ -971,13 +972,26 @@ namespace Siltline.Editor
                 second.Run.Cargo==0 && yard.Ammo==2*Skirmish.Load-first.Target,
                 "Released loads still counted after the field truck detached and the other road paused");
 
-            int stopIndex=pair.Sites.IndexOf(second);
-            Require(pair.CanSupplyTo(stopIndex) && !pair.CanSupplyTo(new Site { Type=Works.ForwardBase }),
+            Require(pair.CanSupplyTo(pair.Sites.IndexOf(second)) && !pair.CanSupplyTo(new Site { Type=Works.ForwardBase }),
                 "A paused supply stop disappeared or an unregistered base accepted a delivery");
-            second.Lost=true;
-            Require(!pair.CanSupplyTo(stopIndex),"Captured supply stop still marked");
-            second.Lost=false;
-            Require(pair.CanSupplyTo(stopIndex),"Recaptured supply stop never returned");
+
+            // Set up the last second of each claim and inspect the link on the ownership tick.
+            int stopIndex=pair.Sites.IndexOf(post);
+            var source=post.Parent;
+            for (int i=pair.Ticks;i<Production.TicksPerSecond-1;i++) pair.Tick();
+            var raiders=pair.StageCheck(-1,Role.Line,post.Position);
+            post.Capture=1-1f/Site.CaptureSeconds;
+            pair.Tick();
+            Require(post.Lost && !pair.CanSupplyTo(stopIndex) && post.Parent==null,
+                "Captured post kept its supply route");
+            raiders.Safe=true;
+            pair.StageCheck(1,Role.Line,post.Position);
+            post.Capture=1f/Site.CaptureSeconds;
+            Advance(pair,1);
+            pair.Company.Personnel=Profile.Roster[(int)Role.Line].Personnel;
+            Require(!post.Lost && pair.Sites[stopIndex]==post && pair.CanSupplyTo(stopIndex) &&
+                pair.Enqueue(Role.Line,post:post)==null && pair.Company.Queue[^1].Source==source,
+                "Recaptured post could not request a crew from its supply base immediately");
         }
 
         // An empty truck changing pads has no pickup to lose.

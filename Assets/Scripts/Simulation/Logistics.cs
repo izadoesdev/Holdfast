@@ -699,6 +699,8 @@ namespace Siltline
         {
             if (Ticks%20 != 0) return;
             foreach (var f in sides)
+            {
+                bool relink=false;
                 for (int id=0;id<f.Sites.Count;++id)
                 {
                     if (Rules.Towns && id==0) continue;
@@ -719,6 +721,7 @@ namespace Siltline
                     {
                         if (site.Capture > 0) continue;
                         site.Lost = false;
+                        relink|=site.Node;
                         Desk(f.Side).LogAt(Ticks,site.Name+" retaken",true,site.Position);
                         // The other command post needs a fresh observation.
                         continue;
@@ -727,6 +730,7 @@ namespace Siltline
                         Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true,site.Position);
                     if (site.Capture < 1) continue;
                     site.Lost = true;
+                    relink|=site.Node;
                     if (site.Type==Works.ForwardBase && f.DeploymentBase==id) f.SelectBase(f.Sites.IndexOf(f.Depot));
                     var captor=Desk(-f.Side);
                     captor.SiteReport(id,site.Type,site.Position,false,Ticks);
@@ -736,6 +740,9 @@ namespace Siltline
                     Desk(f.Side).LogAt(Ticks,site.Name+" lost",true,site.Position);
                     captor.LogAt(Ticks,site.Name+" taken",true,site.Position);
                 }
+                // A recaptured post can request a crew before the next staggered road review.
+                if (relink) Link(f);
+            }
         }
     }
 }
