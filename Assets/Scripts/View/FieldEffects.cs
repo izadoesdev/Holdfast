@@ -1772,7 +1772,7 @@ namespace Siltline
         // Sample the tip and its wake on the same clock, with a little lift
         // for the silhouette. Both must meet the original impact on its tick.
         internal static Vector3 RocketPoint(in Shot shot,float t) =>
-            Vector3.LerpUnclamped(shot.Muzzle,shot.Impact,t)+shot.Bend*(t*(1-t));
+            ShotPath.At(shot.Muzzle,shot.Impact,shot.Bend,t);
 
         void Launch(in Shot shot,Vector3 along,float born)
         {

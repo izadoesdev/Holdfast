@@ -640,6 +640,19 @@ namespace Siltline.Editor
             var b=P(-14,20,4);
             Check(ShotPath.First(map,a,b).Wall==barn && ShotPath.First(map,a,b,true).Wall==null,
                 "rocket hit the obstacle under its arc");
+            // At half flight the rocket has covered .41 of the horizontal leg.
+            var start=new Vector3(16.4f,1,at.y+35);
+            var end=start-Vector3.right*40;
+            var exit=ShotPath.First(map,start,end,true);
+            Check(exit.Passed(map,start) && Mathf.Abs(exit.Point.x)<.01f && Mathf.Abs(exit.Point.y-2.65f)<.01f,
+                "rocket left the map on its chord");
+            var full=new Shot(start,end,1,0,false,true,Weapon.Launcher,Strike.Pass);
+            var cut=new Shot(start,exit.Point,1,0,false,true,Weapon.Launcher,Strike.Pass,path:exit);
+            Check((FieldEffects.RocketPoint(full,.25f)-FieldEffects.RocketPoint(cut,.5f)).magnitude<.01f,
+                "rocket regained lift after clipping");
+            var landing=ShotPath.First(map,start,start+Vector3.right*40-Vector3.up*2,true);
+            Check(!landing.Passed(map,start) && landing.Wall==null && Mathf.Abs(landing.Point.y)<.01f &&
+                landing.Point.x>start.x+30,"missed rocket landed before descending");
         }
 
         static void ObstructedFire(Vale flat,Vector2 at)
@@ -653,15 +666,15 @@ namespace Siltline.Editor
             target.Position=Site(22);
             var rifle=game.StageCheck(1,Role.Line,Site(-5)).Leader;
             rifle.Position=Site(-5);
+            var round=game.StageShot(rifle,target);
+            float damage=wall.PendingDamage;
+            Check(round.Strike==Strike.Wall && damage>0 &&
+                (round.Impact.Ground()-wall.BreakOrigin).sqrMagnitude<.0001f,"rifle scar and contact disagreed");
             rifle.Team.SuppressionOrdered=true;
             var burst=game.StageShot(rifle,target);
             Check(burst.Strike==Strike.Wall && !burst.Hit && burst.WallId==wall.Id &&
-                target.Strain==0 && target.Injuries==0 && wall.PendingDamage==0,
+                target.Strain==0 && target.Injuries==0 && wall.PendingDamage==damage,
                 "covering fire pinned a distant target or changed structural damage");
-            rifle.Team.SuppressionOrdered=false;
-            var round=game.StageShot(rifle,target);
-            Check(round.Strike==Strike.Wall && wall.PendingDamage>0 &&
-                (round.Impact.Ground()-wall.BreakOrigin).sqrMagnitude<.0001f,"rifle scar and contact disagreed");
             var tank=game.StageCheck(-1,Role.Tank,Site(26)).Leader;
             tank.Position=Site(26);
             foreach (var role in new[]{Role.Tank,Role.IFV})

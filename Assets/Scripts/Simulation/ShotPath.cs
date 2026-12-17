@@ -15,6 +15,17 @@ namespace Siltline
         internal static Vector3 Arc(Vector3 travel) =>
             Vector3.up*(4*Mathf.Min(1.65f,travel.magnitude*.06f))-.36f*travel;
 
+        internal static Vector3 At(Vector3 from,Vector3 to,Vector3 bend,float t) =>
+            Vector3.LerpUnclamped(from,to,t)+bend*(t*(1-t));
+
+        void Trim(Vector3 from,float t)
+        {
+            Anchored=true;
+            Point=At(from,Point,Bend,t);
+            // Reparameterize just the flown portion, without a second lift.
+            Bend*=t*t;
+        }
+
         internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end)
         {
             var path=new ShotPath { time=1 };
@@ -37,13 +48,7 @@ namespace Siltline
                 if (near.sqrMagnitude>(b.Half+Vector2.one*.1f).sqrMagnitude) continue;
                 path.Trace(map,b,from,to);
             }
-            if (path.Wall!=null)
-            {
-                float t=path.time;
-                path.Point=Vector3.LerpUnclamped(from,to,t)+path.Bend*(t*(1-t));
-                // Keep exactly the flown part of the curve, without a second lift.
-                path.Bend*=t*t;
-            }
+            if (path.Wall!=null) path.Trim(from,path.time);
             return path;
         }
 
@@ -51,22 +56,23 @@ namespace Siltline
         // without landing. Only follow it as far as the first wall.
         internal bool Passed(Battlefield map,Vector3 from)
         {
-            var d=Point-from;
-            int steps=Mathf.Max(1,Mathf.CeilToInt(d.Ground().magnitude*2));
+            float span=(Point-from).Ground().magnitude+Bend.Ground().magnitude;
+            int steps=Mathf.Max(1,Mathf.CeilToInt(span*2));
             for (int i=1;i<=steps;i++)
             {
-                var p=from+d*((float)i/steps);
+                var p=At(from,Point,Bend,(float)i/steps);
                 bool outside=!map.Size.Inside(p.Ground());
                 if (!outside && p.y>map.Elevation(p.Ground())) continue;
                 float lo=(i-1f)/steps, hi=(float)i/steps;
                 for (int n=0;n<7;n++)
                 {
                     float t=(lo+hi)*.5f;
-                    var q=from+d*t;
-                    if (map.Size.Inside(q.Ground()) && q.y>map.Elevation(q.Ground())) lo=t;
-                    else hi=t;
+                    var q=At(from,Point,Bend,t);
+                    bool offMap=!map.Size.Inside(q.Ground());
+                    if (!offMap && q.y>map.Elevation(q.Ground())) lo=t;
+                    else { hi=t; outside=offMap; }
                 }
-                Point=from+d*lo;
+                Trim(from,lo);
                 Wall=null;
                 Normal=default;
                 return outside;
@@ -100,7 +106,7 @@ namespace Siltline
             Blocks(b,shell.floors);
             Blocks(b,shell.rooms);
             if (b.Fortification>=Structure.Fortified) Blocks(b,shell.boards);
-            if (!b.Damaged && (b.Stage==0 || (b.BreakOrigin-b.Doorway).sqrMagnitude>=4))
+            if (b.DoorRemains)
             {
                 // EntryDoor: the sliding leaves have a firing sash in each half.
                 float w=b.DoorHalfWidth, z=-h.y, y=b.Floor;

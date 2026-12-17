@@ -55,7 +55,7 @@ namespace Siltline
             public void Move(float now,float elapsed)
             {
                 var s=house.Data;
-                bool hide=s.Damaged || s.Stage>0 && (s.BreakOrigin-s.Doorway).sqrMagnitude<4;
+                bool hide=!s.DoorRemains;
                 if (hidden!=hide)
                 {
                     hidden=hide;
