@@ -222,17 +222,41 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
             var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
-            var p=game.StageCheck(-1,Role.AntiArmor,house.Door).People[0];
+            var crew=game.StageCheck(-1,Role.AntiArmor,house.Door).People;
+            var escort=crew[2];
+            escort.Position=escort.Previous=house.Door;
+            Require(escort.Hold(game.Map,house,1),"escort order refused");
+            for (int i=0;i<200 && !escort.AtPost;i++) game.Tick();
+            Require(escort.AtPost && escort.Lift==0,"escort missed the ground floor");
+            var p=crew[0];
             p.Position=p.Previous=house.Door;
             Require(p.Hold(game.Map,house,1),"launcher order refused");
-            for (int i=0;i<200 && !p.AtPost;i++) game.Tick();
-            Require(p.AtPost && p.Lift==0,"launcher missed the ground floor");
-            p.Ammo=p.Team.Reserve=0;
-            var road=house.Port(p.Post)+house.Facing(p.Post)*40;
+            var normal=house.Facing(escort.Post);
+            var road=house.Port(escort.Post)+normal*40;
             var ifv=game.StageCheck(1,Role.IFV,road).Leader;
             ifv.NextRound=int.MaxValue;
+            Require(!house.Faces(p.Post,road) && house.Response(p,game.Map,(road+normal*60,ifv.Team.Stats,ifv.Facing))<0,
+                "launcher abandoned the other wall for a distant IFV already under watch");
+            p.Facing=(ifv.Position-p.Position).normalized;
+            p.NextCheck=game.Ticks+1;
+            for (int i=0;i<20 && !p.Inside;i++) game.Tick();
+            Require(p.Inside && p.Seen?.Key==ifv.Key && p.Target==null && house.Faces(p.Post,road) && p.Post!=escort.Post,
+                "escort sight blocked a launcher window or the launcher kept a lock in the hall");
+            for (int i=0;i<320 && !p.AtPost;i++) game.Tick();
+            Require(p.AtPost && escort.AtPost,"launcher failed to reach its own window");
+            // Same wall, just beyond reach from this sash and within reach from the next.
+            var along=Vector2.Perpendicular(normal);
+            if (Vector2.Dot(along,p.Aperture-house.Center)>0) along=-along;
+            var edge=p.Aperture+normal*69+along*30;
+            int closer=house.Response(p,game.Map,(edge,ifv.Team.Stats,ifv.Facing));
+            Require(house.Faces(p.Post,edge) && (edge-p.Aperture).sqrMagnitude>p.RangeSquared &&
+                closer>=0 && (edge-house.Window(closer)).sqrMagnitude<=p.RangeSquared,
+                "launcher kept a distant view despite an open window in range");
+            p.Ammo=p.Team.Reserve=0;
+            int arrival=game.Ticks;
             for (int i=0;i<16;i++) game.Tick();
-            Require(p.Seen?.Key==ifv.Key && p.Target==null && p.FireUntil==0,"empty launcher lost sight or aimed without a round");
+            Require(p.Seen is Sighting view && view.Key==ifv.Key && view.At>arrival && p.Target==null && p.FireUntil==0,
+                "empty launcher lost sight or aimed without a round");
             p.Team.Reserve=p.Team.Stats.RoundCost;
             game.Distribute(game.Rival);
             Require(p.Ammo==1,"launcher missed the refill");

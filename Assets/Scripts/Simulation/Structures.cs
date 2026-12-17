@@ -718,9 +718,12 @@ namespace Siltline
                 return false;
             }
 
-            // Keep a useful angle. A blocked window does not count as cover
-            // just because someone else is watching from the same wall.
-            if (Covers(p,p.Post)) return -1;
+            // Keep a useful angle. An escort can report armor without covering
+            // it with a rocket, and sight can extend beyond launcher range.
+            bool InRange(Person watcher,int i) => (point-Window(i)).sqrMagnitude<=watcher.RangeSquared;
+            bool needsLauncher=p.Launcher && p.Ammo>0 && stats!=null && Profile.Armored(stats.Family);
+            bool watching=Covers(p,p.Post);
+            if (watching && (!needsLauncher || InRange(p,p.Post))) return -1;
             int changing=0, covering=0, sameSide=0;
             for (int i=0;i<Holders.Length;i++)
             {
@@ -737,7 +740,9 @@ namespace Siltline
                 }
                 if (other.Pinned || other.Meeting || other.Relief>=0) continue;
                 if (sides[i]==sides[p.Post]) ++sameSide;
-                if (Covers(other,i) && ++covering>=2) return -1;
+                if (!Covers(other,i)) continue;
+                if (needsLauncher && other.Launcher && other.Ammo>0 && InRange(other,i)) needsLauncher=false;
+                if (++covering>=2 && !needsLauncher) return -1;
             }
 
             int best=-1;
@@ -745,9 +750,11 @@ namespace Siltline
             for (int i=0;i<Holders.Length;i++)
             {
                 if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
-                if (covering>0 && sameSide==0 && sides[i]!=sides[p.Post]) continue;
+                bool canLaunch=needsLauncher && InRange(p,i);
+                if (!canLaunch && (watching || covering>=2 || covering>0 && sameSide==0 && sides[i]!=sides[p.Post])) continue;
                 float value=Vector2.Dot(facings[i],(point-Port(i)).normalized);
                 if (Level(i)==Level(p.Post)) value+=.25f;
+                if (canLaunch) value+=2;
                 if (value<=score || !Covers(p,i)) continue;
                 score=value;
                 best=i;
