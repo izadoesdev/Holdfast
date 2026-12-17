@@ -20,6 +20,7 @@ namespace Siltline.Editor
             Openings();
             SteepAngles();
             LauncherWatch();
+            WindowLaunch();
             ContactWatch(1);
             ContactWatch(-1);
             StairOrders();
@@ -215,6 +216,33 @@ namespace Siltline.Editor
             tank.Position=near;
             Require(p.AtPost && p.Lift==0 && p.Target==null && new Look(p,tick).Sees(map,tank),
                 "launcher failed to recover a clear angle downstairs");
+        }
+
+        static void WindowLaunch()
+        {
+            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
+            var p=game.StageCheck(-1,Role.AntiArmor,house.Door).People[0];
+            p.Position=p.Previous=house.Door;
+            Require(p.Hold(game.Map,house,1),"launcher order refused");
+            for (int i=0;i<200 && !p.AtPost;i++) game.Tick();
+            Require(p.AtPost && p.Lift==0,"launcher missed the ground floor");
+            p.Ammo=p.Team.Reserve=0;
+            var road=house.Port(p.Post)+house.Facing(p.Post)*40;
+            var ifv=game.StageCheck(1,Role.IFV,road).Leader;
+            ifv.NextRound=int.MaxValue;
+            for (int i=0;i<16;i++) game.Tick();
+            Require(p.Seen?.Key==ifv.Key && p.Target==null && p.FireUntil==0,"empty launcher lost sight or aimed without a round");
+            p.Team.Reserve=p.Team.Stats.RoundCost;
+            game.Distribute(game.Rival);
+            Require(p.Ammo==1,"launcher missed the refill");
+            int loaded=game.Ticks;
+            for (int i=0;i<70 && p.FireUntil==0;i++) game.Tick();
+            bool fired=false;
+            foreach (var shot in game.Shots)
+                fired|=shot.Side==p.Team.Side && shot.Tick==game.Ticks && shot.Weapon==Weapon.Launcher;
+            Require(fired && p.AtPost && p.Target==ifv && p.Ammo==0 && p.FireUntil>game.Ticks && game.Ticks-loaded>=12,
+                "window launcher skipped the kneel or failed to fire after resupply");
         }
 
         static void ContactWatch(int side)

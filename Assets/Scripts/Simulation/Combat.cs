@@ -431,7 +431,7 @@ namespace Siltline
             if (Duty!=Duty.Moving || !OnMarch || InPassage || pendingFoot ||
                 Team.Overwatch || MovingAway(tick) || TrenchDuty) return false;
             if (tick<FireUntil || tick<ThrowUntil) return true;
-            if (!CanShoot || Ammo==0 || Pinned || tick+4<NextRound) return false;
+            if (!CanShoot || Ammo==0 || Pinned || tick+(Launcher ? KneelTicks : 4)<NextRound) return false;
             if (tick<pauseUntil) return true;
             if (tick<moveUntil) return false;
             pauseUntil=tick+30;
@@ -546,7 +546,7 @@ namespace Siltline
             if (!AtPost || !Building.HasPort(Post)) { Ducked=Exposed=false; return; }
             bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
             bool firing=tick<FireUntil || tick<ThrowUntil;
-            bool aiming=Target!=null && Mathf.Max(NextRound,readyAt)-tick<=(pressed ? 3 : 8);
+            bool aiming=Target!=null && Mathf.Max(NextRound,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
             bool look=(tick+Key*13)%(pressed ? 24 : alert ? 16 : 100)<(pressed ? 8 : alert ? 9 : 32);
             if (!alert && Seen.HasValue && tick-Seen.Value.At<ContactInterval*2) look=true;
             Exposed=!Pinned && tick>=DiveUntil && (firing || aiming || look);
@@ -586,7 +586,7 @@ namespace Siltline
         bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared)
         {
             if (rangeSquared==0 || distanceSquared>rangeSquared) return false;
-            if (Launcher) return !enemy.Team.Stats.Human && enemy.Team.Side!=Team.Side;
+            if (Launcher) return Ammo>0 && !enemy.Team.Stats.Human && enemy.Team.Side!=Team.Side;
             if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
             if (NeedsGrenade(enemy)) return CanThrow(tick,distanceSquared);
             // Scouts watch and report at long range until drawn into a fight.

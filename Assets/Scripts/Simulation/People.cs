@@ -1153,10 +1153,9 @@ namespace Siltline
                 return;
             }
             if (UnderFire(tick) && Withdrawing(tick)) return;
-            // A sighting alone must not pull a stationary post off its spot,
-            // including through the ordinary exposed-walker rule below.
-            if (alert && (HoldingStation || Serving || Covering) && tick>=pressureUntil &&
-                Strain<RestThreshold && Health==Condition.Fit && Fatigue<=.91f) return;
+            // A sighting alone must not break a post or an ordered launcher sprint.
+            if (alert && (HoldingStation || Serving || Covering || Launcher && MovingAway(tick)) &&
+                tick>=pressureUntil && Strain<RestThreshold && Health==Condition.Fit && Fatigue<=.91f) return;
             if (ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
                 !HoldingStation && !InPassage && !pendingFoot &&
                 interruptedOrder!=LastOrder && tick>=committedUntil && ready &&

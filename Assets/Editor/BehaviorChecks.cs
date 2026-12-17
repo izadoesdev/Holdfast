@@ -558,6 +558,26 @@ namespace Siltline.Editor
             var paused=actor.Position;
             for (int i=0;i<38;i++) game.Tick();
             Check(actor.Position.y>paused.y+1 && actor.Goal==actor.MarchGoal,"firing lost the route");
+
+            game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            team=game.StageCheck(1,Role.AntiArmor,at);
+            actor=team.People[0];
+            StartLeg(game.Map,actor,at);
+            actor.Facing=Vector2.up;
+            team.RunOrder=team.LastOrder;
+            var ifv=game.StageCheck(-1,Role.IFV,at+Vector2.up*55).Leader;
+            ifv.NextRound=int.MaxValue;
+            for (int i=0;i<16;i++) game.Tick();
+            Check(actor.Target==ifv && actor.FireUntil==0 && actor.Duty==Duty.Moving && actor.Position.y>at.y+1,
+                "seeing an IFV interrupted a sprint or fired on the run");
+            team.RunOrder=-1;
+            actor.NextRound=game.Ticks+12;
+            for (int i=0;i<12;i++) game.Tick();
+            Check(actor.Walking && actor.Velocity.sqrMagnitude<.04f && actor.Stance==Stance.Crouch && actor.FireUntil==0,
+                "launcher missed the kneeling interval or fired before settling");
+            for (int i=0;i<24 && actor.FireUntil==0;i++) game.Tick();
+            Check(actor.FireUntil>game.Ticks && actor.Target==ifv && actor.Walking && actor.Goal==actor.MarchGoal,
+                "launcher failed to stop for an IFV or lost its route");
         }
 
         static void TeamRoles(Vale flat,Vector2 at)
