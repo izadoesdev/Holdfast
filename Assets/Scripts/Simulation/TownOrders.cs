@@ -133,7 +133,7 @@ namespace Siltline
             return index;
         }
 
-        static bool TownSection(Role role) => role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
+        static bool TownSection(Role role) => role is Role.Line or Role.Scout or Role.Guard or Role.AntiArmor or Role.Sniper;
 
         static bool TownTrip(Group g) => g.Order==Intent.Move || g.Order==Intent.Garrison && g.Target>=0;
 

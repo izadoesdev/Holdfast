@@ -90,7 +90,8 @@ namespace Siltline.Editor
             TownArrival(vale,field);
             TownPosts(vale,field);
             PitCapacity(vale,field);
-            TownRelief(vale,field);
+            TownRelief(vale,field,Faction.Union,Role.Line);
+            TownRelief(vale,field,Faction.FreeTowns,Role.Scout);
             IsolatedGuard(vale,field);
             IncomingFire(field);
             OccupiedHouse(vale,field);
@@ -469,18 +470,18 @@ namespace Siltline.Editor
                 "Roster order beat crew fit at the only usable emplacement");
         }
 
-        static void TownRelief(Vale vale,Battlefield field)
+        static void TownRelief(Vale vale,Battlefield field,Faction faction,Role role)
         {
             var town=new Town(field,2);
             var open=new Town(field,0);
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
             var desk=new CommandPost();
             var other=Register(desk,field,Role.Line,town.Center+Vector2.right*82,1);
-            var team=Register(desk,field,Role.Line,town.Center,1);
+            var team=Register(desk,field,role,town.Center,1);
             var guard=desk.Units[team.Id];
             var edge=new Structure(0,"Bunker","Edge",town.Center+Vector2.up*19.5f,0,3,new Routes(),town.Center)
                 { BuiltBy=-1 };
-            var force=new Force(-1,vale.home,"Test",0);
+            var force=new Force(-1,vale.home,"Test",0,faction:faction);
             force.Sites[0].Ammo=100;
             var ai=new Commander(force,vale.relays,new[]{edge},towns:new[]{town,open});
             Require(town.Contains(edge.Door) && !ai.CanSpare(guard,desk,1,edge),
@@ -496,7 +497,7 @@ namespace Siltline.Editor
                 }
                 desk.Receive(new RollCall(section,2),2);
             }
-            var reserve=Register(desk,field,Role.Line,Vector2.MoveTowards(open.Center,town.Center,60),2);
+            var reserve=Register(desk,field,role,Vector2.MoveTowards(open.Center,town.Center,60),2);
             var relief=desk.Units[reserve.Id];
             var truck=Register(desk,field,Role.Hauler,vale.home,2,reserve:100);
             ai.Think(desk,2,false);
@@ -504,7 +505,15 @@ namespace Siltline.Editor
                 ai.Orders.Exists(d=>d.Group==relief.Id && d.Point==town.Center) &&
                 ai.Orders.Exists(d=>d.Group==truck.Id && !town.Contains(d.Point) && d.Point!=other.Position),
                 "A nearer flag or earlier request took relief and stores from a pinned, empty guard");
-            ReportMove(relief,2,town.Center);
+            relief.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=2 },town.Center);
+            ++relief.Issued;
+            var extra=Register(desk,field,Role.Line,(town.Center+open.Center)*.5f,22);
+            ai.Think(desk,22,false);
+            Require(!ai.Orders.Exists(d=>d.Group==guard.Id) && ai.Orders.Exists(d=>d.Group==extra.Id && d.Point==open.Center),
+                faction+" ignored an incoming relief order or treated it as an arrival");
+            ReportMove(desk.Units[extra.Id],22,open.Center);
+            relief.Acknowledged=relief.Issued;
+            relief.EnRoute=true;
             relief.Position=town.Center+Vector2.right*(Town.Radius+1);
             ai.Think(desk,102,false);
             Require(!ai.Orders.Exists(d=>d.Group==guard.Id),"The guard left while relief was still outside");

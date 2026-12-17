@@ -2321,7 +2321,11 @@ namespace Siltline
                 if (hunting && LauncherReady(g)) { hunters.Add(g); continue; }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
-                if (towns.Count>0) { available.Add(g); continue; }
+                if (towns.Count>0)
+                {
+                    if (TownSection(g.Role)) available.Add(g);
+                    continue;
+                }
                 if (defender == null && !assault.Contains(g.Id)) { defender = g; continue; }
                 if (holder == null && !assault.Contains(g.Id)) { holder = g; continue; }
                 available.Add(g);
