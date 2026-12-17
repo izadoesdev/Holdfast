@@ -54,6 +54,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"MGNest");
             ShellWindow(flat,"Ruin");
             GrenadeCover(flat);
+            FallingGrenade(flat);
             GrenadeHull(flat,start);
             GrenadeWarnings(flat,start);
             GrenadeWitness(flat,start);
@@ -2467,6 +2468,72 @@ namespace Siltline.Editor
                 }
                 game.Blast(open,room);
                 Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"an exposed guard ignored a burst at the opening");
+            }
+        }
+
+        static void FallingGrenade(Vale flat)
+        {
+            foreach (bool witness in new[]{false,true})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var map=game.Map;
+                var house=new Structure(game.Structures.Count,"PostOffice",null,new Vector2(210,211),31,5,
+                    map.Routes,map.Yard);
+                map.Structures.Add(house);
+                var guard=game.StageCheck(-1,Role.Scout,house.Door).Leader;
+                guard.Previous=guard.Position=house.Door;
+                Check(guard.Hold(map,house,1),"missing terrace lookout");
+                for (int i=1;!guard.AtPost && i<=400;i++) guard.Step(map,i);
+                Check(guard.AtPost && house.IsRoof(guard.Post),"lookout missed the terrace");
+                var at=house.ToWorld(new Vector2(.26f,.85f));
+                var from=house.ToWorld(new Vector2(-.26f,-12));
+                var thrower=game.StageCheck(1,Role.Line,from).Leader;
+                thrower.Previous=thrower.Position=from;
+                foreach (var team in game.Teams(-1)) team.Isolated=true;
+                game.LaunchGrenade(thrower,guard,at);
+                var round=game.Grenades[0];
+                foreach (var p in game.People) p.NextRound=int.MaxValue;
+                game.Viewer=-1;
+                for (int i=1;i<Grenade.Flight;i++) game.Tick();
+                guard.Team.Isolated=!witness;
+                game.Tick();
+                Check(game.Grenades.Count==(witness ? 1 : 0) && round.Landing.Ground()==at &&
+                    round.Landing.y>guard.FloorHeight,"throw missed the deck or revealed a hidden launch");
+                house.Integrity=.002f;
+                house.PendingDamage=.004f;
+                game.Tick();
+                int fell=game.Ticks;
+                var lower=game.AllGrenades[0];
+                float seconds=(round.Explosion-fell)*Skirmish.Step;
+                Check(house.Collapsed && !guard.Inside && lower.At(fell)==round.Landing &&
+                    Mathf.Abs(lower.Landing.y-round.Landing.y+.5f*Shell.Gravity*seconds*seconds)<.001f &&
+                    FieldEffects.GrenadePoint(lower,fell+3.5f,out var mid) && mid.y<round.Landing.y &&
+                    mid.y>lower.Landing.y && lower.At(round.Explosion)==lower.Landing,
+                    "collapse left a floating grenade, teleported it to rubble or restarted the fuse");
+                guard.Team.Isolated=true;
+                for (int i=fell+1;i<round.Explosion;i++) game.Tick();
+                // This arrival is in pressure range only after the drop.
+                var near=at+Vector2.right*6.4f;
+                var arrival=game.StageCheck(1,Role.Guard,near).Leader;
+                arrival.Goal=arrival.Previous=arrival.Position=near;
+                game.Tick();
+                var torso=arrival.Position.World(map.Elevation(arrival.Position)+(arrival.Stance==Stance.Prone ? .37f : .8f));
+                Check(Vector3.Distance(torso,round.Landing)>BlastCharge.Grenade.PressureRadius &&
+                    Vector3.Distance(torso,lower.Landing)<BlastCharge.Grenade.PressureRadius &&
+                    arrival.Strain>0 && game.Grenades.Count==(witness ? 1 : 0) &&
+                    game.UnseenBursts==(witness ? 0 : 1),"wrong burst height, duplicate report or hidden blast leak");
+                if (witness)
+                {
+                    var seen=game.Grenades[0];
+                    Check(seen.Side==0 && seen.ThrowerKey==-1 && seen.From==lower.Landing &&
+                        seen.Landing==lower.Landing && seen.Explosion==game.Ticks,"fall revealed the thrower or lost the burst");
+                }
+                game.Viewer=1;
+                float pressure=arrival.Strain;
+                game.Tick();
+                Check(game.Grenades.Count==1 && game.Grenades[0].From==round.From &&
+                    game.Grenades[0].Landing==lower.Landing && game.AllGrenades.Count==1 && arrival.Strain<=pressure,
+                    "collapse duplicated the blast or changed the thrower's record");
             }
         }
 

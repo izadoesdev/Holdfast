@@ -149,12 +149,14 @@ namespace Siltline
     public readonly struct Grenade
     {
         public const int Flight=20, Fuse=30;
+        internal const float Radius=.06f;
         internal static readonly Vector3 Arc=Vector3.up*14;
         public readonly Vector3 From, Landing;
         public readonly int Side, Tick;
         internal readonly int Release, ThrowerKey;
         readonly Vector3 aim;
-        readonly float contact,descent;
+        readonly float contact,descent,ledge;
+        readonly int dropTick;
         public int Explosion => Tick+Fuse;
 
         internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1,int throwerKey=-1)
@@ -165,6 +167,8 @@ namespace Siltline
             Release=tick+Flight*2/5;
             this.aim=aim ?? landing;
             this.contact=contact;
+            dropTick=0;
+            ledge=0;
             // A clear arc can end over a hatch. Continue down at its arrival speed within the same flight.
             descent=contact==1 ? Mathf.Max(0,this.aim.y-landing.y)/Mathf.Max(1,Arc.y+from.y-this.aim.y) : 0;
         }
@@ -175,16 +179,38 @@ namespace Siltline
             Release=release;
         }
 
+        internal Grenade(in Grenade round,int tick,float stop)
+        {
+            this=round;
+            dropTick=tick;
+            ledge=round.Landing.y;
+            // The fuse can expire in midair, before the grenade reaches the rubble.
+            Landing=round.Landing.Ground().World(Mathf.Max(stop,FallHeight(Explosion)));
+            if (Side==0) From=Landing;
+        }
+
+        float FallHeight(float tick)
+        {
+            float seconds=(tick-dropTick)*Skirmish.Step;
+            return ledge-.5f*Shell.Gravity*seconds*seconds;
+        }
+
         public Vector3 At(float tick)
         {
+            var rest=Landing;
+            if (dropTick!=0)
+            {
+                if (tick>=dropTick) return Landing.Ground().World(Mathf.Max(Landing.y,FallHeight(tick)));
+                rest.y=ledge;
+            }
             float t=Mathf.Clamp01((tick-Tick)/Flight);
-            if (t>=1 || Side==0) return Landing;
+            if (t>=1 || Side==0) return rest;
             t*=1+descent;
-            if (t>=1) return Vector3.Lerp(aim,Landing,(t-1)/descent);
+            if (t>=1) return Vector3.Lerp(aim,rest,(t-1)/descent);
             if (t<contact) return ShotPath.At(From,aim,Arc,t);
             // A wall stops forward travel. Show the drop onto the nearest ledge or ground.
             float fall=(t-contact)/(1-contact);
-            return Vector3.Lerp(ShotPath.At(From,aim,Arc,contact),Landing,fall*fall);
+            return Vector3.Lerp(ShotPath.At(From,aim,Arc,contact),rest,fall*fall);
         }
     }
 
@@ -1546,6 +1572,20 @@ namespace Siltline
 
         void UpdateThrows()
         {
+            // Siege runs after combat. Resolve a lost floor once, without replaying the landing warning.
+            for (int i=0;i<live.Count;i++)
+            {
+                if (live[i].building is not { Collapsed:true }) continue;
+                var (round,_,spotted)=live[i];
+                if (Ticks<round.Tick+Grenade.Flight) continue;
+                var at=round.Landing.Ground();
+                var drop=ShotPath.Toss(Map,round.Landing,at.World(Map.ImpactFloor(at)),default);
+                float stop=Mathf.Min(round.Landing.y,drop.Point.y+Grenade.Radius);
+                live[i]=(new Grenade(round,Ticks,stop),null,spotted);
+                Revise(AllGrenades,round,stop);
+                Revise(Picture(round.Side)?.Grenades,round,stop);
+                if (spotted) Revise(Picture(-round.Side)?.Grenades,round,stop);
+            }
             for (int i=windups.Count-1;i>=0;i--)
             {
                 var (actor,round,witness,atPost)=windups[i];
@@ -1555,29 +1595,34 @@ namespace Siltline
                     // Losing sight ends only that viewer's windup. A later hidden injury cannot retime it.
                     if (witness!=null && (!throwing || !witness.Contacts.Contains(actor)))
                     {
-                        Release(witness.Grenades,round);
+                        Revise(witness.Grenades,round);
                         windups[i]=(actor,round,null,atPost);
                     }
                     if (throwing) continue;
                     actor.ThrowInterrupted=true;
-                    Release(AllGrenades,round);
-                    Release(Picture(round.Side)?.Grenades,round);
+                    Revise(AllGrenades,round);
+                    Revise(Picture(round.Side)?.Grenades,round);
                 }
                 windups.RemoveAt(i);
             }
 
-            void Release(List<Grenade> records,Grenade round)
+            void Revise(List<Grenade> records,Grenade round,float? stop=null)
             {
                 if (records==null) return;
+                int match=-1;
                 for (int j=records.Count-1;j>=0;j--)
                 {
                     var seen=records[j];
-                    // Two arcs can stop at the same face on the same tick.
-                    if (seen.Tick!=round.Tick || seen.Side!=round.Side || seen.ThrowerKey!=round.ThrowerKey) continue;
-                    // Leave the last visible hand on the original arc, before a casualty can move to the door.
-                    records[j]=new Grenade(seen,Mathf.Max(seen.Tick,Ticks-1));
-                    return;
+                    if (seen.Tick!=round.Tick) continue;
+                    if (seen.Side==round.Side && seen.ThrowerKey==round.ThrowerKey) { match=j; break; }
+                    // Prefer the actor on coincident throws. Only a landing-only witness lacks that key.
+                    if (seen.Side==0 && stop.HasValue && records==Picture(-round.Side)?.Grenades &&
+                        seen.Landing.Equals(round.Landing)) match=j;
                 }
+                if (match<0) return;
+                var prior=records[match];
+                records[match]=stop.HasValue ? new Grenade(prior,Ticks,stop.Value) :
+                    new Grenade(prior,Mathf.Max(prior.Tick,Ticks-1));
             }
         }
 
@@ -1948,6 +1993,12 @@ namespace Siltline
                     DistanceSquared(mate.Position,at)<25) return false;
             float angle=Roll()*Mathf.PI*2;
             at=Map.Size.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
+            LaunchGrenade(p,enemy,at);
+            return true;
+        }
+
+        internal void LaunchGrenade(Person p,Person enemy,Vector2 at)
+        {
             p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
             var round=GrenadeFlight(p,enemy,at,out var building);
             var other=Picture(-round.Side);
@@ -1964,7 +2015,6 @@ namespace Siltline
             p.NextThrow=Ticks+260+p.Key%65;
             p.NextRound=Ticks+26;
             p.Burst=0;
-            return true;
         }
 
         internal Grenade GrenadeFlight(Person thrower,Person enemy,Vector2 at,out Structure building)
@@ -1975,14 +2025,13 @@ namespace Siltline
             var hulls=ShotHulls(from.Ground(),at);
             var path=ShotPath.Toss(Map,from,aim,Grenade.Arc,hulls:hulls);
             building=path.Hull ? null : path.Wall ?? room;
-            const float radius=.06f;
             var landing=Rest(path);
             bool aboveFloor=path.Passed && room is { CanAdapt:true } && enemy.Lift>0;
             if (aboveFloor || path.Normal!=default && path.Normal.y<=0)
             {
                 var below=landing.Ground();
                 float floor=aboveFloor ? Map.Natural(room.Center)+room.Floor : Map.ImpactFloor(below);
-                var ground=below.World(floor+radius);
+                var ground=below.World(floor+Grenade.Radius);
                 if (ground.y<landing.y)
                 {
                     var drop=ShotPath.Toss(Map,landing,ground,default,hulls:hulls);
@@ -1997,11 +2046,11 @@ namespace Siltline
 
             Vector3 Rest(in ShotPath hit)
             {
-                var center=hit.Point+hit.Normal*radius;
+                var center=hit.Point+hit.Normal*Grenade.Radius;
                 // The downhill offset on a tilted bag can bury the grenade in an adjoining course.
                 if (hit.Ground && hit.Normal.y>0 && hit.Normal.y<1 &&
                     (!Map.Size.Inside(center.Ground()) || !Map.ClearWalls(center,center)))
-                    return hit.Point+Vector3.up*radius;
+                    return hit.Point+Vector3.up*Grenade.Radius;
                 return center;
             }
         }

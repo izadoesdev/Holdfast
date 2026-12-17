@@ -2908,7 +2908,7 @@ namespace Siltline
         internal static bool GrenadePoint(Grenade round,float tick,out Vector3 point)
         {
             float flight=Mathf.InverseLerp(round.Release,round.Tick+Grenade.Flight,tick);
-            point=round.At(round.Tick+flight*Grenade.Flight);
+            point=round.At(tick>=round.Tick+Grenade.Flight ? tick : round.Tick+flight*Grenade.Flight);
             return round.Side==0 || tick>=round.Release;
         }
 
