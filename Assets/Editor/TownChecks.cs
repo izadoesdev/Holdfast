@@ -1146,14 +1146,17 @@ namespace Siltline.Editor
             var first=player.Towns[0];
             Require(player.CompanyScore==0 && player.RivalScore==0 && first.Owner==0,"fresh match");
             var infantry=player.Groups[0];
+            int left=first.Approach(infantry,0,false);
+            int right=first.Approach(player.Groups[1],1<<left,false);
             Require(player.Groups.Count==3 && player.Groups[2].Role==Role.Hauler &&
-                infantry.Role==Role.Line && player.Move(infantry,first.BlockCenter(0)) &&
-                player.Move(player.Groups[1],first.BlockCenter(1)),"opening orders");
+                infantry.Role==Role.Line && left!=right && player.Move(infantry,first.BlockCenter(left)) &&
+                player.Move(player.Groups[1],first.BlockCenter(right)),"opening orders");
             while (player.CompanyScore==0 && player.Ticks<150*Production.TicksPerSecond) player.Tick();
             int score=player.CompanyScore;
             Require(score>0 && first.Owner==1,"company never reached first town");
-            player.StageTownContest();
-            Require(first.Contested && player.CompanyScore==score,"income during contest");
+            var disputed=player.StageTownContest();
+            Require(first.Contested && player.CompanyScore==score,
+                $"contest at {disputed}, blocks {left}/{right}, {first.Held(1)} paying, score {score} to {player.CompanyScore}, contested {first.Contested}");
             player.FinishTownCheck();
             Require(player.Result==Ending.TownsWon,$"company score {player.CompanyScore} vs {player.RivalScore}");
             return summary+$"; deployed {string.Join(", ",deployed)}, peak rifles={peakLines}"+

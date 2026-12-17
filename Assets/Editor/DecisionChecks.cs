@@ -2436,8 +2436,10 @@ namespace Siltline.Editor
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
             var game=new Skirmish(flat);
-            var crew=game.StageCheck(-1,Role.Mortar,new Vector2(210,60));
-            var truck=game.StageCheck(-1,Role.Hauler,new Vector2(235,60));
+            // Keep routine freight away from the opposing starting platoon.
+            var at=flat.Size.Center;
+            var crew=game.StageCheck(-1,Role.Mortar,at);
+            var truck=game.StageCheck(-1,Role.Hauler,at+Vector2.right*25);
             // Staged fixtures suppress reports by default. Let the desk learn
             // of a depleted reserve and deliver through the normal radio.
             crew.Reserve=0;
@@ -2447,7 +2449,8 @@ namespace Siltline.Editor
             for (int i=0;i<280 && crew.Reserve==0;++i) game.Tick();
             var record=game.ResidentDesk.Units[truck.Id];
             Require(record.Issued==1 && truck.Reserve<truck.Capacity && crew.Reserve>0,
-                $"No single-order delivery: {record.Issued} orders, {truck.Reserve} aboard, {crew.Reserve} delivered");
+                $"No single-order delivery: {record.Issued} orders, {truck.Reserve} aboard, {crew.Reserve} delivered, "+
+                $"{truck.Position} to {record.Destination} for {crew.Position}, {record.Activity}");
         }
 
         static void AmbulanceArrival()
@@ -2456,7 +2459,7 @@ namespace Siltline.Editor
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
             var game=new Skirmish(flat);
-            var at=new Vector2(210,60);
+            var at=flat.Size.Center;
             // A straggler fell away from the squad's destination. Otherwise
             // Alongside's formation spacing masks the occupied pickup point.
             var crew=game.StageCheck(-1,Role.Mortar,at+Vector2.up*25);
