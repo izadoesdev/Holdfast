@@ -511,8 +511,7 @@ def crown_fan(m,x,z,peak,low,reach,yaw,shade,rnd,rim):
 
 
 def crown(model,tile,radius,base,variant=""):
-    """Third level for the steep overview camera. Offset boughs climb the
-    trunk in real space so the crown keeps depth when turning the map."""
+    """Fir and spruce tiers for the steep overview camera."""
     name=model.name+("_"+variant if variant else "")
     source=next(p for p in model.parts if p.name==name)
     h=max(v[1] for v in source.verts)
@@ -520,39 +519,22 @@ def crown(model,tile,radius,base,variant=""):
     model.parts.append(m)
     m.pipe((0,-.35,0),(.1,h*.9,0),.21,"bark",.055,n=4)
     rnd=Random(name)
-    needle=tile in ("fir","spruce")
-    layers=7 if needle else 11
+    layers=7
     for layer in range(layers):
         t=layer/(layers-1)
         yaw=2.4*layer
-        if needle:
-            # Long drooping lower tiers, tight overlapping sprays at the tip.
-            reach=radius*.91*(1-.77*t**1.4)
-            low=base+(h-base)*t*.89
-            peak=min(h,low+(h-base)*(.23-.108*t))
-            offset=.12
-            shade="leader" if tile=="fir" and layer>=4 else tile
-        else:
-            # Round crowns separate into several co-dominant limbs. The outer
-            # curtain of a willow hangs almost down to the river.
-            reach=radius*(.52+.08*sin(layer*4.1))
-            peak=h-(h-base)*(.46 if tile=="drape" else .74)*(1-t)
-            low=peak-reach*rnd.uniform(.63,1.06)
-            if tile=="drape":
-                low-=2.4*(1-t)
-            offset=radius*.53*(1-t**3)
-            shade=tile
-        x,z=offset*cos(yaw),offset*sin(yaw)
-        crown_fan(m,x,z,peak,low,reach,yaw,shade,rnd,9 if needle else 8)
-        # A few sprays extend past the clumps to break up each silhouette.
+        # Long drooping lower tiers, tight overlapping sprays at the tip.
+        reach=radius*.91*(1-.77*t**1.4)
+        low=base+(h-base)*t*.89
+        peak=min(h,low+(h-base)*(.23-.108*t))
+        shade="leader" if tile=="fir" and layer>=4 else tile
         a,b=cos(yaw),sin(yaw)
-        if tile=="drape":
-            edge=offset+reach*.24
-            m.frond((a*edge,peak-.56,b*edge),(a*edge*1.15,low-.61,b*edge*1.15),(-b,.03,a),"willow")
-        elif not needle or layer%2==0:
-            end=reach*(.99 if needle else 1.14)
+        x,z=.12*a,.12*b
+        crown_fan(m,x,z,peak,low,reach,yaw,shade,rnd,9)
+        if layer%2==0:
+            end=reach*.99
             start=(x,peak-(peak-low)*.65,z)
-            tip=(x+end*a,low if needle else peak+.15,z+end*b)
+            tip=(x+end*a,low,z+end*b)
             m.frond(start,tip,(-b*end*.45,.22,a*end*.45),CROWNS[shade][0])
 
 
@@ -690,16 +672,17 @@ def aspen(k):
         alternative(m,"Copper",lambda part,fine: broadleaf(part,fine,"Copper"))
         m.parts.append(copper)
     else:
-        crown(m,"aspen",3.03,3.29)
+        tree, willow, blossom = distant_cards(m, "_LOD2", "_Willow_LOD2", "_Blossom_LOD2")
+        m.parts.append(tree)
         for name in ("Willow","Blossom"):
             alternative(m,name,lambda part,fine: broadleaf(part,fine,name))
-        crown(m,"drape",3.93,1.56,"Willow")
-        crown(m,"orchard",3.18,3.39,"Blossom")
+        m.parts.extend((willow, blossom))
     return m
 
 
 REVIEWED_PLANTS = {
     "Brush": (ROOT/"Art"/"Brush.blend", "faad5eb26aad27baef1e5c6daa2373a25e8b9197169e7fe3d013f2a3cb18d873"),
+    "Aspen0": (ROOT/"Art"/"Orchard.blend", "c264c86fc9ac4bf367fee7819ec616e1e3da0c35cecdc043b5ecd6cb28d7fa4c"),
     "Aspen1": (ROOT/"Art"/"Aspen.blend", "82510624c3eada05d8eb0afc70ea3a0fe102b6caafa2e55e27e2fae277d77695"),
 }
 
