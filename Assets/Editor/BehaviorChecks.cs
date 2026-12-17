@@ -41,6 +41,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"MGNest");
             HullBlast(flat,start);
             HullScreen(flat,start);
+            HullCorner(flat,start);
             BlastWitness(flat,start);
             BlastRecovery(flat,start);
             Priorities(flat,start);
@@ -1267,6 +1268,50 @@ namespace Siltline.Editor
                 Miss(point+Vector3.up*rise);
                 Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"a clear path over or past a hull still blocked the blast");
             }
+        }
+
+        static void HullCorner(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var hull=game.StageCheck(-1,Role.AFV,at).Leader;
+            hull.Previous=hull.Position=at;
+            hull.Facing=new Vector2(.8f,.6f);
+            hull.NextRound=int.MaxValue;
+            var squad=game.StageCheck(1,Role.Line,at+Vector2.right*12).People;
+            foreach (var p in squad) p.NextRound=int.MaxValue;
+            var half=Routes.WreckSize(hull.Team.Role);
+            var edge=at+hull.Facing*half.x-Vector2.Perpendicular(hull.Facing)*(half.y-.28f);
+            var bags=edge+Vector2.up*3;
+            game.Map.Fence(Works.Sandbags,bags-Vector2.right*2,bags+Vector2.right*4);
+            var point=edge.World(game.Map.Elevation(edge)+1);
+            var hit=new Shot(point+Vector3.right*18,point,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,
+                blastRound:true,struckVehicle:hull.Key);
+            game.StageFlight(hit,hull);
+            game.Tick();
+            const float advance=.12f;
+            hull.Position+=hull.Facing*advance;
+            for (int i=2;i<hit.FlightTicks;i++) game.Tick();
+            // The slanted plate advances along the shot line as it passes the bags.
+            var contact=edge+Vector2.right*(advance/hull.Facing.x);
+            var open=squad[0];
+            var pinned=squad[1];
+            open.Previous=open.Position=contact+new Vector2(1.2f,-.85f);
+            pinned.Previous=pinned.Position=contact+Vector2.up*2;
+            squad[2].Previous=squad[2].Position=contact+Vector2.up*4;
+            squad[3].Previous=squad[3].Position=contact-Vector2.up*1.85f;
+            game.Tick();
+            var landed=game.Shots[0];
+            Vector2 Push(Person p) => (p.Mobile ? p.DiveGoal : p.Position)-p.Previous;
+            Check(landed.Strike==Strike.Armor && (landed.Impact.Ground()-contact).sqrMagnitude<.0001f &&
+                open.InjuryTick==landed.LandingTick &&
+                Vector2.Dot(Push(open).normalized,(open.Previous-contact).normalized)>.999f,
+                "oblique blast missed the friendly soldier or pushed along the shot line");
+            Check(pinned.InjuryTick==landed.LandingTick && pinned.ImpactDirection.y>.99f && Push(pinned)==Vector2.zero,
+                "sandbags shielded their exposed side or allowed a fall through the wall");
+            bool Screened(Person p) => p.Injuries==0 && p.DiveUntil==0 && p.Strain>0 && p.Strain<open.Strain;
+            Check(Screened(squad[2]),"sandbags passed fragments or erased pressure");
+            Check(Screened(squad[3]),"hull corner passed fragments or erased pressure");
         }
 
         static void BlastWitness(Vale flat,Vector2 at)
