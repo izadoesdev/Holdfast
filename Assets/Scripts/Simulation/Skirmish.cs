@@ -618,6 +618,9 @@ namespace Siltline
             outbound.Send(witness,Supported(witness),payload,()=>
             {
                 Headquarters.ConfirmSurrender(keys,point,Ticks,observedAt);
+                foreach (var team in blue)
+                    if (team.ForcedTarget is Sighting order && Headquarters.Surrendered(order.Key))
+                        team.DirectFire(Ticks);
                 foreach (var drone in alderView.Drones)
                     if (drone.LastDroneReport is Sighting seen && Headquarters.Surrendered(seen.Key))
                         drone.LastDroneReport=null;

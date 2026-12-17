@@ -1857,6 +1857,7 @@ namespace Siltline.Editor
             Require(red.BreakingSince<0 && !red.Safe,"distant teammate surrendered remotely");
             far.Position=far.Previous=leader.Position+Vector2.up*2;
             foreach (var p in red.People) p.Strain=1;
+            blue.DirectFire(game.Ticks,new Sighting(leader,game.Ticks,"Fire order"));
             int before=0;
             for (int i=0;i<90 && !red.Safe;i++)
             {
@@ -1870,13 +1871,15 @@ namespace Siltline.Editor
                 "surrender left an active participant or caused death");
             town.Sample(sample);
             Require(!town.Contested && town.Claim>0,"surrendered team kept contesting the town");
+            Require(blue.ForcedTarget?.Key==leader.Key,"an unseen surrender cancelled a fire order before confirmation");
             int stoodDown=game.Ticks;
             var old=new Sighting(leader.Key,game.Ticks-1,"Delayed",leader.Position,leader.Facing,Role.Line);
             var report=game.ResidentDesk.Units[red.Id];
             for (int i=0;i<150 && (!report.Surrendered || game.Headquarters.WhiteFlags.Count==0);i++) game.Tick();
             Require(report.Surrendered && !report.Ready && report.Activity=="Surrendered" && report.Dead==0 &&
                 game.ResidentDesk.Fatalities==0,$"unexpected final report {report.Activity}, {report.Dead} dead");
-            Require(game.Headquarters.WhiteFlags.Count==1,"no confirmed white flag");
+            Require(game.Headquarters.WhiteFlags.Count==1 && !blue.ForcedTarget.HasValue,
+                "confirmed white flag did not release a fire order");
             var flag=game.Headquarters.WhiteFlags[0];
             Require(game.Headquarters.Log.Exists(d=>d.Position==flag.point && d.Urgent &&
                 d.At>d.ObservedAt && Math.Abs(d.ObservedAt-stoodDown)<=1),
