@@ -4338,6 +4338,7 @@ namespace Siltline
                 if (lowered && (film==null || frame>=360)) break;
             }
             Require(raised && lowered ? null : $"Lookout head at authored scale {low:F2} to {high:F2} m above ground");
+            yield return CompactStation(lens,"TrenchWatchSmall",Action.ToggleUnit,0,585,338);
             yield return Click(mouse,hud.ControlCenter(Action.ToggleUnit));
             float inset=hud.Inset;
             yield return Click(mouse,hud.ControlCenter(Action.OccupyTrench));

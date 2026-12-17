@@ -499,7 +499,14 @@ namespace Siltline.Editor
                 if (refresh) team.LocalReports[1]=new PersonReport(mate,tick-1);
                 game.Headquarters.Receive(new RollCall(team,tick),tick);
             }
-            string Line() => hud.TaskLine(group,1000,out _);
+            string Line()
+            {
+                const float width=174; // SelectionSummary, single squad at size 15.
+                var line=hud.TaskLine(group,width,out _);
+                Require(new FieldHud.WrappedLine().Fit(hud,line,width).second==null,
+                    "Trench report shrank on the squad card: "+line);
+                return line;
+            }
 
             // The guide's acknowledgement still includes the old post of a resting partner.
             int start=game.Ticks+1;
@@ -520,9 +527,13 @@ namespace Siltline.Editor
 
             mate.LastOrder=team.LastOrder;
             mate.Goal=mate.MarchGoal;
+            guide.SetVigil(Vigil.Watching,start+119);
             Report(start+120);
             Require(!group.Trench.pending && group.Trench.unassigned==0 && group.Trench.posted==1 &&
                 group.Activity=="Taking trench positions","Rest counted as arrival or a missing post");
+            Require(Line().Contains("1/2") && Line().Contains("1 on watch") && arrivals==0,
+                "Early watch lost the arrival count or completed the order");
+            guide.SetVigil(Vigil.Resting,start+121);
             mate.Duty=Duty.Moving;
             mate.InTrench=false;
             Report(start+140);
@@ -553,9 +564,14 @@ namespace Siltline.Editor
                 "Walker with an assigned post counted as unassigned");
             guide.Position=guide.Goal;
             guide.Duty=Duty.Waiting;
+            guide.SetVigil(Vigil.Alert,start+300);
+            Report(start+301);
+            Require(group.Trench.unassigned==1 && Line().Contains("Alert") && arrivals==1,
+                "A missing post hid the trench alert");
+            guide.SetVigil(Vigil.Resting,start+339);
             Report(start+340);
             Require(group.Trench.posted==1 && group.Trench.unassigned==1 && group.Activity=="Trench post needed" &&
-                Line().Contains("1 unassigned") && arrivals==1,
+                Line().Contains("1/2") && Line().Contains("1 unassigned") && arrivals==1,
                 "Returning member was counted at an unassigned post");
         }
 
