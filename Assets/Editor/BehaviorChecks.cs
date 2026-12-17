@@ -1030,10 +1030,24 @@ namespace Siltline.Editor
             }
         }
 
+        static int SeatCrew(Battlefield map,Structure room,params Person[] crew)
+        {
+            int tick=0;
+            foreach (var p in crew)
+            {
+                p.Position=p.Previous=room.Door;
+                Check(p.Hold(map,room,1),"crew refused "+room.Model);
+                for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
+                Check(p.AtPost,"crew did not reach "+room.Model);
+            }
+            return tick;
+        }
+
         static void BunkerContact(Vale flat,Vector2 at)
         {
-            var map=new Battlefield(flat);
-            var bunker=new Structure(map.Structures.Count,"Bunker","Post",at,37,4,map.Routes);
+            var game=new Skirmish(flat);
+            var map=game.Map;
+            var bunker=new Structure(map.Structures.Count,"Bunker","Post",at,37,4,map.Routes,at-Vector2.up*10);
             map.Structures.Add(bunker);
             float scale=Blueprint.ModelScale(bunker.Model);
             Vector3 P(float x,float z) => bunker.ToWorld(new Vector2(x*scale,z)).World(.78f);
@@ -1051,6 +1065,31 @@ namespace Siltline.Editor
             Check(toss.Wall==bunker && toss.Normal==Vector3.up && Mathf.Abs(toss.Point.y-1.3f)<.001f &&
                 (ShotPath.At(a,toss.Point,toss.Bend,.5f)-ShotPath.At(a,b,bend,toss.Time*.5f)).sqrMagnitude<.000001f,
                 "descending grenade used the rocket clock or gained a second lift");
+
+            var crew=game.StageCheck(1,Role.AntiArmor,bunker.Door).People;
+            int tick=SeatCrew(map,bunker,crew[0],crew[1]);
+            var visitor=game.StageCheck(-1,Role.Line,P(0,30).Ground()).Leader;
+            visitor.Position=P(0,30).Ground();
+            var tank=game.StageCheck(-1,Role.Tank,P(0,36).Ground()).Leader;
+            tank.Position=P(0,36).Ground();
+            var truck=game.StageCheck(1,Role.Hauler,P(0,17).Ground()).Leader;
+            truck.Facing=(P(1,0).Ground()-at).normalized;
+            truck.Position=P(0,17).Ground();
+            var gun=new Look(crew[1],tick);
+            var launcher=new Look(crew[0],tick);
+            Check(gun.Spot(map,visitor,out bool held,game) && held &&
+                launcher.Spot(map,tank,out bool blocked,game) && !blocked,
+                "the bunker shot missed a crossing plate or the rocket lost its arc");
+            truck.Position=P(0,5).Ground();
+            Check(launcher.Spot(map,tank,out blocked,game) && blocked,"the launcher ignored a plate before the arc rose");
+            truck.Position+=truck.Facing*3.5f;
+            var aim=visitor.Position.World(Skirmish.BodyHeight(map,visitor));
+            Check(!new Look(crew[1],tick,true).Sees(map,truck) && gun.Spot(map,visitor,out held,game) && !held &&
+                ShotPath.Crosses(map,truck,bunker.PortOrigin(1).World(.78f),aim,out _),
+                "an unseen corner changed the crew's aim or stopped being solid");
+            truck.Position+=truck.Facing*5;
+            Check(gun.Spot(map,visitor,out held,game) && !held && launcher.Spot(map,tank,out blocked,game) && !blocked,
+                "the bunker kept a departed hull across both openings");
         }
 
         static void NestContact(Vale flat,Vector2 at)
@@ -1113,14 +1152,7 @@ namespace Siltline.Editor
             var crew=game.StageCheck(1,Role.Guard,nest.Door).People;
             var flank=crew[1];
             var launcher=game.StageCheck(1,Role.AntiArmor,nest.Door).Leader;
-            int tick=0;
-            foreach (var p in new[]{crew[0],flank,launcher})
-            {
-                p.Position=p.Previous=nest.Door;
-                Check(p.Hold(map,nest,1),"crew refused the sloping nest");
-                for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
-                Check(p.AtPost,"crew did not reach the sloping nest");
-            }
+            int tick=SeatCrew(map,nest,crew[0],flank,launcher);
             // The flank guard sees over the bags but the shared barrel points into them.
             var side=Eye(nest,1);
             var visitor=game.StageCheck(-1,Role.Line,nest.Door).Leader;
@@ -1138,8 +1170,28 @@ namespace Siltline.Editor
             var truck=game.StageCheck(-1,Role.Hauler,nest.Door).Leader;
             var half=Routes.WreckSize(truck.Team.Role);
             truck.Facing=(nest.ToWorld(Vector2.left)-nest.Center).normalized;
-            truck.Position=nest.ToWorld(new Vector2(-.5f-half.x,1+half.y));
-            visitor.Position=nest.ToWorld(new Vector2(0,10));
+            var corner=nest.ToWorld(new Vector2(-.5f-half.x,1+half.y));
+            truck.Position=corner+truck.Facing;
+            visitor.Position=nest.ToWorld(new Vector2(0,4));
+            flank.Acquire(visitor,tick);
+            int reload=flank.NextRound=tick+9, ammo=flank.Ammo;
+            flank.Track(map,++tick,game);
+            Check(flank.Target==visitor,"a clear flank lost its target during reload");
+            truck.Position=corner;
+            flank.Track(map,++tick,game);
+            Check(flank.Target==null && flank.Seen?.Key==visitor.Key && flank.NextRound==reload && flank.Ammo==ammo &&
+                new Look(flank,tick).Spot(map,visitor,out bool held,game) && held &&
+                new Look(flank,tick,true).Sees(map,visitor),"a plate kept the lock or erased the report during reload");
+            flank.Acquire(truck,tick);
+            flank.Track(map,++tick,game);
+            Check(flank.Target==truck,"the crossing truck screened itself on a switch");
+            truck.Position=corner+truck.Facing;
+            flank.Acquire(visitor,tick);
+            flank.Track(map,++tick,game);
+            Check(flank.Target==visitor && flank.NextRound==reload && flank.Ammo==ammo,
+                "the flank stayed blocked or skipped its reload after the truck cleared the gun");
+            // A chassis can still enter between the last observation and discharge.
+            truck.Position=corner;
             var blocked=game.StageShot(flank,visitor);
             var aimed=game.StageShot(flank,truck);
             var flash=tip;
@@ -1154,6 +1206,8 @@ namespace Siltline.Editor
             Check(rocket.Weapon==Weapon.Launcher && rocket.Muzzle==Eye(nest,2) && rocket.Bend!=default &&
                 FieldView.Departure(rocket,tip,ref flash)==rocket.Muzzle && flash==rocket.Muzzle,
                 "the side launcher or its flash moved to the shared gun");
+            truck.Position=corner+truck.Facing;
+            Check(game.StageShot(flank,visitor).Muzzle==tip,"a departing plate still blocked the shared barrel");
 
             var at=bunker.ToWorld(Vector2.up);
             var roof=ShotPath.First(map,at.World(map.Natural(at)+5),at.World(map.Elevation(at)));

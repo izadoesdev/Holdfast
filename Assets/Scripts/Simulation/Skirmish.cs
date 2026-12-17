@@ -260,7 +260,7 @@ namespace Siltline
                 float score=observer.TargetScore(current,d,Ticks,rangeSquared);
                 if (local) bestTarget=score;
                 else if (score<float.MaxValue) tested=current;
-                if (tested!=null && look.Spot(Map,current,out bool blocked))
+                if (tested!=null && look.Spot(Map,current,out bool blocked,this))
                 {
                     if (blocked) { other=current; nearestReport=d; }
                     else { target=current; bestTarget=score; }
@@ -304,7 +304,7 @@ namespace Siltline
                 bool nearerReport=!local && target==null && d<nearestReport;
                 float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
-                if (!look.Spot(Map,p,out bool blocked)) continue;
+                if (!look.Spot(Map,p,out bool blocked,this)) continue;
                 if (nearerArmor)
                 {
                     armor=p;

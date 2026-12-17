@@ -251,6 +251,16 @@ namespace Siltline
         internal static (Role role,Vector2 facing)? LaunchAt(Person watcher,Profile stats,Vector2 facing) =>
             watcher.Launcher && stats is { Human:false } ? (stats.Family,facing) : null;
 
+        // Only live fire control checks moving plates. Sight and reports remain independent.
+        internal bool Spot(Battlefield map,Person p,out bool blocked,Skirmish game)
+        {
+            if (!Spot(map,p,out blocked)) return false;
+            if (!blocked && game!=null && !observer.Ducked && !p.Ducked &&
+                window?.Model is "MGNest" or "Bunker" && (observer.Gunner || observer.Launcher && !p.Team.Stats.Human))
+                blocked=game.MountBlocked(observer,p);
+            return true;
+        }
+
         // How far off someone can be picked out, as a share of the sight radius.
         float Conspicuous(Person p)
         {
@@ -733,12 +743,12 @@ namespace Siltline
         internal void See(Person other,int tick) =>
             See(new Sighting(other,tick,ReportName));
 
-        internal void Track(Battlefield map,int tick)
+        internal void Track(Battlefield map,int tick,Skirmish game=null)
         {
             if (!Mobile || Target==null) return;
             float d=(Target.Aperture-Aperture).sqrMagnitude;
             if (!Target.Mobile || Target.Team.Safe || Target.Team.Isolated ||
-                !CanEngage(Target,d,tick,RangeSquared) || !new Look(this,tick).Spot(map,Target,out bool blocked))
+                !CanEngage(Target,d,tick,RangeSquared) || !new Look(this,tick).Spot(map,Target,out bool blocked,game))
                 DropContact(tick);
             else if (blocked)
             {
@@ -1383,7 +1393,7 @@ namespace Siltline
             {
                 if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
                 p.Cover(Ticks);
-                p.Track(Map,Ticks);
+                p.Track(Map,Ticks,this);
                 if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;
                 // Cover already governs the time spent below the sill.
                 if (!p.ReadyToFire(Ticks)) continue;
@@ -1448,6 +1458,35 @@ namespace Siltline
             var at=b.PortOrigin(p.Post);
             float height=p.Ducked ? .62f : b.PortHeight(p.Post);
             return at.World(Map.SightBase(at,b)+p.FloorHeight+height);
+        }
+
+        static bool FixedGun(Person p) => p.Gunner && p.Building?.Model=="MGNest";
+
+        Vector3 GunTip(Person p) => p.Building.NestMuzzle.World(Map.Natural(p.Building.Center)+p.Building.PortHeight(p.Post));
+
+        internal bool MountBlocked(Person p,Person target)
+        {
+            var start=DirectPoint(p);
+            var tip=FixedGun(p) ? GunTip(p) : start;
+            if (tip!=start && FirstVisible(start,tip) is Person guard) return guard!=target;
+            var end=DirectPoint(target);
+            if (p.Launcher) end=HullPoint(target,tip,end);
+            return FirstVisible(tip,end,p.Launcher) is Person plate && plate!=target;
+
+            // An unseen hull still catches a committed round. It cannot change the crew's choice.
+            Person FirstVisible(Vector3 from,Vector3 to,bool rocket=false)
+            {
+                Person first=null;
+                float time=1;
+                foreach (var hull in ShotHulls(from.Ground(),to.Ground()))
+                {
+                    if (!ShotPath.Crosses(Map,hull,from,to,out float t,rocket) || t>time) continue;
+                    if (hull!=target && !new Look(p,Ticks,true).Sees(Map,hull,retainWitness:false)) continue;
+                    first=hull;
+                    time=t;
+                }
+                return first;
+            }
         }
 
         internal static Vector3 HullPoint(Person enemy,Vector3 from,Vector3 center) =>
@@ -1536,8 +1575,8 @@ namespace Siltline
             float span=(end-origin).magnitude;
             // A fixed gun has one barrel for the entire crew. The guarded
             // aperture still owns incoming shots and the clearance to the tip.
-            bool fixedGun=p.Gunner && p.Building?.Model=="MGNest";
-            var muzzle=fixedGun ? p.Building.NestMuzzle.World(Map.Natural(p.Building.Center)+p.Building.PortHeight(p.Post)) :
+            bool fixedGun=FixedGun(p);
+            var muzzle=fixedGun ? GunTip(p) :
                 p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,heavy ? 2 : .68f);
             // A truck across the gun rest still blocks the barrel when the crew aims at that truck.
             var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,fixedGun ? null : enemy);
