@@ -559,10 +559,11 @@ namespace Siltline
         }
 
         // A round bursting at a point with no tube behind it, for the checks.
-        internal void Detonate(Vector2 at,int side)
+        internal Vector3 Detonate(Vector2 at,int side)
         {
             var landing=ShellLanding(at,out var building);
             Burst(landing,side,building);
+            return landing;
         }
 
         void Burst(Vector3 landing,int side,Structure building)

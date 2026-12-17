@@ -1507,17 +1507,21 @@ namespace Siltline
                     // A bomb can break into the top room. The deck below still shields the next.
                     if (room==building && charge==BlastCharge.Mortar)
                     {
+                        if (!room.CanAdapt) return room.Overhead==0;
                         if (room.TwoStorey && p.Lift<(room.HasTerrace ? Structure.RoofLevel : Structure.Upstairs)) return false;
-                        return !room.CanAdapt || !ShotPath.Crosses(Map,room,at.World(body),end);
+                        return !ShotPath.Crosses(Map,room,at.World(body),end);
                     }
-                    if (room!=building && room.Model!="Outpost" &&
-                        (!room.CanAdapt || !p.AtPost || p.Ducked || !room.Faces(p.Post,at))) return false;
-                    if (room.CanAdapt && ShotPath.Crosses(Map,room,origin,end)) return false;
+                    if (room==building && charge==BlastCharge.Grenade && !room.CanAdapt) return true;
+                    bool raised=p.AtPost && !p.Ducked && p.Stance!=Stance.Prone && room.HasPort(p.Post);
+                    if (room!=building && room.Model!="Outpost" && (!raised || !room.Faces(p.Post,at))) return false;
+                    // A lookout can be exposed through a narrow slot even when the torso is below it.
+                    if (raised && (room.CanAdapt || room.Model is "Bunker" or "MGNest")) end=DirectPoint(p);
+                    if (ShotPath.Crosses(Map,room,origin,end)) return false;
                     if (room==building) return true;
                 }
                 // Only exempt a footprint from the terrain trace after testing the actual walls.
                 if (sourceRoom!=null && ShotPath.Crosses(Map,sourceRoom,origin,end)) return false;
-                return Map.ClearViewAt(origin.Ground(),origin.y,p.Position,body,from:sourceRoom,into:room);
+                return Map.ClearViewAt(origin.Ground(),origin.y,end.Ground(),end.y,from:sourceRoom,into:room);
             }
         }
 

@@ -33,7 +33,12 @@ namespace Siltline.Editor
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
             ShellCover(flat,start);
-            ShellWindow(flat);
+            ShellWindow(flat,"Farm");
+            ShellWindow(flat,"Barn");
+            ShellWindow(flat,"Barn",boarded:true);
+            ShellWindow(flat,"PostOffice",boarded:true);
+            ShellWindow(flat,"Bunker");
+            ShellWindow(flat,"MGNest");
             HullBlast(flat,start);
             BlastRecovery(flat,start);
             Priorities(flat,start);
@@ -806,20 +811,25 @@ namespace Siltline.Editor
             var game=new Skirmish(flat);
             var house=game.Structures[0];
             var at=house.Center;
-            var roof=game.ShellLanding(at,out var hit);
+            house.Integrity=.251f;
+            var roof=game.Detonate(at,1);
             var round=new Shell(roof+Vector3.left*90,roof,1,1,300,true,false,true,17);
-            house.Integrity=.2f;
-            var upper=game.ShellLanding(at,out var damaged);
+            Check(house.RoofRemains && house.PendingDamage>0,"roof disappeared before structural damage propagated");
+            game.Tick();
+            var upper=game.Detonate(at,1);
             float ground=game.Map.Natural(at);
-            Check(hit==house && damaged==house && roof.y>upper.y &&
+            Check(!house.RoofRemains && roof.y>upper.y &&
                 Mathf.Approximately(upper.y,ground+house.Floor+Structure.Upstairs),
                 "mortar passed through a surviving floor or stopped on a missing roof");
+            var next=round.Seen(true,upper);
+            Check(next.At(next.Explosion)==upper,"following shell still burst on the missing roof");
             house.Integrity=0;
             var rubble=game.ShellLanding(at,out var collapsed);
             var burst=round.Seen(true,rubble);
             Check(collapsed==null && rubble.y==game.Map.Elevation(at) && burst.At(round.Explosion)==rubble &&
                 burst.AudioId==round.AudioId && burst.Explosion==round.Explosion,
                 "collapse during flight separated mortar sound, burst and landing");
+            house.PendingDamage=0;
             house.Integrity=1;
             Check(game.ShellLanding(at,out _)==roof,"restored roof no longer intercepted a round");
         }
@@ -871,15 +881,26 @@ namespace Siltline.Editor
                 "sandbags protected their exposed side or failed to shield the far side");
         }
 
-        static void ShellWindow(Vale flat)
+        static void ShellWindow(Vale flat,string model,bool boarded=false)
         {
             var game=new Skirmish(flat);
-            var house=game.Structures[0];
+            var map=game.Map;
+            var house=model=="Farm" ? game.Structures[0] :
+                new Structure(game.Structures.Count,model,null,new Vector2(210,211),31,5,map.Routes,map.Yard);
+            if (model!="Farm") map.Structures.Add(house);
+            if (boarded) house.Fortification=Structure.Fortified;
             var guard=game.StageCheck(-1,Role.Line,house.Door).Leader;
             guard.Position=guard.Previous=house.Door;
             Check(guard.Hold(game.Map,house,1),"window guard could not reserve a place");
             for (int t=1;t<=400 && !guard.AtPost;t++) guard.Step(game.Map,t);
             Check(guard.AtPost,"window guard did not arrive");
+            if (house.CrewWork)
+            {
+                game.Detonate(guard.Position,1);
+                Check(guard.Strain>0 && (model=="Bunker" ? guard.Injuries==0 && guard.DiveUntil==0 : guard.Injuries==1),
+                    model+" ignored its overhead cover during a mortar burst");
+                return;
+            }
             var face=house.Facing(guard.Post);
             var port=house.Port(guard.Post);
             float floor=game.Map.Natural(house.Center)+guard.FloorHeight;
@@ -887,16 +908,22 @@ namespace Siltline.Editor
             var sill=new Shot(muzzle,port.World(floor+.35f),1,0,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
             game.Impact(sill,guard,house,false);
             Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through the sill");
-            var other=house.ToLocal(guard.Position);
-            other.x=-other.x;
-            var across=house.ToWorld(other).World(floor+1.3f);
-            var partition=new Shot(across+Vector3.up,across,1,0,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
-            game.Impact(partition,guard,house,false);
-            Check(guard.Injuries==0 && guard.DiveUntil==0,"fragments crossed an intact partition on the same floor");
-            var outside=(port+face*.65f).World(floor+1.3f);
+            if (model=="Farm")
+            {
+                var other=house.ToLocal(guard.Position);
+                other.x=-other.x;
+                var across=house.ToWorld(other).World(floor+1.3f);
+                var partition=new Shot(across+Vector3.up,across,1,0,false,true,Weapon.Cannon,Strike.Wall,wallId:house.Id,blastRound:true);
+                game.Impact(partition,guard,house,false);
+                Check(guard.Injuries==0 && guard.DiveUntil==0,"fragments crossed an intact partition on the same floor");
+            }
+            var outside=(port+face*.65f).World(floor+house.PortHeight(guard.Post));
+            var low=new Shot(muzzle,(port+face*.12f).World(floor+.1f),1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            game.Impact(low,guard,null,false);
+            Check(guard.Injuries==0 && guard.DiveUntil==0,model+" failed to stop a low exterior burst");
             var exposed=new Shot(muzzle,outside,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
             game.Impact(exposed,guard,null,false);
-            Check(guard.Injuries==1,"the open window shielded its exposed guard");
+            Check(guard.Injuries==1,model+" opening shielded its exposed guard");
         }
 
         static void HullBlast(Vale flat,Vector2 at)
