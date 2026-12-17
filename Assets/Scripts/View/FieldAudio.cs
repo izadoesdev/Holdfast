@@ -250,8 +250,8 @@ namespace Siltline
         static bool Reflects(int lane) => lane is 0 or Heavy or Grenade or Blast or WreckBoom;
 
         // Place already supplies pan. At wide zoom the ear adds no filtering or reflections.
-        FieldAcoustics.Path Trace(Vector2 at,float? elevation=null,bool reflect=false) =>
-            Ear is { Detailed:true } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+1),reflect)
+        FieldAcoustics.Path Trace(Vector2 at,float? elevation=null,bool reflect=false,float height=1) =>
+            Ear is { Detailed:true } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+height),reflect)
                 : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
 
         Heard Locate(FieldCamera rig,Vector2 at,int lane,float? elevation)
@@ -825,7 +825,7 @@ namespace Siltline
             if (machine.engine==null) return;
             var (gain,pan,distance,ground)=Place(rig,pose.Position);
             float air=Muffle(distance), level=gain*machine.level*duck;
-            var body=Trace(pose.Position,game.Map.Natural(pose.Position)+1.1f);
+            var body=Trace(pose.Position,height:1.1f);
             if (!machines.TryGetValue(key,out var bed))
             {
                 if (parked.Count>0) bed=parked.Pop();
