@@ -869,8 +869,9 @@ def nest():
         m.block((s*.151,1.264,-.188),(.062,.262,.069),"wood")
     for run in (runs[0],runs[-1]):
         id_band(m,run)
+    # The firing point stays at the muzzle when detail disappears.
+    m.lathe((0,1.295,1.749),(0,1.295,1.85),[(0,.05),(.2,.058),(1,.058)],"coal",8,smooth=False)
     det = m.detail
-    det.lathe((0,1.295,1.749),(0,1.295,1.85),[(0,.05),(.2,.058),(1,.058)],"coal",8,smooth=False)
     det.tube([(0,1.33,1.1),(0,1.42,1.2),(0,1.42,1.5),(0,1.32,1.6)],.012,"coal",5)
     for i in range(3):
         det.rounded((.6+i*.12,.17,-.3+i*.05),(.1,.18,.28),"olive",.02,rotation(0,i*12))

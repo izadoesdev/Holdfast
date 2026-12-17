@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 import bpy
 import bmesh
 from mathutils import Euler, Matrix, Vector
+from mathutils.geometry import normal
 import paint
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -146,7 +147,9 @@ class Part:
             # Project cap graphics across the entire polygon, including bevels.
             xs, zs = zip(*[(v[0], v[2]) for v in layers[-1]])
             w, d = max(xs)-min(xs), max(zs)-min(zs)
-            if min(w, d) > .0001:
+            # An edge-on cap can span both axes but project to a line
+            # (rotor tips). Keep the face's own UVs in that case.
+            if min(w, d) > .0001 and abs(normal(layers[-1]).y) > .0001:
                 uv = [((max(xs)-x)/w, (max(zs)-z)/d) for x, z in zip(xs, zs)][::-1]
         self.face(tuple(reversed(range(index, index+n))), top or tile, uv)
 
