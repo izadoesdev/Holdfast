@@ -134,14 +134,14 @@ namespace Siltline.Editor
             var target=EmptyGroup(game,unit);
             home.Ammo=cost;
             point.Reported=point.Goal/8+cost-1;
-            Require(game.SupplyPickup(null,target.Position,target)==home &&
-                game.SupplyPickup(null,target.Position,null)==point,"Pickup confused loose stores with a usable vehicle load");
+            Require(game.SupplyPickup(null,target)==home &&
+                game.SupplyPickup(new Site { Type=Works.Outpost, Position=target.Position },null)==point,"Pickup confused loose stores with a usable vehicle load");
             Require(game.PickupFirst(driver.Reserve,driver.Capacity,point.Position+Vector2.up*100,home,target),
                 "Partly loaded truck skipped a necessary pickup");
             Require(game.SendTruck(null,target,truck,out var line)==null && line.Loading && line.Source==home,
                 "Quick dispatch ignored the minimum load");
             point.Reported++;
-            Require(game.SupplyPickup(null,target.Position,target)==point,"Newly available pickup was ignored");
+            Require(game.SupplyPickup(null,target)==point,"Newly available pickup was ignored");
         }
 
         static void FieldTruck()
@@ -255,15 +255,22 @@ namespace Siltline.Editor
         static void Contact(Skirmish game,Vector2 at) =>
             game.Headquarters.Receive(new Sighting(701,game.Ticks,"Observer",at,Vector2.left,Role.Line),game.Ticks);
 
-        static void MovingGroup()
+        internal static Group MarchingGroup(Skirmish game,out Vector2 start)
         {
-            var game=new Skirmish(Vale.Load());
             var group=EmptyGroup(game,game.Company.Yard+Vector2.right*50);
-            var start=group.Position;
+            start=group.Position;
             var halt=start+Vector2.right*100;
             Require(game.Move(group,halt),"Team refused the 100 m move");
             for (int t=0;t<160 && !group.EnRoute;t++) game.Tick();
             Require(group.EnRoute && group.Destination==halt,"No report of the march");
+            return group;
+        }
+
+        static void MovingGroup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var group=MarchingGroup(game,out var start);
+            var halt=group.Destination;
             var truck=game.Groups[2];
             int issued=truck.Issued, sent=0;
             Require(game.SendTruck(null,group,null,out var line)==null,"Could not supply a moving team");

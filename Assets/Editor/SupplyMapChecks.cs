@@ -96,10 +96,32 @@ namespace Siltline.Editor
                 Require(hud.PreviewSupply(sizes[1],first).leg.Count==0,"waiting truck without a safe point still showed a driving leg");
                 RoadRecovery(game,hud,hold);
                 TruckReports(game,hud,post);
+                MovingDelivery(field,hud);
                 foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
                     TruckProduction(field,hud,faction);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        static void MovingDelivery(FieldGame field,FieldHud hud)
+        {
+            var game=new Skirmish(Vale.Load());
+            typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
+            var home=game.Sites[0];
+            var group=SupplyChecks.MarchingGroup(game,out _);
+            var halt=group.Destination;
+            // Both pickups have stock. Only the depot and relief truck are near the planned halt.
+            home.Ammo=Skirmish.Load;
+            var depot=new Site { Type=Works.Depot, Name="Relay", Position=halt+Vector2.down*25,
+                Ammo=Skirmish.Load, Reported=Skirmish.Load, ReportedAt=game.Ticks };
+            game.Sites.Add(depot);
+            var relief=game.StageCheck(1,Role.Hauler,halt+Vector2.up*20,"Relief");
+            hud.PreviewSupply(new Vector2(1024,590));
+            hud.SuggestDelivery(null,group);
+            Require(hud.CheckDraft().next==halt && game.CurrentDelivery(depot,null,group) &&
+                !game.CurrentDelivery(home,null,group),"stale pickup for marching squad");
+            Require(game.SendTruck(null,group,null,out var line)==null && line.Source==depot && line.Truck.Id==relief.Id &&
+                hud.CheckTruck(line.Truck).NextStop==halt,"confirming delivery changed the rendezvous");
         }
 
         static void TruckProduction(FieldGame field,FieldHud hud,Faction faction)

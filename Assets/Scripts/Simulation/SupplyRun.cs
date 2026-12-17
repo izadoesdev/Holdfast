@@ -819,8 +819,13 @@ namespace Siltline
             return spare>0 && spare+(driver?.Reserve ?? 0)>=MinimumLoad(target) && !Contested(site);
         }
 
-        internal Site SupplyPickup(Site destination,Vector2 to,Group target,Section driver=null)
+        // Meet a marching group at its reported halt, from the first quote through dispatch.
+        internal static Vector2 SupplyHalt(Site site,Group target) =>
+            site?.Position ?? (target.EnRoute ? target.Destination : target.Position);
+
+        internal Site SupplyPickup(Site destination,Group target,Section driver=null)
         {
+            var to=SupplyHalt(destination,target);
             Site closest=null;
             float best=float.PositiveInfinity;
             foreach (var site in Of(destination?.Side ?? target?.Side ?? Viewer).Sites)
@@ -838,9 +843,10 @@ namespace Siltline
             return closest;
         }
 
-        internal Group SupplyTruck(Site source,Vector2 to,Group target)
+        internal Group SupplyTruck(Site source,Site destination,Group target)
         {
             if (source==null) return null;
+            var to=SupplyHalt(destination,target);
             Group closest=null;
             float best=float.PositiveInfinity;
             float leg=(source.Position-to).magnitude;
@@ -896,7 +902,7 @@ namespace Siltline
             }
             else if (!CanSupplyGroup(target) || target.Reports.IsEmpty || target.ReportedAt<0 || target.LostAt>=0 ||
                 target.ReportedSupply.stock<0 || !NeedsStores(target)) return false;
-            return Serving(site,target)==null && SupplyPickup(site,site?.Position??target.Position,target)==source;
+            return Serving(site,target)==null && SupplyPickup(site,target)==source;
         }
 
         // Repeated requests inspect the original route. Only a deliberately
@@ -910,10 +916,9 @@ namespace Siltline
             route=selected==null?Serving(site,target):SupplyFor(selected);
             if (route!=null && route.Destination==site && route.Target==target) return null;
             route=null;
-            var to=site?.Position??target.Position;
-            var source=SupplyPickup(site,to,target);
+            var source=SupplyPickup(site,target);
             if (source==null) return "A different FOB or depot is needed for pickup";
-            var truck=selected??SupplyTruck(source,to,target);
+            var truck=selected??SupplyTruck(source,site,target);
             if (truck==null) return "No free truck. Select a truck to reroute it.";
             string error=AssignSupply(truck,source,site,target);
             if (error==null) route=SupplyFor(truck);
@@ -1071,9 +1076,8 @@ namespace Siltline
             var site=line.Destination;
             var target=line.Target;
             if (site!=null ? !CanSupplyTo(site) : !CanSupplyGroup(target)) return;
-            var to=site?.Position ?? target.Position;
-            var source=SupplyPickup(site,to,target);
-            var truck=SupplyTruck(source,to,target);
+            var source=SupplyPickup(site,target);
+            var truck=SupplyTruck(source,site,target);
             if (truck==null || AssignSupply(truck,source,site,target)!=null) return;
 
             var next=truck.Supply;
@@ -1104,13 +1108,13 @@ namespace Siltline
                 return;
             }
 
-            var anchor=site?.Position ?? (target.EnRoute ? target.Destination : target.Position);
+            var anchor=SupplyHalt(site,target);
             // Keep a working pickup for this leg only. Recheck it on a loss,
             // an empty shelf or a warning, even while the truck is driving.
             var source=line.Source;
             if (line.Loading && (line.Stage!=SupplyStage.Loading || !CanSupplyFrom(source) || !CanLoad(source,target,s)))
             {
-                source=SupplyPickup(site,anchor,target,s);
+                source=SupplyPickup(site,target,s);
                 if (source!=line.Source && s.Reserve>=MinimumLoad(target)) line.Loading=false;
                 else if (source!=null && line.Source!=source)
                 {

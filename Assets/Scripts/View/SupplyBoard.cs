@@ -138,10 +138,9 @@ namespace Siltline
                 var report=Report(line.Truck);
                 return ("Route",Join(line.Truck.Call," · ",report.State,Join(" · ",report.Why,total)));
             }
-            var to=site?.Position??group.Position;
-            var source=Game.SupplyPickup(site,to,group);
+            var source=Game.SupplyPickup(site,group);
             if (source==null) return ("Trucks",Join("A friendly FOB or depot is needed for pickup.",total));
-            var driver=Game.SupplyTruck(source,to,group);
+            var driver=Game.SupplyTruck(source,site,group);
             if (driver==null) return ("Trucks",Join("No free truck. Open Supply to choose another route.",total));
             if (Shipment(site,group,source,driver).wait is string wait)
                 return ("Assign",Join(driver.Call," · ",wait,total));
@@ -230,7 +229,7 @@ namespace Siltline
                 SupplyStage.Loading when line.Loading && (line.Bay==null || g.ActiveOrder || g.Reports.IsEmpty || !g.Reports[0].Transferring)
                     => Describe("Pickup",Join("To ",from),stop:line.Bay??line.Source?.Position),
                 SupplyStage.Loading => Describe(line.Status,Join("At ",from)),
-                SupplyStage.Delivering => Describe(line.Status,Join("To ",to),stop:line.Bay??line.Destination?.Position??line.Target.Position),
+                SupplyStage.Delivering => Describe(line.Status,Join("To ",to),stop:line.Bay??Skirmish.SupplyHalt(line.Destination,line.Target)),
                 SupplyStage.Unloading => Describe(line.Status,Join("At ",to)),
                 _ => Describe(line.Status,Join("Waiting for ",to),true,
                     line.Wait==SupplyWait.Stocked ? TruckFix.Reassign : TruckFix.None,line.Bay)
@@ -432,14 +431,14 @@ namespace Siltline
             if (!keepTruck) { editing=null; truck=null; pickedTruck=false; }
             // Every trip loads at the best FOB or depot for it. The
             // simulation picks again on each trip; this is the first.
-            draftPickup=Game.SupplyPickup(next.Site,next.Position,next.Group);
+            draftPickup=Game.SupplyPickup(next.Site,next.Group);
             if (truck==null) SuggestTruck();
         }
 
         void SuggestTruck()
         {
             if (!destination.Valid || draftPickup==null) return;
-            truck=Game.SupplyTruck(draftPickup,destination.Position,destination.Group);
+            truck=Game.SupplyTruck(draftPickup,destination.Site,destination.Group);
         }
 
         // Route changes can overlap a purchase. Keep each guest submission
@@ -587,8 +586,7 @@ namespace Siltline
                     InspectStop(FindStop(Game.Sites[id],null),editing!=null || pickedTruck);
                     break;
             }
-            if (destination.Valid && (!supplyWindow.Contains(destination.Position) || truck!=null && !supplyWindow.Contains(truck.Position)
-                || Pickup!=null && !supplyWindow.Contains(Pickup.Position))) FitNetwork(true);
+            if (destination.Valid) FitNetwork(true,onlyIfOutside:true);
         }
 
         void RefreshRoute()
@@ -633,7 +631,7 @@ namespace Siltline
             if (truck==null && destination.Service!=null) InspectTruck(destination.Service.Truck);
             if (Operating!=null) { draftPickup=null; pickedTruck=false; }
             else if (destination.Valid)
-                draftPickup=Game.SupplyPickup(destination.Site,destination.Position,destination.Group);
+                draftPickup=Game.SupplyPickup(destination.Site,destination.Group);
             if (truck==null) SuggestTruck();
             if (truck==null) tracking=false;
         }
@@ -732,7 +730,7 @@ namespace Siltline
                 case TruckFix.Reassign: return new("Reroute",Action.EditSupply,id,"Preview a new delivery before replacing this one");
                 case TruckFix.Send:
                     var need=destination.Valid && !destination.Paused && NeedsTruck(destination) ? destination : FirstNeed();
-                    if (need.Valid && Game.SupplyPickup(need.Site,need.Position,need.Group) is Site source)
+                    if (need.Valid && Game.SupplyPickup(need.Site,need.Group) is Site source)
                         return SendChoice(need,source,driver,true,out _);
                     break;
             }
@@ -757,9 +755,9 @@ namespace Siltline
                     return TruckChoice(stop.Service.Truck,Report(stop.Service.Truck),false);
                 return default;
             }
-            var source=selected?draftPickup:Game.SupplyPickup(stop.Site,stop.Position,stop.Group);
+            var source=selected?draftPickup:Game.SupplyPickup(stop.Site,stop.Group);
             if (source==null) { detail=NoPickup; return default; }
-            var driver=selected?truck:Game.SupplyTruck(source,stop.Position,stop.Group);
+            var driver=selected?truck:Game.SupplyTruck(source,stop.Site,stop.Group);
             if (driver!=null)
             {
                 if (!IdleTruck(driver)) { detail=Report(driver).Why; return new("Choose truck",Action.SupplyStep,Trucks); }
@@ -1022,7 +1020,7 @@ namespace Siltline
                 pickup=false;
             if (Game.DispatchWait(site,target,pickup)!=SupplyWait.None)
                 return (null,0,"Truck waits until stores run low");
-            var anchor=site?.Position ?? (target.EnRoute ? target.Destination : target.Position);
+            var anchor=Skirmish.SupplyHalt(site,target);
             if (Game.ContactAtStop(site,target,pickup?source:null,anchor,out var danger))
                 return (null,0,Join("Contact near ",danger?.Name??target?.Call));
             if (!pickup) return (anchor,stock,null);

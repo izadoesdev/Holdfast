@@ -81,7 +81,7 @@ namespace Siltline
             play.Rig.SurveyShot(supplyWindow.center+offset,h*metres);
         }
 
-        void FitNetwork(bool selected=false)
+        void FitNetwork(bool selected=false,bool onlyIfOutside=false)
         {
             var min=new Vector2(Game.Map.Width,Game.Map.Height);
             var max=Vector2.zero;
@@ -89,9 +89,11 @@ namespace Siltline
             if (selected && destination.Valid)
             {
                 Include(destination.Position);
+                Include(Skirmish.SupplyHalt(destination.Site,destination.Group));
                 if (truck!=null) Include(truck.Position);
                 if (Pickup is Site source) Include(source.Position);
                 if (Operating?.Bay is Vector2 bay) Include(bay);
+                if (onlyIfOutside && supplyWindow.Contains(min) && supplyWindow.Contains(max)) return;
             }
             else
             {
@@ -169,7 +171,7 @@ namespace Siltline
                 InspectStop(dropTarget,true);
                 routeStep=Destinations;
                 routePage=0;
-                if (!supplyWindow.Contains(truck.Position) || !supplyWindow.Contains(destination.Position)) FitNetwork(true);
+                FitNetwork(true,onlyIfOutside:true);
             }
             else if (dropTarget.Valid) routeNotice="Truck busy. Its current orders are unchanged.";
             CancelTruckDrag();
@@ -833,9 +835,9 @@ namespace Siltline
                 service=Draft.wait ?? (pickedTruck ? TruckSummary(truck) : service);
             else if (!point.Paused && NeedsTruck(point))
             {
-                var source=Game.SupplyPickup(point.Site,point.Position,point.Group);
+                var source=Game.SupplyPickup(point.Site,point.Group);
                 if (source==null) service=NoPickup;
-                else if (Game.SupplyTruck(source,point.Position,point.Group) is Group driver)
+                else if (Game.SupplyTruck(source,point.Site,point.Group) is Group driver)
                     service=Shipment(point.Site,point.Group,source,driver).wait ?? service;
                 else service=NoFreeTruck;
             }
