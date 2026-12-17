@@ -1152,7 +1152,7 @@ namespace Siltline
 
             if (line.Loading && !waiting)
             {
-                int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo-Pending(s.Company,site));
+                int want=site==null ? s.Capacity : Mathf.Min(s.Capacity,site.Goal-site.Ammo-Pending(s.Company,site,requester:line));
                 if (want<=0) { StandBy(s,line,SupplyWait.Inbound,site); return; }
                 if (source==null) { StandBy(s,line,SupplyWait.NoStores); return; }
                 if (!SupplyStop(s,line,source,source.Position,s.Company.ResupplyReach,SupplyStage.Loading)) return;

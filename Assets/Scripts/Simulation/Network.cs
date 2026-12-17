@@ -181,17 +181,20 @@ namespace Siltline
 
         // A field truck or runner needs one total. A dispatcher compares every destination.
         readonly Dictionary<Site,int> pendingLoads=new(8);
-        int Pending(Force f,Site site,bool unloading=false) => site.RunnerCarry+TruckLoads(f,site,unloading);
+        int Pending(Force f,Site site,bool unloading=false,SupplyLine requester=null) =>
+            site.RunnerCarry+TruckLoads(f,site,unloading,requester);
 
-        int TruckLoads(Force f,Site only=null,bool unloading=false,SupplyRun except=null)
+        int TruckLoads(Force f,Site only=null,bool unloading=false,SupplyLine requester=null,SupplyRun except=null)
         {
             int load=0;
             if (only==null) pendingLoads.Clear();
             if (!unloading && PlayerSide(f.Side) && only?.Priority!=Urgency.Paused)
                 foreach (var truck in Teams(f.Side))
                 {
-                    if (truck.Supply is not { Loading:false, Destination:Site to } line ||
+                    if (truck.Supply is not { Destination:Site to } line || truck.Reserve==0 ||
                         line.Blocked || truck.Wiped || truck.Safe || to.Priority==Urgency.Paused) continue;
+                    // A driver tops up to a total and must never wait on itself or another driver already yielding.
+                    if (requester!=null && (line==requester || line.Loading && line.Wait==SupplyWait.Inbound)) continue;
                     Count(to,truck.Reserve);
                 }
             // SupplyTrucks parks every automatic road while the main yard is lost.

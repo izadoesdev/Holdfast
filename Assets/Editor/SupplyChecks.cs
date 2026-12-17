@@ -990,10 +990,41 @@ namespace Siltline.Editor
             Require(pair.CanSupplyTo(pair.Sites.IndexOf(second)) && !pair.CanSupplyTo(new Site { Type=Works.ForwardBase }),
                 "A paused supply stop disappeared or an unregistered base accepted a delivery");
 
+            // Switch a partial load during a contact wait, before the road drivers reconsider their jobs.
+            var carrier=pair.Sections(1)[truck.Id];
+            Require(pair.DropPoint(yard,out var bay),"No pickup for a partial load");
+            carrier.Leader.Position=carrier.Leader.Previous=bay;
+            carrier.Reserve=Skirmish.Load/2;
+            Contact(pair,first.Position+(first.Position-yard.Position).normalized*(Skirmish.ContestRadius-1));
+            Require(pair.AssignSupply(truck,yard,first)==null,"Could not assign the partial load");
+            pair.Distribute(pair.Company);
+            Require(carrier.Supply is { Loading:true, Wait:SupplyWait.Contact },"Missing pickup contact wait");
+            pair.CancelSupply(truck);
+            second.Target=Skirmish.Load;
+            pair.SetPriority(second,Urgency.Normal);
+            Require(pair.AssignSupply(truck,yard,second)==null && carrier.Supply.Loading,"Could not redirect the top-up");
+            pair.Headquarters.Contacts.Clear();
+            for (int t=0;t<10 && second.Run.Cargo==0;t++) pair.Tick();
+            Require(first.Run.Destination==first && first.Run.Cargo==first.Target && second.Run.Destination==second &&
+                second.Run.Cargo==second.Target-carrier.Reserve && yard.Ammo+first.Run.Cargo+second.Run.Cargo==2*Skirmish.Load,
+                "Reassignment lost the partial load, credited both stops or refunded the wrong amount");
+            // Both partial loads cover the remaining demand. Only one driver should wait.
+            Require(pair.DropPoint(yard,out var spareBay),"No second pickup bay");
+            var spare=pair.StageCheck(1,Role.Hauler,spareBay);
+            spare.Reserve=carrier.Reserve;
+            Require(pair.AssignSupply(pair.Groups[spare.Id],yard,second)==null,"Could not assign the second partial load");
+            pair.Distribute(pair.Company);
+            Require(carrier.Supply.Wait==SupplyWait.Inbound && !spare.Supply.Loading &&
+                carrier.Reserve==Skirmish.Load/2 && spare.Reserve==carrier.Reserve,
+                "Drivers waited on each other's cargo or took extra stores");
+            pair.CancelSupply(pair.Groups[spare.Id]);
+            pair.CancelSupply(truck);
+            pair.SetPriority(second,Urgency.Paused);
+
             // A lost yard freezes a loaded road truck, but an assigned field truck can still work.
             for (int t=0;t<300 && first.Run.State!=Freight.Outbound;t++) pair.Tick();
             Require(first.Run.State==Freight.Outbound && first.Run.Cargo==first.Target,"No loaded road to interrupt");
-            pair.Sections(1)[truck.Id].Reserve=0;
+            carrier.Reserve=0;
             yard.Lost=true;
             Require(pair.AssignSupply(truck,second,first)==null,"Could not assign relief from a surviving base");
             pair.Distribute(pair.Company);
