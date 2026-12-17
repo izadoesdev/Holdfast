@@ -7329,6 +7329,13 @@ namespace Siltline
             for (int i=0;i<40;i++) yield return null;
             Require(!field.Following && field.SelectedPerson==2 && field.First==first && first.Issued==issued
                 ? null : "Switching soldiers changed the order, squad or follow mode");
+            yield return TapWithKeys(hud.ControlCenter(Action.Inspect,2),UnityEngine.InputSystem.Key.F);
+            Require(!field.Following && field.SelectedPerson<0 && field.First==first ? null : "A stale portrait overrode F");
+            yield return Click(mouse,member,sameFrame:true);
+            yield return TapWithKeys(hud.ControlCenter(Action.Person,0),UnityEngine.InputSystem.Key.I);
+            Require(field.Following && field.SelectedPerson==2 && first.Issued==issued ? null : "A stale member tap overrode Follow");
+            yield return Click(mouse,member,sameFrame:true);
+            Require(!field.Following && field.SelectedPerson==2 ? null : "Fresh member tap did not leave Follow");
             yield return PressKey(UnityEngine.InputSystem.Key.I);
             for (int i=0;i<60;i++) yield return null;
             Require(field.Following && field.SelectedPerson==2 && field.Rig.Span<8 ? null : $"I did not ride along (span {field.Rig.Span:F1})");

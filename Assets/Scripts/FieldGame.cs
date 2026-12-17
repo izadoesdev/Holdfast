@@ -1024,7 +1024,7 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First);
-            int drawnSelection=selectionRevision;
+            var drawnSelection=(selectionRevision,SelectedPerson,Following);
             bool pauseRequested=false;
             if (readKeys) KeyboardOrders(keyboard,drawers,ref pauseRequested);
             Settle();
@@ -1040,9 +1040,9 @@ namespace Siltline
                 TrenchPlaces.Clear();
                 trenchSelection.Clear();
             }
-            // Shift+numbers can replace a squad without changing the first unit or the count.
+            // A shortcut can change the squad list or the inspected soldier without changing First.
             if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
-                (!overPanel || drawnSelection==selectionRevision) &&
+                (!overPanel || drawnSelection==(selectionRevision,SelectedPerson,Following)) &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             else draggedMixer=null;
