@@ -163,6 +163,24 @@ namespace Siltline.Editor
             p.Hear(new Sighting(enemy.Key,tick-85,"Delayed",house.Door,-normal,Role.Line));
             for (int i=0;i<24;i++) Step();
             Require(!p.HasNews(tick) && p.AtPost && p.Post==recovered,"late relay renewed an expired contact");
+
+            var arrival=new Section(2,side,Role.Scout,"Relief",house.Door,-1,map,50).Leader;
+            arrival.Position=arrival.Previous=house.Door;
+            Require(arrival.Hold(map,house,1) && house.IsRoof(arrival.Post),"missing second watch");
+            arrival.Step(map,++tick);
+            p.Strain=.8f;
+            p.Cover(tick);
+            p.Hear(new Sighting(enemy.Key,tick,"Flank",house.Center-normal*30,normal,Role.Line));
+            p.Step(map,++tick);
+            Require(p.Ducked && p.AtPost,"pinned lookout left cover");
+            p.Strain=0;
+            for (int i=0;i<24 && p.AtPost;i++)
+            {
+                arrival.Step(map,++tick);
+                p.Step(map,tick);
+            }
+            Require(arrival.Inside && !arrival.AtPost && p.Relief>=0 && house.Faces(p.Relief,house.Center-normal*30),
+                "a previous duck or unrelated arrival blocked the fresh flank report");
         }
 
         static void StairOrders()

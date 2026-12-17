@@ -727,7 +727,13 @@ namespace Siltline
                 if (other==null || other==p || !other.Mobile) continue;
                 if (other.Relief>=0) changing|=1<<other.Relief;
                 if (!other.Inside) continue;
-                if (p.Inside && !other.AtPost) return -1;
+                // A new arrival on the stairs may outlast the report. Only
+                // serialize changes of watch, which retain holding duty.
+                if (p.Inside && !other.AtPost)
+                {
+                    if (other.Duty==Duty.Holding) return -1;
+                    continue;
+                }
                 if (other.Pinned || other.Meeting || other.Relief>=0) continue;
                 if (sides[i]==sides[p.Post]) ++sameSide;
                 if (Covers(i) && ++covering>=2) return -1;
@@ -1337,7 +1343,7 @@ namespace Siltline
             float angle=Vector2.SignedAngle(outward,Facing);
             Facing=Rotate(outward,Mathf.MoveTowardsAngle(angle,turn,ahead ? 9 : 5));
             if (!Building.CanAdapt || Health!=Condition.Fit || PostedAt!=null || Team.Work!=null || Target!=null ||
-                Ducked || Strain>=.3f || tick<FireUntil || tick<ThrowUntil) return;
+                (Ducked && tick<alarmUntil) || Strain>=.3f || tick<FireUntil || tick<ThrowUntil) return;
             if (report.HasValue)
             {
                 if (tick<nextResponse) return;
