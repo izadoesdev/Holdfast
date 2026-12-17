@@ -169,7 +169,8 @@ namespace Siltline
             return Window(post);
         }
 
-        internal Vector2 PortOrigin(int post) =>
+        // A ring guard stands on the trench floor, not on the higher outer bank.
+        internal Vector2 PortOrigin(int post) => Model=="Outpost" ? posts[post] :
             CanAdapt ? Port(post)-facings[post]*PortSetback : Port(post);
 
         // All three crew positions serve the one fixed barrel in Art/works.py.

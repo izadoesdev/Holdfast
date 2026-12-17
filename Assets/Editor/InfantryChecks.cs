@@ -1472,12 +1472,15 @@ namespace Siltline.Editor
                     view.GlassIndices(farm,true)==upstairsPanes,"opening a sash removed a second pane or changed floors");
                 sentry.Eject(game.Map);
                 float watchZ=240;
-                foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest"})
+                foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest","Outpost"})
                 {
-                    var room=new Structure(game.Structures.Count,model,model,
-                        new Vector2(210,watchZ),0,4,game.Map.Routes,game.Map.Yard);
+                    var location=new Vector2(210,watchZ);
                     watchZ+=30;
-                    game.Map.Structures.Add(room);
+                    if (model=="Outpost")
+                        game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=location,End=location,Yaw=27 });
+                    else game.Map.Structures.Add(new Structure(game.Structures.Count,model,model,
+                        location,0,4,game.Map.Routes,game.Map.Yard));
+                    var room=game.Map.Structures[^1];
                     var sentries=model=="MGNest" ? new[]{(2117,false),(2340,true),(2494,false)} :
                         new[]{(2117,false),(2494,false)};
                     foreach (var (key,launcher) in sentries)
@@ -1522,7 +1525,13 @@ namespace Siltline.Editor
                         Frame(room.Center,.05f);
                         Check(Muzzle()>room.PortHeight(guard.Post)-.08f && lookout.position==feet,
                             $"{model} shot dropped below the opening");
-                        if (room.CrewWork)
+                        if (model=="Outpost")
+                        {
+                            var origin=room.PortOrigin(guard.Post);
+                            Check(game.Map.CutWeight(origin)>=Battlefield.TrenchFloor &&
+                                Mathf.Abs(feet.y-game.Map.Elevation(origin))<.01f,"guard aimed from the ring bank");
+                        }
+                        else if (room.CrewWork)
                         {
                             var shot=new Shot(feet,contact.Position.World(1),unit.Side,game.Ticks,true,true,
                                 launcher ? Weapon.Launcher : guard.Gunner ? Weapon.Machinegun : Weapon.Rifle,
