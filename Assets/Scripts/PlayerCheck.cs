@@ -7040,6 +7040,47 @@ namespace Siltline
             for (int i=0;i<20*20;i++) game.Tick();
             field.Rig.Center(game.Map.Layout.home,true);
             yield return Frames(10);
+            // Put a real counter under the drawer, below the floating map.
+            // Layout must keep tracking it without admitting a click or a box.
+            bool resumeBattle=!field.Paused;
+            if (resumeBattle) field.Act(Action.Pause);
+            hud.Fold();
+            var covered=squads[0];
+            var coveredGround=field.View.Anchor(covered).Ground();
+            field.Rig.Frame(coveredGround-field.Rig.Right*(80*lens.aspect*.37f),80);
+            Mouse(new Vector2(8,24));
+            yield return Frames(4);
+            var scale=field.Prefs.HudScale;
+            int originalScale=scale.Selected;
+            var stable=SteadyField(field);
+            for (int choice=0;choice<scale.Labels.Length;choice++)
+            {
+                scale.Choose(choice);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Need(hud.CounterScreen(covered.Id,out var plate),"covered counter did not start exposed");
+                hud.SetCollapsed(false);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                stable("Open drawer at "+scale.Value+"%");
+                Mouse(plate,1,middleButton:true);
+                yield return null;
+                stable("Wheel and grab over drawer");
+                Need(!field.Rig.Grabbing && hud.CounterTracked(covered.Id) && !hud.CounterShown(covered.Id) &&
+                    !hud.CounterOverlaps(covered.Id,lens.pixelRect) && !hud.Exposed(lens.WorldToScreenPoint(field.View.Anchor(covered))),
+                    "covered unit remained selectable at "+scale.Value+"%");
+                Mouse(plate);
+                hud.SetCollapsed(true);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                stable("Close drawer");
+                Need(hud.CounterShown(covered.Id) && hud.Exposed(lens.WorldToScreenPoint(field.View.Anchor(covered))),
+                    "counter stayed covered after close");
+            }
+            scale.Choose(originalScale);
+            if (resumeBattle) field.Act(Action.Pause);
+            field.Rig.Center(game.Map.Layout.home,true);
+            yield return Frames(2);
             Debug.Log($"CAMERA frame times: deltaTime {Time.deltaTime:F4}, unscaled {Time.unscaledDeltaTime:F4}");
             yield return Calm("at rest");
 
@@ -7494,7 +7535,16 @@ namespace Siltline
             var shapes=new[]{ new RenderTexture(1000,900,24),new RenderTexture(1920,1080,24) };
             foreach (var shape in shapes)
             {
+                hud.SetCollapsed(false);
                 CaptureTarget(lens,shape);
+                yield return Frames(2);
+                var resized=SteadyField(field);
+                hud.SetCollapsed(true);
+                yield return null;
+                resized("Close after resize");
+                hud.SetCollapsed(false);
+                yield return Frames(2);
+                resized("Reopen after resize");
                 spot=Centre();
                 Mouse(spot,0,false,true);
                 yield return null;
@@ -7585,9 +7635,9 @@ namespace Siltline
             var forward=game.Prebuild(Works.ForwardBase);
             Require(forward?.Run!=null ? null : "Missing second supply base");
             const int truck=(int)Role.Hauler;
-            IEnumerator Open(Site site)
+            IEnumerator Open(Site site,bool left=false)
             {
-                field.Rig.Frame(site.Position,28);
+                field.Rig.Frame(site.Position-field.Rig.Right*(left?28*lens.aspect*.31f:0),28);
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<8;i++) yield return null;
                 var steady=SteadyField(field);
@@ -7595,6 +7645,9 @@ namespace Siltline
                 Require(hud.OpenPanel==Action.Base && hud.Station==site && f.Depot==site && hud.Inset==0 ?
                     null : $"Opening {site.Name} gave {hud.OpenPanel}, muster {f.Depot.Name}, inset {hud.Inset}");
                 steady(site.Name);
+                var row=hud.ControlCenter(Action.Buy,truck);
+                Require((row.x<lens.pixelWidth*.5f)==left && !hud.Exposed(new Vector3(row.x,row.y,1)) ?
+                    null : "Station orders did not block the expected edge");
                 Require(hud.HasPanelControl(Action.Fleet,truck)==(site==home) ? null : "Convoy offered at the wrong base");
             }
             IEnumerator CancelRow(Action row,int id=truck)
@@ -7656,7 +7709,7 @@ namespace Siltline
             Save(lens,target,"SiteForward");
             yield return CompactStation(lens,"SiteForwardNarrow",Action.SupplyPost,siteId,585,338);
             yield return Escape();
-            yield return Open(home);
+            yield return Open(home,left:true);
             yield return CancelRow(Action.Buy);
             Require(f.Queue.Count==2 && f.Queue.Contains(other) && f.Supplies==supplies-other.Cost &&
                 f.Personnel==staff-other.Staff ? null : "Refund crossed bases or changed the wrong balance");

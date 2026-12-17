@@ -40,7 +40,7 @@ namespace Siltline
             public Rect Rect;          // counter drawn this frame
             public int Cluster, Previous, Slot, LastSlot, Hops;
             public float Hold;         // seconds this counter's cluster stays as it is after a change
-            public bool Known, Shown, Picked;
+            public bool Known, Shown, Picked, PlateVisible;
         }
 
         Track[] tracks = new Track[64];
@@ -420,7 +420,14 @@ namespace Siltline
         void ReserveCounters()
         {
             if (wideness <= 0) return;
-            for (int k = 0; k < shownCount; ++k) reserved.Add(Grow(tracks[shown[k]].Rect,2));
+            for (int k = 0; k < shownCount; ++k)
+            {
+                ref var t=ref tracks[shown[k]];
+                // Keep the grid intact under a window. A covered plate must
+                // never leave a clickable strip of padding outside the window.
+                t.PlateVisible=OnField(t.Ground) && OnField(t.Rect.center);
+                if (t.PlateVisible) reserved.Add(Grow(t.Rect,2));
+            }
         }
 
         void Counters()
@@ -437,6 +444,7 @@ namespace Siltline
             {
                 int id = shown[k];
                 ref var t = ref tracks[id];
+                if (!t.PlateVisible) continue;
                 var r = t.Rect;
                 var end = new Vector2(Mathf.Clamp(t.Ground.x,r.x,r.xMax),Mathf.Clamp(t.Ground.y,r.y,r.yMax));
                 float length = (end-t.Ground).magnitude;
@@ -461,8 +469,9 @@ namespace Siltline
                 int id = shown[k];
                 var g = units[id];
                 ref var t = ref tracks[id];
+                if (!t.PlateVisible) continue;
                 var hit = new Rect(t.Rect.center-counterHitSize*.5f,counterHitSize);
-                bool over = CounterShown(id) && Hitbox(hit,Action.Unit,null,id);
+                bool over = CounterTracked(id) && Hitbox(hit,Action.Unit,null,id);
                 Counter(g,t.Rect,t.Picked,over || hovered==g);
                 if (over) hint = counterHint = Join(g.Call,"  /  ",TaskLine(g,w-Side-120,out _));
             }
@@ -628,7 +637,7 @@ namespace Siltline
         // Track a margin beyond the screen so clusters can glide into view.
         // Only the visible plates count for picking, box selection and hover.
         internal bool CounterTracked(int id) => wideness >= .5f && (uint)id < tracks.Length && tracks[id].Shown;
-        internal bool CounterShown(int id) => CounterTracked(id) && tracks[id].Rect.Overlaps(new Rect(0,0,w,h));
+        internal bool CounterShown(int id) => fieldHits>0 && CounterTracked(id) && tracks[id].PlateVisible;
         public bool CounterOverlaps(int id,Rect screen)
         {
             if (!CounterShown(id)) return false;

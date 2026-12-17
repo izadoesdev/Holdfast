@@ -2645,13 +2645,12 @@ namespace Siltline
             SelectedPerson = -1;
             Selection.Clear();
             if (picked.ReportedAt >= 0 && !picked.Safe) Selection.Add(picked);
-            float right = Rig.Lens.pixelWidth*(1-hud.Inset);
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
                 var g = Game.OwnGroups[i];
                 if (g == picked || g.Role != picked.Role || !Game.CanOrder(g)) continue;
                 var p = Rig.Lens.WorldToScreenPoint(View.Anchor(g));
-                if (p.z > 0 && p.x >= 0 && p.x <= right && p.y >= 0 && p.y <= Rig.Lens.pixelHeight) Selection.Add(g);
+                if (hud.Exposed(p)) Selection.Add(g);
             }
             SelectSound();
         }
@@ -2673,9 +2672,8 @@ namespace Siltline
                     if (!g.Reports[m].OnField) continue;
                     Vector3 basePos = View.Member(g, m);
                     var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*1.14f);
-                    if (pos.z <= 0) continue;
                     float dist = (point-(Vector2)pos).sqrMagnitude;
-                    if (dist >= best || dist > reach*reach) continue;
+                    if (dist >= best || dist > reach*reach || !hud.Exposed(pos)) continue;
                     nearest = g;
                     best = dist;
                 }
@@ -2702,7 +2700,7 @@ namespace Siltline
                 {
                     if (!g.Reports[m].OnField) continue;
                     var pos = Rig.Lens.WorldToScreenPoint(View.Member(g, m)+Vector3.up);
-                    if (pos.z <= 0 || !rect.Contains(pos)) continue;
+                    if (!rect.Contains(pos) || !hud.Exposed(pos)) continue;
                     Selection.Add(g);
                     break;
                 }

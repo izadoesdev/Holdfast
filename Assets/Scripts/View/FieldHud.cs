@@ -173,25 +173,38 @@ namespace Siltline
             return new Vector2(Mathf.Clamp(p.x,0,Game.Map.Width),Mathf.Clamp(p.y,0,Game.Map.Height));
         }
 
+        // Use the last drawn controls for selection too. The temporary layout
+        // reservations have already been reused for the minimap by input time.
+        int PanelAt(Vector2 p)
+        {
+            for (int i=hits.Count-1;i>=fieldHits;--i)
+                if (hits[i].rect.Contains(p)) return i;
+            return -1;
+        }
+
+        internal bool Exposed(Vector3 screen) =>
+            screen.z>0 && play.Rig.Lens.pixelRect.Contains(screen) && PanelAt(ToHud(screen))<0;
+
         // Panels win over the field. Among field marks under the pointer the
         // one whose centre is nearest wins, so padded counters in a tight
         // cluster each keep their own share of the ground.
         public (Action action,int value) Hit(Vector2 point,out bool fieldLabel)
         {
             Vector2 p = ToHud(point);
-            int first=play.Mode==Tool.Select && !play.Dragging ? 0 : fieldHits;
-            int best=-1;
+            int best=PanelAt(p);
+            fieldLabel=false;
+            if (best>=0) return (hits[best].action,hits[best].id);
+            if (play.Mode!=Tool.Select || play.Dragging) return (Action.Ground,0);
             float nearest=float.MaxValue;
             // Back to front, so the last drawn mark also wins exact ties.
-            for(int i=hits.Count-1;i>=first;--i)
+            for(int i=fieldHits-1;i>=0;--i)
             {
                 var r=hits[i].rect;
                 if (!r.Contains(p)) continue;
-                if (i>=fieldHits) { best=i; break; }
                 float d=(r.center-p).sqrMagnitude;
                 if (d<nearest) { nearest=d; best=i; }
             }
-            fieldLabel=best>=0 && best<fieldHits;
+            fieldLabel=best>=0;
             if (best<0) return (Action.Ground,0);
             return (hits[best].action,hits[best].id);
         }
