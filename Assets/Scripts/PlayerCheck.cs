@@ -3186,6 +3186,14 @@ namespace Siltline
             Require(field.Invalid==Skirmish.OutsideArea && buildHud.PlacementGuide(0).action.Contains("closer") ?
                 null : "No distance to available ground / "+field.Invalid);
             Save(lens,target,"OutsideArea");
+            Point(mouse,buildHud.ControlCenter(Action.FindGround));
+            yield return null;
+            Require(field.OverHud && field.Invalid==null && field.Builder==null && field.AccessLength==0 ?
+                null : "Building preview stayed on the field under the panel");
+            Point(mouse,Screen(far));
+            yield return null;
+            Require(!field.OverHud && field.Invalid==Skirmish.OutsideArea ?
+                null : "Returning to the field missed the first placement refusal");
             yield return Click(mouse,buildHud.ControlCenter(Action.FindGround));
             for (int i=0;i<55;i++) yield return null;
             Require(game.InBaseArea(game.Company,field.Rig.Focus) ? null : "Find open ground failed");
