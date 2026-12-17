@@ -161,8 +161,10 @@ namespace Siltline
         readonly List<Group> responders=new();
         readonly HashSet<int> assigned=new(), supplied=new();
         int nextService, fieldPatients, fieldShortages, nextExpansion, workSince=-1;
-        bool expandingServices, fortifying;
-        int nextFortify;
+        bool expandingServices;
+        readonly int[] fortifyAfter;
+        int fortifying=-1;
+        internal Town Fortifying => fortifying<0 ? null : towns[fortifying];
         int fieldDemandUntil;
         readonly List<Group> available = new List<Group>(), armour = new List<Group>();
         // Where its own sections were last hurt (a kill zone to keep out of),
@@ -460,6 +462,7 @@ namespace Siltline
             townSupport=new int[this.towns.Count];
             townGuards=new Group[this.towns.Count];
             townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
+            fortifyAfter=new int[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
             if (luck==0) luck=1;
             compareGroups=CompareGroups;
@@ -502,10 +505,10 @@ namespace Siltline
                 nextExpansion=now+(success?1200:400);
                 return;
             }
-            if (fortifying)
+            if (fortifying>=0)
             {
-                fortifying=false;
-                nextFortify=now+(success?400:1200);
+                fortifyAfter[fortifying]=now+(success ? 400 : 1200);
+                fortifying=-1;
                 return;
             }
             if (placingPost)
@@ -536,7 +539,8 @@ namespace Siltline
             ++decision;
             Orders.Clear();
             claimed.Clear();
-            rebuilding=placingPost=expandingServices=fortifying=false;
+            rebuilding=placingPost=expandingServices=false;
+            fortifying=-1;
             bool review=planEconomy || tick>=nextService;
             if (review)
             {
@@ -1027,34 +1031,47 @@ namespace Siltline
         // A gun pit at a quiet flag we hold, the most exposed first, on the
         // side facing the other yard, where the flag's guard can man it.
         // Only public flags and our own reports decide where.
-        bool TownWorks()
+        bool TownWorks(Role? reserve)
         {
-            if (now<nextFortify || own.Works.Count!=0 || own.Supplies<Blueprint.Of(Works.MGNest).Cost) return false;
+            int cost=Blueprint.Of(Works.MGNest).Cost;
+            if (!own.HasLab || own.Works.Count!=0 || own.Supplies<cost+(reserve is Role role ? own.UnitCost(role) : 0)) return false;
+            bool builder=false;
+            foreach (var g in desk.Units)
+                if (g.Role is Role.Engineer or Role.Specialist && g.Ready && g.Party<0 && !g.Busy &&
+                    g.ReportedAt>=0 && now-g.ReportedAt<CommandPost.Expiry && g.AvailableForWork(now) && !Engaged(g,now))
+                { builder=true; break; }
+            if (!builder) return false;
             var enemy=own.Size.Mirror(home);
             int choice=-1;
             float best=float.PositiveInfinity;
             for (int i=0;i<towns.Count;i++)
             {
                 var town=towns[i];
-                if (town.Owner!=own.Side || town.Contested || town.Claim!=0 || town.VacantSeconds>0 ||
-                    LocalPressure(desk,town.Center)>0 || ArmourCovers(town.Center) || Fortified(town.Center)) continue;
+                if (now<fortifyAfter[i] || !town.SecureFor(own.Side) || townReports[i].approach.HasValue ||
+                    LocalPressure(desk,town.Center)>0 || ArmourCovers(town.Center) || Fortified(town)) continue;
                 float exposure=(town.Center-enemy).sqrMagnitude;
                 if (exposure>=best) continue;
-                best=exposure;
-                choice=i;
+                foreach (var g in desk.Units)
+                {
+                    if (!TownSection(g.Role) || g.Pending || !CanRelieve(g,now) || NeedsRest(g) || !OnPost(g,town)) continue;
+                    best=exposure;
+                    choice=i;
+                    break;
+                }
             }
             if (choice<0) return false;
             var center=towns[choice].Center;
             var toward=(enemy-center).sqrMagnitude>1 ? (enemy-center).normalized : ahead;
-            fortifying=true;
-            Orders.Add(Direction.Build(Works.MGNest,center+toward*7,Mathf.Atan2(-toward.x,-toward.y)*Mathf.Rad2Deg));
+            fortifying=choice;
+            // The emplacement's firing slit faces +z. Its door faces the guard.
+            Orders.Add(Direction.Build(Works.MGNest,center+toward*7,Mathf.Atan2(toward.x,toward.y)*Mathf.Rad2Deg));
             return true;
         }
 
-        bool Fortified(Vector2 center)
+        bool Fortified(Town town)
         {
             foreach (var b in buildings)
-                if (b.BuiltBy==own.Side && !b.Collapsed && b.CrewWork && (b.Center-center).sqrMagnitude<18*18) return true;
+                if (b.BuiltBy==own.Side && b.CrewWork && TownPost(town,b)) return true;
             return false;
         }
 
@@ -1197,9 +1214,9 @@ namespace Siltline
             else if (retry && !own.OpenCountry && Rebuild()) { }
             else if (retry && !needsPost && (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
-            // Once every flag has its section and new slots are under way,
-            // dig in at the ones we hold.
-            else if (retry && townMatch && !saveForUnit && !due && crews>0 && TownWorks()) { }
+            // A gun pit costs no recruits. Keep the next unit's full price
+            // aside even when its personnel are still on the next truck.
+            else if (townMatch && !build && tick>=retryConstruction && TownWorks(service)) { }
             // One new job at a time, so the crews aren't spread thin.
             else if (build && own.Supplies>=budget && own.Personnel>=Blueprint.Of(next.Type).Staff)
             {

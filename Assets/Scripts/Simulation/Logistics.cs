@@ -443,22 +443,32 @@ namespace Siltline
 
         // Open ground for a building near a point, the way a player would pick it:
         // the nearest spot, facing the given yaw, where it fits and nothing is planned.
-        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10)
+        internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10,Town defend=null)
         {
             float edge = Blueprint.Of(type).Radius+1;
+            float limit=defend==null ? float.PositiveInfinity : Town.Radius+Vector2.Distance(near,defend.Center);
             // Automatic siting leaves a usable vehicle exit at a new FOB.
             var probe=type==Works.ForwardBase ?
                 new Production { Role=Role.Hauler, Source=new Site { Type=type, Yaw=yaw, Side=f.Side } } : null;
             for (int i = 0; i < 700; ++i)
             {
                 float angle = i*2.39996f, reach = from+i*.2f;
+                if (reach>limit) break;
                 var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                // Leave room inside the capture circle for the pit and its
+                // rear approach. Don't drift into the next field on a full street.
+                if (defend!=null && (p-defend.Center).sqrMagnitude>(Town.Radius-edge)*(Town.Radius-edge)) continue;
                 // Most points of a crowded spiral fail on the ground at their
                 // middle: test that first, not a whole footprint at each.
                 if (!Map.Size.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
                 // Automatic siting favors open plots. A player's explicit plan
                 // can instead ask the crew to clear a wooded footprint.
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
+                if (defend!=null)
+                {
+                    var rear=Footprint.ToWorld(Vector2.down*(edge+1),p,yaw);
+                    if (!defend.Contains(rear) || !Map.Routes.Reachable(rear,p,Travel.Foot)) continue;
+                }
                 if (probe!=null)
                 {
                     // Don't push a crew onto the exit when the building

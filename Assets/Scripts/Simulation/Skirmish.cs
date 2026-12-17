@@ -713,7 +713,7 @@ namespace Siltline
                 {
                     case Directive.Build:
                         t = Timings.Now;
-                        var spot = FindSite(force,d.Type,d.Point,d.Yaw,4);
+                        var spot = FindSite(force,d.Type,d.Point,d.Yaw,4,planner.Fortifying);
                         var result=spot.HasValue ? BuildLinked(force,d.Type,spot.Value,d.Yaw) : new OrderCheck("No room");
                         planner.Placed(result.Success,result.Shortage);
                         t = Timings.Lap(Timings.Part.Siting,t);

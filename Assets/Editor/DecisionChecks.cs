@@ -88,6 +88,7 @@ namespace Siltline.Editor
             TownReports(vale,field);
             TownPosts(vale,field);
             OccupiedHouse(vale,field);
+            TownEngineering(vale,field);
             ObjectiveArrival(vale,field,false);
             ObjectiveArrival(vale,field,true);
             ObjectiveCosts(vale,field);
@@ -415,6 +416,45 @@ namespace Siltline.Editor
                 Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==far.Center,
                     faction+" held relief at an expired contact");
             }
+        }
+
+        static void TownEngineering(Vale vale,Battlefield field)
+        {
+            var flags=new[]{new Town(field,0),new Town(field,4)};
+            var desk=new CommandPost();
+            foreach (var town in flags)
+            {
+                for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+                Register(desk,field,Role.Line,town.Center,1);
+            }
+            Register(desk,field,Role.Engineer,vale.home,1);
+            var force=new Force(-1,vale.home,"Test",0){ Personnel=Profile.Roster[(int)Role.Line].Personnel };
+            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
+            var ai=new Commander(force,vale.relays,towns:flags);
+            force.Supplies=force.UnitCost(Role.Line)+Skirmish.Price(Works.MGNest)-1;
+            ai.Think(desk,1,reviewField:false);
+            Require(ai.Fortifying==null && ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Line),
+                "A gun pit spent the relief squad's supplies");
+            ++force.Supplies;
+            ai.Think(desk,101,reviewField:false);
+            var pit=ai.Orders.Find(d=>d.Kind==Directive.Build && d.Type==Works.MGNest);
+            var first=ai.Fortifying;
+            Require(first!=null && first.Contains(pit.Point) && ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Line),
+                "Surplus supplies failed to fund simultaneous relief and engineering");
+            var gun=new Structure(0,"MGNest","Pit",pit.Point,pit.Yaw,Blueprint.Of(pit.Type).Radius,new Routes(),first.Center);
+            Require(gun.Faces(0,force.Size.Mirror(force.Yard)) && first.Contains(gun.Door),
+                "Gun faced its own base or drew the guard outside the flag");
+            ai.Placed(false);
+            ai.Think(desk,201,reviewField:false);
+            Require(ai.Fortifying!=null && ai.Fortifying!=first,"One blocked plot stopped construction at every flag");
+            ai.Placed(true);
+            desk.Units[2].Busy=true;
+            foreach (var g in desk.Units) g.ReportedAt=1301;
+            ai.Think(desk,1301,reviewField:false);
+            Require(ai.Fortifying==null,"Dispatched a busy crew");
+            desk.Units[2].Busy=false;
+            ai.Think(desk,1401,reviewField:false);
+            Require(ai.Fortifying==first,"A blocked plot never reopened");
         }
 
         static void TownReports(Vale vale,Battlefield field)

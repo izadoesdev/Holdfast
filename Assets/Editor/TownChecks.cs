@@ -922,9 +922,11 @@ namespace Siltline.Editor
                 // The rival digs a gun pit at a flag it holds and its guard mans it.
                 if (dugIn<0)
                     foreach (var s in game.Sections(-1))
-                        if (s.Garrison is Structure pit && pit.BuiltBy<0 && pit.Model=="MGNest")
+                        if (s.Garrison is Structure pit && pit.BuiltBy<0 && pit.Model=="MGNest" &&
+                            Array.Exists(s.People,p=>p.Mobile && p.Building==pit && p.OnGun))
                             foreach (var town in game.Towns)
-                                if (town.Owner<0 && (pit.Center-town.Center).sqrMagnitude<18*18) dugIn=(int)game.Seconds;
+                                if (town.Owner<0 && town.Contains(pit.Door) && town.Contains(pit.Post(0)) &&
+                                    pit.Faces(0,game.Company.Yard)) dugIn=(int)game.Seconds;
                 Require(game.Resident.Attacks==0 && !game.Company.Sites[0].Lost,"scripted base attack");
             }
             Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
