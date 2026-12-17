@@ -1189,11 +1189,16 @@ namespace Siltline.Editor
         static void LostPickup()
         {
             var game=new Skirmish(Vale.Load());
-            Advance(game,DeliverySchedule.First);
             var f=game.Company;
             var yard=f.Sites[0];
             var pickup=game.Prebuild(Works.ForwardBase);
             Require(pickup!=null,"No forward pickup");
+            // Park the FOB's truck before opening a single-load road for the depot's truck.
+            pickup.Ammo=pickup.Reported=pickup.Goal;
+            game.SetPriority(pickup,Urgency.Paused);
+            Advance(game,DeliverySchedule.First);
+            int edgeLoad=yard.Ammo;
+            Require(pickup.Run.Idle && f.Inbound.Deliveries==1 && edgeLoad>0,"Expected a parked FOB truck and one yard delivery");
             var beyond=pickup.Position+(pickup.Position-yard.Position).normalized*36;
             var at=game.FindSite(f,Works.Depot,beyond,0,14);
             Require(at.HasValue,"No room for a depot beyond the pickup");
@@ -1201,12 +1206,12 @@ namespace Siltline.Editor
             game.Map.ClearGrowth(job,game.Ticks);
             game.Complete(job);
             var depot=f.Sites[f.Sites.Count-1];
-            pickup.Ammo=pickup.Reported=pickup.Goal;
-            game.SetPriority(pickup,Urgency.Paused);
+            depot.Target=Skirmish.Load;
             var run=depot.Run;
             for (int i=0;i<2400 && run.State!=Freight.Outbound;i++) game.Tick();
             int load=run.Cargo;
-            Require(run.State==Freight.Outbound && run.Source==pickup && run.Destination==depot && load>0,
+            Require(run.State==Freight.Outbound && run.Source==pickup && run.Destination==depot && load==depot.Target &&
+                depot.Ammo==0 && pickup.Run.Idle,
                 "No loaded depot trip from the forward pickup");
             game.SetPriority(depot,Urgency.Paused);
             var departure=run.Position;
@@ -1220,21 +1225,24 @@ namespace Siltline.Editor
             // The pickup falls between parking and handing the load back.
             pickup.Capture=1;
             pickup.Lost=true;
-            int stock=pickup.Ammo, before=yard.Ammo;
+            // Edge deliveries continue independently during the drive back.
+            int stock=pickup.Ammo, before=yard.Ammo, landed=f.Inbound.Deliveries;
+            int ExpectedYard() => before+(f.Inbound.Deliveries-landed)*edgeLoad;
             for (int i=0;i<2400 && !(run.AtHome && run.Home==run.Base);i++)
             {
                 game.Tick();
-                Require(run.Cargo==load && yard.Ammo==before && pickup.Ammo==stock && depot.Ammo==0 && run.Deliveries==0,
-                    "Returned stores left the truck before it reached the yard");
+                Require(run.Cargo==load && run.Deliveries==0,"Returned stores left the truck before it reached the yard");
+                Require(yard.Ammo==ExpectedYard(),"Yard stock changed independently of scheduled arrivals during the return");
+                Require(pickup.Ammo==stock && depot.Ammo==0,"The lost pickup or paused depot received stores during the return");
             }
-            Require(run.AtHome && run.Home==run.Base,"Truck never reached its yard after losing the pickup");
+            Require(run.AtHome && run.Home==run.Base,$"Lost pickup return ended {run.State} at {run.Position}, yard pad {run.Base}");
             game.Tick();
-            Require(run.Idle && run.Cargo==0 && yard.Ammo==before+load && pickup.Ammo==stock && run.Deliveries==0,
+            Require(run.Idle && run.Cargo==0 && yard.Ammo==ExpectedYard()+load && pickup.Ammo==stock && depot.Ammo==0 && run.Deliveries==0,
                 "Lost pickup did not return the load to the yard exactly once");
             game.SetPriority(depot,Urgency.Normal);
             for (int i=0;i<2400 && run.State!=Freight.Outbound;i++) game.Tick();
             Require(run.State==Freight.Outbound && run.Source==yard && run.Destination==depot && run.Cargo>0 &&
-                yard.Ammo+run.Cargo==before+load && run.Deliveries==0,
+                yard.Ammo+run.Cargo==ExpectedYard()+load && run.Deliveries==0,
                 "Truck failed to take another trip from the yard");
         }
 
