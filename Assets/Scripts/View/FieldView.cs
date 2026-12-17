@@ -848,7 +848,11 @@ namespace Siltline
         static Figure Register(Profile unit,int key,PersonalKit kit)
         {
             var f=new Figure { ModelRole=unit.Family, Phase=MotionPhase(key) };
-            if (unit.Human) Dress(f,key,kit);
+            if (unit.Human)
+            {
+                f.Departures=new (int,Vector3)[Shot.RetentionTicks+1];
+                Dress(f,key,kit);
+            }
             return f;
         }
 
@@ -1871,11 +1875,11 @@ namespace Siltline
 
         // The rig is authoritative for presentation only. Never follow a
         // missing contact, even while its last known figure is fading out.
-        internal Vector3 LaunchPoint(in Shot shot) => LaunchPoint(shot,ShotRig(shot),out _);
+        internal Vector3 LaunchPoint(in Shot shot) => LaunchPoint(shot,ShotRig(shot),out _,sampleTip:false);
 
         // Freeze departure for flight and sound. The short-lived light still
         // belongs to the moving model, even while the first round is in flight.
-        internal Vector3 LaunchPoint(in Shot shot,VehicleRig rig,out Vector3 tip)
+        internal Vector3 LaunchPoint(in Shot shot,VehicleRig rig,out Vector3 tip,bool sampleTip=true)
         {
             tip=shot.Muzzle;
             if (rig!=null)
@@ -1896,7 +1900,8 @@ namespace Siltline
             if (f==null || slot<0) return tip;
             var samples=f.Departures ??= new (int,Vector3)[Shot.RetentionTicks+1];
             ref var saved=ref samples[shot.Tick%samples.Length];
-            if (!FiringPoint(f,out tip)) tip=saved.Stamp==shot.Tick+1 ? saved.Point : shot.Muzzle;
+            if (!sampleTip && saved.Stamp==shot.Tick+1) tip=saved.Point;
+            else if (!FiringPoint(f,out tip)) tip=saved.Stamp==shot.Tick+1 ? saved.Point : shot.Muzzle;
             if (saved.Stamp!=shot.Tick+1) saved=(shot.Tick+1,tip);
             return Departure(shot,saved.Point,ref tip);
         }

@@ -1501,7 +1501,7 @@ namespace Siltline
                     game.Ticks>shot.Tick && view.ShowsLaunch(shot);
                 if (!fire && !land && !wake) continue;
                 var rig=view.ShotRig(shot);
-                var from=view.LaunchPoint(shot,rig,out _);
+                var from=view.LaunchPoint(shot,rig,out _,sampleTip:false);
                 FieldView.VehicleRig hull=null;
                 var normal=Vector3.zero;
                 var contact=shot.Impact;
@@ -2737,7 +2737,7 @@ namespace Siltline
                 bool launch=(age<flash || !shot.DepartureOnly && age<flight+(marksman ? .45f : 0)) && view.ShowsLaunch(shot);
                 if (!impact && !launch) continue;
                 var rig=view.ShotRig(shot);
-                Vector3 from=view.LaunchPoint(shot,rig,out var liveTip),to=shot.Impact;
+                Vector3 from=view.LaunchPoint(shot,rig,out var liveTip,sampleTip:launch && age<flash),to=shot.Impact;
                 FieldView.VehicleRig hull=null;
                 var normal=Vector3.zero;
                 if (shot.StruckVehicle>=0) hull=view.HullContact(shot,from,out to,out normal);

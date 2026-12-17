@@ -1336,8 +1336,9 @@ namespace Siltline.Editor
                 prone.Health=Condition.Unable;
                 Frame(prone.Position,.42f);
                 // The overview muzzle follows the instance matrix, including the bank tilt.
-                var bankShot=new Shot(default,default,game.Viewer,game.Ticks,false,true,Weapon.Rifle,
+                var bankShot=new Shot(default,default,game.Viewer,game.Ticks+1,false,true,Weapon.Rifle,
                     Strike.Ground,prone.Team.Id,slot:prone.Slot);
+                var departure=view.LaunchPoint(bankShot);
                 view.LaunchPoint(bankShot,null,out var beforeTip);
                 Frame(prone.Position,0);
                 view.LaunchPoint(bankShot,null,out var afterTip);
@@ -1357,6 +1358,13 @@ namespace Siltline.Editor
                 prone.Stance=Stance.Stand;
                 prone.Duty=Duty.Waiting;
                 Frame(prone.Position,.9f);
+                var liveDeparture=view.LaunchPoint(bankShot,null,out var standingTip);
+                Check(departure==beforeTip && view.LaunchPoint(bankShot)==departure &&
+                    liveDeparture==departure && standingTip!=beforeTip,
+                    "a frozen departure moved or held the live muzzle through recovery");
+                var nextShot=new Shot(default,default,game.Viewer,bankShot.Tick+Shot.RetentionTicks+1,false,true,
+                    Weapon.Rifle,Strike.Ground,prone.Team.Id,slot:prone.Slot);
+                Check(view.LaunchPoint(nextShot)==standingTip,"a reused history slot kept the old muzzle");
                 prone.Health=Condition.Unable;
                 prone.ImpactDirection=prone.Facing;
                 Frame(prone.Position,.6f);
