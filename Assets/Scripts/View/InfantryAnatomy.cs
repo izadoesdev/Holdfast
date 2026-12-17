@@ -138,6 +138,17 @@ namespace Siltline
                 weight*GripContact((left-prop.TransformPoint(f.Upper.Tall.LeftGrip)).sqrMagnitude/scale2);
             float rightLoad=weight*GripContact((right-prop.position).sqrMagnitude/scale2);
             var offset=pivot-ElbowCentre(bones);
+            if (!grounded)
+            {
+                // At high slits draw the foregrip back just enough to keep the barrel level.
+                var arm=bones[5].position;
+                var elbow=bones[6].position;
+                float far=JointReach((elbow-arm).magnitude,(left-elbow).magnitude,float.PositiveInfinity,false);
+                var raised=left+offset-arm;
+                float span=Mathf.Sqrt(Mathf.Max(0,far*far-raised.y*raised.y));
+                raised.y=0;
+                offset+=Vector3.ClampMagnitude(raised,span)-raised;
+            }
             var direction=offset.normalized;
             float distance=offset.magnitude;
             float travel=Mathf.Min(Travel(5,left,ref leftLoad),Travel(9,right,ref rightLoad));

@@ -15,6 +15,7 @@ namespace Siltline
         public Site Service { get; internal set; }
         public bool CanAdapt { get; }
         internal bool CrewWork => Model is "MGNest" or "Bunker" or "Outpost";
+        internal bool FixedDeck => CanAdapt || Model is "Bunker" or "MGNest";
         public readonly string Model, Name;
         public readonly int Variant;
         internal readonly BuildingPlan Plan;

@@ -32,6 +32,7 @@ namespace Siltline.Editor
             RoofOpening(flat);
             BunkerContact(flat,start);
             NestContact(flat,start);
+            SlopedWorks();
             LowCover(flat,start);
             ObstructedFire(flat,start);
             FlightTiming(flat,start);
@@ -1076,6 +1077,32 @@ namespace Siltline.Editor
             truck.Wound(false,game.Ticks);
             truck.Scrapped=true;
             Check(game.StageShot(gun,target).Muzzle==tip,"clearing a plate did not restore the fixed barrel");
+        }
+
+        static void SlopedWorks()
+        {
+            var slope=Vale.Load();
+            slope.props=Array.Empty<Vale.Prop>();
+            for (int z=135;z<=145;z++)
+            for (int x=20;x<=40;x++)
+                slope.levels[z*(FieldSize.Standard.Width+1)+x]=200+25*(z-140);
+            var map=new Battlefield(slope);
+            var bunker=new Structure(0,"Bunker","Post",new Vector2(25,140),37,4,map.Routes);
+            var nest=new Structure(1,"MGNest","Gun",new Vector2(35,140),217,2,map.Routes);
+            Vector3 Eye(Structure room,int post)
+            {
+                var port=room.PortOrigin(post);
+                return port.World(map.SightBase(port,room)+room.Floor+room.PortHeight(post));
+            }
+            var slit=Eye(bunker,1);
+            var hit=ShotPath.First(map,slit,bunker.Center.World(slit.y),candidates:new(){bunker});
+            Check(hit.Wall==bunker && Mathf.Abs(bunker.ToLocal(hit.Point.Ground()).y-
+                ShotPath.BunkerBack*Blueprint.ModelScale(bunker.Model))<.001f,"uphill bunker sight hit the lip of the slit");
+            var gun=Eye(nest,0);
+            var tip=nest.NestMuzzle.World(map.Natural(nest.Center)+nest.PortHeight(0));
+            var low=gun.Ground().World(map.SightBase(gun.Ground(),null)+nest.PortHeight(0));
+            Check(ShotPath.Crosses(map,nest,low,tip) && gun.y==tip.y && !ShotPath.Crosses(map,nest,gun,tip),
+                "downhill sight sank the gun into the nest wall or raised the ground outside");
         }
 
         static void LowCover(Vale flat,Vector2 at)

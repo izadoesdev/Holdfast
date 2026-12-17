@@ -1338,14 +1338,16 @@ namespace Siltline.Editor
                 var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));
                 var roster=game.Groups[watch.Id];
                 var target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;
-                foreach (var model in new[]{"Barn","PostOffice"})
+                float watchZ=240;
+                foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest"})
                 {
                     var room=new Structure(game.Structures.Count,model,model,
-                        new Vector2(210,model=="Barn" ? 240 : 270),0,4,game.Map.Routes,game.Map.Yard);
+                        new Vector2(210,watchZ),0,4,game.Map.Routes,game.Map.Yard);
+                    watchZ+=30;
                     game.Map.Structures.Add(room);
                     foreach (int key in new[]{2117,2494})
                     {
-                        room.Fortification=0;
+                        if (room.CanAdapt) room.Fortification=0;
                         var guard=watch.People[0]=new Person("Lookout",watch,room.Door,key,0);
                         Check(guard.Hold(game.Map,room,1),"window order refused");
                         for (int tick=1;tick<=200 && !guard.AtPost;tick++) guard.Step(game.Map,tick);
@@ -1371,13 +1373,22 @@ namespace Siltline.Editor
                                 $"{model} lookout {key} lost the slit, feet or grip at {Muzzle():F3} m");
                         }
                         Aligned();
-                        room.Fortification=Structure.Fortified;
+                        if (room.CanAdapt) room.Fortification=Structure.Fortified;
                         Frame(room.Center,.4f);
                         Aligned();
                         guard.FireUntil=game.Ticks+Person.FireGestureTicks;
                         Frame(room.Center,.05f);
                         Check(Muzzle()>room.PortHeight(guard.Post)-.08f && lookout.position==feet,
-                            "shot dropped into the boards");
+                            $"{model} shot dropped below the opening");
+                        if (room.CrewWork)
+                        {
+                            var shot=new Shot(feet,target.Position.World(1),watch.Side,game.Ticks,true,true,
+                                guard.OnGun ? Weapon.Machinegun : Weapon.Rifle,Strike.Person,watch.Id,slot:0);
+                            view.LaunchPoint(shot,null,out var tip);
+                            var socket=model=="MGNest" ? room.NestMuzzle : room.Port(guard.Post);
+                            Check((tip-socket.World(feet.y+room.PortHeight(guard.Post))).sqrMagnitude<1e-6f,
+                                $"{model} flash missed the crew's firing point");
+                        }
                         guard.FireUntil=0;
                         guard.Ducked=true;
                         for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);

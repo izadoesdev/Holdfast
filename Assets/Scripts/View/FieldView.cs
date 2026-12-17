@@ -1600,7 +1600,7 @@ namespace Siltline
             }
             var point=pose.Position+offset;
             var at=f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
-            if (pose.Building>=0 && game.Structures[pose.Building] is { CanAdapt:true } room)
+            if (pose.Building>=0 && game.Structures[pose.Building] is { FixedDeck:true } room)
                 at.y=game.Map.Natural(room.Center)+room.Floor+pose.Storey;
             else at.y+=pose.Lift;
             return at;
@@ -1609,7 +1609,7 @@ namespace Siltline
         static bool PlaceAtPost(Figure f,in Motion pose,Structure building,bool fallen,bool continuous,
             float phase,float dt,ref Vector2 point)
         {
-            bool window=building!=null && pose.Post>=0 && building.CanAdapt && !fallen &&
+            bool window=building is { FixedDeck:true } && building.HasPort(pose.Post) && !fallen &&
                 pose.Pose==Duty.Holding && !pose.Throwing && !pose.Diving;
             if (window)
             {
