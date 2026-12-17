@@ -575,6 +575,8 @@ namespace Siltline
         // the near end of a slope and still strike it on the way down.
         bool Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e,Vector2 ridgeSpan=default)
         {
+            // Allow 0.1 mm for the world-to-local round trip at distant roofs.
+            const float margin=.0001f;
             var n=Vector3.Cross(c-a,d-a).normalized;
             float k=Bend.x!=0 || Bend.z!=0 ? -Acceleration : 0;
             var bend=new Vector3(delta.x*k,Bend.y,delta.z*k);
@@ -603,9 +605,7 @@ namespace Siltline
                 var p=start+(delta+bend*(1-t))*t;
                 bool Outside(Vector3 u,Vector3 v)
                 {
-                    // Signed area grows with edge length. Allow 0.1 mm for the world-to-local
-                    // round trip at distant roofs, retaining the old margin on short edges.
-                    const float margin=.0001f;
+                    // Signed area grows with edge length. Keep the old margin on short edges.
                     var edge=v-u;
                     float area=Vector3.Dot(Vector3.Cross(edge,p-u),n);
                     return area < -margin && area*area > margin*margin*edge.sqrMagnitude;
@@ -616,7 +616,8 @@ namespace Siltline
                 {
                     int across=a.z==e.z ? 2 : 0;
                     float along=p[2-across];
-                    bool shared=along>=ridgeSpan.x && along<=ridgeSpan.y;
+                    // Both pitches still own their common endpoint within the edge tolerance.
+                    bool shared=along>=ridgeSpan.x-margin && along<=ridgeSpan.y+margin;
                     // Neither slope extends past the joint. A parallel shot has
                     // no crossing-time error, even one float off the seam.
                     bool tie=Mathf.Abs(p[across])<=Mathf.Abs(delta[across])*.000001f;

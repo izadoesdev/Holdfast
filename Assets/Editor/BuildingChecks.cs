@@ -969,6 +969,7 @@ namespace Siltline.Editor
                 Vector3.Dot(repaired.Normal,edge.Normal)>.999f && Drop(.951f,-3).Wall==house,
                 "repair failed to restore the upper slope");
             Ridge(map);
+            InnRidge(map);
         }
 
         static void Ridge(Battlefield map)
@@ -1014,6 +1015,31 @@ namespace Siltline.Editor
                 "the surviving pitch covered the torn gap");
             barn.Integrity=1;
             Require(Strike(start,end).Normal.z<-.4f,"repair did not restore the near pitch");
+        }
+
+        static void InnRidge(Battlefield map)
+        {
+            var inn=map.Structures.Find(b=>b.Center==new Vector2(1017,767));
+            Require(inn is { Model:"Inn", Yaw:0 },"missing Red Salt inn");
+            float peak=map.Natural(inn.Center)+8.5f;
+            Vector3 P(float x,float z,float y) => inn.ToWorld(new Vector2(x,z)).World(peak+y);
+            ShotPath Drop(float x,float z) => ShotPath.First(map,P(x,z,1),P(x,z,-1));
+
+            inn.Integrity=.49f;
+            // The torn end rounds to -0.2210083 here. Model X is mirrored in the world.
+            foreach (int side in new[]{-1,1})
+            {
+                var edge=Drop(side/16384f,-.221f);
+                var tie=ShotPath.First(map,P(side*.5f,-.221f,1),P(-side*.5f,-.221f,-1));
+                Require(edge.Wall==inn && edge.Point.y<peak && -side*edge.Normal.x>.55f &&
+                    tie.Wall==inn && Mathf.Abs(tie.Point.y-peak)<.00001f && tie.Normal.y>.8f && -side*tie.Normal.x>.55f,
+                    "the torn inn ridge lost its incoming pitch at the joint");
+            }
+            var exposed=Drop(0,-.222f);
+            Require(exposed.Wall==inn && exposed.Normal.x>.55f && Drop(.001f,-.222f).Passed,
+                "the exposed inn ridge disappeared or spanned the torn roof");
+            inn.Integrity=1;
+            Require(Drop(.001f,-.222f).Normal.x<-.55f,"repair left the inn ridge open");
         }
 
         static void Station(Site post,Faction faction)
