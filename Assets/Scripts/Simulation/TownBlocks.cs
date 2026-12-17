@@ -113,19 +113,19 @@ namespace Siltline
                         Vector2.zero,new(-18,0),new(-36,-5),new(-46,-10),new(-58,-21),new(-53,20),new(-38,54),new(-15,37),new(-7,28),new(-2,18));
                     Plot("Merchants’ row",new(7,25),
                         Vector2.zero,new(-2,18),new(-7,28),new(-15,37),new(-38,54),new(-33,62),new(-25,65),new(55,27),new(58,19),new(57,15),new(47,8),new(30,2));
-                    Plot("Caravanserai",new(12,-25),
+                    Plot("Caravanserai",new(14,-24),
                         Vector2.zero,new(30,2),new(47,8),new(57,15),new(45,-31),new(28,-55),new(17,-44),new(7,-29),new(3,-18));
                     Plot("South arcades",new(-3,-23),
                         Vector2.zero,new(3,-18),new(7,-29),new(17,-44),new(28,-55),new(23,-62),new(15,-65),new(-55,-30),new(-58,-21),new(-46,-10),new(-36,-5),new(-18,0));
                     break;
                 case 3: // Kilns
-                    Plot("Weaving works",new(-19,8),
+                    Plot("Weaving works",new(-18,19),
                         Vector2.zero,new(-30,0),new(-56,-4),new(-59,6),new(-56,14),new(-24,50),new(-12,55),new(-4,30));
-                    Plot("Granaries",new(9,22),
+                    Plot("Granaries",new(11,18),
                         Vector2.zero,new(-4,30),new(-12,55),new(0,60),new(29,53),new(47,45),new(50,37),new(54,-4),new(30,0));
-                    Plot("Smithy",new(18,-18),
+                    Plot("Smithy",new(19,-15),
                         Vector2.zero,new(30,0),new(54,-4),new(54,-12),new(51,-20),new(8,-53),new(2,-30));
-                    Plot("South mills",new(-15,-19),
+                    Plot("South mills",new(-16,-12),
                         Vector2.zero,new(2,-30),new(8,-53),new(-2,-58),new(-36,-42),new(-46,-34),new(-56,-4),new(-30,0));
                     break;
                 case 4: // East Gate

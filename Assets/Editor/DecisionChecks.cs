@@ -954,10 +954,15 @@ namespace Siltline.Editor
             int tick=101;
             void Report(Section s) => desk.Receive(new RollCall(s,tick),tick);
             var post=town.BlockCenter(0);
-            var edge=town.Center+Vector2.right*Town.SearchRadius;
+            // The new leader meets the acting guard just across the outer street.
+            int iEdge=town.OuterLots(0).first;
+            var outline=town.Outline(0);
+            var edge=(outline[iEdge]+outline[iEdge+1])*.5f;
+            var outward=(edge-post).normalized;
+            Require(town.BlockAt(edge-outward)==0 && !town.Contains(edge+outward),"Invalid handover boundary");
             foreach (var p in team.People)
             {
-                if (p!=lost) p.Position=p.Slot<=3 ? post+Vector2.right*p.Slot : edge+Vector2.right*p.Slot;
+                if (p!=lost) p.Position=edge+outward*(p.Slot<=3 ? -p.Slot : p.Slot);
                 team.LocalReports[p.Slot]=new PersonReport(p,tick);
             }
             Report(team);
@@ -968,7 +973,7 @@ namespace Siltline.Editor
             var ai=new Commander(force,vale.relays,new[]{away},towns:new[]{nearby,town});
             tick+=Skirmish.ReplacementTicks;
             var late=new RollCall(team,tick);
-            var recruit=new Person("Recruit",team,edge+Vector2.right,1_000_000,lost.Slot);
+            var recruit=new Person("Recruit",team,edge+outward,1_000_000,lost.Slot);
             team.AdmitRecruit(recruit,tick);
             for (int i=0;i<2*Production.TicksPerSecond;i++) team.ReviewHandover(++tick,true);
             Require(guard.Reports[0].Recovered && guard.Dead==1 && !ai.CanSpare(guard,desk,tick,away),

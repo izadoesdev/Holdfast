@@ -91,6 +91,7 @@ namespace Siltline.Editor
             var path=new List<Vector2>();
             // Time to first claim depends on the second squad reaching a
             // different block. No squad is sent to the junction any more.
+            string legs="";
             float Approach(IReadOnlyList<Group> squads,Town town)
             {
                 float longest=0;
@@ -106,6 +107,7 @@ namespace Siltline.Editor
                     float length=0;
                     foreach (var p in path) { length+=Vector2.Distance(at,p); at=p; }
                     longest=Mathf.Max(longest,length);
+                    legs+=$" {town.BlockName(block)} {town.BlockCenter(block)-town.Center} {length:F1}";
                 }
                 return longest;
             }
@@ -126,6 +128,7 @@ namespace Siltline.Editor
                 foreach (var other in game.Towns)
                     Require(other==town || other.Name!=town.Name && Vector2.Distance(other.Center,town.Center)>80,
                         "duplicate or crowded: "+town.Name);
+                legs+=$"\n{town.Name}";
                 float a=Approach(game.Groups,town),b=Approach(game.ResidentDesk.Units,town);
                 west+=a; east+=b;
                 fromWest.Add(a);
@@ -133,9 +136,9 @@ namespace Siltline.Editor
                 summary+=$" {town.Name} {a:F0}/{b:F0}m";
             }
             Require(Mathf.Abs(fromWest[0]-fromEast[4])<=8 && Mathf.Abs(fromWest[1]-fromEast[3])<=5 &&
-                Mathf.Abs(fromWest[2]-fromEast[2])<=4,"uneven opening routes:"+summary);
+                Mathf.Abs(fromWest[2]-fromEast[2])<=4,"uneven opening routes:"+summary+legs);
             Require(Mathf.Abs(fromWest[3]-fromEast[1])<=10 && Mathf.Abs(fromWest[4]-fromEast[0])<=25 &&
-                Mathf.Abs(west-east)<=.03f*Mathf.Min(west,east),"uneven cross-map routes:"+summary);
+                Mathf.Abs(west-east)<=.03f*Mathf.Min(west,east),"uneven cross-map routes:"+summary+legs);
             return map.Layout.Name+":"+summary+Yards(game);
         }
 
@@ -1027,7 +1030,8 @@ namespace Siltline.Editor
             var game=new Skirmish(vale,rules,17);
             FreeTowns(vale,game);
             var replay=new Skirmish(vale,rules,17);
-            string summary=Routes(game);
+            // RedSalt checks all opening routes. This case follows the fight.
+            string summary=vale.Name;
             Require(game.Towns.Count==5 && game.Rules.Deadline==0,"setup");
             SettledTowns(game);
             TownTrips(game);
