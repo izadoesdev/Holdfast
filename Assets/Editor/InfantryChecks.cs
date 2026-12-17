@@ -2025,6 +2025,55 @@ namespace Siltline.Editor
                 Frame(tank.Position,0);
                 Check(view.ShotRig(outgoing)==tankRig && view.LaunchPoint(outgoing)==tankTip &&
                     view.HullContact(incoming,source,out _,out _)==tankRig,"tank did not return on the next sight pass");
+
+                // Keep the last witnessed kick while hidden, never replay it or an unseen round.
+                var shooter=game.StageCheck(-1,Role.Line,center+Vector2.right*40).Leader;
+                var spot=shooter.Previous=shooter.Position;
+                var witness=game.StageCheck(1,Role.Tank,spot+Vector2.left*16).Leader;
+                var observers=new List<Section>();
+                foreach (var team in game.Teams(1)) if (!team.Isolated) observers.Add(team);
+                void Observe(bool seeing)
+                {
+                    foreach (var team in observers) team.Isolated=!seeing;
+                    game.AdvancePoseClock();
+                }
+                lens.orthographicSize=8;
+                view.RevealEnemies=false;
+                Observe(true);
+                Check(game.StageShot(shooter,witness).Seen,"missing witnessed rifle shot");
+                Frame(spot,0);
+                Check(view.DisplayedAlpha(shooter.Key,out var seenAt)>0,"missing rifleman");
+                var gun=Array.Find(BodyAt(seenAt).GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
+                float level=gun.forward.y;
+                Frame(spot,.05f);
+                var peak=gun.rotation;
+                Check(Mathf.Abs(gun.forward.y-level)>.02f,"witnessed shot lost recoil");
+                Observe(false);
+                Frame(spot,.25f);
+                Check(!view.InSight.Contains(shooter.Key) && Quaternion.Angle(gun.rotation,peak)<.2f,
+                    "lost contact changed the last witnessed pose");
+                Observe(true);
+                Frame(spot,0);
+                Check(view.InSight.Contains(shooter.Key) && Mathf.Abs(gun.forward.y-level)<.01f,
+                    "reacquired rifle stayed at peak recoil");
+                Observe(false);
+                witness.Position=witness.Previous=spot+Vector2.up*16;
+                Check(!game.StageShot(shooter,witness).Seen,"hidden round had a witness");
+                lens.orthographicSize=50;
+                Frame(spot,.05f);
+                Observe(true);
+                lens.orthographicSize=8;
+                Frame(spot,0);
+                Frame(spot,.05f);
+                Check(view.InSight.Contains(shooter.Key) && Mathf.Abs(gun.forward.y-level)<.01f &&
+                    Vector2.Dot(-gun.forward.Ground(),shooter.Facing)>.98f,"hidden round gave away recoil or bearing");
+                Observe(true);
+                Check(game.StageShot(shooter,witness).Seen,"fresh return fire went unobserved");
+                Frame(spot,0);
+                level=gun.forward.y;
+                Frame(spot,.05f);
+                Check(Vector2.Dot(-gun.forward.Ground(),Vector2.up)>.98f && Mathf.Abs(gun.forward.y-level)>.02f,
+                    "fresh return fire lost the new bearing or recoil");
             }
             finally
             {

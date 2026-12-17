@@ -395,6 +395,7 @@ namespace Siltline
             public PoseBlend Blend;
             public UpperBody Upper;
             public int ActionUntil;
+            public bool UnseenShot;
             public Vector2 ActionFacing;
             public float ReachWeight, Pulse, Kick, Flat, Depth;
             public float SmokeSeconds, SmokePull, SmokeWeight;
@@ -1715,6 +1716,20 @@ namespace Siltline
             return window;
         }
 
+        int SeenLaunch(int key,int until)
+        {
+            // The newest round owns the gesture. A launcher lowers sooner than a rifle.
+            var shots=game.Shots;
+            for (int i=shots.Count-1;i>=0;i--)
+            {
+                var shot=shots[i];
+                if (shot.Tick<until-Person.FireGestureTicks) break;
+                if (shot.Side!=game.Viewer && shot.Shooter==key)
+                    return ShowsLaunch(shot) ? shot.Tick : -1;
+            }
+            return -1;
+        }
+
         void Animate(Figure f,in Motion pose,float height,float phase,float dt,bool signal)
         {
             var role=f.ModelRole;
@@ -1755,8 +1770,19 @@ namespace Siltline
                 f.RiseVelocity=0;
                 f.ActionUntil=0;
             }
-            bool window=PlaceAtPost(f,pose,building,fallen,f.Placed || returning,phase,dt,ref point);
             bool newAction=(pose.Firing || pose.Throwing) && f.ActionUntil!=pose.ActionUntil;
+            float shotAge=0;
+            if (human && newAction && pose.Firing && f.ActiveIndex>=0)
+            {
+                int launch=RevealEnemies ? game.Ticks : SeenLaunch(f.Person.Key,pose.ActionUntil);
+                f.UnseenShot=launch<0;
+                if (!f.UnseenShot)
+                {
+                    shotAge=(game.Ticks-launch)*Skirmish.Step;
+                    if (dt==0) f.Placed=false;
+                }
+            }
+            bool window=PlaceAtPost(f,pose,building,fallen,f.Placed || returning,phase,dt,ref point);
             if (human && pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting))
             {
                 // Body, head and both grips start to turn on the sighting.
@@ -1764,10 +1790,11 @@ namespace Siltline
                 if (newAction)
                 {
                     f.ActionUntil=pose.ActionUntil;
-                    f.Pulse=1;
+                    f.Pulse=pose.Firing && f.UnseenShot ? 0 : 1;
                     f.Kick=role==Role.AntiArmor && pose.Firing ? 5 : 3;
                 }
-                if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
+                if (pose.Firing && f.UnseenShot) f.ActionFacing=forward;
+                else if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
                 else if (f.ReachWeight<=0 || !f.Placed) f.ActionFacing=forward;
                 if (pose.Throwing || pose.Speed<.22f)
                 {
@@ -1813,7 +1840,7 @@ namespace Siltline
                     Mathf.SmoothStep(1,0,Mathf.InverseLerp(.66f,.96f,Mathf.Max(rise,f.ReachWeight))) : 0;
                 if (f.TuckWeight>0) f.TuckNormal=building.Facing(pose.Post).World(0);
                 // The detailed rig can sit out a burst in overview. Age only its previous impulse.
-                float pulseTime=!f.Placed && !newAction && f.Pulse>0 ? Mathf.Max(dt,phase-f.PosedPhase) : dt;
+                float pulseTime=!f.Placed && !newAction && f.Pulse>0 ? Mathf.Max(dt,phase-f.PosedPhase) : Mathf.Max(dt,shotAge);
                 f.Pulse=Mathf.MoveTowards(f.Pulse,0,pulseTime*(role==Role.AntiArmor ? 3.6f : 5));
                 f.Contact.Sample(f,game.Map,contactBlend,building);
                 // Keep the one over-the-shoulder gesture legible even after
@@ -2364,6 +2391,8 @@ namespace Siltline
                         f.RejoinOffset=gap;
                 }
                 Opacity(f,changed || AirFeed || entering || wrecked || RevealEnemies ? body : Mathf.Min(body,Mathf.MoveTowards(f.Opacity,1,elapsed*7)));
+                // A held contact keeps its last recoil only until sight returns.
+                if (f.Missing>0) f.Pulse=0;
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
                 f.SeenPass=wearPass;
