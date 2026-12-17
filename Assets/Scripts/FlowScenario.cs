@@ -491,9 +491,10 @@ namespace Siltline
             desk.LogAt(tick,other.Name+" contested",true,other.Center);
             yield return null;
             Input();
-            for (int i=0;i<32;i++) yield return null;
+            // Take the supply-map baseline only once the trip from Salt Market has ended.
+            for (int i=0;i<90 && rig.Gliding;i++) yield return null;
             Frame(Panel.Field);
-            Check(!hud.Dispatches && field.CanReturn && Vector2.Distance(rig.Focus,town.Center)<1,
+            Check(!rig.Gliding && !hud.Dispatches && field.CanReturn && Vector2.Distance(rig.Focus,town.Center)<1,
                 "radio row moved to the wrong location");
             PlayerCheck.Save(rig.Lens,rig.Lens.targetTexture,"RadioVisit");
             var steady=PlayerCheck.SteadyField(field);
@@ -534,8 +535,8 @@ namespace Siltline
             Input(Key.N,modifier:Key.LeftShift);
             yield return null;
             Input();
-            for (int i=0;i<36;i++) yield return null;
-            Check(!field.CanReturn && Vector2.Distance(rig.Focus,origin)<1 && Mathf.Abs(rig.Span-78)<.1f,
+            for (int i=0;i<90 && rig.Gliding;i++) yield return null;
+            Check(!rig.Gliding && !field.CanReturn && Vector2.Distance(rig.Focus,origin)<1 && Mathf.Abs(rig.Span-78)<.1f,
                 "return lost the original view");
             Check(game.Ticks==tick && field.Paused && field.First==unit && unit.Issued==order,
                 "checking an alert changed time, selection or orders");
