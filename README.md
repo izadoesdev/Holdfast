@@ -739,9 +739,10 @@ arrives. The burst throws up earth and smoke, with a low ring of powder
 and scattered clumps of snow on winter ground.
 
 Each person has a route, condition and local observations. Medics carry
-casualties to the nearest reachable clinic or FOB entrance. If it closes,
-they divert to another open service. With no destination they treat the
-wounded in place and leave recovery of the fallen for a later attempt.
+casualties to the nearest reachable clinic or FOB entrance. If the way
+closes, they look for another entrance or an open service nearby. They
+stay inside the trench on a protected carry. With no safe route they treat
+the wounded in place and leave recovery of the fallen for a later attempt.
 The field puts no label over the wounded. A unit's hurt count is on its counter and card, and
 the radio log reports each unit's first casualties and its losses once per
 report rather than each soldier. Medics can still report a recovery after

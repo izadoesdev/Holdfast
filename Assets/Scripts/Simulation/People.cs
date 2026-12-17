@@ -328,7 +328,7 @@ namespace Siltline
             if (pendingFoot && pendingOrder==LastOrder && footDuty==next && point==destination && Walking)
                 return true;
             bool rescue=RescueLeg(next);
-            bool restart=rescue && next==Duty && point==destination && Walking;
+            bool restart=rescue && next==Duty && Walking && (point==destination || next==Duty.Carrying);
             bool protectedRescue=restart && trenchRoute;
             // A changed route can be much longer. A congestion retry alone
             // must not restart the progress deadline.
@@ -478,6 +478,8 @@ namespace Siltline
             var nav=map.Routes;
             pendingFoot=false;
             steps.Clear();
+            // The queue drains before AidStep can notice a newly blocked entrance.
+            if (Passenger is { } carried && InAidReach(map,Position,carried.Position) && RedirectCare(map,tick)) return true;
             // The leader may have finished while this follower was queued.
             if (plannedAt==nav.RevisionOf(Travel.Foot) && Borrow(nav,destination,Duty)) return true;
             bool resume=plannedAt==nav.RevisionOf(Travel.Foot) &&
@@ -763,6 +765,22 @@ namespace Siltline
             return true;
         }
 
+        // The ward may still be open when construction seals its chosen entrance.
+        bool RedirectCare(Battlefield map,int tick,bool pickup=false)
+        {
+            if (ReturnTo is not { } care || care.Site==null) return false;
+            var nav=map.Routes;
+            bool checkRoute=pickup || plannedAt!=nav.RevisionOf(Travel.Foot);
+            if (Skirmish.ServiceOpen(care.Site) && (!checkRoute ||
+                nav.Reachable(patient.Position,care.Point,Travel.Foot))) return false;
+            ReturnTo=Skirmish.CareDestination(map,Team.Company,patient.Position);
+            if (Duty!=Duty.Carrying) return false;
+            if (ReturnTo is { } alternate && StartCarry(map,alternate.Point,tick)) return true;
+            FailedRescueLeg(map,tick);
+            if (patient==null) Route(map,Goal,Duty.Moving);
+            return true;
+        }
+
         void StopAidRoute()
         {
             Dragging=pendingFoot=startingOrder=Stalled=Short=false;
@@ -843,22 +861,7 @@ namespace Siltline
                 Route(map,Goal,Team.Party >= 0 ? Duty.Returning : Duty.Moving);
                 return false;
             }
-            // Services can close after the claim, even with a carry queued.
-            // A scripted destination has no service to lose.
-            if (ReturnTo?.Site is Site site && !Skirmish.ServiceOpen(site))
-            {
-                ReturnTo=Skirmish.CareDestination(map,Team.Company,patient.Position);
-                if (Duty==Duty.Carrying)
-                {
-                    if (ReturnTo is { } alternate && StartCarry(map,alternate.Point,tick)) return true;
-                    if (patient.Health!=Condition.Dead)
-                    {
-                        FailedRescueLeg(map,tick);
-                        return true;
-                    }
-                    ReturnTo=null;
-                }
-            }
+            if (RedirectCare(map,tick,contact)) return true;
             if (!ReturningPatient && patient.Health==Condition.Dead)
             {
                 DeferAid(patient,tick);

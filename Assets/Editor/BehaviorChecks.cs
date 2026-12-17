@@ -43,6 +43,7 @@ namespace Siltline.Editor
             SharedCare(flat);
             MobilityDuringRescue(flat,start);
             ClosedCare(flat);
+            TrenchDiversion(flat);
             QueuedCarry(flat);
             Escort(flat,start);
             Recovery(flat,start);
@@ -1383,8 +1384,21 @@ namespace Siltline.Editor
                 var patient=game.StageCheck(side,Role.Line,start).Leader;
                 patient.Health=condition;
                 medic.Assist(game.Map,patient);
+                Check(medic.ReturnTo?.Site==clinic,"missing clinic at pickup");
+                var entrance=medic.ReturnTo.Value.Point;
+                // Seal the door on either side of pickup, leaving the ward open.
+                if (side<0)
+                {
+                    medic.Step(game.Map,0);
+                    Check(medic.Passenger==patient && medic.Destination==entrance,"carry never started");
+                }
+                game.Map.Routes.Scenery(entrance,1,Travel.Foot,false);
                 medic.Step(game.Map,1);
-                Check(medic.Duty==Duty.Carrying && medic.ReturnTo?.Site==clinic,"missing clinic trip");
+                Check(medic.Passenger==patient && medic.ReturnTo is { } changed && changed.Site==clinic &&
+                    changed.Point!=entrance && medic.Destination==changed.Point && patient.Position==start &&
+                    game.Map.Routes.Reachable(start,changed.Point,Travel.Foot) &&
+                    Skirmish.InCareRange(force,clinic,changed.Point,out _),"sealed entrance ended the clinic trip");
+                game.Map.Routes.Scenery(entrance,1,Travel.Foot,true);
                 clinic.Capture=.5f;
                 medic.Step(game.Map,2);
                 Check(patient.Helper==medic && medic.Duty==Duty.Carrying && medic.ReturnTo is { } diverted &&
@@ -1421,10 +1435,32 @@ namespace Siltline.Editor
             }
         }
 
+        static void TrenchDiversion(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            var start=game.Company.Yard+Vector2.right*36;
+            var clinic=new Site { Type=Works.Clinic, Side=1, Position=start+Vector2.right*20 };
+            game.Company.Sites.Add(clinic);
+            var medic=game.StageCheck(1,Role.Medic,start).Leader;
+            var patient=game.StageCheck(1,Role.Line,start).Leader;
+            patient.Wound(true,1);
+            medic.Assist(game.Map,patient,tick:1);
+            Check(medic.ReturnTo?.Site==clinic,"missing trench clinic");
+            game.Map.Excavate(start,medic.ReturnTo.Value.Point);
+            medic.Step(game.Map,1);
+            Check(medic.Passenger==patient && medic.FollowingTrench,"missing covered route to clinic");
+            clinic.Capture=.5f;
+            medic.Step(game.Map,2);
+            medic.Step(game.Map,3);
+            Check(patient.Helper==medic && patient.Aid>0 && patient.Position==start &&
+                !medic.ReturningPatient && !medic.Walking,"diversion pulled a protected carry out toward the FOB");
+        }
+
+        enum CarryChange { Hold, Move, Wall, Bank, Entrance }
+
         static void QueuedCarry(Vale flat)
         {
-            foreach (var (order,split) in new (Intent?,bool)[] {
-                (Intent.Hold,false), (Intent.Move,false), (null,false), (null,true) })
+            foreach (CarryChange change in Enum.GetValues(typeof(CarryChange)))
             {
                 var game=new Skirmish(flat);
                 game.StageEncounter(0);
@@ -1432,6 +1468,11 @@ namespace Siltline.Editor
                 var at=game.Company.Yard+new Vector2(32.5f,.5f);
                 var care=at+Vector2.right*10;
                 var move=at+Vector2.up*14;
+                if (change==CarryChange.Entrance)
+                {
+                    var ward=at+Vector2.right*20;
+                    game.Complete(new Assignment { Type=Works.Clinic, Side=1, Start=ward, End=ward });
+                }
                 // A long detour occupies the search queue. The medic needs only
                 // the short trip around the end of the same wall.
                 nav.Wall(at+new Vector2(5,-240),at+new Vector2(5,1));
@@ -1445,19 +1486,35 @@ namespace Siltline.Editor
                 // A downed body extends behind its facing. Keep the medic beside it on release.
                 patient.Position=at+Vector2.up;
                 patient.Health=Condition.Unable;
-                medic.Assist(game.Map,patient,care);
+                medic.Assist(game.Map,patient,change==CarryChange.Entrance ? null : care);
+                if (change==CarryChange.Entrance)
+                {
+                    Check(medic.ReturnTo?.Site==game.Company.Sites[1],"missing queued clinic");
+                    care=medic.ReturnTo.Value.Point;
+                }
                 game.Tick();
                 Check(nav.FootSpent==nav.WalkSlice && !nav.OpenSegment(at,care,Travel.Foot) &&
                     medic.Duty==Duty.Carrying && medic.StepsLeft==1 && medic.Destination==care &&
                     patient.Helper==medic && patient.Duty==Duty.Evacuated,"carry never queued");
 
-                if (order==null)
+                if (change==CarryChange.Entrance)
+                {
+                    nav.Scenery(care,1,Travel.Foot,false);
+                    // Drain without stepping the medic. The queued leg itself must divert.
+                    for (int t=2;t<=60 && medic.Destination==care;t++) nav.NewTick(t);
+                    Check(medic.Passenger==patient && medic.ReturnTo is { } alternate &&
+                        alternate.Site==game.Company.Sites[1] && alternate.Point!=care &&
+                        alternate.Point==medic.Destination && nav.Reachable(at,alternate.Point,Travel.Foot),
+                        "a blocked queued entrance ended an available clinic trip");
+                    continue;
+                }
+                if (change is CarryChange.Wall or CarryChange.Bank)
                 {
                     // Close the detour while the carry is still queued.
                     var pickup=patient.Position;
                     float wall=at.x+5;
                     nav.Wall(new Vector2(wall,0),new Vector2(wall,Battlefield.Height));
-                    if (split)
+                    if (change==CarryChange.Bank)
                     {
                         // Two short cuts leave a bank across an otherwise clear one-metre step.
                         game.Map.Excavate(at-Vector2.up*.5f,at-Vector2.up*4);
@@ -1487,12 +1544,12 @@ namespace Siltline.Editor
                         !relief.ReturningPatient,"relief repeated a failed pickup instead of continuing care");
                     continue;
                 }
-                if (order==Intent.Hold) game.Stop(group);
+                if (change==CarryChange.Hold) game.Stop(group);
                 else Check(game.Move(group,move),"move refused during carry");
                 while (team.LastOrder==0 && game.Ticks<60) game.Tick();
                 Check(team.LastOrder>0 && medic.LastOrder==group.Issued && nav.FootSpent==nav.WalkSlice,
                     "order missed the queued carry");
-                if (order==Intent.Hold)
+                if (change==CarryChange.Hold)
                 {
                     Check(patient.Helper==null && patient.Duty==Duty.Recovering &&
                         !medic.Walking && !medic.ReturningPatient,"halt kept the carry");
