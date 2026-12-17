@@ -82,6 +82,7 @@ namespace Siltline
         internal readonly List<Vector2> Bays = new(12);
         // The bay this delivery is driving to or unloading at.
         public Vector2? Bay { get; private set; }
+        Vector2? failedBay;
         int rebays;
         bool waitingForBay;
         readonly List<Vector2> route = new List<Vector2>();
@@ -337,6 +338,10 @@ namespace Siltline
                 // After the first usable route, optional searches share the tick's route budget.
                 if (!roads.YardRoute(from,turn,path,out float cost,optional:best<float.PositiveInfinity)) continue;
                 cost+=Vector2.Distance(turn,bay);
+                // A narrow lane can take a straight truck but leave no room to swing the cab into reverse.
+                var side=Vector2.Perpendicular((turn-bay).normalized)*RoadUser.HalfWidth;
+                if (!roads.OpenSegment(turn+side,bay+side,Travel.Wheel,true) ||
+                    !roads.OpenSegment(turn-side,bay-side,Travel.Wheel,true)) cost+=2*WheelSteer.TruckRadius;
                 if (cost>=best) continue;
                 best=cost;
                 chosen=bay;
@@ -380,7 +385,7 @@ namespace Siltline
                     Bays.Add(baseCenter+(axis*Mathf.Cos(angle)+side*Mathf.Sin(angle))*9.5f);
                 }
             }
-            Vector2? missed=rebays>0 && Driver.Still>=retryAfter ? Bay : null;
+            Vector2? missed=rebays>0 && Driver.Still>=retryAfter ? Bay : Destination==Avoid ? failedBay : null;
             var stop=BestBay(roads,Position,Destination,Bays,this,Driver,missed,bypass,out waitingForBay);
             if (stop is not Vector2 chosen || !BayRoute(roads,Position,Destination,chosen,route)) return false;
             Bay=chosen;
@@ -427,6 +432,8 @@ namespace Siltline
 
         internal void TurnBack(Routes roads,bool fighting=false)
         {
+            // Keep the failed approach through the return trip, even if another site is served first.
+            if (!fighting) failedBay=Docking && cursor+2>=route.Count ? Bay : null;
             outbound=false;
             State=Freight.Homebound;
             TurnedBack=true;
@@ -635,6 +642,7 @@ namespace Siltline
 
         int Arrive()
         {
+            if (outbound && Destination==Avoid) failedBay=null;
             rebays=0;
             speed=0;
             wheels=default;

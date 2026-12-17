@@ -654,7 +654,7 @@ namespace Siltline.Editor
             layout.props=Array.Empty<Vale.Prop>();
             var map=new Battlefield(layout);
             var roads=map.Routes;
-            var start=new Vector2(155.5f,40.5f);
+            var start=new Vector2(155.5f,40.05f);
             var near=start+Vector2.right*40;
             var side=near+Vector2.up*7;
             var site=new Site { Type=Works.Outpost, Position=near+Vector2.right*10 };
@@ -671,7 +671,18 @@ namespace Siltline.Editor
                 return run;
             }
 
-            Require(Dispatch().Bay==near,"Truck circled the post to reach its preferred face");
+            var retry=Dispatch();
+            Require(retry.Bay==near,"Truck circled the post to reach its preferred face");
+            retry.TurnBack(roads);
+            retry.Avoid=site;
+            for (int i=0;i<140 && !retry.Moving;i++) retry.Tick(map);
+            Require(retry.Bay==side && retry.Cargo==Skirmish.Load,"Truck retried the same failed approach");
+            roads.LeaveBay(retry);
+            var shoulder=near+Vector2.up*RoadUser.HalfWidth;
+            roads.Scenery(shoulder,.1f,Travel.Wheel,false);
+            Require(roads.Cruise(near,near-Vector2.right*SupplyRun.ApproachDistance) && Dispatch().Bay==side,
+                "Truck chose a clear centre line with no room for the cab");
+            roads.Scenery(shoulder,.1f,Travel.Wheel,true);
             var parked=new SupplyRun(near-Vector2.right*SupplyRun.ApproachDistance);
             parked.Driver.Begin(parked.Position,Vector2.right,false,parked.Position,0);
             roads.Traffic.Add(parked.Driver);
@@ -934,7 +945,7 @@ namespace Siltline.Editor
             {
                 game.Tick();
                 progress.Watch(game);
-                if (t%200==0) trace+=$" [{t/20}s {fob.Run.State} {fob.Run.Position} cargo {fob.Run.Cargo} idle {fob.Run.Idle} {fob.Run.Reason} dest {fob.Run.Destination?.Name} hq {game.Sites[0].Ammo} del {fob.Run.Deliveries}]";
+                if (t%200==0) trace+=$" [{t/20}s {fob.Run.State} {fob.Run.Position} next {fob.Run.RoadTarget} bay {fob.Run.Bay} cargo {fob.Run.Cargo} idle {fob.Run.Idle} {fob.Run.Reason} dest {fob.Run.Destination?.Name} hq {game.Sites[0].Ammo} del {fob.Run.Deliveries}]";
             }
             Require(fob.Ammo>0,$"FOB never stocked at {fob.Position}, pad {fob.Run.Home}:{trace}");
             Require(post.Ammo>0,$"outpost at {post.Position} (parent {post.Parent?.Name}) never stocked: FOB {fob.Ammo}, HQ heard {fob.Reported}:{trace}");
