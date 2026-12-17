@@ -58,7 +58,6 @@ namespace Siltline
         int glyphs;
         int fieldHits;
         (Action action,int id) hover;
-        bool pointerOnPanel;
         // Multiplies the alpha of everything drawn while it is below one, so a
         // whole group of marks can fade in or out together.
         float opacity = 1;
@@ -478,8 +477,9 @@ namespace Siltline
             hover=Hit(play.Pointer,out bool fieldLabel);
             if (!LayoutCurrent) hover=(Action.Ground,0);
             drawnAt=LayoutKey;
-            pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
+            bool pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
             hits.Clear();
+            fieldPanels.Clear();
             fieldHits=0;
             chart=default;
             Inset = 0;
@@ -525,7 +525,6 @@ namespace Siltline
                 ReserveFieldPanels(convert);
                 if (play.Mode==Tool.Select) FieldLabels();
                 else SupportOverlay(false);
-                panelCount=0;
             }
             Timings.Lap(Timings.Part.Counters,counted);
             if (!ExpandedMap && play.ShowTrench)

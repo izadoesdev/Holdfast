@@ -7458,6 +7458,18 @@ namespace Siltline
             Need(field.Rig.Focus==centred,"a minimap drag went on after a pan key ended it");
             Mouse(chart);
             yield return Calm("minimap drag ended by a pan key");
+            Mouse(chart,0,true);
+            yield return null;
+            Need(field.DraggingMap,"minimap did not capture a fresh press");
+            var mapView=SteadyField(field);
+            Mouse(hud.ControlCenter(Action.Menu),0,true);
+            yield return null;
+            Mouse(chart+new Vector2(6,6),0,true);
+            yield return null;
+            Need(!field.DraggingMap,"returning over the minimap resumed a cancelled drag");
+            mapView("Minimap drag crossed the menu");
+            Mouse(chart);
+            yield return null;
 
             // 12. Following someone who dies, then someone whose unit is wiped out.
             foreach (bool wholeUnit in new[]{ false,true })
@@ -8037,9 +8049,11 @@ namespace Siltline
                     !hud.HasPanelControl(Action.Posture,-1) && !hud.HasPanelControl(Action.Map,0)
                     ? null : "Hidden unit controls over the field");
                 Save(lens,small,"CompactField");
+                var portraitView=SteadyField(field);
                 field.Act(Action.ToggleUnit);
                 yield return null;
                 CheckButton(Action.Posture,-1);
+                portraitView("Open unit portrait");
                 Require(!hud.HasPanelControl(Action.Group,0) && hud.Inset==0 ? null : "Unit details opened unrelated panels");
                 field.Act(Action.ToggleRoster);
                 yield return null;

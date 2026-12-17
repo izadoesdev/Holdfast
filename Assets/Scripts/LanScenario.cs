@@ -395,9 +395,22 @@ namespace Siltline
                 if (host)
                 {
                     // The guest holds the clock until it has inspected its own view.
+                    var camera=SteadyField(field);
                     field.Act(Action.Menu);
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                    var resume=hud.ControlCenter(Action.Back);
+                    field.Act(Action.Options);
+                    yield return null;
+                    camera("LAN settings");
+                    field.Act(Action.Back);
+                    yield return null;
+                    Canvas.ForceUpdateCanvases();
+                    Verify(field.Menu==Panel.Pause && hud.ControlCenter(Action.Back)==resume,"local menu moved after settings");
                     yield return Until(()=>game.Ticks>pausedAt+20,"clock under local menu");
                     field.Act(Action.Back);
+                    yield return null;
+                    camera("Return to running LAN field");
                 }
                 else field.Act(Action.Pause);
                 yield return Until(()=>lan.Confirmed>=500,"shared clock");

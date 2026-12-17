@@ -97,7 +97,7 @@ namespace Siltline
                 !(play.Rig.Wide || play.DraggingMap)) return;
             float width=Mathf.Min(fieldControls.width-24,h*.27f);
             chart=new Rect(fieldControls.xMax-12-width,fieldControls.yMax+10,width,width*Game.Map.Height/Game.Map.Width);
-            reserved.Add(chart);
+            fieldPanels.Add(chart);
         }
 
         void MeasureChart()
@@ -552,18 +552,17 @@ namespace Siltline
         bool OnField(Vector2 p)
         {
             if (!Grow(FieldArea,-2).Contains(p)) return false;
-            for (int i=0;i<panelCount;i++) if (reserved[i].Contains(p)) return false;
+            foreach (var panel in fieldPanels) if (panel.Contains(p)) return false;
             return true;
         }
         bool Project(Vector3 pos,out Vector2 screen) => Place(pos,out screen) && OnField(screen);
 
-        // Keep panels first. A moving label or a bearing must avoid the HUD
-        // even when it can pass over an ordinary field mark.
-        int panelCount;
+        // The map reuses the label reservations before tooltips are drawn.
+        readonly List<Rect> fieldPanels=new(8);
         bool Clear(Rect r,bool panelsOnly=false)
         {
-            int count=panelsOnly ? panelCount : reserved.Count;
-            for(int i=0;i<count;i++) if (reserved[i].Overlaps(r)) return false;
+            var obstacles=panelsOnly ? fieldPanels : reserved;
+            for(int i=0;i<obstacles.Count;i++) if (obstacles[i].Overlaps(r)) return false;
             return true;
         }
 
@@ -938,9 +937,8 @@ namespace Siltline
             if (dir==Vector2.zero) return;
             float distance=Mathf.Min((centre.x-18)/Mathf.Max(.001f,Mathf.Abs(dir.x)),
                                      (centre.y-18)/Mathf.Max(.001f,Mathf.Abs(dir.y)));
-            for (int i=0;i<panelCount;i++)
+            foreach (var panel in fieldPanels)
             {
-                var panel=reserved[i];
                 var start=centre-panel.min+Vector2.one*14;
                 float enter=0,exit=distance;
                 if (ClipAxis(start.x,dir.x,panel.width+28,ref enter,ref exit) &&
@@ -1019,21 +1017,21 @@ namespace Siltline
 
         void ReserveFieldPanels(bool convert)
         {
-            reserved.Clear();
-            reserved.Add(roster);
-            reserved.Add(fieldControls);
+            fieldPanels.Add(roster);
+            fieldPanels.Add(fieldControls);
             MeasureFieldInset();
-            if (Station!=null) reserved.Add(stationPanel);
-            if (card.width>0) reserved.Add(card);
-            if (ShowsTraining && (play.Training.Active || play.Training.Finished)) reserved.Add(TrainingBounds);
-            reserved.Add(ticker);
-            if (Dispatches) reserved.Add(objectiveBounds);
+            if (Station!=null) fieldPanels.Add(stationPanel);
+            if (card.width>0) fieldPanels.Add(card);
+            if (ShowsTraining && (play.Training.Active || play.Training.Finished)) fieldPanels.Add(TrainingBounds);
+            fieldPanels.Add(ticker);
+            if (Dispatches) fieldPanels.Add(objectiveBounds);
             if (play.House!=null)
             {
                 houseBox=MeasureHouse(convert);
-                reserved.Add(houseBox);
+                fieldPanels.Add(houseBox);
             }
-            panelCount=reserved.Count;
+            reserved.Clear();
+            reserved.AddRange(fieldPanels);
         }
 
         void FieldLabels()
@@ -1430,6 +1428,18 @@ namespace Siltline
 
         static readonly Works[] conversions={Works.Clinic,Works.Depot,Works.Relay,Works.Bunkhouse};
 
+        (float top,float bottom) PanelClearance(float x,float width,float gap)
+        {
+            float top=BarHeight+gap, bottom=h-gap;
+            foreach (var panel in fieldPanels)
+            {
+                if (x>=panel.xMax+gap || x+width+gap<=panel.x) continue;
+                if (panel.yMax>=h) bottom=Mathf.Min(bottom,panel.y-gap);
+                else top=Mathf.Max(top,panel.yMax+gap);
+            }
+            return (top,bottom);
+        }
+
         Rect MeasureHouse(bool convert)
         {
             const float width=290, gap=8;
@@ -1441,13 +1451,7 @@ namespace Siltline
             {
                 float x=i switch { 0=>cursor.x+10, 1=>cursor.x-width-10, 2=>card.xMax+gap, _=>gap };
                 x=Mathf.Clamp(x,gap,w-Side-width-gap);
-                float top=BarHeight+gap, bottom=h-gap;
-                foreach (var panel in reserved)
-                {
-                    if (x>=panel.xMax+gap || x+width+gap<=panel.x) continue;
-                    if (panel.yMax>=h) bottom=Mathf.Min(bottom,panel.y-gap);
-                    else top=Mathf.Max(top,panel.yMax+gap);
-                }
+                var (top,bottom)=PanelClearance(x,width,gap);
                 if (bottom-top>=height) return new Rect(x,Mathf.Clamp(cursor.y-30,top,bottom-height),width,height);
             }
             // The tallest support card leaves a shorter lane on compact HUDs.
@@ -1507,20 +1511,18 @@ namespace Siltline
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
         {
             var area=bounds ?? FieldArea;
+            bool fieldTip=hover && !ExpandedMap && !ResearchOpen && play.Mode==Tool.Select;
+            if (fieldTip && Station!=null) area=BesideStation;
+            if (fieldTip && Dispatches) area.xMax=ticker.x;
             float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
             position.x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
             var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
-            // Near the top right, both sides of the pointer can lie under the
-            // speed controls. Reserve that space even if the inset reused the label list.
-            float ceiling=6;
-            if (hover && !ExpandedMap && !ResearchOpen && play.Mode==Tool.Select && !pointerOnPanel)
+            float ceiling=6, floor=h-6;
+            if (fieldTip)
             {
-                ceiling=(r.xMax>fieldControls.xMin ? fieldControls.yMax : roster.yMax)+6;
-                if (r.y<ceiling)
-                {
-                    r.y=Mathf.Max(ceiling,mouse.y+38-size*.82f);
-                    position.y=r.y+size*.82f;
-                }
+                (ceiling,floor)=PanelClearance(r.x,width,4);
+                r.y=Mathf.Clamp(r.y,ceiling,floor-r.height);
+                position.y=r.y+size*.82f;
             }
             if (hover && mouse.x<w-Side && (ExpandedMap || play.Mode==Tool.Select) && !Clear(r))
             {
@@ -1531,12 +1533,13 @@ namespace Siltline
                     float y=mouse.y+(i%2==0?1:-1)*(38+30*((i+1)/2));
                     var next=r;
                     next.y=y-size*.82f;
-                    if (next.y<ceiling || next.yMax>h-6 || !Clear(next)) continue;
+                    if (next.y<ceiling || next.yMax>floor || !Clear(next)) continue;
                     r=next;
                     position.y=y;
                     break;
                 }
             }
+            Debug.Assert(!fieldTip || Clear(r,panelsOnly:true),"Field tooltip overlaps a control");
             Paint(r,ink);
             Text(text,position.x,position.y,size,color,Type.Heavy,Align.Center,max:width-18);
         }
