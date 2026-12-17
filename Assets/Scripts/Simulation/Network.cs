@@ -486,8 +486,6 @@ namespace Siltline
         public static readonly Role[] WatchRoles =
             { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Engineer };
 
-        internal static bool IsWatchRole(Role role) => System.Array.IndexOf(WatchRoles,role)>=0;
-
         // Research and the physical seats must fit the whole plan. Temporary
         // shortages (including unit slots) are handled when the FOB dispatches.
         public string WatchError(PostRoster watch) => WatchError(Own,watch);
@@ -496,7 +494,7 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             int supported=0;
-            foreach (var role in WatchRoles)
+            foreach (var role in f.WatchRoles)
             {
                 if (!watch.Has(role)) continue;
                 if (f.ResearchError(role) is string reason) return reason;
@@ -553,7 +551,7 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             if (!AvailablePost(post)) return "Outpost unavailable";
-            if (!IsWatchRole(role)) return "Choose an outpost team";
+            if (!Of(post.Side).IsWatchRole(role)) return "Choose an outpost team";
             var crew=CrewOf(post.Host);
             var request=RequestFor(crew,role);
             if (on)

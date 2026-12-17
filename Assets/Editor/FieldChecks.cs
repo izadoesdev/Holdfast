@@ -682,6 +682,7 @@ namespace Siltline.Editor
             foreach (var free in new[]{false,true})
             {
                 var role=unit.Family;
+                if (free && !Profile.DistrictRole(role)) continue;
                 var variant=free ? unit.FreeModel : unit.RivalModel;
                 var model=Resources.Load<GameObject>("Field/Models/"+unit.Model);
                 var rival=Resources.Load<GameObject>("Field/Models/"+variant);
@@ -712,9 +713,9 @@ namespace Siltline.Editor
                     if (role==Role.AFV)
                     {
                         Pivot("Wheel01"); Pivot("Wheel10"); Pivot("Wheel11");
-                        if (!free) { Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast"); }
+                        Pivot("Wheel02"); Pivot("Wheel12"); Pivot("Mast");
                     }
-                    if (role==Role.IFV && !free) Pivot("Gate_Detail");
+                    if (role==Role.IFV) Pivot("Gate_Detail");
                     if (role==Role.Mole)
                     {
                         Pivot("Cab"); Pivot("Boom"); Pivot("Stick"); Pivot("Bucket");

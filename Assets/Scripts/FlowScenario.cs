@@ -228,6 +228,7 @@ namespace Siltline
             for (int battle=0;battle<3;battle++)
             {
                 Check(field.Game.Rules.FreeTowns==(read==0),"faction lost on deploy or restart");
+                PlayerCheck.CheckOpeningRoster(field.Game);
                 var focus=field.Rig.Focus;
                 Input(Key.D);
                 yield return null;
@@ -261,7 +262,8 @@ namespace Siltline
                 {
                     phase="local menu";
                     var game=field.Game;
-                    var crew=game.StageCheck(1,Role.Mortar,game.Company.Yard);
+                    bool mortar=game.Company.Offers(Role.Mortar);
+                    var crew=game.StageCheck(1,mortar ? Role.Mortar : Role.Scout,game.Company.Yard);
                     Input(click:Action.ToggleRoster);
                     yield return null;
                     Input();
@@ -272,7 +274,7 @@ namespace Siltline
                     Input();
                     yield return null;
                     Frame(Panel.Field);
-                    Input(click:Action.AimMission);
+                    Input(click:mortar ? Action.AimMission : Action.OccupyTrench);
                     yield return null;
                     Input();
                     yield return null;
@@ -280,7 +282,7 @@ namespace Siltline
                     Input(click:Action.Menu);
                     yield return null;
                     Frame(Panel.Pause);
-                    Check(field.Mode==Tool.AimMission,"opening the menu cancelled the tool");
+                    Check(field.Mode==(mortar ? Tool.AimMission : Tool.Occupy),"opening the menu cancelled the tool");
                     game.Groups[crew.Id].Safe=true;
                     Input();
                     yield return null;
@@ -370,6 +372,8 @@ namespace Siltline
             yield return FieldClick(Action.Support);
             steady("Support");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
+                hud.HasPanelControl(Action.Buy,(int)Role.Workshop)!=free &&
+                hud.HasPanelControl(Action.Buy,(int)Role.Ambulance)!=free &&
                 hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free &&
                 hud.HasPanelControl(Action.AirView,0)!=free,"wrong faction choices in Support");
             if (free)
@@ -380,11 +384,18 @@ namespace Siltline
                 yield return null;
                 Check(hud.OpenPanel==Action.Support,"Y opened a district flight");
             }
-            yield return FieldClick(Action.Back);
-            yield return FieldClick(Action.Research);
-            yield return FieldClick(Action.ResearchBranch,(int)Tech.Snipers);
+            yield return FieldClick(Action.Tab,3);
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
+                hud.HasPanelControl(Action.Buy,(int)Role.Tank)!=free && hud.HasPanelControl(Action.Buy,(int)Role.IFV)!=free &&
+                hud.HasPanelControl(Action.Buy,(int)Role.AFV)!=free,"wrong faction choices in Vehicles");
+            yield return FieldClick(Action.Tab,2);
+            Check(hud.HasPanelControl(Action.Buy,(int)Role.Scout)==free && !hud.HasPanelControl(Action.Buy,(int)Role.Specialist) &&
+                hud.HasPanelControl(Action.Buy,(int)Role.Mortar)!=free && hud.HasPanelControl(Action.Buy,(int)Role.Sniper)!=free &&
+                hud.HasPanelControl(Action.Buy,(int)Role.AntiArmor),"wrong faction choices in Infantry");
+            yield return FieldClick(Action.Buy,(int)Role.Drone);
             steady("Research branch");
-            Check(hud.HasPanelControl(Action.Study,(int)Tech.Drones) &&
+            Check(hud.ResearchFocus==Tech.Drones && hud.HasPanelControl(Action.Study,(int)Tech.Drones) &&
+                hud.HasPanelControl(Action.Study,(int)Tech.Snipers)!=free && hud.HasPanelControl(Action.Study,(int)Tech.Sweep) &&
                 hud.HasPanelControl(Action.Study,(int)Tech.Reaper)!=free,"wrong faction choices in Recon");
             yield return FieldClick(Action.Research);
             Check(hud.HasPanelControl(Action.Aid,0)==free && game.Company.BookedAid==null,

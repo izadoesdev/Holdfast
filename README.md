@@ -21,10 +21,14 @@ Choose **Single player → Free Towns** in any mode. Solo play remembers your
 choice. In LAN play the host picks the faction for FOB Alder. If Alder is
 Free Towns, FOB Thorn fields Union.
 
-The Free Towns start with an extra Dorna pickup. Rangers and civil engineers
-join the Infantry tab. Building conversions get a 25% work rate bonus.
-The district can issue one Vardan Titan per battle. Cancelling the order
-before it arrives releases the reservation.
+The Free Towns start with an extra Dorna pickup and convert buildings 25% faster.
+**Infantry** offers Volunteers, Rescue crew, Road workers, Town guard,
+AT team, Survey crew and Rangers. Research **Heavy infantry** and
+**Anti-armor** for AT teams to counter enemy tanks. **Aerial scouting**
+opens the Recon branch and unlocks Survey crews.
+
+**Vehicles** offers the utility pickup and excavator. **Support** offers
+the supply truck, convoy upgrade and command bus.
 
 Order a **Command bus** (Branik Command) from **Support**. It carries 90 stores and
 speeds up messages within 50 m when parked. The mast folds while driving
@@ -260,13 +264,13 @@ a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
 Each vehicle card orders one model. Click the card or press its number key.
-**Vehicles** lists the tank, infantry support vehicle, radio relay,
-carrier (utility pickup for Free Towns) and excavator. **Infantry support**
+For Union and Frontier, **Vehicles** lists the tank, infantry support vehicle,
+radio relay, carrier and excavator. **Infantry support**
 carries 120 stores and **Radio relay** speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
 and convoy trucks. The **Support** tab under **Recruit** opens
 the same panel. A supply truck carries 360 stores. Use the separate convoy
-card for scheduled deliveries. Free Towns can also order a Command bus.
+card for scheduled deliveries. [Free Towns](#free-towns) have a smaller roster.
 Union and Frontier have a Reaper Drone card that opens Recon research until
 they unlock flights.
 
@@ -396,9 +400,10 @@ separately at the main FOB.
 
 ## Research
 
-Press **U** to browse **ten branches** with 90 studies for Free Towns
+Press **U** to browse **ten branches** with 77 studies for Free Towns
 and 91 for Union and Frontier. Start with infantry,
-medics, engineers, excavators and supply trucks. Choose a locked unit
+medics, engineers, excavators and supply trucks. Free Towns can also recruit
+Rangers and order a command bus without research. Choose a locked unit
 to highlight its next study. With the lab idle, the tree shows the remaining
 RP, study time and expected wait if you earn no more combat rewards.
 
@@ -415,7 +420,7 @@ Frostmill and Red Salt, choose **Build research lab** inside a base area. It cos
 vehicle destroyed earns **3 RP**, even before you have a lab. A working lab
 earns **1 RP every 75 seconds** while you play, including during research.
 
-The rival starts with zero RP and the same five basic unit types available.
+The rival starts with zero RP and five basic unit types available.
 It has to earn its own points, hold a lab and finish every prerequisite.
 The post-match report shows each side’s completed studies and RP earned
 and spent. The rival’s progress stays hidden during the match.
@@ -431,7 +436,8 @@ clocks until you retake it or build another. Completed studies last all match.
 and Anti-armor takes 40. With RP banked, both finish in the same 75 seconds
 as Carriers. Auto research now puts Anti-armor third.
 
-**Heavy tanks take five studies and 21 RP.** Follow Carriers (3 RP), Relay vehicles
+**Union and Frontier can unlock heavy tanks in five studies for 21 RP.**
+Follow Carriers (3 RP), Relay vehicles
 (3), Tracked IFVs (4), Heavy haul (4) and Heavy armor (7). With the points banked,
 these take 9 minutes 35 seconds. With lab income alone, starting each study
 as soon as you can, carriers unlock after 5 minutes and tanks after 29 minutes
@@ -440,12 +446,12 @@ at a FOB and allow time for dispatch and travel.
 
 | Branch | First study | What you can work toward |
 |---|---|---|
-| Infantry | Heavy infantry | Mortars, faster recruiting, extra unit slots and less fatigue |
-| Armor | Carriers | Heavy tanks, lower vehicle costs and shorter dispatch times |
-| Recon | Snipers | Drone teams, quicker survey reports, marksman training and the Reaper Drone for Union and Frontier |
-| Engineering | Field engineering | Workshops, faster digging and faster base construction |
+| Infantry | Heavy infantry | AT teams, faster recruiting, extra unit slots and less fatigue. Union and Frontier also get mortars. |
+| Armor | Carriers | Lower vehicle costs, faster dispatch and longer relay range. Union and Frontier also get relay vehicles, IFVs and tanks. |
+| Recon | Aerial scouting for Free Towns, Snipers for Union and Frontier | Drone teams and quicker reports. Union and Frontier also get marksmen and the Reaper Drone. |
+| Engineering | Field engineering | Faster digging and base construction. Union and Frontier also get workshops. |
 | Logistics | Dispatch | More supplies, volunteers, bigger shipments and cheaper convoys |
-| Medical | Triage | Ambulances, faster treatment and replacements |
+| Medical | Triage | Faster treatment and replacements. Union and Frontier also get ambulances. |
 | Personnel | Rest rotations | Better rest, training and lower recruiting costs |
 | Signals | Signals | Wider radio coverage, faster orders and stock reports |
 | Fieldworks | Bagging crews | Faster fortification, building conversions and site preparation |
@@ -697,8 +703,9 @@ softens the bounce, and pieces disappear at the water surface.
 
 ### Mortars
 
-Select the team to see its range, activity and remaining rounds. **Show
-range** opens the district map. The red dashes mark the 70 m area that's
+Union and Frontier can recruit mortars. Select the team to see its range,
+activity and remaining rounds. **Show range** opens the district map.
+The red dashes mark the 70 m area that's
 too close. The gold arc marks the 750 m outer limit. When that limit
 extends beyond every corner, the map says that everything outside the red
 ring is in range. **Pick target** accepts a
@@ -794,8 +801,8 @@ records the surrender. Survivors leave play without counting as deaths.
 ### Individual soldiers
 
 Select a squad and press **I** to follow an individual. **J** finds the
-member farthest from the group; **C** regroups around its main body. The
-eight infantry roles have distinct kit, near and far models, and animations
+member farthest from the group; **C** regroups around its main body. Infantry
+roles have distinct kit, near and far models, and animations
 for movement, work, injury and aid. Within a role, each recruit keeps a
 face and headgear, clothing cut, pack, height and movement style. The
 inspection card shows their face, even after you zoom away and come back.
@@ -839,8 +846,9 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-Each side has eight vehicle models, one per role. Your four-wheel carrier
-has an open ring. The rival carrier has a long bonnet and a spare wheel
+Free Towns have four field vehicles. Union and Frontier each have eight.
+When you play as Union, your four-wheel carrier has an open ring.
+The rival carrier has a long bonnet and a spare wheel
 on its side. Your six-wheel relay carries a high aerial array that flexes
 as it turns and brakes. Your tank has broad skirts over its tracks. The
 rival tank has a rounded turret and six exposed wheels on each side.

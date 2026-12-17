@@ -257,11 +257,21 @@ namespace Siltline
             var enemy=(game.Rival.Sites[0].Position-game.Company.Sites[0].Position).normalized;
             Require(Vector2.Dot(heading,enemy)>.99999f ? null :
                 $"{game.Map.Layout.Name} opening camera faces {heading}, expected {enemy}");
+            CheckOpeningRoster(game);
+        }
+
+        internal static void CheckOpeningRoster(Skirmish game)
+        {
             foreach (int side in new[]{1,-1})
             {
                 var units=game.Sections(side);
-                Require(units.Count==(game.Rules.Towns ? 4 : 3) && units[^1].Role==Role.Hauler && units[0].Role==Role.Engineer &&
-                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line)
+                bool free=game.Of(side).FreeTowns;
+                int truck=game.Rules.Towns ? 3 : 2;
+                int count=truck+1;
+                if (free) count+=game.Rules.Towns ? 2 : 1;
+                Require(units.Count==count && units[truck].Role==Role.Hauler && units[0].Role==Role.Engineer &&
+                    units[1].Role==Role.Mole && (!game.Rules.Towns || units[2].Role==Role.Line) &&
+                    (!free || units[^1].Role==Role.Warden && (!game.Rules.Towns || units[^2].Role==Role.Line))
                     ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
             }
         }
@@ -1308,7 +1318,7 @@ namespace Siltline
                 {
                     foreach (var root in f.StudyOptions)
                     {
-                        if (root.Requires!=null) continue;
+                        if (f.Prerequisite(root)!=null) continue;
                         yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)root.Id));
                         foreach (var item in ResearchNode.Tree)
                         {

@@ -484,16 +484,17 @@ namespace Siltline.Editor
 
                 var district=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
                 match.SetValue(field,district);
-                var pair=Profile.Roster[(int)Role.Sniper];
-                var warden=hud.MemberJob(pair.Member(0));
-                var volunteer=hud.MemberJob(pair.Member(1));
+                var team=Profile.Roster[(int)Role.AntiArmor];
+                var guard=hud.MemberJob(team.Member(1));
+                var volunteer=hud.MemberJob(team.Member(2));
                 foreach (var side in new[]{1,-1,1})
                 {
                     district.Viewer=side;
-                    string first=hud.MemberJob(pair.Member(0)),second=hud.MemberJob(pair.Member(1));
-                    string offer=hud.UnitDescription(pair);
-                    Require(first!=second && offer.Contains(first) && offer.Contains(second) &&
-                        (first==warden)==district.Own.FreeTowns && (second==volunteer)==district.Own.FreeTowns,
+                    string first=hud.MemberJob(team.Member(1)),second=hud.MemberJob(team.Member(2));
+                    string offer=hud.UnitDescription(team);
+                    Require(first!=second && offer.Contains(first,StringComparison.OrdinalIgnoreCase) &&
+                        offer.Contains(second,StringComparison.OrdinalIgnoreCase) &&
+                        (first==guard)==district.Own.FreeTowns && (second==volunteer)==district.Own.FreeTowns,
                         "Mixed squad offer and individual roles disagreed after changing seats");
                 }
             }
@@ -1007,7 +1008,8 @@ namespace Siltline.Editor
         {
             // The shortest drawer leaves 228 units between tabs and production.
             foreach (var (count,infantry,plans,flight) in new[] { (3,false,true,false), (4,false,true,false),
-                (8,true,false,false), (10,true,false,false), (5,false,false,false), (4,false,false,true) })
+                (8,true,false,false), (7,true,false,false), (5,false,false,false), (4,false,false,true),
+                (2,false,false,false), (3,false,false,false) })
             foreach (float height in new[]{228f,266f,423f,662f})
             foreach (float scale in new[]{.5f,.58f,.75f,1f,1.4f})
             {

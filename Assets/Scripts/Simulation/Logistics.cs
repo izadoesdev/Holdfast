@@ -144,8 +144,10 @@ namespace Siltline
         internal readonly FieldSize Size;
         public bool FreeTowns => Faction==Faction.FreeTowns;
         internal int VolunteersDue;
-        internal bool Offers(Role role) => FreeTowns || !Profile.Retired(role);
+        internal bool Offers(Role role) => FreeTowns ? Profile.DistrictRole(role) : !Profile.Retired(role);
         internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : Offers(model.Family);
+        internal readonly Role[] WatchRoles;
+        internal bool IsWatchRole(Role role) => System.Array.IndexOf(WatchRoles,role)>=0;
         internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
@@ -178,6 +180,7 @@ namespace Siltline
         {
             Side = side;
             Faction = faction ?? (side>0 ? Faction.Union : Faction.Frontier);
+            WatchRoles = FreeTowns ? System.Array.FindAll(Skirmish.WatchRoles,Offers) : Skirmish.WatchRoles;
             // Keep technology IDs stable across peers. Only the list of choices varies.
             StudyOptions = FreeTowns ? System.Array.FindAll(ResearchNode.Tree,node=>Offers(node.Id)) : ResearchNode.Tree;
             Yard = yard;

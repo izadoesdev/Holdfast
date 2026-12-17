@@ -477,9 +477,12 @@ namespace Siltline
                 {
                     foreach (var skin in Prefab(profile.Model).GetComponentsInChildren<SkinnedMeshRenderer>(true))
                         Individual.Prepare(skin.sharedMesh);
-                    var outfit=game.Rules.FreeTowns ? Uniform(profile.FreeModel) : RivalUniform(profile);
-                    Individual.Prepare(outfit.near);
-                    Individual.Prepare(outfit.far);
+                    if (!game.Rules.FreeTowns || game.Company.Offers(profile))
+                    {
+                        var outfit=game.Rules.FreeTowns ? Uniform(profile.FreeModel) : RivalUniform(profile);
+                        Individual.Prepare(outfit.near);
+                        Individual.Prepare(outfit.far);
+                    }
                 }
                 else
                 {

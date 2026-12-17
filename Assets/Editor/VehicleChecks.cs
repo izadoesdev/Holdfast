@@ -246,7 +246,7 @@ namespace Siltline.Editor
                 if (model==Profile.FieldBus) { yield return model.FreeModel; yield break; }
                 yield return model.Model;
                 yield return model.RivalModel;
-                if (model.Family is Role.Ambulance or Role.Workshop or Role.Hauler) yield return model.FreeModel;
+                if (model.Family==Role.Hauler) yield return model.FreeModel;
             }
 
             foreach (var model in Profile.Orders)

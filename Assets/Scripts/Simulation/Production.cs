@@ -192,12 +192,6 @@ namespace Siltline
                 string error=f.ResearchError(role);
                 if (error!=null) return new OrderCheck(error);
                 if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
-                if (f.FreeTowns && role==Role.Tank)
-                {
-                    if (f.Serials[(int)role]>0) return new OrderCheck("District tank already issued");
-                    foreach (var job in f.Queue)
-                        if (job.Role==role) return new OrderCheck("District tank already reserved");
-                }
             }
 
             var source=f.ProductionSite(out int depth,fleet,post);

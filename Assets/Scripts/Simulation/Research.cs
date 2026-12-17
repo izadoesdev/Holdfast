@@ -49,8 +49,8 @@ namespace Siltline
             if (benefit==null) Unlock=subject;
             Benefit=benefit==null ? "Unlock "+Profile.Roster[(int)subject].OrderName(Faction.Union) :
                 amount==0 ? benefit : string.Format(benefit,amount);
-            freeBenefit=!Unlock.HasValue ? Benefit : subject==Role.Tank ? "One tank per match" :
-                "Unlock "+Profile.Roster[(int)subject].OrderName(Faction.FreeTowns);
+            freeBenefit=Unlock.HasValue ? "Unlock "+Profile.Roster[(int)subject].OrderName(Faction.FreeTowns) :
+                id==Tech.Fieldcraft ? $"+{amount} XP for survey crews" : Benefit;
         }
 
         public static readonly ResearchNode[] Tree =
@@ -179,7 +179,26 @@ namespace Siltline
         public int EarnedPoints { get; private set; }
         public int CompletedStudies { get; private set; }
         internal readonly ResearchNode[] StudyOptions;
-        internal bool Offers(Tech tech) => (uint)tech<ResearchNode.Tree.Length && (!FreeTowns || tech!=Tech.Reaper);
+        internal bool Offers(Tech tech)
+        {
+            if ((uint)tech>=ResearchNode.Tree.Length) return false;
+            if (!FreeTowns) return true;
+            if (ResearchNode.For(tech).Unlock is Role role) return Offers(role);
+            // The pickup uses Shared parts and the command bus uses Mobile relay.
+            return tech is not (Tech.Reaper or Tech.Rangers or Tech.Patrol or Tech.FieldStores or
+                Tech.ToolCarts or Tech.PowerTools or Tech.Transport);
+        }
+
+        internal Tech? Prerequisite(ResearchNode study)
+        {
+            if (!FreeTowns) return study.Requires;
+            // Keep useful upgrades on the nearest available step of their branch.
+            if (study.Id==Tech.Fieldcraft) return Tech.Drones;
+            var parent=study.Requires;
+            while (parent is Tech tech && !Offers(tech)) parent=ResearchNode.For(tech).Requires;
+            return parent;
+        }
+
         internal bool ResearchComplete => CompletedStudies==StudyOptions.Length;
         public int SpentPoints => EarnedPoints-ResearchPoints;
         internal int LabTicks { get; private set; }
@@ -216,7 +235,7 @@ namespace Siltline
 
         public Tech NextStudy(Tech target)
         {
-            while (ResearchNode.For(target).Requires is Tech parent && !Learned(parent)) target=parent;
+            while (Prerequisite(ResearchNode.For(target)) is Tech parent && !Learned(parent)) target=parent;
             return target;
         }
 
@@ -229,7 +248,7 @@ namespace Siltline
             while (item!=ActiveStudy && !Learned(item.Id) && !studies.Contains(item))
             {
                 cost+=item.Cost;
-                if (item.Requires is not Tech parent) break;
+                if (Prerequisite(item) is not Tech parent) break;
                 item=ResearchNode.For(parent);
             }
             return cost;
@@ -257,7 +276,7 @@ namespace Siltline
             void Follow(ResearchNode node)
             {
                 if (node==ActiveStudy || Learned(node.Id) || studies.Contains(node)) return;
-                if (node.Requires is Tech parent) Follow(ResearchNode.For(parent));
+                if (Prerequisite(node) is Tech parent) Follow(ResearchNode.For(parent));
                 Add(node);
             }
             Follow(ResearchNode.For(target));
@@ -390,7 +409,7 @@ namespace Siltline
             if (!Offers(item.Id)) return StudyState.Unavailable;
             if (Learned(item.Id)) return StudyState.Learned;
             if (item==ActiveStudy) return StudyState.Studying;
-            if (item.Requires is Tech parent && !Learned(parent)) return StudyState.Locked;
+            if (Prerequisite(item) is Tech parent && !Learned(parent)) return StudyState.Locked;
             if (!HasLab) return StudyState.NeedsLab;
             if (ActiveStudy!=null) return StudyState.Busy;
             return ResearchPoints<item.Cost ? StudyState.Short : StudyState.Ready;
@@ -443,7 +462,7 @@ namespace Siltline
             ResearchNode best=null;
             foreach (var item in StudyOptions)
             {
-                if (Learned(item.Id) || item.Requires is Tech parent && !Learned(parent)) continue;
+                if (Learned(item.Id) || Prerequisite(item) is Tech parent && !Learned(parent)) continue;
                 if (best==null || item.Cost<best.Cost || item.Cost==best.Cost && item.Seconds<best.Seconds)
                     best=item;
             }
@@ -472,7 +491,7 @@ namespace Siltline
         void AppendPath(ResearchNode item)
         {
             if (item==ActiveStudy || Learned(item.Id) || studies.Contains(item)) return;
-            if (item.Requires is Tech parent) AppendPath(ResearchNode.For(parent));
+            if (Prerequisite(item) is Tech parent) AppendPath(ResearchNode.For(parent));
             studies.Add(item);
         }
 
@@ -489,11 +508,11 @@ namespace Siltline
             return null;
         }
 
-        static bool Needs(ResearchNode goal,Tech step)
+        bool Needs(ResearchNode goal,Tech step)
         {
             while (goal.Id!=step)
             {
-                if (goal.Requires is not Tech parent) return false;
+                if (Prerequisite(goal) is not Tech parent) return false;
                 goal=ResearchNode.For(parent);
             }
             return true;
@@ -572,7 +591,7 @@ namespace Siltline
             ClearActiveStudy();
         }
 
-        public string ResearchError(Role role) => !Offers(role) ? "Unit retired" : CanRecruit(role) ? null :
+        public string ResearchError(Role role) => !Offers(role) ? "Unit unavailable for this faction" : CanRecruit(role) ? null :
             "Research "+ResearchNode.For(NextStudy(ResearchNode.RequiredFor(role).Id)).Name+" first";
     }
 

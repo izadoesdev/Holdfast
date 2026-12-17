@@ -40,6 +40,8 @@ Frontier and three horizontal bars mark Free Towns.
   Moving it or running out of supplies ends both services. An ambulance treats
   patients faster.
 - **Free Towns** start with a Dorna utility pickup and convert buildings 25% faster.
+  Research **Heavy infantry** followed by **Anti-armor** to defend against tanks
+  with AT teams. Both studies together cost 3 RP.
   Press **K** to book [mutual aid](README.md#mutual-aid) for the next available
   delivery. Change or cancel it until dispatch. If a wreck blocks the convoy,
   the booking countdown pauses until the road clears. In Town Control, hold a flag
@@ -194,7 +196,9 @@ job and press **Delete** or **Backspace**. [How crews take work](README.md#autom
 ## Recruiting
 
 Open **Recruit** and choose **Infantry**, **Vehicles** or **Support** under
-the small map. **Support** includes trucks, ambulances and workshops.
+the small map. Every faction can order supply and convoy trucks from **Support**.
+Free Towns can also order a command bus. Union and Frontier can order
+ambulances and workshops.
 Hover over a card for its role and requirements. Click to order a unit
 or open its required research. Each base has a row below the cards.
 Field units reserve supplies, people and a unit slot immediately. Convoy
@@ -205,6 +209,10 @@ and **Infantry** for Union and Frontier. The first standard delivery brings
 the six people this squad needs. Booking **Aid** can change that number.
 Before upgrades, the squad costs 85 supplies and takes 16 seconds to
 dispatch, plus travel time.
+
+Free Towns can also recruit Rangers, Rescue crews, Road workers, Town guards,
+AT teams and Survey crews. Their **Vehicles** tab offers utility pickups and
+excavators. See the [Free Towns roster](README.md#free-towns).
 
 Right-click a recruit card to cancel the last matching manual order.
 Cancel automatic staffing at the outpost or medbay that requested it. Press **G**
@@ -336,16 +344,17 @@ controls lets people choose a stance again.
 
 Select a team and open the district map with **M** to see its reach.
 
-- **Mortars** cover 70–750 m. Inside the red ring is too close. If the
+- **Mortars** (Union and Frontier) cover 70–750 m. Inside the red ring is too close. If the
   outer limit falls beyond the map, everything outside the ring is in range.
-- **Marksmen** (**Wardens** for Free Towns) have a dashed ring at 190 m.
+- **Marksmen** (Union and Frontier) have a dashed ring at 190 m.
   A report can appear beyond the ring or behind cover.
 - **Drones** (**Survey crew** for Free Towns) survey a 144 m radius around
   the aircraft. White dashes show the patrol route. **Find drone** centers
   the view on the moving circle.
 
 **Aerial scouting** unlocks a two-person patrol team under **Recruit → Infantry**.
-Choose **Survey crew** for Free Towns or **Drones** for Union and Frontier.
+For Free Towns, start Recon with **Aerial scouting** and recruit a **Survey crew**.
+Union and Frontier research **Snipers** first and recruit **Drones**.
 
 ## Reaper Drone
 

@@ -916,8 +916,10 @@ namespace Siltline.Editor
                 "Free Towns bonuses crossed to Thorn");
             Require(game.OpeningCount==alder.OpeningCount+2 && game.Rival.Count==alder.Rival.Count &&
                 f.Serials[(int)Role.Line]==2 && f.Serials[(int)Role.Warden]==1,"Free Towns opening");
-            Require(f.Offers(Role.Scout) && f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
-                !game.Rival.Offers(Role.Specialist),"district roster leaked across sides");
+            foreach (var unit in game.Sections(1))
+                Require(f.Offers(unit.Stats),"unavailable starting unit "+unit.Role);
+            Require(f.CanRecruit(Role.Scout) && !f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
+                !game.Rival.Offers(Role.Scout),"district roster leaked across sides");
             Require(f.WorkRate(Works.Clinic,conversion:true)==1.25f && f.WorkRate(Works.Clinic)==1,
                 "conversion bonus applied to new construction");
 
@@ -947,13 +949,14 @@ namespace Siltline.Editor
             Require(f.Inbound.Deliveries==1 && f.Personnel==regular+DeliverySchedule.FirstRecruits &&
                 f.NextRecruits==f.DeliveryRecruits,"volunteers missing or carried into next load");
 
-            ResearchChecks.Unlock(game,Role.Tank);
+            ResearchChecks.Unlock(game,Role.AntiArmor);
             f.Supplies=1000;
-            Require(game.Enqueue(Role.Tank)==null && game.Enqueue(Role.Tank)!=null,"duplicate Titan reservation");
+            Require(game.Enqueue(Role.Tank)!=null && game.Enqueue(Role.AntiArmor)==null,"district armor defence unavailable");
             game.CancelProduction(0);
-            Require(game.Enqueue(Role.Tank)==null,"cancellation lost the district Titan");
+            Require(game.Enqueue(Role.AntiArmor)==null,"could not reorder district AT team");
             for (int i=0;i<120*Production.TicksPerSecond && f.Queue.Count>0;i++) game.Tick();
-            Require(f.Serials[(int)Role.Tank]==1 && game.Enqueue(Role.Tank)!=null,"second Titan issued");
+            Require(f.Serials[(int)Role.AntiArmor]==1 && game.Sections(1)[^1].People[0].Launcher,
+                "district AT team arrived without a launcher");
             CommandBus(game,alder);
         }
 

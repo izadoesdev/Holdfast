@@ -2009,12 +2009,13 @@ namespace Siltline
                     break;
                 }
                 case Action.ResearchBranch:
-                    hud.SelectResearch(ResearchNode.For((Tech)id));
+                    if (Game.Own.Offers((Tech)id)) hud.SelectResearch(ResearchNode.For((Tech)id));
                     break;
                 case Action.Study:
                 {
-                    var study=ResearchNode.For((Tech)id);
                     var force=Game.Own;
+                    if (!force.Offers((Tech)id)) break;
+                    var study=ResearchNode.For((Tech)id);
                     if (force.StudyIndex(study)>=0)
                     {
                         hud.ShowStudy(study);
@@ -2026,7 +2027,7 @@ namespace Siltline
                     break;
                 }
                 case Action.ShowStudy:
-                    hud.ShowStudy(ResearchNode.For((Tech)id));
+                    if (Game.Own.Offers((Tech)id)) hud.ShowStudy(ResearchNode.For((Tech)id));
                     break;
                 case Action.StudyPage:
                     hud.PageStudies(id);

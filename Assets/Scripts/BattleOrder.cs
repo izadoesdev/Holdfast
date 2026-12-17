@@ -276,7 +276,7 @@ namespace Siltline
             // conflict when applying the order, including during a rejoin.
             if (order.Kind==Request.BookAid) order.ExpectedAid=At(DistrictAid.All,r.ReadInt32());
             int watch=r.ReadInt32();
-            foreach (var role in Skirmish.WatchRoles)
+            foreach (var role in game.Of(side).WatchRoles)
             {
                 int bit=1<<(int)role;
                 if ((watch & bit)!=0) order.Watch=order.Watch.With(role,true);
@@ -308,7 +308,8 @@ namespace Siltline
             if (!(Mathf.Abs(Yaw)<100000) || (Kind!=Request.Commission && Kind!=Request.Occupy && Path!=null)) return false;
             switch (Kind)
             {
-                case Request.Move: case Request.Hold: case Request.Mission:
+                case Request.Mission: return Unit?.Role==Role.Mortar;
+                case Request.Move: case Request.Hold:
                 case Request.Detach: return Unit!=null;
                 case Request.ForceTarget: return Teams.Count>0 && Value>=0;
                 case Request.HoldFire: case Request.FireAtWill: return Teams.Count>0;
@@ -323,7 +324,7 @@ namespace Siltline
                     if ((uint)Shape>(plan.Type==Works.Trench ? (uint)TrenchShape.Straight : 0u)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
-                case Request.PostTeam: return Site!=null && Skirmish.IsWatchRole((Role)Value);
+                case Request.PostTeam: return Site!=null && game.Of(Side).IsWatchRole((Role)Value);
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
                 case Request.Base: case Request.Priority: return (uint)Value<game.Of(Side).Sites.Count;

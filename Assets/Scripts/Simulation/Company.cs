@@ -27,12 +27,9 @@ namespace Siltline
         internal string NameFor(bool freeTowns) => !freeTowns ? Name : Family switch
         {
             Role.Line => "Volunteers", Role.Scout => "Rangers", Role.Medic => "Rescue crew",
-            Role.Engineer => "Road workers", Role.Specialist => "Civil engineers", Role.Guard => "Town guard",
-            Role.Drone => "Survey crew", Role.Sniper => "Wardens",
-            Role.Warden => "Dorna Utility", Role.AFV => "Dorna Signal",
+            Role.Engineer => "Road workers", Role.Guard => "Town guard", Role.Drone => "Survey crew",
+            Role.Warden => "Dorna Utility", Role.Mole => "Dorel Excavator",
             Role.Hauler when this!=FieldBus => "Branik Flatbed",
-            Role.Mole => "Dorel Excavator", Role.Ambulance => "Velin Rescue", Role.Workshop => "Velin Workshop",
-            Role.IFV => "Vardan Wolf", Role.Tank => "Vardan Titan",
             _ => Name
         };
         // A delivered report describes the opposing vehicle, even after
@@ -113,6 +110,8 @@ namespace Siltline
 
         // Retain model, portrait, radio and order IDs across roster changes.
         internal static bool Retired(Role role) => role is Role.Scout or Role.Specialist;
+        internal static bool DistrictRole(Role role) => role is Role.Line or Role.Scout or Role.Medic or
+            Role.Engineer or Role.Guard or Role.AntiArmor or Role.Drone or Role.Warden or Role.Mole or Role.Hauler;
 
         public static readonly Profile[] Roster =
         {

@@ -63,13 +63,13 @@ namespace Siltline
             internal readonly List<StudyPath> Children=new();
             internal readonly int Columns=1, Rows, Count=1;
 
-            internal StudyPath(ResearchNode node,ResearchNode[] choices)
+            internal StudyPath(ResearchNode node,Force force)
             {
                 Node=node;
-                foreach (var study in choices)
+                foreach (var study in force.StudyOptions)
                 {
-                    if (study.Requires!=node.Id) continue;
-                    var path=new StudyPath(study,choices);
+                    if (force.Prerequisite(study)!=node.Id) continue;
+                    var path=new StudyPath(study,force);
                     Children.Add(path);
                     Columns=Mathf.Max(Columns,1+path.Columns);
                     Rows+=path.Rows;
@@ -91,12 +91,25 @@ namespace Siltline
 
         readonly List<StudyPath> disciplines=new();
 
+        Profile StudySubject(ResearchNode study)
+        {
+            var role=study.Subject;
+            if (!Game.Own.FreeTowns) return Profile.Roster[(int)role];
+            return role switch
+            {
+                Role.AFV => Profile.FieldBus,
+                Role.Tank => Profile.Roster[(int)Role.Warden],
+                Role.Sniper => Profile.Roster[(int)Role.Drone],
+                _ => Profile.Roster[(int)role]
+            };
+        }
+
         void ResearchTree()
         {
             var force=Game.Own;
             if (disciplines.Count==0)
                 foreach (var study in force.StudyOptions)
-                    if (!study.Requires.HasValue) disciplines.Add(new StudyPath(study,force.StudyOptions));
+                    if (!force.Prerequisite(study).HasValue) disciplines.Add(new StudyPath(study,force));
             var field=new Rect(0,0,w-Side,h);
             Shade(field,new Color32(8,18,24,244),new Color32(7,16,21,249),true);
             Hitbox(field,Action.Research,id:-1);
@@ -111,7 +124,7 @@ namespace Siltline
             foreach (var branch in disciplines)
                 if (branch.Node.Branch==discipline) active=branch;
             var lab=new Rect(page.xMax-476,page.y+2,306,62);
-            Icon(Insignia(active.Node.Subject),page.x,page.y+6,30,amber);
+            Icon(Insignia(StudySubject(active.Node).Family),page.x,page.y+6,30,amber);
             Text(Join(discipline," research"),page.x+40,page.y+21,30,white,Type.Heavy,max:lab.x-page.x-56);
             Text(rewardHelp,page.x,page.y+52,16,paper,max:lab.x-page.x-12);
             ResearchLab(lab,force.HasLab);
@@ -292,7 +305,7 @@ namespace Siltline
                 if (on) Block(face.x,face.y,4,face.height,amber);
                 float y=r.center.y;
                 float size=Mathf.Clamp(pitch-7,18,30);
-                Icon(Insignia(node.Subject),r.x+23-size/2,y-size/2,size,color);
+                Icon(Insignia(StudySubject(node).Family),r.x+23-size/2,y-size/2,size,color);
                 float left=r.x+46;
                 float start=compact?r.x+165:left;
                 float dx=(r.xMax-75-start)/branch.Count;
@@ -405,8 +418,7 @@ namespace Siltline
             // A reduced HUD can fit a full-size card in a narrow window.
             float pictureHeight=compact || Scale<1 ? titleY-art.y-12 : art.height;
             float size=Mathf.Min(pictureHeight,art.width*.57f);
-            var subject=study.Subject;
-            bool person=Profile.Roster[(int)subject].Human;
+            var subject=StudySubject(study);
             int picture=study.Id switch
             {
                 Tech.Reserves or Tech.ShelteredRest or Tech.Quarters or Tech.Shelters=>Art(Works.Bunkhouse).picture,
@@ -420,8 +432,8 @@ namespace Siltline
                 Tech.Shoring=>Art(Works.Fortify).picture,
                 Tech.HandTools=>Art(Works.Trench).picture,
                 Tech.QuickLaunch or Tech.Sweep or Tech.Replacements or Tech.Drill or Tech.Standby or Tech.Patrol
-                    or Tech.Apprentices or Tech.FirstAid or Tech.RollCalls or Tech.ReliefTraining=>Picture(subject),
-                _=>person?Bust(subject):Picture(subject)
+                    or Tech.Apprentices or Tech.FirstAid or Tech.RollCalls or Tech.ReliefTraining=>Picture(subject.Family),
+                _=>Picture(subject)
             };
             float x=art.xMax-size;
             for (int i=1;i<6;++i)
@@ -440,7 +452,7 @@ namespace Siltline
             float icon=shortCard?15:compact?19:23;
             float iconY=art.y+(shortCard?4:8);
             if (reaper) Wings(new Vector2(left+icon*.5f,iconY+icon*.5f),icon,tone);
-            else Icon(Insignia(subject),left,iconY,icon,tone);
+            else Icon(Insignia(subject.Family),left,iconY,icon,tone);
             if (!learned)
             {
                 var duration=Minutes(running?f.StudySecondsLeft:study.Seconds);

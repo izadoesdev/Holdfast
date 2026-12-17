@@ -947,7 +947,7 @@ namespace Siltline
             if (own.ActiveStudy!=null || own.ResearchPoints<=0 || !own.HasLab) return;
             bool Pursue(Tech goal)
             {
-                if (own.Learned(goal)) return false;
+                if (!own.Offers(goal) || own.Learned(goal)) return false;
                 var next=own.NextStudy(goal);
                 if (own.Status(ResearchNode.For(next))==StudyState.Ready) Orders.Add(Direction.Study(next));
                 return true;
@@ -964,7 +964,7 @@ namespace Siltline
                 }
             }
 #endif
-            bool Unlock(Role role) => !own.CanRecruit(role) && Pursue(ResearchNode.RequiredFor(role).Id);
+            bool Unlock(Role role) => ResearchNode.RequiredFor(role) is ResearchNode study && Pursue(study.Id);
             if ((sawArmor>0 || towns.Count>0) && Unlock(Role.AntiArmor)) return;
             if (Unlock(Role.Guard)) return;
             if (now<fieldDemandUntil && own.Works.Count>=2 && Pursue(Tech.Engineers)) return;
