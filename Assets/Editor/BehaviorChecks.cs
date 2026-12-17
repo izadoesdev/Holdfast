@@ -409,14 +409,16 @@ namespace Siltline.Editor
         static void SupportRoles(Vale flat,Vector2 at)
         {
             var encounter=new Skirmish(flat);
-            encounter.StageCheck(-1,Role.AntiArmor,at);
-            encounter.StageCheck(1,Role.Warden,at-Vector2.right*17);
+            var specialist=encounter.StageCheck(-1,Role.AntiArmor,at).People[0];
+            // A gun already trained on the launcher can pin it before it finishes kneeling.
+            encounter.StageCheck(1,Role.Warden,at-Vector2.right*17).Leader.TurretFacing=Vector2.up;
             bool responded=false;
             for (int i=0;i<80 && !responded;i++)
             {
                 encounter.Tick();
                 foreach (var shot in encounter.Shots)
-                    if (shot.Side<0 && shot.Weapon==Weapon.Launcher) responded=true;
+                    if (shot.Side<0 && shot.Weapon==Weapon.Launcher && shot.Shooter==specialist.Key &&
+                        shot.Slot==specialist.Slot) responded=true;
             }
             Check(responded,"rival specialist did not respond to the vehicle");
 
