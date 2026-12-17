@@ -689,8 +689,9 @@ REVIEWED_PLANTS = {
 
 class AuthoredCards(Foliage):
     """Keep the two sides separate. The closed-mesh loader welds coincident points."""
-    def __init__(self, obj):
+    def __init__(self, obj, library_digest):
         super().__init__(obj.name, (0,0,0), GROVE)
+        self.library_digest = library_digest
         data = obj.data
         if not data.polygons or not data.has_custom_normals or "Paint" not in data.uv_layers:
             raise ValueError(f"{obj.name}: missing leaf cards, split normals or Paint UVs")
@@ -713,6 +714,7 @@ class AuthoredCards(Foliage):
 
 def distant_cards(model, *suffixes):
     library, _ = REVIEWED_PLANTS[model.name]
+    library_digest = sha256(library.read_bytes()).digest()
     names = [model.name+suffix for suffix in suffixes]
     with bpy.data.libraries.load(str(library), link=True) as (available, source):
         missing = set(names).difference(available.objects)
@@ -723,7 +725,7 @@ def distant_cards(model, *suffixes):
         for obj in source.objects:
             bpy.context.scene.collection.objects.link(obj)
         graph = bpy.context.evaluated_depsgraph_get()
-        return [AuthoredCards(obj.evaluated_get(graph)) for obj in source.objects]
+        return [AuthoredCards(obj.evaluated_get(graph), library_digest) for obj in source.objects]
     finally:
         bpy.data.libraries.remove(source.objects[0].library)
 
@@ -733,10 +735,14 @@ def reviewed_plant(model):
     if model.name not in REVIEWED_PLANTS:
         return False
     library, expected = REVIEWED_PLANTS[model.name]
+    # The catalogue can queue detached meshes before an artist saves a new revision.
+    digest = sha256(library.read_bytes())
+    revision = digest.digest()
+    if any(p.library_digest != revision for p in model.parts if isinstance(p, AuthoredCards)):
+        raise ValueError(f"{library} changed while loading {model.name}. Restart the bake.")
     target = MODELS/f"{model.name}.fbx"
     if not target.is_file():
         return False
-    digest = sha256(library.read_bytes())
     for p in model.parts:
         if not isinstance(p, Cards):
             return False
