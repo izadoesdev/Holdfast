@@ -990,7 +990,7 @@ namespace Siltline
             Fatigue = .2f-Team.Bonus(Tech.Convalescence)/100f;
             if (Health==Condition.Injured) Helper?.EndCarry();
             else Helper?.Release();
-            Duty = AtPost ? Duty.Holding : Duty.Resting;
+            Duty = !Inside ? Duty.Resting : AtPost ? Duty.Holding : Duty.Moving;
             // A walking casualty may have rested before the final dose.
             needsInjuryRest=!Inside;
             if (!Inside)

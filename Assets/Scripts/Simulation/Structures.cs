@@ -1082,11 +1082,11 @@ namespace Siltline
 
         public void LeaveRoom(Battlefield map)
         {
-            if (Building==null || exiting) return;
+            if (Building==null) return;
             if (Inside)
             {
-                if (Mobile) Exit(forced:true);
-                else Eject(map);
+                if (!Mobile) Eject(map);
+                else if (!exiting) Exit(forced:true);
                 return;
             }
             StopApproach();
@@ -1102,17 +1102,15 @@ namespace Siltline
         // Back the way they came in, down the stairs and out through the door.
         void Exit(bool forced=false)
         {
+            displaced=forced;
+            if (exiting) return;
+            bool retracing=(Meeting || relief>=0) && hall.Count>0;
             Meeting=false;
             relief=-1;
             exiting = true;
-            displaced=forced;
             hall.Clear();
             rise.Clear();
-            for (int k = Post >= 0 ? reached : -1; k >= 0; --k)
-            {
-                hall.Add(Building.Step(Post,k));
-                rise.Add(Building.Rise(Post,k));
-            }
+            Retrace(0,includeCurrent:!retracing);
             hall.Add(Building.Door);
             rise.Add(0);
             Duty = Duty.Moving;
@@ -1136,10 +1134,10 @@ namespace Siltline
                 else Exit(forced:true);
                 return;
             }
+            // Reverse the current leg through its last waypoint. Skipping it
+            // could mark a walker at the post while still out on the stairs.
+            if (reached>=0 && (exiting || relief>=0 || Meeting && hall.Count>0)) --reached;
             exiting = displaced = false;
-            // During a round the first step back is the last waypoint we
-            // visited. Replay it without counting that waypoint twice.
-            if (relief>=0 || Meeting && hall.Count>0) --reached;
             Meeting=false;
             Way(reached+1);
             relief=-1;
@@ -1255,9 +1253,12 @@ namespace Siltline
             relief=other;
         }
 
-        void Retrace(int junction)
+        void Retrace(int junction,bool includeCurrent=false)
         {
-            for (int k=reached-1;k>=junction;k--)
+            // The door guard can leave after this tick's combat pass.
+            Acquire(null,0);
+            Ducked=Exposed=false;
+            for (int k=includeCurrent ? reached : reached-1;k>=junction;k--)
             {
                 hall.Add(Building.Step(Post,k));
                 rise.Add(Building.Rise(Post,k));
@@ -1364,7 +1365,7 @@ namespace Siltline
         public void Eject(Battlefield map,int tick=0)
         {
             var door = Building != null ? Building.Door : Position;
-            var edge=Building!=null && Post>=0 ? Building.Window(Post)+Building.Facing(Post)*1.8f : door;
+            var edge=AtPost ? Building.Window(Post)+Building.Facing(Post)*1.8f : Position;
             hall.Clear();
             rise.Clear();
             var spot = edge+new Vector2(Mathf.Sin(Key*2.4f),Mathf.Cos(Key*2.4f))*.52f;

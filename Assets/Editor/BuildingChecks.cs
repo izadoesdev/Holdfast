@@ -20,6 +20,7 @@ namespace Siltline.Editor
             Openings();
             ContactWatch(1);
             ContactWatch(-1);
+            StairOrders();
             report.Add(PostRing());
             report.Add(Placeable());
             report.Add(Reasons());
@@ -62,13 +63,18 @@ namespace Siltline.Editor
             Require(!house.RoofAccess && house.Overhead==0,"rubble kept its terrace");
         }
 
-        static void ContactWatch(int side)
+        static (Battlefield map,Structure house) WatchHouse()
         {
             var flat=Vale.Load();
             Array.Clear(flat.levels,0,flat.levels.Length);
             flat.props=new[]{ new Vale.Prop { model="PostOffice",x=210,z=211,size=1,radius=4 } };
             var map=new Battlefield(flat);
-            var house=map.Structures.Find(b=>b.Model=="PostOffice");
+            return (map,map.Structures.Find(b=>b.Model=="PostOffice"));
+        }
+
+        static void ContactWatch(int side)
+        {
+            var (map,house)=WatchHouse();
             var p=new Section(0,side,Role.Line,"Watch",house.Door,-1,map,10).Leader;
             var point=house.Center+Vector2.right*(side*30);
             var enemy=new Section(1,-side,Role.Line,"Approach",point,-1,map,30).Leader;
@@ -135,6 +141,63 @@ namespace Siltline.Editor
             p.Hear(new Sighting(enemy.Key,tick-85,"Delayed",house.Door,-normal,Role.Line));
             for (int i=0;i<24;i++) Step();
             Require(!p.HasNews(tick) && p.AtPost && p.Post==recovered,"late relay renewed an expired contact");
+        }
+
+        static void StairOrders()
+        {
+            var (map,house)=WatchHouse();
+            var p=new Section(0,-1,Role.Scout,"Roof",house.Door,-1,map,10).Leader;
+            p.Position=p.Previous=house.Door;
+            int tick=0;
+            void WalkUntil(Func<bool> done)
+            {
+                for (int i=0;i<400 && !done();i++)
+                {
+                    p.Previous=p.Position;
+                    float lift=p.Lift;
+                    p.Step(map,++tick);
+                    float stride=p.Team.Stats.Speed*.62f*Skirmish.Step+.0001f;
+                    Require((p.Position-p.Previous).sqrMagnitude+Mathf.Pow(p.Lift-lift,2)<=stride*stride,
+                        "skipped an indoor stride");
+                    if (p.AtPost) Require(p.Position==house.Post(p.Post) && p.Lift==house.Storey(p.Post),
+                        "claimed arrival before reaching the post");
+                    else Require(!p.CanShoot,"fired on the stairs");
+                }
+                Require(done(),"indoor order stalled");
+            }
+            Require(p.Hold(map,house,1) && house.IsRoof(p.Post),"missing terrace route");
+            int roof=p.Post;
+            WalkUntil(()=>p.Lift>Structure.Upstairs+.5f);
+            p.Wound(false,tick);
+            p.ReceiveAid(1);
+            WalkUntil(()=>p.AtPost);
+            Require(p.WatchingPost && p.Post==roof,"aid on a flight left a resting lookout");
+            var point=house.Port(roof)+house.Facing(roof)*18;
+            var guest=new Section(1,1,Role.Line,"Visitor",point,-1,map,40).Leader;
+            guest.Position=point;
+            Require(new Look(p,tick).Sees(map,guest),"no roof view");
+            p.Acquire(guest,tick);
+            p.FireUntil=tick+Person.FireGestureTicks;
+            p.MeetAtDoor();
+            var pose=new Motion(p,1,tick);
+            Require(p.Target==null && !pose.Aiming && !pose.Firing,"guard carried a shot into the hall");
+            p.Return();
+            WalkUntil(()=>p.AtPost);
+
+            var goal=house.Door+Vector2.down*8;
+            Require(p.Accept(map,goal,2),"exit rejected");
+            WalkUntil(()=>(p.Position-house.Post(roof)).sqrMagnitude>.16f);
+            Require(p.Hold(map,house,3) && !p.AtPost,"reversed exit granted a distant window");
+            WalkUntil(()=>p.AtPost);
+            Require(p.Accept(map,goal,4),"second exit rejected");
+            WalkUntil(()=>p.Lift<Structure.RoofLevel-1);
+            Require(p.Hold(map,house,5),"stair reversal refused");
+            WalkUntil(()=>p.Lift>Structure.RoofLevel-.6f);
+            house.Integrity=.2f;
+            p.LosePost(map,tick);
+            WalkUntil(()=>!p.Inside);
+            Require(house.Holders[roof]==null && p.Lift==0 && p.Post<0 && map.Routes.Free(p.Position,Travel.Foot),
+                "loss of roof access stranded the climber");
         }
 
         static Structure Raise(Skirmish game,Works type,Vector2 near)
