@@ -224,7 +224,7 @@ namespace Siltline.Editor
         static void CheckpointReports(Vale vale,Battlefield field,bool interrupted)
         {
             var home=vale.home;
-            var far=Battlefield.Mirror(home);
+            var far=FieldSize.Standard.Mirror(home);
             var desk=new CommandPost();
             var teams=new Section[5];
             for (int i=0;i<teams.Length;i++) teams[i]=Register(desk,field,Role.Line,home,1);
@@ -864,7 +864,7 @@ namespace Siltline.Editor
         static void LocalObjectives(Vale vale,Battlefield field)
         {
             var home=vale.home;
-            var far=Battlefield.Mirror(home);
+            var far=FieldSize.Standard.Mirror(home);
             var reports=new CommandPost();
             var own=new Force(-1,home,"Test",0) { Supplies=400, Personnel=40 };
             for (int i=0;i<5;++i)
@@ -1283,7 +1283,7 @@ namespace Siltline.Editor
             var own=MixedForce(vale,field,reports,tick);
             var models=new[]{Role.Tank,Role.IFV,Role.AFV};
             AddVehicles(own,field,reports,tick,models);
-            var goal=Battlefield.Mirror(vale.home);
+            var goal=FieldSize.Standard.Mirror(vale.home);
             reports.BaseReport(0,goal,true,tick);
             var ai=new Commander(own,vale.relays);
             void Review(int elapsed)

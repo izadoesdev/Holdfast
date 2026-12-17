@@ -296,7 +296,7 @@ namespace Siltline.Editor
             // The same slope, once on each triangle of a grid cell.
             for (int z=133;z<=146;z++)
             for (int x=19;x<=32;x++)
-                flat.levels[z*(Battlefield.Width+1)+x]=18*(x-25)-9*(z-139);
+                flat.levels[z*(FieldSize.Standard.Width+1)+x]=18*(x-25)-9*(z-139);
             var map=new Battlefield(flat);
             var surface=new LandingSurface();
             var point=at.World(map.Natural(at));
@@ -1378,7 +1378,7 @@ namespace Siltline.Editor
             using var snow=new SnowSurface(map);
             // A belt crosses a patch seam. Compression, lip and stain must
             // survive another pass in the other direction and a pause.
-            for (int y=32;y<Battlefield.Height-32;y+=7)
+            for (int y=32;y<FieldSize.Standard.Height-32;y+=7)
             {
                 var at=new Vector2(Landscape.Size*3,y);
                 if (map.OnRoad(at) || map.Shore(at)<3 || !map.ClearPlot(at,2) ||

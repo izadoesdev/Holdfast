@@ -129,7 +129,7 @@ namespace Siltline.Editor
                 var point=new Vector2(35.5f,54.5f);
                 foreach (int side in sides)
                 {
-                    var at=side>0 ? point : Battlefield.Mirror(point);
+                    var at=side>0 ? point : FieldSize.Standard.Mirror(point);
                     var observer=game.StageCheck(side,Role.Hauler,at).Leader;
                     var edge=at+Vector2.right*side*(observer.Sight-1);
                     trucks.Add((game.StageCheck(-side,Role.Hauler,edge).Leader,

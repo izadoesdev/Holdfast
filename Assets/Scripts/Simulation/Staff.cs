@@ -130,7 +130,7 @@ namespace Siltline
                     if (ring<rings.Length)
                     {
                         --budget;
-                        if (map.ClearView(t.At,eye,Battlefield.Clamp(t.At+dir*rings[ring]),1.4f,Planning))
+                        if (map.ClearView(t.At,eye,own.Size.Clamp(t.At+dir*rings[ring]),1.4f,Planning))
                         {
                             t.Clear[b]=rings[ring];
                             if (ring+1<rings.Length) continue;
@@ -482,7 +482,7 @@ namespace Siltline
             float side=lateral>0 ? -1 : 1;
             for (int tries=0;tries<2;tries++,side=-side)
             {
-                var detour=Battlefield.Clamp(mid+across*(lateral+side*(worst.Reach+12)));
+                var detour=own.Size.Clamp(mid+across*(lateral+side*(worst.Reach+12)));
                 if (Ground(detour,from,out var open) && !Covers(worst,open)) return open;
             }
             return goal;

@@ -71,7 +71,7 @@ namespace Siltline.Editor
             foreach (var home in new[]{Vale.Load().home,Vale.Load(true).home})
             {
                 CheckSpur(home,1);
-                CheckSpur(Battlefield.Mirror(home),-1);
+                CheckSpur(FieldSize.Standard.Mirror(home),-1);
             }
             var game=new Skirmish(layout);
             var unit=game.StageCheck(1,Role.AFV,start);
@@ -324,7 +324,7 @@ namespace Siltline.Editor
                     throw new InvalidOperationException("Truck pivoted while unloading on the spur");
                 if (delivered && (!run.OnMap || tick!=(DeliverySchedule.First+(run.Deliveries-1)*run.Interval)*Production.TicksPerSecond))
                     throw new InvalidOperationException("Convoy missed the scheduled handover");
-                if ((run.Position-previous).sqrMagnitude>1 || !run.Visible && Battlefield.Inside(run.Position,-Battlefield.Border))
+                if ((run.Position-previous).sqrMagnitude>1 || !run.Visible && FieldSize.Standard.Inside(run.Position,-Battlefield.Border))
                     throw new InvalidOperationException("Truck vanished or jumped within the visible spur");
                 if (wasOnMap==run.OnMap) continue;
                 if (!run.Visible || run.Speed<=0 || run.Loaded!=run.OnMap)

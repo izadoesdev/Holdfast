@@ -29,7 +29,7 @@ namespace Siltline
         float lastSpeed=1;
         float landedTo;
         const float Bus = .36f;
-        static readonly float DistrictDistance=new Vector2(Battlefield.Width,Battlefield.Height).magnitude*.5f;
+        readonly float districtDistance;
         // Levels the player chose, 0 to 1: weapons and blasts, and machines,
         // fires and the radio. The settings screen puts "Combat volume" and
         // "Effects volume" sliders next to master volume and writes them here.
@@ -143,6 +143,7 @@ namespace Siltline
         public FieldAudio(Skirmish game,Transform parent)
         {
             this.game = game;
+            districtDistance=game.Map.Size.Center.magnitude;
             view = parent.GetComponent<FieldPosePass>()?.View;
             var host = new GameObject("Field sounds");
             host.transform.SetParent(parent,false);
@@ -240,8 +241,8 @@ namespace Siltline
         void Anonymous(string sound,float strength,int lane,float delay=0)
         {
             heard.Add(new Heard { Sound=sound, Distant=true, Lane=lane,
-                Gain=RangeGain(DistrictDistance)*strength, Distance=DistrictDistance,
-                Delay=TravelDelay(DistrictDistance)+delay });
+                Gain=RangeGain(districtDistance)*strength, Distance=districtDistance,
+                Delay=TravelDelay(districtDistance)+delay });
         }
 
         // Keep stereo width for visible transients. Passes have their own
@@ -687,7 +688,7 @@ namespace Siltline
             bool hidden=round.Side!=game.Viewer && !(hit && round.Burst);
             var at=hidden ? Vector2.zero : round.Landing.Ground();
             var (gain,pan,distance,ground)=hidden ?
-                (RangeGain(DistrictDistance),0f,DistrictDistance,DistrictDistance) : Place(rig,at);
+                (RangeGain(districtDistance),0f,districtDistance,districtDistance) : Place(rig,at);
             float listenerGain=gain;
             gain*=incoming ? .9f : 1.2f;
             if (warnings.TryGetValue(round.AudioId,out var prior) && incoming) return;

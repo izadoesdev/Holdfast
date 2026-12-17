@@ -236,7 +236,8 @@ namespace Siltline
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
             turf.SetVector("_CutBlend",cutBlend);
-            if (map.Layout.OpenCountry) turf.SetFloat("_Uplands",1);
+            if (!map.Layout.HasRiver) turf.SetFloat("_Uplands",1);
+            if (map.Layout.Id==District.RedSalt) turf.SetFloat("_Desert",1);
             if (map.Layout.Winter)
                 turf.SetTexture("_Canopy",Resources.Load<Texture2D>(map.Layout.Id==District.WhiteBasin
                     ? "Field/BasinCover" : "Field/SnowCover"));
@@ -245,14 +246,15 @@ namespace Siltline
                 foreach (var tree in map.Layout.SurveyClearedTrees) ClearCrown(tree);
                 ApplyCrownChanges();
             }
-            if (map.Layout.Id==District.DryHollow)
+            if (map.Layout.Id is District.DryHollow or District.RedSalt)
             {
-                turf.SetTexture("_BaseMap",Resources.Load<Texture2D>("Field/HollowGround"));
-                turf.SetTexture("_Cover",Resources.Load<Texture2D>("Field/HollowCover"));
-                turf.SetTexture("_Canopy",Resources.Load<Texture2D>("Field/HollowCanopy"));
+                string atlas=map.Layout.Id==District.RedSalt ? "Field/RedSalt" : "Field/Hollow";
+                turf.SetTexture("_BaseMap",Resources.Load<Texture2D>(atlas+"Ground"));
+                turf.SetTexture("_Cover",Resources.Load<Texture2D>(atlas+"Cover"));
+                turf.SetTexture("_Canopy",Resources.Load<Texture2D>(atlas+"Canopy"));
             }
-            const int span=Battlefield.Width+2*Battlefield.Border;
-            Shader.SetGlobalVector("_Vale",new Vector4(Battlefield.Width,Battlefield.Height,span,Battlefield.Border));
+            int span=field.Width+2*Battlefield.Border;
+            Shader.SetGlobalVector("_Vale",new Vector4(field.Width,field.Height,span,Battlefield.Border));
             sun=RenderSettings.sun;
             if (sun)
             {
@@ -286,8 +288,8 @@ namespace Siltline
         internal IEnumerable<string> Build()
         {
             var clock=System.Diagnostics.Stopwatch.StartNew();
-            for (int z = -ApronRows; z < Battlefield.Height/Size+ApronRows; ++z)
-            for (int x = -ApronColumns; x < Battlefield.Width/Size+ApronColumns; ++x)
+            for (int z = -ApronRows; z < field.Height/Size+ApronRows; ++z)
+            for (int x = -ApronColumns; x < field.Width/Size+ApronColumns; ++x)
             {
                 var key = new Vector2Int(x,z);
                 tiles.Add(key,new Tile { Key=key });
@@ -298,7 +300,7 @@ namespace Siltline
             {
                 var key=patch.Key;
                 var mesh=patch.Mesh=new Mesh { name = $"Land {key.x}/{key.y}" };
-                if (patch.Pending || Battlefield.Inside((Vector2)key*Size)) Fill(patch,patch.Pending);
+                if (patch.Pending || field.Size.Inside((Vector2)key*Size)) Fill(patch,patch.Pending);
                 else Border(field,key,mesh,vertices);
                 patch.Pending=false;
                 var tile = MeshObject(mesh, turf, mesh.name, parent);
@@ -323,7 +325,7 @@ namespace Siltline
                     clock.Restart();
                 }
                 // Enterable buildings are separate objects so roofs can fade.
-                if (!Battlefield.Inside(p.Point) || Structure.Enterable(p.model)) continue;
+                if (!field.Size.Inside(p.Point) || Structure.Enterable(p.model)) continue;
                 string species=Species(p);
                 if (!kinds.TryGetValue(species, out var kind))
                     kinds.Add(species,kind=new Kind(p));
@@ -436,13 +438,14 @@ namespace Siltline
 
         internal static Mesh RiverMesh(Battlefield field)
         {
-            const int apron=ApronRows*Size, rows=Battlefield.Height+2*apron+1, columns=25;
+            const int apron=ApronRows*Size, columns=25;
+            int rows=field.Height+2*apron+1;
             var positions=new Vector3[rows*columns];
             var flow=new Vector4[rows*columns];
             for (int i=0;i<rows;++i)
             {
                 int z=i-apron;
-                int row=Mathf.Clamp(z,0,Battlefield.Height);
+                int row=Mathf.Clamp(z,0,field.Height);
                 float x=field.Layout.middle[row], width=field.Layout.halfWidth[row];
                 // The current runs towards smaller z. Turbulence starts just
                 // upstream of the deck, then trails past the second pier.
@@ -500,16 +503,16 @@ namespace Siltline
         // Roads are baked from the district splines. Stamp only the paths
         // that depend on camp and door positions onto the metre grid.
         Color32[] winterWear;
-        const int WearStride=Battlefield.Width+1;
+        int WearStride => field.Width+1;
         void PackSnow()
         {
-            winterWear=new Color32[WearStride*(Battlefield.Height+1)];
+            winterWear=new Color32[WearStride*(field.Height+1)];
             // Compacted snow under both camps, with paired wheel tracks
             // turning in from the freight spur and a footpath to the stores.
             foreach (int side in new[]{1,-1})
             {
-                var yard=side>0 ? field.Layout.home : Battlefield.Mirror(field.Layout.home);
-                float approach=yard.y<Battlefield.Height*.5f ? -1 : 1;
+                var yard=side>0 ? field.Layout.home : field.Size.Mirror(field.Layout.home);
+                float approach=yard.y<field.Height*.5f ? -1 : 1;
                 for (int z=-10;z<=10;z++)
                 for (int x=-12;x<=12;x++)
                 {
@@ -631,8 +634,8 @@ namespace Siltline
         internal static void Border(Battlefield field,Vector2Int key,Mesh mesh,GroundVertex[] vertices)
         {
             Vector2 start = (Vector2)key*Size;
-            var xs=BorderAxis(start.x,Battlefield.Width);
-            var zs=BorderAxis(start.y,Battlefield.Height);
+            var xs=BorderAxis(start.x,field.Width);
+            var zs=BorderAxis(start.y,field.Height);
             int count=0;
             foreach (int z in zs)
             foreach (int x in xs)
@@ -677,7 +680,7 @@ namespace Siltline
             foreach (var patch in tiles.Values)
             {
                 var start=(Vector2)patch.Key*Size;
-                if (Battlefield.Inside(start)) ++count;
+                if (field.Size.Inside(start)) ++count;
                 else if (!patch.Fine) continue;
                 var mesh=patch.Mesh;
                 int edges=patch.Fine ? Edges : Size;
@@ -724,7 +727,7 @@ namespace Siltline
                         throw new System.InvalidOperationException($"Refinement changed the survey normal at {p}");
                 }
             }
-            if (count!=Battlefield.Width/Size*(Battlefield.Height/Size))
+            if (count!=field.Width/Size*(field.Height/Size))
                 throw new System.InvalidOperationException($"Incomplete landscape: {count} ground tiles");
         }
 
@@ -748,7 +751,7 @@ namespace Siltline
                 ref var vertex=ref vertices[i];
                 vertex.Position = p.World(heights[c]);
                 vertex.Normal = new Vector3(heights[c-1]-heights[c+1],2,heights[c-span]-heights[c+span]).normalized;
-                vertex.Mask = winterWear!=null && p.x>=0 && p.x<=Battlefield.Width && p.y>=0 && p.y<=Battlefield.Height
+                vertex.Mask = winterWear!=null && p.x>=0 && p.x<=field.Width && p.y>=0 && p.y<=field.Height
                     ? winterWear[(int)p.y*WearStride+(int)p.x] : default;
                 if (!patch.Fine) continue;
                 if (x>x0) Midpoint(i-1,1);
@@ -1004,7 +1007,7 @@ namespace Siltline
             var at=prop.Point;
             if (!clearedCrowns)
             {
-                clearedCrowns=new Texture2D(Battlefield.Width,Battlefield.Height,TextureFormat.R8,false,true)
+                clearedCrowns=new Texture2D(field.Width,field.Height,TextureFormat.R8,false,true)
                     { name="Cleared crowns",wrapMode=TextureWrapMode.Clamp };
                 turf.SetTexture("_ClearedCrowns",clearedCrowns);
             }
@@ -1014,9 +1017,9 @@ namespace Siltline
             float radius=field.Layout.Winter ? 2*prop.size :
                 Mathf.CeilToInt(prop.size*(prop.variety=="Willow" ? 3.4f : 2.8f));
             int r=Mathf.CeilToInt(radius);
-            for (int z=Mathf.Max(0,(int)at.y-r);z<=Mathf.Min(Battlefield.Height-1,(int)at.y+r);z++)
-            for (int x=Mathf.Max(0,(int)at.x-r);x<=Mathf.Min(Battlefield.Width-1,(int)at.x+r);x++)
-                if ((new Vector2(x+.5f,z+.5f)-at).sqrMagnitude<=radius*radius) cleared[z*Battlefield.Width+x]=255;
+            for (int z=Mathf.Max(0,(int)at.y-r);z<=Mathf.Min(field.Height-1,(int)at.y+r);z++)
+            for (int x=Mathf.Max(0,(int)at.x-r);x<=Mathf.Min(field.Width-1,(int)at.x+r);x++)
+                if ((new Vector2(x+.5f,z+.5f)-at).sqrMagnitude<=radius*radius) cleared[z*field.Width+x]=255;
             crownsChanged=true;
         }
 
@@ -1153,7 +1156,7 @@ namespace Siltline
                 // Turn the cloud projection about the valley centre. Integrate
                 // only this frame's wind, so a new sun angle cannot rotate
                 // several minutes of accumulated displacement across the map.
-                var center=new Vector3(Battlefield.Width*.5f,0,Battlefield.Height*.5f);
+                var center=new Vector3(field.Width*.5f,0,field.Height*.5f);
                 var light=sun.transform;
                 cloudOffset+=(Vector2)light.InverseTransformDirection(Breeze)*(phase-cloudTime);
                 cloudTime=phase;

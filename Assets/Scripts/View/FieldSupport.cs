@@ -15,9 +15,9 @@ namespace Siltline
         static readonly string DroneReach=$"{droneView} radius";
         const string DistrictReach="In range outside the red ring";
 
-        static bool CoversDistrict(Vector2 center)
+        bool CoversDistrict(Vector2 center)
         {
-            var corner=new Vector2(Mathf.Max(center.x,Battlefield.Width-center.x),Mathf.Max(center.y,Battlefield.Height-center.y));
+            var corner=new Vector2(Mathf.Max(center.x,Game.Map.Width-center.x),Mathf.Max(center.y,Game.Map.Height-center.y));
             return corner.sqrMagnitude<=Skirmish.MortarMaximum*Skirmish.MortarMaximum;
         }
 
@@ -68,7 +68,7 @@ namespace Siltline
         Vector2 SupportScreen(Vector2 point,bool map)
         {
             if (map) return MapPoint(point);
-            Project(point.World(Game.Map.Elevation(Battlefield.Clamp(point))+.25f),out var p);
+            Project(point.World(Game.Map.Elevation(Game.Map.Size.Clamp(point))+.25f),out var p);
             return p;
         }
 
@@ -96,17 +96,17 @@ namespace Siltline
             var a=SupportScreen(previous,map);
             Vector2? arc=null;
             var anchor=new Vector2(bounds.xMax,bounds.center.y);
-            int count=radius>Battlefield.Height ? 144 : 72;
+            int count=radius>Game.Map.Height ? 144 : 72;
             for(int i=1;i<=count;i++)
             {
                 float angle=i*(2*Mathf.PI/count);
                 var point=center+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;
                 var b=SupportScreen(point,map);
-                if ((!dashed || i%3!=0) && SpanIn(new Rect(0,0,Battlefield.Width,Battlefield.Height),
+                if ((!dashed || i%3!=0) && SpanIn(new Rect(0,0,Game.Map.Width,Game.Map.Height),
                     previous,point,out var u,out var v))
                 {
-                    var from=Battlefield.Inside(previous) ? a : SupportScreen(u,map);
-                    var to=Battlefield.Inside(point) ? b : SupportScreen(v,map);
+                    var from=Game.Map.Size.Inside(previous) ? a : SupportScreen(u,map);
+                    var to=Game.Map.Size.Inside(point) ? b : SupportScreen(v,map);
                     if (SpanIn(bounds,from,to,out var first,out var last))
                     {
                         Trace(first,last,tint,map?1.6f:2);

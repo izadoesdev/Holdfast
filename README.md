@@ -1,6 +1,6 @@
-# Siltline — Low Water
+# Holdfast
 
-An original RTS set in the Alder valley and surrounding uplands in 2027.
+An original RTS set in the Alder valley, surrounding uplands and Red Salt desert in 2027.
 Play solo or with up to four players in desktop LAN co-op or versus.
 [VISION.md](VISION.md) describes the wider game. Each battle is a live skirmish
 between FOB Alder and FOB Thorn. Choose the objective before deploying.
@@ -9,7 +9,7 @@ between FOB Alder and FOB Thorn. Choose the objective before deploying.
 
 Start with **Learn to play** on the title screen or open the [player manual](MANUAL.md).
 
-On the development Mac, Play opens `Builds/Local/Siltline.app`.
+On the development Mac, Play opens `Builds/Local/Holdfast.app`.
 To play from source, open the project in Unity **6000.7.0f1**, load
 `Assets/Scenes/LowWater.unity` and press Play. The scene generates the field
 at runtime. The imported art is included; you don't need Blender to play.
@@ -71,7 +71,7 @@ side against the AI or split into opposing sides for versus.
 See the [player manual](MANUAL.md#lan-co-op-and-versus) for hosting, joining,
 choosing sides and reconnecting.
 
-Allow Siltline on your local network. Games use TCP port 47621 and discovery
+Allow Holdfast on your local network. Games use TCP port 47621 and discovery
 uses UDP on the same port. Browser play is solo only.
 
 ### What's new
@@ -99,7 +99,8 @@ the Updates menu need one manual upgrade from the
 
 ### Solo play
 
-Choose **Single player** to pick a 640 × 512 metre district. Both starting bases
+Choose **Single player** to pick a district. Four measure 640 × 512 metres.
+Red Salt covers four times that area. Both starting bases
 have a 60 metre building radius. Leave the short supply road to the nearest
 map edge open for deliveries. Every battle and rematch opens over FOB Alder
 with the camera facing FOB Thorn.
@@ -113,6 +114,9 @@ with the camera facing FOB Thorn.
   with a saddle in the middle and four enterable buildings across the district.
 - **White Basin** starts on the north rim. Two passes and an outer road connect
   the snowy shelves around a low central bowl. Only two buildings are enterable.
+- **Red Salt** measures 1,280 × 1,024 metres. West Wells and East Gate flank
+  the salt flats. The outer roads lead to Quarry and Kilns. Several routes
+  converge at Salt Market, the central objective in Town Control.
 
 Dry Hollow and White Basin are open districts. All five flags stand outside
 buildings. The contours on the chart show where the ground rises and dips.
@@ -408,8 +412,8 @@ duration. Selecting a goal yourself always takes priority over the next auto pic
 Remove a queued step to drop the goals that need it. **Clear** removes waiting
 work and turns off Auto while the current study continues.
 
-On Dry Hollow and White Basin, the main FOB has a lab. On Alder Reach and
-Frostmill, choose **Build research lab** inside a base area. It costs
+On Dry Hollow and White Basin, the main FOB has a lab. On Alder Reach,
+Frostmill and Red Salt, choose **Build research lab** inside a base area. It costs
 90 supplies and two people. Each enemy killed earns **1 RP** and each enemy
 vehicle destroyed earns **3 RP**, even before you have a lab. A working lab
 earns **1 RP every 75 seconds** while you play, including during research.

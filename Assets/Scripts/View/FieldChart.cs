@@ -21,12 +21,12 @@ namespace Siltline
         readonly Dictionary<Vector2,string> gridNames=new();
         string GridName(Vector2 p)
         {
-            if (!gridNames.TryGetValue(p,out var grid)) Store(gridNames,p,grid=Skirmish.Grid(p));
+            if (!gridNames.TryGetValue(p,out var grid)) Store(gridNames,p,grid=Game.Map.Size.Grid(p));
             return grid;
         }
 
-        Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Battlefield.Width*chart.width,
-                                                    chart.yMax-p.y/Battlefield.Height*chart.height);
+        Vector2 MapPoint(Vector2 p) => new Vector2(chart.x+p.x/Game.Map.Width*chart.width,
+                                                    chart.yMax-p.y/Game.Map.Height*chart.height);
 
         string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Upper(Game.Map.Layout.Name);
 
@@ -35,6 +35,7 @@ namespace Siltline
             District.Frostmill => new Rect(1040,2732,560,448),
             District.DryHollow => new Rect(1612,2732,430,216),
             District.WhiteBasin => new Rect(1612,2960,430,216),
+            District.RedSalt => new Rect(1696,832,340,272),
             _ => new Rect(1040,640,640,512)
         };
 
@@ -42,12 +43,12 @@ namespace Siltline
         {
             Paint(box,paperTint??white,SurveyArt(layout.Id));
             if (layout.Id!=District.Frostmill) return;
-            float sx=box.width/Battlefield.Width,sy=box.height/Battlefield.Height;
+            float sx=box.width/layout.Size.Width,sy=box.height/layout.Size.Height;
             foreach (var street in Vale.Streets)
                 Block(box.x+street.x*sx,box.yMax-street.yMax*sy,street.width*sx,street.height*sy,Fade(ink,.74f));
             float track=box.yMax-Vale.Train.y*sy;
             var last=new Vector2(box.x,box.yMax-Vale.Railway(0).z*sy);
-            for (int x=10;x<=Battlefield.Width;x+=10)
+            for (int x=10;x<=layout.Size.Width;x+=10)
             {
                 var point=new Vector2(box.x+x*sx,box.yMax-Vale.Railway(x).z*sy);
                 Stroke(last,point,box.width>500?2:1,Fade(ink,.84f));
@@ -95,7 +96,7 @@ namespace Siltline
             if (OpenPanel!=Action.Ground || play.House!=null || UnitDetails || play.Mode!=Tool.Select ||
                 !(play.Rig.Wide || play.DraggingMap)) return;
             float width=Mathf.Min(fieldControls.width-24,h*.27f);
-            chart=new Rect(fieldControls.xMax-12-width,fieldControls.yMax+10,width,width*Battlefield.Height/Battlefield.Width);
+            chart=new Rect(fieldControls.xMax-12-width,fieldControls.yMax+10,width,width*Game.Map.Height/Game.Map.Width);
             reserved.Add(chart);
         }
 
@@ -122,7 +123,7 @@ namespace Siltline
 
             // A measured length, independent of the window and HUD scale.
             const int metres=50;
-            float length=metres*chart.width/Battlefield.Width;
+            float length=metres*chart.width/Game.Map.Width;
             float x=(tabs.xMax+overview.x-length)*.5f,y=frame.y+26;
             Text(Metres(metres),x+length*.5f,y-12,14,paper,Type.Heavy,Align.Center);
             Block(x,y,length,1.5f,quiet);
@@ -366,7 +367,7 @@ namespace Siltline
 
         void ScoutArea(Vector2 center)
         {
-            var radius=new Vector2(chart.width/Battlefield.Width,chart.height/Battlefield.Height)*Skirmish.DroneRadius;
+            var radius=new Vector2(chart.width/Game.Map.Width,chart.height/Game.Map.Height)*Skirmish.DroneRadius;
             var previous=center+new Vector2(radius.x,0);
             const int segments=48;
             for (int i=1;i<=segments;i++)

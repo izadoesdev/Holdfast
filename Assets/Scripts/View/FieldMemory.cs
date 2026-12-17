@@ -14,8 +14,9 @@ namespace Siltline
         readonly Patch[] paths=new Patch[Patches];
         // Four-metre bins link directly into the pressure table. A tuft only
         // needs the bins within a metre of its root, including across seams.
-        const int Bin=4, Columns=Battlefield.Width/Bin, Rows=Battlefield.Height/Bin;
-        readonly int[] firstPath=new int[Columns*Rows];
+        const int Bin=4;
+        readonly int Columns, Rows;
+        readonly int[] firstPath;
         readonly Vector2[] wraps=new Vector2[Wrappers];
         int wrapNext,trackCuts,trackRevision;
         float trackTime,nextWeather,trackLight;
@@ -114,8 +115,8 @@ namespace Siltline
         // remembered outside the camera never learns about unseen traffic.
         void Traffic(Vector2 p,Vector2 along,bool wheel,Vector2 travel=default)
         {
-            if (!Battlefield.Inside(p,1) || along.sqrMagnitude<.0001f) return;
-            int cell=2*(1+(int)p.x+(int)p.y*Battlefield.Width)+(wheel ? 1 : 0);
+            if (!map.Size.Inside(p,1) || along.sqrMagnitude<.0001f) return;
+            int cell=2*(1+(int)p.x+(int)p.y*map.Width)+(wheel ? 1 : 0);
             int bucket=(int)(unchecked((uint)cell*2654435761u)>>24)*Ways;
             int slot=bucket;
             float least=float.MaxValue;
@@ -147,10 +148,10 @@ namespace Siltline
             hasPaths=true;
         }
 
-        static int PathBin(int cell)
+        int PathBin(int cell)
         {
             int metre=cell/2-1;
-            return metre%Battlefield.Width/Bin+Columns*(metre/Battlefield.Width/Bin);
+            return metre%map.Width/Bin+Columns*(metre/map.Width/Bin);
         }
 
         void RetirePath(int slot)

@@ -53,7 +53,7 @@ namespace Siltline
 
         internal string AirStationError(Force f,Vector2 point)
         {
-            if (!Battlefield.Inside(point)) return "Choose a point inside the district";
+            if (!Map.Size.Inside(point)) return "Choose a point inside the district";
             return ProtectedYard(f,point) ? YardNotice : null;
         }
 

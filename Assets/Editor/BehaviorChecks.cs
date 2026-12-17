@@ -733,7 +733,7 @@ namespace Siltline.Editor
             // Two blocked candidates must not take turns winning every scan.
             var map=new Battlefield(flat);
             var helper=new Section(3,1,Role.Medic,"Local",at,-1,map,90).Leader;
-            for (int x=0;x<Battlefield.Width;x++) map.Routes.Block(new Vector2(x+.5f,164.5f),.51f,Travel.Foot);
+            for (int x=0;x<map.Size.Width;x++) map.Routes.Block(new Vector2(x+.5f,164.5f),.51f,Travel.Foot);
             helper.Assist(map,urgent,null,10);
             uint oneRetry=helper.AidFingerprint(10);
             var second=patients[0];
@@ -1529,7 +1529,7 @@ namespace Siltline.Editor
                     // Close the detour while the carry is still queued.
                     var pickup=patient.Position;
                     float wall=at.x+5;
-                    nav.Wall(new Vector2(wall,0),new Vector2(wall,Battlefield.Height));
+                    nav.Wall(new Vector2(wall,0),new Vector2(wall,FieldSize.Standard.Height));
                     if (change==CarryChange.Bank)
                     {
                         // Two short cuts leave a bank across an otherwise clear one-metre step.

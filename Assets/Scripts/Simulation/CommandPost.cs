@@ -29,6 +29,9 @@ namespace Siltline
 
     public sealed class CommandPost
     {
+        readonly FieldSize size;
+        public CommandPost(FieldSize size=default) => this.size=size;
+
         public const int Expiry = 740;
         public readonly List<Group> Units = new List<Group>();
         internal readonly Dictionary<int,Vector2> KnownBases=new();
@@ -104,7 +107,7 @@ namespace Siltline
             RefreshContacts(now);
             WhiteFlags.Add((keys[0],point,now+8*Production.TicksPerSecond));
             ReviewPending=true;
-            LogAt(now,"Enemy surrendered / "+Skirmish.Grid(point),true,point,observedAt);
+            LogAt(now,"Enemy surrendered / "+size.Grid(point),true,point,observedAt);
         }
         // A second drone can skip a map marker already on its way to this desk.
         internal readonly HashSet<int> PendingDroneReports=new();

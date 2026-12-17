@@ -240,8 +240,8 @@ namespace Siltline.Editor
             Require(At(house.Center)=="Blocked by "+house.Name,$"on {house.Name}: {At(house.Center)}");
             found.Add("Blocked by "+house.Name);
             var wanted=new[]{ "Too steep", "Too near the water", "On a road" };
-            for (int y=8;y<Battlefield.Height-8 && found.Count<4;y+=3)
-            for (int x=8;x<Battlefield.Width-8 && found.Count<4;x+=3)
+            for (int y=8;y<FieldSize.Standard.Height-8 && found.Count<4;y+=3)
+            for (int x=8;x<FieldSize.Standard.Width-8 && found.Count<4;x+=3)
             {
                 var p=new Vector2(x,y);
                 string why=At(p);

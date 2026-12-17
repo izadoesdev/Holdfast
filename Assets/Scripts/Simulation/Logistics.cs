@@ -44,7 +44,7 @@ namespace Siltline
         internal float CycleProgress => Mathf.InverseLerp(Deliveries==0 ? 0 : last,Due,tick);
         int Due => due;
         public bool Visible { get; private set; }
-        public bool OnMap => Visible && Battlefield.Inside(Position);
+        public bool OnMap => Visible && size.Inside(Position);
         public bool Loaded { get; private set; }
         public Vector2 Previous { get; private set; }
         public Vector2 Position { get; private set; }
@@ -56,12 +56,15 @@ namespace Siltline
         public string Activity => State==Freight.Unloading ? "Unloading" :
             State==Freight.Homebound ? "Leaving FOB" : "Delivery to FOB";
 
-        public DeliverySchedule(Vector2 home,int side = 1)
+        readonly FieldSize size;
+
+        public DeliverySchedule(Vector2 home,int side=1,FieldSize size=default)
         {
+            this.size=size;
             // Follow the freight spur from the nearer edge to the unloading bay.
-            bool south=home.y<Battlefield.Height*.5f;
-            float edge=side>0 ? 1 : Battlefield.Width-1;
-            float end=south ? 1 : Battlefield.Height-1;
+            bool south=home.y<size.Height*.5f;
+            float edge=side>0 ? 1 : size.Width-1;
+            float end=south ? 1 : size.Height-1;
             if (Mathf.Abs(edge-home.x)<Mathf.Abs(end-home.y))
             {
                 bay=home+Vector2.down*10;
@@ -138,6 +141,7 @@ namespace Siltline
         public readonly Faction Faction;
         public readonly Vector2 Yard;
         public readonly bool OpenCountry;
+        internal readonly FieldSize Size;
         public bool FreeTowns => Faction==Faction.FreeTowns;
         internal int VolunteersDue;
         internal bool Offers(Role role) => FreeTowns || !Profile.Retired(role);
@@ -170,7 +174,7 @@ namespace Siltline
         public Vector2 Rally;
         internal readonly int[] Serials = new int[Profile.Roster.Length];
 
-        public Force(int side,Vector2 yard,string name,float yaw,bool openCountry=false,Faction? faction=null)
+        public Force(int side,Vector2 yard,string name,float yaw,bool openCountry=false,Faction? faction=null,FieldSize size=default)
         {
             Side = side;
             Faction = faction ?? (side>0 ? Faction.Union : Faction.Frontier);
@@ -178,7 +182,8 @@ namespace Siltline
             StudyOptions = FreeTowns ? System.Array.FindAll(ResearchNode.Tree,node=>Offers(node.Id)) : ResearchNode.Tree;
             Yard = yard;
             OpenCountry = openCountry;
-            Inbound = new DeliverySchedule(yard,side);
+            Size=size;
+            Inbound = new DeliverySchedule(yard,side,size);
             // Both sides know where the other's main FOB stands; later buildings
             // have to be found.
             Sites.Add(new Site { Type = Siltline.Works.ForwardBase, Side = side, Position = yard, Yaw = yaw, Name = name, Seen = true });
@@ -325,7 +330,7 @@ namespace Siltline
         public bool SetRally(Vector2 position,int side=1)
         {
             if (!Map.PassableGoal(position,Travel.Foot)) return false;
-            Of(side).Rally=Battlefield.Clamp(position);
+            Of(side).Rally=Map.Size.Clamp(position);
             Of(side).HasRally=true;
             return true;
         }
@@ -450,7 +455,7 @@ namespace Siltline
                 var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
                 // Most points of a crowded spiral fail on the ground at their
                 // middle: test that first, not a whole footprint at each.
-                if (!Battlefield.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
+                if (!Map.Size.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
                 // Automatic siting favors open plots. A player's explicit plan
                 // can instead ask the crew to clear a wooded footprint.
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
@@ -529,7 +534,7 @@ namespace Siltline
             if (plan.Garrison)
             {
                 if (w.Type!=Works.Outpost) Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,1.3f);
-                var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Grid(w.Start),
+                var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Map.Size.Grid(w.Start),
                     w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side };
                 Map.Structures.Add(held);
                 StepOff(w);
@@ -564,7 +569,7 @@ namespace Siltline
                 Name = same == 0 ? plan.Name : plan.Name+" "+(same+1) };
             if (w.Conversion)
             {
-                site.Name=plan.Service+" "+Grid(w.Start);
+                site.Name=plan.Service+" "+Map.Size.Grid(w.Start);
                 site.Host=w.Building;
                 w.Building.Service=site;
             }

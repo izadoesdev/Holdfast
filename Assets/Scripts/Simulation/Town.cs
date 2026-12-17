@@ -39,10 +39,17 @@ namespace Siltline
             ("East Spur",new(530,356)), ("Low Shelf",new(415,182))
         };
 
+        static readonly (string name,Vector2 point)[] RedSalt =
+        {
+            ("West Wells",new(284,266)), ("Quarry",new(395,794)), ("Salt Market",new(640,512)),
+            ("Kilns",new(885,230)), ("East Gate",new(996,758))
+        };
+
         internal static (string name,Vector2 point)[] District(Vale layout) => layout.Id switch
         {
             Siltline.District.DryHollow=>DryHollow,
             Siltline.District.WhiteBasin=>WhiteBasin,
+            Siltline.District.RedSalt=>RedSalt,
             Siltline.District.Frostmill=>Frostmill,
             _=>Alder
         };

@@ -138,7 +138,9 @@ class PlayGuardTests(unittest.TestCase):
 
     def test_wait_checks_only_the_front_process_and_guard_reuses_its_table(self):
         player = "/Applications/Siltline.app/Contents/MacOS/Siltline 2027"
-        table = {"1": ("0", player), "2": ("0", player+" -batchmode"), "3": ("0", "Editor")}
+        current = "/Applications/Holdfast.app/Contents/MacOS/Holdfast"
+        table = {"1": ("0", player), "2": ("0", current+" -batchmode"), "3": ("0", "Editor"), "4": ("0", current)}
+        self.assertTrue(tool.heavy(table["2"][1]))
         for front in table:
             def lookup(command, **kwargs):
                 output = "ASN:0x1" if command[1] == "front" else f'"pid"={front}'
@@ -146,7 +148,7 @@ class PlayGuardTests(unittest.TestCase):
 
             with self.subTest(front=front), patch("subprocess.run", side_effect=lookup), \
                  patch.object(tool, "processes", return_value={front: table[front]}) as processes:
-                expected = "1" if front == "1" else None
+                expected = front if front in ("1", "4") else None
                 self.assertEqual(tool.playing(table), expected)
                 processes.assert_not_called()
                 self.assertEqual(tool.playing(), expected)

@@ -22,8 +22,11 @@ namespace Siltline
         readonly Material material;
         public float Contrast { get; private set; }
 
-        public Footing(Transform parent)
+        readonly FieldSize size;
+
+        public Footing(Transform parent,FieldSize size)
         {
+            this.size=size;
             var node = new GameObject("Vehicle footing", typeof(MeshFilter), typeof(MeshRenderer));
             node.transform.SetParent(parent, false);
             mesh = new Mesh { name = "Vehicle footing", indexFormat = IndexFormat.UInt32 };
@@ -203,8 +206,8 @@ namespace Siltline
             int length = count*Indices;
             while (indices.Count < length) AddIndices(indices.Count / Indices * Vertices);
             mesh.SetTriangles(indices, 0, length, 0, false);
-            mesh.bounds = new Bounds(new Vector3(Battlefield.Width*.5f, 0, Battlefield.Height*.5f),
-                new Vector3(Battlefield.Width+64, 80, Battlefield.Height+64));
+            mesh.bounds = new Bounds(new Vector3(size.Width*.5f, 0, size.Height*.5f),
+                new Vector3(size.Width+64, 80, size.Height+64));
         }
     }
 }

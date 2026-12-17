@@ -34,10 +34,10 @@ namespace Siltline
 
         // Compress the loop near a board edge instead of clipping a moving
         // point to the border. Keep it continuous through takeoff and recall.
-        internal static Vector2 DroneLoop(Vector2 home,float angle)
+        internal Vector2 DroneLoop(Vector2 home,float angle)
         {
-            var low=Battlefield.Clamp(home-Vector2.one*Orbit);
-            var high=Battlefield.Clamp(home+Vector2.one*Orbit);
+            var low=Map.Size.Clamp(home-Vector2.one*Orbit);
+            var high=Map.Size.Clamp(home+Vector2.one*Orbit);
             return (low+high+Vector2.Scale(high-low,new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))))*.5f;
         }
 

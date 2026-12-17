@@ -16,9 +16,9 @@ namespace Siltline
         FileInfo progress;
         // Each byte records one preparation step. Only a confirmed quit authorizes a swap.
         static readonly string[] steps={"Checking the download","Unpacking the update","Preparing game data",
-            "Preparing media files","Verifying the new game","Restarting Siltline"};
+            "Preparing media files","Verifying the new game","Restarting Holdfast"};
         int step;
-        internal string Status => closingUpdate==null ? steps[step] : "Waiting for Siltline to close";
+        internal string Status => closingUpdate==null ? steps[step] : "Waiting for Holdfast to close";
         internal float Progress => (float)step/(steps.Length-1);
         internal bool Restarting => step==steps.Length-1;
         internal bool Busy => stage!=null || Restarting;

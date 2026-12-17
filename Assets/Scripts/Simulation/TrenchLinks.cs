@@ -339,7 +339,7 @@ namespace Siltline
             {
                 var direction=compass[i];
                 var far=Position+direction*WatchRange;
-                if (!Battlefield.Inside(far,1) || !map.ClearView(Position,Team.Stats.Eye,far,1,.5f)) continue;
+                if (!map.Size.Inside(far,1) || !map.ClearView(Position,Team.Stats.Eye,far,1,.5f)) continue;
                 openMask|=1<<i;
                 ++openGround;
                 open+=direction;
@@ -867,7 +867,7 @@ namespace Siltline
             return true;
         }
 
-        internal bool PortOpen(Vector2 q) => Battlefield.Inside(q,1) && Map.Routes.Buildable(q) &&
+        internal bool PortOpen(Vector2 q) => Map.Size.Inside(q,1) && Map.Routes.Buildable(q) &&
             Map.Shore(q)>=1.2f && !Map.Bridge(q,4) &&
             !Company.Inbound.Reserved(q,0) && !Rival.Inbound.Reserved(q,0);
 

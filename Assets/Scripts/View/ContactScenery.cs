@@ -42,17 +42,18 @@ namespace Siltline
         // centre cell; even the widest rail is within one cell of a hand.
         internal sealed class ContactScenery
         {
-            const int Size=4, Columns=Battlefield.Width/Size, Rows=Battlefield.Height/Size;
-            readonly int[] first=new int[Columns*Rows];
+            const int Size=4;
+            FieldSize bounds;
+            int Columns, Rows;
+            int[] first;
             readonly List<(int next,int prop,ContactShape shape)> pieces=new(2048);
-            bool ready;
             int cleared,finished;
 
-            static int Cell(Vector2 p) => (int)p.x/Size+Columns*((int)p.y/Size);
+            int Cell(Vector2 p) => (int)p.x/Size+Columns*((int)p.y/Size);
 
             void Add(Vector2 at,int source,ContactShape shape)
             {
-                if (!Battlefield.Inside(at)) return;
+                if (!bounds.Inside(at)) return;
                 int cell=Cell(at);
                 pieces.Add((first[cell],source,shape));
                 first[cell]=pieces.Count;
@@ -61,20 +62,23 @@ namespace Siltline
             public void Sync(Battlefield map)
             {
                 var props=map.Layout.props;
-                if (!ready)
+                if (first==null)
                 {
+                    bounds=map.Size;
+                    Columns=map.Width/Size;
+                    Rows=map.Height/Size;
+                    first=new int[Columns*Rows];
                     for (int i=0;i<props.Length;i++)
                     {
                         ref var p=ref props[i];
                         if (p.model is "Brush" or "SplitRail")
                             Add(p.Point,i,ContactShape.Scenery(p,Landscape.RootHeight(map,p.Point)));
                     }
-                    ready=true;
                 }
                 while (cleared<map.Cleared.Count)
                 {
                     var p=map.Cleared[cleared++].prop;
-                    if (p.model is not ("Brush" or "SplitRail") || !Battlefield.Inside(p.Point)) continue;
+                    if (p.model is not ("Brush" or "SplitRail") || !bounds.Inside(p.Point)) continue;
                     for (int n=first[Cell(p.Point)];n>0;)
                     {
                         var item=pieces[n-1];

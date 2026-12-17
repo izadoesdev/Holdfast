@@ -17,6 +17,7 @@ Shader "Siltline/Amber ground"
         [HideInInspector] _ContactWeight ("Snow impressions and groove tilt", Vector) = (1,1,0,0)
         _FieldTime ("Wind clock", Float) = 0
         _Uplands ("Open terrain", Float) = 0
+        _Desert ("Salt and sand", Float) = 0
     }
     SubShader
     {
@@ -54,7 +55,7 @@ Shader "Siltline/Amber ground"
             half _PowderWeight;
             half4 _ContactWeight;
             float _FieldTime;
-            float _Frostmill, _Uplands;
+            float _Frostmill, _Uplands, _Desert;
             half4 _CutBlend;
             float4 _RainRetention;
 
@@ -222,13 +223,17 @@ Shader "Siltline/Amber ground"
                     half soil = saturate(ground.a + ground.a*(1-ground.a)*(loam.r-grass.g)*2.4h);
                     half stones = saturate(cover.g + cover.g*(1-cover.g)*(gravel.r-.24h)*3);
                     half3 detail = lerp(grass,straw,cover.r) * (.81h+.76h*blades);
+                    // Bare sand takes the survey colour and mineral grain. Straw
+                    // and wind motion belong to fields, not dry salt crust.
+                    if (_Desert>0)
+                        detail = (.16h + .25h*loam.g + .12h*clods)*half3(1,.97,.92);
                     detail = lerp(detail,loam,soil);
                     detail = lerp(detail,gravel,stones);
                     albedo = ground.rgb * (4.12h + .73h*furrow)*detail;
                     // Evaluate Landscape.Gust in world space so refining a tile cannot change its wave.
                     half breeze=.38*sin(_FieldTime*1.36-dot(xy,float2(.23,.09)))
                                +.2*sin(_FieldTime*3.1-dot(xy,float2(.47,-.38)));
-                    albedo *= 1+breeze*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
+                    albedo *= 1+breeze*(1-_Desert)*(1-soil)*(1-stones)*(.045h+.23h*cover.b);
                     // The grain breaks up only the close edge. The distant blend
                     // must reach the same brush mask when the scans drop out.
                     half cut = smoothstep(_CutBlend.x,_CutBlend.y,i.dirtFog.x*(.84h+.64h*loam.g));
@@ -360,7 +365,7 @@ Shader "Siltline/Amber ground"
                     float height=i.world.y;
                     half high=smoothstep(2,18,height);
                     half relief=clamp(dot(grade.xz,normalize(_MainLightPosition.xz)),-.53,.53);
-                    half3 valley=_Frostmill>0 ? half3(.67,.79,.9) : half3(.79,.91,.78);
+                    half3 valley=_Desert>0 ? half3(.99,.95,.89) : _Frostmill>0 ? half3(.67,.79,.9) : half3(.79,.91,.78);
                     albedo*=lerp(valley,half3(1.14,1.11,1.04),high)*(1+.49*relief);
                     if (unity_OrthoParams.y>92)
                     {

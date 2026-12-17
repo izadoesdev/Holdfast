@@ -146,7 +146,7 @@ namespace Siltline.Editor
         // Mirror the same clear patch about the centre of the map. The line
         // is 100 m away and well separated from every vehicle impact.
         static Vector2 Spot(int side,int ahead=0,int across=0) =>
-            new(Battlefield.Width/2+.5f+side*(ahead-50),Battlefield.Height/2+.5f+side*across);
+            new(FieldSize.Standard.Width/2+.5f+side*(ahead-50),FieldSize.Standard.Height/2+.5f+side*across);
 
         static Skirmish Encounter(Vale flat,int trial,int side,out Person observer)
         {

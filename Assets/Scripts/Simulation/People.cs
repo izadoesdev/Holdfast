@@ -526,7 +526,7 @@ namespace Siltline
         {
             entry=default;
             var home=map.Layout.home;
-            if ((point-home).sqrMagnitude>144) home=Battlefield.Mirror(home);
+            if ((point-home).sqrMagnitude>144) home=map.Size.Mirror(home);
             if ((point-home).sqrMagnitude>144 || (Position-home).sqrMagnitude<80*80) return false;
             var nav=map.Routes;
             const Travel foot=Travel.Foot;

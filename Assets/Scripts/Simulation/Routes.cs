@@ -9,12 +9,12 @@ namespace Siltline
     // Single-threaded scratch space reused for every formation's search.
     public sealed class Routes
     {
-        const int Width = Battlefield.Width, Height = Battlefield.Height;
-        const int Count = Width * Height;
-        readonly byte[] blocked = new byte[Count];
+        internal readonly FieldSize Size;
+        readonly int Width, Height;
+        readonly byte[] blocked;
         // Trees and fence samples can overlap each other and permanent objects.
         // Keep the hot path on the combined byte mask, even after clearing.
-        readonly byte[] fixedMask = new byte[Count];
+        readonly byte[] fixedMask;
         // Paths use cell centres. Actual bodies can stand closer to the wall
         // than a whole cell, especially when it lies exactly on a grid line.
         const byte NearWall=4, WallCenter=8;
@@ -25,11 +25,11 @@ namespace Siltline
         const int DitchCost=50;
         const float Clearance=.64f, WallReach=Clearance+.708f;
         const int PassageReach=3;
-        readonly bool[] checkPassage=new bool[Blocks];
-        readonly List<(Vector2 a,Vector2 b)>[] walls=new List<(Vector2,Vector2)>[Blocks];
+        readonly bool[] checkPassage;
+        readonly List<(Vector2 a,Vector2 b)>[] walls;
         static int GridMask(Travel mode) => mode==Travel.Foot ? (int)mode|WallCenter : (int)mode;
-        readonly ushort[] trunks = new ushort[Count], obstacles = new ushort[Count];
-        readonly Frontier immediate = new();
+        readonly ushort[] trunks, obstacles;
+        readonly Frontier immediate;
         Frontier foot;
         readonly int[] modeRevision = { 0, 0 };
         // Foot and wheel ground in blocks (see Pieces): which areas connect, and
@@ -38,9 +38,24 @@ namespace Siltline
         int spent;
         public int Revision { get; private set; }
 
-        public Routes()
+        public Routes(FieldSize size=default)
         {
-            layers = new[] { new Pieces(blocked,GridMask(Travel.Foot)), new Pieces(blocked,(int)Travel.Wheel) };
+            Size=size;
+            Width=size.Width;
+            Height=size.Height;
+            Across=Width/Side;
+            Down=Height/Side;
+            Blocks=Across*Down;
+            neighbour=new[] { Parts, Across*Parts, -Parts, -Across*Parts };
+            int count=Width*Height;
+            blocked=new byte[count];
+            fixedMask=new byte[count];
+            checkPassage=new bool[Blocks];
+            walls=new List<(Vector2,Vector2)>[Blocks];
+            trunks=new ushort[count];
+            obstacles=new ushort[count];
+            immediate=new Frontier(this);
+            layers=new[] { new Pieces(this,GridMask(Travel.Foot)), new Pieces(this,(int)Travel.Wheel) };
         }
         // Grid cells a tick may expand on optional replanning (a route someone is
         // already walking that a new obstacle crossed, a jam, a stall). Orders and
@@ -55,7 +70,7 @@ namespace Siltline
         internal int WalkSlice { get; private set; } = FootBudget;
         internal int FootSpent { get; private set; }
         readonly Queue<(Person walker,int request,Battlefield map)> waiting = new();
-        internal void PrepareFoot() => foot ??= new Frontier();
+        internal void PrepareFoot() => foot ??= new Frontier(this);
 
         public void NewTick(int tick=0,int participants=0)
         {
@@ -87,9 +102,9 @@ namespace Siltline
 
         static int Octile(int a, int b) => a>b ? 10*a+4*b : 10*b+4*a;
 
-        static int Cell(Vector2 p) => Mathf.Clamp((int)p.y, 0, Height - 1) * Width
+        int Cell(Vector2 p) => Mathf.Clamp((int)p.y, 0, Height - 1) * Width
                                    + Mathf.Clamp((int)p.x, 0, Width - 1);
-        static Vector2 Center(int cell) => new Vector2(cell % Width + .5f, cell / Width + .5f);
+        Vector2 Center(int cell) => new Vector2(cell % Width + .5f, cell / Width + .5f);
 
         // A walker samples 2 m ahead and 1.65 m perpendicular to that leg.
         // Flag every block from which a probe could touch the changed cell.
@@ -102,7 +117,7 @@ namespace Siltline
             for (int i=left;i<=right;i++) checkPassage[j*Across+i]=true;
         }
 
-        internal bool ClearStrideArea(Vector2 at) => Battlefield.Inside(at,PassageReach) &&
+        internal bool ClearStrideArea(Vector2 at) => Size.Inside(at,PassageReach) &&
             !checkPassage[(int)at.y/Side*Across+(int)at.x/Side];
 
         internal void Wall(Vector2 a,Vector2 b)
@@ -173,7 +188,7 @@ namespace Siltline
             for (int i=0;i<yardLegs.Length;i++) yardLegs[i].revision=-1;
         }
 
-        internal bool InTrench(Vector2 p) => Battlefield.Inside(p) && (blocked[Cell(p)]&Ditch)!=0;
+        internal bool InTrench(Vector2 p) => Size.Inside(p) && (blocked[Cell(p)]&Ditch)!=0;
 
         internal void Steep(int x,int y)
         {
@@ -216,7 +231,7 @@ namespace Siltline
             return false;
         }
 
-        internal bool ByWall(Vector2 p) => Battlefield.Inside(p) && (blocked[Cell(p)]&NearWall)!=0;
+        internal bool ByWall(Vector2 p) => Size.Inside(p) && (blocked[Cell(p)]&NearWall)!=0;
 
         // A metre-grid sample near a wall represents a place alongside it.
         // Project onto a single row, including when the sample is in the wall.
@@ -239,7 +254,7 @@ namespace Siltline
             return slot;
         }
 
-        public bool Free(Vector2 p, Travel mode) => Battlefield.Inside(p) && FreeInside(p,mode);
+        public bool Free(Vector2 p, Travel mode) => Size.Inside(p) && FreeInside(p,mode);
 
         // Callers probing several points can check the whole footprint once.
         internal bool FreeInside(Vector2 p,Travel mode)
@@ -279,7 +294,7 @@ namespace Siltline
         public bool OpenSegment(Vector2 a, Vector2 b, Travel mode,bool avoidTrench=false)
         {
             int mask=(int)mode | (avoidTrench && mode==Travel.Wheel ? Ditch : 0);
-            if (!Battlefield.Inside(a) || !Battlefield.Inside(b)) return false;
+            if (!Size.Inside(a) || !Size.Inside(b)) return false;
             int x = (int)a.x, y = (int)a.y, ex = (int)b.x, ey = (int)b.y;
             int cell=x+y*Width, end=ex+ey*Width, last=-1;
             int near=mode==Travel.Foot ? NearWall : 0;
@@ -317,7 +332,7 @@ namespace Siltline
             return true;
         }
 
-        internal bool Buildable(Vector2 p) => Battlefield.Inside(p) && (fixedMask[Cell(p)] & GridMask(Travel.Foot))==0;
+        internal bool Buildable(Vector2 p) => Size.Inside(p) && (fixedMask[Cell(p)] & GridMask(Travel.Foot))==0;
 
         public void Block(Vector2 at, float radius, Travel modes) => Mark(at,radius,modes,0);
 
@@ -484,7 +499,7 @@ namespace Siltline
         // A click on a solid (e.g. the relay tower) means "stand alongside it".
         public bool Nearest(Vector2 at, Travel mode, out Vector2 result, int radius = 12)
         {
-            result = Battlefield.Clamp(at);
+            result = Size.Clamp(at);
             if (Free(result, mode)) return true;
             int cell = Cell(result);
             // New construction may overlap a standing person. Project them
@@ -511,7 +526,7 @@ namespace Siltline
         // start, searched ring by ring outwards from the goal.
         public bool NearestReachable(Vector2 from, Vector2 to, Travel mode, out Vector2 result, int radius = 48)
         {
-            result = Battlefield.Clamp(to);
+            result = Size.Clamp(to);
             if (!Nearest(from, mode, out var start, 8)) return false;
             if (Reachable(start,result,mode)) return true;
             var layer = Layer(mode);
@@ -885,9 +900,9 @@ namespace Siltline
             return OpenSegment(from+offset,to+offset,mode) && OpenSegment(from-offset,to-offset,mode);
         }
 
-        static bool Tight(byte[] blocked,int cell,int x)
+        bool Tight(byte[] blocked,int cell,int x)
         {
-            if (cell<Width || cell>=Count-Width || x==0 || x==Width-1) return true;
+            if (cell<Width || cell>=blocked.Length-Width || x==0 || x==Width-1) return true;
             return ((blocked[cell-1]|blocked[cell+1]|blocked[cell-Width]|blocked[cell+Width])&(byte)Travel.Wheel)!=0;
         }
 
@@ -1214,15 +1229,16 @@ namespace Siltline
         // touching across a block edge are joined. Two points connect when their
         // pieces do, without flooding the whole field after each new obstacle.
         // Split only blocks whose ground or crossing cost can have changed.
-        const int Side = 8, Across = Width/Side, Down = Height/Side, Blocks = Across*Down, Parts = 16;
+        const int Side = 8, Parts = 16;
+        readonly int Across, Down, Blocks;
         // Only follow an offset when the corresponding edge mask is nonzero;
         // Join never links across the edge of the map.
-        static readonly int[] neighbour = { Parts, Across*Parts, -Parts, -Across*Parts };
+        readonly int[] neighbour;
 
-        static int BlockOf(int cell) => cell/Width/Side*Across+cell%Width/Side;
+        int BlockOf(int cell) => cell/Width/Side*Across+cell%Width/Side;
 
         // The block next to `b` going east, north, west or south (0-3), or -1 at the edge.
-        static int Beside(int b, int dir) => dir switch
+        int Beside(int b, int dir) => dir switch
         {
             0 => b%Across < Across-1 ? b+1 : -1,
             1 => b/Across < Down-1 ? b+Across : -1,
@@ -1232,49 +1248,62 @@ namespace Siltline
 
         sealed class Pieces
         {
+            readonly Routes grid;
             readonly byte[] blocked;
             readonly int mask;
             // Each open cell's piece within its block, from 1; 0 when blocked.
-            readonly byte[] part = new byte[Count];
-            readonly byte[] parts = new byte[Blocks];
+            readonly byte[] part;
+            readonly byte[] parts;
             // Per piece and direction, the pieces it touches in that neighbouring block, as bits.
-            internal readonly ushort[] touch = new ushort[Blocks*Parts*4];
+            internal readonly ushort[] touch;
             // Almost every block has just one piece. Cache its four two-hop
             // masks together, in the same order the guide visits them.
-            readonly ushort[] corners = new ushort[Blocks*4];
-            readonly bool[] cornersReady = new bool[Blocks];
-            readonly int[] area = new int[Blocks*Parts];
+            readonly ushort[] corners;
+            readonly bool[] cornersReady;
+            readonly int[] area;
             // Same piece bits as touch. A detour can visit a subset of the
             // graph without overwriting the permanent area labels.
-            readonly ushort[] visited = new ushort[Blocks];
+            readonly ushort[] visited;
             // What crossing each piece costs against open ground, in percent:
             // wheels pay for every cell beside a wall or fence (see Tight).
-            internal readonly short[] weight = new short[Blocks*Parts];
+            internal readonly short[] weight;
             readonly int[] size = new int[Parts], tight = new int[Parts];
-            readonly bool[] marked = new bool[Blocks];
-            readonly List<int> dirty = new(Blocks);
-            readonly int[] stack = new int[Blocks*Parts];
+            readonly bool[] marked;
+            readonly List<int> dirty;
+            readonly int[] stack;
 
-            internal Pieces(byte[] blocked, int mask)
+            internal Pieces(Routes grid,int mask)
             {
-                this.blocked = blocked;
+                this.grid=grid;
+                blocked=grid.blocked;
+                part=new byte[blocked.Length];
+                parts=new byte[grid.Blocks];
+                touch=new ushort[grid.Blocks*Parts*4];
+                corners=new ushort[grid.Blocks*4];
+                cornersReady=new bool[grid.Blocks];
+                area=new int[grid.Blocks*Parts];
+                visited=new ushort[grid.Blocks];
+                weight=new short[grid.Blocks*Parts];
+                marked=new bool[grid.Blocks];
+                dirty=new(grid.Blocks);
+                stack=new int[grid.Blocks*Parts];
                 this.mask = mask;
-                for (int b = 0; b < Blocks; ++b) { marked[b] = true; dirty.Add(b); }
+                for (int b = 0; b < grid.Blocks; ++b) { marked[b] = true; dirty.Add(b); }
             }
 
             internal void Touch(int cell)
             {
-                if (dirty.Count==Blocks) return;
-                int b=BlockOf(cell);
+                if (dirty.Count==grid.Blocks) return;
+                int b=grid.BlockOf(cell);
                 Mark(b);
                 // Tight reads the four adjacent cells, even across a block
                 // edge. Refresh those wheel costs on both edits and undo.
                 if (mask!=(int)Travel.Wheel) return;
-                int x=cell%Side, y=cell/Width%Side;
-                if (x==0) Mark(Beside(b,2));
-                if (x==Side-1) Mark(Beside(b,0));
-                if (y==0) Mark(Beside(b,3));
-                if (y==Side-1) Mark(Beside(b,1));
+                int x=cell%Side, y=cell/grid.Width%Side;
+                if (x==0) Mark(grid.Beside(b,2));
+                if (x==Side-1) Mark(grid.Beside(b,0));
+                if (y==0) Mark(grid.Beside(b,3));
+                if (y==Side-1) Mark(grid.Beside(b,1));
             }
 
             void Mark(int b)
@@ -1284,7 +1313,7 @@ namespace Siltline
                 dirty.Add(b);
             }
 
-            internal int Node(int cell) => BlockOf(cell)*Parts+part[cell]-1;
+            internal int Node(int cell) => grid.BlockOf(cell)*Parts+part[cell]-1;
             internal bool Open(int cell) => part[cell] != 0;
             internal int Area(int cell) => part[cell] == 0 ? 0 : area[Node(cell)];
 
@@ -1307,15 +1336,15 @@ namespace Siltline
                     // its turn to come, so leave that edge to it.
                     for (int dir = 0; dir < 4; ++dir)
                     {
-                        int other=Beside(b,dir);
+                        int other=grid.Beside(b,dir);
                         if (other>=0 && !marked[other]) changed |= Join(b,dir,other);
                     }
                     // A changed block can be the start, middle or end of
                     // a diagonal, including while a truck reserves ground.
-                    int x=b%Across, y=b/Across;
-                    for (int j=y>0 ? y-1 : y;j<=y+1 && j<Down;j++)
-                    for (int i=x>0 ? x-1 : x;i<=x+1 && i<Across;i++)
-                        cornersReady[j*Across+i]=false;
+                    int x=b%grid.Across, y=b/grid.Across;
+                    for (int j=y>0 ? y-1 : y;j<=y+1 && j<grid.Down;j++)
+                    for (int i=x>0 ? x-1 : x;i<=x+1 && i<grid.Across;i++)
+                        cornersReady[j*grid.Across+i]=false;
                     marked[b] = false;
                 }
                 dirty.Clear();
@@ -1324,13 +1353,13 @@ namespace Siltline
 
             void Split(int b)
             {
-                int x0 = b%Across*Side, y0 = b/Across*Side, n = 0;
+                int x0 = b%grid.Across*Side, y0 = b/grid.Across*Side, n = 0;
                 for (int y = y0; y < y0+Side; ++y)
-                for (int x = x0; x < x0+Side; ++x) part[x+y*Width] = 0;
+                for (int x = x0; x < x0+Side; ++x) part[x+y*grid.Width] = 0;
                 for (int y = y0; y < y0+Side; ++y)
                 for (int x = x0; x < x0+Side; ++x)
                 {
-                    int seed = x+y*Width;
+                    int seed = x+y*grid.Width;
                     if (part[seed] != 0 || (blocked[seed] & mask) != 0) continue;
                     // A block can't hold more than a handful of separate pieces in
                     // practice; any beyond the limit share the last one.
@@ -1340,11 +1369,11 @@ namespace Siltline
                     part[seed] = id;
                     while (top > 0)
                     {
-                        int here = stack[--top], hx = here%Width, hy = here/Width;
+                        int here = stack[--top], hx = here%grid.Width, hy = here/grid.Width;
                         if (hx > x0) Visit(here-1);
                         if (hx < x0+Side-1) Visit(here+1);
-                        if (hy > y0) Visit(here-Width);
-                        if (hy < y0+Side-1) Visit(here+Width);
+                        if (hy > y0) Visit(here-grid.Width);
+                        if (hy < y0+Side-1) Visit(here+grid.Width);
                     }
                     void Visit(int next)
                     {
@@ -1359,10 +1388,10 @@ namespace Siltline
                 for (int y = y0; y < y0+Side; ++y)
                 for (int x = x0; x < x0+Side; ++x)
                 {
-                    int cell = x+y*Width, k = part[cell]-1;
+                    int cell = x+y*grid.Width, k = part[cell]-1;
                     if (k < 0) continue;
                     ++size[k];
-                    if (Tight(blocked,cell,x)) ++tight[k];
+                    if (grid.Tight(blocked,cell,x)) ++tight[k];
                 }
                 for (int k = 0; k < parts[b]; ++k) weight[b*Parts+k] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
@@ -1376,17 +1405,17 @@ namespace Siltline
                 // new masks there so the old graph can be compared exactly.
                 for (int k = 0; k < parts[b]; ++k) stack[k] = 0;
                 for (int k = 0; k < parts[other]; ++k) touch[incoming+k*4] = 0;
-                int x0 = b%Across*Side, y0 = b/Across*Side;
+                int x0 = b%grid.Across*Side, y0 = b/grid.Across*Side;
                 for (int i = 0; i < Side; ++i)
                 {
                     int here = dir switch
                     {
-                        0 => x0+Side-1+(y0+i)*Width,
-                        1 => x0+i+(y0+Side-1)*Width,
-                        2 => x0+(y0+i)*Width,
-                        _ => x0+i+y0*Width,
+                        0 => x0+Side-1+(y0+i)*grid.Width,
+                        1 => x0+i+(y0+Side-1)*grid.Width,
+                        2 => x0+(y0+i)*grid.Width,
+                        _ => x0+i+y0*grid.Width,
                     };
-                    int there = here+(dir switch { 0 => 1, 1 => Width, 2 => -1, _ => -Width });
+                    int there = here+(dir switch { 0 => 1, 1 => grid.Width, 2 => -1, _ => -grid.Width });
                     if (part[here] == 0 || part[there] == 0) continue;
                     stack[part[here]-1] |= 1 << (part[there]-1);
                     touch[incoming+(part[there]-1)*4] |= (ushort)(1 << (part[here]-1));
@@ -1405,7 +1434,7 @@ namespace Siltline
             {
                 int bits=touch[node*4+first];
                 if (bits==0) return 0;
-                int other=node/Parts*Parts+neighbour[first];
+                int other=node/Parts*Parts+grid.neighbour[first];
                 if (bits==1) return touch[other*4+second];
                 int reach=0;
                 for (int j=0;bits!=0;++j,bits>>=1)
@@ -1433,7 +1462,7 @@ namespace Siltline
                 // Every open piece gets a new label. Area ignores closed cells.
                 System.Array.Clear(visited,0,visited.Length);
                 int label = 0;
-                for (int b = 0; b < Blocks; ++b)
+                for (int b = 0; b < grid.Blocks; ++b)
                 for (int k = 0; k < parts[b]; ++k)
                 {
                     int seed = b*Parts+k;
@@ -1485,8 +1514,8 @@ namespace Siltline
                     {
                         // Push the direction toward the goal last so it comes
                         // off the stack first. All other exits stay available.
-                        int dx = goal%Across - block%Across;
-                        int dy = goal/Across - block/Across;
+                        int dx = goal%grid.Across - block%grid.Across;
+                        int dy = goal/grid.Across - block/grid.Across;
                         lastDir = Mathf.Abs(dx) > Mathf.Abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
                     }
                     for (int i = 3; i >= 0; --i)
@@ -1494,7 +1523,7 @@ namespace Siltline
                         int dir = (lastDir-i)&3;
                         int bits = touch[node*4+dir];
                         if (bits == 0) continue;
-                        int other = block*Parts+neighbour[dir];
+                        int other = block*Parts+grid.neighbour[dir];
                         ref ushort seen = ref visited[other/Parts];
                         bits &= ~seen;
                         if (bits == 0) continue;
@@ -1581,7 +1610,16 @@ namespace Siltline
 
         sealed class Frontier
         {
-            public readonly SearchHeap Cells=new(Count);
+            public readonly SearchHeap Cells;
+            readonly Routes grid;
+
+            internal Frontier(Routes grid)
+            {
+                this.grid=grid;
+                Cells=new(grid.blocked.Length);
+                guide=new(grid.Blocks*Parts);
+            }
+
             public int Revision, First, Target, EstimateAtStart;
             public Vector2 Start, End;
             public bool Paused;
@@ -1602,7 +1640,7 @@ namespace Siltline
             // that way goes through next. Each piece stands at its block's centre,
             // the target's at the target. It stops a block past the start: the cell
             // search stays near that way, and further pieces are only bounded.
-            readonly SearchHeap guide=new(Blocks*Parts);
+            readonly SearchHeap guide;
             int guideFloor, guideTarget, guideX, guideY, guideStartX, guideStartY;
             Pieces guideLayer;
 
@@ -1615,8 +1653,8 @@ namespace Siltline
                     return;
                 }
                 int b = node / Parts;
-                x = b % Across * Side + Side / 2;
-                y = b / Across * Side + Side / 2;
+                x = b % grid.Across * Side + Side / 2;
+                y = b / grid.Across * Side + Side / 2;
             }
 
             int guideStart, guideStop;
@@ -1626,10 +1664,10 @@ namespace Siltline
                 guide.Begin();
                 guideTarget = layer.Node(target);
                 guideStart = layer.Node(first);
-                guideX = target % Width;
-                guideY = target / Width;
-                guideStartX = first % Width;
-                guideStartY = first / Width;
+                guideX = target % grid.Width;
+                guideY = target / grid.Width;
+                guideStartX = first % grid.Width;
+                guideStartY = first / grid.Width;
                 GuideReach(guideTarget, -1, 0, 0);
                 guideStop = int.MaxValue;
                 guideFloor = 0;
@@ -1657,7 +1695,7 @@ namespace Siltline
                     {
                         int bits = layer.touch[node * 4 + dir];
                         if (bits == 0) continue;
-                        int other = first+neighbour[dir];
+                        int other = first+grid.neighbour[dir];
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
                             if ((bits & 1) != 0) GuideReach(other + j, node, cost, Side*10);
                     }
@@ -1666,7 +1704,7 @@ namespace Siltline
                         for (int v = 1; v <= 3; v += 2)
                         {
                             int reach=layer.Diagonal(node,h,v);
-                            int corner=first+neighbour[h]+neighbour[v];
+                            int corner=first+grid.neighbour[h]+grid.neighbour[v];
                             for (int j = 0; reach != 0; ++j, reach >>= 1)
                                 if ((reach & 1) != 0) GuideReach(corner + j, node, cost, Side*14);
                         }

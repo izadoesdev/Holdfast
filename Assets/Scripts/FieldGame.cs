@@ -198,7 +198,7 @@ namespace Siltline
         {
             if ((SceneManager.GetActiveScene().name == "SampleScene" || SceneManager.GetActiveScene().name == "LowWater") &&
                 !FindAnyObjectByType<FieldGame>())
-                new GameObject("Siltline").AddComponent<FieldGame>();
+                new GameObject("Holdfast").AddComponent<FieldGame>();
         }
 
         // Frame pacing on macOS. Frames reach the screen evenly only when they are
@@ -1648,7 +1648,7 @@ namespace Siltline
                     if (Linking && shift) trenchStart=placed.End;
                 }
                 Result(hud.PlacementReason(error),(crews > 0 ? (crews == 1 ? builder : crews+" units")+(shift ? " will build" : " to build") :
-                    "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Skirmish.Grid(at)}"+
+                    "Planned: the next free crew builds")+$" the {Plan.Name.ToLowerInvariant()} at {Game.Map.Size.Grid(at)}"+
                     (linked ? $"  /  {AccessLength} m access trench queued" : "")+
                     (ring ? "  /  "+Skirmish.WatchSummary(Watch,Game.Own.Faction) : ""));
                 if (error == null)
@@ -2864,13 +2864,13 @@ namespace Siltline
             int row = i / columns;
             int width = Mathf.Min(columns, Selection.Count-row*columns);
             Vector2 offset = right*(i%columns-(width-1)*.5f) + forward*(row-(rows-1)*.5f);
-            return Battlefield.Clamp(destination)+offset*spacing;
+            return Game.Map.Size.Clamp(destination)+offset*spacing;
         }
 
         public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default,bool flag=false)
         {
             if (First == null) { Notify("Select a group first"); return; }
-            destination = Battlefield.Clamp(destination);
+            destination = Game.Map.Size.Clamp(destination);
             int sent = 0, runners = 0;
             for (int i = 0; i < Selection.Count; ++i)
             {

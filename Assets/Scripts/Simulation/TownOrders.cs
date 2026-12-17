@@ -316,7 +316,7 @@ namespace Siltline
                     // no head start, take the open flank first.
                     if (townPosts[i]==0 && town.Owner==0 && !danger)
                     {
-                        var other=Battlefield.Mirror(home);
+                        var other=own.Size.Mirror(home);
                         if (!town.Contains((home+other)*.5f)) cost-=55;
                         else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
                     }

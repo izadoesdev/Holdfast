@@ -157,7 +157,7 @@ namespace Siltline
             if (!Orderable(g)) return "Unable";
             if (g.Role!=Role.Mortar) return "Not a mortar team";
             if (Team(g).AvailableRounds==0) return "Out of rounds";
-            at=Battlefield.Clamp(at);
+            at=Map.Size.Clamp(at);
             float range=(at-g.Position).magnitude;
             if (range<MortarMinimum) return tooClose;
             if (range>MortarMaximum) return "Out of range";
@@ -172,7 +172,7 @@ namespace Siltline
             var error=MissionError(g,at);
             if (error!=null) return error;
             var s=Team(g);
-            Call(s,Battlefield.Clamp(at),true);
+            Call(s,Map.Size.Clamp(at),true);
             return null;
         }
 
@@ -365,7 +365,7 @@ namespace Siltline
             // Dispersion grows with range: a few metres across the line of fire
             // and about three times that along it.
             float along=(3+.012f*range)*1.48f*Gauss(), across=(1.5f+.004f*range)*1.48f*Gauss();
-            var landing=Battlefield.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
+            var landing=Map.Size.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
             Ballistics((landing-s.Baseplate).magnitude,out _,out _,out float seconds);
             int flight=Mathf.Max(20,Mathf.RoundToInt(seconds/Step));
             var building=StruckBuilding(landing);

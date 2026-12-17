@@ -232,7 +232,7 @@ namespace Siltline
         static Vector2 ReadPoint(BinaryReader r)
         {
             var point=new Vector2(r.ReadSingle(),r.ReadSingle());
-            if (!(point.sqrMagnitude<=16*Battlefield.Width*Battlefield.Width)) throw new InvalidDataException();
+            if (!(point.sqrMagnitude<=16*FieldSize.Standard.Width*FieldSize.Standard.Width)) throw new InvalidDataException();
             return point;
         }
 

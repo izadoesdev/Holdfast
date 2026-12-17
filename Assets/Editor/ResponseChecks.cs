@@ -97,12 +97,12 @@ namespace Siltline.Editor
             // A four-metre crest slopes down to West Spur.
             for (int z=76;z<=156;z++)
             for (int x=98;x<=118;x++)
-                layout.levels[z*(Battlefield.Width+1)+x]=10*(40-Math.Abs(z-116));
+                layout.levels[z*(FieldSize.Standard.Width+1)+x]=10*(40-Math.Abs(z-116));
             // Only the eastern end of the trench has a rise between it and the flag.
-            layout.levels[136*(Battlefield.Width+1)+111]+=120;
+            layout.levels[136*(FieldSize.Standard.Width+1)+111]+=120;
             // The diagonal between the two low corners crests at two metres.
-            layout.levels[220*(Battlefield.Width+1)+61]=400;
-            layout.levels[221*(Battlefield.Width+1)+60]=400;
+            layout.levels[220*(FieldSize.Standard.Width+1)+61]=400;
+            layout.levels[221*(FieldSize.Standard.Width+1)+60]=400;
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true));
             var map=game.Map;
             var town=game.Towns[1].Center;

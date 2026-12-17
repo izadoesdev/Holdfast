@@ -152,7 +152,7 @@ namespace Siltline
         internal void Stain(Vector2 at,Vector2 axis,float width,float wet)
         {
             if (snow?.Stamp(SnowMark.Blood,at,axis,width,width*1.28f,wet)==true) return;
-            if (!Battlefield.Inside(at,1) || map.Sheltered(at) || map.Shore(at)<.12f && !map.Bridge(at)) return;
+            if (!map.Size.Inside(at,1) || map.Sheltered(at) || map.Shore(at)<.12f && !map.Bridge(at)) return;
             var p=at.World(map.Elevation(at)+.026f);
             var forward=axis.World(0);
             var side=Vector3.Cross(Vector3.up,forward);

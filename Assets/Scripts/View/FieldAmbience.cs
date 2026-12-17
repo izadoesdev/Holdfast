@@ -11,8 +11,10 @@ namespace Siltline
         internal readonly AudioClip Iris;
         public readonly FieldAcoustics Ear=new();
         public readonly FieldFoley Foley;
-        const int Cell=16, Columns=Battlefield.Width/Cell, Rows=Battlefield.Height/Cell;
-        readonly Vector3[] perches=new Vector3[Columns*Rows];
+        const int Cell=16;
+        FieldSize size;
+        int Columns, Rows;
+        Vector3[] perches;
         Vector3 clearingAt, songAt;
         float nextSong;
         int phrase;
@@ -115,7 +117,7 @@ namespace Siltline
             return clip;
         }
 
-        static int CellAt(Vector2 p) => (int)p.y/Cell*Columns+(int)p.x/Cell;
+        int CellAt(Vector2 p) => (int)p.y/Cell*Columns+(int)p.x/Cell;
 
         public void Reset(Battlefield map)
         {
@@ -126,9 +128,12 @@ namespace Siltline
             songAt=clearingAt=default;
             // One real tree per patch; no prop search during play. Pre-built
             // yards should neither sing from a removed tree nor replay its fall.
-            System.Array.Clear(perches,0,perches.Length);
+            size=map.Size;
+            Columns=map.Width/Cell;
+            Rows=map.Height/Cell;
+            perches=new Vector3[Columns*Rows];
             foreach (var p in map.Layout.props)
-                if (Battlefield.Inside(p.Point) && Battlefield.Tree(p.model))
+                if (size.Inside(p.Point) && Battlefield.Tree(p.model))
                     perches[CellAt(p.Point)]=p.Point.World(map.Natural(p.Point)+3.7f*p.size);
             foreach (var item in map.Cleared) RemovePerch(item.prop);
             heard=map.Cleared.Count;
@@ -147,7 +152,7 @@ namespace Siltline
 
         void RemovePerch(Vale.Prop prop)
         {
-            if (!Battlefield.Tree(prop.model) || !Battlefield.Inside(prop.Point)) return;
+            if (!Battlefield.Tree(prop.model) || !size.Inside(prop.Point)) return;
             int cell=CellAt(prop.Point);
             if (perches[cell].Ground()!=prop.Point) return;
             perches[cell]=default;
@@ -267,7 +272,7 @@ namespace Siltline
             float water=.37f*near*Mathf.InverseLerp(18,0,map.Shore(at));
             if (water>0)
             {
-                int i=Mathf.Clamp((int)at.y,0,Battlefield.Height-1);
+                int i=Mathf.Clamp((int)at.y,0,map.Height-1);
                 float x=Mathf.Lerp(map.Layout.middle[i],map.Layout.middle[i+1],at.y-i);
                 var flow=Ear.Trace(new Vector3(x,0,at.y));
                 Sustain(river,water*flow.Gain*volume,flow.Pan*.72f,flow.Cutoff);

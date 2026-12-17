@@ -151,7 +151,7 @@ namespace Siltline
             CanAdapt=Plan!=null || TwoStorey || model is "Barn" or "Hangar";
             // The same address keeps its architecture across map and prop reorderings.
             Variant = Plan!=null || id<2 || !CanAdapt ? 0 : Mathf.Abs(Mathf.RoundToInt(center.x*31+center.y*17))%6;
-            Name = name ?? (Plan?.label ?? Kind())+" "+Skirmish.Grid(center);
+            Name = name ?? (Plan?.label ?? Kind())+" "+routes.Size.Grid(center);
             Center = center;
             Yaw = yaw;
             Radius = radius;
@@ -1103,7 +1103,7 @@ namespace Siltline
                 for (float r = b.Radius+.95f; r < b.Radius+2.7f; r += .8f)
                 {
                     var at = b.Center+direction*r;
-                    if (!Battlefield.Inside(at,1) || !map.Routes.Free(at,Travel.Foot) || map.Rail(at)) continue;
+                    if (!map.Size.Inside(at,1) || !map.Routes.Free(at,Travel.Foot) || map.Rail(at)) continue;
                     float value = Score(at)-.4f*(r-b.Radius);
                     if (value<=top) break;
                     if (!Open(at)) continue;
@@ -1280,7 +1280,7 @@ namespace Siltline
             // the original doorstep. Never recover to an unchecked door.
             if (!routes.NearestReachable(door,spot,Travel.Foot,out spot,5) &&
                 !routes.Nearest(door,Travel.Foot,out spot))
-                routes.Nearest(door,Travel.Foot,out spot,Battlefield.Width);
+                routes.Nearest(door,Travel.Foot,out spot,routes.Size.Width);
             Previous=Position=spot;
             FinishExit(map,tick,!exiting || displaced);
         }

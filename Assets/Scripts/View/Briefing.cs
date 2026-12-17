@@ -157,8 +157,8 @@ namespace Siltline
             for (int i=0;i<2;i++)
             {
                 int side=i==0?1:-1;
-                var p=i==0 ? layout.home : Battlefield.Mirror(layout.home);
-                var center=new Vector2(box.x+box.width*p.x/Battlefield.Width,box.yMax-box.height*p.y/Battlefield.Height);
+                var p=i==0 ? layout.home : layout.Size.Mirror(layout.home);
+                var center=new Vector2(box.x+box.width*p.x/layout.Size.Width,box.yMax-box.height*p.y/layout.Size.Height);
                 var color=BriefingTint(side);
                 if (setup && (rules.Mode==BattleMode.Conquest || DefendsBase(rules.Mode,side)))
                 {
@@ -182,8 +182,8 @@ namespace Siltline
             for (int i=0;i<district.Length;++i)
             {
                 var place=district[i];
-                var center=new Vector2(box.x+box.width*place.point.x/Battlefield.Width,
-                    box.yMax-box.height*place.point.y/Battlefield.Height);
+                var center=new Vector2(box.x+box.width*place.point.x/layout.Size.Width,
+                    box.yMax-box.height*place.point.y/layout.Size.Height);
                 Dot(center,16,ink);
                 int owner=PreviewingBattle ? 0 : Game.Towns[i].Owner;
                 Dot(center,10,setup ? amber : OwnerTint(owner),ring:!setup && owner==0);
@@ -288,6 +288,7 @@ namespace Siltline
             District.Frostmill => "FIRST SNOW",
             District.DryHollow => "DRY SEASON",
             District.WhiteBasin => "DEEP SNOW",
+            District.RedSalt => "HIGH DESERT",
             _ => "LOW WATER"
         };
 
@@ -296,6 +297,7 @@ namespace Siltline
             District.Frostmill => "Snow   /   Reservoirs, rail yards and ridge passes",
             District.DryHollow => "Summer   /   Open ridges and scattered farms",
             District.WhiteBasin => "Snow   /   Broad shelves around a low basin",
+            District.RedSalt => "Desert   /   Five towns, salt flats and dune passes",
             _ => "Summer   /   Orchards, river farms and freight roads"
         };
 
@@ -1053,11 +1055,13 @@ namespace Siltline
             DistrictChart(map,layout,rules);
             Border(map,steel);
             Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
-            Code($"{Battlefield.Width} x {Battlefield.Height} m",map.xMax,map.y-27,quiet,14,Align.Right);
+            Code($"{layout.Size.Width} x {layout.Size.Height} m",map.xMax,map.y-27,quiet,14,Align.Right);
             for (int i=0;i<FieldGame.DistrictCount;i++)
             {
                 var id=(District)i;
-                Option(new Rect(map.x+215*(i%2),y+438+50*(i/2),209,44),Vale.Title(id),Action.District,layout.Id==id,i);
+                var slot=i<4 ? new Rect(map.x+215*(i%2),y+428+38*(i/2),209,34) :
+                    new Rect(map.x,y+504,map.width,34);
+                Option(slot,Vale.Title(id),Action.District,layout.Id==id,i);
             }
             Text(DistrictDetail(layout.Id),map.x,y+553,18,paper,max:map.width);
             Text(layout.OpenCountry ? OpenCountryHelp : "Build a lab to start research.",map.x,y+576,18,quiet,max:map.width);

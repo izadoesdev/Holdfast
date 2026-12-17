@@ -1,4 +1,4 @@
-# Siltline player manual
+# Holdfast player manual
 
 In solo play you start at **FOB Alder** and your rival starts at
 **FOB Thorn**. Click the objective at the top to see what
@@ -7,7 +7,7 @@ counts toward a win. Press **F1** for the Field guide or jump to the
 
 ## Starting out
 
-**Install** — Download the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer. Choose the ZIP or, when offered, the smaller `.tar.xz` archive. Both contain the full game. Extract one archive into an empty folder and open Siltline. Keep the Windows game files together. The in-game updater handles `.update` files. For browser play, follow the [web instructions](Tools/Web-README.md).
+**Install** — Download the [latest release](https://github.com/izadoesdev/Siltline/releases/latest) for your computer. Choose the ZIP or, when offered, the smaller `.tar.xz` archive. Both contain the full game. Extract one archive into an empty folder and open the game. Keep the Windows game files together. The in-game updater handles `.update` files. For browser play, follow the [web instructions](Tools/Web-README.md).
 
 **Updates** — On Mac and Windows the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready. The game shows each step before closing and opens the release notes the first time you run a new version.
 You can leave the menu while the download continues, or pause and resume it
@@ -92,7 +92,9 @@ empty enemy base in 20 seconds. Defenders can slow or reverse capture.
 
 **Alder Reach** has a river and orchards. **Frostmill** has reservoirs
 and rail yards. **Dry Hollow** and **White Basin** are open districts
-with few buildings. See [districts and base rules](README.md#solo-play)
+with few buildings. **Red Salt** is a 1,280 × 1,024 metre desert. Take
+the road through Salt Market or move around the flats through Quarry
+and Kilns. On this map, build a research lab at a base. See [districts and base rules](README.md#solo-play)
 and [flag scoring](README.md#town-control).
 
 ## Camera

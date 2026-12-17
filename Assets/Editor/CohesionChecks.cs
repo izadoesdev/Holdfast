@@ -88,7 +88,7 @@ namespace Siltline.Editor
             ridge.props=Array.Empty<Vale.Prop>();
             for (int y=130;y<=160;y++)
             for (int x=20;x<=45;x++)
-                ridge.levels[y*(Battlefield.Width+1)+x]=Mathf.Max(0,y-139)*20;
+                ridge.levels[y*(FieldSize.Standard.Width+1)+x]=Mathf.Max(0,y-139)*20;
             var game=new Skirmish(ridge);
             game.StageEncounter(0);
             var map=game.Map;
@@ -569,14 +569,14 @@ namespace Siltline.Editor
             // for a detour. A short patch must not draw the walker off course.
             start=new Vector2(280.5f,45.5f);
             goal=start+Vector2.right*88;
-            var mask=new byte[Battlefield.Width*Battlefield.Height/8];
+            var mask=new byte[FieldSize.Standard.Width*FieldSize.Standard.Height/8];
             string original=flat.roads;
             int Parallel(int length)
             {
                 for (int y=51;y<=54;y++)
                 for (int x=292;x<292+length;x++)
                 {
-                    int cell=y*Battlefield.Width+x;
+                    int cell=y*FieldSize.Standard.Width+x;
                     mask[cell>>3]|=(byte)(1<<(cell&7));
                 }
                 flat.roads=Convert.ToBase64String(mask);

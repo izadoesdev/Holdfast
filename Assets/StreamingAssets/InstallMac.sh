@@ -44,7 +44,7 @@ trap finish EXIT
 bundle_id() {
     [ -d "$1/Contents" ] && [ ! -L "$1" ] && stat -f '%d:%i' "$1"
 }
-original=$(bundle_id "$app") || failed "Move Siltline to a writable folder first."
+original=$(bundle_id "$app") || failed "Move Holdfast to a writable folder first."
 [ -f "$archive" ] || failed "Download missing. Check for updates again." check
 actual=$(openssl dgst -sha256 -r < "$archive")
 [ "${actual%% *}" = "$digest" ] || failed "File verification failed. Check for updates again." check
@@ -63,7 +63,7 @@ else
 fi
 [ ! -f cancel ] || exit 1
 next="$stage/new/Siltline.app"
-replacement=$(bundle_id "$next") || invalid_bundle "Missing Siltline app."
+replacement=$(bundle_id "$next") || invalid_bundle "Missing Holdfast app."
 data="$next/Contents/Resources/Data"
 # Only newly written data benefits. Leave copy-on-write clones alone.
 compress_resource() {
@@ -147,7 +147,7 @@ done
 i=0
 while kill -0 "$game" 2>/dev/null; do
     [ ! -f cancel ] && [ -f apply ] || exit 1
-    [ "$i" -lt 1200 ] || failed "Siltline did not close. Your game is unchanged."
+    [ "$i" -lt 1200 ] || failed "Holdfast did not close. Your game is unchanged."
     i=$((i+1))
     sleep .05
 done
@@ -158,7 +158,7 @@ move_app() {
 }
 reopen() {
     [ "$(bundle_id "$app")" = "$original" ] && open "$app" --args -siltline-update-restored ||
-        failed "Could not reopen the previous game. Open Siltline manually."
+        failed "Could not reopen the previous game. Open Holdfast manually."
     failed "$1"
 }
 restore() {

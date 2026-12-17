@@ -304,7 +304,7 @@ namespace Siltline.Editor
         static void CounterOpening(Vale vale)
         {
             var manual=new Force(1,vale.home,"Manual",0,openCountry:true);
-            var auto=new Force(-1,Battlefield.Mirror(vale.home),"Auto",0,openCountry:true);
+            var auto=new Force(-1,FieldSize.Standard.Mirror(vale.home),"Auto",0,openCountry:true);
             manual.CreditLoss(Role.Warden);
             Require(manual.StudyPlan(Tech.AntiArmor)==manual.StudyPlan(Tech.Carriers) &&
                 manual.PlanStudy(Tech.AntiArmor)==null && manual.ActiveStudy?.Id==Tech.Guards,

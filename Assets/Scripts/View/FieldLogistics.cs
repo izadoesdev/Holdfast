@@ -141,7 +141,7 @@ namespace Siltline
         // Only the booked vehicle is present. A road carrier takes the reserved
         // spur itself. Off-road services hand over to the ordinary yard truck.
         AidTrip aidTrip;
-        internal Vector3? AidPosition => aidTrip!=null && Battlefield.Inside(aidTrip.Position.Ground())
+        internal Vector3? AidPosition => aidTrip!=null && game.Map.Size.Inside(aidTrip.Position.Ground())
             ? aidTrip.Position : null;
         sealed class AidTrip
         {
@@ -233,12 +233,12 @@ namespace Siltline
                         view.footing.Add(map,body,half);
                         break;
                     case AidRoute.Air:
-                        bool north=yard.y>Battlefield.Height*.5f;
+                        bool north=yard.y>map.Height*.5f;
                         if (drone)
                         {
                             // Small couriers hover over the yard and retrace
                             // the short leg to the district boundary.
-                            float edge=north ? Battlefield.Height+40 : -40;
+                            float edge=north ? map.Height+40 : -40;
                             float h=map.Natural(yard)+Mathf.Lerp(27,13,leg);
                             var p=new Vector3(yard.x,h,Mathf.Lerp(edge,yard.y,leg));
                             body.SetPositionAndRotation(p,Quaternion.Euler(0,north?0:180,0));
@@ -256,12 +256,12 @@ namespace Siltline
                         // barge needs 12 m clear of the local launches.
                         bool south=map.Layout.Id==District.Frostmill;
                         float z=Mathf.Lerp(-40,36,leg);
-                        if (!south) z=Battlefield.Height-z;
+                        if (!south) z=map.Height-z;
                         var bank=map.Layout.middle;
                         float Channel(float row)
                         {
-                            row=Mathf.Clamp(row,0,Battlefield.Height);
-                            int i=Mathf.Min((int)row,Battlefield.Height-1);
+                            row=Mathf.Clamp(row,0,map.Height);
+                            int i=Mathf.Min((int)row,map.Height-1);
                             return Mathf.Lerp(bank[i],bank[i+1],row-i);
                         }
                         var tangent=new Vector3(Channel(z+4)-Channel(z-4),0,8);

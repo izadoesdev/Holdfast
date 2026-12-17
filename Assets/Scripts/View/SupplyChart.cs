@@ -31,7 +31,7 @@ namespace Siltline
 
         const float SurveyTop=48,SurveyBottom=44;
         Rect MapSpace => new Rect(0,SurveyTop,w-Side,h-SurveyTop-SurveyBottom);
-        float DistrictScale => Mathf.Min(MapSpace.width/Battlefield.Width,MapSpace.height/Battlefield.Height);
+        float DistrictScale => Mathf.Min(MapSpace.width/Game.Map.Width,MapSpace.height/Game.Map.Height);
 
         // A metre must have exactly the same size on both axes, even on
         // ultrawide displays. Letterbox only when an entire axis is visible.
@@ -39,12 +39,12 @@ namespace Siltline
         {
             supplyZoom=Mathf.Clamp(zoom,1,19);
             float scale=DistrictScale*supplyZoom;
-            var size=Vector2.Min(new Vector2(Battlefield.Width,Battlefield.Height),MapSpace.size/scale);
+            var size=Vector2.Min(new Vector2(Game.Map.Width,Game.Map.Height),MapSpace.size/scale);
             // A truck leaving the edge of the district must stay under the
             // tracking reticle. Only manual panning stops at the map boundary.
             var origin=center-size*.5f;
             if (!tracking)
-                origin=Vector2.Max(Vector2.zero,Vector2.Min(origin,new Vector2(Battlefield.Width,Battlefield.Height)-size));
+                origin=Vector2.Max(Vector2.zero,Vector2.Min(origin,new Vector2(Game.Map.Width,Game.Map.Height)-size));
             supplyWindow=new Rect(origin,size);
         }
 
@@ -83,7 +83,7 @@ namespace Siltline
 
         void FitNetwork(bool selected=false)
         {
-            var min=new Vector2(Battlefield.Width,Battlefield.Height);
+            var min=new Vector2(Game.Map.Width,Game.Map.Height);
             var max=Vector2.zero;
             void Include(Vector2 p) { min=Vector2.Min(min,p); max=Vector2.Max(max,p); }
             if (selected && destination.Valid)
@@ -248,7 +248,7 @@ namespace Siltline
             // The fine grid and scale use actual metres at every zoom level.
             int step=supplyZoom>=6?10:supplyZoom>=3?20:supplyZoom>=1.5f?40:80;
             var grid=Fade(ice,.11f);
-            for (int i=0;i<=Battlefield.Width;i+=step)
+            for (int i=0;i<=Game.Map.Width;i+=step)
             {
                 var p=OnSupplyMap(new Vector2(i,i));
                 if (p.x>=chart.x && p.x<chart.xMax) Block(p.x,chart.y,1,chart.height,grid);
@@ -496,7 +496,7 @@ namespace Siltline
                 var inset=new Rect(frame.x+5,frame.y+5,width,width*.8f);
                 Survey(inset,Game.Map.Layout);
                 Paint(inset,Fade(ink,.43f));
-                float scale=width/Battlefield.Width;
+                float scale=width/Game.Map.Width;
                 var area=new Rect(inset.x+supplyWindow.x*scale,inset.yMax-supplyWindow.yMax*scale,
                     supplyWindow.width*scale,supplyWindow.height*scale);
                 area.min=Vector2.Max(area.min,inset.min);
@@ -521,7 +521,7 @@ namespace Siltline
                 // Give GridName one key per district square, not a new string
                 // for every sub-metre movement of a tracked truck.
                 var center=supplyWindow.center;
-                float dx=(float)Battlefield.Width/columns.Length,dy=Battlefield.Height/6f;
+                float dx=(float)Game.Map.Width/columns.Length,dy=Game.Map.Height/6f;
                 var square=new Vector2((Mathf.Floor(center.x/dx)+.5f)*dx,(Mathf.Floor(center.y/dy)+.5f)*dy);
                 Code(GridName(square),frame.xMax-8,frame.yMax-14,amber,13,Align.Right);
                 Border(frame,hot?amber:steel);

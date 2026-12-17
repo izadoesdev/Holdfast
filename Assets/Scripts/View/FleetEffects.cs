@@ -176,7 +176,7 @@ namespace Siltline
             {
                 float z=Mathf.Lerp(rig.Front,rig.Rear,(i+Noise())/count);
                 var contact=body.TransformPoint(s*(rig.Track+rig.PrintWidth),0,z).Ground();
-                if (!Battlefield.Inside(contact) || map.Bridge(contact)) continue;
+                if (!map.Size.Inside(contact) || map.Bridge(contact)) continue;
                 var at=contact.World(map.Elevation(contact));
                 bool wet=InRiver(at), road=map.OnRoad(contact);
                 bool powder=!wet && !road && snow!=null && map.CutWeight(contact)<.1f;

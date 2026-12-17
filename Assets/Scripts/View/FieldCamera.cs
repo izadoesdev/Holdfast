@@ -110,7 +110,7 @@ namespace Siltline
             this.map = map;
             (groundBottom,groundTop) = GroundRange(map);
             this.side = side > 0 ? 1 : -1;
-            home = side > 0 ? map.Layout.home : Battlefield.Mirror(map.Layout.home);
+            home = side > 0 ? map.Layout.home : map.Size.Mirror(map.Layout.home);
             current = this;
             if (!hooked)
             {
@@ -129,9 +129,9 @@ namespace Siltline
 
         void SetOpening()
         {
-            var forward=Battlefield.Mirror(home)-home;
+            var forward=map.Size.Mirror(home)-home;
             Bearing = bearingGoal = Mathf.Atan2(forward.x,forward.y)*Mathf.Rad2Deg;
-            Focus = goal = Battlefield.Clamp(home+side*new Vector2(9,-.75f));
+            Focus = goal = map.Size.Clamp(home+side*new Vector2(9,-.75f));
             Span = spanGoal = Opening;
             pivot = GroundHeight(Focus);
         }
@@ -178,7 +178,7 @@ namespace Siltline
             overview = true;
             bearingGoal = 0;
             turning = true;
-            goal = new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
+            goal = map.Size.Center;
             gliding = true;
             sinceCommand = 0;
         }
@@ -205,8 +205,8 @@ namespace Siltline
         float Farthest(float bearing)
         {
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
-            float across = Battlefield.Width*c+Battlefield.Height*s;
-            float depth = Battlefield.Width*s+Battlefield.Height*c;
+            float across = map.Width*c+map.Height*s;
+            float depth = map.Width*s+map.Height*c;
             return Mathf.Max(across/Mathf.Max(.6f,Aspect()*FieldViewport.width),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
         }
 
@@ -217,8 +217,7 @@ namespace Siltline
             return lastAspect;
         }
 
-        static Vector2 Bound(Vector2 p) =>
-            new Vector2(Mathf.Clamp(p.x,0,Battlefield.Width),Mathf.Clamp(p.y,0,Battlefield.Height));
+        Vector2 Bound(Vector2 p) => map.Size.Clamp(p,0);
 
         // Average height around the focus, water surface included.
         float GroundHeight(Vector2 p)
@@ -404,7 +403,7 @@ namespace Siltline
                 if (levels[i]<levels[low]) low=i;
                 if (levels[i]>levels[high]) high=i;
             }
-            const int stride = Battlefield.Width+1;
+            int stride = map.Width+1;
             float Bed(int i) => map.Bed(new Vector2(i%stride,i/stride));
             float depth = -Battlefield.Deformation(Battlefield.TrenchFloor);
             return (Mathf.Min(Bed(low),Battlefield.DeckHeight)-depth,

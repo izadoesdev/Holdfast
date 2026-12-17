@@ -49,7 +49,7 @@ namespace Siltline
             {
                 var group=play.Selection[i];
                 if (group.Stats.Human) continue;
-                var at=Skirmish.MoveGoal(play.MoveSlot(i,play.AimPoint,play.AimHeading));
+                var at=game.MoveGoal(play.MoveSlot(i,play.AimPoint,play.AimHeading));
                 var ghost=Arrival(count++,group.Stats);
                 ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+.026f),VehicleTilt(at)*heading);
                 Tint(ghost,game.CanOrder(group) && game.Map.PassableGoal(at,group.Stats.Travel));

@@ -1017,7 +1017,7 @@ namespace Siltline
                 Frame(Panel.Field);
                 Check(field.Aiming && field.View.ArrivalCount==1,$"missing vehicle preview n={n} selection={field.Selection.Count} aiming={field.Aiming} heading={field.AimHeading}");
                 var body=field.View.ArrivalBody(0);
-                var expected=Skirmish.MoveGoal(field.MoveSlot(n-1,field.AimPoint,field.AimHeading));
+                var expected=field.Game.MoveGoal(field.MoveSlot(n-1,field.AimPoint,field.AimHeading));
                 Check((body.position.Ground()-expected).magnitude<.01f &&
                     Vector2.Dot(-body.forward.Ground(),field.AimHeading)>.95f,"preview slot or orientation");
                 PlayerCheck.Save(lens,lens.targetTexture,n==1?"ArrivalVehicle":"ArrivalMixed");

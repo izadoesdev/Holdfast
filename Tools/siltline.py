@@ -11,7 +11,7 @@
 
 Every command prints one summary line and exits non-zero on failure. Logs go to
 Logs/siltline/<command>.log. Unity and players run at nice 12, wait while a
-Siltline window is the frontmost app, and run under the play guard. A timeout
+game window is the frontmost app, and run under the play guard. A timeout
 or Ctrl-C stops everything the command started and nothing else.
 
 Unity holds an exclusive lock on an open project, so Unity work runs on a
@@ -46,8 +46,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT/"Library"/"AlderBuild"
 LOGS = ROOT/"Logs"/"siltline"
-CHECK_APP = ROOT/"Builds"/"Check"/"Siltline.app"
-RELEASE_APP = ROOT/"Builds"/"Local"/"Siltline.app"
+CHECK_APP = ROOT/"Builds"/"Check"/"Holdfast.app"
+RELEASE_APP = ROOT/"Builds"/"Local"/"Holdfast.app"
 PLATFORMS = ROOT/"Builds"/os.environ.get("SILTLINE_RELEASE_FOLDER","Platforms")
 TARGETS = {"mac": ("StandaloneOSX", "Mac/Siltline.app"),
            "windows": ("StandaloneWindows64", "Windows/Siltline.exe"),
@@ -103,14 +103,19 @@ def processes(pid=None):
             if len(fields) == 3}
 
 
+def is_game(command):
+    # The previous local build may still be in play during a Holdfast build.
+    return "/Contents/MacOS/Holdfast" in command or "/Contents/MacOS/Siltline" in command
+
+
 def games(table):
-    """Siltline windows: players that are not running headless."""
+    """game windows: players that are not running headless."""
     return {pid for pid, (_, command) in table.items()
-            if "/Contents/MacOS/Siltline" in command and "-batchmode" not in command}
+            if is_game(command) and "-batchmode" not in command}
 
 
 def playing(table=None):
-    """The pid of a Siltline window that is the frontmost app, or None.
+    """The pid of a game window that is the frontmost app, or None.
 
     Unity imports, builds and players take every core and the GPU the game
     needs, so work waits while someone is actually playing. A game left open in
@@ -141,7 +146,7 @@ def play_blocks_launch():
 def wait_until_not_playing():
     if not play_blocks_launch():
         return
-    say("Siltline is being played (its window is in front): waiting until it is closed or in the background. "
+    say("The game is being played (its window is in front): waiting until it is closed or in the background. "
         "SILTLINE_IGNORE_PLAY=1 skips the wait.")
     while True:
         wait_for_focus_change()
@@ -205,7 +210,7 @@ def tree(roots, table):
 def heavy(command):
     """Unity editors and headless players: the work that competes with the game."""
     return "/Unity.app/Contents/MacOS/Unity" in command or \
-        ("/Contents/MacOS/Siltline" in command and "-batchmode" in command)
+        (is_game(command) and "-batchmode" in command)
 
 
 def started(pids):
@@ -290,7 +295,7 @@ def waiting_runs(runs, table, slots):
 def guard():
     """Keep Unity work from starving the game and each other.
 
-    While a Siltline window is in front, every Unity editor and headless player
+    While a game window is in front, every Unity editor and headless player
     runs at background priority. Otherwise the oldest SLOTS runs (default 3,
     env SILTLINE_UNITY_SLOTS when the guard starts) run at full speed and later
     ones wait at background priority, moving up as slots free: a dozen agents
@@ -351,7 +356,7 @@ def guard():
             back = apply("-B", tree(demoted, table)-held)
             demoted = (demoted|moved)-back
             if moved or back:
-                why = f"Siltline {game} in front" if game else f"{len(runs)} Unity runs for {slots} slots"
+                why = f"game {game} in front" if game else f"{len(runs)} Unity runs for {slots} slots"
                 note(f"{why}: {len(moved)} processes to background priority, {len(back)} back to normal")
             time.sleep(2)
     finally:

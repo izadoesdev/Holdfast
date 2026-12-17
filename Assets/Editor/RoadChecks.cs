@@ -462,7 +462,7 @@ namespace Siltline.Editor
         {
             var layout=Vale.Load();
             var game=new Skirmish(layout);
-            var forward=Battlefield.Mirror(layout.home)-layout.home;
+            var forward=layout.Size.Mirror(layout.home)-layout.home;
             var axis=new Vector2(forward.y,-forward.x).normalized;
             var at=game.DetourSite(axis);
             var wreck=game.StageCheck(1,Role.Hauler,at).Leader;

@@ -59,7 +59,7 @@ namespace Siltline.Editor
                 "expiring one cloud lost its neighbour or left stale opacity");
 
             var game=new Skirmish(flat);
-            var remote=Battlefield.Mirror(at);
+            var remote=FieldSize.Standard.Mirror(at);
             game.Map.AddSmoke(remote.World(game.Map.Elevation(remote)),game.Ticks,-1);
             for (int i=0;i<70;i++) game.AdvancePoseClock();
             game.Map.AdvanceSmoke(game.Ticks);

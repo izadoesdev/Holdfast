@@ -178,7 +178,7 @@ namespace Siltline
                         if (Hitbox(new Rect(p.x-7,p.y-7,14,14),Action.TownLabel,id:i)) hint=TownHint(town);
                         continue;
                     }
-                    float diameter=2*Town.Radius*chart.width/Battlefield.Width;
+                    float diameter=2*Town.Radius*chart.width/Game.Map.Width;
                     Dot(p,diameter,Fade(tint,.12f));
                     Dot(p,diameter,Fade(tint,.7f),true);
                 }

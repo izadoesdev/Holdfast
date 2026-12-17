@@ -141,7 +141,7 @@ try {
     while (!$parent.WaitForExit(200)) {
         if ([IO.File]::Exists($cancel) -or ![IO.File]::Exists($apply)) { exit 1 }
         if ([DateTime]::UtcNow -ge $end) {
-            $reason = 'Siltline did not close. Your game is unchanged.'
+            $reason = 'Holdfast did not close. Your game is unchanged.'
             throw $reason
         }
     }

@@ -125,7 +125,7 @@ namespace Siltline
                     if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
                     var g=game.ResidentDesk.Units[s.Id];
                     float score=(g.Contact ? 6 : 0)+(game.Resident.Committed(s.Id)?3:0)+(s.Leader.Walking?2:0)
-                        + (Fighting(s.Role)?1:0) - (s.Position-game.Company.Yard).magnitude/640;
+                        + (Fighting(s.Role)?1:0) - (s.Position-game.Company.Yard).magnitude/game.Map.Width;
                     if (score<=best) continue;
                     best=score;
                     subject=s;
@@ -241,7 +241,6 @@ namespace Siltline
         // their fire is logged, not judged: most of it is medics at work.
         const int MaxTankLosses=24;
 
-        static Vector2 Ahead(Vector2 alder) => (new Vector2(Battlefield.Width,Battlefield.Height)*.5f-alder).normalized;
 
         static Skirmish Game(Vale vale,int seed,Difficulty difficulty)
         {
@@ -299,7 +298,7 @@ namespace Siltline
             {
                 var game=Game(vale,seed,difficulty);
                 var alder=game.Company.Sites[0].Position;
-                var ahead=Ahead(alder);
+                var ahead=(vale.Size.Center-alder).normalized;
                 var across=Vector2.Perpendicular(ahead);
                 var line=new List<Section>
                 {
@@ -371,7 +370,7 @@ namespace Siltline
             {
                 var game=Game(vale,seed,difficulty);
                 var alder=game.Company.Sites[0].Position;
-                var ahead=Ahead(alder);
+                var ahead=(vale.Size.Center-alder).normalized;
                 var across=Vector2.Perpendicular(ahead);
                 var tanks=new[]
                 {

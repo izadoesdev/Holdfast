@@ -62,6 +62,7 @@ namespace Siltline
         internal float Progress => Mathf.Clamp01(1f-(float)Left/DurationTicks);
         // The first base draws from the map edge. Other bases use their
         // open face first and can send the unit round another side if blocked.
+        internal FieldSize Size;
         internal Vector2? MainApproach;
         internal bool Main => MainApproach.HasValue;
         internal int Gate;
@@ -73,8 +74,8 @@ namespace Siltline
             var front=Front;
             Vector2 door;
             if (!Main) door=Source.Position+front*((Gate%2==0 ? Source.Plan.Depth : Source.Plan.Width)*.5f);
-            else if (front.y==0) door=new Vector2(Source.Side>0 ? 0 : Battlefield.Width,Source.Position.y+8+Spread(Gate)*7);
-            else door=new Vector2(Source.Position.x+Spread(Gate)*7,front.y>0 ? 0 : Battlefield.Height);
+            else if (front.y==0) door=new Vector2(Source.Side>0 ? 0 : Size.Width,Source.Position.y+8+Spread(Gate)*7);
+            else door=new Vector2(Source.Position.x+Spread(Gate)*7,front.y>0 ? 0 : Size.Height);
             return door+Vector2.Perpendicular(front)*(Spread(member%3)*1.5f);
         }
 
@@ -226,11 +227,11 @@ namespace Siltline
             if (!f.Offers(unit)) return "Unit unavailable for this faction";
             // Keep the dispatch time, FOB and any destination post the player
             // chose. Research and base changes only affect subsequent orders.
-            var item=new Production { Stats=unit, Faction=f.Faction, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
+            var item=new Production { Size=Map.Size, Stats=unit, Faction=f.Faction, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? f.ConvoySeconds : f.DispatchSeconds(role) };
-            // Open districts bring reinforcements in alongside the freight lane.
+            // Landlocked districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
-            if (order.source==f.Sites[0]) item.MainApproach=f.OpenCountry ? f.Inbound.Approach : Vector2.right*f.Side;
+            if (order.source==f.Sites[0]) item.MainApproach=!Map.Layout.HasRiver ? f.Inbound.Approach : Vector2.right*f.Side;
             item.Left=item.DurationTicks;
             f.Supplies-=item.Cost;
             f.Personnel-=item.Staff;
@@ -365,7 +366,7 @@ namespace Siltline
                 foreach (var site in side.Sites)
                 {
                     if (site.Lost || site.Run is not { Idle:false, Wrecked:false } run ||
-                        !Battlefield.Inside(run.Position)) continue;
+                        !Map.Size.Inside(run.Position)) continue;
                     if (Battlefield.DistanceToLine(run.Position,a,b)<radius+Production.VehicleRadius) return false;
                     if (!gate) continue;
                     if (stats.Human ? InRect(a,run.Position,Vector2.SignedAngle(run.Facing,Vector2.right),

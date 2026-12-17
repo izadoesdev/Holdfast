@@ -655,11 +655,11 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        const int CellWidth = Battlefield.Width/3 + 4;
-        readonly Person[] cells = new Person[CellWidth*(Battlefield.Height/3+4)];
+        readonly int CellWidth;
+        readonly Person[] cells;
         readonly System.Collections.Generic.List<int> occupiedCells = new(256);
         readonly System.Collections.Generic.List<Person> vehicles = new System.Collections.Generic.List<Person>();
-        readonly RoadGrid roadGrid=new();
+        readonly RoadGrid roadGrid;
         public Motion FriendlyMotion(Group group, int index, float fraction)
         {
             if (group.ReportedAt < 0 || group.Side!=Viewer || !Registered(group))
@@ -951,8 +951,8 @@ namespace Siltline
             float reach=truck ? Mathf.Max(approach,half.y+(half.x+AxleLayout.Truck.Rear+travel)*travel/WheelSteer.TruckRadius) : approach;
             var lo=Vector2.Min(at-facing*back,at+facing*10)-Vector2.one*reach;
             var hi=Vector2.Max(at-facing*back,at+facing*10)+Vector2.one*reach;
-            int x0=Mathf.Max(0,(int)lo.x/3), x1=Mathf.Min(Battlefield.Width/3,(int)hi.x/3);
-            int y0=Mathf.Max(0,(int)lo.y/3), y1=Mathf.Min(Battlefield.Height/3,(int)hi.y/3);
+            int x0=Mathf.Max(0,(int)lo.x/3), x1=Mathf.Min(Map.Width/3,(int)hi.x/3);
+            int y0=Mathf.Max(0,(int)lo.y/3), y1=Mathf.Min(Map.Height/3,(int)hi.y/3);
             for (int y=y0;y<=y1;y++)
             for (int x=x0;x<=x1;x++)
             for (var b=cells[(y+1)*CellWidth+x+1];b!=null;b=b.Neighbor)

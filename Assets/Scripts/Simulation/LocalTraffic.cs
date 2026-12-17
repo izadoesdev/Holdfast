@@ -9,8 +9,17 @@ namespace Siltline
         // Include the next parked vehicle beside the one we first notice,
         // so its occupied shoulder isn't mistaken for an open lane.
         internal const int Range=24, Approach=14, ParkedRange=Approach+2;
-        const int Columns=Battlefield.Width/Range+1;
-        readonly int[] heads=new int[Columns*(Battlefield.Height/Range+1)];
+        readonly FieldSize size;
+        readonly int Columns;
+        readonly int[] heads;
+
+        internal RoadGrid(FieldSize size=default)
+        {
+            this.size=size;
+            Columns=size.Width/Range+1;
+            heads=new int[Columns*(size.Height/Range+1)];
+        }
+
         (int index,int next)[] links=new (int,int)[512];
         int used;
 
@@ -25,8 +34,8 @@ namespace Siltline
         void Insert(int i,Vector2 at,int r)
         {
             int x=(int)at.x, y=(int)at.y;
-            int x0=Mathf.Max(0,x-r)/Range,x1=Mathf.Min(Battlefield.Width,x+r)/Range;
-            int y0=Mathf.Max(0,y-r)/Range,y1=Mathf.Min(Battlefield.Height,y+r)/Range;
+            int x0=Mathf.Max(0,x-r)/Range,x1=Mathf.Min(size.Width,x+r)/Range;
+            int y0=Mathf.Max(0,y-r)/Range,y1=Mathf.Min(size.Height,y+r)/Range;
             for (int row=y0;row<=y1;row++)
             for (int col=x0;col<=x1;col++)
             {

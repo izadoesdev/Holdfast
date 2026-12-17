@@ -215,7 +215,7 @@ namespace Siltline.Editor
                     "a stationary listener kept the old wall or repeated the collapse");
 
                 // Cross the centreline during propagation, before the first audible block.
-                var middle=new Vector2(Battlefield.Width/2,Battlefield.Height/2);
+                var middle=new Vector2(FieldSize.Standard.Width/2,FieldSize.Standard.Height/2);
                 var far=(middle+rig.North*52).World(1);
                 game.AudioCheckShot(far,far,Weapon.Marksman);
                 game.AdvancePoseClock();

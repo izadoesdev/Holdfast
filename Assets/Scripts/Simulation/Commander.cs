@@ -373,7 +373,7 @@ namespace Siltline
             for (int i=0;i<2;++i,offset=-offset)
             {
                 var point=stop+side*offset;
-                var at=Battlefield.Clamp(point);
+                var at=own.Size.Clamp(point);
                 if (map!=null && !map.Routes.NearestReachable(Frontier,point,Travel.Foot,out at,12)) continue;
                 at=Uncovered(at);
                 if (Exposure(at)<=0 && Recent(reports,at,now)==0) return at;
@@ -467,7 +467,7 @@ namespace Siltline
             // blueprint or hidden obstacle. Actual movement still uses the field.
             this.map = map==null ? null : new Battlefield(map.Layout);
             home = own.Yard;
-            ahead = (new Vector2(Battlefield.Width,Battlefield.Height)*.5f-home).normalized;
+            ahead = (own.Size.Center-home).normalized;
             side = Vector2.Perpendicular(ahead);
             // Buildings face the company: their front (-z) looks along `ahead`.
             facing = Mathf.Atan2(-ahead.x,-ahead.y)*Mathf.Rad2Deg;
@@ -477,7 +477,7 @@ namespace Siltline
             foreach (var post in posts) patrol.Add(post);
             if (posts.Length>1 && (posts[0]-home).sqrMagnitude>(posts[posts.Length-1]-home).sqrMagnitude)
                 patrol.Reverse();
-            var company = Battlefield.Mirror(home);
+            var company = own.Size.Mirror(home);
             for (int i=0;i<stops.Length;++i)
             {
                 var point=Vector2.Lerp(home,company,.29f+i*.22f);
@@ -953,7 +953,7 @@ namespace Siltline
         {
             int choice=-1;
             float best=float.PositiveInfinity;
-            var target=towns.Count>0 ? (home+Battlefield.Mirror(home))*.5f : Frontier;
+            var target=towns.Count>0 ? (home+own.Size.Mirror(home))*.5f : Frontier;
             for (int i=0;i<own.Sites.Count;i++)
             {
                 var site=own.Sites[i];
@@ -1024,7 +1024,7 @@ namespace Siltline
         bool TownWorks()
         {
             if (now<nextFortify || own.Works.Count!=0 || own.Supplies<Blueprint.Of(Works.MGNest).Cost) return false;
-            var enemy=Battlefield.Mirror(home);
+            var enemy=own.Size.Mirror(home);
             int choice=-1;
             float best=float.PositiveInfinity;
             for (int i=0;i<towns.Count;i++)
@@ -1406,7 +1406,7 @@ namespace Siltline
 
         // Open ground for people on foot near a point, reachable from `start`.
         bool Ground(Vector2 point,Vector2 start,out Vector2 at) =>
-            map.Routes.Nearest(Battlefield.Clamp(point),Travel.Foot,out at,6) && map.Routes.Reachable(at,start,Travel.Foot);
+            map.Routes.Nearest(own.Size.Clamp(point),Travel.Foot,out at,6) && map.Routes.Reachable(at,start,Travel.Foot);
 
         // The fire position: in sight of the target's near edge and within a
         // rifle's reach of it, on the side we come from (`from`), by cover and
@@ -1588,7 +1588,7 @@ namespace Siltline
             {
                 float angle=(first+sweep*k/steps)*Mathf.Deg2Rad;
                 var point=mark+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;
-                if (map.Routes.Nearest(Battlefield.Clamp(point),Travel.Foot,out var open,8)) swing.Add(open);
+                if (map.Routes.Nearest(own.Size.Clamp(point),Travel.Foot,out var open,8)) swing.Add(open);
             }
         }
 
@@ -2034,7 +2034,7 @@ namespace Siltline
             };
             if (g.Reply==OrderReply.Unreachable && FailedMove(g).HasValue && (post.point-point).sqrMagnitude<9)
                 point=anchor-(point-anchor);
-            point=Battlefield.Clamp(point);
+            point=own.Size.Clamp(point);
             if (map!=null && map.Routes.NearestReachable(g.Position,point,Travel.Foot,out var open,12)) point=open;
             coverage[g.Id]=(point,now+600);
             Task(g,new Direction(g.Id,Around(g,point),g.Role is Role.Sniper or Role.Drone?"Observe post":g.Role==Role.Mortar?"Mortar position":"Cover services"),now,200);
@@ -2565,7 +2565,7 @@ namespace Siltline
             var back=(home-anchor).sqrMagnitude>1 ? (home-anchor).normalized : -ahead;
             float lane=(slot%2==0 ? -1 : 1)*((slot+1)/2)*8;
             bool trailing=Trailing(vehicle,anchor);
-            var at=Battlefield.Clamp(anchor+back*(trailing ? 8 : 12)+Vector2.Perpendicular(back)*lane);
+            var at=own.Size.Clamp(anchor+back*(trailing ? 8 : 12)+Vector2.Perpendicular(back)*lane);
             if (map!=null && map.Routes.NearestReachable(vehicle.Position,at,Travel.Wheel,out var road,12)) at=road;
             bool refresh=trailing && (vehicle.Destination-at).sqrMagnitude>12*12;
             Task(vehicle,new Direction(vehicle.Id,at,reason),tick,refresh?100:200,refresh);

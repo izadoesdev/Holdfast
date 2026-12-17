@@ -831,7 +831,7 @@ namespace Siltline
                 {
                     // A loaded truck can start a job even before a pickup opens.
                     if (driver!=null) continue;
-                    distance+=Battlefield.Width+Battlefield.Height;
+                    distance+=Map.Width+Map.Height;
                 }
                 if (distance<best) { best=distance; closest=site; }
             }
@@ -850,7 +850,7 @@ namespace Siltline
                 var (stock,capacity)=g.ReportedSupply;
                 float distance=PickupFirst(stock,capacity,g.Position,source,target)?
                     (g.Position-source.Position).magnitude+leg:(g.Position-to).magnitude;
-                if (stock<MinimumLoad(target) && stock+ReportedSurplus(source)<MinimumLoad(target)) distance+=Battlefield.Width+Battlefield.Height;
+                if (stock<MinimumLoad(target) && stock+ReportedSurplus(source)<MinimumLoad(target)) distance+=Map.Width+Map.Height;
                 if (distance<best) { best=distance; closest=g; }
             }
             return closest;
@@ -1229,7 +1229,7 @@ namespace Siltline
                 for (int slot=0;slot<3;slot++)
                 {
                     var bay=site.Position+normal*(edge+BayStandoff)+along*((slot==2 ? -1 : slot)*BaySpacing);
-                    if (!Battlefield.Inside(bay,2) || Map.Routes.InTrench(bay) ||
+                    if (!Map.Size.Inside(bay,2) || Map.Routes.InTrench(bay) ||
                         site.Host!=null && DistanceSquared(bay,site.Host.Door)<25) continue;
                     bays.Add(bay);
                 }

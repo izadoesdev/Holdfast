@@ -443,7 +443,9 @@ namespace Siltline
             district.SetParent(parent,false);
             land = new Landscape(game.Map,district,friendly);
             effects = new FieldEffects(game.Map,root,land);
-            footing = new Footing(root);
+            footing = new Footing(root,game.Map.Size);
+            lamps=new Texture2D(game.Map.Width,game.Map.Height,TextureFormat.RG16,false,true);
+            spill=new byte[2*game.Map.Width*game.Map.Height];
             faded = Resources.Load<Material>("Field/Faded");
             exposedRoom.SetColor("_BaseColor",new Color(.48f,.43f,.39f,1));
         }
@@ -2207,8 +2209,8 @@ namespace Siltline
         internal readonly List<Vector3> Stoves=new();
         internal static Transform Flue(Transform body,int index) => body.Find($"{body.name}_Flue{index}");
         bool lampsChanged=true, stovesChanged;
-        readonly Texture2D lamps=new(Battlefield.Width,Battlefield.Height,TextureFormat.RG16,false,true);
-        readonly byte[] spill=new byte[2*Battlefield.Width*Battlefield.Height];
+        readonly Texture2D lamps;
+        readonly byte[] spill;
 
         static bool HasLamp(Site site) => site.Type==Works.ForwardBase && site.Host==null;
 
@@ -2267,12 +2269,12 @@ namespace Siltline
                 // never mixes the ground with an uninitialised height.
                 float pad=reach+1;
                 int x0=Mathf.Max(0,Mathf.FloorToInt(at.x-pad)),y0=Mathf.Max(0,Mathf.FloorToInt(at.y-pad));
-                int x1=Mathf.Min(Battlefield.Width,Mathf.CeilToInt(at.x+pad));
-                int y1=Mathf.Min(Battlefield.Height,Mathf.CeilToInt(at.y+pad));
+                int x1=Mathf.Min(game.Map.Width,Mathf.CeilToInt(at.x+pad));
+                int y1=Mathf.Min(game.Map.Height,Mathf.CeilToInt(at.y+pad));
                 for (int y=y0;y<y1;y++)
                 {
                     float dy=y+.5f-at.y,along=dy*forward.y,across=dy*forward.x;
-                    int index=2*(y*Battlefield.Width+x0);
+                    int index=2*(y*game.Map.Width+x0);
                     for (int x=x0;x<x1;x++,index+=2)
                     {
                         if (spill[index]==0) spill[index+1]=height;

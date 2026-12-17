@@ -12,14 +12,14 @@ namespace Siltline.Editor
         [Serializable] sealed class Take { public string name; public int start, end; public bool once; }
         [Serializable] sealed class Timeline { public Take[] clips; }
 
-        [MenuItem("Siltline/Refresh field materials")]
+        [MenuItem("Holdfast/Refresh field materials")]
         public static void Prepare()
         {
             // Builds can run without CheckArt. Reject old bakes before shipping both copies.
             foreach (var name in new[] { "Icons", "Chart", "SnowChart", "Portraits" })
                 if (Resources.LoadAll<Texture2D>("Field/" + name).Length != 0)
                     throw new InvalidOperationException($"Loose HUD source in player resources: {name}");
-            foreach (string image in new[] { "HollowGround", "HollowCanopy", "Print", "Print_Free" })
+            foreach (string image in new[] { "HollowGround", "HollowCanopy", "RedSaltGround", "RedSaltCanopy", "Print", "Print_Free" })
                 PrepareTexture(image);
             PrepareGround();
             var wear = PrepareTexture("Wear");
@@ -147,8 +147,8 @@ namespace Siltline.Editor
             int size = Mathf.NextPowerOfTwo(Mathf.Max(width, height));
             bool npot = !Mathf.IsPowerOfTwo(width) || !Mathf.IsPowerOfTwo(height);
             bool normal = image == "Wear" || image.EndsWith("_Normal", StringComparison.Ordinal);
-            bool ground = image is "Ground" or "HollowGround";
-            bool alpha = !normal && !ground && image is not ("Canopy" or "HollowCanopy" or "Grit");
+            bool ground = image is "Ground" or "HollowGround" or "RedSaltGround";
+            bool alpha = !normal && !ground && image is not ("Canopy" or "HollowCanopy" or "RedSaltCanopy" or "Grit");
             bool cutout = atlas && !normal;
             var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
             bool hud = image is "Print" or "Print_Free";

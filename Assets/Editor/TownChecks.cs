@@ -13,7 +13,20 @@ namespace Siltline.Editor
 
         internal static string District(Vale layout)
         {
-            return Routes(new Skirmish(layout,new MatchRules(BattleMode.TownControl),17));
+            var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
+            if (layout.Id==Siltline.District.RedSalt)
+            {
+                var map=game.Map;
+                Require(map.Width==1280 && map.Height==1024 && !layout.HasRiver && !layout.Winter &&
+                    !game.Company.HasLab && !game.Rival.HasLab,"wrong desert survey or opening services");
+                foreach (var side in new[]{game.Company,game.Rival})
+                {
+                    Require(map.Routes.Nearest(side.Yard,Travel.Wheel,out var gate),"no road out of camp");
+                    foreach (var town in game.Towns)
+                        Require(map.Routes.Reachable(gate,town.Center,Travel.Wheel),"no vehicle route to "+town.Name);
+                }
+            }
+            return Routes(game);
         }
 
         internal static string OpenDistrict(Siltline.District id,bool winter)
@@ -51,8 +64,8 @@ namespace Siltline.Editor
             void CheckEntry(Force side,int index)
             {
                 var unit=game.Sections(side.Side)[index].Leader;
-                bool south=side.Yard.y<Battlefield.Height/2;
-                Require((south ? unit.Position.y<8 : unit.Position.y>Battlefield.Height-8) &&
+                bool south=side.Yard.y<map.Size.Height/2;
+                Require((south ? unit.Position.y<8 : unit.Position.y>map.Size.Height-8) &&
                     !side.Inbound.Reserved(unit.Position,1) && unit.Walking &&
                     (south ? unit.Goal.y>unit.Position.y : unit.Goal.y<unit.Position.y),
                     $"{id} wrong reinforcement lane at {unit.Position} on side {side.Side}");
@@ -164,7 +177,7 @@ namespace Siltline.Editor
                 "control covered the field as soon as unit counters appeared");
             float first=FieldHud.ControlFade(300,0,1f/60);
             float wide=FieldHud.ControlFade(300,first,1);
-            Require(first>0 && first<wide && wide==1 && FieldHud.ControlFade(Battlefield.Width,wide,1)==wide,
+            Require(first>0 && first<wide && wide==1 && FieldHud.ControlFade(FieldSize.Standard.Width,wide,1)==wide,
                 "control snapped on or faded away at district zoom");
             float returning=FieldHud.ControlFade(225,wide,1);
             Require(returning>0 && returning<wide && FieldHud.ControlFade(42,returning,1f/60)==0,

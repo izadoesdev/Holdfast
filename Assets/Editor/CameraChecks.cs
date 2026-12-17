@@ -7,7 +7,7 @@ namespace Siltline.Editor
     public static class CameraChecks
     {
         const float Dt = 1f/60;
-        static readonly Vector2 Middle = new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
+        static readonly Vector2 Middle = new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height)*.5f;
 
         static void GroundMesh()
         {
@@ -76,7 +76,7 @@ namespace Siltline.Editor
                     var field=district==District.Alder ? map : new Battlefield(Vale.Load(district));
                     var rig=new FieldCamera(lens,field);
                     var home=field.Layout.home;
-                    var enemy=Battlefield.Mirror(home);
+                    var enemy=field.Size.Mirror(home);
                     void CheckOpening()
                     {
                         var own=lens.WorldToViewportPoint(home.World(field.Elevation(home)));
@@ -95,8 +95,8 @@ namespace Siltline.Editor
                     River(field);
                     // No nearer ground can hide the highest point of the survey.
                     var crest=Vector3.negativeInfinity;
-                    for (int z=0;z<=Battlefield.Height;z++)
-                    for (int x=0;x<=Battlefield.Width;x++)
+                    for (int z=0;z<=field.Size.Height;z++)
+                    for (int x=0;x<=field.Size.Width;x++)
                     {
                         var at=new Vector2(x,z);
                         float height=field.Elevation(at);
@@ -235,7 +235,7 @@ namespace Siltline.Editor
                         bush.Far.GetIndexCount(0)<bush.Mesh.GetIndexCount(0),
                         "brush should thin out between field view and overview");
                 }
-                if (!Battlefield.Tree(p.model) || !Battlefield.Inside(p.Point)) continue;
+                if (!Battlefield.Tree(p.model) || !layout.Size.Inside(p.Point)) continue;
                 roots.Add(Matrix4x4.TRS(p.Point.World(0),Quaternion.Euler(0,p.yaw,0),Vector3.one*p.size));
                 if (!seen.Add((p.model,p.variety))) continue;
                 var tree=new Landscape.Kind(p);
@@ -298,7 +298,7 @@ namespace Siltline.Editor
                 {
                     var p=points[i].Ground();
                     int row=Mathf.RoundToInt(p.y);
-                    if (row<0 || row>Battlefield.Height) continue;
+                    if (row<0 || row>FieldSize.Standard.Height) continue;
                     Require(Mathf.Abs(flow[i].y-Mathf.Max(0,-field.Bed(p)))<.001f,"river depth left the bed");
                     Require(Mathf.Abs(p.x-flow[i].w-field.Layout.middle[row])<.001f,"piers left the channel");
                     if (flow[i].z>0) wakes.Add(row);
@@ -347,12 +347,12 @@ namespace Siltline.Editor
             const int size=Landscape.Size;
             var layout=field.Layout;
             var data=Landscape.GroundBuffer();
-            var ground=new float[Battlefield.Width];
-            var water=new float[Battlefield.Width];
+            var ground=new float[FieldSize.Standard.Width];
+            var water=new float[FieldSize.Standard.Width];
             var tile=new Mesh();
             try
             {
-                foreach (int edge in new[]{0,Battlefield.Height})
+                foreach (int edge in new[]{0,FieldSize.Standard.Height})
                 {
                     int direction=edge==0 ? -1 : 1;
                     for (int row=0;row<Landscape.ApronRows;row++)
@@ -488,7 +488,7 @@ namespace Siltline.Editor
             float aspect=rig.Lens.aspect, inset=rig.Inset, wide=rig.Span;
             rig.Lens.aspect=1.2f;
             rig.Steer(Dt,default);
-            var edge=new Vector2(Battlefield.Width,Middle.y).World(rig.Pivot);
+            var edge=new Vector2(FieldSize.Standard.Width,Middle.y).World(rig.Pivot);
             Require(rig.FieldViewport.Contains(rig.Lens.WorldToViewportPoint(edge)),
                 "narrowing the window cropped the district behind the drawer");
             float narrow=rig.Span;

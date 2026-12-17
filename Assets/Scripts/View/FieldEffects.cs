@@ -117,6 +117,9 @@ namespace Siltline
         internal FieldEffects(Battlefield map,Transform parent,Landscape land)
         {
             this.map = map;
+            Columns=map.Width/Bin;
+            Rows=map.Height/Bin;
+            firstPath=new int[Columns*Rows];
             swiftOrbits=SwiftOrbits(map);
             landscape=land;
             snow=land.Snow;
@@ -181,7 +184,7 @@ namespace Siltline
 
         // A ring of quads over the whole map: positions in one stream and
         // byte colours in another, so a mark rewrites only its own entries.
-        static void Ring(Mesh mesh,Vector3[] points,Color32[] tints)
+        void Ring(Mesh mesh,Vector3[] points,Color32[] tints)
         {
             int quads = points.Length/4;
             mesh.SetVertexBufferParams(points.Length,
@@ -197,8 +200,8 @@ namespace Siltline
                 triangles[t+3]=a; triangles[t+4]=a+2; triangles[t+5]=a+3;
             }
             mesh.triangles=triangles;
-            mesh.bounds = new Bounds(new Vector3(Battlefield.Width*.5f,0,Battlefield.Height*.5f),
-                new Vector3(Battlefield.Width+15,45,Battlefield.Height+14));
+            mesh.bounds = new Bounds(new Vector3(map.Width*.5f,0,map.Height*.5f),
+                new Vector3(map.Width+15,45,map.Height+14));
         }
 
         public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f,
@@ -549,11 +552,11 @@ namespace Siltline
         // the ground at each wingbeat would pitch the birds over every bank.
         static Vector3[] SwiftOrbits(Battlefield field)
         {
-            const int columns=Battlefield.Width/80, rows=Battlefield.Height/84;
+            int columns=field.Width/80, rows=field.Height/84;
             var centers=new Vector3[columns*rows];
             for (int i=0;i<centers.Length;i++)
             {
-                var at=new Vector2(39+80*(i%columns),(i/columns+.5f)*Battlefield.Height/rows);
+                var at=new Vector2(39+80*(i%columns),(i/columns+.5f)*field.Height/rows);
                 float ground=0;
                 for (int j=0;j<8;j++)
                 {
@@ -570,7 +573,7 @@ namespace Siltline
         // All flight paths use the game clock, including the staggered wingbeats.
         void BirdFlight(in AirView air,float time,float opacity)
         {
-            const float length=Battlefield.Height+80;
+            float length=map.Height+80;
             const float orbitRadius=SwiftAcross+6; // include lateral drift and lift
             for (int i=map.Layout.HasRiver ? 0 : 9;i<9+2*swiftOrbits.Length;i++)
             {
@@ -581,13 +584,13 @@ namespace Siltline
                 if (i<9)
                 {
                     float z=Mathf.Repeat(t*6.4f+(i/3)*length/3,length)-40;
-                    if (z<0 || z>=Battlefield.Height) continue;
+                    if (z<0 || z>=map.Height) continue;
                     int row=(int)z;
                     var river=map.Layout.middle;
                     float x=Mathf.Lerp(river[row],river[row+1],z-row)+3.4f*Mathf.Sin(bend);
                     p=new Vector3(x,6.8f+1.6f*Mathf.Sin(t*.72f+i),z);
                     ahead=new Vector3(river[row+1]-river[row]+.52f*Mathf.Cos(bend),0,1).normalized;
-                    fade*=Mathf.Clamp01(Mathf.Min(z,Battlefield.Height-z)*.08f);
+                    fade*=Mathf.Clamp01(Mathf.Min(z,map.Height-z)*.08f);
                 }
                 else
                 {
@@ -640,7 +643,7 @@ namespace Siltline
         const int WeatherSize=256;
         const float HalfTexel=.5f/WeatherSize;
         // Squared grade limits, full water level and fixed ground UV scale.
-        static readonly Vector4 RainRetention=new(.001f,.016f,.36f,1f/(Battlefield.Width+2*Battlefield.Border));
+        static readonly Vector4 RainRetention=new(.001f,.016f,.36f,1f/(FieldSize.Standard.Width+2*Battlefield.Border));
         static readonly Vector2 Downwind=Landscape.Breeze.Ground().normalized/WeatherSpan;
         static readonly float WeatherSpeed=Landscape.Breeze.magnitude/WeatherSpan;
 
@@ -915,7 +918,7 @@ namespace Siltline
                 float seed=x*.197f+z*.463f;
                 float age=Mathf.Repeat(time*.146f+Mathf.Sin(seed)*8,1);
                 var at=new Vector2(x+age*4.8f,z+1.7f*age+1.6f*Mathf.Cos(seed*5));
-                if (!Battlefield.Inside(at)) continue;
+                if (!map.Size.Inside(at)) continue;
                 float gust=Landscape.Gust(time,at.x,at.y);
                 float height=1.32f+.76f*Mathf.Sin(seed*13+time*1.37f)+.56f*gust;
                 var p=at.World(Mathf.Max(0,map.Elevation(at))+height);
@@ -2104,7 +2107,7 @@ namespace Siltline
                 var dir=new Vector3(fan.x,0,fan.z);
                 var p=wave.Center+dir*radius+shear;
                 var spot=p.Ground();
-                if (!Battlefield.Inside(spot) || map.Bridge(spot)) continue;
+                if (!map.Size.Inside(spot) || map.Bridge(spot)) continue;
                 float cut=map.CutWeight(spot);
                 p.y=map.Bed(spot)+Battlefield.Deformation(cut);
                 bool water=InRiver(p);

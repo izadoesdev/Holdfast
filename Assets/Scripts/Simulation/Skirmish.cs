@@ -17,7 +17,7 @@ namespace Siltline
     {
         public const float Step = .05f;
         public readonly Battlefield Map;
-        public readonly CommandPost Headquarters = new CommandPost { Net = new RadioNet() };
+        public readonly CommandPost Headquarters;
         public IReadOnlyList<Group> Groups => Headquarters.Units;
         public int Ticks { get; private set; }
         public float Seconds => Ticks * Step;
@@ -46,7 +46,7 @@ namespace Siltline
         bool PlayerSide(int side) => side>0 || Rules.Versus;
         Section Team(Group g) => Teams(g.Side)[g.Id];
 
-        internal readonly CommandPost ResidentDesk = new CommandPost();
+        internal readonly CommandPost ResidentDesk;
         public IReadOnlyList<Dispatch> ResidentLog => Winner == 0 ? null : ResidentDesk.Log;
         readonly Commander resident;
         bool residentActive;
@@ -64,6 +64,8 @@ namespace Siltline
         public Skirmish(Vale layout, MatchRules rules, int seed = 0)
         {
             Rules = rules;
+            Headquarters=new CommandPost(layout.Size) { Net=new RadioNet() };
+            ResidentDesk=new CommandPost(layout.Size);
             residentActive=!rules.Versus;
             if (rules.Versus)
             {
@@ -72,15 +74,23 @@ namespace Siltline
             }
             Map = new Battlefield(layout);
             Map.Routes.PrepareFoot();
+            CellWidth=Map.Width/3+4;
+            cells=new Person[CellWidth*(Map.Height/3+4)];
+            roadGrid=new RoadGrid(Map.Size);
+            Columns=Map.Width/Sector+1;
+            Rows=Map.Height/Sector+1;
+            sectors=new Person[Columns*Rows];
+            occupants=new byte[sectors.Length];
+            nearbySides=new byte[sectors.Length];
             if (rules.Towns)
             {
                 towns=new Town[Town.District(layout).Length];
                 for (int i=0;i<towns.Length;++i) towns[i]=new Town(Map,i);
             }
             var camp = layout.home;
-            var other = Battlefield.Mirror(camp);
-            Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry,rules.FactionFor(1));
-            Rival = new Force(-1,other,"FOB Thorn",163,layout.OpenCountry,rules.FactionFor(-1));
+            var other = Map.Size.Mirror(camp);
+            Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry,rules.FactionFor(1),Map.Size);
+            Rival = new Force(-1,other,"FOB Thorn",163,layout.OpenCountry,rules.FactionFor(-1),Map.Size);
             Company.Supplies = Rival.Supplies = rules.Supplies;
             sides = new[]{ Company, Rival };
             WarmNetwork();
@@ -117,7 +127,7 @@ namespace Siltline
             }
             OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
-            var direction=layout.OpenCountry ? (other.y>camp.y ? "northeast" : "southeast") : "east";
+            var direction=!layout.HasRiver ? (other.y>camp.y ? "northeast" : "southeast") : "east";
             if (rules.FreeTowns)
                 Headquarters.LogAt(0,rules.Towns ? "Free Towns / Ring the bell for volunteers. Park a command bus at the flag to keep it."
                     : "Free Towns / Utility pickup ready. Crews convert buildings 25% faster.");
@@ -811,7 +821,7 @@ namespace Siltline
                 site.Reporting=false;
                 site.Seen=true;
                 if (!desk.SiteReport(index,site.Type,location,occupied,at)) return;
-                desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Grid(location),true,location,at);
+                desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Map.Size.Grid(location),true,location,at);
             });
         }
 

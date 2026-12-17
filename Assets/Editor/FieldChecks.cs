@@ -11,7 +11,7 @@ namespace Siltline.Editor
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class FieldChecks
     {
-        [MenuItem("Siltline/Test FOB Alder")]
+        [MenuItem("Holdfast/Test FOB Alder")]
         // -check <Name> runs one field check, e.g. -check Battle.
         public static void Run() => RunChecks(Environment.GetCommandLineArgs(),prepared:false);
 
@@ -103,7 +103,7 @@ namespace Siltline.Editor
             FieldArt.Prepare();
             if (Array.IndexOf(args,"-check")>=0) RunChecks(args,prepared:true);
             int at=Array.IndexOf(args,"-buildOutput");
-            string output=at>=0 && at+1<args.Length ? args[at+1] : "Builds/Siltline.app";
+            string output=at>=0 && at+1<args.Length ? args[at+1] : "Builds/Holdfast.app";
             // Unity must import and compile for this target before the method
             // runs. Switching targets inside a batch method is too late.
             var target=EditorUserBuildSettings.activeBuildTarget;
@@ -204,6 +204,7 @@ namespace Siltline.Editor
         static void Decisions() => DecisionChecks.Run();
         static string Alder(Vale vale) => TownChecks.District(vale);
         static string Frostmill() => TownChecks.District(Vale.Load(true));
+        static string RedSalt() => TownChecks.District(Vale.Load(District.RedSalt));
         static string OpenDistricts() => TownChecks.OpenDistrict(District.DryHollow,false)+"; "+
             TownChecks.OpenDistrict(District.WhiteBasin,true);
         static string SurveyIsolation()
@@ -381,6 +382,7 @@ namespace Siltline.Editor
             Modes(vale);
             Towns(vale);
             OpenDistricts();
+            RedSalt();
             Difficulties(vale);
             string edges=Edges(vale);
             string formation=Formation(vale);
@@ -603,7 +605,7 @@ namespace Siltline.Editor
                 Require((rig.Focus-edge).magnitude>2,"stuck at the district edge");
 
                 // A slow trackpad scroll on a 120 Hz display zooms: it isn't noise.
-                rig.Center(new Vector2(Battlefield.Width,Battlefield.Height)*.5f);
+                rig.Center(new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height)*.5f);
                 float wide=rig.Span;
                 for (int i=0;i<60;i++) rig.Steer(1/120f,new CameraInput{Pointer=center,Wheel=.03f});
                 Require(Mathf.Abs(rig.Span/wide-Mathf.Exp(-.18f*1.8f))<.01f,$"slow trackpad scroll zoomed {rig.Span/wide:F3}");
@@ -1224,7 +1226,7 @@ namespace Siltline.Editor
             bool returning=false;
             // This carry crosses the whole valley. Allow the same travel time
             // per metre as the original 320 m wide map.
-            int returnTicks=6000*Battlefield.Width/320;
+            int returnTicks=6000*FieldSize.Standard.Width/320;
             for (int i=0;i<returnTicks && !alone.Recovered;i++)
             {
                 map.Routes.NewTick(i);
@@ -1240,7 +1242,7 @@ namespace Siltline.Editor
             var casualty2=new Section(0,1,Role.Line,"Patient",place,-1,isolated,20).Leader;
             casualty2.Wound(true);
             var blocked=new Section(1,1,Role.Medic,"Blocked",place+Vector2.right*9,-1,isolated,40).Leader;
-            for (int y=0;y<Battlefield.Height;y++) isolated.Routes.Block(new Vector2(24.5f,y+.5f),.6f,Travel.Foot);
+            for (int y=0;y<FieldSize.Standard.Height;y++) isolated.Routes.Block(new Vector2(24.5f,y+.5f),.6f,Travel.Foot);
             blocked.Assist(isolated,casualty2);
             Require(casualty2.Helper==null,"unreachable helper reserved the patient");
             var local=new Section(2,1,Role.Medic,"Local",place+Vector2.left,-1,isolated,60).Leader;
@@ -1668,7 +1670,7 @@ namespace Siltline.Editor
                 {
                     int count=0;
                     foreach (var p in map.props)
-                        if (p.model==plan.name && Battlefield.Inside(p.Point)) ++count;
+                        if (p.model==plan.name && FieldSize.Standard.Inside(p.Point)) ++count;
                     Require(count>0 && count*2==(map.Winter ? plan.frost : plan.alder).Length,
                         $"{map.Name} misplaced {plan.name} ({count} present)");
                     total+=count;
@@ -3379,7 +3381,7 @@ namespace Siltline.Editor
             float nearest=float.MaxValue;
             // Twelve minutes on the 320 m district: its three checkpoints and the
             // walk to the FOB stretch with the map, and so does the time allowed.
-            int ticks=20*720*Battlefield.Width/320;
+            int ticks=20*720*FieldSize.Standard.Width/320;
             int reached=-1;
             for (int t=0;t<ticks && game.Winner==0;t++)
             {
@@ -3431,7 +3433,7 @@ namespace Siltline.Editor
 
             float Roll() { seed^=seed<<13; seed^=seed>>17; seed^=seed<<5; return (seed&0xffffff)/16777216f; }
             int Pick(int n) => Mathf.Min(n-1,(int)(Roll()*n));
-            Vector2 Anywhere() => new Vector2(Roll()*(Battlefield.Width+40)-20,Roll()*(Battlefield.Height+40)-20);
+            Vector2 Anywhere() => new Vector2(Roll()*(FieldSize.Standard.Width+40)-20,Roll()*(FieldSize.Standard.Height+40)-20);
 
             bool Planned(Works type)
             {
@@ -3710,7 +3712,7 @@ namespace Siltline.Editor
             {
                 float angle=i*2.39996f, reach=i*.25f;
                 var p=near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
-                if (!Battlefield.Inside(p,radius+2) || !game.Map.Routes.Reachable(p,game.Map.Yard,Travel.Foot)) continue;
+                if (!game.Map.Size.Inside(p,radius+2) || !game.Map.Routes.Reachable(p,game.Map.Yard,Travel.Foot)) continue;
                 bool open=true;
                 for (int y=-(int)radius;y<=radius && open;y++)
                 for (int x=-(int)radius;x<=radius && open;x++)
@@ -4149,8 +4151,8 @@ namespace Siltline.Editor
             var range=new Skirmish(flat);
             // Open ground: clear of buildings and walls in every direction for 15 m.
             var point=Vector2.zero;
-            for (int y=40;y<Battlefield.Height-40 && point==Vector2.zero;y+=6)
-            for (int x=40;x<Battlefield.Width-40 && point==Vector2.zero;x+=6)
+            for (int y=40;y<FieldSize.Standard.Height-40 && point==Vector2.zero;y+=6)
+            for (int x=40;x<FieldSize.Standard.Width-40 && point==Vector2.zero;x+=6)
             {
                 var spot=new Vector2(x+.5f,y+.5f);
                 bool open=!range.Map.Sheltered(spot);
@@ -4209,7 +4211,7 @@ namespace Siltline.Editor
             var parked=game.StageCheck(1,Role.Hauler,at+new Vector2(14,12));
             // Reproduce the interlocking centres independently of where the river
             // sends the first pair. These start on the same axis on dry ground.
-            var center=new Vector2(Battlefield.Width/2+.5f,Battlefield.Height/2+.5f);
+            var center=new Vector2(FieldSize.Standard.Width/2+.5f,FieldSize.Standard.Height/2+.5f);
             var front=game.StageCheck(1,Role.Tank,center);
             var rear=game.StageCheck(1,Role.Tank,center-Vector2.right*2);
             Require(front.Leader.Position==center && rear.Leader.Position==center-Vector2.right*2,
@@ -4969,7 +4971,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(vale);
             var alder=game.Company.Yard;
-            var ahead=(new Vector2(Battlefield.Width,Battlefield.Height)*.5f-alder).normalized;
+            var ahead=(new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height)*.5f-alder).normalized;
             var across=Vector2.Perpendicular(ahead);
             var line=alder+ahead*18;
             for (int i=-3;i<3;i++) game.Map.Excavate(line+across*(i*4),line+across*((i+1)*4));
@@ -5098,7 +5100,7 @@ namespace Siltline.Editor
             Require(lab!=null,"no resident research lab");
             game.Rival.Supplies+=300;
             game.Rival.Personnel+=20;
-            var ahead=(new Vector2(Battlefield.Width,Battlefield.Height)*.5f-game.Rival.Yard).normalized;
+            var ahead=(new Vector2(game.Map.Size.Width,game.Map.Size.Height)*.5f-game.Rival.Yard).normalized;
             Vector2? found=null;
             for (int i=0;i<400 && found==null;i++)
             {

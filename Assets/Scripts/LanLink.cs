@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Earlier peers abandon a carry when the chosen clinic entrance closes.
-        internal const uint Protocol = 0x534C001F;
+        // Earlier peers only understand the four original surveys.
+        internal const uint Protocol = 0x534C0020;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;
@@ -309,7 +309,7 @@ namespace Siltline
             return Fail(e.SocketErrorCode switch
             {
                 SocketError.AddressAlreadyInUse when listener != null => "The LAN port is in use. Close the other lobby or app and host again.",
-                SocketError.AccessDenied => "Allow Siltline to use the local network, then try again.",
+                SocketError.AccessDenied => "Allow Holdfast to use the local network, then try again.",
                 SocketError.ConnectionRefused => "The host refused the connection. Check the lobby is open and the address is correct.",
                 SocketError.NetworkUnreachable or SocketError.HostUnreachable => "Cannot reach the other player",
                 SocketError.TimedOut when !Connected => "The host did not answer.",

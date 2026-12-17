@@ -344,7 +344,7 @@ namespace Siltline.Editor
             // A flat apron, an uphill grade and a second flat for a fresh cut.
             for (int z=137;z<=151;z++)
             for (int x=20;x<=53;x++)
-                layout.levels[z*(Battlefield.Width+1)+x]=150+25*Mathf.Clamp(x-33,0,8);
+                layout.levels[z*(FieldSize.Standard.Width+1)+x]=150+25*Mathf.Clamp(x-33,0,8);
             var map=new Battlefield(layout);
             ContactShade(map);
             VehicleContact(map);

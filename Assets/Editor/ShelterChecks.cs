@@ -124,7 +124,7 @@ namespace Siltline.Editor
             var corner=new Vector2(1.5f,1.5f);
             var outer=corner-Vector2.right;
             CheckCorner(corner,outer);
-            CheckCorner(Battlefield.Mirror(corner),Battlefield.Mirror(outer));
+            CheckCorner(FieldSize.Standard.Mirror(corner),FieldSize.Standard.Mirror(outer));
 
             void CheckCorner(Vector2 point,Vector2 obstacle)
             {

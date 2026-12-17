@@ -1,4 +1,4 @@
-# Siltline for desktop browsers
+# Holdfast for desktop browsers
 
 Unzip the entire folder. In a terminal beside `index.html`, run
 `python3 serve_web.py` (Windows: `py -3 serve_web.py`). Open

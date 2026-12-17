@@ -53,7 +53,7 @@ namespace Siltline.Editor
             Require(game.Company.Count==ours+1 && game.Rival.Count==theirs+1,"Blocked map entry: "+role);
             var west=game.Sections(1)[ours];
             var east=game.Sections(-1)[theirs];
-            Require(west.Role==role && west.Position.x<8 && east.Role==role && east.Position.x>Battlefield.Width-8,
+            Require(west.Role==role && west.Position.x<8 && east.Role==role && east.Position.x>FieldSize.Standard.Width-8,
                 "Reinforcement missed its map edge: "+role);
             float fromWest=west.Position.x, fromEast=east.Position.x;
             for (int i=0;i<4*Production.TicksPerSecond;i++)
@@ -286,11 +286,11 @@ namespace Siltline.Editor
             for (int i=1;i<80;i++) game.Tick();
             Require(group.Activity=="Scouting","Idle team did not launch");
             var corner=new Vector2(2,2);
-            var previous=Skirmish.DroneLoop(corner,0);
+            var previous=game.DroneLoop(corner,0);
             for (int i=1;i<=64;i++)
             {
-                var at=Skirmish.DroneLoop(corner,i*Mathf.PI/32);
-                Require(Battlefield.Inside(at) && (at-previous).sqrMagnitude>1,"Drone stuck on board edge");
+                var at=game.DroneLoop(corner,i*Mathf.PI/32);
+                Require(FieldSize.Standard.Inside(at) && (at-previous).sqrMagnitude>1,"Drone stuck on board edge");
                 previous=at;
             }
             var visitor=game.StageCheck(-1,Role.Medic,team.DronePoint);

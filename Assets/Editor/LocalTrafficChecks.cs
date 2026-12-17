@@ -55,7 +55,7 @@ namespace Siltline.Editor
             var traffic=new List<RoadUser>();
             for (int i=0;i<100;i++)
             {
-                var at=new Vector2((i*97+.5f)%Battlefield.Width,(i*53+.5f)%Battlefield.Height);
+                var at=new Vector2((i*97+.5f)%FieldSize.Standard.Width,(i*53+.5f)%FieldSize.Standard.Height);
                 var driver=new SupplyRun(at).Driver;
                 driver.Begin(at,Vector2.right,i%3!=0,at,1);
                 traffic.Add(driver);
@@ -64,11 +64,11 @@ namespace Siltline.Editor
             for (int pass=0;pass<3;pass++)
             {
                 grid.Build(traffic);
-                for (int y=0;y<=Battlefield.Height;y+=RoadGrid.Range)
-                for (int x=0;x<=Battlefield.Width;x+=RoadGrid.Range)
+                for (int y=0;y<=FieldSize.Standard.Height;y+=RoadGrid.Range)
+                for (int x=0;x<=FieldSize.Standard.Width;x+=RoadGrid.Range)
                 for (int i=0;i<4;i++)
                 {
-                    var p=Battlefield.Clamp(new Vector2(x+(i%2-.5f)*.1f,y+(i/2-.5f)*.1f));
+                    var p=FieldSize.Standard.Clamp(new Vector2(x+(i%2-.5f)*.1f,y+(i/2-.5f)*.1f));
                     int link=grid.First(p);
                     for (int j=0;j<traffic.Count;j++)
                     {

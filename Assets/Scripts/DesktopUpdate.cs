@@ -509,7 +509,7 @@ namespace Siltline
         internal sealed class ArchiveBusy : IOException
         {
             internal ArchiveBusy(IOException cause) :
-                base("Close other copies of Siltline and check the updates folder permissions.",cause) { }
+                base("Close other copies of Holdfast and check the updates folder permissions.",cause) { }
         }
 
         // The helper reopens the archive after hashing it. Keep other copies from

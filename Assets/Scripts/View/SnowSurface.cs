@@ -10,10 +10,10 @@ namespace Siltline
     // events. Only allocate the strips that have actually felt a contact.
     internal sealed class SnowSurface : System.IDisposable
     {
-        const int Size=Landscape.Size, Across=Battlefield.Width/Size, Down=Battlefield.Height/Size;
+        const int Size=Landscape.Size;
         // A contact centred inside the field can extend onto the surrounding ground.
-        const int Columns=Across+2, Count=Columns*(Down+2);
-        static int Index(int x,int z) => (z+1)*Columns+x+1;
+        readonly int Across,Down,Columns;
+        int Index(int x,int z) => (z+1)*Columns+x+1;
         const int Scale=16, Pad=4, Side=Size*Scale+2*Pad;
         const int Strips=8, Lines=Side/Strips, Cells=Lines*Side;
         const float Margin=(float)Pad/Scale;
@@ -32,9 +32,9 @@ namespace Siltline
         }
 
         readonly Battlefield field;
-        readonly Patch[] patches=new Patch[Count];
-        readonly List<Patch> marked=new(Count);
-        readonly List<Patch> visible=new(Count);
+        readonly Patch[] patches;
+        readonly List<Patch> marked;
+        readonly List<Patch> visible;
         readonly Stack<Texture2D> spare=new();
         readonly MaterialPropertyBlock block=new();
         readonly NativeArray<byte> empty=new(Cells,Allocator.Persistent);
@@ -45,6 +45,12 @@ namespace Siltline
         internal SnowSurface(Battlefield field)
         {
             this.field=field;
+            Across=field.Width/Size;
+            Down=field.Height/Size;
+            Columns=Across+2;
+            patches=new Patch[Columns*(Down+2)];
+            marked=new(patches.Length);
+            visible=new(patches.Length);
             for (int z=-1;z<=Down;z++)
             for (int x=-1;x<=Across;x++)
                 patches[Index(x,z)]=new Patch { Origin=new Vector2(x*Size-Margin,z*Size-Margin) };
@@ -111,7 +117,7 @@ namespace Siltline
         internal bool Stamp(SnowMark kind,Vector2 at,Vector2 forward,float width,float length,
             float strength=1,float travel=0,float trackPitch=.26f)
         {
-            if (!field.Layout.Winter || !Battlefield.Inside(at) || field.Bridge(at) || field.Shore(at)<.28f ||
+            if (!field.Layout.Winter || !field.Size.Inside(at) || field.Bridge(at) || field.Shore(at)<.28f ||
                 field.Bed(at)<.15f || Landscape.BareSoil(field,at) ||
                 width<=0 || length<=0 || strength<=0) return false;
             forward=forward.sqrMagnitude>.0001f ? forward.normalized : Vector2.up;
@@ -248,7 +254,7 @@ namespace Siltline
 
         internal Vector3 Sample(Vector2 at)
         {
-            if (!Battlefield.Inside(at)) return default;
+            if (!field.Size.Inside(at)) return default;
             var patch=patches[Index((int)at.x/Size,(int)at.y/Size)];
             var local=(at-patch.Origin)*Scale;
             int j=(int)local.y;

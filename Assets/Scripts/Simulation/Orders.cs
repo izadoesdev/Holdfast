@@ -38,13 +38,6 @@ namespace Siltline
 
         bool Orderable(Group g) => Winner==0 && Registered(g) && g.Ready && g.Party<0;
 
-        public static string Grid(Vector2 at)
-        {
-            int column = Mathf.Clamp((int)(at.x*8/Battlefield.Width),0,7);
-            int row = Mathf.Clamp((int)((Battlefield.Height-at.y)*6/Battlefield.Height),0,5);
-            return $"{(char)('A'+column)}{row+1}";
-        }
-
         public string Location(Vector2 at) => Location(at,Viewer);
 
         static string KnownSiteName(Site site,int side) =>
@@ -59,11 +52,10 @@ namespace Siltline
                     if ((site.Position-at).sqrMagnitude < 9*9 && KnownSiteName(site,side) is string name) return name;
             foreach (var b in Map.Structures)
                 if ((b.Door-at).sqrMagnitude<2.5f || b.Contains(at)) return b.Name;
-            return Grid(at);
+            return Map.Size.Grid(at);
         }
 
-        internal static Vector2 MoveGoal(Vector2 at) =>
-            new Vector2(Mathf.Clamp(at.x,1.5f,Battlefield.Width-1.5f),Mathf.Clamp(at.y,1.5f,Battlefield.Height-1.5f));
+        internal Vector2 MoveGoal(Vector2 at) => Map.Size.Clamp(at,1.5f);
 
         // A point off the map means its edge; open water is refused.
         public bool Move(Group g, Vector2 at, bool run=false, Vector2 arrival=default) =>
@@ -548,7 +540,7 @@ namespace Siltline
                 {
                     float angle = (k+.5f*(ring%2))*Mathf.PI*2/count;
                     var p = at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*spacing*ring;
-                    if (!Battlefield.Inside(p,2) || !Map.Routes.Free(p,travel) || Taken(p)) continue;
+                    if (!Map.Size.Inside(p,2) || !Map.Routes.Free(p,travel) || Taken(p)) continue;
                     return p;
                 }
             }
@@ -797,7 +789,7 @@ namespace Siltline
         {
             var plan = Blueprint.Of(type);
             var f = Own;
-            if (!Battlefield.Inside(p,1)) return "Too close to the edge";
+            if (!Map.Size.Inside(p,1)) return "Too close to the edge";
             string error = AreaError(f,plan,p);
             if (error != null) return error;
             if (Map.Shore(p) < 1.3f || Map.Bridge(p,4)) return "Too near the water";
@@ -818,7 +810,7 @@ namespace Siltline
         internal string Placement(Force f, Works type, Vector2 at, float yaw,bool clearGrowth=true)
         {
             var plan = Blueprint.Of(type);
-            if (!Battlefield.Inside(at,plan.Radius+1)) return "Too close to the edge";
+            if (!Map.Size.Inside(at,plan.Radius+1)) return "Too close to the edge";
             string error = AreaError(f,plan,at);
             if (error != null) return error;
             // Explain the overlapping site before its blocked terrain cells.
@@ -913,7 +905,7 @@ namespace Siltline
                 {
                     float m=leg*k/steps;
                     var p = Vector2.Lerp(path[i-1],path[i],(float)k/steps);
-                    if (!Battlefield.Inside(p,1)) return "Too close to the edge";
+                    if (!Map.Size.Inside(p,1)) return "Too close to the edge";
                     // The area and enemy rules every few metres along the line.
                     if (walked+m-checkedAt >= 4 || i==path.Count-1 && k==steps)
                     {

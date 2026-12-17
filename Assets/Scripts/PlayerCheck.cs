@@ -297,7 +297,7 @@ namespace Siltline
                         district.Routes.Reachable(north,freightYard,Travel.Wheel)
                         ? null : "Blocked rail crossing at "+at);
                 }
-                for (int x=0;x<=Battlefield.Width;x++)
+                for (int x=0;x<=FieldSize.Standard.Width;x++)
                 {
                     var rail=Vale.Railway(x);
                     if (x>Vale.WestPier && x<Vale.EastPier) continue;
@@ -437,7 +437,7 @@ namespace Siltline
                 for (int i=0;i<12;i++) yield return null;
                 CheckOpening(field);
                 Save(lens,target,"AlderOpening");
-                foreach (var id in new[]{District.DryHollow,District.WhiteBasin})
+                foreach (var id in new[]{District.RedSalt,District.DryHollow,District.WhiteBasin})
                 {
                     field.Act(Action.Menu);
                     field.Act(Action.Leave);
@@ -463,24 +463,35 @@ namespace Siltline
                     while (field.Menu==Panel.Loading) yield return null;
                     for (int i=0;i<12;i++) yield return null;
                     var loaded=field.Game.Map.Layout;
-                    Require(loaded.Id==id && field.Game.Towns.Count==5 && field.Game.Company.HasLab &&
-                        !hud.HasPanelControl(Action.Blueprint,(int)Works.Research) &&
+                    Require(loaded.Id==id && field.Game.Towns.Count==5 && field.Game.Company.HasLab==loaded.OpenCountry &&
+                        (!loaded.OpenCountry || !hud.HasPanelControl(Action.Blueprint,(int)Works.Research)) &&
                         Shader.GetGlobalFloat("_Frostmill")== (loaded.Winter ? 1 : 0)
                         ? null : "Wrong deployed district, weather or research service on "+id);
                     CheckOpening(field);
                     Save(lens,target,id+"Opening");
-                    field.Act(Action.Research);
-                    yield return null;
-                    Require(hud.ResearchOpen && !hud.HasPanelControl(Action.Blueprint,(int)Works.Research)
-                        ? null : "Research unavailable on "+id);
-                    Save(lens,target,id+"Research");
-                    field.Act(Action.Research);
+                    if (loaded.OpenCountry)
+                    {
+                        field.Act(Action.Research);
+                        yield return null;
+                        Require(hud.ResearchOpen && !hud.HasPanelControl(Action.Blueprint,(int)Works.Research)
+                            ? null : "Research unavailable on "+id);
+                        Save(lens,target,id+"Research");
+                        field.Act(Action.Research);
+                    }
                     field.Rig.Overview();
                     for (int i=0;i<110;i++) yield return null;
                     Save(lens,target,id+"Overview");
                     field.Rig.Center(field.Game.Towns[2].Center,true);
                     for (int i=0;i<12;i++) yield return null;
                     Save(lens,target,id+"Centre");
+                    if (id==District.RedSalt)
+                    {
+                        var gate=field.Game.Towns[4].Center;
+                        field.Rig.Center(gate,true);
+                        for (int i=0;i<12;i++) yield return null;
+                        Require((field.Rig.Focus-gate).sqrMagnitude<1 ? null : "East Gate outside camera bounds");
+                        Save(lens,target,"RedSaltEastGate");
+                    }
                     field.Act(Action.Menu);
                     field.Act(Action.Restart);
                     field.Act(Action.Confirm);
@@ -492,7 +503,7 @@ namespace Siltline
                     CaptureTarget(lens,target);
                     small.Release();
                     Destroy(small);
-                    Require(field.Game.Map.Layout==loaded && field.Game.Company.HasLab
+                    Require(field.Game.Map.Layout==loaded && field.Game.Company.HasLab==loaded.OpenCountry
                         ? null : "Restart changed district "+id);
                 }
                 yield return WinterContacts(field,hud,lens,target);
@@ -1722,7 +1733,7 @@ namespace Siltline
                 int clear=game.Company.ResupplyReach+game.Company.TruckReach;
                 bool Clear(Vector2 at)
                 {
-                    if (at.x<8 || at.y<8 || at.x>Battlefield.Width-8 || at.y>Battlefield.Height-8) return false;
+                    if (at.x<8 || at.y<8 || at.x>FieldSize.Standard.Width-8 || at.y>FieldSize.Standard.Height-8) return false;
                     foreach (var site in f.Sites) if (!site.Lost && (site.Position-at).magnitude<clear) return false;
                     return true;
                 }
@@ -1893,7 +1904,7 @@ namespace Siltline
                         null : $"{role} map legend missing {distance}");
                     Require(hud.ShowsReach(distance,ReachSurface.Map) ? null : $"{role} district map missing {distance}");
                     field.Act(Action.Chart);
-                    rig.Center(Battlefield.Mirror(center),true);
+                    rig.Center(FieldSize.Standard.Mirror(center),true);
                     yield return null;
                     // Only Find drone fits the view in play. Use the same fit
                     // for the other field captures without changing F's meaning.
@@ -2278,7 +2289,7 @@ namespace Siltline
             foreach (var prop in game.Map.Layout.props)
             {
                 var at=prop.Point;
-                if (!Battlefield.Inside(at) || !kinds.Add(prop.model+" "+prop.variety)) continue;
+                if (!FieldSize.Standard.Inside(at) || !kinds.Add(prop.model+" "+prop.variety)) continue;
                 yield return Leg("see "+(prop.model+" "+prop.variety).Trim(),40,() => { rig.Center(at); rig.Inspect(at,false); });
             }
             var house=game.Structures.First(b=>b.Model=="Farm" && !b.Collapsed);
@@ -3077,7 +3088,7 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             field.Act(Action.Build);
             field.Act(Action.Blueprint,(int)Works.Research);
-            var far=Vector2.Lerp(home,Battlefield.Mirror(home),.36f);
+            var far=Vector2.Lerp(home,FieldSize.Standard.Mirror(home),.36f);
             field.Rig.Center(far);
             for (int i=0;i<6;i++) { Point(mouse,Screen(far)); yield return null; }
             var buildHud=FindAnyObjectByType<FieldHud>();
@@ -3688,7 +3699,7 @@ namespace Siltline
             field.Act(Action.Speed);
             int row=game.Map.Layout.bridges[0];
             foreach (int z in game.Map.Layout.bridges)
-                if (Mathf.Abs(z-Battlefield.Height/2)<Mathf.Abs(row-Battlefield.Height/2)) row=z;
+                if (Mathf.Abs(z-FieldSize.Standard.Height/2)<Mathf.Abs(row-FieldSize.Standard.Height/2)) row=z;
             var bridge=new Vector2(game.Map.Layout.middle[row],row);
             var home=game.Company.Yard;
             var thorn=game.Rival.Sites[0].Position;
@@ -3911,7 +3922,7 @@ namespace Siltline
         {
             var game=field.Game;
             var alder=game.Company.Sites[0].Position;
-            var ahead=(new Vector2(Battlefield.Width,Battlefield.Height)*.5f-alder).normalized;
+            var ahead=(new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height)*.5f-alder).normalized;
             var across=Vector2.Perpendicular(ahead);
             var guns=game.StageCheck(1,Role.Guard,alder+ahead*16+across*6);
             var rifles=game.StageCheck(1,Role.Line,alder+ahead*12-across*9);
@@ -5544,7 +5555,7 @@ namespace Siltline
             string map=game.Map.Layout.Winter ? "Frostmill" : "Alder";
             for (int i=0;i<1400 && (truck.State!=Freight.Homebound || !truck.OnMap);i++) game.Tick();
             Require(truck.State==Freight.Homebound && truck.OnMap ? null : "No departure");
-            for (int i=0;i<220 && Battlefield.Inside(truck.Position,6);++i) game.Tick();
+            for (int i=0;i<220 && FieldSize.Standard.Inside(truck.Position,6);++i) game.Tick();
             field.Rig.Center(truck.Position,true);
             for (int i=0;i<5;i++) yield return null;
             Save(lens,target,map+"Departure");
@@ -5946,7 +5957,7 @@ namespace Siltline
             {
                 var d=new Vector2(Mathf.Cos(k*Mathf.PI/12),Mathf.Sin(k*Mathf.PI/12));
                 var q=point+d*190;
-                if (q.x<12 || q.y<12 || q.x>Battlefield.Width-12 || q.y>Battlefield.Height-12) continue;
+                if (q.x<12 || q.y<12 || q.x>FieldSize.Standard.Width-12 || q.y>FieldSize.Standard.Height-12) continue;
                 if (!game.Map.Routes.Nearest(q,Travel.Foot,out var open,6) || !game.Map.ClearPlot(open,3)) continue;
                 tube=open;
                 toward=d;
@@ -6840,7 +6851,7 @@ namespace Siltline
             FieldGame.FocusOverride=true;
             int passed=0;
             var game=field.Game;
-            var middle=new Vector2(Battlefield.Width,Battlefield.Height)*.5f;
+            var middle=new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height)*.5f;
 
             void Need(bool ok,string what) { if (!ok) throw new Exception("Camera check: "+what); }
             void Keys(params UnityEngine.InputSystem.Key[] keys) =>
@@ -6872,7 +6883,7 @@ namespace Siltline
                 var at=rig.Lens.transform.position;
                 bool ok=float.IsFinite(rig.Focus.x) && float.IsFinite(rig.Focus.y) && float.IsFinite(rig.Span) &&
                     float.IsFinite(rig.Bearing) && float.IsFinite(at.x) && float.IsFinite(at.y) && float.IsFinite(at.z) &&
-                    rig.Focus.x>=0 && rig.Focus.y>=0 && rig.Focus.x<=Battlefield.Width && rig.Focus.y<=Battlefield.Height &&
+                    rig.Focus.x>=0 && rig.Focus.y>=0 && rig.Focus.x<=FieldSize.Standard.Width && rig.Focus.y<=FieldSize.Standard.Height &&
                     rig.Span>=4.29f && rig.Span<1000;
                 Need(ok,$"{label}: the view broke or left the map (focus {rig.Focus}, span {rig.Span}, bearing {rig.Bearing}, lens {at})");
             }
@@ -7220,7 +7231,7 @@ namespace Siltline
             yield return Calm("scroll during a glide");
 
             // 9. Zoom to both limits at the corners of the district, and pan into an edge.
-            foreach (var corner in new[]{ Vector2.zero,new Vector2(Battlefield.Width,Battlefield.Height),new Vector2(0,Battlefield.Height) })
+            foreach (var corner in new[]{ Vector2.zero,new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height),new Vector2(0,FieldSize.Standard.Height) })
             {
                 field.Rig.Center(corner);
                 yield return null;
@@ -7235,7 +7246,7 @@ namespace Siltline
                 Mouse(at);
                 yield return Calm($"zoom limits at {corner}");
             }
-            field.Rig.Center(new Vector2(Battlefield.Width,Battlefield.Height*.5f),true);
+            field.Rig.Center(new Vector2(FieldSize.Standard.Width,FieldSize.Standard.Height*.5f),true);
             var outward=Inward()==d ? UnityEngine.InputSystem.Key.A : d;
             Keys(outward,UnityEngine.InputSystem.Key.LeftShift);
             yield return Frames(90);
@@ -8143,8 +8154,8 @@ namespace Siltline
         internal const float OpenFieldRadius=12;
         internal Vector2 OpenField(Vector2 axis,System.Func<Vector2,bool> fits=null,bool district=false)
         {
-            int top=district ? Battlefield.Height-32 : 216;
-            int right=district ? Battlefield.Width-32 : 95;
+            int top=district ? FieldSize.Standard.Height-32 : 216;
+            int right=district ? FieldSize.Standard.Width-32 : 95;
             for (int z=47;z<top;z+=2)
             for (int x=32;x<right;x+=2)
             {
@@ -8339,7 +8350,7 @@ namespace Siltline
         {
             StageSecondDiggers();
             var west=Map.Layout.home;
-            var east=Battlefield.Mirror(west);
+            var east=FieldSize.Standard.Mirror(west);
             var targets=new System.Collections.Generic.List<Vector2>();
             for (int i=0;i<squads;i++)
             {
@@ -8373,7 +8384,7 @@ namespace Siltline
             Prebuild(Rival,Works.Bunkhouse);
             int row=Map.Layout.bridges[0];
             foreach (int z in Map.Layout.bridges)
-                if (Mathf.Abs(z-Battlefield.Height/2)<Mathf.Abs(row-Battlefield.Height/2)) row=z;
+                if (Mathf.Abs(z-FieldSize.Standard.Height/2)<Mathf.Abs(row-FieldSize.Standard.Height/2)) row=z;
             var bridge=new Vector2(Map.Layout.middle[row],row+.5f);
             var blueLine=new System.Collections.Generic.List<Section>();
             var redLine=new System.Collections.Generic.List<Section>();
@@ -8389,7 +8400,7 @@ namespace Siltline
             {
                 // Keep both convoys on the map, even at the narrow west bank.
                 // Offset the files between infantry rows and keep 9 m headway.
-                float rear=Mathf.Min(115,Mathf.Min(bridge.x,Battlefield.Width-bridge.x)-6);
+                float rear=Mathf.Min(115,Mathf.Min(bridge.x,FieldSize.Standard.Width-bridge.x)-6);
                 var back=new Vector2(rear-18+(i/2)*9,(i%2)*10-5);
                 var west=StageCheck(1,vehicles[i],bridge-back);
                 var east=StageCheck(-1,vehicles[i],bridge+back);

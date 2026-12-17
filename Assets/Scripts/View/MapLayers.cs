@@ -65,16 +65,17 @@ namespace Siltline
             return target==0 ? 0 : Mathf.MoveTowards(current,target,elapsed*10);
         }
 
-        const int Cell=4, Across=Battlefield.Width/Cell, Down=Battlefield.Height/Cell;
+        const int Cell=4;
+        int Across,Down;
         const int ReportLife=30*Production.TicksPerSecond, InspectReach=60, BorderLevel=128, SurveyTicks=5;
-        readonly Color32[] influence=new Color32[Across*Down];
-        readonly Color32[] fronts=new Color32[Across*Down];
+        Color32[] influence,fronts;
         sealed class ControlHistory
         {
-            internal readonly (byte own,byte foe)[] Claims=new (byte,byte)[Across*Down];
+            internal readonly (byte own,byte foe)[] Claims;
+            internal ControlHistory(int count) => Claims=new (byte,byte)[count];
             internal List<(int cell,int strength)> Seeds=new(256);
         }
-        readonly ControlHistory commandControl=new(), localControl=new();
+        ControlHistory commandControl,localControl;
         List<(int cell,int strength)> seeds=new(256);
         readonly int[] totals=new int[4];
         bool territoryDirty;
@@ -96,7 +97,20 @@ namespace Siltline
             control=default;
             lastControlTick=0;
             zoomControl=0;
-            System.Array.Clear(fronts,0,fronts.Length);
+            var map=Game.Map;
+            gridNames.Clear();
+            Across=map.Width/Cell;
+            Down=map.Height/Cell;
+            if (!territory || territory.width!=Across || territory.height!=Down)
+            {
+                if (territory) Destroy(territory);
+                territory=null;
+                influence=new Color32[Across*Down];
+                fronts=new Color32[influence.Length];
+                commandControl=new ControlHistory(influence.Length);
+                localControl=new ControlHistory(influence.Length);
+            }
+            else System.Array.Clear(fronts,0,fronts.Length);
             totalsBlend=-1;
             Shader.SetGlobalFloat(territoryWeight,0);
             if (!territory)
@@ -108,7 +122,6 @@ namespace Siltline
                 Shader.SetGlobalVector("_TerritoryRival",((Color)territoryEnemy).linear);
                 Shader.SetGlobalVector("_TerritoryDisputed",((Color)amber).linear);
             }
-            var map=Game.Map;
             for (int y=0;y<Down;y++)
             for (int x=0;x<Across;x++)
             {
@@ -119,14 +132,14 @@ namespace Siltline
                     map.OnRoad(p) ? 3 : 5+Mathf.Min(6,Mathf.RoundToInt(rise*3)));
             }
             foreach (var prop in map.Layout.props)
-                if (Battlefield.Tree(prop.model) && Battlefield.Inside(prop.Point))
+                if (Battlefield.Tree(prop.model) && map.Size.Inside(prop.Point))
                 {
                     ref byte cost=ref influence[CellAt(prop.Point)].b;
                     if (cost>=5 && cost<9) cost+=2;
                 }
         }
 
-        static int CellAt(Vector2 p) => Mathf.Clamp((int)p.y/Cell,0,Down-1)*Across+Mathf.Clamp((int)p.x/Cell,0,Across-1);
+        int CellAt(Vector2 p) => Mathf.Clamp((int)p.y/Cell,0,Down-1)*Across+Mathf.Clamp((int)p.x/Cell,0,Across-1);
 
         // Report strength falls by two units per metre at the source. Seed
         // the surrounding centres so motion within a cell moves the frontier.
@@ -445,9 +458,7 @@ namespace Siltline
             float top=r.y+236;
             Paint(new Rect(r.x,top,r.width,73),slate);
             Block(r.x,top,3,73,zoneInk[zone]);
-            int col=Mathf.Clamp((int)(point.x*8/Battlefield.Width),0,7);
-            int row=Mathf.Clamp((int)((Battlefield.Height-point.y)*6/Battlefield.Height),0,5);
-            Text(Join(columns[col],Number(row+1),"  /  ",zones[zone]),r.x+12,top+16,17,zoneInk[zone],Type.Heavy);
+            Text(Join(GridName(point),"  /  ",zones[zone]),r.x+12,top+16,17,zoneInk[zone],Type.Heavy);
             Text(Phrase("Within {0} m",InspectReach),r.xMax-10,top+16,14,quiet,align:Align.Right);
             Text(Join(own==1?"1 friendly group":Phrase("{0} friendly groups",own),
                 controlRevealed ? (foe==1?"   /   1 enemy":Phrase("   /   {0} enemies",foe)) :

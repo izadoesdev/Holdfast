@@ -214,7 +214,7 @@ namespace Siltline
                 if (airOffset.sqrMagnitude<.0001f) { airOffset=default; centering=false; }
             }
             var station=Game.Own.Air.Station;
-            airOffset=Battlefield.Clamp(station+Vector2.ClampMagnitude(airOffset,Skirmish.DroneRadius))-station;
+            airOffset=Game.Map.Size.Clamp(station+Vector2.ClampMagnitude(airOffset,Skirmish.DroneRadius))-station;
         }
 
         void AirShot()
@@ -223,7 +223,7 @@ namespace Siltline
             float time=(Sortie.Duration-air.End+AirTick)*Skirmish.Step;
             float angle=MenuMotion ? time*.095f : 0;
             float yaw=Rig.Bearing+Mathf.Sin(angle)*9;
-            var center=Battlefield.Clamp(air.Station+airOffset);
+            var center=Game.Map.Size.Clamp(air.Station+airOffset);
             var rotation=Quaternion.Euler(78+Mathf.Sin(angle*1.47f)*2,yaw,0);
             float response=MenuMotion && !Paused ?
                 Mathf.SmoothStep(-.66f,0,(Time.unscaledTime-irisOpened)/.32f) : 0;
@@ -242,7 +242,7 @@ namespace Siltline
                     float weight=Mathf.InverseLerp(.5f,.26f,edge)*(.53f+.47f*AirZoomFraction);
                     float kick=weight*Mathf.Exp(-9*age);
                     var jolt=new Vector2(.5f*Mathf.Sin(age*54),Mathf.Cos(age*38));
-                    center=Battlefield.Clamp(center+jolt*(AirSpan*.011f*kick));
+                    center=Game.Map.Size.Clamp(center+jolt*(AirSpan*.011f*kick));
                     response+=weight*(1.02f*Mathf.Exp(-38*age)-.6f*Mathf.Sin(Mathf.PI*age/.82f)*Mathf.Exp(-2.8f*age));
                     break;
                 }

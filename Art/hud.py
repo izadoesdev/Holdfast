@@ -95,6 +95,8 @@ def save(image, path):
 def maps():
     yield "Alder Reach", (1040,640), load(CHART,(640,512))
     yield "Frostmill", (1040,2732), load(SNOW_CHART,(560,448))
+    # The desert chart occupies the retired label shadow below the two map dots.
+    yield "RedSalt", (1696,832), load(ROOT/"Art"/"RedSalt.png",(1280,1024)).resize((340,272),Image.Resampling.LANCZOS)
     # FieldChart.Survey restores the 5:4 aspect at every zoom.
     for name,y in [("DryHollow",2732),("WhiteBasin",2960)]:
         image = load(ROOT/"Art"/(name+".png"))
@@ -265,11 +267,9 @@ def background():
     sheet = Image.new("RGBA",SIZE,CLEAR)
     draw = ImageDraw.Draw(sheet)
     draw.rectangle((2,599,17,615),fill="white")
-    # Dot, circular border and a soft mask for map labels and unobtrusive shadows.
+    # Dot and circular border.
     draw.ellipse((1700,650,1828,778),fill="white")
     draw.ellipse((1850,650,1978,778),outline="white",width=11)
-    for j in range(256):
-        draw.line((1700,840+j,2020,840+j),fill=(255,255,255,round(255*(1-j/255)**1.67)))
     return sheet
 
 

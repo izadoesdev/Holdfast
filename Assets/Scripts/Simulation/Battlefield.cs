@@ -8,7 +8,31 @@ using UnityEngine;
 namespace Siltline
 {
     // Saved district IDs. Keep the two original choices at 0 and 1.
-    public enum District { Alder, Frostmill, DryHollow, WhiteBasin }
+    public enum District { Alder, Frostmill, DryHollow, WhiteBasin, RedSalt }
+
+    // A preview, a previous match and a new match can coexist while loading.
+    // Keep their metre grids independent. Default construction is the original survey.
+    public readonly struct FieldSize
+    {
+        readonly bool large;
+        public FieldSize(District district) => large=district==District.RedSalt;
+        public static FieldSize Standard => default;
+        public int Width => large ? 1280 : 640;
+        public int Height => large ? 1024 : 512;
+        public Vector2 Center => new(Width*.5f,Height*.5f);
+        public Vector2 Mirror(Vector2 p) => new(Width-p.x,Height-p.y);
+        public bool Inside(Vector2 p,float margin=0) =>
+            p.x>=margin && p.x<Width-margin && p.y>=margin && p.y<Height-margin;
+        public Vector2 Clamp(Vector2 p,float margin=.5f) =>
+            new(Mathf.Clamp(p.x,margin,Width-margin),Mathf.Clamp(p.y,margin,Height-margin));
+
+        public string Grid(Vector2 at)
+        {
+            int column=Mathf.Clamp((int)(at.x*8/Width),0,7);
+            int row=Mathf.Clamp((int)((Height-at.y)*6/Height),0,5);
+            return $"{(char)('A'+column)}{row+1}";
+        }
+    }
 
     [Serializable]
     public sealed class Vale
@@ -30,6 +54,7 @@ namespace Siltline
         public int[] bridges, levels;
         public string roads;
         [NonSerialized] public District Id;
+        public FieldSize Size => new(Id);
         public bool Winter => Id is District.Frostmill or District.WhiteBasin;
         public bool OpenCountry => Id is District.DryHollow or District.WhiteBasin;
         public bool HasRiver => middle.Length!=0;
@@ -38,6 +63,7 @@ namespace Siltline
         {
             District.Alder=>"Alder Reach", District.Frostmill=>"Frostmill",
             District.DryHollow=>"Dry Hollow", District.WhiteBasin=>"White Basin",
+            District.RedSalt=>"Red Salt",
             _=>throw new ArgumentOutOfRangeException(nameof(id))
         };
         internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,158.5f);
@@ -73,7 +99,7 @@ namespace Siltline
             new(185,155,1.48f),new(234,140,.57f),new(272,152,1.54f),
             new(305,146,3.06f),new(344,157,1.35f),new(405,185,.72f),
             new(444,182,2.43f),new(480,179,1.04f),new(546,153,3.7f),
-            new(596,174,4.16f),new(Battlefield.Width,170,3.2f)
+            new(596,174,4.16f),new(FieldSize.Standard.Width,170,3.2f)
         };
 
         internal static Vector3 Railway(float x)
@@ -144,12 +170,12 @@ namespace Siltline
             var map=JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>(path).text);
 #endif
             map.Id=id;
-            if (map.levels.Length!=(Battlefield.Width+1)*(Battlefield.Height+1) ||
-                (map.HasRiver ? map.middle.Length!=Battlefield.Height+1 : map.bridges.Length!=0 || !map.OpenCountry) ||
+            if (map.levels.Length!=(map.Size.Width+1)*(map.Size.Height+1) ||
+                (map.HasRiver ? map.middle.Length!=map.Size.Height+1 : map.bridges.Length!=0 || !(map.OpenCountry || id==District.RedSalt)) ||
                 map.halfWidth.Length!=map.middle.Length)
                 throw new InvalidOperationException("Wrong terrain dimensions in "+path);
             if (id==District.Frostmill) map.BuildStation();
-            if (!map.OpenCountry) Architecture.Populate(map);
+            if (map.HasRiver) Architecture.Populate(map);
             return map;
         }
 
@@ -159,7 +185,7 @@ namespace Siltline
         void BuildStation()
         {
             var lanes=Convert.FromBase64String(roads);
-            const int stride=Battlefield.Width+1;
+            int stride=Size.Width+1;
             var lots=new List<Prop>(props.Length);
             var trees=new List<Prop>();
             foreach (var p in props)
@@ -179,7 +205,7 @@ namespace Siltline
             for (int z=street.yMin;z<street.yMax;z++)
             for (int x=street.xMin;x<street.xMax;x++)
             {
-                int i=z*Battlefield.Width+x;
+                int i=z*Size.Width+x;
                 lanes[i>>3]|=(byte)(1<<(i&7));
             }
             void Lot(string model,int x,int z,int yaw)
@@ -221,7 +247,7 @@ namespace Siltline
             }
             // Feather cuttings and embankments into the same height grid
             // used for walking and construction. Leave the river bed intact.
-            for (int x=0;x<=Battlefield.Width;x++)
+            for (int x=0;x<=Size.Width;x++)
             {
                 if (x>WestPier && x<EastPier) continue;
                 var rail=Railway(x);
@@ -332,13 +358,15 @@ namespace Siltline
 
     public sealed class Battlefield
     {
-        public const int Width = 640, Height = 512;
+        public readonly FieldSize Size;
+        public int Width => Size.Width;
+        public int Height => Size.Height;
         internal const int Border = 32; // Surveyed land beyond the playable area.
         public const float DeckHeight = 1.24f;
         internal static readonly Vector3 Breeze=new(1.24f,0,.45f);
         internal readonly List<SmokeCloud> Smoke=new(8);
         public readonly Vale Layout;
-        public readonly Routes Routes = new Routes();
+        public readonly Routes Routes;
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
         internal readonly List<TrenchHub> TrenchHubs = new();
         public readonly List<Structure> Structures = new List<Structure>();
@@ -373,7 +401,7 @@ namespace Siltline
                     foreach (var wall in Walls) Top=Mathf.Max(Top,wall.top);
             }
         }
-        readonly SightCell[] sight=new SightCell[Width*Height];
+        readonly SightCell[] sight;
         int sightRevision=1;
         internal int SightRevision => sightRevision;
         // All changes to the sight grid invalidate previously traced lines,
@@ -384,27 +412,28 @@ namespace Siltline
             tileTops[Tile(cell%Width,cell/Width)]=float.PositiveInfinity;
             return ref sight[cell];
         }
-        readonly ushort[,] fences = new ushort[Width*2,Height*2];
+        readonly ushort[,] fences;
         // Remaining scenery a job can clear, by 16 m cell, so starting a job
         // looks only at the ground round it, never at every tuft on the map.
-        const int GrowthCell = 16, GrowthColumns = Width/GrowthCell;
-        readonly List<Vale.Prop>[] growth = new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
+        const int GrowthCell = 16;
+        int GrowthColumns => Width/GrowthCell;
+        readonly List<Vale.Prop>[] growth;
         internal readonly List<(Vale.Prop prop,int tick,int side,Vector2 direction)> Cleared = new();
         internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
             model.StartsWith("Aspen",StringComparison.Ordinal);
-        readonly bool[,] cover = new bool[Width*2,Height*2];
+        readonly bool[,] cover;
         readonly byte[] roads;
-        const int Stride=Width+1;
-        readonly float[] surface = new float[Stride*(Height+1)];
+        int Stride => Width+1;
+        readonly float[] surface;
         // The highest the ground can stand anywhere in each one-metre cell: its
         // highest corner or a bridge deck, plus the most a trench's spoil
         // raises it. A sight line above it needs no exact height there.
         const float Spoil = .23f;
-        const int TileShift=2, TileSize=1<<TileShift, TileCount=(Width/TileSize)*(Height/TileSize);
-        readonly bool[] dugTiles = new bool[TileCount];
-        readonly float[] tileTops = new float[TileCount];
-        readonly bool[] crossingRows = new bool[Height];
-        static int Tile(int x,int z) => (z>>TileShift)*(Width/TileSize)+(x>>TileShift);
+        const int TileShift=2, TileSize=1<<TileShift;
+        readonly bool[] dugTiles;
+        readonly float[] tileTops;
+        readonly bool[] crossingRows;
+        int Tile(int x,int z) => (z>>TileShift)*(Width/TileSize)+(x>>TileShift);
 
         // Cell ceilings already include the full spoil allowance. Only edits
         // to scenery and walls can change a tile's bound, in either direction.
@@ -419,12 +448,24 @@ namespace Siltline
         }
 
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
-        readonly float[,] brush = new float[Width * 2 + 1, Height * 2 + 1];
+        readonly float[,] brush;
         bool hasExcavation;
 
         public Battlefield(Vale layout)
         {
             Layout = layout;
+            Size=layout.Size;
+            Routes=new Routes(Size);
+            int tileCount=(Width/TileSize)*(Height/TileSize);
+            sight=new SightCell[Width*Height];
+            fences=new ushort[Width*2,Height*2];
+            growth=new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
+            cover=new bool[Width*2,Height*2];
+            surface=new float[Stride*(Height+1)];
+            dugTiles=new bool[tileCount];
+            tileTops=new float[tileCount];
+            crossingRows=new bool[Height];
+            brush=new float[Width * 2 + 1, Height * 2 + 1];
             foreach (int bridge in layout.bridges)
                 for (int row=Mathf.Max(0,bridge-5);row<=Mathf.Min(Height-1,bridge+4);row++)
                     crossingRows[row]=true;
@@ -467,7 +508,7 @@ namespace Siltline
                 sight[z*Width+x] = new SightCell(high+Spoil);
             }
             BlockSite(layout.home, 6);
-            BlockSite(Mirror(layout.home), 6);
+            BlockSite(Size.Mirror(layout.home), 6);
             BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
             BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
             for (int i=0;i<layout.relays.Length;i++) BlockSite(layout.relays[i],3.6f,footprint:i==0 || i==2);
@@ -491,8 +532,8 @@ namespace Siltline
             var enterable = new List<Vale.Prop>();
             foreach (var prop in layout.props)
             {
-                if (Structure.Enterable(prop.model) && Inside(prop.Point)) enterable.Add(prop);
-                if (!Inside(prop.Point)) continue;
+                if (Structure.Enterable(prop.model) && Size.Inside(prop.Point)) enterable.Add(prop);
+                if (!Size.Inside(prop.Point)) continue;
                 if (prop.model is "Tuft" or "Brush" or "SplitRail" or "Waypost" || Tree(prop.model))
                 {
                     int cell = (int)prop.z/GrowthCell*GrowthColumns+(int)prop.x/GrowthCell;
@@ -521,10 +562,10 @@ namespace Siltline
             // On a clear plateau the nearest free cells around the FOB tie.
             // Give each route the same inward-facing start on its own apron.
             var apron=layout.home;
-            if (layout.OpenCountry) apron+=(Mirror(apron)-apron).normalized*8;
+            if (!layout.HasRiver) apron+=(Size.Mirror(apron)-apron).normalized*8;
             Routes.Nearest(apron,Travel.Foot,out var yard);
             Yard = yard;
-            Routes.Nearest(Mirror(apron),Travel.Foot,out var opposite);
+            Routes.Nearest(Size.Mirror(apron),Travel.Foot,out var opposite);
             Opposite = opposite;
             foreach (var building in Structures)
             {
@@ -553,7 +594,7 @@ namespace Siltline
                 for (int n=-7;n<=7;n++)
                 {
                     var p=at+step*n;
-                    if (!Inside(p)) continue;
+                    if (!Size.Inside(p)) continue;
                     ref ushort count=ref fences[(int)(p.x*2),(int)(p.y*2)];
                     count=checked((ushort)(count+(remove ? -1 : 1)));
                     Routes.Scenery(p,1.67f,Travel.Wheel,remove);
@@ -639,7 +680,7 @@ namespace Siltline
             var wall=new[]{(building:b,top)};
             foreach (var point in b.FootprintCells())
             {
-                if (!Inside(point)) continue;
+                if (!Size.Inside(point)) continue;
                 ref var cell=ref EditSight((int)point.y*Width+(int)point.x);
                 // Share the same entry unless two footprints touch this cell.
                 if (cell.Walls==null || cell.Walls.Length==1 && cell.Walls[0].building==b) cell.Walls=wall;
@@ -671,12 +712,6 @@ namespace Siltline
             }
         }
 
-        public static Vector2 Mirror(Vector2 p) => new Vector2(Width - p.x, Height - p.y);
-        public static bool Inside(Vector2 p, float margin = 0) =>
-            p.x >= margin && p.x < Width-margin && p.y >= margin && p.y < Height-margin;
-        public static Vector2 Clamp(Vector2 p) =>
-            new Vector2(Mathf.Clamp(p.x, .5f, Width-.5f), Mathf.Clamp(p.y, .5f, Height-.5f));
-
         public void BlockSite(Vector2 center, float radius, float high = 3.3f, bool footprint=false)
         {
             Routes.Block(center, radius + .55f, Travel.Foot);
@@ -703,7 +738,7 @@ namespace Siltline
             for (float x = -width*.5f; x <= width*.5f+.01f; x += .7f)
             {
                 var p = Footprint.ToWorld(new Vector2(x,z),center,yaw);
-                if (!Inside(p)) continue;
+                if (!Size.Inside(p)) continue;
                 Routes.Block(p,.75f,Travel.Foot);
                 Routes.Block(p,1.9f,Travel.Wheel);
                 ref var cell=ref EditSight((int)p.y*Width+(int)p.x);
@@ -711,7 +746,7 @@ namespace Siltline
             }
         }
 
-        public bool Rail(Vector2 p) => Inside(p) && RailInside(p);
+        public bool Rail(Vector2 p) => Size.Inside(p) && RailInside(p);
         bool RailInside(Vector2 p) => fences[(int)(p.x*2),(int)(p.y*2)]!=0;
 
         public bool CrossesRail(Vector2 p,Vector2 travel)
@@ -726,7 +761,7 @@ namespace Siltline
 
         internal bool OnRoad(Vector2 p)
         {
-            if (roads==null || !Inside(p)) return false;
+            if (roads==null || !Size.Inside(p)) return false;
             int cell=(int)p.y*Width+(int)p.x;
             return (roads[cell>>3] & (1<<(cell&7)))!=0;
         }
@@ -734,7 +769,7 @@ namespace Siltline
         internal bool NearBarrier(Vector2 p)
         {
             // The margin covers all eight probes, even at the map corners.
-            if (!Inside(p,1.4f)) return false;
+            if (!Size.Inside(p,1.4f)) return false;
             if (RailInside(p+Vector2.right*.85f) || RailInside(p-Vector2.right*.85f) ||
                 RailInside(p+Vector2.up*.85f) || RailInside(p-Vector2.up*.85f)) return true;
             return !Routes.FreeInside(p+Vector2.right*1.24f,Travel.Foot) ||
@@ -996,7 +1031,7 @@ namespace Siltline
         // Absolute endpoint heights can be reused across the motion snapshot.
         internal bool ClearViewAt(Vector2 a,float start,Vector2 b,float end,float density=SightDensity,Structure from=null,Structure into=null)
         {
-            bool edge=!Inside(a) || !Inside(b);
+            bool edge=!Size.Inside(a) || !Size.Inside(b);
             if (density==SightDensity && !edge)
                 return a.Equals(b) || ClearCells(a,start,b,end,from,into);
             int steps=Mathf.CeilToInt((b-a).magnitude*density);
@@ -1197,7 +1232,7 @@ namespace Siltline
         }
 
         public bool PassableGoal(Vector2 p, Travel mode) =>
-            Inside(p) && (Shore(p)>.28f || Bridge(p));
+            Size.Inside(p) && (Shore(p)>.28f || Bridge(p));
 
         public float Natural(Vector2 p) => Bridge(p) ? DeckHeight : Bed(p);
 
@@ -1229,7 +1264,7 @@ namespace Siltline
 
         public float CutWeight(Vector2 p)
         {
-            if (!hasExcavation || !Inside(p) || !dugTiles[Tile((int)p.x,(int)p.y)]) return 0;
+            if (!hasExcavation || !Size.Inside(p) || !dugTiles[Tile((int)p.x,(int)p.y)]) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
             return Mathf.Lerp(Mathf.Lerp(brush[i,j], brush[i+1,j], x-i),
@@ -1252,7 +1287,7 @@ namespace Siltline
         {
             float cut=CutWeight(p);
             onFloor=cut>=TrenchFloor;
-            return cut>1.09f || (Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
+            return cut>1.09f || (Size.Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
         }
 
         public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)
@@ -1275,7 +1310,7 @@ namespace Siltline
             for (int i = 0; i <= steps; ++i)
             {
                 var p = Vector2.Lerp(a, b, i/(float)steps);
-                if (!Inside(p, .5f)) continue;
+                if (!Size.Inside(p, .5f)) continue;
                 if (type == Works.Wire) { Routes.Block(p, .8f, Travel.Foot); continue; }
                 Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.9f, Travel.Wheel);
                 if (type != Works.Sandbags) continue;
@@ -1295,7 +1330,7 @@ namespace Siltline
 
         public bool ClearPlot(Vector2 p, float radius)
         {
-            if (!Inside(p, radius + 1)) return false;
+            if (!Size.Inside(p, radius + 1)) return false;
             int size = Mathf.CeilToInt(radius);
             for (int z = -size; z <= size; ++z)
             for (int x = -size; x <= size; ++x)

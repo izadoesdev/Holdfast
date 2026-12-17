@@ -837,16 +837,17 @@ namespace Siltline
         const float FloorTolerance=Structure.Upstairs*.5f;
         // This coarse index includes windows and vehicles, unlike the
         // much finer foot-traffic grid. Pad queries for movement within a tick.
-        const int Sector=24, Columns=Battlefield.Width/Sector+1, Rows=Battlefield.Height/Sector+1;
-        readonly Person[] sectors=new Person[Columns*Rows];
+        const int Sector=24;
+        readonly int Columns, Rows;
+        readonly Person[] sectors;
         // Skip whole cells of healthy allies on short glances and on routine
         // observations. A casualty still needs a friendly visitor.
         const byte CompanyPresent=1, RivalPresent=2, NeedsAid=4;
-        readonly byte[] occupants=new byte[Columns*Rows];
+        readonly byte[] occupants;
         // A short glance spans less than a sector, including movement and
         // window offsets. Flag the surrounding sectors once per occupied side.
-        readonly byte[] nearbySides=new byte[Columns*Rows];
-        static int SectorAt(Vector2 at) => (int)at.y/Sector*Columns+(int)at.x/Sector;
+        readonly byte[] nearbySides;
+        int SectorAt(Vector2 at) => (int)at.y/Sector*Columns+(int)at.x/Sector;
         static byte Opponents(int side) => side>0 ? RivalPresent : CompanyPresent;
         int indexed=-1, visibleAt=-1, visibleSide;
         List<Person> visible => Picture(Viewer).Contacts;
@@ -1338,7 +1339,7 @@ namespace Siltline
                 if (mate.Team.Side==p.Team.Side && !mate.Team.Isolated && !mate.Team.Safe &&
                     DistanceSquared(mate.Position,at)<25) return false;
             float angle=Roll()*Mathf.PI*2;
-            at=Battlefield.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
+            at=Map.Size.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
             var building=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
             p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
             var landing=at.World(Map.Elevation(at)+(building!=null ? enemy.FloorHeight : 0)+.12f);
