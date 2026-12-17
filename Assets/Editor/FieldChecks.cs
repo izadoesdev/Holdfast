@@ -1359,7 +1359,7 @@ namespace Siltline.Editor
             int sustained=Hits(a)+Hits(b);
             Require(opening<a.People.Length && (sustained-opening)*2>=a.People.Length,$"equal sections: {opening} wounds at 5s, {sustained} at 40s");
             var close=Encounter(18,out _,out var defenders);
-            bool thrown=false,reacted=false,offCenter=false;
+            bool thrown=false,offCenter=false;
             int last=-1;
             for (int i=0;i<240;i++)
             {
@@ -1374,9 +1374,15 @@ namespace Siltline.Editor
                         foreach (var p in defenders.People) nearest=Mathf.Min(nearest,(p.Position-g.Landing.Ground()).magnitude);
                         offCenter=nearest>.01f;
                     }
-                foreach (var p in defenders.People)
-                    reacted|=p.DiveUntil>close.Ticks || last>=0 && p.FlinchTick==last+Grenade.Flight;
             }
+            // A scattered throw can land behind the bank or be interrupted.
+            // Send one down the open trench to test the reaction on the landing tick.
+            var warning=Encounter(18,out var throwers,out var packed);
+            foreach (var p in throwers.People) p.NextRound=int.MaxValue;
+            foreach (var p in packed.People) p.NextRound=int.MaxValue;
+            warning.LaunchGrenade(throwers.Leader,packed.Leader,packed.Destination);
+            for (int i=0;i<Grenade.Flight;i++) warning.Tick();
+            bool reacted=packed.People.Any(p=>p.DiveUntil>warning.Ticks || p.FlinchTick==warning.Ticks);
             // A packed trench can have no safe landing. Exercise the full
             // dive separately where neither shoulder is against a wall.
             var clear=Encounter(18,out _,out var outside,false);

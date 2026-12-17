@@ -749,6 +749,10 @@ namespace Siltline
             Check(hud.SupplyOpen && field.Paused,"supplies did not open the supply map");
             Input(Key.M);
             yield return null;
+            Input();
+            yield return null;
+            Frame(Panel.Field);
+            Check(!hud.ExpandedMap,"supply map stayed open");
             yield return FieldClick(Action.Town,3);
             for (int i=0;i<24;i++) yield return null;
             Check(hud.OpenPanel!=Action.ToggleScore && Vector2.Distance(field.Rig.Focus,game.Towns[3].Center)<1 &&

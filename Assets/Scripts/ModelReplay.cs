@@ -39,6 +39,9 @@ namespace Siltline
                 output.Write(jpg,0,jpg.Length);
             }
 
+            // An end-of-frame re-render would lose the one-frame instanced scenery.
+            public void Still(string name) => SavePixels(pixels,name);
+
             public void Frame(Vector3 center,float size)
             {
                 if (samples++%2!=0) return;

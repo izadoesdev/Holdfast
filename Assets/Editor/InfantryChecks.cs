@@ -1012,7 +1012,7 @@ namespace Siltline.Editor
                 Frame(upstairs.Position,0);
                 Check((view.Member(group,upstairs.Slot)-outside).sqrMagnitude<.01f,"overview returned the casualty upstairs");
 
-                var survivor=residents.People[2];
+                var survivor=residents.People[1];
                 survivor.Position=survivor.Previous=farm.Door;
                 Check(survivor.Hold(game.Map,farm,1),"survivor refused entry");
                 int entryTick=farm.DoorFreeAt;
@@ -1035,10 +1035,10 @@ namespace Siltline.Editor
                 Frame(survivor.Position,0);
                 Check((view.Member(group,survivor.Slot)-outside).sqrMagnitude<.01f,"overview retained the upper floor");
 
-                var entrant=residents.People[1];
+                var entrant=game.StageCheck(1,Role.Line,farm.Door).Leader;
                 entrant.Position=entrant.Previous=farm.Door;
                 entrant.Health=Condition.Injured;
-                residents.OrderedStance=Stance.Stand;
+                entrant.Team.OrderedStance=Stance.Stand;
                 Check(entrant.Hold(game.Map,farm,1),"wounded sentry refused entry");
                 entryTick=farm.DoorFreeAt+1;
                 entrant.Suppress(farm.Door+Vector2.right*5,.08f,entryTick);

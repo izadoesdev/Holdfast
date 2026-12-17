@@ -375,13 +375,14 @@ namespace Siltline
                     if (field.Paused) field.Act(Action.Pause);
                     var battle=field.Game;
                     var crossing=battle.Towns[2].Center;
-                    var bazaar=crossing+new Vector2(-18,5);
-                    field.Rig.Frame(bazaar,14);
-                    for (int i=0;i<12;i++) yield return null;
-                    Save(lens,target,"SaltMarketHall");
+                    var bazaar=crossing+new Vector2(-20,9);
+                    field.Rig.Frame(bazaar,16);
                     // The freight road passes the hall. Infantry approach through the south gate.
                     var truck=battle.StageCheck(1,Role.Hauler,crossing+new Vector2(-22,-1));
                     var foot=battle.StageCheck(1,Role.Line,crossing+new Vector2(2,-11));
+                    // Let the local sight picture settle before the camera starts moving.
+                    for (int i=0;i<90;i++) yield return null;
+                    Save(lens,target,"SaltMarketHall");
                     Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) &&
                         battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ?
                         null : "Salt Market approaches blocked");
@@ -389,10 +390,10 @@ namespace Siltline
                     for (int i=0;i<240;i++)
                     {
                         float t=Mathf.SmoothStep(0,1,i/239f);
-                        field.Rig.Frame(Vector2.Lerp(bazaar,crossing+Vector2.right*5,t),14+8*t);
+                        field.Rig.Frame(Vector2.Lerp(bazaar,crossing+Vector2.right*5,t),16+6*t);
                         yield return null;
                         yield return market.Record(true);
-                        if (i==120) Save(lens,target,"SaltMarketCrossing");
+                        if (i==120) market.Still("SaltMarketCrossing");
                     }
                     Time.captureFramerate=60;
                     Require(truck.Position.x>crossing.x && foot.Position.y>crossing.y ?
@@ -5416,7 +5417,8 @@ namespace Siltline
             using var film=DetailFilm.Open(lens,target,close ? "BurstClose" : "BurstField");
             // Show both zooms on the same street, with nearby roofs for scale and shadow.
             var market=game.Map.Size.Center;
-            var center=film!=null && game.Map.ClearPlot(market,4) ? market-right*3 : game.OpenField(right);
+            bool street=film!=null && game.Map.ClearPlot(market,4);
+            var center=street ? market-Vector2.right*2 : game.OpenField(right);
             var squad=game.StageCheck(1,Role.Line,center);
             for (int i=0;i<squad.People.Length;i++)
             {
@@ -5427,19 +5429,30 @@ namespace Siltline
             var focus=center+right*1.8f;
             if (film!=null && !close) field.Rig.Center(focus,true);
             else field.Rig.Frame(focus,12);
-            for (int i=0;i<(film==null ? 12 : 30);i++)
+            void Still(string name)
+            {
+                if (film!=null) film.Still(name);
+                else Save(lens,target,name);
+            }
+            if (film!=null)
+            {
+                Time.captureFramerate=30;
+                for (int i=0;i<45;i++) yield return null;
+            }
+            for (int i=0;i<(film==null ? 12 : 15);i++)
             {
                 yield return null;
-                if (film!=null) yield return film.Record();
+                if (film!=null) yield return film.Record(true);
             }
-            Save(lens,target,"BurstBefore");
+            Still("BurstBefore");
             var subject=squad.People[0];
-            var shot=StageBurst(game,subject,subject.Position-right,right);
+            // The camera diagonal crosses the bazaar. Fire down the open freight road.
+            var shot=StageBurst(game,subject,subject.Position-right,street ? Vector2.right : right);
             int age=-1;
             for (int frame=0;frame<360 && age<64;frame++)
             {
                 yield return null;
-                yield return film?.Record() ?? posed;
+                yield return film?.Record(true) ?? posed;
                 int now=game.Ticks-shot.LandingTick;
                 bool visible=field.View.HasPressureFront(shot.LandingTick);
                 if (now<0)
@@ -5451,33 +5464,35 @@ namespace Siltline
                 age=now;
                 if (age==0)
                 {
-                    Require(visible && subject.InjuryTick==shot.LandingTick ? null : "Near miss and impact out of sync");
-                    Save(lens,target,"BurstFlash");
+                    Require(visible && subject.InjuryTick==shot.LandingTick ? null :
+                        $"Near miss at {shot.Impact} due {shot.LandingTick}, wave {visible}, injury {subject.InjuryTick} at {subject.Position}");
+                    Still("BurstFlash");
                 }
-                if (age==2) Save(lens,target,"BurstFragments");
+                if (age==2) Still("BurstFragments");
                 if (age==5)
                 {
                     foreach (var p in squad.People)
                         if (p.Mobile && p.DiveUntil>game.Ticks)
                             Require(p.Stance==Stance.Prone && !p.Ready(game.Ticks) ? null : "Active during knockdown");
-                    Save(lens,target,"BurstWave");
+                    Still("BurstWave");
                 }
                 if (age==20)
                 {
                     Require(visible ? null : "Wave vanished in the first second");
-                    Save(lens,target,"BurstDust");
+                    Still("BurstDust");
                 }
             }
             Require(age>=64 ? null : "Blast replay did not advance");
             Require(!field.View.HasPressureFront(shot.LandingTick) ? null : "Pressure front never settled");
-            Save(lens,target,"BurstAfter");
+            Still("BurstAfter");
             // The smoke keeps moving after the pressure front has settled.
             if (film!=null)
                 for (int i=0;i<6*Time.captureFramerate;i++)
                 {
                     yield return null;
-                    yield return film.Record();
+                    yield return film.Record(true);
                 }
+            Time.captureFramerate=60;
         }
 
         // Isolate the receiving vehicle from firing flashes. Stage the
@@ -8844,20 +8859,25 @@ namespace Siltline
             {
                 Capture(camera,buffer,pixels,captureHud);
                 inspect?.Invoke(pixels);
-                string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
-                if (jpg) { File.WriteAllBytes(dest,pixels.EncodeToJPG(92)); return; }
-
-                // Only native rendering and the readback need the Unity thread.
-                var data=pixels.GetRawTextureData<byte>();
-                var format=pixels.graphicsFormat;
-                uint w=(uint)pixels.width,h=(uint)pixels.height;
-                writing.GetAwaiter().GetResult();
-                if (rgb==null || rgb.Length!=data.Length) rgb=new byte[data.Length];
-                data.CopyTo(rgb);
-                var bytes=rgb;
-                writing=Task.Run(()=>File.WriteAllBytes(dest,ImageConversion.EncodeArrayToPNG(bytes,format,w,h)));
+                SavePixels(pixels,name,jpg);
             }
             finally { Destroy(pixels); }
+        }
+
+        static void SavePixels(Texture2D pixels,string name,bool jpg=false)
+        {
+            string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
+            if (jpg) { File.WriteAllBytes(dest,pixels.EncodeToJPG(92)); return; }
+
+            // Only native rendering and the readback need the Unity thread.
+            var data=pixels.GetRawTextureData<byte>();
+            var format=pixels.graphicsFormat;
+            uint w=(uint)pixels.width,h=(uint)pixels.height;
+            writing.GetAwaiter().GetResult();
+            if (rgb==null || rgb.Length!=data.Length) rgb=new byte[data.Length];
+            data.CopyTo(rgb);
+            var bytes=rgb;
+            writing=Task.Run(()=>File.WriteAllBytes(dest,ImageConversion.EncodeArrayToPNG(bytes,format,w,h)));
         }
     }
 }
