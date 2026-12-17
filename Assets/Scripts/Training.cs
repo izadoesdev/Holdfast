@@ -140,7 +140,7 @@ namespace Siltline
             return Lesson switch
             {
                 Step.Look => Panned ? "Pan complete. Zoom next." : Zoomed ? "Zoom complete. Pan next." : "Home returns to base.",
-                Step.Select => play.First==null ? "Infantry can take and hold ground." : "Change your selection to continue.",
+                Step.Select => HasUnit ? "You can click the same squad again." : "Infantry can take and hold ground.",
                 Step.Move => HasUnit ? "The dotted line shows your order." : "Select an available unit first.",
                 Step.Recruit => play.Display.RecruitProgress(),
                 Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
@@ -168,11 +168,6 @@ namespace Siltline
             foreach (var unit in play.Game.OwnDesk.Units)
             {
                 if (!unit.Stats.Human || unit.ReportedAt<0 || !play.Game.CanOrder(unit)) continue;
-                if (Lesson==Step.Select && play.Selection.Count==1 && unit==play.First)
-                {
-                    available??=unit;
-                    continue;
-                }
                 if (unit.Role==Role.Line && !unit.Busy) return unit;
                 if (available==null || available.Busy && !unit.Busy) available=unit;
             }
@@ -218,6 +213,12 @@ namespace Siltline
         internal bool Zoomed { get; private set; }
         Vector2 focus;
         readonly HashSet<Group> preselected=new();
+
+        // A deliberate tap can pick the same squad we started with.
+        internal void Picked(Group group)
+        {
+            if (Active && HasUnit) preselected.Remove(group);
+        }
 
         // Boarding replaces the selected passengers with their transport.
         internal void SelectionPruned(Group group)
