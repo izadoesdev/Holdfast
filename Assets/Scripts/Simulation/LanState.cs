@@ -142,6 +142,9 @@ namespace Siltline
                 h.Add(b.Id); h.Add(b.BuiltBy); h.Add(b.Side); h.Add(b.Inside); h.Add(b.Fortification);
                 if (b.BuiltBy!=0) { h.Add(b.Center); h.Add(b.Yaw); }
                 h.Add(b.Integrity); h.Add(b.PendingDamage); h.Add(b.BreakOrigin); h.Add(b.DoorFreeAt);
+                // Rounding can hide a change of floor plan or which side of a doorway broke.
+                h.Add(b.Stage);
+                if (b.CanAdapt) h.Add(b.DoorRemains);
                 if (!Crewed(b)) continue;
                 // A HUD query can materialize the default crew record.
                 crews.TryGetValue(b,out var crew);
@@ -284,6 +287,7 @@ namespace Siltline
                 Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
                 Add(report.Building); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
+                Add(report.Strain); Add(report.Pinned); Add(report.UnderFire);
                 if (report.PostOrder>=0)
                 {
                     Add(report.PostOrder); Add(report.TrenchPost); Add(report.AtTrench); Add(report.HeldUp);
@@ -328,6 +332,7 @@ namespace Siltline
                 Add(s.Surrendered); Add(s.BreakingSince); Add(s.EntryLostUntil); Add(s.Reserve); Add(s.TransferUntil);
                 Add(g.Issued); Add(g.Acknowledged); Add(g.ReportedAt); Add(g.Position); Add(g.Destination);
                 Add(g.Garrison); Add(g.Present); Add(g.Dead); Add(g.Busy); Add(g.EnRoute); Add((int)g.Reply);
+                Add(g.Contact); Add(g.UnderFire); Add(g.PinnedDown); Add(g.LastFireReport);
                 Order(g.Details); Order(s.Accepted);
                 Add(s.LastOrder); Add(s.LastReceived); Add(s.NextReport); Add(s.FreeChannel); Add(s.Radio);
                 Add(s.Destination); Add(s.Heading); Add(s.ArrivalOrder); Add(s.MarchOrder); Add(s.RunOrder); Add(s.TrenchOrder);

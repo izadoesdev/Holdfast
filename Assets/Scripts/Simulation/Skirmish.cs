@@ -884,7 +884,11 @@ namespace Siltline
                 var post=Desk(f.Side);
                 Mix(post.Fatalities);
                 foreach (var c in post.Contacts.Values) { Mix(c.Key); Mix(c.At); Real(c.Position.x); Real(c.Position.y); }
-                foreach (var g in post.Units) { Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); Mix(g.LeaderSlot); }
+                foreach (var g in post.Units)
+                {
+                    Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); Mix(g.LeaderSlot);
+                    Mix(g.Contact?1:0); Mix(g.UnderFire?1:0); Mix(g.PinnedDown?1:0); Mix(g.LastFireReport);
+                }
                 foreach (var s in Teams(f.Side))
                 {
                     Mix(s.Stats.OrderId); Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
@@ -904,7 +908,11 @@ namespace Siltline
                     if (s.Mission!=null) { Real(s.Mission.Offset.x); Real(s.Mission.Offset.y); Mix(s.Mission.Rounds); }
                 }
             }
-            foreach (var b in Structures) { Real(b.Integrity); Real(b.PendingDamage); Mix(b.Inside); Mix(b.Fortification); }
+            foreach (var b in Structures)
+            {
+                Real(b.Integrity); Real(b.PendingDamage); Mix(b.Inside); Mix(b.Fortification);
+                Real(b.BreakOrigin.x); Real(b.BreakOrigin.y);
+            }
             foreach (var p in people)
             {
                 Real(p.Position.x); Real(p.Position.y); Real(p.Facing.x); Real(p.Facing.y);

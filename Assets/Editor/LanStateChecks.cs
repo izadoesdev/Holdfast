@@ -608,6 +608,32 @@ namespace Siltline.Editor
             ++enemy.Ammo;
             Require(Synced(),"restoring ammunition did not restore agreement");
 
+            var guard=a.Groups[0];
+            guard.PinnedDown=true;
+            Require(!Synced() && a.StateHash()!=b.StateHash(),"missed a pin on the command net");
+            guard.PinnedDown=false;
+            guard.UnderFire=true;
+            Require(!Synced() && a.StateHash()!=b.StateHash(),"missed a change in supply approach safety");
+            guard.UnderFire=false;
+
+            Require(Synced(),"a cleared warning still affected the command net");
+
+            // The same rounded integrity can describe two different damage stages.
+            var house=a.Structures[0];
+            var peer=b.Structures[0];
+            var original=house.BreakOrigin;
+            house.Integrity=.7499f;
+            peer.Integrity=.75f;
+            Require(!Synced(),"rounded away a change of damage stage");
+            house.Integrity=peer.Integrity=.6f;
+            house.BreakOrigin=house.Doorway+Vector2.right*1.999f;
+            peer.BreakOrigin=peer.Doorway+Vector2.right*2.001f;
+            Require(!house.DoorRemains && peer.DoorRemains && !Synced() && a.StateHash()!=b.StateHash(),
+                "peers disagreed on whether a door blocks shots");
+            house.Integrity=peer.Integrity=1;
+            house.BreakOrigin=peer.BreakOrigin=original;
+            Require(Synced() && a.StateHash()==b.StateHash(),"restoring reports and masonry did not restore agreement");
+
             var goal=a.Towns[0].Center;
             var squad=a.Groups[2];
             var move=new BattleOrder(Request.Move,squad){ Point=goal, Heading=Vector2.left };
