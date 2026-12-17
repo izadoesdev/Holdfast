@@ -860,9 +860,19 @@ namespace Siltline.Editor
             carrier.Assist(map,fallen,tick:next);
             carrier.Step(map,next);
             Check(fallen.Duty==Duty.Evacuated && fallen.Aid==0,"treated on the bank or credited aid at pickup");
-            for (int t=next+1;t<=next+100 && carrier.Walking;t++) carrier.Step(map,t);
-            Check(fallen.Duty==Duty.Recovering && map.CutWeight(fallen.Position)>=Battlefield.TrenchFloor,
-                "carrier reached the floor but left the patient on the bank");
+            var refuge=carrier.Destination;
+            for (int t=next+1;t<=next+100 && carrier.Walking;t++)
+            {
+                // KeepsTrench checks the whole step from the previous tick.
+                carrier.Previous=carrier.Position;
+                carrier.CheckPassage(map.Routes);
+                carrier.Step(map,t);
+            }
+            Check(!carrier.Walking && carrier.Position==refuge,
+                $"carrier stopped at {carrier.Position} before reaching {refuge}");
+            Check(fallen.Duty==Duty.Recovering,$"patient remained {fallen.Duty} after arrival");
+            Check(map.CutWeight(fallen.Position)>=Battlefield.TrenchFloor,
+                $"carrier reached {refuge} but left the patient on the bank at {fallen.Position}");
             Check(fallen.Aid==0 && fallen.AidFingerprint(next)!=beforePickup,
                 "a completed drop-off looked like a fresh pickup before treatment");
         }
