@@ -1468,6 +1468,62 @@ def small_download(platform, archive, hashes=digest, reuse=False):
         raise Failure(f"cannot prepare smaller download: {error}") from error
 
 
+def desktop_download(platform, archive, hashes=digest, reuse=False):
+    """Produce the player-facing download without renaming assets expected by older games."""
+    mac = platform == "mac"
+    dest = archive.with_name("Holdfast-Mac.dmg" if mac else "Holdfast-Windows.exe")
+    inputs = {archive: hashes(archive), Path(__file__): hashes(Path(__file__))}
+    if not mac:
+        script = ROOT/"Tools"/"Holdfast.nsi"
+        icon = ROOT/"Assets"/"Editor"/"Holdfast.png"
+        inputs.update({script: hashes(script), icon: hashes(icon)})
+
+    def write(pending):
+        tmp = pending.parent
+        if mac:
+            disk = tmp/"disk"
+            subprocess.run(["ditto", "-x", "-k", archive, disk], check=True)
+            app = (disk/"Siltline.app").rename(disk/"Holdfast.app")
+            verify_mac_player(app)
+            info = plistlib.loads((app/"Contents/Info.plist").read_bytes())
+            if info.get("CFBundleName") != "Holdfast" or info.get("CFBundleIconFile") != "PlayerIcon.icns":
+                raise Failure("the Mac download needs the Holdfast name and player icon")
+            shutil.copyfile(app/"Contents/Resources/PlayerIcon.icns", disk/".VolumeIcon.icns")
+            (disk/"Applications").symlink_to("/Applications")
+            # Creating a volume copies its contents but drops the source folder's Finder flags.
+            writable, mount = tmp/"writable.dmg", tmp/"mounted"
+            subprocess.run(["hdiutil", "create", "-quiet", "-volname", "Holdfast", "-format", "UDRW",
+                            "-fs", "HFS+", "-srcfolder", disk, writable], check=True)
+            subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-noautoopen",
+                            "-mountpoint", mount, writable], check=True)
+            try:
+                subprocess.run(["SetFile", "-a", "C", mount], check=True)
+            finally:
+                subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
+            subprocess.run(["hdiutil", "convert", "-quiet", writable, "-format", "ULMO", "-o", pending], check=True)
+            subprocess.run(["hdiutil", "verify", "-quiet", pending], check=True)
+        else:
+            game = tmp/"Holdfast"
+            with zipfile.ZipFile(archive) as packed:
+                packed.extractall(game)
+            # Unity finds the data directory by the basename of its executable.
+            for suffix in (".exe", "_Data"):
+                (game/("Siltline"+suffix)).rename(game/("Holdfast"+suffix))
+            version = player_setting("bundleVersion")
+            if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+                raise Failure("Windows downloads require a three-part game version")
+            subprocess.run(["sips", "-s", "format", "ico", "-Z", "256", icon, "--out", tmp/"Holdfast.ico"],
+                           check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["makensis", "-NOCD", "-V2", "-DVERSION="+version, script], cwd=tmp, check=True)
+            subprocess.run(["7zz", "t", pending], check=True, stdout=subprocess.DEVNULL)
+        return True
+
+    try:
+        return package_companion(platform, dest, inputs, write, hashes, reuse)
+    except (OSError, subprocess.CalledProcessError, zipfile.BadZipFile, plistlib.InvalidFileException) as error:
+        raise Failure(f"cannot prepare {dest.name}: {error}") from error
+
+
 def cmd_package(options):
     platform = options.platform
     archive = PLATFORMS/f"Siltline-{platform}.zip"
@@ -1475,6 +1531,9 @@ def cmd_package(options):
     stamp = PLATFORMS/f".{platform}.zip.sha256"
 
     def report(message):
+        if options.installer:
+            download = desktop_download(platform, archive, hashes or digest, options.reuse)
+            message = f"verified {download} ({download.stat().st_size/1e6:.1f} MB), updater {archive}"
         if options.previous:
             try:
                 update = compact_update(platform, options.previous, archive, hashes or digest, options.reuse)
@@ -1488,8 +1547,8 @@ def cmd_package(options):
             hashes.save()
         return message
 
-    if (options.previous or options.small) and platform == "web":
-        raise Failure("--previous and --small are for desktop releases only")
+    if (options.previous or options.small or options.installer) and platform == "web":
+        raise Failure("--previous, --small and --installer are for desktop releases only")
     if options.previous and options.previous.resolve() == archive.resolve():
         raise Failure("keep the previous ZIP outside the new package's output path")
     with StageLock("package"):
@@ -2125,6 +2184,7 @@ def main(argv=None):
     build.add_argument("--platform", choices=TARGETS, help="release to Builds/Platforms (Mac universal, Windows x64 Mono or Web)")
     package = sub.add_parser("package", help="archive and test a platform release")
     package.add_argument("platform", choices=TARGETS)
+    package.add_argument("--installer", action="store_true", help="make a Holdfast disk image or self-extracting Windows download")
     package.add_argument("--small", action="store_true", help="also make a lossless .tar.xz desktop download")
     package.add_argument("--previous", type=Path, metavar="ZIP",
                          help="also package a smaller desktop update against a previous release ZIP")

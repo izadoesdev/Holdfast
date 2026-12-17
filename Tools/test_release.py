@@ -472,6 +472,36 @@ class Release(unittest.TestCase):
                 fast = zlib.compressobj(1, wbits=-15)
                 self.assertLess(update.getinfo(name).compress_size, len(fast.compress(content)+fast.flush()))
 
+    @unittest.skipUnless(shutil.which("makensis") and shutil.which("7zz") and shutil.which("sips"),
+                         "uses the native Windows download tools on Mac")
+    def test_windows_download_renames_only_the_player_and_data_folder(self):
+        source = Path(__file__).resolve().parents[1]
+        for path in ("Tools/Holdfast.nsi", "Assets/Editor/Holdfast.png"):
+            (tool.ROOT/path).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copy(source/path, tool.ROOT/path)
+        self.build()
+        command = ["package", "windows", "--reuse", "--installer"]
+        self.assertEqual(tool.main(command), 0)
+        installer = self.outputs/"Holdfast-Windows.exe"
+        original = installer.stat()
+        embedded = subprocess.check_output(["7zz", "x", "-tPE", "-so", installer, ".rsrc/ICON/1"])
+        self.assertTrue(embedded.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual((int.from_bytes(embedded[16:20], "big"), int.from_bytes(embedded[20:24], "big")), (256, 256))
+        self.assertEqual(tool.main(command), 0)
+        self.assertTrue(os.path.samestat(original, installer.stat()))
+        dest = tool.ROOT/"installed"
+        subprocess.run(["7zz", "x", "-o"+str(dest), installer], check=True, stdout=subprocess.DEVNULL)
+        with zipfile.ZipFile(self.archive) as z:
+            self.assertIn("Siltline.exe", z.namelist())
+            for name in z.namelist():
+                renamed = name.replace("Siltline", "Holdfast", 1)
+                self.assertEqual((dest/renamed).read_bytes(), z.read(name))
+        self.assertFalse((dest/"Siltline.exe").exists())
+        self.assertFalse((dest/"Siltline_Data").exists())
+        installer.write_bytes(b"truncated")
+        self.assertEqual(tool.main(command), 0)
+        subprocess.run(["7zz", "t", installer], check=True, stdout=subprocess.DEVNULL)
+
     def test_windows_package_requires_complete_installable_payload(self):
         self.build()
         self.package()
@@ -901,12 +931,37 @@ class SignedMacRelease(unittest.TestCase):
         macos.mkdir(parents=True)
         shutil.copy("/usr/bin/true", macos/"Player")
 
-    def sign(self, identifier="org.example.player", version="2.3.4"):
+    def sign(self, identifier="org.example.player", version="2.3.4", **fields):
         (self.app/"Contents"/"Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable="Player", CFBundlePackageType="APPL",
-            CFBundleIdentifier="org.example.player", CFBundleShortVersionString=version)))
+            CFBundleIdentifier="org.example.player", CFBundleShortVersionString=version, **fields)))
         subprocess.run(["codesign", "--force", "-s", "-", "-i", identifier, "--timestamp=none", self.app],
                        check=True, capture_output=True)
+
+    def test_disk_image_contains_signed_holdfast_and_applications_link(self):
+        icon = self.app/"Contents/Resources/PlayerIcon.icns"
+        icon.parent.mkdir()
+        source = Path(__file__).resolve().parents[1]/"Assets/Editor/Holdfast.png"
+        iconset = tool.ROOT/"Holdfast.iconset"
+        iconset.mkdir()
+        shutil.copy(source, iconset/"icon_512x512@2x.png")
+        subprocess.run(["iconutil", "-c", "icns", iconset, "-o", icon], check=True)
+        self.sign(CFBundleName="Holdfast", CFBundleIconFile=icon.name)
+        self.assertEqual(tool.main(["package", "mac", "--installer"]), 0)
+        mount = tool.ROOT/"mounted"
+        subprocess.run(["hdiutil", "attach", "-quiet", "-readonly", "-nobrowse", "-noautoopen",
+                        "-mountpoint", mount, tool.PLATFORMS/"Holdfast-Mac.dmg"], check=True)
+        try:
+            tool.verify_mac_player(mount/"Holdfast.app")
+            self.assertEqual((mount/".VolumeIcon.icns").read_bytes(), icon.read_bytes())
+            self.assertEqual(subprocess.check_output(["GetFileInfo", "-aC", mount]).strip(), b"1")
+            self.assertEqual(os.readlink(mount/"Applications"), "/Applications")
+            self.assertFalse((mount/"Siltline.app").exists())
+        finally:
+            subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
+        self.sign(CFBundleName="Holdfast")
+        self.assertEqual(tool.main(["package", "mac", "--installer"]), 1)
+        self.assertIn("player icon", self.report.call_args.args[0])
 
     def test_mac_package_checks_signed_identity_even_with_matching_plist(self):
         self.sign(identifier="org.example.other")

@@ -7,6 +7,12 @@ between FOB Alder and FOB Thorn. Choose the objective before deploying.
 
 ## Play
 
+Get the [latest desktop downloads](https://github.com/izadoesdev/Siltline/releases/latest).
+On Mac, open **Holdfast-Mac.dmg** and drag **Holdfast** to Applications.
+On Windows, run **Holdfast-Windows.exe** and choose a new folder.
+Open **Holdfast.exe** in that folder to play again.
+Existing players can select **Updates** from the title screen.
+
 Start with **Learn to play** on the title screen or open the [player manual](MANUAL.md).
 
 On the development Mac, **Play Holdfast** opens `Builds/Local/Holdfast.app`.
@@ -93,7 +99,11 @@ turn on automatic downloads. The menu shows transfer speed, estimated time
 remaining and automatic retries. If the connection stays down, resume later.
 The updater checks for an existing verified download first. Otherwise it
 chooses the fewest remaining bytes across a patch, the compressed full
-game and the ZIP. If installed files have changed, choose **Download**
+game and the ZIP. Starting with 1.2.1, the updater can fetch three parts
+at a time from GitHub's download servers. It falls back to one stream if
+the connection cannot handle separate ranges. A pause keeps the contiguous
+part saved on disk. The complete download must match its SHA-256 digest.
+If installed files have changed, choose **Download**
 for a full copy. A local installation error leaves the verified download
 ready to try again.
 **Install and restart** checks the package again, backs up the current game
@@ -516,15 +526,22 @@ and `python3 Tools/siltline.py package mac`. Repeat with `windows` and `web`.
 data and runtime folders. Run `python3 Builds/Platforms/Web/serve_web.py`
 and open http://127.0.0.1:8080/ in a WebGL 2 desktop browser.
 
-For repeat releases, use `--reuse` on both steps from the first run:
+Use `--installer` for the downloads linked from the release notes.
+The Mac disk image uses the signed app and its built-in icon. The portable
+Windows installer needs `makensis` and `7zz` (Homebrew packages `makensis`
+and `sevenzip`). It extracts into a new folder without administrator access.
+Keep the original ZIP names for games that already check for updates.
+
+For repeat releases, use `--reuse` on both steps from the first run.
 
 ```sh
 SILTLINE_PRIORITY=1 python3 Tools/siltline.py build --release --platform windows --reuse &&
-python3 Tools/siltline.py package windows --reuse
+python3 Tools/siltline.py package windows --reuse --installer
 ```
 
-Substitute `mac` or `web` as needed. Matching inputs and player files skip
-Unity; a matching verified ZIP skips compression too. If packaging reports
+Substitute `mac` for the disk image. Omit `--installer` for `web`.
+Matching inputs and player files skip Unity. A matching verified ZIP
+skips compression too. If packaging reports
 stale files, rerun both steps. Rebuilds with `--reuse` keep the last player
 in place until success. Modified or untracked old output is saved under
 `Builds/Platforms/.previous-*` for manual removal after verification.
@@ -542,26 +559,26 @@ From the folder containing the extracted app, choose an empty destination
 and run the following with Apple's built-in archive tool.
 
 ```sh
-mkdir Small && aa archive -D Siltline.app -a raw | aa extract -d Small -afsc lzfse -afsc-all
+mkdir Small && aa archive -D Holdfast.app -a raw | aa extract -d Small -afsc lzfse -afsc-all
 ```
 
 The copy in `Small` uses filesystem compression. Compare disk usage with
-`du -sh Siltline.app Small/Siltline.app`. The file lengths stay the same.
+`du -sh Holdfast.app Small/Holdfast.app`. The file lengths stay the same.
 
 For desktop updates, pass the previous published ZIP for the same platform
 when packaging the new build. Keep that ZIP outside the output folder.
 
 ```sh
-python3 Tools/siltline.py package mac --reuse --small --previous Builds/Release111Final/Siltline-mac.zip
-python3 Tools/siltline.py package windows --reuse --small --previous Builds/Release111Final/Siltline-windows.zip
+python3 Tools/siltline.py package mac --reuse --installer --small --previous Builds/Release120Final/Siltline-mac.zip
+python3 Tools/siltline.py package windows --reuse --installer --small --previous Builds/Release120Final/Siltline-windows.zip
 ```
 
 With `--reuse`, the packager can skip building the patch when both ZIPs
 and the patch still match their recorded SHA-256 hashes. Replacing the
 previous ZIP with a different build of the same version invalidates the patch.
 
-Upload the ZIP, the matching `.tar.xz` and any `.update` reported by that
-command to the same GitHub release. The updater checks the installed
+Publish both Holdfast installers alongside the ZIPs, matching `.tar.xz`
+files and any `.update` files. The updater checks the installed
 version and the ZIP's digest, then verifies the selected file independently.
 The packager omits unchanged resources and splits changed Unity resources
 into blocks. It sends each missing block once, even when it occurs in several
