@@ -43,6 +43,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"Bunker");
             ShellWindow(flat,"MGNest");
             GrenadeCover(flat);
+            GrenadeHull(flat,start);
             CommittedShell(flat);
             HullBlast(flat,start);
             HullScreen(flat,start);
@@ -1607,6 +1608,34 @@ namespace Siltline.Editor
                 game.Blast(open,room);
                 Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"an exposed guard ignored a burst at the opening");
             }
+        }
+
+        static void GrenadeHull(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var aim=at+Vector2.up*1.5f;
+            var target=game.StageCheck(-1,Role.Line,at).Leader;
+            target.Previous=target.Position=at;
+            var thrower=game.StageCheck(1,Role.Line,aim+Vector2.up*16).Leader;
+            thrower.Position=thrower.Previous=aim+Vector2.up*16;
+            var hull=game.StageCheck(-1,Role.AFV,aim).Leader;
+            hull.Previous=hull.Position=aim+Vector2.up*.4f;
+            hull.Facing=Vector2.right;
+            var face=hull.Position+Vector2.up*Routes.WreckSize(hull.Team.Role).y;
+            var live=game.GrenadeFlight(thrower,target,aim,out var room);
+            Check(room==null && live.Landing.z>face.y && live.Landing.y<game.Map.Elevation(face)+.2f,
+                "grenade passed through the side of an intervening vehicle or hung on its armor");
+            game.Blast(live,room);
+            Check(hull.Injuries==1 && target.Injuries==0 && target.Strain>0,"grenade missed the hull or bypassed its cover");
+            hull.Wound(false,game.Ticks,damage:Profile.Durability(hull.Team.Role));
+            var wreck=game.GrenadeFlight(thrower,target,aim,out _);
+            Check(wreck.Landing==live.Landing,"a fresh wreck let the next throw through");
+            hull.Scrapped=true;
+            var clear=game.GrenadeFlight(thrower,target,aim,out _);
+            Check(clear.Landing.Ground()==aim && wreck.At(wreck.Explosion)==live.Landing,
+                "scrapping a wreck blocked the next throw or moved the committed grenade");
+            game.Blast(clear,null);
+            Check(!target.Mobile || target.DiveUntil>game.Ticks,"the scrapped hull still screened the next burst");
         }
 
         static void CommittedShell(Vale flat)

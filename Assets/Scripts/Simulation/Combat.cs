@@ -1716,7 +1716,9 @@ namespace Siltline
             var from=DirectPoint(thrower);
             var room=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
             var aim=at.World(Map.SightBase(at,room)+(room!=null ? enemy.FloorHeight : 0)+.12f);
-            var path=ShotPath.Toss(Map,from,aim,Grenade.Arc);
+            var hulls=ShotHulls(from.Ground(),at);
+            var path=ShotPath.Toss(Map,from,aim,Grenade.Arc,hulls:hulls);
+            building=path.Hull ? null : path.Wall ?? room;
             const float radius=.06f;
             var landing=path.Point+path.Normal*radius;
             if (path.Normal!=default && path.Normal.y<=0)
@@ -1725,12 +1727,12 @@ namespace Siltline
                 var ground=below.World(Map.Elevation(below)+radius);
                 if (ground.y<landing.y)
                 {
-                    var drop=ShotPath.Toss(Map,landing,ground,default);
+                    var drop=ShotPath.Toss(Map,landing,ground,default,hulls:hulls);
+                    if (drop.Hull) building=null;
                     landing=drop.Point+drop.Normal*radius;
                 }
             }
             // A blind gun recess is inside the footprint, but outside the crew compartment.
-            building=path.Wall ?? room;
             if (building!=null && (building.Collapsed || !building.Contains(landing.Ground()) ||
                 !building.CanAdapt && building.Overhead>0)) building=null;
             return new Grenade(from,landing,thrower.Team.Side,Ticks,aim,path.Time);
