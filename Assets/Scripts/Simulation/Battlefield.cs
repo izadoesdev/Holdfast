@@ -1275,7 +1275,17 @@ namespace Siltline
             return true;
         }
 
-        public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
+        // Ground observers share the same exact trace as tracking, with elevations
+        // already sampled for their current positions. Smoke is always live.
+        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase) =>
+            CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase) &&
+            (Smoke.Count==0 || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
+
+        public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null) =>
+            CachedView(a,aHeight,b,bHeight,from,into,false,0,0);
+
+        bool CachedView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from,Structure into,
+            bool sampled,float aBase,float bBase)
         {
             // Opposite views share the solid trace, including the room at each end.
             if (ReverseSight(a,aHeight,b,bHeight))
@@ -1283,6 +1293,7 @@ namespace Siltline
                 (a,b)=(b,a);
                 (aHeight,bHeight)=(bHeight,aHeight);
                 (from,into)=(into,from);
+                (aBase,bBase)=(bBase,aBase);
             }
             int first=(int)a.y*Width+(int)a.x, second=(int)b.y*Width+(int)b.x;
             // The map width is a multiple of 128. Fold the high bits back in
@@ -1302,8 +1313,13 @@ namespace Siltline
             ref var line=ref sightLines[recent];
             if (match && SightCurrent(ref line)) return line.Clear;
             ++SightTraces;
+            if (!sampled)
+            {
+                aBase=SightBase(a,from);
+                bBase=SightBase(b,into);
+            }
             line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
-                From=from, Into=into, Clear=ClearView(a,aHeight,b,bHeight,SightDensity,from,into) };
+                From=from, Into=into, Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into) };
             return line.Clear;
         }
 
