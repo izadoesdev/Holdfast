@@ -1225,11 +1225,13 @@ namespace Siltline
             return at.World(Map.SightBase(at,b)+p.FloorHeight+height);
         }
 
-        internal static Vector3 HullPoint(Person enemy,Vector3 from,Vector3 center)
+        internal static Vector3 HullPoint(Person enemy,Vector3 from,Vector3 center) =>
+            HullPoint(enemy.Team.Role,enemy.Facing,from,center);
+
+        internal static Vector3 HullPoint(Role role,Vector2 forward,Vector3 from,Vector3 center)
         {
-            var half=Routes.WreckSize(enemy.Team.Role);
+            var half=Routes.WreckSize(role);
             var d=(from-center).Ground();
-            var forward=enemy.Facing;
             float span=Mathf.Max(Mathf.Abs(Vector2.Dot(d,forward))/half.x,
                 Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(forward)))/half.y);
             return span<=1 ? center : center+d.World(0)/span;
