@@ -45,6 +45,7 @@ namespace Siltline
         // sight shows only where it lands and is heard only as it goes by.
         public readonly bool Seen;
         public readonly Weapon Weapon;
+        internal bool Travelling => Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
         public readonly Strike Strike;
         internal int ArmorDamage => Strike!=Strike.Armor || !Hit ? 0 :
             Weapon==Weapon.Cannon ? (BlastRound ? 2 : 8) : Weapon==Weapon.Launcher ? 7 : 1;
@@ -87,6 +88,7 @@ namespace Siltline
 
         internal float Fraction(float elapsed)
         {
+            if (elapsed<Restart && Restart>0) return Progress*Mathf.Clamp01(elapsed/Restart);
             float t=Mathf.Clamp01((elapsed-Restart)/(FlightTicks-Restart));
             if (Weapon is Weapon.Cannon or Weapon.Autocannon) t*=1+.13f*(1-t);
             return Mathf.Lerp(Progress,1,t);

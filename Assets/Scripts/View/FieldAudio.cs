@@ -289,7 +289,7 @@ namespace Siltline
             bool visible=Visible(shot,view);
             var weapon = visible ? shot.Weapon : Weapon.Rifle;
             string report = Report(shot,game.Of(shot.Side).Faction,view);
-            bool heavy = weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
+            bool heavy=visible && shot.Travelling;
             Vector2 closest = end;
             Vector2 path=default;
             float along=1, separation=1;
@@ -310,14 +310,15 @@ namespace Siltline
             else
             {
                 Anonymous(report,Strength(Weapon.Rifle),0);
-                if (shot.Strike==Strike.Pass) return;
+                // The endpoint of an unseen travelling round is still provisional.
+                if (shot.Travelling || shot.Strike==Strike.Pass) return;
             }
 
             // Choose the moving layer from the public cue. An unseen source
             // still has only the ordinary anonymous snap at its landing.
             bool sniper=report=="Sniper";
             float width=heavy ? 28 : sniper ? 21 : 14;
-            float near=1/(1+(closest-rig.SoundFocus).sqrMagnitude/(width*width));
+            float near=PassGain(rig,closest,width);
             bool trail = weapon == Weapon.Launcher;
             float onset = trail ? .045f : heavy ? .038f : sniper ? .065f : .023f;
             // A frame can already contain several ticks of flight. Only the
@@ -327,6 +328,9 @@ namespace Siltline
             Hear(rig,closest,trail ? "Trail" : heavy ? "Rush" : sniper ? "SniperPass" : "Snap",
                 near*separation*(trail ? .55f : heavy ? .67f : sniper ? .76f : .46f),Pass,delay,path,along);
         }
+
+        static float PassGain(FieldCamera rig,Vector2 point,float width) =>
+            1/(1+(point-rig.SoundFocus).sqrMagnitude/(width*width));
 
         // The strike belongs to the hull, independent of muzzle volume. A
         // short metallic attack leads the lower, slower body of the impact.
@@ -363,11 +367,13 @@ namespace Siltline
             if (shot.Strike==Strike.Pass) return;
             var end = shot.Impact.Ground();
             bool armor = shot.Strike == Strike.Armor, wall = shot.Strike == Strike.Wall;
-            bool heavy = shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
+            bool heavy=shot.Travelling;
             if (heavy)
             {
                 var contact=shot.Impact;
-                if (armor && view!=null && Visible(shot,view))
+                if (!Visible(shot,view))
+                    Hear(rig,end,"Snap",.46f*PassGain(rig,end,14),Pass,along:1,elevation:contact.y);
+                else if (armor && view!=null)
                     view.HullContact(shot,view.LaunchPoint(shot),out contact,out _);
                 HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,contact.y),rig.SoundSpan,heard,view);
                 if (!wall) return;
@@ -459,9 +465,9 @@ namespace Siltline
                 for (int i = shots.Count-1; i >= 0; --i)
                 {
                     var shot = shots[i];
-                    if (shot.Tick+Shot.MaxFlight <= landedTo) break;
+                    if (shot.Tick+Shot.MaxFlight <= heardTo) break;
                     if (events.Launch(shot.Tick)) Fired(rig,shot,speed,tick);
-                    if (events.Landing(shot.LandingTick)) Landed(rig,shot);
+                    if (events.Impact(shot)) Landed(rig,shot);
                 }
             }
             landedTo=tick;

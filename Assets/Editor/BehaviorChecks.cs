@@ -894,6 +894,12 @@ namespace Siltline.Editor
             game.Viewer=1;
             Check(game.Shots[0].Impact==final.Impact && game.Shots[0].LandingTick==final.LandingTick &&
                 game.Shots[0].WallId==second.Id,"viewers saw different landings");
+            int lands=final.LandingTick;
+            var edge=new FieldEffects.FrameEvents(lands-1,lands-.5f,lands-1,lands);
+            var published=new FieldEffects.FrameEvents(lands-1,lands,lands,lands);
+            var repeat=new FieldEffects.FrameEvents(lands,lands,lands,lands+.5f);
+            Check(!edge.Impact(final) && published.Impact(final) && !repeat.Impact(final),
+                "fractional playback emitted an unconfirmed impact or repeated its sound");
             while (game.Ticks<final.LandingTick) game.Tick();
             Check(first.PendingDamage==0 && tank.Injuries==0 && tank.PendingArmorDamage==0 &&
                 (second.BreakOrigin-final.Impact.Ground()).sqrMagnitude<.00001f,"impact missed the second house");

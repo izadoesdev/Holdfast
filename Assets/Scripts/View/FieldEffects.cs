@@ -1411,12 +1411,16 @@ namespace Siltline
             internal bool Published(int at) => previous>=0 && at>previous && at<=now;
             internal bool Launch(int at) => previous<0 || now<previous ? at==now : Published(at);
             internal bool Landing(int at) => previous>=0 && at>before && at<=tick;
+            // Travelling rounds can change contact even on their last tick.
+            internal bool Impact(in Shot shot) => shot.Strike!=Strike.Pass &&
+                (shot.Travelling ? Published(shot.LandingTick) : Landing(shot.LandingTick));
             internal bool Burst(in Shell round,bool reveal) => (round.Burst || reveal) && Published(round.Explosion);
         }
 
         void Spawn(Camera camera,Skirmish game,float tick,FieldView view)
         {
-            var events=new FrameEvents(firedThrough,lastTick,game.Ticks,tick);
+            int previous=firedThrough;
+            var events=new FrameEvents(previous,lastTick,game.Ticks,tick);
             firedThrough=game.Ticks;
             lastTick=tick;
             if (!events.Changed) return;
@@ -1426,8 +1430,10 @@ namespace Siltline
                 var shot=shots[i];
                 int lands=shot.LandingTick;
                 bool fire=events.Launch(shot.Tick) && view.ShowsLaunch(shot);
-                bool land=shot.Strike!=Strike.Pass && events.Landing(lands);
-                if (!fire && !land) continue;
+                bool land=events.Impact(shot);
+                bool wake=shot.Weapon==Weapon.Launcher && previous>=0 && previous<lands && previous<game.Ticks &&
+                    game.Ticks>shot.Tick && view.ShowsLaunch(shot);
+                if (!fire && !land && !wake) continue;
                 var rig=view.ShotRig(shot);
                 var from=view.LaunchPoint(shot,rig,out _);
                 FieldView.VehicleRig hull=null;
@@ -1441,6 +1447,8 @@ namespace Siltline
                     if (rig!=null && rig.Track>0 && InView(camera,rig.Turret.position))
                         SettleDust(rig,shot.Tick,shot.Weapon==Weapon.Cannon);
                 }
+                if (wake && (InView(camera,shot.Muzzle) || InView(camera,shot.Impact)))
+                    RocketWake(shot,Mathf.Max(previous,shot.Tick),Mathf.Min(game.Ticks,lands));
                 if (land) Landed(camera,view,shot,lands,hull,normal);
             }
             var rounds=view.GrenadePoses;
@@ -1780,15 +1788,23 @@ namespace Siltline
             for (int k=0;k<5;k++)
                 Cloud(rear-along*Noise()*.52f,-along*(3+Noise()*3)+Spread()*1.4f+Vector3.up*.4f,
                     born,.8f+Noise()*.6f,.17f,.85f,3,new Color(.68f,.64f,.57f,.36f));
+        }
+
+        // Emit smoke only behind the rocket. Future puffs scheduled at launch
+        // could continue through a new wall or stop at a vanished one.
+        void RocketWake(in Shot shot,int first,int last)
+        {
+            float begin=shot.Fraction(first-shot.Tick), end=shot.Fraction(last-shot.Tick);
             float length=Vector3.Distance(shot.Muzzle,shot.Impact);
             int count=Mathf.Min(78,Mathf.CeilToInt(length*2.25f));
-            for (int k=1;k<count;k++)
+            for (int k=Mathf.Max(1,Mathf.CeilToInt(begin*count));k<end*count;k++)
             {
-                float t=(k+Noise()*.76f)/count;
+                float t=Mathf.Min(end,(k+Noise()*.76f)/count);
                 if (length*t<2) continue;
                 float density=Noise();
                 var drift=Scatter()*.47f+Vector3.up*(.09f+.31f*density);
-                Cloud(RocketPoint(shot,t)+Scatter()*.09f,drift,born+t*shot.FlightTicks,
+                float born=Mathf.Lerp(first,last,Mathf.InverseLerp(begin,end,t));
+                Cloud(RocketPoint(shot,t)+Scatter()*.09f,drift,born,
                     .7f+1.45f*density,.32f+.26f*Noise(),.38f+.4f*Noise(),1+Noise(),
                     new Color(.8f,.79f,.76f,.15f+.22f*density));
             }
@@ -1799,7 +1815,7 @@ namespace Siltline
             var point=shot.Impact;
             var along=point-shot.Muzzle;
             along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
-            if (shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
+            if (shot.Travelling)
             {
                 Shell(camera,field,shot,point,along,born,hull,face);
                 return;
@@ -2607,7 +2623,8 @@ namespace Siltline
                     auto=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
                 float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .091f : .076f;
                 const float hullFlash=.21f;
-                bool impact=shot.Strike!=Strike.Pass && age>=flight && age<flight+(shot.StruckVehicle>=0 ? hullFlash : FlashLife) && (cannon || auto || rocket);
+                bool impact=shot.Travelling && shot.Strike!=Strike.Pass && game.Ticks>=shot.LandingTick &&
+                    age<flight+(shot.StruckVehicle>=0 ? hullFlash : FlashLife);
                 bool launch=(age<flight || age<flash || marksman && age<flight+.45f) && view.ShowsLaunch(shot);
                 if (!impact && !launch) continue;
                 var rig=view.ShotRig(shot);
