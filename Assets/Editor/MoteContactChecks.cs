@@ -64,12 +64,14 @@ namespace Siltline.Editor
             var rewind=Between(end,0,end-1,.5f);
             Check(!rewind.Published(end-1) && !rewind.Landing(end-1),"rewind replayed an impact");
             var edge=Between(end-1,.5f,end-1,1);
-            Check(edge.Landing(end) && !edge.Burst(pending,true) && !edge.Published(reported.Explosion),
+            Check(edge.Landing(end) && !edge.Burst(pending,true) && !edge.Published(reported.Explosion) &&
+                FieldEffects.BurstAge(reported.Explosion,end-1,end)<0,
                 "interpolation must finish a known flight without consuming the next tick's bursts");
             var handoff=Between(end-1,1,end,0);
             Check(handoff.Changed && handoff.Launch(end) && !handoff.Landing(end) &&
                 handoff.Burst(visible,false) && handoff.Burst(instant,false) && handoff.Published(reported.Explosion) &&
-                !handoff.Burst(pending,false) && handoff.Burst(pending,true),
+                !handoff.Burst(pending,false) && handoff.Burst(pending,true) &&
+                FieldEffects.ImpactHeat(FieldEffects.BurstAge(reported.Explosion,end,end))>0,
                 "equal display time lost a newly visible event, repeated a landing or bypassed visibility");
             var pause=Between(end,0,end,0);
             var resume=Between(end,0,end,.5f);

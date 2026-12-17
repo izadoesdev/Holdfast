@@ -2734,11 +2734,11 @@ namespace Siltline
             var grenades=view.GrenadePoses;
             for (int i=0;i<grenades.Count;i++)
                 if (GrenadePoint(grenades[i],tick,out var point) && (!view.AirFeed || game.AirSeesPoint(point)))
-                    Explosion(camera,grenades[i],point,tick,right*scale,up*scale);
+                    Explosion(camera,grenades[i],point,game.Ticks,tick,right*scale,up*scale);
             for (int i=0;i<game.Shells.Count;++i)
             {
                 var shell=game.Shells[i];
-                float age=(tick-shell.Explosion)*Skirmish.Step;
+                float age=BurstAge(shell.Explosion,game.Ticks,tick);
                 if ((!shell.Burst && !view.RevealEnemies) || age<0 || age>=FlashLife) continue;
                 float fade=ImpactHeat(age);
                 Illuminate(camera,shell.Landing+Vector3.up*.8f,68*fade*fade);
@@ -2829,9 +2829,13 @@ namespace Siltline
             return round.Side==0 || phase>=release;
         }
 
-        void Explosion(Camera camera,Grenade round,Vector3 center,float tick,Vector3 right,Vector3 up)
+        // Fraction 1 can reach the fuse time before combat publishes the burst.
+        internal static float BurstAge(int explosion,int now,float tick) =>
+            now<explosion ? -1 : (tick-explosion)*Skirmish.Step;
+
+        void Explosion(Camera camera,Grenade round,Vector3 center,int now,float tick,Vector3 right,Vector3 up)
         {
-            float age=(tick-round.Explosion)*Skirmish.Step;
+            float age=BurstAge(round.Explosion,now,tick);
             if (age>=FlashLife) return;
             if (age<0)
             {
