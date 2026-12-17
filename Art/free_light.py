@@ -14,7 +14,7 @@ def stripes(m, center, width, height, bank=0):
 
 
 def chassis(m, stations, track, radius, tyre, half, front, rear, belt, finish, tail):
-    wheels(m,stations,track,radius,tyre)
+    wheels(m,stations,track,radius,tyre,centre="Utility")
     d = m.detail
     m.block((0,radius+.19,0),(1.28,.39,rear-front-.28),"coal",.086)
     cuts = [front]+[(a+b)/2 for a,b in zip(stations,stations[1:])]+[rear]

@@ -11,7 +11,7 @@ def stripes(m, x, y, z, width):
 
 def branik(name, paint):
     m=FieldModel(name)
-    wheels(m,(-2.736,1.556,3.019),1.035,.57,.437)
+    wheels(m,(-2.736,1.556,3.019),1.035,.57,.437,centre="Utility")
     m.block((0,.786,.038),(1.388,.382,7.927),"coal",.096)
     fender(m,1.202,-4.04,-1.477,-2.736,.608,1.414,.741,"dust")
     # Forward-control cab with a pressed waist, wraparound glass and sun peak.

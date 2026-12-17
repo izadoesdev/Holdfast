@@ -7,7 +7,7 @@ from rival_armor import arch, bars, rail
 
 def truck():
     m=FieldModel("Hauler")
-    wheels(m,(-2.736,1.556,3.019),1.035,.57,.437,dished=True)
+    wheels(m,(-2.736,1.556,3.019),1.035,.57,.437,centre="Pressed")
     d=m.detail
     m.block((0,.776,0),(1.473,.409,7.988),"coal",.087)
     m.rounded((0,.908,-4.114),(2.499,.284,.263),"steel",.052)
@@ -115,7 +115,7 @@ def open_bed(m):
 def ambulance():
     """Bonneted field truck with a tall, detached insulated module."""
     m=FieldModel("Ambulance")
-    wheels(m,*machines.AMBULANCE_AXLES,.511,.343,dished=True)
+    wheels(m,*machines.AMBULANCE_AXLES,.511,.343,centre="Pressed")
     d=m.detail
     m.block((0,.754,-.013),(1.429,.369,5.193),"coal",.058)
     m.rounded((0,.844,-2.783),(2.214,.197,.227),"steel",.042)
@@ -165,7 +165,7 @@ def workshop():
 
     m=FieldModel("Workshop")
     stations,track=machines.WORKSHOP_AXLES
-    wheels(m,stations,track,.547,.397,dished=True)
+    wheels(m,stations,track,.547,.397,centre="Pressed")
     d=m.detail
     m.block((0,.779,-1.776),(.856,.39,1.766),"coal")
     m.block((0,.779,.869),(1.36,.39,3.579),"coal")

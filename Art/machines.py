@@ -568,13 +568,8 @@ def wheel_mesh(casing, centre):
         bpy.data.libraries.remove(gear.library)
 
 
-def wheels(m, stations, track, radius, width, compact=False, dished=False):
-    centre = "Utility" if m.name.startswith("Free") else "Patrol"
-    if compact:
-        centre = "Drive"
-    if dished:
-        centre = "Pressed"
-    verts, faces, smooth = wheel_mesh("Relay" if compact else "Field", centre)
+def wheels(m, stations, track, radius, width, *, casing="Field", centre="Patrol"):
+    verts, faces, smooth = wheel_mesh(casing, centre)
     for s in SIDES:
         for i, z in enumerate(stations):
             x = s*track
@@ -1992,7 +1987,7 @@ def aerials(m):
 def afv():
     m=FieldModel("AFV")
     # More axles on a short wheelbase. Use a lighter tread on these small tyres.
-    wheels(m,(-1.68,.48,1.79),1.052,.567,.444,compact=True)
+    wheels(m,(-1.68,.48,1.79),1.052,.567,.444,casing="Relay",centre="Drive")
     relay_body(m)
     aerials(m)
     # Keep the whole pod forward of the flexing mast.

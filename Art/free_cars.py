@@ -10,7 +10,7 @@ def chassis(name, w, end, r, stations, paint, belt, back):
     """Leave the wheel wells open below the continuous shoulder of the body."""
     m = FieldModel("Free"+name)
     width = .72*r
-    wheels(m, stations, w-width*.43, r, width)
+    wheels(m, stations, w-width*.43, r, width,centre="Utility")
     m.rounded((0,r*1.25,0),(2*w-2*width-.12,r,2*end-.18),"coal",.06)
     deck = r*2.17
     m.rounded((0,(deck+belt)/2,(back-end)/2),(2*w,belt-deck,end+back),paint,.055,cut=.115)
@@ -166,7 +166,7 @@ def lorry(name, w, end, r, axles, paint, belt, back, roof, stripe):
     m = FieldModel("Free"+name)
     width = .72*r
     track = w-width*.43
-    wheels(m,axles,track,r,width)
+    wheels(m,axles,track,r,width,centre="Utility")
     fender(m,w,-end,back,axles[0],r,belt,r*1.12,paint)
     support_cab(m,w,-end,back,belt,roof,.26,paint,w+.16)
     m.bar((0,belt,.26-end),(0,roof-.132,.68-end),.067,.084,paint)

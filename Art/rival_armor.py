@@ -245,7 +245,7 @@ def warden():
     m=FieldModel("Warden")
     d=m.detail
     front, rear = -1.7, 1.58
-    wheels(m,(front,rear),1.069,.646,.462,dished=True)
+    wheels(m,(front,rear),1.069,.646,.462,centre="Pressed")
     # Only the nose and footwell are full width below the wings. Leave the
     # steering sweep open all the way back to the narrow dark frame.
     m.hull([(.548,.766,3.823,.156,0,-.69),(.927,.824,4.472,.108,0,-.99),
@@ -360,7 +360,7 @@ def warden():
 def relay():
     """Square radio shelter, reels and a tilted reflector on a sprung mast."""
     m=FieldModel("AFV")
-    wheels(m,(-1.68,.48,1.79),1.052,.567,.444,compact=True,dished=True)
+    wheels(m,(-1.68,.48,1.79),1.052,.567,.444,casing="Relay",centre="Pressed")
     # Step the chassis in at the steering axle. Both sections meet the raised deck.
     m.block((0,.948,-1.845),(.954,.756,1.806),"coal",.079)
     m.hull([(.57,1.409,3.168,.136,0,.584),(1.326,1.61,3.565,.113,0,.782)],"coal")
