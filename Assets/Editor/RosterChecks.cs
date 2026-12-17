@@ -526,9 +526,16 @@ namespace Siltline.Editor
             mate.Duty=Duty.Moving;
             mate.InTrench=false;
             Report(start+140);
-            mate.Position=mate.Goal;
+            mate.Position=mate.Goal-Vector2.right*.25f;
             mate.InTrench=true;
             mate.Duty=Duty.Waiting;
+            mate.Stalled=true;
+            Report(start+150);
+            Require(arrivals==0 && group.EnRoute && group.Trench.posted==1 &&
+                Line().Contains("1/2") && Line().Contains("Held up"),
+                "A blocked last step counted as arrival");
+            mate.Stalled=false;
+            mate.Position=mate.Goal;
             mate.SetVigil(Vigil.Watching,start+150);
             Require(group.EnRoute && group.Trench.posted==1,"Arrival bypassed the radio");
             Report(start+160);

@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Earlier peers release trench posts before a replacement order is confirmed.
-        internal const uint Protocol = 0x534C001C;
+        // Earlier peers divert approaching soldiers when a trench post closes.
+        internal const uint Protocol = 0x534C001D;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

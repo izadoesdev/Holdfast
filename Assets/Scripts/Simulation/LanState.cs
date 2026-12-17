@@ -283,7 +283,10 @@ namespace Siltline
                 Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
                 Add(report.Building); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
-                if (report.PostOrder>=0) { Add(report.PostOrder); Add(report.TrenchPost); }
+                if (report.PostOrder>=0)
+                {
+                    Add(report.PostOrder); Add(report.TrenchPost); Add(report.AtTrench); Add(report.HeldUp);
+                }
             }
 
             public void Reports(CommandPost desk)

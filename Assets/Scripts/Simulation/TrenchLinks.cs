@@ -255,25 +255,19 @@ namespace Siltline
         {
             trenchRoute=false;
             triedTrench=default;
-            bool rescue=RescueLeg(next);
-            if (!rescue && (next!=Duty.Moving || point!=Goal || !OwnPost && !OnMarch)) return false;
+            bool exact=ExactFootStop(point,next);
+            if (!exact && (next!=Duty.Moving || point!=Goal || !OnMarch)) return false;
             if (map.CutWeight(Position)<Battlefield.TrenchFloor) return false;
             triedTrench=(map.Cuts.Count,map.Routes.RevisionOf(Travel.Foot));
             if (map.CutWeight(point)<Battlefield.TrenchFloor) return false;
             Team.TrenchPaths ??= new TrenchWalk();
-            if (rescue || OwnPost)
+            if (exact)
             {
                 var route=Team.TrenchPaths.PassageTo(map,Position,point,steps);
                 if (route==TrenchWalk.Passage.Separate) return false;
                 if (route==TrenchWalk.Passage.Blocked)
                 {
-                    steps.Clear();
-                    // Let aid release the claim or treat here instead of waiting for a post.
-                    if (rescue) { Short=true; return true; }
-                    destination=point;
-                    heldDuty=next;
-                    Duty=Duty.Waiting;
-                    Stalled=true;
+                    BlockedFootStop(point,next);
                     return true;
                 }
             }

@@ -1559,6 +1559,8 @@ namespace Siltline
         {
             var label=g.DescribeActivity(out var detail);
             if (g.Entry.Active && !g.Pending && g.Ready) return EntryLine(g.Entry);
+            if (detail==Group.ActivityDetail.TrenchBlocked)
+                return Join(Pair(g.Trench.posted,g.Present)," at posts / Held up");
             if (detail==Group.ActivityDetail.Trench)
             {
                 var (posted,unassigned,watch,alert,_)=g.Trench;

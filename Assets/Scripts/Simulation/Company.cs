@@ -701,7 +701,7 @@ namespace Siltline
             return activity;
         }
 
-        internal enum ActivityDetail : byte { Other, Trench, Idle }
+        internal enum ActivityDetail : byte { Other, Trench, Idle, TrenchBlocked }
 
         public string Activity => DescribeActivity(out _);
         internal string DescribeActivity(out ActivityDetail detail)
@@ -752,6 +752,7 @@ namespace Siltline
             if (helping) return "Giving aid";
             if (approaching) return "Going to help";
             if (shelter) return "Seeking shelter";
+            if (waiting && TrenchPosts!=null) detail=ActivityDetail.TrenchBlocked;
             if (waiting && (people[LeaderSlot].HeldUp || moving==0)) return "Held up";
             if (TrenchPosts!=null && !waiting)
             {

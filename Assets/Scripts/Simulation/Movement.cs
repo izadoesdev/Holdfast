@@ -1235,7 +1235,7 @@ namespace Siltline
 
         internal bool TrenchDuty => Team.TrenchOrder==LastOrder && OnMarch;
         internal const float AtPostSquared=.25f;
-        internal bool AtTrench => TrenchDuty && InTrench && (Position-Goal).sqrMagnitude<AtPostSquared;
+        internal bool AtTrench => TrenchDuty && InTrench && !TravelPending && (Position-Goal).sqrMagnitude<AtPostSquared;
 
         // A sideways step must leave a clear return to the next bend. The
         // last body correction can happen after the route has finished.

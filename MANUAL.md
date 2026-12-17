@@ -125,8 +125,11 @@ stretch with room for the whole squad. When you send a squad elsewhere,
 its old posts stay reserved until the change is confirmed and the
 soldiers clear the ground.
 
-If a passage closes on the way, troops wait and retry from cover. A blocked medic
-leaves the casualty available to another helper. If they're already
+If a post closes while a soldier is approaching, they wait and retry the
+same post. The squad card shows **Held up** beside the arrival count.
+Troops already in the trench stay inside if a passage closes.
+
+A blocked medic leaves the casualty available to another helper. If they're already
 together, the medic can treat them in place. If you change a recovering
 soldier's trench post under fire, they stay low until the pressure eases
 and then head for the latest post. Moving between separate

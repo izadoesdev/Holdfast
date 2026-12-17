@@ -309,6 +309,20 @@ namespace Siltline
 
         static bool RescueLeg(Duty duty) => duty is Duty.Assisting or Duty.Carrying;
 
+        bool ExactFootStop(Vector2 point,Duty next) =>
+            RescueLeg(next) || next==Duty.Moving && point==Goal && OwnPost;
+
+        void BlockedFootStop(Vector2 point,Duty next)
+        {
+            steps.Clear();
+            // A rescuer can release the claim or treat here. A posted walker waits and retries.
+            if (RescueLeg(next)) { Short=true; return; }
+            destination=point;
+            heldDuty=next;
+            Duty=Duty.Waiting;
+            Stalled=true;
+        }
+
         bool Route(Battlefield map, Vector2 point, Duty next, bool replanning=false,List<Vector2> refugePath=null)
         {
             if (pendingFoot && pendingOrder==LastOrder && footDuty==next && point==destination && Walking)
@@ -334,7 +348,8 @@ namespace Siltline
             Stalled = false;
             var mode = Team.Stats.Travel;
             plannedAt = map.Routes.RevisionOf(mode);
-            if (rescue ? Position.Equals(point) && map.Routes.Free(point,mode) : (Position-point).sqrMagnitude<.02f)
+            bool arrived=rescue ? Position.Equals(point) : (Position-point).sqrMagnitude<.02f;
+            if (arrived && (!ExactFootStop(point,next) || map.Routes.Free(point,mode)))
             {
                 steps.Clear();
                 Duty = next;
@@ -399,9 +414,9 @@ namespace Siltline
         bool FootRoute(Battlefield map,Vector2 point,Duty next)
         {
             var nav=map.Routes;
-            // Pickups and handoffs are exact. Only a move can project a
-            // blocked destination and report a short stop before queueing.
-            if (RescueLeg(next)) footEnd=point;
+            // A post can close during radio delivery, before the walker reaches the cut.
+            bool exact=ExactFootStop(point,next);
+            if (exact) footEnd=point;
             else if (!nav.Nearest(Position,Travel.Foot,out var start) ||
                 !nav.Nearest(point,Travel.Foot,out footEnd) || !nav.Reachable(start,footEnd,Travel.Foot))
             {
@@ -424,7 +439,11 @@ namespace Siltline
                 footEnd=entry;
             }
             bool? found=nav.PlanFoot(footStart,footEnd,steps,false);
-            if (found==false && RescueLeg(next)) Short=true;
+            if (found==false && exact)
+            {
+                BlockedFootStop(point,next);
+                return !Short;
+            }
             if (found==true && yardTail) steps.AddRange(bypass);
             if (found.HasValue) return found.Value;
             // Walking stays true for work, aid and garrison arrival checks.
@@ -509,11 +528,10 @@ namespace Siltline
             if ((point-home).sqrMagnitude>144 || (Position-home).sqrMagnitude<80*80) return false;
             var nav=map.Routes;
             const Travel foot=Travel.Foot;
-            if (!nav.Nearest(point,foot,out var end) ||
-                !nav.Nearest(home+(Position-home).normalized*11,foot,out entry,4) ||
-                nav.OpenSegment(entry,end,foot) || !nav.Reachable(entry,end,foot) || !nav.Reachable(Position,entry,foot)) return false;
+            if (!nav.Nearest(home+(Position-home).normalized*11,foot,out entry,4) ||
+                nav.OpenSegment(entry,point,foot) || !nav.Reachable(entry,point,foot) || !nav.Reachable(Position,entry,foot)) return false;
             bypass ??= new(12);
-            if (!nav.TryFootDetour(entry,end,bypass)) return false;
+            if (!nav.TryFootDetour(entry,point,bypass)) return false;
             float length=0;
             var from=entry;
             foreach (var leg in bypass) { length+=Vector2.Distance(from,leg); from=leg; }
@@ -525,7 +543,7 @@ namespace Siltline
         {
             if (next==Duty.SeekingShelter || Team.Stats.Travel!=Travel.Foot || (Team.People[0]==this && Mobile)) return false;
             var guide = Team.Leader;
-            bool exact=RescueLeg(next);
+            bool exact=ExactFootStop(point,next);
             if (BorrowFrom(nav,point,guide,exact)) return true;
             if (OnMarch)
                 foreach (var peer in Team.People)

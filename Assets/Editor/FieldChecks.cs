@@ -2598,6 +2598,19 @@ namespace Siltline.Editor
             // A correction on the same tick cannot leave a walker bound for those posts.
             game.Stop(second[0]);
             Require(game.OccupyTrench(selected,posts,false),"same-tick correction left a phantom reservation");
+
+            // Close a reserved post while its owner is still outside, before the radio arrives.
+            var closed=posts.OrderBy(p=>p.x).Last();
+            game.Map.Routes.Scenery(closed,.8f,Travel.Foot,false);
+            for (int i=0;i<120 && team.People.Any(p=>p.LastOrder!=first.Issued);i++) game.Tick();
+            var waiting=Array.Find(team.People,p=>p.LastOrder==first.Issued && p.Goal==closed);
+            Require(waiting!=null && waiting.HeldUp && !waiting.Short && waiting.Destination==closed &&
+                game.Map.CutWeight(waiting.Position)<Battlefield.TrenchFloor,
+                "approach diverted to open ground beside a blocked post");
+            game.Map.Routes.Scenery(closed,.8f,Travel.Foot,true);
+            for (int i=0;i<400 && !waiting.AtTrench;i++) game.Tick();
+            Require(waiting.AtTrench && !waiting.Stalled && waiting.Goal==closed,
+                "approach did not resume at the reopened post");
         }
 
         // Read back the same cuts as Landscape, including connections dug by a finished post.
