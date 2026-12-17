@@ -375,7 +375,14 @@ namespace Siltline
             NextRival=0;
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map, Game.Viewer);
-            if (rules.Deadline>0) Rig.Center(Game.OwnGroups[0].Position);
+            if (rules.Deadline>0)
+            {
+                // Open on the first trip, including the unit that must make it.
+                bool pickup=rules.Mode==BattleMode.Holdout;
+                var start=pickup && Game.Viewer==1 ? Game.Own.Yard : Game.OwnGroups[0].Position;
+                var goal=(pickup ? Game.Wells : Game.Viewer==1 ? Game.Towns[1] : Game.EastGate).Center;
+                Rig.Frame(Vector2.Lerp(start,goal,.56f),Vector2.Distance(start,goal)+Town.SearchRadius*1.5f);
+            }
             EndVisits();
             Rig.Halt();
             LoadStage=2;
@@ -2084,7 +2091,9 @@ namespace Siltline
             {
                 if (Menu!=Panel.Field || !Training.Active || Training.Lesson is not (Training.Step.Move or Training.Step.Capture)) return;
                 if (Game.Rules.Mode==BattleMode.Holdout && Game.EvacuationTruck>=0) Act(Action.LocateBase);
-                else if (Game.Rules.Deadline>0) Act(Action.Town,Game.Rules.Mode==BattleMode.Holdout ? 0 : 1);
+                else if (Game.Rules.Mode==BattleMode.Holdout) Act(Action.Town);
+                else if (Game.Rules.Mode==BattleMode.Breakthrough)
+                    Act(Action.Town,Game.RouteOpen || Game.Viewer!=1 ? Game.Towns.Count-1 : 1);
                 else if (!Game.Rules.Towns) Act(Action.Enemy);
                 else
                 {
@@ -2356,7 +2365,7 @@ namespace Siltline
                 case Action.Town:
                 case Action.TownLabel:
                     BeginNavigation();
-                    Rig.Frame(Game.Towns[id].Center);
+                    Rig.Glide(Game.Towns[id].Center,2*Town.SearchRadius);
                     break;
                 case Action.CycleBase: Order(new(Request.NextBase)); break;
                 case Action.Man:

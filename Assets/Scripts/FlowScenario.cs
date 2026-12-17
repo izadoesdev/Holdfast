@@ -784,6 +784,12 @@ namespace Siltline
             Frame(Panel.Field);
             var town=game.Towns[0];
             Check(Vector2.Distance(field.Rig.Focus,town.Center)<1 && field.Paused && game.Ticks==paused,"scoreboard focus or pause");
+            for (int i=0;i<Town.BlockCount;i++)
+            {
+                var at=town.BlockCenter(i);
+                Check(hud.FieldViewport.Contains(lens.WorldToViewportPoint(at.World(game.Map.Elevation(at)))),
+                    town.BlockName(i)+" was outside the town view");
+            }
             int infantryId=-1;
             foreach (var g in game.Groups) if (g.Role==Role.Line) infantryId=g.Id;
             Check(infantryId>=0,"no infantry");

@@ -721,6 +721,11 @@ namespace Siltline
                     field.Restart(new MatchRules(mode,5));
                     yield return null;
                     yield return null;
+                    var mission=field.Game;
+                    bool InView(Vector2 at) => hud.FieldViewport.Contains(lens.WorldToViewportPoint(at.World(mission.Map.Elevation(at))));
+                    Require(InView(mission.OwnGroups[0].Position) && (mode==BattleMode.Holdout ?
+                        InView(mission.Wells.Center) && InView(mission.OwnGroups[2].Position) :
+                        InView(mission.Towns[1].Center)) ? null : "First objective or starting units offscreen in "+mode);
                     Save(lens,target,mode+"Opening");
                     field.Act(Action.ToggleScore);
                     yield return null;

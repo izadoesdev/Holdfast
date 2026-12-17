@@ -1087,7 +1087,7 @@ namespace Siltline
             rosterFocus=first;
             rosterRows=rows;
             rosterStart=Mathf.Clamp(rosterStart,0,Mathf.Max(0,count-1))/rows*rows;
-            float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112+ExtraBaseRow : BarHeight+6;
+            float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112+ExtraObjectiveRow : BarHeight+6;
             objectiveBounds=new Rect(ObjectiveCenter-220,0,440,objectiveHeight);
             if (Dispatches)
             {
@@ -2311,18 +2311,18 @@ namespace Siltline
             if (Game.Rules.Mode==BattleMode.Breakthrough)
             {
                 if (Game.Viewer!=1) return Game.RouteOpen ? "Cut the route or hold East Gate" : "Deny Alder a foothold";
-                return Game.RouteOpen ? "Cross the east streets on foot" : "Secure a block on any route";
+                return Game.RouteOpen ? "Get two squads across East Gate on foot" : "Take a block in Quarry, Salt Market or Kilns";
             }
             if (Game.Viewer!=1) return "Intercept trucks from West Wells";
             if (Game.EvacuationTruck>=0) return Join("Return ",Game.OwnGroups[Game.EvacuationTruck].Call," to Alder");
-            return Game.EvacuationDelivered ? "Hold West Wells for the next pickup" : "Stop a truck and guard at West Wells";
+            return Game.EvacuationDelivered ? "Hold West Wells for the next pickup" : "Stop a truck beside infantry in West Wells";
         }
 
         string MissionStatus() => Game.Rules.Mode==BattleMode.Holdout ?
             Join(Phrase("{0}/2 HOME",Game.Evacuated),Phrase("   ·   PICKUP {0}   ",Game.EvacuationRun),TownTime(Game.EvacuationLeft)) :
             Join(Game.RouteOpen ? "ROUTE OPEN" : "ROUTE CLOSED",Phrase("   ·   {0}/2 ACROSS",Mathf.Min(2,Game.AcrossGate)));
 
-        int ExtraBaseRow => Game.Armies.Count>2 ? 24 : 0;
+        int ExtraObjectiveRow => Game.Rules.Deadline>0 || Game.Armies.Count>2 ? 24 : 0;
 
         // Expanded objectives keep the score in place and expose map targets.
         void Objective()
@@ -2331,7 +2331,7 @@ namespace Siltline
             var close=new Rect(cx-64,objectiveBounds.yMax-40,128,34);
             TopButton(close,"Close   Esc",Action.Back,"Return to the field");
             if (Game.Rules.Towns) { TownBoard(cx); return; }
-            var r = new Rect(cx-200,12,400,54+ExtraBaseRow);
+            var r = new Rect(cx-200,12,400,54+ExtraObjectiveRow);
             Hitbox(r,Action.Block);
             bool hot=CanFold && Hitbox(r,Action.ToggleScore,"Hide objective details");
             TopPlate(r,hot);
@@ -2351,6 +2351,7 @@ namespace Siltline
             Code(timer,r.xMax-12,y,left<=60 && left>0?accent:amber,13,Align.Right);
             if (Game.Rules.Deadline>0)
             {
+                Text(MissionOrder(),r.center.x,r.y+39,15,white,Type.Heavy,Align.Center,max:r.width-24);
                 bool evacuation=Game.Rules.Mode==BattleMode.Holdout;
                 int count=evacuation ? 2 : Game.Towns.Count;
                 float width=(r.width-12)/count;
@@ -2380,9 +2381,9 @@ namespace Siltline
                     string rule=ours ? ObjectiveDetail(Game.Rules,Game.Map.Layout) : SiteAction(f.Sites[0]);
                     hint=Join(ours?"You  /  ":"Reported FOBs  /  ",ArmyLabel(Game.Rules,f.Side),"  /  ",rule);
                 }
-                var tint=ExtraBaseRow>0 ? OwnerTint(f.Side) : ours?friendlyMark:accent;
+                var tint=ExtraObjectiveRow>0 ? OwnerTint(f.Side) : ours?friendlyMark:accent;
                 Icon(10,cell.x+6,cell.y+4,16,tint);
-                string label=ExtraBaseRow>0 || play.Lan.Active ? Join(Upper(MatchRules.TeamName(f.Side))," FOBS") :
+                string label=ExtraObjectiveRow>0 || play.Lan.Active ? Join(Upper(MatchRules.TeamName(f.Side))," FOBS") :
                     ours?"YOUR FOBS":"ENEMY FOBS";
                 Text(label,cell.x+28,cell.y+12,13,paper,Type.Heavy,max:96);
                 int held = 0;

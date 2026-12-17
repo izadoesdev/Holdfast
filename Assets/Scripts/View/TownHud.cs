@@ -29,8 +29,9 @@ namespace Siltline
             if (town.Receding)
                 return Phrase(town.Scoring!=0 ? "Recovery {0}s" : "Fading {0}s",town.PhaseLeft);
             if (town.Owner!=0)
-                return Phrase(town.Owner==Game.Viewer ? "Lost in {0}s" : "Clear in {0}s",town.PhaseLeft);
-            return Join(OwnerName(town.Claimant),Phrase(" in {0}s",town.PhaseLeft));
+                return Phrase(town.Owner==Game.Viewer ? "Losing block · {0}s" : "Clearing block · {0}s",town.PhaseLeft);
+            return town.Claimant==Game.Viewer ? Phrase("Taking block · {0}s",town.PhaseLeft) :
+                Join(OwnerName(town.Claimant),Phrase(" · {0}s",town.PhaseLeft));
         }
 
         string TownStatus(Town town)
@@ -40,18 +41,25 @@ namespace Siltline
             if (Game.Rules.Mode==BattleMode.Breakthrough && town.RouteHeld) return "Route open";
             if (town.Contested || town.Empty || town.Claimant!=0) return TownState(town);
             if (town.Owner!=0) return Join(OwnerName(town.Owner)," · ",Phrase("{0} blocks",town.Held(town.Owner)));
-            int held=town.Held(Game.Viewer);
-            return held==0 ? "Unclaimed" : Phrase("{0} of 2 held",held);
+            int holder=0;
+            for (int i=0;i<Town.BlockCount;i++)
+            {
+                int side=town.Block(i).Scoring;
+                if (side==0) continue;
+                if (holder!=0 && holder!=side) return "Split";
+                holder=side;
+            }
+            return holder==0 ? "Unclaimed" : holder==Game.Viewer ? "1 of 2 held" : Join(OwnerName(holder)," · 1 block");
         }
 
         string TownHint(Town town)
         {
             string tip=Game.Rules.Mode switch
             {
-                BattleMode.Holdout=>Game.Viewer==1 ? "Stop a supply truck here with a guard on foot, then return to Alder." :
+                BattleMode.Holdout=>Game.Viewer==1 ? "Stop a supply truck here with infantry on foot, then return to Alder." :
                     "Deny the pickup or intercept the truck on its way home.",
                 BattleMode.Breakthrough when Game.IsGate(town)=>Game.Viewer==1 ?
-                    "Dismount two squads in the two eastern blocks. Keep a route open." :
+                    "Get two squads on foot into either eastern block. Keep a route open." :
                     "Keep Alder’s squads out of the two eastern blocks.",
                 BattleMode.Breakthrough=>Game.Viewer==1 ? "Hold one block to open a route to East Gate." :
                     "Contest Alder’s block here to cut this route.",
@@ -232,7 +240,7 @@ namespace Siltline
                 bool clear=bounds.Contains(pin.min) && bounds.Contains(pin.max) && Clear(pin);
                 string title=clear ? town.Name : Join(columns[i],"  ",town.Name);
                 string status=!Game.Rules.Towns || town.Contested || town.Empty || town.Claimant!=0 ||
-                    town.Owner==0 && town.Held(Game.Viewer)>0 ? TownStatus(town) : null;
+                    town.Owner==0 ? TownStatus(town) : null;
                 if (status==null && town.Owner!=0) title=Join(title," · ",OwnerName(town.Owner));
                 Marker(p,title,status,20,tint,Action.TownLabel,i,bounds,(chartView?11:10)<<16|i,chartView);
                 if (!clear) continue;

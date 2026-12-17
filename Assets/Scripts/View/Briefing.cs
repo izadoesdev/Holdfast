@@ -273,7 +273,7 @@ namespace Siltline
         string ObjectiveDetail(MatchRules rules,Vale layout) => rules.Mode switch
         {
             BattleMode.TownControl=>"Hold at least two blocks and lead the town for +1/s.",
-            BattleMode.Holdout=>"Three pickup windows. A guard on foot must cover the truck.",
+            BattleMode.Holdout=>"Three pickups. Cover the stopped truck with infantry.",
             BattleMode.Breakthrough=>"Hold one block in Quarry, Salt Market or Kilns.",
             _=>Phrase("A forward base buys {0}s to retake headquarters.",Force.RallySeconds)
         };
@@ -281,7 +281,7 @@ namespace Siltline
         string FirstOrder(MatchRules rules) => rules.Mode switch
         {
             BattleMode.TownControl=>"Select two squads. Right-click a town name.",
-            BattleMode.Holdout=>BriefingSide==1 ? "Stop the truck and guard inside West Wells." : "Block the road from West Wells to Alder.",
+            BattleMode.Holdout=>BriefingSide==1 ? "Bring infantry and a supply truck into West Wells." : "Block the road from West Wells to Alder.",
             BattleMode.Breakthrough=>BriefingSide==1 ? "Leave a squad on your route to East Gate." : "Defend the eastern streets of East Gate.",
             _=>"Right-click a rival yard to send infantry."
         };
