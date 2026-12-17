@@ -301,17 +301,22 @@ namespace Siltline
             var town=towns[index];
             bool reserve=g!=townGuards[index];
             bool contact=townReports[index].approach.HasValue;
-            // A completed pit can replace our own house order. Leave inherited
-            // garrisons and crews in place, and keep the reserve free to move.
+            // Leave window changes to the occupants. Move our own guard only
+            // for a finished pit or a live threat no window here can cover.
             bool posted=g.Posted && !stalled;
-            if (posted && (contact || reserve || !town.SecureFor(own.Side) || !ReportedTask(g,out _) || g.Garrison<0 ||
-                g.Garrison>=buildings.Count || buildings[g.Garrison].CrewWork)) return;
+            if (posted)
+            {
+                if (reserve || !ReportedTask(g,out _) || g.Garrison<0 || g.Garrison>=buildings.Count ||
+                    buildings[g.Garrison].CrewWork) return;
+                if (contact ? !townReports[index].live || Watches(index,buildings[g.Garrison]) :
+                    !town.SecureFor(own.Side)) return;
+            }
             Structure best=null;
             var rank=(int.MaxValue,int.MaxValue,float.PositiveInfinity);
             foreach (var b in buildings)
             {
                 bool pit=b.CrewWork && b.BuiltBy==own.Side;
-                if (!pit && (posted || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
+                if (!pit && (posted && !contact || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
                 if (!CanEnter(g,b,town) || Hostile(b,desk,now) || !Watches(index,b)) continue;
                 var score=(pit ? 0 : 1,-Mathf.Min(g.Present,b.Capacity),(b.Door-town.Center).sqrMagnitude);
                 if (score.CompareTo(rank)>=0) continue;

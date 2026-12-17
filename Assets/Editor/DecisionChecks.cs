@@ -92,6 +92,7 @@ namespace Siltline.Editor
             IsolatedGuard(vale,field);
             IncomingFire(field);
             OccupiedHouse(vale,field);
+            BlindPost(vale,field);
             HouseCover(vale,field);
             VacatedHouse(vale,field);
             TownEngineering(vale,field);
@@ -332,6 +333,15 @@ namespace Siltline.Editor
             Require(ai.Operations.Count>before,"Planned wait put the next objective on failure cooldown");
         }
 
+        static void ReportPost(Group guard,Structure house,int tick,int post=0)
+        {
+            guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=tick,Building=house.Id },house.Door);
+            guard.Acknowledged=++guard.Issued;
+            guard.Garrison=house.Id;
+            guard.Held=1;
+            guard.Position=house.Post(post);
+        }
+
         static void TownPosts(Vale vale,Battlefield field)
         {
             var town=new Town(field,2);
@@ -351,11 +361,7 @@ namespace Siltline.Editor
                 ai.Orders.Exists(d=>d.Building==right.Id),"Sections waited in the square or shared a house");
             var guard=desk.Units[0];
             var house=houses[ai.Orders.Find(d=>d.Group==guard.Id).Building];
-            guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=1,Building=house.Id },house.Door);
-            guard.Acknowledged=++guard.Issued;
-            guard.Garrison=house.Id;
-            guard.Held=1;
-            guard.Position=house.Post(0);
+            ReportPost(guard,house,1);
             desk.Units[1].Busy=true;
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
             ai.Think(desk,301,false);
@@ -541,11 +547,7 @@ namespace Siltline.Editor
                 ai.Think(desk,16,false);
                 Require(ai.Orders.Count==1 && ai.Orders[0].Building==cover.Id,
                     faction+" ignored a roll call or sent the only guard into an occupied door");
-                guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=16,Building=cover.Id },cover.Door);
-                guard.Acknowledged=++guard.Issued;
-                guard.Garrison=cover.Id;
-                guard.Held=1;
-                guard.Position=cover.Post(0);
+                ReportPost(guard,cover,16);
                 Register(desk,field,Role.Line,town.Center+Vector2.right*10,110);
                 ai.Think(desk,110,false);
                 Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Kind==Directive.Move &&
@@ -572,6 +574,30 @@ namespace Siltline.Editor
             }
         }
 
+        static void BlindPost(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var roads=new Routes();
+            Structure House(int id,int x,int y) =>
+                new(id,"Farm","House",town.Center+new Vector2(x,y),0,3.7f,roads,town.Center);
+            var blind=House(0,0,10);
+            var cover=House(1,0,-10);
+            var target=House(2,-10,0);
+            var desk=new CommandPost();
+            Register(desk,field,Role.Line,town.Center,1);
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{blind,cover,target},towns:new[]{town});
+            ai.Think(desk,1,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Building==blind.Id,"Guard missed the closest house");
+            ReportPost(desk.Units[0],blind,1);
+            desk.Receive(new Sighting(501,201,"Window",target.Post(0),Vector2.down,Role.Line),301);
+            ai.Think(desk,301,false);
+            Require(ai.Orders.Count==0,"A delayed report pulled a lone guard from shelter");
+            desk.Receive(new Sighting(501,321,"Window",target.Post(0),Vector2.down,Role.Line),321);
+            ai.Think(desk,321,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Building==cover.Id,
+                "A guard with no angle ignored a live window or charged the enemy door");
+        }
+
         static void HouseCover(Vale vale,Battlefield field)
         {
             var town=new Town(field,2);
@@ -596,12 +622,7 @@ namespace Siltline.Editor
                     var g=desk.Units[i];
                     var order=ai.Orders.Find(d=>d.Group==g.Id);
                     Require(order.Kind==Directive.Garrison && order.Building!=target.Id,"No friendly covering house");
-                    var b=houses[order.Building];
-                    g.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=321,Building=b.Id },b.Door);
-                    g.Acknowledged=++g.Issued;
-                    g.Garrison=b.Id;
-                    g.Held=1;
-                    g.Position=b.Post(vehicle || i==0 ? 8 : 0);
+                    ReportPost(g,houses[order.Building],321,vehicle || i==0 ? 8 : 0);
                 }
                 if (vehicle)
                 {
