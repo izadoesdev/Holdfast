@@ -44,7 +44,7 @@ namespace Siltline
         readonly System.Random dice = new(7193);
         readonly List<double> draws = new();
         readonly List<RadioCall> pending = new();
-        int playingLength;
+        int playingLength, uploadedLength;
         int mixUsed;
         float appliedVolume = -1;
         Exchange current;
@@ -845,15 +845,19 @@ namespace Siltline
             long started = Timings.Now;
             if (length > 0)
             {
-                // Its own clock ends a line, so a missing audio device never stalls the net.
-                output.SetData(mix,0);
+                // Overwrite the previous tail with silence. An uninitialized or failed clip needs a full write.
+                int count=uploadedLength==0 ? mix.Length : Mathf.Max(length,uploadedLength);
+                uploadedLength=0;
+                if (output.SetData(new System.ReadOnlySpan<float>(mix,0,count),0) ||
+                    count<mix.Length && output.SetData(mix,0)) uploadedLength=length;
                 if (!recorded) mixUsed = length;
                 // Keep repeated voices slightly apart, consistently for each unit.
                 float pitch = line.Unit < 0 ? 1 : 1 + (line.Unit%3-1)*.035f;
                 source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
-                source.Play();
+                if (uploadedLength>0) source.Play();
                 Timings.Lap(Timings.Part.VoiceUpload,started);
-                playingLength = length;
+                // Its own clock ends a line, so a missing audio device never stalls the net.
+                playingLength = uploadedLength;
                 lineEnd = clock + length/(float)Rate/source.pitch;
                 if (recorded) ++Recorded;
                 ++Spoken;

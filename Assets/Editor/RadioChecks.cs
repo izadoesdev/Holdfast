@@ -338,6 +338,8 @@ namespace Siltline.Editor
             var medic=game.StageCheck(1,Role.Medic,Open(start+new Vector2(-40,10)),"Medic 01");
             var host=new GameObject("Radio check");
             var voices=new SquadVoices(game,host.transform);
+            var transmission=host.GetComponentInChildren<AudioSource>().clip;
+            var uploaded=new float[transmission.samples];
             var beforeFilter=new SquadVoices(game,host.transform);
             var control=new List<(string speaker,string caption)>();
             beforeFilter.Heard=(speaker,caption,_,_)=>control.Add((speaker,caption));
@@ -350,6 +352,9 @@ namespace Siltline.Editor
                 heard.Add((speaker,caption));
                 var (call,first)=voices.Transmission;
                 if (first && call.Say==Say.Order) orders.Add((call.Serial,call.Task));
+                int end=Math.Max(length,previousLength);
+                Check(transmission.GetData(uploaded.AsSpan(0,end),0) &&
+                    uploaded.AsSpan(0,end).SequenceEqual(samples.AsSpan(0,end)),"Stale or missing audio in "+caption);
                 for (int i=0;i<length;i++)
                 {
                     if (!(Mathf.Abs(samples[i])<1)) throw new InvalidOperationException("Invalid radio sample: "+caption);
