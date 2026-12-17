@@ -54,7 +54,7 @@ namespace Siltline
 
         readonly List<TintVertex> sparks=new(8192),contactPoints=new(8192);
         readonly List<(Vector3 origin,bool ruin,Structure house)> vents = new();
-        readonly List<(Vector3 origin,int tick,float radius,TumblingPiece[] pieces)> collapses=new(16);
+        readonly CollapseSlots collapses=new();
         internal int Sprites => (vertices.Count+sparks.Count)/4;
         readonly List<CloudVertex> vertices=new(8192);
         readonly List<ushort> faces=new(12288);
@@ -942,12 +942,37 @@ namespace Siltline
             }
         }
 
-        // Keep clearing chips and drifting soil on the existing effect meshes.
-        internal void Collapse(Structure house,int tick)
+        internal sealed class CollapseSlots
         {
-            if (collapses.Count==16) collapses.RemoveAt(0);
-            collapses.Add((house.Center.World(map.Natural(house.Center)+.24f),tick,house.Radius,new TumblingPiece[10]));
+            readonly (Vector3 origin,int tick,float radius,TumblingPiece[] pieces)[] slots=
+                new (Vector3,int,float,TumblingPiece[])[16];
+            internal int Count { get; private set; }
+            internal (Vector3 origin,int tick,float radius,TumblingPiece[] pieces) this[int i] => slots[i];
+
+            internal CollapseSlots()
+            {
+                for (int i=0;i<slots.Length;i++) slots[i].pieces=new TumblingPiece[10];
+            }
+
+            internal void Add(Vector3 origin,int tick,float radius)
+            {
+                if (Count==slots.Length) RemoveAt(0);
+                slots[Count]=(origin,tick,radius,slots[Count].pieces);
+                Count++;
+            }
+
+            internal void RemoveAt(int i)
+            {
+                var pieces=slots[i].pieces;
+                System.Array.Clear(pieces,0,pieces.Length);
+                Count--;
+                if (i<Count) System.Array.Copy(slots,i+1,slots,i,Count-i);
+                slots[Count].pieces=pieces;
+            }
         }
+
+        internal void Collapse(Structure house,int tick) =>
+            collapses.Add(house.Center.World(map.Natural(house.Center)+.24f),tick,house.Radius);
 
         // The permanent ruin belongs to FieldView. Only its short dust front
         // and fragments live here, using the existing weather and mark meshes.
@@ -1435,7 +1460,7 @@ namespace Siltline
                 this.tick=tick;
             }
 
-            internal bool Changed => previous!=now || tick>before;
+            internal bool Changed => previous!=now || Mathf.FloorToInt(tick)>Mathf.FloorToInt(before);
             internal bool Published(int at) => previous>=0 && at>previous && at<=now;
             internal bool Launch(int at) => previous<0 || now<previous ? at==now : Published(at);
             internal bool Landing(int at) => previous>=0 && at>before && at<=tick;

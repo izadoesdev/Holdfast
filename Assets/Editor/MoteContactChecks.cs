@@ -76,12 +76,12 @@ namespace Siltline.Editor
                 new(previous,previous+from,now,now+to);
 
             var first=Between(-1,0,end,0);
-            Check(first.Launch(end) && !first.Burst(visible,false) && !first.Landing(end),
+            Check(first.Changed && first.Launch(end) && !first.Burst(visible,false) && !first.Landing(end),
                 "first display replayed an impact or missed a new launch");
             var rewind=Between(end,0,end-1,.5f);
-            Check(!rewind.Published(end-1) && !rewind.Landing(end-1),"rewind replayed an impact");
+            Check(rewind.Changed && !rewind.Published(end-1) && !rewind.Landing(end-1),"rewind replayed an impact");
             var edge=Between(end-1,.5f,end-1,1);
-            Check(edge.Landing(end) && !edge.Burst(pending,true) && !edge.Published(reported.Explosion) &&
+            Check(edge.Changed && edge.Landing(end) && !edge.Burst(pending,true) && !edge.Published(reported.Explosion) &&
                 FieldEffects.BurstAge(reported.Explosion,end-1,end)<0,
                 "interpolation must finish a known flight without consuming the next tick's bursts");
             var handoff=Between(end-1,1,end,0);
@@ -92,7 +92,8 @@ namespace Siltline.Editor
                 "equal display time lost a newly visible event, repeated a landing or bypassed visibility");
             var pause=Between(end,0,end,0);
             var resume=Between(end,0,end,.5f);
-            Check(!pause.Changed && !pause.Burst(visible,false) && !resume.Burst(visible,true) && !resume.Landing(end),
+            Check(!pause.Changed && !resume.Changed && !Between(end,.5f,end,.99f).Changed &&
+                !pause.Burst(visible,false) && !resume.Burst(visible,true) && !resume.Landing(end),
                 "pause, resume or reveal repeated an effect");
             var replay=Between(end-1,.5f,end,.25f);
             Check(replay.Landing(end) && replay.Burst(visible,false) && !Between(end,.25f,end+1,0).Burst(visible,false),
@@ -100,6 +101,23 @@ namespace Siltline.Editor
             var skipped=Between(end-1,1,end+1,.25f);
             Check(skipped.Burst(visible,false) && !skipped.Landing(end) && !skipped.Published(end+2),
                 "catch-up lost the published burst, repeated a landing or emitted a future event");
+        }
+
+        static void CollapseReuse(in FieldEffects.TumblingPiece piece)
+        {
+            var slots=new FieldEffects.CollapseSlots();
+            for (int i=0;i<16;i++) slots.Add(Vector3.right*i,i,2);
+            var first=slots[0].pieces;
+            var middle=slots[7].pieces;
+            first[0]=middle[9]=piece;
+            slots.RemoveAt(7);
+            slots.Add(Vector3.left,16,3);
+            Check(slots[7].tick==8 && slots[15].pieces==middle && middle[9].Flight.Hit==0 &&
+                first[0].Flight.Hit>0,"expiry retained a fragment or cleared a surviving collapse");
+            slots.Add(Vector3.up,17,4);
+            Check(slots.Count==16 && slots[0].tick==1 && slots[14].pieces==middle &&
+                slots[15].pieces==first && first[0].Flight.Hit==0 && slots[15].origin==Vector3.up,
+                "eviction lost the newest collapse or reused an old flight");
         }
 
         static void SmokeOrder()
@@ -394,6 +412,7 @@ namespace Siltline.Editor
 
             var metal=new FieldEffects.TumblingPiece(map,surface,start,speed,.64f);
             var rubber=new FieldEffects.TumblingPiece(map,surface,start,speed,1.8f);
+            CollapseReuse(metal);
             float touch=metal.Flight.Hit;
             Check(metal.At(touch)==rubber.At(touch) && metal.At(touch)==metal.Flight.Contact &&
                 rubber.At(metal.Flight.Stop).y>metal.At(metal.Flight.Stop).y+.1f &&
