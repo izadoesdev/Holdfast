@@ -1674,7 +1674,7 @@ namespace Siltline
             bool rocket=shot.Weapon==Weapon.Launcher;
             if (!InView(camera,shot.Muzzle) && !(rocket && InView(camera,shot.Impact))) return;
             var along=shot.Impact-shot.Muzzle;
-            along=rig!=null ? rig.Bore : along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
+            along=rig!=null && !shot.Anchored ? rig.Bore : along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
             float born=shot.Tick;
             switch (shot.Weapon)
             {
@@ -2679,7 +2679,7 @@ namespace Siltline
                 {
                     float fade=1-age/flash;
                     from=liveTip;
-                    if (rig!=null) along=rig.Bore;
+                    if (rig!=null && !shot.Anchored) along=rig.Bore;
                     float power=cannon ? 115 : auto ? 43 : rocket ? 13 : gun || marksman ? 7 : 5.5f;
                     Illuminate(camera,from+along*(cannon ? .7f : .18f),power*fade*fade);
                     if (cannon || auto) Plume(from,along,right,up,fade,(cannon ? 1.08f : .54f)*Mathf.Sqrt(scale),shot.Tick);

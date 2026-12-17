@@ -1187,8 +1187,7 @@ namespace Siltline
         {
             if (!p.AtPost) return Point(p);
             var b=p.Building;
-            var at=b.Port(p.Post);
-            if (b.CanAdapt) at-=b.Facing(p.Post)*Structure.PortSetback;
+            var at=b.PortOrigin(p.Post);
             float height=p.Ducked ? .62f : b.PortHeight(p.Post);
             return at.World(Map.SightBase(at,b)+p.FloorHeight+height);
         }

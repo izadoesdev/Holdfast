@@ -1791,16 +1791,22 @@ namespace Siltline
             return Departure(shot,saved.Point,ref tip);
         }
 
-        static Vector3 Departure(in Shot shot,Vector3 posed,ref Vector3 tip)
+        internal static Vector3 Departure(in Shot shot,Vector3 posed,ref Vector3 tip)
         {
             if (!shot.Anchored) return posed;
             // Advance along the verified lane only. Re-aiming from a moving
             // barrel can cross the jamb or put the flash beyond a close wall.
-            var d=shot.Impact-shot.Muzzle;
-            if (Vector3.Dot(shot.Impact-tip,d)<=0) tip=shot.Muzzle;
-            if (shot.Weapon==Weapon.Launcher) return shot.Muzzle;
-            float t=Vector3.Dot(posed-shot.Muzzle,d)/Mathf.Max(.0001f,d.sqrMagnitude);
-            return t>0 && t<1 ? shot.Muzzle+d*t : shot.Muzzle;
+            var start=shot.Muzzle;
+            if (shot.Weapon==Weapon.Launcher) return tip=start;
+            var d=shot.Impact-start;
+            float span=Mathf.Max(.0001f,d.sqrMagnitude);
+            Vector3 OnPath(Vector3 point)
+            {
+                float t=Vector3.Dot(point-start,d)/span;
+                return t>0 && t<1 ? start+d*t : start;
+            }
+            tip=OnPath(tip);
+            return OnPath(posed);
         }
 
         bool FiringPoint(Figure f,out Vector3 point)

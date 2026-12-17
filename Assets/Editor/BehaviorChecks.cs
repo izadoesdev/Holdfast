@@ -662,6 +662,14 @@ namespace Siltline.Editor
             var through=SameShot(map,P(-25,.8f),P(9,.8f));
             Check(near.Wall==barn && through.Wall==house &&
                 (through.Point-P(-house.Half.x,.8f)).magnitude<.001f,"did not take the first solid across two houses");
+            var shell=new Shot(P(-25,0),near.Point,1,0,false,true,Weapon.Cannon,Strike.Wall,path:near);
+            var tip=P(-24,1);
+            var launch=FieldView.Departure(shell,P(-23,1),ref tip);
+            Check((launch-P(-23,0)).magnitude<.001f && (tip-P(-24,0)).magnitude<.001f,
+                "turning barrel moved the tracer or muzzle flash through a corner");
+            tip=P(-14,0);
+            Check(FieldView.Departure(shell,tip,ref tip)==shell.Muzzle && tip==shell.Muzzle,
+                "barrel protruding past a wall fired from its far side");
             house.Integrity=.74f;
             Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"chip removed a wall early");
             Check(Stops(P(0,-8),P(0,-2.5f)),"distant chip removed the front door");
@@ -692,6 +700,10 @@ namespace Siltline.Editor
                 "rocket left the map on its chord");
             var full=new Shot(start,end,1,0,false,true,Weapon.Launcher,Strike.Pass);
             var cut=new Shot(start,exit.Point,1,0,false,true,Weapon.Launcher,Strike.Pass,path:exit);
+            var posed=start+Vector3.forward;
+            tip=posed;
+            Check(FieldView.Departure(full,posed,ref tip)==posed && tip==posed &&
+                FieldView.Departure(cut,posed,ref tip)==start && tip==start,"rocket departed off its clear path");
             Check((FieldEffects.RocketPoint(full,.25f)-FieldEffects.RocketPoint(cut,.5f)).magnitude<.01f,
                 "rocket regained lift after clipping");
             var landing=ShotPath.First(map,start,start+Vector3.right*40-Vector3.up*2,true);
@@ -709,7 +721,7 @@ namespace Siltline.Editor
                     float y=map.SightBase(room.Port(i),room)+room.Floor+room.Storey(i)+room.PortHeight(i);
                     var port=room.Port(i).World(y);
                     var normal=room.Facing(i).World(0);
-                    var inRoom=room.CanAdapt ? port-normal*Structure.PortSetback : port;
+                    var inRoom=room.PortOrigin(i).World(y);
                     var outside=port+normal*5;
                     Check(!ShotPath.Crosses(map,room,inRoom,outside) && !ShotPath.Crosses(map,room,outside,inRoom),
                         $"{model} post {i} blocked at fortification {level}");
