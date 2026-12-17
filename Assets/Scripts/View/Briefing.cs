@@ -112,8 +112,12 @@ namespace Siltline
         // The battle behind setup still has its old viewer. LocalSide defaults to Alder without a seat.
         bool PreviewingBattle => play.AtTitle || play.Menu is Panel.Setup or Panel.Lan;
         int BriefingSide => PreviewingBattle ? play.Lan.LocalSide : Game.Viewer;
-        Color32 BriefingTint(int side) => side==BriefingSide ? friendlyMark : accent;
-        static bool DefendsBase(BattleMode mode,int side) => mode==(side>0 ? BattleMode.Holdout : BattleMode.Breakthrough);
+        Color32 BriefingTint(int side) => side==BriefingSide ? friendlyMark : OpponentTint(side,BriefingSide,accent);
+        static bool DefendsBase(BattleMode mode,int side) =>
+            side==1 && mode==BattleMode.Holdout || side==-1 && mode==BattleMode.Breakthrough;
+        string ArmyLabel(MatchRules rules,int side) => Join(MatchRules.TeamName(side),"  /  ",FactionName(rules.FactionFor(side)));
+        string YourArmy(MatchRules rules) => Join("You command ",ArmyLabel(rules,play.Lan.LocalSide));
+        static readonly string[] armyInitials=new string[4];
 
         void DistrictChart(Rect box,Vale layout,MatchRules rules)
         {
@@ -126,10 +130,11 @@ namespace Siltline
                 for (int n=1;n<6;n++)
                     Block(box.x,box.y+n*box.height/6,box.width,1,Fade(ink,.24f));
             }
-            for (int i=0;i<2;i++)
+            bool multi=rules.TeamCount>2;
+            for (int i=0;i<rules.TeamCount;i++)
             {
-                int side=i==0?1:-1;
-                var p=i==0 ? layout.home : layout.Size.Mirror(layout.home);
+                int side=MatchRules.SideAt(i);
+                var p=Skirmish.Home(layout,side);
                 var center=new Vector2(box.x+box.width*p.x/layout.Size.Width,box.yMax-box.height*p.y/layout.Size.Height);
                 var color=BriefingTint(side);
                 if (setup && (rules.Mode==BattleMode.Conquest || DefendsBase(rules.Mode,side)))
@@ -139,13 +144,15 @@ namespace Siltline
                     Dot(center,34,white,true);
                 }
                 Dot(center,22,color);
-                Icon(10,center.x-7,center.y-7,14,ink);
+                if (multi) Text(armyInitials[i]??=MatchRules.TeamName(side).Substring(0,1),center.x,center.y,16,ink,Type.Heavy,Align.Center);
+                else Icon(10,center.x-7,center.y-7,14,ink);
                 if (setup || play.Menu==Panel.Guide)
                 {
                     var faction=rules.FactionFor(side);
-                    float left=box.x+(setup?6+i*215:i*207),top=box.yMax+(setup?13:10);
+                    float left=box.x+(multi?(i%2)*box.width*.5f:setup?6+i*215:i*207);
+                    float top=box.yMax+(multi?5+21*(i/2):setup?13:10);
                     Crest(faction,left,top,18,color);
-                    Text(Join(side>0?"FOB Alder  /  ":"FOB Thorn  /  ",FactionName(faction)),
+                    Text(multi?ArmyLabel(rules,side):Join("FOB ",ArmyLabel(rules,side)),
                         left+(setup?26:24),top+9,setup?18:17,paper,Type.Heavy,max:setup?176:169);
                 }
             }
@@ -267,7 +274,7 @@ namespace Siltline
         string Objective(MatchRules rules,Vale layout)
         {
             if (rules.Towns && layout.OpenCountry) return Phrase("Hold flags to score {0} points.",rules.TownTarget);
-            if (rules.Deadline==0 || BriefingSide>0) return rules.Objective;
+            if (rules.Deadline==0 || BriefingSide==1) return rules.Objective;
             return DefendsBase(rules.Mode,BriefingSide) ? "Hold FOB Thorn until time runs out." : "Take FOB Alder before time runs out.";
         }
 
@@ -278,9 +285,10 @@ namespace Siltline
             if (rules.Towns)
                 return Join("Each uncontested ",ControlPoint(layout)," scores 1/s. Hold three for ",Join(Minutes(rules.TownTarget/3),"."));
             if (rules.Mode==BattleMode.Conquest)
-                return "You can retake a lost base while you still hold another.";
+                return rules.TeamCount>2 ? "Rival armies contest each other at a base. Use O to cycle their yards." :
+                    "You can retake a lost base while you still hold another.";
             return DefendsBase(rules.Mode,BriefingSide)
-                ? Join("You lose if ",BriefingSide>0?"Alder":"Thorn"," falls. Take all enemy FOBs to win early.")
+                ? Join("You lose if ",MatchRules.TeamName(BriefingSide)," falls. Take all enemy FOBs to win early.")
                 : "You lose if time expires or your last FOB falls.";
         }
 
@@ -320,7 +328,7 @@ namespace Siltline
             }
             Code(Phrase("STAGE {0} / 4",play.LoadStage+1),x,mid+92,quiet,14);
             // Training and rematches can differ from Setup. The old match survives until the roads are mapped.
-            string context=play.Lan.NeedsBuild ? "Joining the shared field" :
+            string context=play.Lan.NeedsBuild ? YourArmy(play.Lan.Rules) :
                 play.LoadStage<2 ? Season(play.SelectedDistrict) : MatchRules.Title(Game.Rules.Mode);
             Text(context,x+width,mid+92,18,ice,Type.Heavy,Align.Right,max:width-pitch);
             Text(DistrictDetail(play.SelectedDistrict),x,mid+148,20,paper,max:width);
@@ -407,6 +415,7 @@ namespace Siltline
             float x=w*.072f,y=(h-526)*.5f;
             HoldfastMark(x,y+17,48);
             Text(Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
+            if (play.Lan.Active) Text(YourArmy(Game.Rules),x+310,y+17,20,paper,Type.Heavy,max:w*.48f-310);
             Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
             string notice=play.Lan.VoteId!=0 ? Join(VoteQuestion,play.Lan.MyVote==0 ? "   Return to the field to vote." : "   Vote recorded") :
                 play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
@@ -454,9 +463,9 @@ namespace Siltline
                 "Unopposed infantry take a base in 20 seconds.",
                 "Outnumber defenders two to one to take it in a minute.",
                 "More defenders can reverse progress. Town flags are unchanged."),
-            ("LAN",27,Art(Works.Relay).picture,"Co-op or versus",
-                "Up to four players can join on the same desktop build.",
-                "The host picks the district, rules and teams.",
+            ("LAN",27,Art(Works.Relay).picture,"Co-op, teams or free-for-all",
+                "Up to four players can share armies or fight independently.",
+                "The host picks each faction. AI runs unclaimed armies.",
                 "Use F5 to scan again or paste the host's address."),
             ("Training",29,Picture(Role.Engineer),"Learn in a battle",
                 "Learn to play guides you to your first flag.",
@@ -711,13 +720,11 @@ namespace Siltline
 
         string LanSummary(LanSession lan)
         {
-            if (lan.Revision==0)
-                return "Play together against the AI, or put players on both sides. Each player has their own camera.";
             var rules=lan.Rules;
             string goal=rules.Towns ? Phrase(" / {0} points",rules.TownTarget) :
                 rules.Deadline>0 ? Phrase(" / {0} min",rules.Minutes) : " / No time limit";
-            string ai=lan.Versus ? Join(" / ",difficulties[(int)rules.Rival]," AI if a side disconnects") : " / Co-op against the AI";
-            return Join(lan.Summary,ai,goal,Phrase(" / {0} supplies per side",rules.Supplies));
+            string ai=rules.AiMask==0 ? "" : lan.Versus ? Join(" / ",difficulties[(int)rules.Rival]," AI") : " AI";
+            return Join(lan.Summary,ai,goal,Phrase(" / {0} supplies per army",rules.Supplies));
         }
 
         string displayedLanAddress;
@@ -785,52 +792,92 @@ namespace Siltline
         void LanSeats(Rect r)
         {
             var lan=play.Lan;
+            var rules=lan.Rules;
             float x=r.x,y=r.y;
-            Text(LanSummary(lan),x,y+96,20,paper,max:r.width);
-            var map=new Rect(x,y+134,288,230);
+            var map=new Rect(x,y+79,94,75);
             Paint(map,paper,SurveyArt(lan.Map));
             Border(map,steel);
-            Text(Vale.Title(lan.Map),x,y+391,25,white,Type.Heavy,max:map.width);
-            Text(lan.Versus?"Opposing teams":"Together against the AI",x,y+425,19,quiet,max:map.width);
-            x+=316;
-            Code("PLAYER",x+12,y+146,quiet,14);
-            Code("TEAM   /   CLICK TO SWITCH",x+216,y+146,quiet,14);
+            Text(LanSummary(lan),x+112,y+90,20,paper,max:r.width-112);
+            if (lan.Hosting)
+            {
+                Option(new Rect(x+112,y+112,108,42),"Co-op",Action.LanPreset,lan.Preset==0,0);
+                Option(new Rect(x+228,y+112,144,42),"Split teams",Action.LanPreset,lan.Preset==1,1);
+                Option(new Rect(x+380,y+112,154,42),"Free-for-all",Action.LanPreset,lan.Preset==2,2);
+                Text("Armies",x+558,y+133,20,paper,Type.Heavy);
+                for (int count=2;count<=4;count++)
+                    Option(new Rect(x+664+(count-2)*114,y+112,108,42),Number(count),Action.LanTeams,rules.TeamCount==count,count);
+            }
+            else
+            {
+                Text(YourArmy(rules),x+112,y+133,22,white,Type.Heavy,max:420);
+                Text(Phrase("{0} armies   /   Click your team to switch.",rules.TeamCount),r.xMax,y+133,19,paper,align:Align.Right,max:445);
+            }
+
+            Code("PLAYER",x+12,y+177,quiet,14);
+            Code(lan.Hosting?"TEAM  /  SWITCH":"TEAM",x+206,y+177,quiet,14);
+            Code("STATUS",x+320,y+177,quiet,14);
+            Block(x+546,y+168,1,244,steel);
             for (int i=0;i<lan.Seats.Count;i++)
             {
                 var seat=lan.Seats[i];
-                var row=new Rect(x,y+166+i*62,r.xMax-x,56);
+                var row=new Rect(x,y+193+i*56,534,51);
                 bool mine=i==lan.LocalSeat;
                 Paint(row,Fade(slate,mine?.95f:.38f));
                 if (mine) Block(x,row.y,3,row.height,amber);
-                Text(seat.Connected?seat.Name:"Open seat",x+14,row.center.y-(seat.Connected?9:0),20,
-                    seat.Connected?white:quiet,Type.Heavy,max:184);
+                Text(seat.Connected?seat.Name:"Open seat",x+12,row.center.y-(seat.Connected?9:0),19,
+                    seat.Connected?white:quiet,Type.Heavy,max:178);
                 if (!seat.Connected) continue;
                 string role=seat.Host?"HOST":Join(Number(seat.PingMs)," MS");
-                Code(mine?Join("YOU   /   ",role):role,x+14,row.center.y+13,quiet,13);
-                var side=new Rect(x+205,row.y+6,225,44);
-                bool editable=lan.Hosting || mine;
-                bool hot=editable && Hitbox(side,Action.LanSide,id:i);
-                if (editable) ControlFace(side,hot);
-                var faction=lan.Rules.FactionFor(seat.Side);
-                Crest(faction,side.x+10,side.center.y-9,18,BriefingTint(seat.Side));
-                Text(Join(seat.Side>0?"Alder  /  ":"Thorn  /  ",FactionName(faction)),side.x+36,side.center.y,18,
-                    hot?white:paper,Type.Heavy,max:side.width-44);
+                Code(Join("P",Number(i+1),mine?" / YOU / ":" / ",role),x+12,row.center.y+12,quiet,13);
+                string team=MatchRules.TeamName(seat.Side);
+                if (lan.Hosting || mine)
+                    Button(new Rect(x+199,row.y+5,106,41),Join(team,"   >"),Action.LanSide,id:i);
+                else Text(team,x+206,row.center.y,19,paper,Type.Heavy);
                 bool ready=seat.Host || seat.Ready;
-                Dot(new Vector2(x+453,row.center.y),9,ready?calm:amber);
-                Text(ready?"Ready":"Waiting",x+467,row.center.y,18,ready?calm:paper,Type.Heavy);
+                Dot(new Vector2(x+322,row.center.y),9,ready?calm:amber);
+                Text(ready?"Ready":"Waiting",x+335,row.center.y,18,ready?calm:paper,Type.Heavy);
                 if (lan.Hosting && !seat.Host)
-                    Button(new Rect(r.xMax-110,row.y+7,102,42),"Remove",Action.LanKick,id:i);
+                    Button(new Rect(x+424,row.y+5,102,41),"Remove",Action.LanKick,id:i);
             }
+            Code("ARMY",x+568,y+177,quiet,14);
+            Code(lan.Hosting?"FACTION  /  CLICK TO CHANGE":"FACTION",x+646,y+177,quiet,14);
+            Code("CONTROL",x+885,y+177,quiet,14);
+            for (int i=0;i<rules.TeamCount;i++)
+            {
+                int side=MatchRules.SideAt(i);
+                var faction=rules.FactionFor(side);
+                var row=new Rect(x+558,y+193+i*56,442,51);
+                bool mine=side==lan.LocalSide;
+                Paint(row,Fade(slate,mine?.95f:.38f));
+                Text(MatchRules.TeamName(side),x+568,row.center.y,19,mine?amber:white,Type.Heavy);
+                var choice=new Rect(x+642,row.y+5,229,41);
+                if (lan.Hosting) ControlFace(choice,Hitbox(choice,Action.LanFaction,id:side));
+                Crest(faction,choice.x+9,choice.center.y-9,18,BriefingTint(side));
+                string label=faction==Faction.FreeTowns?"Free Towns (Rebels)":FactionName(faction);
+                Text(label,choice.x+36,choice.center.y,18,paper,Type.Heavy,max:choice.width-62);
+                if (lan.Hosting) Text(">",choice.xMax-16,choice.center.y,18,paper,Type.Heavy,Align.Center);
+                string players="";
+                for (int j=0;j<lan.Seats.Count;j++)
+                    if (lan.Seats[j].Connected && lan.Seats[j].Side==side)
+                        players=Join(players,players.Length==0?"P":"  P",Number(j+1));
+                bool ai=rules.IsAI(side);
+                Debug.Assert(ai==(players.Length==0),"An army must have either players or AI in the lobby.");
+                Text(ai?"AI":players,x+885,row.center.y,17,ai?ice:paper,Type.Heavy,max:107);
+            }
+            Text(lan.Stage==LanStage.Waiting ? "Pick a preset now or switch teams as guests join." :
+                "Players on the same team share one army.",x,y+437,18,quiet,max:534);
+            Text(rules.Deadline>0 ? "3–4 armies switch the mode to Town Control." : "AI commands armies without players.",
+                x+558,y+437,18,quiet,max:442);
             if (lan.Hosting)
             {
-                Text(lan.StartBlocker ?? "Everyone is ready.",x,y+433,19,paper,max:r.xMax-x);
                 Button(new Rect(r.x+170,r.yMax-48,180,48),"Settings",Action.LanSettings);
+                Text(lan.StartBlocker ?? "Everyone is ready.",x+368,r.yMax-24,18,paper,max:LanCanStart?338:632);
                 if (LanCanStart) Button(new Rect(r.xMax-280,r.yMax-48,280,48),"Start battle    [Enter]",Action.LanStart,true);
             }
             else if (lan.Stage==LanStage.Ready)
             {
                 bool ready=lan.Seats[lan.LocalSeat].Ready;
-                Text(lan.Status,x,y+433,19,paper,max:r.xMax-x);
+                Text(lan.Status,x+176,r.yMax-24,19,paper,max:524);
                 Button(new Rect(r.xMax-280,r.yMax-48,280,48),ready?"Not ready    [Enter]":"Ready    [Enter]",Action.LanReady,!ready,LanReadyId);
             }
         }
@@ -919,7 +966,7 @@ namespace Siltline
                 "Try Scan again or join by address.",x,y+431,18,lanChoice==ListChoice?amber:quiet,max:span);
             Block(split,y+88,1,350,steel);
             Text("Host a game",right,y+109,27,white,Type.Heavy);
-            Text("Choose a map, rules and teams for up to four.",right,y+149,18,paper,max:r.xMax-right);
+            Text("Set up 2–4 armies for players and AI.",right,y+149,18,paper,max:r.xMax-right);
             LanChoice(new Rect(right,y+175,r.xMax-right,52),"Set up game",Action.LanHost,lanChoice==0);
             Block(right,y+252,r.xMax-right,1,steel);
             Text("Join by address",right,y+287,24,white,Type.Heavy);
@@ -1017,23 +1064,26 @@ namespace Siltline
             float x=w*.5f-517,y=h*.5f-300;
             var rules=play.Setup;
             var layout=play.SelectedLayout;
+            bool multi=rules.TeamCount>2;
             PanelPlate(new Rect(x-28,y-16,1090,632),ink);
             Block(x+575,y+20,1,560,steel);
             HoldfastMark(x,y+27,46);
-            Text(play.Lan.Hosting?"Host game":"New battle",x+58,y+27,42,white,Type.Heavy);
+            Text(play.Lan.Lobby?"Game settings":play.Lan.Hosting?"Host game":"New battle",x+58,y+27,42,white,Type.Heavy);
             Code(Season(layout.Id),x+545,y+29,amber,15,Align.Right);
             Block(x,y+59,546,1,steel);
             Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+80,19,paper,Type.Heavy);
-            if (play.Lan.Hosting && BriefingSide<0)
-                Text(Join("You command Thorn  /  ",FactionName(rules.FactionFor(BriefingSide))),x+546,y+80,17,quiet,align:Align.Right);
+            if (play.Lan.Hosting)
+                Text(BriefingSide==1 ? "Choose teams and other factions in the lobby." : YourArmy(rules),
+                    x+546,y+80,17,quiet,align:Align.Right,max:345);
             FactionChoice(new Rect(x,y+98,178,96),Faction.Union);
             FactionChoice(new Rect(x+184,y+98,178,96),Faction.Frontier);
             FactionChoice(new Rect(x+368,y+98,178,96),Faction.FreeTowns);
             Text("Game mode",x,y+217,19,paper,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
             Block(map.x,y+53,map.width,1,steel);
-            DistrictChart(map,layout,rules);
-            Border(map,steel);
+            var preview=multi ? new Rect(map.x+15,map.y,394,315) : map;
+            DistrictChart(preview,layout,rules);
+            Border(preview,steel);
             Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
             Code(Join(Number(layout.Size.Width)," x ",Number(layout.Size.Height)," m"),map.xMax,map.y-27,quiet,14,Align.Right);
             for (int i=0;i<FieldGame.DistrictCount;i++)
@@ -1050,8 +1100,10 @@ namespace Siltline
             for (int i=0;i<setupModes.Length;i++)
             {
                 var mode=setupModes[i];
+                if (multi && mode is BattleMode.Holdout or BattleMode.Breakthrough) continue;
                 Option(new Rect(x+137*i,y+235,133,44),setupTitles[i],Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
+            if (multi) Text("Timed modes need two armies.",x+290,y+257,18,quiet,max:256);
             Text(Objective(rules,layout),x,y+302,21,white,Type.Heavy,max:546);
             Text(ObjectiveDetail(rules,layout),x,y+328,18,quiet,max:546);
             Block(x,y+350,546,1,steel);
@@ -1068,11 +1120,12 @@ namespace Siltline
             Text("Difficulty",x,y+484,20,paper,Type.Heavy);
             for (int i=0;i<difficulties.Length;i++)
                 Option(new Rect(x+186+i*121,y+463,116,42),difficulties[i],Action.Rival,(int)rules.Rival==i,i);
-            Text(play.Lan.Versus ? "Difficulty applies if the AI takes over for a disconnected side." :
+            Text(play.Lan.Hosting ? "Difficulty applies to all AI armies, including after a disconnect." :
                 (rivalHelp[(int)rules.Rival]??=$"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s."),
                 x,y+524,17,quiet,max:546);
             Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);
-            Button(new Rect(x+165,y+544,381,54),play.Lan.Hosting?"Host game    [Enter]":"Deploy    [Enter]",Action.Deploy,true);
+            Button(new Rect(x+165,y+544,381,54),play.Lan.Lobby?"Apply settings    [Enter]":
+                play.Lan.Hosting?"Host game    [Enter]":"Deploy    [Enter]",Action.Deploy,true);
         }
 
         void Option(Rect box,string text,Action action,bool selected,int id)
@@ -1202,14 +1255,19 @@ namespace Siltline
         void AfterAction()
         {
             bool win=Game.Winner==Game.Viewer;
+            bool lan=play.Lan.Active;
+            int armies=Game.Rules.TeamCount;
+            bool multi=armies>2;
             var r=new Rect(w/2-468,h/2-211,936,527);
             PanelPlate(new Rect(r.x,r.y-105,r.width,545),ink);
             Block(r.x,r.y-105,r.width,4,win?calm:accent);
-            Shade(new Rect(r.x+620,r.y+4,286,90),slate,ink,true);
+            Shade(multi?new Rect(r.x+575,r.y-50,331,144):new Rect(r.x+620,r.y+4,286,90),slate,ink,true);
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
-            Text(play.Training.BattleResult,r.xMax-30,r.y-78,20,calm,Type.Heavy,Align.Right);
+            Text(lan?YourArmy(Game.Rules):play.Training.BattleResult,r.xMax-30,r.y-78,20,calm,Type.Heavy,Align.Right);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
-            Text(Game.Viewer<0 ? ThornEnding : Game.Result switch
+            string ending=lan && Game.Rules.Deadline==0 ? Join(MatchRules.TeamName(Game.Winner),Game.Rules.Towns ?
+                Phrase(" won with {0} points.",Game.Score(Game.Winner)) : " is the last army with a base.") :
+                Game.Viewer==-1 ? ThornEnding : Game.Result switch
             {
                 Ending.TownsWon => $"Your company won the race to {Game.Rules.TownTarget} points.",
                 Ending.TownsLost => $"The rival won the race to {Game.Rules.TownTarget} points.",
@@ -1219,7 +1277,8 @@ namespace Siltline
                 Ending.ThornTaken => "FOB Thorn was taken in time.",
                 Ending.Held => "You held FOB Alder until the deadline.",
                 _ => "Time expired with FOB Thorn still standing."
-            },r.x+35,r.y+76,24,paper,max:590);
+            };
+            Text(ending,r.x+35,r.y+76,24,paper,max:multi?525:590);
             if (Game.Rules.Towns)
                 for (int i=0;i<Game.Towns.Count;++i)
                 {
@@ -1228,9 +1287,13 @@ namespace Siltline
                     Dot(new Vector2(x+5,r.y+110),10,OwnerTint(town.Owner),ring:town.Owner==0);
                     Text(town.Name+" / "+TownState(town),x+16,r.y+110,15,town.Contested?amber:OwnerTint(town.Owner),max:151);
                 }
-            for (int i=0; i<2; i++)
+            Block(r.x+30,r.y+132,r.width-60,1,steel);
+            Block(r.x+30,r.y+398,r.width-60,1,steel);
+            Block(r.center.x,r.y+152,1,armies==3?109:246,steel);
+            if (multi) Block(r.x+30,r.y+264,r.width-60,1,steel);
+            for (int i=0;i<armies;i++)
             {
-                int side=i==0?Game.Viewer:-Game.Viewer;
+                int side=MatchRules.SideAt((MatchRules.IndexOf(Game.Viewer)+i)%armies);
                 int held=Game.Of(side).Bases;
                 var desk=Game.Desk(side);
                 int wounded=0,lost=0,recovered=0;
@@ -1241,30 +1304,28 @@ namespace Siltline
                     // A new recruit may be occupying a fallen person's slot.
                     for (int j=0;j<group.Fallen.Count;j++) if (group.Fallen[j].Recovered) ++recovered;
                 }
-                Text(i==0?"You":Game.Rules.Versus?"Opponent":"Rival",r.x+645,r.y+28+i*40,21,paper);
+                float cy=r.y+(multi?-32+i*34:28+i*40);
+                string label=multi?ArmyLabel(Game.Rules,side):lan?MatchRules.TeamName(side):i==0?"You":"Rival";
+                Text(label,r.x+(multi?588:645),cy,multi?20:21,lan && i==0?friendlyMark:paper,max:175);
                 if (Game.Rules.Towns)
-                    Code(Phrase("{0} PTS",side>0?Game.CompanyScore:Game.RivalScore),r.xMax-30,r.y+28+i*40,i==0?friendlyMark:accent,16,Align.Right);
-                else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,r.y+28+i*40,held>0?calm:accent,15,Align.Right);
-                float right=r.x+34+451*i+410;
-                Code(Phrase("{0} HURT",wounded),right-80,r.y+166,wounded>0?amber:quiet,12,Align.Right);
-                Code(Phrase("{0} KIA",desk.Fatalities),right,r.y+166,desk.Fatalities>0?accent:quiet,12,Align.Right);
+                    Code(Phrase("{0} PTS",Game.Score(side)),r.xMax-30,cy,BriefingTint(side),16,Align.Right);
+                else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,cy,held>0?calm:accent,15,Align.Right);
+
+                // Once decided, all armies' logs are public. Use two rows for three or four armies.
+                float left=armies==3 && i==2 ? r.center.x-205 : r.x+34+451*(i%2),right=left+410;
+                float top=r.y+(multi?151+132*(i/2):166),bottom=multi?top+95:r.y+416;
+                string heading=lan?Join(Upper(MatchRules.TeamName(side))," RADIO LOG",i==0?"  /  YOU":""):
+                    i==0?"YOUR RADIO LOG":"RIVAL RADIO LOG";
+                Code(heading,left,top,i==0?ice:accent,14);
+                Code(Phrase("{0} HURT",wounded),right-80,top,wounded>0?amber:quiet,12,Align.Right);
+                Code(Phrase("{0} KIA",desk.Fatalities),right,top,desk.Fatalities>0?accent:quiet,12,Align.Right);
+                RadioRows(desk.Log,left,top+25,410,multi?23:27,multi?3:8);
                 int loads=Game.Of(side).Inbound.Deliveries;
-                Code(Phrase(loads==1?"{0} FOB DELIVERY":"{0} FOB DELIVERIES",loads),right-410,r.y+416,ice,11);
-                Code(Phrase(lost==1?"{0} VEHICLE LOST":"{0} VEHICLES LOST",lost),right-205,r.y+416,lost>0?amber:quiet,11,Align.Center);
-                Code(Phrase("{0} KIA RECOVERED",recovered),right,r.y+416,quiet,11,Align.Right);
+                Code(Phrase(loads==1?"{0} FOB DELIVERY":"{0} FOB DELIVERIES",loads),left,bottom,ice,11);
+                Code(Phrase(lost==1?"{0} VEHICLE LOST":"{0} VEHICLES LOST",lost),right-205,bottom,lost>0?amber:quiet,11,Align.Center);
+                Code(Phrase("{0} KIA RECOVERED",recovered),right,bottom,quiet,11,Align.Right);
             }
-            Block(r.x+30,r.y+132,r.width-60,1,steel);
-            Block(r.x+30,r.y+398,r.width-60,1,steel);
-            Block(r.center.x,r.y+152,1,246,steel);
-            for (int side=0;side<2;++side)
-            {
-                float x=r.x+34+451*side;
-                Code(side==0?"YOUR RADIO LOG":Game.Rules.Versus?"OPPONENT RADIO LOG":"RIVAL RADIO LOG",x,r.y+166,side==0?ice:accent,14);
-                // The report opens only once the battle is decided, so both logs are public.
-                var log = Game.Desk(side==0 ? Game.Viewer : -Game.Viewer).Log;
-                RadioRows(log,x,r.y+191,410,27,8);
-            }
-            if (play.Lan.Active)
+            if (lan)
             {
                 Button(new Rect(r.center.x-128,r.yMax-76,256,46),"Main menu    [Enter]",Action.Main,true);
                 return;
@@ -1297,7 +1358,7 @@ namespace Siltline
                 ("Wheel / = / -","Zoom in or out"),
                 ("Num+ / Num-","Zoom with the keypad"),
                 ("Q / E","Rotate the view"),
-                ("Home / O","Your base / rival base"),
+                ("Home / O","Your base / cycle rival bases"),
                 ("Backtick","Show the whole district"),
             }),
             ("Map, radio and Reaper Drone",new[] {
@@ -1442,9 +1503,9 @@ namespace Siltline
             Tip("Map and radio","M opens Map. L opens Radio. N visits urgent reports. Shift+N returns.");
             Tip("Menus and help",play.Lan.Active ? "Esc cancels or opens Menu. F1 opens this guide. Neither stops play." :
                 "Esc cancels or opens Menu. F1 toggles this guide. F2 restores the HUD.");
-            Tip("LAN for up to 4 players on desktop",
-                "Join the same team for co-op against the AI or split teams for versus.",
-                "Each side sees only what its own troops report. Training is solo only.");
+            Tip(play.Lan.Active?YourArmy(rules):"LAN for up to 4 players on desktop",
+                "Share an army, split teams or play free-for-all. AI runs unclaimed armies.",
+                "Choose 3–4 armies in Town Control or Conquest. Each army has its own view.");
         }
 
         void Guide(Rect r)

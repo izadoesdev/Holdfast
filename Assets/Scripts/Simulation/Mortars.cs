@@ -225,7 +225,7 @@ namespace Siltline
                 s.PendingAssignment=at;
                 desk.LogAt(Ticks,$"{record.Call} / Fire mission / {Location(at,s.Side)}",false);
             }
-            var network=s.Side>0 ? outbound : inland;
+            var network=RadioFor(s.Side);
             s.NextMortar=Mathf.Max(s.NextMortar,Ticks+1);
             var payload=new LanHash(RadioEvent.Mission);
             payload.Add(serial); payload.Add(at); payload.Add(ordered);
@@ -260,11 +260,14 @@ namespace Siltline
 
         void MortarStep()
         {
-            alderView.Emplacements.Clear();
-            thornView?.Emplacements.Clear();
+            foreach (var (_,picture) in pictures) picture.Emplacements.Clear();
             AllEmplacements.Clear();
             for (int i=shells.Count-1;i>=0;--i)
-                if (Ticks-shells[i].Explosion>80) { shells.RemoveAt(i); thornView?.Shells.RemoveAt(i); ShiftInbound(i); }
+            {
+                if (Ticks-shells[i].Explosion<=80) continue;
+                foreach (var (_,picture) in pictures) picture.Shells.RemoveAt(i);
+                ShiftInbound(i);
+            }
             for (int i=inbound.Count-1;i>=0;--i)
             {
                 var (index,crew,mission)=inbound[i];
@@ -291,21 +294,18 @@ namespace Siltline
             var round=shells[index];
             var at=round.Landing.Ground();
             var landing=ShellLanding(at,out var building,out var hull);
-            Publish(alderView,1);
-            if (thornView!=null) Publish(thornView,-1);
-            Burst(landing,building);
-
-            void Publish(BattlePicture picture,int side)
+            foreach (var (side,picture) in pictures)
             {
                 // A blind mission still shows its burst. Its height must not
                 // disclose a hidden chassis or resurrect a roof lost in flight.
                 var point=landing;
-                if (hull!=null && hull.Team.Side!=side && !Visible(hull,record:false) &&
+                if (hull!=null && hull.Team.Side!=side && !Visible(hull,side,record:false) &&
                     !(round.Flight==0 && round.Side==side && AirSees(Of(side),hull)))
                     point=ShellLanding(at,out _,launch:true);
                 bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side);
                 picture.Shells[index]=picture.Shells[index].Seen(spotted,point,!spotted && Near(at,side,MortarHearing));
             }
+            Burst(landing,building);
         }
 
         void ShiftInbound(int removed)
@@ -341,26 +341,28 @@ namespace Siltline
             if (s.LaidAt<0)
             {
                 s.Baseplate=gunner.Position+gunner.Facing*.9f;
-                var enemy=Of(-s.Side).Sites[0].Position-s.Baseplate;
+                var enemy=Of(Opposing(s.Side)).Sites[0].Position-s.Baseplate;
                 s.Lay=enemy.sqrMagnitude>1 ? enemy.normalized : gunner.Facing;
                 // Fewer hands, slower drill.
                 s.LaidAt=Ticks+LayTicks*3/Mathf.Max(1,Mathf.Min(3,crew));
                 if (s.Garrison==null) Stations(s);
             }
             bool laid=Ticks>=s.LaidAt;
-            bool spotted=Picture(-s.Side)!=null && Visible(gunner);
-            bool shown=s.Side>0 || spotted;
-            bool residentShown=thornView!=null && (s.Side<0 || spotted);
+            Witnesses shown=default;
             Emplacement Pose() => new Emplacement(s.Baseplate,s.Lay,s.Side,tubeUntil,laid);
             void RefreshPose()
             {
                 AllEmplacements[^1]=Pose();
-                if (shown) alderView.Emplacements[^1]=AllEmplacements[^1];
-                if (residentShown) thornView.Emplacements[^1]=AllEmplacements[^1];
+                foreach (var (side,picture) in pictures)
+                    if (shown.Includes(side)) picture.Emplacements[^1]=AllEmplacements[^1];
             }
             AllEmplacements.Add(Pose());
-            if (shown) alderView.Emplacements.Add(AllEmplacements[^1]);
-            if (residentShown) thornView.Emplacements.Add(AllEmplacements[^1]);
+            foreach (var (side,picture) in pictures)
+            {
+                if (side!=s.Side && !Visible(gunner,side)) continue;
+                shown.Add(side);
+                picture.Emplacements.Add(AllEmplacements[^1]);
+            }
             if (!laid || !s.CanFireMortar || Ticks<s.NextMortar) return;
             // Silence the previous salvo only until delivery, not until the reply comes back.
             if (s.MissionOrder>s.LastReceived && s.SendingMission(Desk(s.Side).Units[s.Id])) return;
@@ -424,7 +426,7 @@ namespace Siltline
             tubeUntil=gunner.MortarFireUntil=Ticks+Person.FireGestureTicks;
             RefreshPose();
             var muzzle=AllEmplacements[^1].Muzzle(Map);
-            var round=QueueShell(s,mission,muzzle,landing,flight,shown,residentShown);
+            var round=QueueShell(s,mission,muzzle,landing,flight,shown);
             if (!mission.Effect)
             {
                 mission.Spotting=round.Explosion;
@@ -440,13 +442,21 @@ namespace Siltline
         internal Shell QueueShell(Section s,FireMission mission,Vector3 muzzle,Vector2 landing,int flight,
             bool shown,bool residentShown)
         {
-            var round=new Shell(muzzle,ShellLanding(landing,out _,launch:true),s.Side,Ticks,flight,
-                shown,false,!mission.Effect,++nextAudioId);
-            shells.Add(round);
-            thornView?.Shells.Add(new Shell(muzzle,round.Landing,s.Side,Ticks,flight,
-                residentShown,false,!mission.Effect,nextAudioId));
+            Witnesses witnesses=default;
+            if (shown) witnesses.Add(1);
+            if (residentShown) witnesses.Add(-1);
+            return QueueShell(s,mission,muzzle,landing,flight,witnesses);
+        }
+
+        Shell QueueShell(Section s,FireMission mission,Vector3 muzzle,Vector2 landing,int flight,Witnesses shown)
+        {
+            var point=ShellLanding(landing,out _,launch:true);
+            int audioId=++nextAudioId;
+            foreach (var (side,picture) in pictures)
+                picture.Shells.Add(new Shell(muzzle,point,s.Side,Ticks,flight,
+                    shown.Includes(side),false,!mission.Effect,audioId));
             inbound.Add((shells.Count-1,s,mission));
-            return round;
+            return shells[^1];
         }
 
         // The crew takes its places around the tube, facing along the lay.

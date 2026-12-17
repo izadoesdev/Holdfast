@@ -97,14 +97,14 @@ namespace Siltline
         static FieldCamera current;
         static bool hooked;
 
-        // A LAN player on FOB Thorn opens over Thorn, looking toward Alder.
+        // Open over the local army’s yard, facing into the district.
         public FieldCamera(Camera lens, Battlefield map, int side = 1)
         {
             Lens = lens;
             this.map = map;
             (groundBottom,groundTop) = GroundRange(map);
             this.side = side > 0 ? 1 : -1;
-            home = side > 0 ? map.Layout.home : map.Size.Mirror(map.Layout.home);
+            home = Skirmish.Home(map.Layout,side);
             current = this;
             if (!hooked)
             {

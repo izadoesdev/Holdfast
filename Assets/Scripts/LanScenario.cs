@@ -163,6 +163,9 @@ namespace Siltline
                     field.Act(Action.ChangeMode,(int)mode);
                     field.Act(Action.Duration,minutes);
                     field.Act(Action.Deploy);
+                    // LAN factions are independent, including mirror matches.
+                    for (int change=0;change<2 && lan.Rules.FactionFor(-1)!=Faction.Union;change++)
+                        field.Act(Action.LanFaction,-1);
                     Verify(lan.Revision>revision && lan.StartBlocker!=null,"start remained enabled");
                     for (int i=1;i<players;i++) Verify(!lan.Seats[i].Ready,"stale ready for seat "+i);
                     yield return Until(Ready,"ready after settings");

@@ -1800,7 +1800,7 @@ namespace Siltline
                     {
                         var b=buildings[i];
                         if (b.Collapsed || (g.Position-b.Center).sqrMagnitude>=reach*reach || visitedStructures.Contains(b.Id) ||
-                            (b.BuiltBy!=-own.Side || b.Model=="Outpost") && reports.OccupiedAt(b.Center)<0) continue;
+                            (b.BuiltBy==0 || b.BuiltBy==own.Side || b.Model=="Outpost") && reports.OccupiedAt(b.Center)<0) continue;
                         if (map==null || map.ClearView(g.Position,g.Stats.Eye,b.Center,3.5f,null,b))
                             Consider(b.Door,b.Id);
                     }
@@ -2891,7 +2891,7 @@ namespace Siltline
             float nearest = 46*46;
             foreach (var b in buildings)
             {
-                if (b.BuiltBy==-own.Side || b.Collapsed || !Structure.Enterable(b.Model) || Blocked(g,b)) continue;
+                if (b.BuiltBy!=0 && b.BuiltBy!=own.Side || b.Collapsed || !Structure.Enterable(b.Model) || Blocked(g,b)) continue;
                 float d = (b.Center-post).sqrMagnitude;
                 if (d >= nearest || Hostile(b,reports,tick) || ArmourCovers(b.Door)) continue;
                 nearest = d;

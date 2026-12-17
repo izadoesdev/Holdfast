@@ -190,13 +190,13 @@ namespace Siltline
         const int PendingCoats=256;
         readonly Dictionary<int,FieldWear> unriggedWear=new(PendingCoats);
         readonly Queue<int> firstSight=new(PendingCoats);
-        readonly FieldWear[] deliveryWear=new FieldWear[4], rivalDeliveryWear=new FieldWear[4];
+        readonly FieldWear[,] deliveryWear=new FieldWear[4,4];
 
         void ContactWear(Figure f,in VisibleEnemy enemy)
         {
             if (f==null)
             {
-                var layout=Chassis(enemy.Stats.ModelFor(game.Foe.Faction));
+                var layout=Chassis(enemy.Stats.ModelFor(game.Of(enemy.Side).Faction));
                 if (!unriggedWear.TryGetValue(enemy.Key,out var outside))
                 {
                     if (firstSight.Count==PendingCoats) unriggedWear.Remove(firstSight.Dequeue());
@@ -222,9 +222,9 @@ namespace Siltline
             int key=incoming!=null ? incoming.Inbound.Truck-1 : (int)(truck.Phase*1024);
             if (incoming!=null && truck.Wear.Bound && truck.Wear.Key!=key)
             {
-                var fleet=incoming.Side>0 ? deliveryWear : rivalDeliveryWear;
-                fleet[truck.Wear.Key]=truck.Wear;
-                truck.Wear=fleet[key];
+                int army=MatchRules.IndexOf(incoming.Side);
+                deliveryWear[army,truck.Wear.Key]=truck.Wear;
+                truck.Wear=deliveryWear[army,key];
                 truck.Wear.Dirty=true;
             }
             truck.Wear.Observe(game.Map,key,Role.Hauler,pose,game.Ticks,wearPass,truck.Vehicle.Track,wearWeather);

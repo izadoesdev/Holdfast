@@ -72,7 +72,7 @@ namespace Siltline
             }
             else
             {
-                bay=home+new Vector2(-10*side,south ? -13 : 13);
+                bay=home+new Vector2(-10*System.Math.Sign(side),south ? -13 : 13);
                 gate=new Vector2(bay.x,end);
             }
             approach=(bay-gate).normalized;
@@ -336,13 +336,23 @@ namespace Siltline
         internal int ReportedStores(Site site) => site==Of(site.Side).Sites[0] ? site.Ammo : site.Reported;
 
         // An enemy site can be retaken out of sight. Keep its last reported state.
-        internal bool ReportedTaken(int index) => Foe.Sites[index].Seen && OwnDesk.SiteTaken(index);
+        int SiteKey(int owner,int index) => sides.Length==2 ? index : index*4+MatchRules.IndexOf(owner);
+        internal bool ReportedTaken(int index) => ReportedTaken(Foe,index);
+        internal bool ReportedTaken(Force force,int index) =>
+            force.Sites[index].SeenBy(Viewer) && OwnDesk.SiteTaken(SiteKey(force.Side,index));
 
         public bool HasRally => Own.HasRally;
         public Vector2 Rally => Own.Rally;
-        internal Force Of(int side) => side > 0 ? Company : Rival;
-        internal List<Section> Teams(int side) => side > 0 ? blue : red;
-        internal CommandPost Desk(int side) => side > 0 ? Headquarters : ResidentDesk;
+        internal Force Of(int side) => sides[MatchRules.IndexOf(side)];
+        internal List<Section> Teams(int side) => rosters[MatchRules.IndexOf(side)];
+        internal CommandPost Desk(int side) => desks[MatchRules.IndexOf(side)];
+
+        bool DeliveryLane(Vector2 point,float margin)
+        {
+            foreach (var force in sides)
+                if (force.Inbound.Reserved(point,margin)) return true;
+            return false;
+        }
 
         public bool SetRally(Vector2 position,int side=1)
         {
@@ -483,7 +493,7 @@ namespace Siltline
                 if (defend!=null && type==Works.MGNest)
                 {
                     var rear=Structure.RearDoor(p,yaw,blueprint.Radius);
-                    if (!defend.Contains(rear) || !Map.Routes.Reachable(rear,f.Side>0 ? Map.Yard : Map.Opposite,Travel.Foot)) continue;
+                    if (!defend.Contains(rear) || !Map.Routes.Reachable(rear,Map.Apron(f.Side),Travel.Foot)) continue;
                 }
                 if (probe!=null)
                 {
@@ -561,7 +571,7 @@ namespace Siltline
             {
                 if (w.Type!=Works.Outpost) Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,footprint:true);
                 var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Map.Size.Grid(w.Start),
-                    w.Start,w.Yaw,plan.Radius,Map.Routes,w.Side > 0 ? Map.Yard : Map.Opposite) { BuiltBy=f.Side };
+                    w.Start,w.Yaw,plan.Radius,Map.Routes,Map.Apron(w.Side)) { BuiltBy=f.Side };
                 Map.Structures.Add(held);
                 Map.Silhouette(held);
                 StepOff(w);
@@ -630,7 +640,8 @@ namespace Siltline
         {
             ++f.Built;
             string[] names = f.Side > 0 ? new[]{ "Birch","Cedar","Drift","Elm","Fern" } : new[]{ "Briar","Gorse","Heath","Ivy","Juniper" };
-            site.Name = "FOB "+names[Mathf.Min(f.Built-1,names.Length-1)];
+            site.Name = "FOB "+(sides.Length>2 ? MatchRules.TeamName(f.Side)+" "+(f.Built+1)
+                : names[Mathf.Min(f.Built-1,names.Length-1)]);
             site.Run = new SupplyRun(Map,site.Position,f.Yard);
             foreach (var member in Teams(f.Side))
             {
@@ -703,8 +714,7 @@ namespace Siltline
             return next<.000001f ? 0 : next>.999999f ? 1 : next;
         }
 
-        // The same rule applies on recapture. In Town Control the two starting
-        // yards are permanent so neither side can lose its only source of recruits.
+        // Town Control keeps every starting yard open for recruits.
         void Bastions()
         {
             if (Ticks%20 != 0) return;
@@ -717,16 +727,30 @@ namespace Siltline
                     var site=f.Sites[id];
                     if (site.Host!=null && site.Host.Collapsed) continue;
                     float reach = Mathf.Max(11,site.Plan.Yard+4), guard = reach+5;
-                    int defenders = 0, attackers = 0;
+                    int defenders=0, attackers=0, attacker=0;
                     foreach (var p in people)
                     {
                         if (!p.Mobile || p.Team.Safe || p.Team.Isolated || !p.Team.Stats.Human) continue;
                         float d = (p.Position-site.Position).sqrMagnitude;
                         if (p.Team.Side == f.Side) { if (d < (site.Lost ? reach*reach : guard*guard)) ++defenders; }
-                        else if (d < (site.Lost ? guard*guard : reach*reach)) ++attackers;
+                        else if (d < (site.Lost ? guard*guard : reach*reach))
+                        {
+                            if (attackers==0) attacker=p.Team.Side;
+                            else if (attacker!=p.Team.Side) attacker=0;
+                            ++attackers;
+                        }
                     }
                     float before = site.Capture;
+                    // Hostile armies contest each other instead of pooling their strength.
+                    if (!site.Lost && attacker==0 && attackers>0) continue;
+                    // A new attacker must erase its rival's progress before claiming this base.
+                    if (sides.Length>2 && !site.Lost && attacker!=0)
+                    {
+                        if (before>0 && site.Claimant!=attacker) attackers=0;
+                        else site.Claimant=attacker;
+                    }
                     site.Capture=AdvanceClaim(site,attackers,defenders);
+                    if (site.Capture==0) site.Claimant=0;
                     if (site.Lost)
                     {
                         if (site.Capture > 0) continue;
@@ -742,8 +766,8 @@ namespace Siltline
                     site.Lost = true;
                     relink|=site.Node;
                     if (site.Type==Works.ForwardBase && f.DeploymentBase==id) f.SelectBase(f.Sites.IndexOf(f.Depot));
-                    var captor=Desk(-f.Side);
-                    captor.SiteReport(id,site.Type,site.Position,false,Ticks);
+                    var captor=Desk(attacker);
+                    captor.SiteReport(SiteKey(f.Side,id),site.Type,site.Position,false,Ticks);
                     // Settle reservations before a last-FOB loss can end the match.
                     for (int i=f.Queue.Count-1;i>=0;--i)
                         if (f.Queue[i].Source==site || f.Queue[i].Outpost==site) Refund(f,i);

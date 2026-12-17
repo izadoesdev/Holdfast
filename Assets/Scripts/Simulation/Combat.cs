@@ -60,10 +60,13 @@ namespace Siltline
         internal readonly int Restart;
         internal readonly float Progress;
 
-        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,int shooter=-1,bool sniper=false,int wallId=-1,bool blastRound=false,int struckVehicle=-1,int slot=-1,ShotPath? path=null)
+        internal Shot(Vector3 muzzle,Vector3 impact,int side,int tick,bool hit,bool seen,Weapon weapon,Strike strike,
+            int shooter=-1,bool sniper=false,int wallId=-1,bool blastRound=false,int struckVehicle=-1,int slot=-1,
+            ShotPath? path=null,int? struckSide=null)
         {
             StruckVehicle=struckVehicle;
-            StruckSide=path?.Contact?.Team.Side ?? -side;
+            // Only staged two-army shots can supply a hull handle without a recipient.
+            StruckSide=path?.Contact?.Team.Side ?? struckSide ?? (struckVehicle>=0 ? -side : 0);
             Muzzle=muzzle; Impact=impact; Side=side; Tick=tick; Hit=hit; Seen=seen; Weapon=weapon; Strike=strike;
             Shooter=shooter;
             Slot=slot;
@@ -107,7 +110,7 @@ namespace Siltline
             Strike=strike;
             Hit=strike is Strike.Armor or Strike.Person;
             StruckVehicle=vehicle;
-            StruckSide=path.Contact?.Team.Side ?? -Side;
+            StruckSide=path.Contact?.Team.Side ?? 0;
             WallId=path.Wall?.Id ?? -1;
             ImpactNormal=path.Normal;
             if (source.Strike==strike && source.Impact.Equals(Impact)) return;
@@ -244,7 +247,7 @@ namespace Siltline
 
     public readonly struct VisibleEnemy
     {
-        public readonly int Key;
+        public readonly int Key, Side;
         readonly int orderId;
         internal Profile Stats => Profile.Orders[orderId];
         public readonly Role Role;
@@ -252,7 +255,7 @@ namespace Siltline
 
         internal VisibleEnemy(Person p,float fraction,int tick)
         {
-            Key=p.Key; Role=p.Team.Role; orderId=p.Team.Stats.Member(p.Slot).OrderId;
+            Key=p.Key; Side=p.Team.Side; Role=p.Team.Role; orderId=p.Team.Stats.Member(p.Slot).OrderId;
             Motion=new Motion(p,fraction,tick,forView:true);
         }
     }
@@ -312,7 +315,7 @@ namespace Siltline
                     !GroundSight(map,enemy,point)) return false;
             }
             else if (!Spot(map,enemy,point,exposure,false,out _)) return false;
-            enemy.Witness=observer;
+            enemy.SightFor(observer.Team.Side).Witness=observer;
             return true;
         }
 
@@ -340,7 +343,7 @@ namespace Siltline
             bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
             if (!exposure.HasValue && Hidden(p,!overall && tracking)) return false;
             if (p.Inside && !p.AtPost) return Sees(map,point,p.Team.Stats.Eye);
-            bool following=overall ? retainWitness && observer==p.Witness : tracking ||
+            bool following=overall ? retainWitness && observer==p.SightFor(observer.Team.Side).Witness : tracking ||
                 observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
                 (last.Position-p.Position).sqrMagnitude<64;
             float share=engaged ? 1 : exposure ?? Conspicuous(p);
@@ -464,7 +467,7 @@ namespace Siltline
 
     internal sealed partial class Person
     {
-        public Person NextInSector, Target, Witness;
+        public Person NextInSector, Target;
         internal Person NextHull;
         internal int DamageTick = -1;
         internal int PendingArmorDamage;
@@ -505,11 +508,28 @@ namespace Siltline
             return tracking && Mathf.Abs(angle)<=step;
         }
         internal int LookUntil;
-        // First possible sight after a miss. The preceding pose was hidden.
-        internal int NextLook;
-        // Only simulation observations carry over to the next event or tick.
-        // An unstepped preview can change Witness but never LiveWitness.
-        internal Person LiveWitness;
+        internal struct SightMemory
+        {
+            // A camera preview can change Witness but never LiveWitness.
+            internal Person Witness, LiveWitness;
+            internal int NextLook;
+        }
+
+        // One slot per opposing army in match order, skipping our own.
+        SightMemory firstSight, secondSight, thirdSight;
+        internal ref SightMemory SightFor(int side)
+        {
+            int i=MatchRules.IndexOf(side);
+            if (i>MatchRules.IndexOf(Team.Side)) --i;
+            if (i==0) return ref firstSight;
+            if (i==1) return ref secondSight;
+            return ref thirdSight;
+        }
+
+        // The original two-army diagnostics address the only opposing observer.
+        public ref Person Witness => ref firstSight.Witness;
+        internal ref Person LiveWitness => ref firstSight.LiveWitness;
+        internal ref int NextLook => ref firstSight.NextLook;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
         internal bool ThrowInterrupted;
@@ -1204,13 +1224,14 @@ namespace Siltline
         readonly Person[] sectors;
         // Skip whole cells of healthy allies on short glances and on routine
         // observations. A casualty still needs a friendly visitor.
-        const byte CompanyPresent=1, RivalPresent=2, NeedsAid=4;
+        const byte NeedsAid=1<<4;
+        static byte SideBit(int side) => (byte)(1<<MatchRules.IndexOf(side));
+        static byte Opponents(int side) => (byte)((NeedsAid-1)&~SideBit(side));
         readonly byte[] occupants;
         // A short glance spans less than a sector, including movement and
         // window offsets. Flag the surrounding sectors once per occupied side.
         readonly byte[] nearbySides;
         int SectorAt(Vector2 at) => (int)at.y/Sector*Columns+(int)at.x/Sector;
-        static byte Opponents(int side) => side>0 ? RivalPresent : CompanyPresent;
         int indexed=-1, visibleAt=-1, visibleSide;
         List<Person> visible => Picture(Viewer).Contacts;
         Look[] observers=new Look[128];
@@ -1218,7 +1239,7 @@ namespace Siltline
         int[] observerRows, observerCounts;
         bool observersReady;
         // Remember the sight and sound of an event when it happens, even if
-        // several ticks pass before the next frame. Only Versus needs both.
+        // several ticks pass before the next frame. Solo only needs Alder.
         sealed class BattlePicture
         {
             internal readonly List<Person> Contacts=new(64);
@@ -1241,7 +1262,30 @@ namespace Siltline
         }
 
         readonly BattlePicture alderView=new(), thornView;
-        BattlePicture Picture(int side) => side>0 ? alderView : thornView;
+        (int side,BattlePicture view)[] pictures;
+        void InitExtraPictures()
+        {
+            pictures=new (int,BattlePicture)[thornView==null ? 1 : sides.Length];
+            for (int i=0;i<pictures.Length;i++)
+                pictures[i]=(sides[i].Side,i==0 ? alderView : i==1 ? thornView : new BattlePicture());
+        }
+
+        BattlePicture Picture(int side)
+        {
+            int i=MatchRules.IndexOf(side);
+            return (uint)i<pictures.Length ? pictures[i].view : null;
+        }
+
+        struct Witnesses
+        {
+            byte mask;
+            internal bool Includes(int side) => (mask&SideBit(side))!=0;
+            internal void Add(int side) => mask|=SideBit(side);
+            internal void Remove(int side) => mask=(byte)(mask&~SideBit(side));
+            // WatchGrenade stages an incoming round with a flag for Alder.
+            public static implicit operator Witnesses(bool spotted) => new() { mask=spotted ? SideBit(1) : (byte)0 };
+        }
+
         List<Shot> shots => alderView.Shots;
         struct Flight
         {
@@ -1255,8 +1299,8 @@ namespace Siltline
             internal float time, range;
         }
         readonly List<Flight> travelling=new(32);
-        readonly List<(Grenade round,Structure building,bool spotted)> live=new List<(Grenade,Structure,bool)>(32);
-        readonly List<(Person actor,Grenade round,BattlePicture witness,bool atPost)> windups=new(8);
+        readonly List<(Grenade round,Structure building,Witnesses spotted)> live=new(32);
+        readonly List<(Person actor,Grenade round,Witnesses witnesses,bool atPost)> windups=new(8);
         public IReadOnlyList<Shot> Shots => Picture(Viewer).Shots;
         // Unfiltered visual replay is available only in solo play, like AllGrenades.
         internal readonly List<Shot> AllShots;
@@ -1311,7 +1355,7 @@ namespace Siltline
             {
                 if (p.Team.Safe || p.Team.Isolated || p.Aboard) continue;
                 int i=SectorAt(p.Position);
-                byte side=p.Team.Side>0 ? CompanyPresent : RivalPresent;
+                byte side=SideBit(p.Team.Side);
                 if ((occupants[i]&side)==0)
                 {
                     occupants[i]|=side;
@@ -1348,8 +1392,7 @@ namespace Siltline
 
         internal void RecordWrecks()
         {
-            RecordWrecks(alderView,1);
-            if (thornView!=null) RecordWrecks(thornView,-1);
+            foreach (var (side,picture) in pictures) RecordWrecks(picture,side);
             countedLossTick=Ticks;
         }
 
@@ -1361,7 +1404,7 @@ namespace Siltline
                 // Hidden construction must not erase a remembered hull until
                 // a witness sees the site again. Vehicle keys are roster indices.
                 var hull=people[wreck.Key];
-                if (Ticks-wreck.Motion.DamageTick>=Person.WreckTicks || hull.Scrapped && Visible(hull))
+                if (Ticks-wreck.Motion.DamageTick>=Person.WreckTicks || hull.Scrapped && Visible(hull,side))
                     picture.Wrecks.RemoveAt(i);
             }
             foreach (var p in vehicles)
@@ -1369,16 +1412,19 @@ namespace Siltline
                 if (p.Team.Side==side || p.DamageTick!=Ticks || p.Health!=Condition.Dead ||
                     p.Team.Isolated || p.Team.Safe || p.WreckExpired(Ticks)) continue;
                 if (picture.WitnessedLoss(p.Key,Ticks)) continue;
-                if (Visible(p)) picture.Wrecks.Add(new VisibleEnemy(p,1,Ticks));
+                if (Visible(p,side)) picture.Wrecks.Add(new VisibleEnemy(p,1,Ticks));
                 else if (countedLossTick!=Ticks) ++picture.UnseenLosses;
             }
         }
 
         // Events and live contacts share one uninterrupted witness history.
-        bool Visible(Person enemy,bool batch=false,bool record=true)
+        bool Visible(Person enemy,int side,bool batch=false,bool record=true)
         {
-            bool seen=FindWitness(enemy,batch);
-            if (record) enemy.LiveWitness=enemy.Witness;
+            ref var sight=ref enemy.SightFor(side);
+            var preview=sight.Witness;
+            bool seen=FindWitness(enemy,side,batch,ref sight);
+            if (record) sight.LiveWitness=sight.Witness;
+            else if (!batch) sight.Witness=preview;
             return seen;
         }
 
@@ -1389,8 +1435,8 @@ namespace Siltline
         void ReserveObservers(int side,List<Section> teams)
         {
             if (observers.Length<people.Count) observers=new Look[people.Capacity];
-            var contacts=Picture(-side)?.Contacts;
-            if (contacts!=null && contacts.Capacity<people.Count) contacts.Capacity=people.Capacity;
+            foreach (var (viewer,picture) in pictures)
+                if (viewer!=side && picture.Contacts.Capacity<people.Count) picture.Contacts.Capacity=people.Capacity;
             if (observerBounds!=null && teams.Count<=observerBounds.Length) return;
             int capacity=Mathf.Max(32,teams.Capacity);
             observerBounds=new (Vector2,Vector2,int,int)[capacity];
@@ -1400,13 +1446,12 @@ namespace Siltline
 
         // A single clear view is sufficient. Try the previous witness first.
         // Sorting by distance used to exclude a farther, unobstructed observer.
-        bool FindWitness(Person enemy,bool batch)
+        bool FindWitness(Person enemy,int side,bool batch,ref Person.SightMemory sight)
         {
-            var prior=enemy.LiveWitness;
-            enemy.Witness=prior;
+            var prior=sight.LiveWitness;
+            sight.Witness=prior;
             if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
-            enemy.Witness=null;
-            int side=-enemy.Team.Side;
+            sight.Witness=null;
             foreach (var drone in Picture(side).Drones)
                 if (DroneSees(drone,enemy)) return true;
             // All remaining ground witnesses see the same posture at this instant.
@@ -1479,15 +1524,22 @@ namespace Siltline
         {
             picture.Contacts.Clear();
             observersReady=false;
-            foreach (var team in Teams(-side))
-                if (!team.Isolated && !team.Safe)
+            foreach (var force in sides)
+            {
+                if (force.Side==side) continue;
+                foreach (var team in Teams(force.Side))
+                {
+                    if (team.Isolated || team.Safe) continue;
                     foreach (var p in team.People)
                     {
-                        if (p.Recovered || p.WreckExpired(Ticks) || Ticks<p.NextLook) continue;
-                        if (Visible(p,batch:true,record:record)) picture.Contacts.Add(p);
+                        ref var sight=ref p.SightFor(side);
+                        if (p.Recovered || p.WreckExpired(Ticks) || Ticks<sight.NextLook) continue;
+                        if (Visible(p,side,batch:true,record:record)) picture.Contacts.Add(p);
                         // A new view need not produce a target or even a report.
-                        else if (record) p.NextLook=Ticks+1;
+                        else if (record) sight.NextLook=Ticks+1;
                     }
+                }
+            }
             picture.SampledAt=Ticks;
             // Only a simulation sample can refresh an order. Camera previews and
             // hidden movement must never change where a squad is looking.
@@ -1525,7 +1577,7 @@ namespace Siltline
             samples.Clear();
             fraction=Mathf.Clamp01(fraction);
             foreach (var p in GroundContacts(Viewer))
-                samples.Add(new VisibleEnemy(p,p.NextLook==Ticks ? 1 : fraction,Ticks));
+                samples.Add(new VisibleEnemy(p,p.SightFor(Viewer).NextLook==Ticks ? 1 : fraction,Ticks));
         }
 
         // Independent of rendering and UnityEngine.Random, including in captures.
@@ -1549,9 +1601,8 @@ namespace Siltline
             while (expired<shots.Count && Ticks-shots[expired].Tick>Shot.RetentionTicks) ++expired;
             if (expired>0)
             {
-                shots.RemoveRange(0,expired);
+                foreach (var (_,picture) in pictures) picture.Shots.RemoveRange(0,expired);
                 AllShots?.RemoveRange(0,expired);
-                thornView?.Shots.RemoveRange(0,expired);
             }
             // Flights overlap. A later tracer can arrive ahead of a rocket.
             for (int i=travelling.Count-1;i>=0;--i)
@@ -1564,26 +1615,30 @@ namespace Siltline
                 round.recipient.PendingArmorDamage-=round.shot.ArmorDamage;
                 Impact(round.shot,round.recipient,round.wall,round.head);
             }
-            ExpireGrenades(alderView.Grenades);
-            if (thornView!=null) ExpireGrenades(thornView.Grenades);
+            foreach (var (_,picture) in pictures) ExpireGrenades(picture.Grenades);
             ExpireGrenades(AllGrenades);
             for (int i=live.Count-1;i>=0;--i)
             {
                 var (round,building,spotted)=live[i];
                 bool landed=Ticks==round.Tick+Grenade.Flight;
                 if (!landed && Ticks<round.Explosion) continue;
-                var other=Picture(-round.Side);
-                if (!spotted && other!=null)
+                foreach (var (side,picture) in pictures)
                 {
+                    if (side==round.Side || spotted.Includes(side)) continue;
                     // Check the object before its witnesses duck. Never replay an unseen throw.
-                    if (SeenBlast(landed ? round.Landing : round.Landing+Vector3.up,-round.Side,building))
+                    if (SeenBlast(landed ? round.Landing : round.Landing+Vector3.up,side,building))
                     {
-                        other.Grenades.Add(new Grenade(round.Landing,round.Landing,0,round.Tick));
-                        if (landed) live[i]=(round,building,true);
+                        picture.Grenades.Add(new Grenade(round.Landing,round.Landing,0,round.Tick));
+                        spotted.Add(side);
                     }
-                    else if (!landed) ++other.UnseenBursts;
+                    else if (!landed) ++picture.UnseenBursts;
                 }
-                if (landed) { Scatter(round,building); continue; }
+                if (landed)
+                {
+                    live[i]=(round,building,spotted);
+                    Scatter(round,building);
+                    continue;
+                }
                 Blast(round,building);
                 live.RemoveAt(i);
             }
@@ -1608,11 +1663,10 @@ namespace Siltline
                 Shoot(p,enemy,Mathf.Sqrt(d));
             }
             MortarStep();
-            if (Company.Air.Active) StepAir(Company);
-            if (Rival.Air.Active) StepAir(Rival);
+            foreach (var force in sides)
+                if (force.Air.Active) StepAir(force);
             RecordWrecks();
-            SampleContacts(alderView,1,record:true);
-            if (thornView!=null) SampleContacts(thornView,-1,record:true);
+            foreach (var (side,picture) in pictures) SampleContacts(picture,side,record:true);
         }
 
         static float TorsoHeight(bool human,Stance stance) =>
@@ -1671,22 +1725,27 @@ namespace Siltline
                 }
                 live[i]=(next,building,spotted);
                 Revise(AllGrenades,round,next);
-                Revise(Picture(round.Side)?.Grenades,round,next);
-                if (spotted) Revise(Picture(-round.Side)?.Grenades,round,next);
+                foreach (var (side,picture) in pictures)
+                    if (side==round.Side || spotted.Includes(side)) Revise(picture.Grenades,round,next);
             }
             for (int i=windups.Count-1;i>=0;i--)
             {
-                var (actor,round,witness,atPost)=windups[i];
+                var (actor,round,witnesses,atPost)=windups[i];
                 if (Ticks<round.Release)
                 {
                     bool throwing=actor.AtPost==atPost && actor.ThrowingAt(Ticks);
                     // Losing sight ends only that viewer's windup. A later hidden injury cannot retime it.
-                    if (witness!=null && (!throwing || !witness.Contacts.Contains(actor)))
+                    foreach (var (side,picture) in pictures)
                     {
-                        Revise(witness.Grenades,round);
-                        windups[i]=(actor,round,null,atPost);
+                        if (!witnesses.Includes(side) || throwing && picture.Contacts.Contains(actor)) continue;
+                        Revise(picture.Grenades,round);
+                        witnesses.Remove(side);
                     }
-                    if (throwing) continue;
+                    if (throwing)
+                    {
+                        windups[i]=(actor,round,witnesses,atPost);
+                        continue;
+                    }
                     actor.ThrowInterrupted=true;
                     Revise(AllGrenades,round);
                     Revise(Picture(round.Side)?.Grenades,round);
@@ -1704,7 +1763,7 @@ namespace Siltline
                     if (seen.Tick!=round.Tick || seen.LostSupport) continue;
                     if (seen.Side==round.Side && seen.ThrowerKey==round.ThrowerKey) { match=j; break; }
                     // Anonymous landings publish in reverse order. Rubble can leave their positions identical.
-                    if (match<0 && seen.Side==0 && next.LostSupport && records==Picture(-round.Side)?.Grenades &&
+                    if (match<0 && seen.Side==0 && next.LostSupport &&
                         seen.Landing.Equals(round.Landing)) match=j;
                 }
                 if (match<0) return;
@@ -1903,15 +1962,15 @@ namespace Siltline
             var strike=path.Hull ? Strike.Armor : hit ? intended :
                 path.Wall!=null ? Strike.Wall : pass ? Strike.Pass : Strike.Ground;
             bool vehicle=strike==Strike.Armor && (heavy || launcher);
-            Shot ForSide(int side) => new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p),
+            Shot ForSide(int side) => new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p,side),
                 weapon,strike,p.Team.Side==side ? p.Team.Id : p.Key,sniper,
                 path.Wall?.Id ?? -1,tank && p.LastBlast,
                 vehicle ? (recipient.Team.Side==side ? recipient.Team.Id : recipient.Key) : -1,heavy ? -1 : p.Slot,
-                path);
+                path,hit ? recipient.Team.Side : 0);
             var shot=ForSide(1);
             AllShots?.Add(shot);
-            shots.Add(ShotReport(shot,recipient,1,destination));
-            if (thornView!=null) thornView.Shots.Add(ShotReport(ForSide(-1),recipient,-1,destination));
+            foreach (var (side,picture) in pictures)
+                picture.Shots.Add(ShotReport(side==1 ? shot : ForSide(side),recipient,side,destination));
             var wall=path.Wall ?? (strike==Strike.Person && atWindow ? enemy.Building : null);
             if (heavy || launcher)
             {
@@ -1924,11 +1983,23 @@ namespace Siltline
 
         Shot ShotReport(in Shot shot,Person recipient,int side,Vector3 aim)
         {
-            if (shot.Strike!=Strike.Armor || recipient.Team.Side==side) return shot;
-            var witness=recipient.Witness;
-            bool seen=!recipient.Team.Isolated && !recipient.Team.Safe && Visible(recipient,record:false);
-            recipient.Witness=witness;
-            return seen ? shot : new Shot(shot,aim);
+            if (recipient.Team.Side==side) return shot;
+            bool bystander=sides.Length>2 && shot.Side!=side;
+            if (!bystander && shot.Strike!=Strike.Armor) return shot;
+
+            bool seen=shot.Strike switch
+            {
+                Strike.Armor or Strike.Person => !recipient.Team.Isolated && !recipient.Team.Safe &&
+                    Visible(recipient,side,record:false),
+                Strike.Pass => shot.Seen,
+                _ => SeenBlast(shot.Impact,side)
+            };
+
+            // A bystander can see one end without learning the other end.
+            var report=seen ? shot : new Shot(shot,aim);
+            if (!bystander || shot.Seen) return report;
+            var point=seen ? shot.Impact : default;
+            return new Shot(report,point,point);
         }
 
         void QueueFlight(in Shot shot,Person target,Structure wall,bool head,Vector3 aim,Strike intended,
@@ -1965,7 +2036,7 @@ namespace Siltline
             bool unchanged=recipient==round.recipient && strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
                     shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal);
-            if (unchanged && strike!=Strike.Armor) return;
+            if (unchanged && strike!=Strike.Armor && (sides.Length==2 || Ticks<shot.LandingTick)) return;
 
             // Sight can break or return even when the same plate stays on the ray.
             int Vehicle(int side) => strike!=Strike.Armor ? -1 : recipient.Team.Side==side ? recipient.Team.Id : recipient.Key;
@@ -1973,9 +2044,11 @@ namespace Siltline
             bool transferred=round.recipient!=recipient;
             var next=unchanged ? shot : new Shot(shot,path,strike,Vehicle(1),elapsed,after,transferred);
             if (AllShots!=null && !unchanged) AllShots[index]=next;
-            shots[index]=ShotReport(next,recipient,1,round.aim);
-            if (thornView!=null)
-                thornView.Shots[index]=ShotReport(new Shot(next,thornView.Shots[index],Vehicle(-1)),recipient,-1,round.aim);
+            foreach (var (side,picture) in pictures)
+            {
+                var cue=side==1 ? next : new Shot(next,picture.Shots[index],Vehicle(side));
+                picture.Shots[index]=ShotReport(cue,recipient,side,round.aim);
+            }
             if (unchanged) return;
             round.recipient.PendingArmorDamage-=shot.ArmorDamage;
             round.recipient=recipient;
@@ -2089,13 +2162,19 @@ namespace Siltline
         {
             p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
             var round=GrenadeFlight(p,enemy,at,out var building);
-            var other=Picture(-round.Side);
-            bool spotted=other!=null && Visible(p);
+            Witnesses spotted=default;
+            foreach (var (side,picture) in pictures)
+            {
+                if (side!=round.Side)
+                {
+                    if (!Visible(p,side)) continue;
+                    spotted.Add(side);
+                }
+                picture.Grenades.Add(round);
+            }
             live.Add((round,building,spotted));
-            windups.Add((p,round,spotted ? other : null,p.AtPost));
+            windups.Add((p,round,spotted,p.AtPost));
             AllGrenades.Add(round);
-            Picture(round.Side)?.Grenades.Add(round);
-            if (spotted) other.Grenades.Add(round);
             --p.Grenades;
             p.ShotFacing=(at-p.Aperture).normalized;
             p.ThrowInterrupted=false;
@@ -2219,7 +2298,7 @@ namespace Siltline
                 foreach (var work in Map.ShotCandidates(at,at))
                     if (work.Model is "Bunker" or "MGNest" && !work.Collapsed && work.Contains(at,.1f))
                     { sourceRoom=work; break; }
-            // Both sides' vehicles and wrecks can screen a burst, regardless of the intended target.
+            // Any vehicle or wreck can screen a burst, regardless of the intended target.
             float radius=warningUntil.HasValue ? charge.FragmentRadius : charge.PressureRadius;
             var reach=Vector2.one*radius;
             var hulls=ShotHulls(at-reach,at+reach);

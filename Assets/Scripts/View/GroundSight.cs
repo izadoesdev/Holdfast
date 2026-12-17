@@ -146,7 +146,7 @@ namespace Siltline
 
         void Refresh(Skirmish game)
         {
-            bool rebuild=hidden.Refresh(game.Foe) || revision!=map.SightRevision;
+            bool rebuild=hidden.Refresh(game.Armies,viewer) || revision!=map.SightRevision;
             revision=map.SightRevision;
             int slots=aerial ? 1 : game.Drones.Count+game.People.Count;
             int n=0;

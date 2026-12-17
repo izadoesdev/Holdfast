@@ -1,9 +1,8 @@
 # Holdfast
 
 An original RTS set in the Alder valley, surrounding uplands and Red Salt desert in 2027.
-Play solo or with up to four players in desktop LAN co-op or versus.
-[VISION.md](VISION.md) describes the wider game. Each battle is a live skirmish
-between FOB Alder and FOB Thorn. Choose the objective before deploying.
+Play solo or with up to four players in desktop LAN co-op, teams or free-for-all.
+Choose the objective before deploying. [VISION.md](VISION.md) describes the wider game.
 
 ## Play
 
@@ -27,8 +26,7 @@ at runtime. The imported art is included; you don't need Blender to play.
 ### Free Towns
 
 Choose **Single player → Free Towns** in any mode. Solo play remembers your
-choice. In LAN play the host picks the faction for FOB Alder. If Alder is
-Free Towns, FOB Thorn fields Union.
+choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
 
 The Free Towns start with an extra Dorna pickup and convert buildings 25% faster.
 **Infantry** offers Volunteers, Rescue crew, Road workers, Town guard,
@@ -78,8 +76,9 @@ booked vehicle without changing the order.
 ### LAN co-op and versus
 
 Open **Local multiplayer** on the same desktop version on each computer. Games appear automatically on the local network. Press **F5** to rescan, or use **Copy address** in the host lobby and **Paste** on a guest computer.
-The host assigns up to four players to FOB Alder or FOB Thorn. Play on one
-side against the AI or split into opposing sides for versus.
+Choose **Free-for-all** for 1v1v1 or 1v1v1v1, **Split teams** for opposing groups or **Co-op** to share an army.
+The host can also set 2–4 armies, change teams and pick a faction for each army. Empty armies use AI.
+Town Control and Conquest support all sizes. Holdout and Breakthrough use two armies.
 A majority must agree to pause. Guests also need a majority to resume or
 change speed. The host can resume or set the speed directly.
 Minimizing the game or reconnecting a guest leaves the clock running.

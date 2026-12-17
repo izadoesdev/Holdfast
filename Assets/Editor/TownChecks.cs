@@ -446,6 +446,48 @@ namespace Siltline.Editor
             Race(3,2,(1,Town.Grace-2),(-1,Town.Grace)); // all income expires
         }
 
+        static void FourForces(Battlefield map)
+        {
+            var flags=new Town[5];
+            var guards=new List<Person>();
+            for (int i=0;i<flags.Length;i++)
+            {
+                var flag=flags[i]=new Town(map,i);
+                int side=MatchRules.SideAt(Math.Min(i,3));
+                guards.Add(new Section(i,side,Profile.Roster[(int)Role.Line],flag.Name,flag.Center,-1,map,
+                    i*100,faction:Faction.FreeTowns).Leader);
+            }
+            foreach (var flag in flags)
+                for (int i=0;i<=Town.Seconds;i++) flag.Sample(guards);
+            var rates=new int[4];
+            var scores=new[]{100,100,100,96};
+            var pace=Town.Forecast(flags,100,scores,rates);
+            Require(rates[0]==1 && rates[1]==1 && rates[2]==1 && rates[3]==2 &&
+                pace.winner==-2 && pace.seconds==5,"fourth force failed to pass three tied leaders");
+            for (int i=1;i<Town.Grace;i++) flags[4].Advance(false,false);
+            Require(Town.Forecast(flags,100,scores,rates).winner==0,"expired flag broke a lasting tie");
+            scores[1]=99;
+            for (int i=1;i<Town.Grace;i++) flags[0].Advance(false,false);
+            pace=Town.Forecast(flags,100,scores,rates);
+            Require(pace.winner==2 && pace.seconds==2,"wrong lead after simultaneous flag expiry");
+
+            var birch=flags[2];
+            Require(birch.CanRingFor(2) && !birch.CanRingFor(1),"shared bell between rival Free Towns");
+            guards[0].Position=birch.Center;
+            birch.Sample(guards);
+            Require(birch.Contested && birch.Scoring==0,"Alder and Birch shared a flag");
+            guards[2].Position=flags[0].Center;
+            birch.Sample(guards);
+            Require(birch.Claimant==1 && birch.Claim==1,"wrong attacker at Birch");
+            guards[0].Position=flags[0].Center;
+            guards[3].Position=birch.Center;
+            birch.Sample(guards);
+            Require(birch.Claim==0 && birch.Income==0 && !birch.CanRingFor(2),
+                "changing attackers transferred progress or reopened the bell");
+            for (int i=0;i<Town.Seconds;i++) birch.Sample(guards);
+            Require(birch.Owner==0 && birch.Scoring==0,"Flint skipped neutralization");
+        }
+
         static void SettledTowns(Skirmish game)
         {
             var towns=new[]{new Town(game.Map,2),new Town(game.Map,3),new Town(game.Map,4)};
@@ -991,6 +1033,7 @@ namespace Siltline.Editor
             Require(held.Owner==1 && held.Claim==-3 && held.Income==0 && alerts.Count==1 && alerts[0].At==20,
                 "unopposed flag loss must alert its owner once on the first missed point");
             Relief(replay);
+            FourForces(replay.Map);
             var challenge=LoneCarrier(vale);
             Require(challenge.StateHash()==LoneCarrier(vale).StateHash(),"lone IFV replay diverged");
             summary+=$"; lone IFV arrived and reported, {challenge.Towns[4].Name} defended and scoring at "+

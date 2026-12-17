@@ -930,7 +930,7 @@ namespace Siltline
         void Add(FieldCamera rig,int key,Profile profile,in Motion pose,float duck,VehicleSpec machine=null)
         {
             var role=profile.Family;
-            machine??=VehicleLibrary.For(profile,key<0 ? game.Foe.Faction : game.Own.Faction);
+            machine??=VehicleLibrary.For(profile,key<0 ? game.Of(game.ContactSide(-key-1)).Faction : game.Own.Faction);
             var (gain,pan,distance,ground)=Place(rig,pose.Position);
             float air=Muffle(distance), level=gain*machine.Volume*duck;
             var body=Trace(pose.Position,height:1.1f);

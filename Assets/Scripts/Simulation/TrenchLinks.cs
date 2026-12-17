@@ -395,7 +395,7 @@ namespace Siltline
                 open+=direction;
             }
             openFace=open.sqrMagnitude>.25f ? open.normalized :
-                ((Team.Side>0 ? map.Opposite : map.Yard)-Position).normalized;
+                (map.Front(Team.Side)-Position).normalized;
             // The average of two open directions can point into a wall.
             float best=-2;
             var preferred=openFace;
@@ -702,7 +702,7 @@ namespace Siltline
                     p.SetVigil(Vigil.Resting,Ticks);
                     continue;
                 }
-                p.WatchSection=Run(p.TrenchRun)*2+(team.Side>0 ? 1 : 0);
+                p.WatchSection=Run(p.TrenchRun)*4+(MatchRules.IndexOf(team.Side)^1);
                 int at=watchRoll.Count;
                 watchRoll.Add(p);
                 for (;at>0 && watchRoll[at-1].WatchSection>p.WatchSection;--at) watchRoll[at]=watchRoll[at-1];
@@ -941,11 +941,11 @@ namespace Siltline
 
         internal bool PortOpen(Vector2 q) => Map.Size.Inside(q,1) && Map.Routes.Buildable(q) &&
             Map.Shore(q)>=1.2f && !Map.Bridge(q,4) &&
-            !Company.Inbound.Reserved(q,0) && !Rival.Inbound.Reserved(q,0);
+            !DeliveryLane(q,0);
 
         bool ApproachOpen(Vector2 port,Vector2 sill) =>
             TrenchHub.ClearApproach(Map,port,sill) &&
-            !Company.Inbound.Reserved((port+sill)*.5f,0) && !Rival.Inbound.Reserved((port+sill)*.5f,0);
+            !DeliveryLane((port+sill)*.5f,0);
 
         internal bool PortOpen(TrenchHub hub,int face) => PortOpen(hub.Port(face)) &&
             (hub.Plan.Type!=Works.Outpost || ApproachOpen(hub.Port(face),hub.Sill(face)));

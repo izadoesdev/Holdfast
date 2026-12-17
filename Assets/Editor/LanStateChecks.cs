@@ -463,6 +463,40 @@ namespace Siltline.Editor
                 game.Company.Supplies==stock,"late refund took the replacement");
         }
 
+        static void IndependentArmies(Vale vale)
+        {
+            var rules=new MatchRules(BattleMode.TownControl,supplies:300,teamCount:4,aiMask:2,
+                birchFaction:Faction.FreeTowns,flintFaction:Faction.FreeTowns);
+            var a=new Skirmish(vale,rules,17) { Viewer=2 };
+            var b=new Skirmish(vale,rules,17) { Viewer=-2 };
+            var yards=new HashSet<Vector2>();
+            foreach (var force in a.Armies)
+                Require(yards.Add(force.Yard) && force.Sites[0].Position==force.Yard &&
+                    a.Desk(force.Side).KnownBases.Count==3,"independent starting yards and rival reports");
+            var unit=a.OwnGroups[2];
+            Require(yards.Count==4 && a.CanOrder(unit) && !a.CanOrder(a.Desk(-2).Units[2]) &&
+                a.Own.FreeTowns && b.Own.FreeTowns,"mirrored factions shared control");
+            try
+            {
+                Transfer(a,b,new BattleOrder(Request.Hold,unit) { Side=-2 });
+                Require(false,"accepted another army's group with the same roster index");
+            }
+            catch (InvalidDataException) { }
+            var hold=new BattleOrder(Request.HoldFire) { Side=2, Teams=new(){unit} };
+            var copy=Transfer(a,b,hold);
+            Require(hold.Apply(a).Ok && copy.Apply(b).Ok && a.LanFingerprint()==b.LanFingerprint(),
+                "Birch order diverged on Flint");
+            foreach (var game in new[]{a,b}) { game.Handover(2); game.Handover(-2); }
+            for (int i=0;i<40;i++)
+            {
+                if (i==10) { a.Reclaim(-2); b.Reclaim(-2); }
+                if (i==20) { a.Reclaim(2); b.Reclaim(2); }
+                a.Tick();
+                b.Tick();
+                Require(a.LanFingerprint()==b.LanFingerprint(),"four-army handover diverged");
+            }
+        }
+
         static int Versus(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl,supplies:300,versus:true);
@@ -827,6 +861,7 @@ namespace Siltline.Editor
             long allocations=counter.Stop();
             Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
             ForcedTarget();
+            IndependentArmies(vale);
             Transport();
             AirSupport();
             DelayedMuster(vale);

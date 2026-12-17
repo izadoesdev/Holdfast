@@ -66,7 +66,7 @@ namespace Siltline
             foreach (var b in field.Structures)
             {
                 if (count==walls.Length) break;
-                if (b.Collapsed || b.BuiltBy==-viewer || (!b.CanAdapt && b.Model!="Bunker")) continue;
+                if (b.Collapsed || b.BuiltBy!=0 && b.BuiltBy!=viewer || (!b.CanAdapt && b.Model!="Bunker")) continue;
                 float distance=(b.Center-focus).sqrMagnitude;
                 if (distance>40*40) continue;
                 var x=b.ToWorld(Vector2.right)-b.Center;
@@ -104,7 +104,7 @@ namespace Siltline
             foreach (var line in field.Defences)
             {
                 if (count==walls.Length) break;
-                if (line.side==-viewer || line.type!=Works.Sandbags) continue;
+                if (line.side!=0 && line.side!=viewer || line.type!=Works.Sandbags) continue;
                 var near=Battlefield.NearestOnLine(focus,line.a,line.b);
                 if ((near-focus).sqrMagnitude>24*24) continue;
                 var axis=line.b-line.a;

@@ -20,7 +20,7 @@ namespace Siltline
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Outpost, OccupyTrench, AimMission, FindDrone,
         FindReport, VisitReport, NextAlert, ReturnView, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
-        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
+        Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo
@@ -186,6 +186,7 @@ namespace Siltline
         readonly Vale[] layouts=new Vale[DistrictCount];
         District district;
         internal District SelectedDistrict => district;
+        internal int NextRival { get; private set; }
         internal Vale SelectedLayout => layouts[(int)district] ??= Vale.Load(district);
         void SelectDistrict(int id) => district=(uint)id<DistrictCount ? (District)id : District.Alder;
         static bool ValidDifficulty(int id) => (uint)id<=(uint)Difficulty.Veteran;
@@ -377,6 +378,7 @@ namespace Siltline
             ambience.Reset(Game.Map);
             // Each LAN player sees and commands from their own side.
             if (Lan.NeedsBuild) Game.Viewer=Lan.LocalSide;
+            NextRival=0;
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map, Game.Viewer);
             EndVisits();
@@ -496,7 +498,7 @@ namespace Siltline
             Diagnostics.BeginMatch(Game,Voices);
             if (!Lan.Active) soloPaused=Prefs.StartPaused.Enabled;
             else Notify(!Lan.Versus ? "LAN co-op / Every player commands this company" :
-                Lan.LocalSide>0 ? "LAN versus / You command FOB Alder" : "LAN versus / You command FOB Thorn");
+                "LAN / You command FOB "+MatchRules.TeamName(Lan.LocalSide));
             tones.PlayOneShot(confirm,Prefs.Results.Factor);
         }
 
@@ -1534,7 +1536,7 @@ namespace Siltline
             if (k.bKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.ForwardBase);
             if (k.hKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Clinic);
             if (k.gKey.wasPressedThisFrame) Act(Action.Rally);
-            if (k.oKey.wasPressedThisFrame) Act(Action.Enemy);
+            if (k.oKey.wasPressedThisFrame) Act(Action.Enemy,NextRival);
             if (Mode == Tool.Build && !Plan.Line)
             {
                 int turn=(k.eKey.isPressed?1:0)-(k.qKey.isPressed?1:0);
@@ -1673,7 +1675,7 @@ namespace Siltline
                 }
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
-                else if (hit.action == Action.Enemy) Issue(Game.Foe.Sites[hit.value].Position,shift);
+                else if (hit.action == Action.Enemy) Issue(hud.EnemySite(hit.value).Position,shift);
                 else if (hit.action is Action.Group or Action.Unit)
                 {
                     var targetGroup=Game.OwnGroups[hit.value];
@@ -2468,7 +2470,8 @@ namespace Siltline
                     break;
                 case Action.Enemy:
                     BeginNavigation();
-                    Rig.Frame(Game.Foe.Sites[id].Position);
+                    Rig.Frame(hud.EnemySite(id).Position);
+                    NextRival=(id+1)%(Game.Armies.Count-1);
                     break;
                 case Action.Pause:
                     if (Lan.Active) Lan.TogglePause();
@@ -2583,10 +2586,14 @@ namespace Siltline
                     if (Menu==Panel.Lan) Lan.JoinOffer(hud.DisplayedLanHost(id));
                     break;
                 case Action.LanStart: Lan.Start(); break;
+                case Action.LanPreset: Lan.Arrange(2,id); break;
+                case Action.LanTeams: Lan.Arrange(id); break;
+                case Action.LanFaction: Lan.CycleFaction(id); break;
                 case Action.LanSide:
                     if ((uint)id>=Lan.Seats.Count || !Lan.Seats[id].Connected) break;
-                    if (Lan.Hosting) Lan.SetSide(id,-Lan.Seats[id].Side);
-                    else if (id==Lan.LocalSeat) Lan.RequestSide(-Lan.LocalSide);
+                    int nextTeam=MatchRules.SideAt((MatchRules.IndexOf(Lan.Seats[id].Side)+1)%Lan.Rules.TeamCount);
+                    if (Lan.Hosting) Lan.SetSide(id,nextTeam);
+                    else if (id==Lan.LocalSeat) Lan.RequestSide(nextTeam);
                     break;
                 case Action.LanReady:
                     // HUD actions carry the displayed revision. Direct commands use the current roster.
@@ -2606,7 +2613,7 @@ namespace Siltline
                     break;
                 case Action.ChooseFaction:
                     if (Menu==Panel.Setup && (uint)id<=(uint)Faction.FreeTowns)
-                        Setup=Setup.With(alderFaction:(Faction)id);
+                        Setup=Setup.With(alderFaction:(Faction)id,thornFaction:Lan.Lobby ? Setup.FactionFor(-1) : null);
                     break;
                 case Action.ChangeMode: Setup=Setup.With(mode:(BattleMode)id); break;
                 case Action.Duration: Setup=Setup.With(minutes:id); break;
@@ -2898,7 +2905,7 @@ namespace Siltline
                 if (Mode==Tool.ForceTarget) Cancel();
                 Mark(enemy.Motion.Position);
             }
-            string label="Target  /  "+enemy.Stats.NameFor(Game.Foe.Faction);
+            string label="Target  /  "+hud.TargetName(enemy);
             Result(order.Error,label+order.Detail,priority:true);
         }
 

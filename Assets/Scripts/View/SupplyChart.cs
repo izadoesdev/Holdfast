@@ -556,16 +556,26 @@ namespace Siltline
             var bounds=Grow(NetworkBounds,-19);
             if (play.View?.RevealEnemies==true)
             {
-                foreach (var enemy in play.Picture.Values)
+                foreach (var report in play.Picture.Values)
                 {
-                    var p=OnSupplyMap(enemy.Position);
-                    if (bounds.Contains(p)) Dot(p,6,accent);
+                    var p=OnSupplyMap(report.Position);
+                    if (!bounds.Contains(p)) continue;
+                    Dot(p,6,ContactTint(report.Key,accent));
+                    ChartContactHint(p,report.Key);
                 }
-                RivalTraffic();
-                foreach (var site in Game.Foe.Sites)
+                for (int r=0;r<RivalCount;r++)
                 {
-                    var p=OnSupplyMap(site.Position);
-                    if (!site.Lost && bounds.Contains(p)) Icon(Glyph(site.Type),p.x-7,p.y-7,14,accent);
+                    var enemy=RivalAt(r);
+                    RivalTraffic(enemy);
+                    for (int i=0;i<enemy.Sites.Count;i++)
+                    {
+                        var site=enemy.Sites[i];
+                        if (!play.View.ShowsSite(site) || play.View.RivalSiteTaken(enemy,i)) continue;
+                        var p=OnSupplyMap(site.Position);
+                        if (!bounds.Contains(p)) continue;
+                        Icon(Glyph(site.Type),p.x-7,p.y-7,14,OpponentTint(enemy.Side,Game.Viewer,accent));
+                        if (Game.Rules.TeamCount>2 && (p-mouse).sqrMagnitude<64) hint=RivalSiteName(site,i);
+                    }
                 }
             }
             if (showCoverage)

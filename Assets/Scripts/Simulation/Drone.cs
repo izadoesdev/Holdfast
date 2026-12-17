@@ -47,9 +47,12 @@ namespace Siltline
         internal Vector2 PatrolPoint(Section s,float ahead=0) =>
             DroneLoop(s.Position,Seconds*DroneOrbitRate+s.Id*2.4f+ahead);
 
-        // The HUD only passes contacts already drawn in the current view.
-        internal bool DroneContact(Section s,int key) =>
-            (uint)key<(uint)people.Count && people[key].Team.Side!=s.Side && DroneSees(s,people[key]);
+        // The HUD passes a resolved roster slot. Replacement keys live outside that range.
+        internal bool DroneContact(Section s,int key)
+        {
+            int index=key>=FirstReplacement ? PersonIndex(key) : key;
+            return (uint)index<(uint)people.Count && DroneSees(s,people[index]);
+        }
 
         void StepDrone(Section s,Radio radio)
         {
@@ -122,12 +125,13 @@ namespace Siltline
         }
 
         internal bool DroneSees(Section s,Person p) =>
-            Desk(s.Side).Units[s.Id].Scouting && InDroneView(s.DronePoint,p) && ClearDroneView(s.DronePoint,p);
+            p.Team.Side!=s.Side && Desk(s.Side).Units[s.Id].Scouting &&
+            InDroneView(s.DronePoint,p) && ClearDroneView(s.DronePoint,p);
 
         static bool InDroneView(Vector2 eye,Person p) => p.Mobile && InDroneFootprint(eye,p);
 
         static bool InDroneFootprint(Vector2 eye,Person p) =>
-            !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&
+            !p.Team.Safe && !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&
             DistanceSquared(eye,p.Position)<=DroneRadius*DroneRadius;
 
         bool ClearDroneView(Vector2 eye,Person p) =>

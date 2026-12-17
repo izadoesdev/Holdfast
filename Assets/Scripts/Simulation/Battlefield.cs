@@ -181,6 +181,41 @@ namespace Siltline
         // SnowCover still contains the crowns of trees removed by the survey.
         internal IReadOnlyList<Prop> SurveyClearedTrees { get; private set; }
 
+        // Only a multi-army match needs the two additional assembly areas.
+        // Keep the district shared by the menu and other games unchanged.
+        int extraArmies;
+        internal int Armies => 2+extraArmies;
+        internal Vale WithArmies(int count)
+        {
+            if (count==Armies) return this;
+            var field=CopySurvey();
+            field.extraArmies=count-2;
+            var trees=new List<Prop>(SurveyClearedTrees??Array.Empty<Prop>());
+            var lots=new List<Prop>(props);
+            for (int i=2;i<count;i++)
+            {
+                var yard=Skirmish.Home(this,MatchRules.SideAt(i));
+                lots.RemoveAll(p=>
+                {
+                    if ((p.Point-yard).sqrMagnitude>24*24) return false;
+                    if (Battlefield.Tree(p.model)) { trees.Add(p); return true; }
+                    return p.model is "Tuft" or "Brush" or "Stone" or "SplitRail" or "Waypost";
+                });
+                int stride=Size.Width+1, x=(int)yard.x, z=(int)yard.y;
+                int level=levels[z*stride+x];
+                for (int j=-28;j<=28;j++)
+                for (int k=-28;k<=28;k++)
+                {
+                    int at=(z+j)*stride+x+k;
+                    float blend=Mathf.InverseLerp(28,12,Mathf.Sqrt(k*k+j*j));
+                    field.levels[at]=Mathf.RoundToInt(Mathf.Lerp(levels[at],level,blend));
+                }
+            }
+            field.props=lots.ToArray();
+            field.SurveyClearedTrees=trees;
+            return field;
+        }
+
         void BuildStation()
         {
             var lanes=Convert.FromBase64String(roads);
@@ -384,8 +419,11 @@ namespace Siltline
         internal readonly List<(int first,int end,Vector2 low,Vector2 high)> BagRuns=new();
         Vector2 lastBagEnd;
         // Open ground next to each main yard that every doorstep must connect to.
-        public Vector2 Yard { get; }
-        public Vector2 Opposite { get; }
+        readonly Vector2[] aprons;
+        public Vector2 Yard => aprons[0];
+        public Vector2 Opposite => aprons[1];
+        internal Vector2 Apron(int side) => aprons[MatchRules.IndexOf(side)];
+        internal Vector2 Front(int side) => aprons.Length>2 ? Size.Center : side==1 ? Opposite : Yard;
         // Most sight samples clear the entire cell. Maintain the top when
         // terrain changes so the inner loop only needs a single comparison.
         struct SightCell
@@ -591,6 +629,8 @@ namespace Siltline
             }
             BlockSite(layout.home, 6);
             BlockSite(Size.Mirror(layout.home), 6);
+            for (int i=2;i<layout.Armies;i++)
+                BlockSite(Skirmish.Home(layout,MatchRules.SideAt(i)),6);
             BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
             BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
             for (int i=0;i<layout.relays.Length;i++) BlockSite(layout.relays[i],3.6f,footprint:i==0 || i==2);
@@ -644,12 +684,16 @@ namespace Siltline
             // Label connected ground once, after every rotated footprint is solid.
             // On a clear plateau the nearest free cells around the FOB tie.
             // Give each route the same inward-facing start on its own apron.
+            aprons=new Vector2[layout.Armies];
             var apron=layout.home;
             if (!layout.HasRiver) apron+=(Size.Mirror(apron)-apron).normalized*8;
-            Routes.Nearest(apron,Travel.Foot,out var yard);
-            Yard = yard;
-            Routes.Nearest(Size.Mirror(apron),Travel.Foot,out var opposite);
-            Opposite = opposite;
+            Routes.Nearest(apron,Travel.Foot,out aprons[0]);
+            Routes.Nearest(Size.Mirror(apron),Travel.Foot,out aprons[1]);
+            for (int i=2;i<aprons.Length;i++)
+            {
+                var home=Skirmish.Home(layout,MatchRules.SideAt(i));
+                Routes.Nearest(home+(Size.Center-home).normalized*8,Travel.Foot,out aprons[i]);
+            }
             foreach (var building in Structures)
             {
                 building.SetDoor(Routes,Yard);
@@ -907,8 +951,8 @@ namespace Siltline
             readonly Battlefield map;
             internal readonly BitArray Sites;
             readonly (int index,int scan,bool hidden)[] bags=new (int,int,bool)[1024];
-            Force rival;
-            int sites,missing,walls,scan;
+            IReadOnlyList<Force> armies;
+            int viewer,sites,missing,walls,scan;
 
             internal SurveyMask(Battlefield map)
             {
@@ -916,24 +960,35 @@ namespace Siltline
                 Sites=new BitArray(map.Width*map.Height);
             }
 
-            internal bool Refresh(Force foe)
+            internal bool Refresh(IReadOnlyList<Force> forces,int side)
             {
                 BeginScan();
-                int hidden=0,building=0;
-                foreach (var site in foe.Sites)
-                    if (!site.Seen && site.Host==null) ++hidden;
-                foreach (var job in foe.Works)
-                    if (job.Type==Works.Sandbags && job.Laid>0) ++building;
+                int total=0,hidden=0,building=0;
+                for (int i=0;i<forces.Count;i++)
+                {
+                    var foe=forces[i];
+                    if (foe.Side==side) continue;
+                    total+=foe.Sites.Count;
+                    foreach (var site in foe.Sites)
+                        if (!site.SeenBy(side) && site.Host==null) ++hidden;
+                    foreach (var job in foe.Works)
+                        if (job.Type==Works.Sandbags && job.Laid>0) ++building;
+                }
                 bool changed=building!=walls;
                 walls=building;
-                if (foe==rival && sites==foe.Sites.Count && missing==hidden) return changed;
-                rival=foe;
-                sites=foe.Sites.Count;
+                if (forces==armies && viewer==side && sites==total && missing==hidden) return changed;
+                armies=forces;
+                viewer=side;
+                sites=total;
                 missing=hidden;
                 Sites.SetAll(false);
-                foreach (var site in foe.Sites)
-                    if (!site.Seen && site.Host==null)
-                        map.SiteCells(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,0,Sites);
+                for (int i=0;i<forces.Count;i++)
+                {
+                    if (forces[i].Side==side) continue;
+                    foreach (var site in forces[i].Sites)
+                        if (!site.SeenBy(side) && site.Host==null)
+                            map.SiteCells(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,0,Sites);
+                }
                 return true;
             }
 
@@ -962,9 +1017,10 @@ namespace Siltline
             {
                 const float margin=.002f;
                 if (walls==0) return false;
-                foreach (var job in rival.Works)
+                for (int army=0;army<armies.Count;army++)
+                foreach (var job in armies[army].Works)
                 {
-                    if (job.Type!=Works.Sandbags) continue;
+                    if (armies[army].Side==viewer || job.Type!=Works.Sandbags) continue;
                     float left=job.Laid;
                     for (int i=1;i<job.Path.Count && left>0;i++)
                     {

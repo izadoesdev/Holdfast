@@ -1034,7 +1034,7 @@ namespace Siltline
                 var item=map.Cleared[i];
                 float t=(tick-item.tick)/42;
                 if (t>=1) break;
-                if (item.side==-viewer || item.prop.model=="Tuft") continue;
+                if (item.side!=0 && item.side!=viewer || item.prop.model=="Tuft") continue;
                 var at=item.prop.Point;
                 var origin=at.World(map.Natural(at)+.08f);
                 var screen=camera.WorldToViewportPoint(origin);

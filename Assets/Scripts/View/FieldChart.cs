@@ -161,6 +161,27 @@ namespace Siltline
             }
         }
 
+        // Interleave site indices across rivals, skipping our own slot. In a duel the ID is the site index.
+        int RivalCount => Game.Armies.Count-1;
+        Force RivalAt(int slot) => Game.Armies[slot<MatchRules.IndexOf(Game.Viewer) ? slot : slot+1];
+        static int RivalSlot(int side,int viewer)
+        {
+            int slot=MatchRules.IndexOf(side);
+            return slot<MatchRules.IndexOf(viewer) ? slot : slot-1;
+        }
+        internal int EnemySiteId(Force enemy,int index) => index*RivalCount+RivalSlot(enemy.Side,Game.Viewer);
+        internal Site EnemySite(int id) => RivalAt(id%RivalCount).Sites[id/RivalCount];
+
+        string RivalSiteName(Site site,int index) => Game.Rules.TeamCount>2 && index!=0
+            ? Join(MatchRules.TeamName(site.Side)," / ",site.Name) : site.Name;
+
+        void ChartContactHint(Vector2 p,int key)
+        {
+            if (Game.Rules.TeamCount<=2 || (p-mouse).sqrMagnitude>=36 || !play.View.InSight.Contains(key)) return;
+            int side=Game.ContactSide(key);
+            if (side!=0) hint=MatchRules.TeamName(side);
+        }
+
         void Map()
         {
             if (SupplyOpen) { SupplyChart(); return; }
@@ -199,7 +220,7 @@ namespace Siltline
             {
                 // The survey already shows the district's roofs. Mark new
                 // structures and reported changes of control above that ink.
-                if (b.Collapsed || b.BuiltBy==0 && !Occupied(b)) continue;
+                if (!ShowChartBuilding(b) || b.BuiltBy==0 && !Occupied(b)) continue;
                 var known=Known(b);
                 var p=MapPoint(b.Center);
                 float size=ExpandedMap?7:4.5f;
@@ -236,16 +257,20 @@ namespace Siltline
                     hint=Join(site.Name,"  /  ",FreightLabel(site),run.Loaded && run.Cargo>0 && run.State!=Freight.Unloading ?
                         Phrase("  /  {0} stores on board",run.Cargo) : null);
             }
-            if (play.View.RevealEnemies) RivalTraffic();
             // Enemy buildings use the same visibility as the field.
-            for (int i=0;i<Game.Foe.Sites.Count;i++)
+            for (int r=0;r<RivalCount;r++)
             {
-                var site=Game.Foe.Sites[i];
-                if (!play.View.ShowsSite(site)) continue;
-                var p=MapPoint(site.Position);
-                bool taken=play.View.RivalSiteTaken(i);
-                var badge=ChartSite(p,site,taken,territoryEnemy);
-                if (Hitbox(badge,Action.Enemy,null,i)) hint=Join("Enemy ",site.Name,taken?" (taken)":null);
+                var enemy=RivalAt(r);
+                if (play.View.RevealEnemies) RivalTraffic(enemy);
+                for (int i=0;i<enemy.Sites.Count;i++)
+                {
+                    var site=enemy.Sites[i];
+                    if (!play.View.ShowsSite(site)) continue;
+                    bool taken=play.View.RivalSiteTaken(enemy,i);
+                    var badge=ChartSite(MapPoint(site.Position),site,taken,OwnerTint(enemy.Side));
+                    if (Hitbox(badge,Action.Enemy,null,EnemySiteId(enemy,i)))
+                        hint=Join("Enemy ",RivalSiteName(site,i),taken?" (taken)":null);
+                }
             }
             foreach(var job in Game.WorksInProgress)
             {
@@ -314,7 +339,8 @@ namespace Siltline
                 if (!play.View.ContactPoint(contact,out var point,out bool live)) continue;
                 Vector2 p=MapPoint(point);
                 Dot(p,11,ink);
-                Dot(p,8,territoryEnemy,!live && Game.Ticks-contact.At>130);
+                Dot(p,8,ContactTint(contact.Key,territoryEnemy),!live && Game.Ticks-contact.At>130);
+                ChartContactHint(p,contact.Key);
             }
             foreach (var mark in memberMarks)
             {
@@ -465,20 +491,20 @@ namespace Siltline
 
         // A bright cab gives the heading; a hollow bed marks an empty return.
         // The map stays north up even when the distant field rotates.
-        void RivalTraffic()
+        void RivalTraffic(Force enemy)
         {
             void Truck(Vector2 position,SupplyRun run)
             {
                 var p=SupplyOpen ? OnSupplyMap(position) : MapPoint(position);
-                if (!SupplyOpen || Grow(NetworkBounds,-7).Contains(p)) Vehicle(p,run,rival:true);
+                if (!SupplyOpen || Grow(NetworkBounds,-7).Contains(p)) Vehicle(p,run,rival:enemy);
             }
-            var arrival=Game.Foe.Inbound;
+            var arrival=enemy.Inbound;
             if (arrival.OnMap) Truck(arrival.Position,null);
-            foreach (var site in Game.Foe.Sites)
-                if (!site.Lost && site.Run!=null) Truck(site.Run.Position,site.Run);
+            foreach (var site in enemy.Sites)
+                if (site.Run!=null && !site.Lost && play.View.ShowsSite(site)) Truck(site.Run.Position,site.Run);
         }
 
-        void Vehicle(Vector2 p,SupplyRun run,bool field=false,bool rival=false)
+        void Vehicle(Vector2 p,SupplyRun run,bool field=false,Force rival=null)
         {
             if (run?.Wrecked==true)
             {
@@ -487,16 +513,18 @@ namespace Siltline
                 Stroke(p-new Vector2(3,-3),p+new Vector2(3,-3),2,accent);
                 return;
             }
-            var owner=rival ? Game.Foe : Game.Own;
+            var owner=rival ?? Game.Own;
             var face=run?.Facing ?? owner.Inbound.Direction;
             var along=field ? new Vector2(Vector2.Dot(face,play.Rig.Right),-Vector2.Dot(face,play.Rig.North)) :
                 new Vector2(face.x,-face.y);
             bool waiting=owner.Sites[0].Lost || run?.Idle==true;
             // The main convoy follows the delivery clock and has no site run.
-            var tint=rival ? accent : run==null ? InboundTint :
+            var tint=rival!=null ? accent : run==null ? InboundTint :
                 waiting ? quiet : run.State==Freight.Blocked ? accent : amber;
-            if (!rival && !field && run==null && (p-mouse).sqrMagnitude<81)
+            if (rival==null && !field && run==null && (p-mouse).sqrMagnitude<81)
                 hint=Join(InboundName," / ",InboundLabel());
+            if (rival!=null && Game.Rules.TeamCount>2 && (p-mouse).sqrMagnitude<81)
+                hint=MatchRules.TeamName(rival.Side);
             Stroke(p-along*5,p+along*5,7,ink);
             Stroke(p-along*4,p+along*4,5,tint);
             if (!(run?.Loaded ?? owner.Inbound.Loaded)) Stroke(p-along*3,p+along,3,ink);
@@ -1045,6 +1073,10 @@ namespace Siltline
 
         bool OwnService(Site site) => site!=null && site.Side==Game.Viewer && !site.Lost;
 
+        // A hidden conversion leaves the district roof visible, but an outpost is itself the site.
+        bool ShowChartBuilding(Structure b) => !b.Collapsed &&
+            (b.BuiltBy==0 || b.Service==null || play.View.ShowsSite(b.Service));
+
         bool StructureLabel(Structure b,out Vector2 top,out HostLine line)
         {
             line=default;
@@ -1109,7 +1141,7 @@ namespace Siltline
                 opacity=wide;
                 foreach (var b in Buildings)
                 {
-                    if (b.Collapsed || OwnService(b.Service)) continue;
+                    if (!ShowChartBuilding(b) || OwnService(b.Service)) continue;
                     bool focus=play.HoveredStructure==b || play.OpenRoofs.Contains(b.Id);
                     if (!focus && b.Fortification==0 && !b.Damaged && !Occupied(b)) continue;
                     if (!Roof(b,out var top)) continue;
@@ -1226,16 +1258,23 @@ namespace Siltline
                 }
                 if (wide>.01f) { opacity=wide; Vehicle(car,site.Run,true); opacity=1; }
             }
-            for(int i=0;i<Game.Foe.Sites.Count;++i)
+            for(int r=0;r<RivalCount;++r)
             {
-                var site=Game.Foe.Sites[i];
-                if (!play.View.ShowsSite(site)) continue;
-                float alpha=site.Type==Works.ForwardBase?1:district;
-                bool taken=play.View.RivalSiteTaken(i);
-                float capture=play.View.SiteCapture(site);
-                string status=taken?"Taken":capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(capture*100))):"Enemy";
-                if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
-                    SiteMarker(site,i,p,status,capture>0||taken?calm:accent,Action.Enemy,alpha);
+                var enemy=RivalAt(r);
+                for(int i=0;i<enemy.Sites.Count;++i)
+                {
+                    var site=enemy.Sites[i];
+                    if (!play.View.ShowsSite(site)) continue;
+                    float alpha=site.Type==Works.ForwardBase?1:district;
+                    bool taken=play.View.RivalSiteTaken(enemy,i);
+                    float capture=play.View.SiteCapture(site);
+                    string status=taken?"Taken":capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(capture*100))):null;
+                    if (Game.Rules.TeamCount>2)
+                        status=Join(MatchRules.TeamName(enemy.Side),status==null?null:" / ",status);
+                    else status??="Enemy";
+                    if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
+                        SiteMarker(site,EnemySiteId(enemy,i),p,status,capture>0||taken?calm:OpponentTint(enemy.Side,Game.Viewer,accent),Action.Enemy,alpha);
+                }
             }
             if(Game.Inbound.OnMap && Project(Game.Inbound.Position.World(Game.Map.Natural(Game.Inbound.Position)+3.7f),out var dock))
             {
@@ -1251,7 +1290,7 @@ namespace Siltline
             if (near>.01f)
                 foreach(var b in Buildings)
                 {
-                    if (b.Collapsed || OwnService(b.Service)) continue;
+                    if (!ShowChartBuilding(b) || OwnService(b.Service)) continue;
                     var entry=Known(b).entry;
                     if (entry.Active) DoorMeter(b,entry,bounds,near);
                     if (b.Service!=null && labeledHosts.Contains(b.Id)) continue;

@@ -95,7 +95,7 @@ namespace Siltline
                 for (int i=0;i<buildings.Count;i++)
                 {
                     var b=buildings[i];
-                    if (b.BuiltBy!=-own.Side || b.Collapsed || b.Model!="Outpost") continue;
+                    if (b.BuiltBy==0 || b.BuiltBy==own.Side || b.Collapsed || b.Model!="Outpost") continue;
                     int observed=reports.OccupiedAt(b.Center);
                     if (observed>=0) Note(-1-i,b.Center,observed,false,true);
                 }

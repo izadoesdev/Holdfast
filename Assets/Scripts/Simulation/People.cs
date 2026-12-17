@@ -1528,7 +1528,7 @@ namespace Siltline
                 if (order!=null) point=order.Start(i);
                 else
                 {
-                    var offset=Slot(i,new Vector2(side,.19f));
+                    var offset=Slot(i,new Vector2(System.Math.Sign(side),.19f));
                     map.Routes.Nearest(at+offset,Stats.Travel,out point);
                     if (i>0 && Stats.Human) point=Muster(map.Routes,i,point,offset);
                 }
@@ -1578,7 +1578,7 @@ namespace Siltline
         public Vector2 Slot(int i,Vector2 heading,int order=0)
         {
             if (i == 0) return Vector2.zero;
-            if (heading.sqrMagnitude < .001f) heading = Vector2.right*Side;
+            if (heading.sqrMagnitude < .001f) heading = Vector2.right*System.Math.Sign(Side);
             var forward = heading.normalized;
             float phase = Id*1.83f+order*.876f+i*2.39996f;
             float radius = Mathf.Sqrt(i+.17f)*(1.42f+.15f*Mathf.Cos(phase*1.4f))*(1+.48f*Spacing);

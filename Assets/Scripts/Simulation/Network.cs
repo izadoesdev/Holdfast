@@ -82,7 +82,7 @@ namespace Siltline
         readonly List<(SupplyRun run,Site source,Vector2 pad)> pads = new(8);
         readonly List<(int due,Site site,int stock,int at)> stockReports = new();
         int nextStockReport=int.MaxValue;
-        readonly int[] wheelSeen = { -1, -1 }, waited = new int[2];
+        readonly int[] wheelSeen = { -1, -1, -1, -1 }, waited = new int[4];
 
         // The network's first decision comes minutes into a battle, often on a
         // busy tick, and a just-in-time runtime (the editor's) compiles it
@@ -333,7 +333,7 @@ namespace Siltline
             // The tick after new works change the ground, the first route search
             // renumbers the map's areas; let the builders' tick have it alone.
             int ground=Map.Routes.RevisionOf(Travel.Wheel);
-            int own=f.Side>0 ? 0 : 1;
+            int own=MatchRules.IndexOf(f.Side);
             bool settle=ground!=wheelSeen[own] && waited[own]<10;
             waited[own]=settle ? waited[own]+1 : 0;
             if (!settle) wheelSeen[own]=ground;

@@ -41,7 +41,7 @@ namespace Siltline
         public string Location(Vector2 at) => Location(at,Viewer);
 
         static string KnownSiteName(Site site,int side) =>
-            site!=null && (site.Side==side || site.Seen) ? site.Name : null;
+            site!=null && site.SeenBy(side) ? site.Name : null;
 
         string Location(Vector2 at,int side)
         {
@@ -242,7 +242,7 @@ namespace Siltline
             bool run=false, Vector2 arrival=default,Vector2[] posts=null,StaffRequest staffing=null,
             MovePurpose purpose=MovePurpose.Other,bool finishCare=false)
         {
-            var network=s.Side>0 ? outbound : inland;
+            var network=RadioFor(s.Side);
             var record=Desk(s.Side).Units[s.Id];
             var task=posts!=null ? Tasking.Trench : intent switch
             {
@@ -866,7 +866,7 @@ namespace Siltline
             if (!plan.Line && Map.OnRoad(p)) return "On a road";
             if (!Map.Routes.Buildable(p)) return Blocker(f,p);
             if (type != Works.Trench && Map.CutWeight(p) > .45f) return "A trench is in the way";
-            if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
+            if (DeliveryLane(p,.2f)) return "Leave the delivery road open";
             const float span = 1.5f;
             float h = Map.Natural(p);
             float rise = Mathf.Max(Mathf.Abs(Map.Natural(p+new Vector2(span,0))-h),Mathf.Abs(Map.Natural(p+new Vector2(0,span))-h));
@@ -913,7 +913,7 @@ namespace Siltline
                 if (clearGrowth ? !Map.Routes.Buildable(p) : !Map.Routes.Free(p,Travel.Foot))
                     return clearGrowth ? Blocker(f,p) : "Obstructed";
                 if (Map.CutWeight(p) > .45f) return "A trench is in the way";
-                if (Company.Inbound.Reserved(p,.2f) || Rival.Inbound.Reserved(p,.2f)) return "Leave the delivery road open";
+                if (DeliveryLane(p,.2f)) return "Leave the delivery road open";
                 float h = Map.Natural(p);
                 if (h < low) low = h;
                 if (h > high) high = h;
@@ -953,7 +953,7 @@ namespace Siltline
             var f = Own;
             if (plan.Garrison)
             {
-                var threat = NearestThreat(f,at,150,out var seen) ? seen : Foe.Sites[0].Position;
+                var threat = NearestThreat(f,at,150,out var seen) ? seen : sides.Length>2 ? Map.Size.Center : Foe.Yard;
                 var toward = threat-at;
                 if (toward.sqrMagnitude > .01f)
                 {
@@ -996,7 +996,7 @@ namespace Siltline
                     if (!Map.Routes.Buildable(p)) return Blocker(f,p);
                     if (!cut && Map.CutWeight(p) > .45f) return "A trench is in the way";
                     if (draft.HasValue && draft.Value.Contains(p,plan.Width*.5f)) return "Blocked by new building";
-                    if (Company.Inbound.Reserved(p,0) || Rival.Inbound.Reserved(p,0)) return "Leave the delivery road open";
+                    if (DeliveryLane(p,0)) return "Leave the delivery road open";
                     foreach (var side in sides)
                         foreach (var site in side.Sites)
                             if (!site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,cut ? plan.Width*.5f : .6f))
@@ -1373,8 +1373,8 @@ namespace Siltline
 
         // A release invalidates the last roster size. Batch releases until the
         // end of the tick; new arrivals also wake dispatch without a roster scan.
-        int companyRoster, rivalRoster;
-        ref int DispatchedRoster(int side) => ref (side > 0 ? ref companyRoster : ref rivalRoster);
+        readonly int[] dispatchedRoster=new int[4];
+        ref int DispatchedRoster(int side) => ref dispatchedRoster[MatchRules.IndexOf(side)];
 
         // Free builders take their queued jobs, then anything nobody has taken:
         // excavators take trenches, engineers and specialists share other jobs. Other groups build only
@@ -1489,7 +1489,7 @@ namespace Siltline
                 if (section.Work != job) continue;
                 EndApproach(section,completed);
                 section.Respond(response);
-                (section.Side > 0 ? outbound : inland).Report(section,Supported(section));
+                RadioFor(section.Side).Report(section,Supported(section));
             }
             return true;
         }

@@ -597,8 +597,8 @@ namespace Siltline
                     hot=Hitbox(rect,Action.AirContact,null,e.Key);
                     hot|=Hitbox(tab,Action.AirContact,null,e.Key);
                 }
-                if (chosen) name=e.Stats.NameFor(Game.Foe.Faction);
-                if (hot) hovered=e.Stats.NameFor(Game.Foe.Faction);
+                if (chosen) name=TargetName(e);
+                if (hot) hovered=TargetName(e);
                 ++available;
                 if (!chosen && !hot)
                 {

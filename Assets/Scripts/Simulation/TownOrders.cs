@@ -7,7 +7,9 @@ namespace Siltline
     {
         void TownDamage(Structure b)
         {
-            if (Rules.Towns) Commander.TownDamage(b,Ticks,residentActive ? resident : null,companyAI);
+            if (!Rules.Towns) return;
+            Commander.TownDamage(b,Ticks,residentActive ? resident : null,companyAI);
+            for (int i=2;i<sides.Length;i++) extraPlanners[i]?.ReviewEntry(b.Id);
         }
     }
 
@@ -169,7 +171,7 @@ namespace Siltline
             g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) &&
             CanHoldFlag(g.Reports[g.LeaderSlot]) && !g.PinnedDown && (allowLow || !g.LowAmmo) && !OnDuty(g);
 
-        bool Challenged(Town town) => town.Contested || town.Claimant==-own.Side;
+        bool Challenged(Town town) => town.Contested || town.Claimant!=0 && town.Claimant!=own.Side;
 
         bool NeedsSecondSection(int index) => townGuards[index]!=null && townPosts[index]==1 &&
             (Challenged(towns[index]) || townGuards[index].PinnedDown || townReports[index].approach.HasValue);
@@ -187,7 +189,7 @@ namespace Siltline
             company?.ReviewEntry(b.Id);
         }
 
-        void ReviewEntry(int building)
+        internal void ReviewEntry(int building)
         {
             for (int i=0;i<townEntries.Length;i++)
                 if (ApproachingHouse(i) is Group entry && (entry.Target==building || townGuards[i]?.Garrison==building))
@@ -413,7 +415,7 @@ namespace Siltline
             for (int i=0;i<buildings.Count;i++)
             {
                 var b=buildings[i];
-                if ((b.BuiltBy==0 || b.BuiltBy==own.Side || b.Service?.Seen==true) &&
+                if ((b.BuiltBy==0 || b.BuiltBy==own.Side || b.Service?.SeenBy(own.Side)==true) &&
                     !b.Collapsed && b.Contains(point,margin)) return false;
             }
             return true;
@@ -470,7 +472,7 @@ namespace Siltline
         bool TownPost(Town town,Structure b)
         {
             if (!town.Contains(b.Center) || !town.Contains(b.Door) || b.Capacity==0 ||
-                b.Service is { } site && (site.Side==own.Side ? site.Lost : site.Seen)) return false;
+                b.Service is { } site && (site.Side==own.Side ? site.Lost : site.SeenBy(own.Side))) return false;
             for (int i=0;i<b.Holders.Length;++i)
                 if (b.Available(i) && !town.Contains(b.Post(i))) return false;
             return true;

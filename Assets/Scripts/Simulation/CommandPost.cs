@@ -39,6 +39,7 @@ namespace Siltline
         readonly Dictionary<Vector2,int> siteByPosition=new();
         internal int OutpostRevision { get; private set; }
         internal bool ReviewPending;
+        internal int ReactionDue=-1;
         // Only players need a voice channel.
         internal Action<string> Notice;
         internal RadioNet Net;

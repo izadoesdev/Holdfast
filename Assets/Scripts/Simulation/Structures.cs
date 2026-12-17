@@ -990,8 +990,8 @@ namespace Siltline
             b.Census();
             b.ResolveEntry(Map,Ticks);
             Map.Rubble(b);
-            foreach (var team in blue) Abandoned(team,b);
-            foreach (var team in red) Abandoned(team,b);
+            foreach (var roster in rosters)
+                foreach (var team in roster) Abandoned(team,b);
         }
 
         void Abandoned(Section team, Structure b)
@@ -1312,7 +1312,7 @@ namespace Siltline
         Vector2 Outside(Battlefield map, int tick)
         {
             var b = Building;
-            var threat = tick < alarmUntil ? danger : Team.Side > 0 ? map.Opposite : map.Yard;
+            var threat = tick < alarmUntil ? danger : map.Front(Team.Side);
             var away = (b.Center-threat).sqrMagnitude > .01f ? (b.Center-threat).normalized : -b.Facing(0);
             float Score(Vector2 at) => 3*Vector2.Dot((at-b.Center).normalized,away)
                 -.12f*(at-b.Door).magnitude+(map.Sheltered(at) ? 1.5f : 0);

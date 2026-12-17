@@ -767,7 +767,7 @@ namespace Siltline
             // truck's approach. The yard itself is no longer a refuge.
             bool refuge=best<float.PositiveInfinity;
             var back=((refuge ? rear : truck)-anchor).normalized;
-            if (back==Vector2.zero) back=Vector2.left*force.Side;
+            if (back==Vector2.zero) back=Vector2.left*System.Math.Sign(force.Side);
             float length=Mathf.Sqrt(best);
             for (int i=0;i<5;i++)
             {
@@ -1240,7 +1240,7 @@ namespace Siltline
                 if (d<nearest) { nearest=d; threat=known.Value; }
             }
             if (nearest>1 && nearest<float.PositiveInfinity) safe+=(site.Position-threat).normalized*.75f;
-            if (safe.sqrMagnitude<.01f) safe=Vector2.left*f.Side;
+            if (safe.sqrMagnitude<.01f) safe=Vector2.left*System.Math.Sign(f.Side);
             var back=Footprint.ToWorld(Vector2.down,Vector2.zero,site.Yaw);
             var right=Vector2.Perpendicular(back);
             var plan=site.Plan;

@@ -39,7 +39,8 @@ namespace Siltline
         public float Seconds => Ticks * Step;
         public readonly MatchRules Rules;
         public Ending Result { get; private set; }
-        public int Winner => Result switch
+        int winningSide;
+        public int Winner => winningSide!=0 ? winningSide : Result switch
         {
             Ending.None => 0,
             Ending.Held or Ending.ThornTaken or Ending.BasesTaken or Ending.TownsWon => 1,
@@ -48,9 +49,12 @@ namespace Siltline
         // Local presentation only. Orders carry their own seat and simulation
         // steps always resolve a side from the acting force or section.
         internal int Viewer=1;
-        internal int Relative(int side) => side*Viewer;
+        internal int Relative(int side) => side==0 ? 0 : side==Viewer ? 1 : -1;
+        internal IReadOnlyList<Force> Armies => sides;
+        internal int Opposing(int side) => Rules.HasSide(-side) ? -side : 1;
+        internal Radio RadioFor(int side) => radios[MatchRules.IndexOf(side)];
         internal Force Own => Of(Viewer);
-        internal Force Foe => Of(-Viewer);
+        internal Force Foe => Of(Opposing(Viewer));
         internal CommandPost OwnDesk => Desk(Viewer);
         internal IReadOnlyList<Group> OwnGroups => OwnDesk.Units;
         public event System.Action<string> Notice
@@ -59,17 +63,37 @@ namespace Siltline
             remove => OwnDesk.Notice-=value;
         }
 
-        bool PlayerSide(int side) => side>0 || Rules.Versus;
+        bool PlayerSide(int side) => !Rules.IsAI(side);
         Section Team(Group g) => Teams(g.Side)[g.Id];
 
         internal readonly CommandPost ResidentDesk;
         public IReadOnlyList<Dispatch> ResidentLog => Winner == 0 ? null : ResidentDesk.Log;
         readonly Commander resident;
         bool residentActive;
-        readonly Radio outbound, inland;
         readonly List<Section> blue = new List<Section>(), red = new List<Section>();
         readonly List<Person> people = new List<Person>();
         readonly Force[] sides;
+        readonly List<Section>[] rosters;
+        readonly CommandPost[] desks;
+        readonly Radio[] radios;
+        readonly Commander[] extraPlanners;
+
+        // Keep the additional aprons clear of settlements, stations and river crossings.
+        internal static Vector2 Home(Vale layout,int side) => side switch
+        {
+            1=>layout.home, -1=>layout.Size.Mirror(layout.home),
+            2=>layout.Id switch
+            {
+                District.Alder=>new(56,64), District.Frostmill=>new(218,436),
+                District.DryHollow=>new(122,424), District.WhiteBasin=>new(218,84), _=>new(158,936)
+            },
+            -2=>layout.Id switch
+            {
+                District.Alder=>new(478,456), District.Frostmill=>new(522,56),
+                District.DryHollow=>new(534,84), District.WhiteBasin=>new(422,428), _=>new(1134,80)
+            },
+            _=>throw new System.ArgumentOutOfRangeException(nameof(side))
+        };
 
         public int OpeningCount { get; }
 
@@ -80,9 +104,10 @@ namespace Siltline
         public Skirmish(Vale layout, MatchRules rules, int seed = 0)
         {
             Rules = rules;
+            layout=layout.WithArmies(rules.TeamCount);
             Headquarters=new CommandPost(layout.Size) { Net=new RadioNet() };
             ResidentDesk=new CommandPost(layout.Size);
-            residentActive=!rules.Versus;
+            residentActive=rules.IsAI(-1);
             if (rules.Versus)
             {
                 ResidentDesk.Net=new RadioNet();
@@ -108,24 +133,48 @@ namespace Siltline
             var other = Map.Size.Mirror(camp);
             Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry,rules.FactionFor(1),Map.Size);
             Rival = new Force(-1,other,"FOB Thorn",163,layout.OpenCountry,rules.FactionFor(-1),Map.Size);
-            Company.Supplies = Rival.Supplies = rules.Supplies;
-            sides = new[]{ Company, Rival };
+            sides=new Force[rules.TeamCount];
+            rosters=new List<Section>[sides.Length];
+            desks=new CommandPost[sides.Length];
+            radios=new Radio[sides.Length];
+            extraPlanners=new Commander[sides.Length];
+            sides[0]=Company;
+            sides[1]=Rival;
+            rosters[0]=blue;
+            rosters[1]=red;
+            desks[0]=Headquarters;
+            desks[1]=ResidentDesk;
+            for (int i=2;i<sides.Length;i++)
+            {
+                int side=MatchRules.SideAt(i);
+                sides[i]=new Force(side,Home(layout,side),"FOB "+MatchRules.TeamName(side),side>0 ? -17 : 163,
+                    layout.OpenCountry,rules.FactionFor(side),Map.Size);
+                rosters[i]=new List<Section>();
+                desks[i]=new CommandPost(layout.Size) { Net=new RadioNet() };
+            }
+            InitExtraPictures();
             WarmNetwork();
-            ResidentDesk.BaseReport(0,camp,true,0);
-            Headquarters.BaseReport(0,other,true,0);
             resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed,towns,
                 rules.Mode==BattleMode.Holdout ? rules.Minutes : 0);
-            outbound = new Radio(Headquarters,camp,this);
-            inland = new Radio(ResidentDesk,other,this);
+            foreach (var f in sides)
+            {
+                f.Supplies=rules.Supplies;
+                var desk=Desk(f.Side);
+                foreach (var enemy in sides)
+                    if (enemy!=f) desk.BaseReport(SiteKey(enemy.Side,0),enemy.Yard,true,0);
+                radios[MatchRules.IndexOf(f.Side)]=new Radio(desk,f.Yard,this);
+                if (f!=Rival && rules.IsAI(f.Side)) Handover(f.Side);
+            }
             foreach (var f in sides)
             {
                 var home=f.Sites[0];
                 Map.AddHub(new TrenchHub(home.Plan,home.Position,home.Yaw,f.Side,home,main:true));
-                var toward = new Vector2(f.Side,0);
-                Add(f.Side,Role.Engineer,NextCall(f,Role.Engineer),f.Yard+toward*12+Vector2.up*f.Side);
-                Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*f.Side);
+                var sign=System.Math.Sign(f.Side);
+                var toward = new Vector2(sign,0);
+                Add(f.Side,Role.Engineer,NextCall(f,Role.Engineer),f.Yard+toward*12+Vector2.up*sign);
+                Add(f.Side,Role.Mole,NextCall(f,Role.Mole),f.Yard+toward*9+Vector2.up*9*sign);
                 if (rules.Towns)
-                    Add(f.Side,Role.Line,NextCall(f,Role.Line),f.Yard+toward*19+Vector2.up*6*f.Side);
+                    Add(f.Side,Role.Line,NextCall(f,Role.Line),f.Yard+toward*19+Vector2.up*6*sign);
                 // Append the field truck so infantry keep their starting hotkey.
                 // Scheduled freight has its own drivers and reserved approach.
                 Park(Role.Hauler);
@@ -144,12 +193,20 @@ namespace Siltline
             }
             OpeningCount=Company.Count;
             var goal=layout.OpenCountry ? "flag" : "town";
-            var direction=!layout.HasRiver ? (other.y>camp.y ? "northeast" : "southeast") : "east";
-            if (rules.FreeTowns)
-                Headquarters.LogAt(0,rules.Towns ? "Free Towns / Ring the bell for volunteers. Park a command bus at the flag to keep it."
-                    : "Free Towns / Utility pickup ready. Crews convert buildings 25% faster.");
-            Headquarters.LogAt(0,rules.Towns ? $"Infantry ready. Right-click a {goal} to send them." :
-                $"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
+            foreach (var f in sides)
+            {
+                var desk=Desk(f.Side);
+                if (f.FreeTowns)
+                    desk.LogAt(0,rules.Towns ? "Free Towns / Ring the bell for volunteers. Park a command bus at the flag to keep it."
+                        : "Free Towns / Utility pickup ready. Crews convert buildings 25% faster.");
+                if (rules.Towns) desk.LogAt(0,$"Infantry ready. Right-click a {goal} to send them.");
+                else if (rules.Versus) desk.LogAt(0,$"{f.Sites[0].Name} ready. {rules.Objective}");
+                else if (f==Company)
+                {
+                    var direction=!layout.HasRiver ? (other.y>camp.y ? "northeast" : "southeast") : "east";
+                    desk.LogAt(0,$"FOB Alder ready. The resident force holds FOB Thorn in the {direction}.");
+                }
+            }
         }
 
         Section Add(int side,Role role,string call,Vector2 at,int party=-1) =>
@@ -334,7 +391,7 @@ namespace Siltline
             observer.See(other,Ticks);
             if (Ticks < observer.NextBroadcast) return;
             observer.NextBroadcast = Ticks + (observer.Spotter ? 16 : 64 + observer.Key%17);
-            (s.Side > 0 ? outbound : inland).Share(observer,Supported(s));
+            RadioFor(s.Side).Share(observer,Supported(s));
         }
 
         void FinishArrival(Section s)
@@ -361,7 +418,7 @@ namespace Siltline
             if (s.Riding!=null) return;
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
-            if (s.Side<0 && residentActive && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
+            if (Planner(s.Company)!=null && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
             if (s.InboundOrder) FinishArrival(s);
             if (!s.Stats.Human && !s.Leader.Mobile)
             {
@@ -570,7 +627,7 @@ namespace Siltline
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
-                if (p.Team.Side<0 || !p.Team.Stats.Human || !p.Mobile ||
+                if (p.Team.Side==s.Side || !p.Team.Stats.Human || !p.Mobile ||
                     p.Inside && (!p.WatchingPost || p.Ducked) || DistanceSquared(p.Position,leader.Position)>16*16) continue;
                 if (new Look(p,Ticks,true).Sees(Map,leader,retainWitness:false)) return p.Team;
             }
@@ -605,25 +662,28 @@ namespace Siltline
             s.ExitRally=null;
             s.Accepted=default;
             s.Destination=point;
-            var record=ResidentDesk.Units[s.Id];
+            var record=Desk(s.Side).Units[s.Id];
             record.PendingWork=null;
             s.LastReceived=record.Issued;
-            Retire(s,inland);
-            foreach (var team in blue)
+            Retire(s,RadioFor(s.Side));
+            foreach (var roster in rosters)
+            foreach (var team in roster)
                 foreach (var p in team.People)
                     if (p.Target?.Team==s) p.DropContact(Ticks);
             int observedAt=Ticks;
             var payload=new LanHash(RadioEvent.Surrender);
             payload.Add(observedAt); payload.Add(point); payload.Add(keys.Count);
             foreach (int key in keys) payload.Add(key);
-            outbound.Send(witness,Supported(witness),payload,()=>
+            var desk=Desk(witness.Side);
+            RadioFor(witness.Side).Send(witness,Supported(witness),payload,()=>
             {
-                Headquarters.ConfirmSurrender(keys,point,Ticks,observedAt);
-                foreach (var team in blue)
-                    if (team.ForcedTarget is Sighting order && Headquarters.Surrendered(order.Key))
+                desk.ConfirmSurrender(keys,point,Ticks,observedAt);
+                foreach (var team in Teams(witness.Side))
+                    if (team.ForcedTarget is Sighting order && desk.Surrendered(order.Key))
                         team.DirectFire(Ticks);
-                foreach (var drone in alderView.Drones)
-                    if (drone.LastDroneReport is Sighting seen && Headquarters.Surrendered(seen.Key))
+                if (Picture(witness.Side) is not BattlePicture picture) return;
+                foreach (var drone in picture.Drones)
+                    if (drone.LastDroneReport is Sighting seen && desk.Surrendered(seen.Key))
                         drone.LastDroneReport=null;
             });
         }
@@ -650,19 +710,18 @@ namespace Siltline
                     bool gone = true;
                     foreach (var p in s.People)
                         if (p.Health != Condition.Dead && (s.Stats.Human || p.Mobile)) { gone = false; break; }
-                    if (gone) Retire(s,s.Side>0?outbound:inland);
+                    if (gone) Retire(s,RadioFor(s.Side));
                 }
         }
 
         internal int LastCommandTick { get; private set; }
 
-        int reactionDue=-1;
-        bool ReportsReady()
+        bool ReportsReady(CommandPost desk)
         {
-            if (!ResidentDesk.ReviewPending) return false;
-            // Coalesce new reports without postponing the first one's response.
-            if (reactionDue<0) reactionDue=Ticks+Rules.StaffDelay;
-            return Ticks>=reactionDue;
+            if (!desk.ReviewPending) return false;
+            // Coalesce reports independently, without postponing the first response.
+            if (desk.ReactionDue<0) desk.ReactionDue=Ticks+Rules.StaffDelay;
+            return Ticks>=desk.ReactionDue;
         }
 
 #if UNITY_EDITOR
@@ -675,17 +734,31 @@ namespace Siltline
             for (int i=0;i<skip;i++) Roll();
         }
 #endif
-        void Command(bool economy,bool review=true)
+        // Run Thorn first as in two-player battles. A new field report can trigger
+        // a second pass after movement, but each army reviews at most once per tick.
+        int Command(bool afterMovement,int reviewed=0)
         {
 #if UNITY_EDITOR
-            if (stagedEncounter) return;
+            if (stagedEncounter) return 0;
 #endif
-            if (review)
+            bool economy=!afterMovement && (Ticks-1)%100==0;
+            bool scheduled=!afterMovement && (Ticks-1)%Rules.ReviewInterval==0;
+            for (int slot=0;slot<sides.Length;slot++)
             {
-                LastCommandTick=Ticks;
-                reactionDue=-1;
+                int i=slot<2 ? 1-slot : slot;
+                if ((reviewed & (1<<i))!=0 || Planner(sides[i]) is not Commander ai) continue;
+                var desk=desks[i];
+                bool review=afterMovement ? ReportsReady(desk) : scheduled && (!desk.ReviewPending || ReportsReady(desk));
+                if (!economy && !review) continue;
+                if (review)
+                {
+                    if (i==1) LastCommandTick=Ticks;
+                    reviewed|=1<<i;
+                    desk.ReactionDue=-1;
+                }
+                ExecuteOrders(ai,sides[i],desk,rosters[i],economy,review);
             }
-            ExecuteOrders(resident,Rival,ResidentDesk,red,economy,review);
+            return reviewed;
         }
 
         // Applied on the same tick by every peer. Leave pending orders and
@@ -697,6 +770,7 @@ namespace Siltline
             {
                 if (companyAI==null) EnableDuel();
             }
+            else if (Rules.HasSide(side)) extraPlanners[MatchRules.IndexOf(side)]??=resident.Opponent(Of(side));
             else throw new System.ArgumentOutOfRangeException(nameof(side));
             foreach (var team in Teams(side))
                 if (team.HoldFire || team.ForcedTarget.HasValue) team.DirectFire(Ticks);
@@ -708,9 +782,10 @@ namespace Siltline
             else if (side==-1 && Rules.Versus)
             {
                 residentActive=false;
-                reactionDue=-1;
             }
+            else if (Rules.HasSide(side) && !Rules.IsAI(side)) extraPlanners[MatchRules.IndexOf(side)]=null;
             else throw new System.ArgumentOutOfRangeException(nameof(side));
+            Desk(side).ReactionDue=-1;
         }
 
         Commander companyAI;
@@ -723,7 +798,7 @@ namespace Siltline
             companyAI=resident.Opponent(Company);
         }
 
-        Commander Planner(Force force) => force==Company ? companyAI : residentActive ? resident : null;
+        Commander Planner(Force force) => force==Company ? companyAI : force==Rival ? (residentActive ? resident : null) : extraPlanners[MatchRules.IndexOf(force.Side)];
 
         // Try either side of the original line, stopping on the first fit or shortage.
         internal OrderCheck LayLine(Force force,Direction line)
@@ -811,35 +886,40 @@ namespace Siltline
             foreach (var f in sides)
                 for (int index = 0; index < f.Sites.Count; ++index)
                 {
-                    if ((Ticks+index*7+(f.Side > 0 ? 0 : 10))%20 != 11) continue;
-                    var site = f.Sites[index];
-                    if (site.Reporting || site.Host?.Collapsed==true) continue;
-                    var desk=Desk(-f.Side);
-                    if (site.Seen && desk.SiteTaken(index)==site.Lost) continue;
-                    int looks = 0;
-                    for (int k = 0; k < people.Count && looks < ScoutLooks; ++k)
+                    if ((Ticks+index*7+MatchRules.IndexOf(f.Side)*10)%20 != 11) continue;
+                    var site=f.Sites[index];
+                    if (site.Host?.Collapsed==true) continue;
+                    int key=SiteKey(f.Side,index);
+                    foreach (var scout in sides)
                     {
-                        var p = people[(start+k)%people.Count];
-                        if (p.Team.Side == f.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
-                        // Sites are spotted as far as the scout sees, up to 80 m.
-                        float reach=Mathf.Min(p.Sight,80);
-                        if (DistanceSquared(p.Position,site.Position) > reach*reach) continue;
-                        ++looks;
-                        // A building's own near wall can hide its centre.
-                        // Trace to the facing roof edge, not through the roof.
-                        var eye=p.Aperture;
-                        var edge=site.Position;
-                        if (site.Host==null)
+                        if (scout==f || site.ReportingTo(scout.Side)) continue;
+                        var desk=Desk(scout.Side);
+                        if (site.SeenBy(scout.Side) && desk.SiteTaken(key)==site.Lost) continue;
+                        int looks = 0;
+                        for (int k = 0; k < people.Count && looks < ScoutLooks; ++k)
                         {
-                            var local=Footprint.ToLocal(eye,site.Position,site.Yaw);
-                            float scale=Mathf.Max(Mathf.Abs(local.x)/(site.Plan.Width*.5f+.7f),
-                                                  Mathf.Abs(local.y)/(site.Plan.Depth*.5f+.7f));
-                            edge+=(eye-site.Position)/Mathf.Max(1,scale);
+                            var p = people[(start+k)%people.Count];
+                            if (p.Team.Side != scout.Side || !p.Mobile || p.Team.Safe || p.Team.Isolated) continue;
+                            // Sites are spotted as far as the scout sees, up to 80 m.
+                            float reach=Mathf.Min(p.Sight,80);
+                            if (DistanceSquared(p.Position,site.Position) > reach*reach) continue;
+                            ++looks;
+                            // A building's own near wall can hide its centre.
+                            // Trace to the facing roof edge, not through the roof.
+                            var eye=p.Aperture;
+                            var edge=site.Position;
+                            if (site.Host==null)
+                            {
+                                var local=Footprint.ToLocal(eye,site.Position,site.Yaw);
+                                float scale=Mathf.Max(Mathf.Abs(local.x)/(site.Plan.Width*.5f+.7f),
+                                                      Mathf.Abs(local.y)/(site.Plan.Depth*.5f+.7f));
+                                edge+=(eye-site.Position)/Mathf.Max(1,scale);
+                            }
+                            if (p.Inside ? !new Look(p,Ticks,true).Sees(Map,edge,3.3f,site.Host) :
+                                !Map.ClearSight(eye,p.Team.Stats.Eye,edge,3.3f,null,site.Host)) continue;
+                            ReportSite(p.Team,desk,site,key);
+                            break;
                         }
-                        if (p.Inside ? !new Look(p,Ticks,true).Sees(Map,edge,3.3f,site.Host) :
-                            !Map.ClearSight(eye,p.Team.Stats.Eye,edge,3.3f,null,site.Host)) continue;
-                        ReportSite(p.Team,desk,site,index);
-                        break;
                     }
                 }
         }
@@ -847,16 +927,17 @@ namespace Siltline
         // Only allocate a radio callback when a report actually goes out.
         void ReportSite(Section team,CommandPost desk,Site site,int index)
         {
-            site.Reporting=true;
+            int mask=1<<MatchRules.IndexOf(team.Side);
+            site.PendingReports|=mask;
             int at=Ticks;
             var location=site.Position;
             bool occupied=!site.Lost;
             var payload=new LanHash(RadioEvent.Site);
             payload.Add(index); payload.Add((int)site.Type); payload.Add(location); payload.Add(occupied); payload.Add(at);
-            (team.Side>0 ? outbound : inland).Send(team,Supported(team),payload,() =>
+            RadioFor(team.Side).Send(team,Supported(team),payload,() =>
             {
-                site.Reporting=false;
-                site.Seen=true;
+                site.PendingReports&=~mask;
+                site.ReportedTo|=mask;
                 if (!desk.SiteReport(index,site.Type,location,occupied,at)) return;
                 desk.LogAt(Ticks,"Enemy "+site.Plan.Name.ToLowerInvariant()+" seen at "+Map.Size.Grid(location),true,location,at);
             });
@@ -864,7 +945,15 @@ namespace Siltline
 
         internal IReadOnlyList<Person> People => people;
         internal IReadOnlyList<Section> Sections(int side) => Teams(side);
-        internal int Backlog => outbound.Backlog+inland.Backlog;
+        internal int Backlog
+        {
+            get
+            {
+                int total=0;
+                foreach (var radio in radios) total+=radio.Backlog;
+                return total;
+            }
+        }
         internal Commander Resident => resident;
 
         // A sampled digest of world and command state, not a replay snapshot.
@@ -874,19 +963,20 @@ namespace Siltline
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211; }
             void Real(float v) => Mix(System.BitConverter.SingleToInt32Bits(v));
             Mix(Ticks); Mix(Winner); Mix((int)seed);
-            if (Rules.FreeTowns)
+            foreach (var f in sides)
             {
-                Mix(Company.VolunteersDue);
-                Mix(Company.BookedAid?.Id ?? -1);
-                Mix(Company.AidInTransit?.Id ?? -1);
+                if (!f.FreeTowns) continue;
+                Mix(f.VolunteersDue);
+                Mix(f.BookedAid?.Id ?? -1);
+                Mix(f.AidInTransit?.Id ?? -1);
             }
             if (Rules.Towns)
             {
-                Mix(CompanyScore); Mix(RivalScore);
+                foreach (var f in sides) Mix(Score(f.Side));
                 foreach (var town in towns)
                 {
-                    Mix(town.Owner); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring); Mix(town.VacantSeconds);
-                    if (Rules.FreeTowns) Mix(town.Called ? 1 : 0);
+                    Mix(town.Owner); Mix(town.Claimant); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring); Mix(town.VacantSeconds);
+                    Mix(town.Called ? 1 : 0);
                 }
             }
             foreach (var f in sides)
@@ -977,10 +1067,9 @@ namespace Siltline
                 Mix(cloud.Tick); Mix(cloud.Side);
                 Real(cloud.Origin.x); Real(cloud.Origin.y); Real(cloud.Origin.z);
             }
-            Mix(Headquarters.Contacts.Count); Mix(ResidentDesk.Contacts.Count);
+            foreach (var desk in desks) Mix(desk.Contacts.Count);
             // Use the same radio precision as the peers for in-flight reports.
-            Mix(unchecked((int)outbound.PendingFingerprint()));
-            Mix(unchecked((int)inland.PendingFingerprint()));
+            foreach (var radio in radios) Mix(unchecked((int)radio.PendingFingerprint()));
             Mix(Map.Routes.Revision); Mix(shots.Count); Mix(live.Count); Mix(shells.Count);
             return h;
         }
@@ -1013,6 +1102,18 @@ namespace Siltline
         internal StepSample WalkingSample;
 #endif
 
+        int LastBase()
+        {
+            int survivor=0;
+            foreach (var force in sides)
+            {
+                if (force.Bases==0) continue;
+                if (survivor!=0) return 0;
+                survivor=force.Side;
+            }
+            return survivor;
+        }
+
         public void Tick()
         {
             if (Winner != 0) return;
@@ -1026,19 +1127,15 @@ namespace Siltline
             Map.AdvanceSmoke(Ticks);
             PrepareMotion();
             t = Timings.Lap(Timings.Part.Motion,t);
-            outbound.Advance(Ticks);
-            inland.Advance(Ticks);
+            foreach (var radio in radios) radio.Advance(Ticks);
             t = Timings.Lap(Timings.Part.Radios,t);
             // Spend before production. Capture ticks (multiples of 20) never coincide.
-            bool periodic=(Ticks-1)%100==0;
-            // Purchasing always runs every five seconds, independent of field reviews.
-            bool review=residentActive && (Ticks-1)%Rules.ReviewInterval==0 && (!ResidentDesk.ReviewPending || ReportsReady());
-            if (residentActive && (periodic || review)) Command(periodic,review);
-            if (periodic && companyAI!=null) ExecuteOrders(companyAI,Company,Headquarters,blue,true);
+            int reviewed=Command(false);
             t = Timings.Lap(Timings.Part.Commander,t);
-            foreach (var s in blue) StepSection(s,outbound);
+            foreach (var s in blue) StepSection(s,radios[0]);
             t = Timings.Lap(Timings.Part.Company,t);
-            foreach (var s in red) StepSection(s,inland);
+            for (int i=1;i<sides.Length;i++)
+                foreach (var s in rosters[i]) StepSection(s,radios[i]);
             t = Timings.Lap(Timings.Part.Resident,t);
             ResolveBodies();
             ResolveHulls();
@@ -1049,30 +1146,33 @@ namespace Siltline
             t = Timings.Lap(Timings.Part.Combat,t);
             Siege();
             t = Timings.Lap(Timings.Part.Siege,t);
-            Dispatch(Company);
-            Dispatch(Rival);
+            foreach (var force in sides) Dispatch(force);
             t = Timings.Lap(Timings.Part.Dispatch,t);
-            ClearSites(Company);
-            ClearSites(Rival);
+            foreach (var force in sides) ClearSites(force);
             t = Timings.Lap(Timings.Part.Sites,t);
-            ReceiveDeliveries(Company);
-            ReceiveDeliveries(Rival);
+            foreach (var force in sides) ReceiveDeliveries(force);
             t = Timings.Lap(Timings.Part.Deliveries,t);
             Bastions();
             // Captures and timed objectives settle on the same one-second boundary.
             if (Ticks%20==0)
             {
                 if (Rules.Towns) ScoreTowns();
-                Result = Rules.Resolve(Ticks,Company,Rival,CompanyScore,RivalScore);
+                if (sides.Length==2)
+                    Result=Rules.Resolve(Ticks,Company,Rival,CompanyScore,RivalScore);
+                else
+                {
+                    winningSide=Rules.Towns ? TownWinner() : LastBase();
+                    if (winningSide!=0) Result=Rules.Towns
+                        ? (winningSide==1 ? Ending.TownsWon : Ending.TownsLost)
+                        : (winningSide==1 ? Ending.BasesTaken : Ending.BasesLost);
+                }
                 if (Result!=Ending.None)
                     foreach (var f in sides)
                         if (f.Air.Active) EndFlight(f,"Reaper Drone / Battle over");
             }
             Crews();
             t = Timings.Lap(Timings.Part.Bastions,t);
-            if (residentActive && !review && Winner==0 && ReportsReady()) Command(false);
-            if (companyAI!=null && !periodic && Winner==0 && Headquarters.ReviewPending)
-                ExecuteOrders(companyAI,Company,Headquarters,blue,false);
+            if (Winner==0) Command(true,reviewed);
             t = Timings.Lap(Timings.Part.Commander,t);
             Reap();
             AdvanceMedbays();

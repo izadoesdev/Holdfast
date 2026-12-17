@@ -140,7 +140,8 @@ namespace Siltline
 
         // Only the booked vehicle is present. A road carrier takes the reserved
         // spur itself. Trains hand over to the ordinary yard truck.
-        AidTrip aidTrip;
+        readonly AidTrip[] aidTrips=new AidTrip[4];
+        AidTrip aidTrip => aidTrips[MatchRules.IndexOf(game.Viewer)];
         internal Vector3? AidPosition => aidTrip!=null && game.Map.Size.Inside(aidTrip.Position.Ground())
             ? aidTrip.Position : null;
         // The cab and its sound follow the same outbound, dwell and return clock.
@@ -250,11 +251,12 @@ namespace Siltline
 
         void Deliveries(Force owner,ref Figure incoming,Camera camera,float phase,float dt,float fraction)
         {
+            ref var aidTrip=ref aidTrips[MatchRules.IndexOf(owner.Side)];
             bool show=owner==game.Own || RevealEnemies;
             var stats=Profile.Roster[(int)Role.Hauler];
             if (show)
             {
-                int side=game.Relative(owner.Side);
+                int side=PaintSide(owner.Side);
                 incoming??=Create(stats,side,0);
                 var aid=owner.AidInTransit;
                 bool useTruck=owner.RoadCarrier==null;
@@ -292,7 +294,7 @@ namespace Siltline
                     continue;
                 }
                 if (!freight.TryGetValue(site.Run,out var truck))
-                    freight.Add(site.Run,truck=Create(stats,game.Relative(owner.Side),i+1));
+                    freight.Add(site.Run,truck=Create(stats,PaintSide(owner.Side),i+1));
                 Hauler(owner,truck,camera,phase,dt,fraction,site.Run);
             }
         }
@@ -300,7 +302,7 @@ namespace Siltline
         void Hauler(Force owner,Figure truck,Camera camera,float phase,float dt,float fraction,SupplyRun run=null)
         {
             var arrival=owner.Inbound;
-            var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle,game.Relative(owner.Side));
+            var lift=truck.Vehicle.Lift ??= new FreightLift(this,truck.Vehicle,PaintSide(owner.Side));
             var previous=lift.Stop.Pose;
             bool transferring=truck.Placed && lift.Stop.Coupled;
             lift.Stop.Sample(game,run,fraction,owner);

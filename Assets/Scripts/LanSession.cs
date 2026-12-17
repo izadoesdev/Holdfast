@@ -71,7 +71,8 @@ namespace Siltline
         // A partial handshake must not replace the last confirmed seat.
         (Guid token,string address,int port,int seat,int seed,int side) ticket;
         Guid pendingTicket;
-        int port, goal, aiSide;
+        int port, goal, handovers;
+        internal int Preset { get; private set; }=-1;
         bool rejoining, playReceived;
         readonly Queue<(int tick,byte[] data)> pending=new();
         readonly Queue<Submission> awaitingReply=new(), awaitingTick=new();
@@ -151,7 +152,7 @@ namespace Siltline
         internal bool Versus => Rules.Versus;
         internal IReadOnlyList<LanSeat> Seats => seats;
         internal int LocalSeat { get; private set; }=-1;
-        internal int LocalSide => LocalSeat<0 ? 1 : seats[LocalSeat].Side;
+        internal int LocalSide => LocalSeat<0 || seats[LocalSeat].Side==0 ? 1 : seats[LocalSeat].Side;
         internal int HandoverTick { get; private set; }=-1;
         internal string StartBlocker
         {
@@ -163,7 +164,6 @@ namespace Siltline
                         return "Discovery is unavailable. Copy the address for your guests.";
                     return "Waiting for a guest";
                 }
-                if (Count(1)==0) return "Assign a player to the Alder company";
                 foreach (var seat in seats)
                     if (seat.Connected && !seat.Ready) return "Waiting for guests to ready up";
                 return null;
@@ -196,7 +196,8 @@ namespace Siltline
             Array.Clear(tickets,0,tickets.Length);
             pendingTicket=default;
             addressError=null;
-            goal=aiSide=0;
+            goal=handovers=0;
+            Preset=-1;
             rejoining=playReceived=false;
             Array.Clear(seats,0,seats.Length);
             link=null;
@@ -383,7 +384,7 @@ namespace Siltline
         static int Side(BinaryReader r)
         {
             int side=r.ReadSByte();
-            Check(side is 1 or -1);
+            Check(MatchRules.IndexOf(side)>=0);
             return side;
         }
 
@@ -443,30 +444,63 @@ namespace Siltline
         {
             Map=map;
             Rules=rules;
-            Summary=Vale.Title(map)+" / "+MatchRules.Title(rules.Mode)+" / "+(Versus ? "Versus" : rules.Rival.ToString());
+            Summary=Vale.Title(map)+" / "+MatchRules.Title(rules.Mode)+" / "+(Versus ? rules.TeamCount+" teams" : rules.Rival.ToString());
         }
 
-        internal void Configure(District map,MatchRules rules)
+        int EmptyTeams(int count)
+        {
+            int mask=0;
+            for (int i=0;i<count;i++)
+                if (Count(MatchRules.SideAt(i))==0) mask|=1<<i;
+            return mask;
+        }
+
+        internal void Configure(District map,MatchRules rules,bool moved=false)
         {
             if (!Hosting || !Lobby) return;
-            rules=rules.With(versus:Count(-1)>0);
-            if (Revision!=0 && Map==map && Rules.Equals(rules)) return;
+            rules=rules.Armies(rules.TeamCount,EmptyTeams(rules.TeamCount));
+            if (!moved && Revision!=0 && Map==map && Rules.Equals(rules)) return;
             Setup(map,rules);
             Roster(true);
+        }
+
+        internal void Arrange(int teams,int preset=-1)
+        {
+            if (!Hosting || !Lobby || teams is <2 or >4 || preset is <-1 or >2) return;
+            Preset=preset;
+            if (preset>=0) teams=preset==2 ? Math.Max(2,Count()) : 2;
+            int next=0;
+            bool moved=false;
+            for (int i=0;i<MaxPlayers;i++)
+            {
+                ref var seat=ref seats[i];
+                if (!seat.Connected) continue;
+                int index=MatchRules.IndexOf(seat.Side);
+                if (preset>=0) index=preset==0 ? 0 : next++%teams;
+                int side=MatchRules.SideAt(index%teams);
+                moved|=seat.Side!=side;
+                seat.Side=side;
+            }
+            Configure(Map,Rules.Armies(teams,EmptyTeams(teams)),moved);
+        }
+
+        internal void CycleFaction(int side)
+        {
+            if (Rules.HasSide(side)) Configure(Map,Rules.Armies(Rules.TeamCount,Rules.AiMask,side));
         }
 
         internal void SetSide(int seat,int side)
         {
             if (!Hosting || !Lobby || (uint)seat>=MaxPlayers || !seats[seat].Connected ||
-                side is not (1 or -1) || seats[seat].Side==side) return;
+                !Rules.HasSide(side) || seats[seat].Side==side) return;
+            Preset=-1;
             seats[seat].Side=side;
-            if (Versus!=(Count(-1)!=0)) Configure(Map,Rules);
-            else Roster(true);
+            Configure(Map,Rules,true);
         }
 
         internal void RequestSide(int side)
         {
-            if (!Guest || Stage!=LanStage.Ready || side is not (1 or -1)) return;
+            if (!Guest || Stage!=LanStage.Ready || !Rules.HasSide(side)) return;
             Begin(Packet.Side).Write(Revision);
             writer.Write((sbyte)side);
             link.Send(Payload);
@@ -491,7 +525,9 @@ namespace Siltline
         {
             w.Write((byte)Map); w.Write((byte)Rules.Mode); w.Write((byte)Rules.Rival);
             w.Write(Rules.Minutes); w.Write(Rules.Supplies); w.Write(Rules.TownTarget); w.Write(Versus);
-            w.Write((byte)Rules.AlderFaction);
+            w.Write((byte)Rules.TeamCount);
+            w.Write((byte)Rules.AiMask);
+            for (int i=0;i<4;i++) w.Write((byte)Rules.FactionFor(MatchRules.SideAt(i)));
         }
 
         static (District,MatchRules) ReadSettings(BinaryReader r)
@@ -501,9 +537,17 @@ namespace Siltline
             var difficulty=(Difficulty)r.ReadByte();
             int minutes=r.ReadInt32(), supplies=r.ReadInt32(), target=r.ReadInt32();
             bool versus=Bit(r);
-            var faction=(Faction)r.ReadByte();
-            Check(faction is Faction.Union or Faction.Frontier or Faction.FreeTowns);
-            var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,faction);
+            int count=r.ReadByte(), ai=r.ReadByte();
+            Check(count is >=2 and <=4 && ai<(1<<count)-1 && versus==(count>2 || ai!=2));
+            Check(count==2 || mode is BattleMode.TownControl or BattleMode.Conquest);
+            Faction ReadFaction()
+            {
+                var faction=(Faction)r.ReadByte();
+                Check(faction is Faction.Union or Faction.Frontier or Faction.FreeTowns);
+                return faction;
+            }
+            var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,ReadFaction(),
+                count,ai,ReadFaction(),ReadFaction(),ReadFaction());
             Check((uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
                 minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);
             return (map,rules);
@@ -549,6 +593,7 @@ namespace Siltline
                 }
                 string name=Name(r);
                 int side=Side(r);
+                Check(rules.HasSide(side) && !rules.IsAI(side));
                 bool ready=Bit(r), connected=Bit(r);
                 Check(i!=0 || connected && ready);
                 if (Lobby && revision==Revision && seat.Connected) Check(side==seat.Side);
@@ -561,7 +606,7 @@ namespace Siltline
                 seat=new LanSeat { Name=name, Side=side, Ready=ready, Connected=connected, Host=i==0, PingMs=seat.PingMs };
             }
             End();
-            Check(seats[LocalSeat].Connected && (rejoining || Active || Stage==LanStage.Loading || rules.Versus==(Count(-1)>0)));
+            Check(seats[LocalSeat].Connected && (rejoining || Active || Stage==LanStage.Loading || rules.AiMask==EmptyTeams(rules.TeamCount)));
             if (Stage==LanStage.Connecting)
             {
                 if (rejoining && LocalSide!=ticket.side)
@@ -618,7 +663,11 @@ namespace Siltline
             Set(LanStage.Playing,"Connected");
             Begin(Packet.Play);
             Broadcast();
-            if (Versus && (Count(1)==0 || Count(-1)==0)) Handover(-LocalSide);
+            for (int i=0;i<Rules.TeamCount;i++)
+            {
+                int side=MatchRules.SideAt(i);
+                if (!Rules.IsAI(side) && Count(side)==0) Handover(side);
+            }
         }
 
         static bool ValidSpeed(float speed) => speed is .5f or 1f or 2f or 3f or 4f;
@@ -860,8 +909,10 @@ namespace Siltline
                 writer.Write(reclaim);
                 Broadcast(remember:true);
             }
-            if (reclaim) { game.Reclaim(side); aiSide=0; HandoverTick=-1; }
-            else { game.Handover(side); aiSide=side; HandoverTick=game.Ticks; }
+            int bit=1<<MatchRules.IndexOf(side);
+            if (reclaim) { game.Reclaim(side); handovers&=~bit; }
+            else { game.Handover(side); handovers|=bit; }
+            HandoverTick=handovers==0 ? -1 : game.Ticks;
         }
 
         internal void Publish()
@@ -930,7 +981,8 @@ namespace Siltline
             // The winning fingerprint includes AI ownership. Play completes the report.
             if (Finished) return;
             Roster();
-            if (aiSide==seats[p.Seat].Side) Handover(aiSide,true);
+            int side=seats[p.Seat].Side;
+            if ((handovers & (1<<MatchRules.IndexOf(side)))!=0) Handover(side,true);
             Feedback?.Invoke(seats[p.Seat].Name+" rejoined");
         }
 
@@ -966,7 +1018,7 @@ namespace Siltline
             else seats[i].Connected=seats[i].Ready=false;
             if (Finished) return;
             if (seat.Ready && VoteId!=0) SendClock(Ballot.Cancelled);
-            if (Lobby && Versus!=(Count(-1)>0)) Configure(Map,Rules);
+            if (Lobby && Rules.AiMask!=EmptyTeams(Rules.TeamCount)) Configure(Map,Rules);
             else Roster();
             string notice=reason==Reason.Removed ? seat.Name+" was removed" :
                 p.Rejoining ? seat.Name+" could not rejoin" : Left(seat.Name);
@@ -1114,7 +1166,11 @@ namespace Siltline
                     for (i=1;i<MaxPlayers && seats[i].Connected;i++) { }
                     if (i==MaxPlayers) { Drop(p,Reason.Full); return; }
                     tickets[i]=Guid.NewGuid();
-                    seats[i]=new LanSeat { Name=name, Connected=true, Side=1 };
+                    int initial=Preset==1 && Count(1)>Count(-1) ? -1 : 1;
+                    if (Preset==2 || Rules.TeamCount>2)
+                        for (int k=0;k<Rules.TeamCount;k++)
+                            if (Rules.IsAI(MatchRules.SideAt(k))) { initial=MatchRules.SideAt(k); break; }
+                    seats[i]=new LanSeat { Name=name, Connected=true, Side=initial };
                 }
                 else
                 {
@@ -1126,7 +1182,13 @@ namespace Siltline
                 p.Seat=i;
                 WriteSeat(i,tickets[i],p.Rejoining);
                 p.Link.Send(Payload);
-                Roster();
+                if (Lobby && Preset==2 && Count()>Rules.TeamCount)
+                {
+                    seats[i].Side=MatchRules.SideAt(Rules.TeamCount);
+                    Configure(Map,Rules.Armies(Count(),EmptyTeams(Count())));
+                }
+                else if (Lobby && Rules.IsAI(seats[i].Side)) Configure(Map,Rules);
+                else Roster();
                 return;
             }
             switch (type)
@@ -1327,7 +1389,8 @@ namespace Siltline
                     int side=Side(r);
                     bool reclaim=Bit(r);
                     End();
-                    Check(Versus && (reclaim ? aiSide==side : aiSide==0));
+                    Check(Versus && Rules.HasSide(side) && !Rules.IsAI(side) &&
+                        reclaim==((handovers & (1<<MatchRules.IndexOf(side)))!=0));
                     Handover(side,reclaim);
                     return;
                 case Packet.Sync:

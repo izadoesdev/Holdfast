@@ -931,8 +931,13 @@ namespace Siltline
         public string Name;
         // Taken by the other side; how far a hostile capture has got; whether the
         // other side has seen it yet.
-        public bool Lost, Seen;
-        internal bool Reporting;
+        public bool Lost;
+        internal int ReportedTo, PendingReports;
+        public bool Seen { get=>ReportedTo!=0; set=>ReportedTo=value ? 15 : 0; }
+        internal bool Reporting => PendingReports!=0;
+        internal bool SeenBy(int side) => Side==side || (ReportedTo & (1<<MatchRules.IndexOf(side)))!=0;
+        internal bool ReportingTo(int side) => (PendingReports & (1<<MatchRules.IndexOf(side)))!=0;
+        internal int Claimant;
         public float Capture;
         public Blueprint Plan => Blueprint.Of(Type);
         // Supply road, stock goal and parent supplying this site.

@@ -349,7 +349,7 @@ namespace Siltline
             }
 
             internal ControlFlag For(int owner,bool contested,int viewer) =>
-                new(Cell,Order,depth,contested || owner==viewer,contested || owner==-viewer);
+                new(Cell,Order,depth,contested || owner==viewer,contested || owner!=0 && owner!=viewer);
 
             byte Limit(byte value,bool held) => (byte)(held ? Mathf.Max(value,BorderLevel+depth) :
                 Mathf.Min(value,BorderLevel-1-depth));
@@ -409,12 +409,12 @@ namespace Siltline
         bool Current(Group g) => g.LostAt<0 && OnMap(g) && Current(g.ReportedAt);
         bool Current(Sighting report) => Current(report.At);
 
-        bool RivalNode(int index,bool command)
+        bool RivalNode(Force enemy,int index,bool command)
         {
-            var site=Game.Foe.Sites[index];
+            var site=enemy.Sites[index];
             if (!site.Node) return false;
-            return command ? FieldView.ShowsSite(site,Game.Viewer,false) && !Game.ReportedTaken(index) :
-                play.View.ShowsSite(site) && !play.View.RivalSiteTaken(index);
+            return command ? FieldView.ShowsSite(site,Game.Viewer,false) && !Game.ReportedTaken(enemy,index) :
+                play.View.ShowsSite(site) && !play.View.RivalSiteTaken(enemy,index);
         }
 
         internal static byte Zone(float own,float foe) => (byte)((own>=BorderLevel-.5f?1:0) | (foe>=BorderLevel-.5f?2:0));
@@ -446,7 +446,7 @@ namespace Siltline
                 for (int i=0;i<Game.Towns.Count;i++)
                 {
                     var town=Game.Towns[i];
-                    flags=flags*4+(town.Contested ? 3 : town.Owner+1);
+                    flags=flags*4+(town.Contested ? 3 : Game.Relative(town.Owner)+1);
                 }
             bool flagsChanged=control.flags!=flags;
             if (!switched && !flagsChanged && Game.Ticks-control.tick<(play.Paused ? 1 : SurveyTicks)) return;
@@ -483,11 +483,15 @@ namespace Siltline
             seeds.Clear();
             foreach (var site in Game.Sites)
                 if (site.Node && !site.Lost) Presence(site.Position,Skirmish.BaseReach(site),true);
-            for (int i=0;i<Game.Foe.Sites.Count;i++)
+            for (int r=0;r<RivalCount;r++)
             {
-                if (!RivalNode(i,command:!local)) continue;
-                var site=Game.Foe.Sites[i];
-                Presence(site.Position,Skirmish.BaseReach(site),false);
+                var enemy=RivalAt(r);
+                for (int i=0;i<enemy.Sites.Count;i++)
+                {
+                    if (!RivalNode(enemy,i,command:!local)) continue;
+                    var site=enemy.Sites[i];
+                    Presence(site.Position,Skirmish.BaseReach(site),false);
+                }
             }
             foreach (var g in Units)
                 if (Current(g)) Presence(g.Position,Skirmish.PresenceReach,true);
@@ -540,15 +544,17 @@ namespace Siltline
         void ControlMarkers(Rect space)
         {
             if (Game.Rules.Towns) TownMarkers(space,true);
-            for (int side=0;side<2;side++)
+            for (int a=0;a<Game.Armies.Count;a++)
             {
-                var sites=side==0?Game.Sites:Game.Foe.Sites;
-                for (int i=0;i<sites.Count;i++)
+                bool own=a==0;
+                var army=own?Game.Own:RivalAt(a-1);
+                for (int i=0;i<army.Sites.Count;i++)
                 {
-                    var site=sites[i];
-                    if (side==0 ? !site.Node || site.Lost : !RivalNode(i,command:false)) continue;
-                    Marker(MapPoint(site.Position),site.Name,null,Glyph(site.Type),side==0?territoryFriendly:territoryEnemy,
-                        side==0?Action.LocateBase:Action.Enemy,i,space,(side==0?SiteKey:EnemySiteKey)|i,true);
+                    var site=army.Sites[i];
+                    if (own ? !site.Node || site.Lost : !RivalNode(army,i,command:false)) continue;
+                    int id=own?i:EnemySiteId(army,i);
+                    Marker(MapPoint(site.Position),own?site.Name:RivalSiteName(site,i),null,Glyph(site.Type),
+                        OwnerTint(army.Side),own?Action.LocateBase:Action.Enemy,id,space,(own?SiteKey:EnemySiteKey)|id,true);
                 }
             }
             foreach (var g in Units)
@@ -562,7 +568,8 @@ namespace Siltline
                 if (Current(report))
                 {
                     var p=MapPoint(report.Position);
-                    Dot(p,11,ink); Dot(p,8,territoryEnemy,true);
+                    Dot(p,11,ink); Dot(p,8,ContactTint(report.Key,territoryEnemy),true);
+                    ChartContactHint(p,report.Key);
                 }
         }
 

@@ -9068,9 +9068,20 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        internal (int fresh,int sent,int slots) RollCallCounts =>
-            (outbound.FreshArrays+inland.FreshArrays,outbound.ReportsSent+inland.ReportsSent,
-                outbound.FreshSlots+inland.FreshSlots);
+        internal (int fresh,int sent,int slots) RollCallCounts
+        {
+            get
+            {
+                int fresh=0,sent=0,slots=0;
+                foreach (var radio in radios)
+                {
+                    fresh+=radio.FreshArrays;
+                    sent+=radio.ReportsSent;
+                    slots+=radio.FreshSlots;
+                }
+                return (fresh,sent,slots);
+            }
+        }
         internal const float OpenFieldRadius=12;
         internal Vector2 OpenField(Vector2 axis,System.Func<Vector2,bool> fits=null,bool district=false)
         {

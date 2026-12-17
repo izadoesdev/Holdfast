@@ -315,6 +315,12 @@ namespace Siltline
             return pick;
         }
 
+        internal string TargetName(in VisibleEnemy enemy)
+        {
+            var name=enemy.Stats.NameFor(Game.Of(enemy.Side).Faction);
+            return Game.Rules.TeamCount>2 ? Join(MatchRules.TeamName(enemy.Side)," / ",name) : name;
+        }
+
         string TargetPreview()
         {
             if (EnemyUnderPointer(out var at) is not VisibleEnemy enemy)
@@ -324,7 +330,7 @@ namespace Siltline
             }
             if (Project(at,out var spot)) TargetMark(spot,amber,32);
             else if (OnField(mouse)) TargetMark(mouse,amber,32);
-            var name=enemy.Stats.NameFor(Game.Foe.Faction);
+            var name=TargetName(enemy);
             if (play.Selection.Count!=1) return Join("Force target  /  ",name);
             string distance=Metres(Vector2.Distance(play.First.Position,enemy.Motion.Position));
             return Join(Join(name,"  /  ",distance),"  /  ",FireStatus(play.First,enemy.Key,enemy.Stats,enemy.Motion.Position));

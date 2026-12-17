@@ -579,8 +579,7 @@ namespace Siltline
                 if (care) body.yMax=chart.y-10;
                 else body.yMin=links.yMax+6;
             }
-            TextLink(new Rect(links.x,links.y,96,links.height),"Rival   O",Action.Enemy,0,paper,
-                Join("Enemy FOB  /  ",Game.Foe.Sites[0].Name));
+            TextLink(new Rect(links.x,links.y,96,links.height),"Rival   O",Action.Enemy,play.NextRival,paper,RivalBaseHint);
             for (int i=1;i<layers.Length;i++)
             {
                 var button=new Rect(links.x+100+(i-1)*108,links.y,104,links.height);
@@ -674,7 +673,7 @@ namespace Siltline
             ResourcesBar(area.x,area.y+34,area.width);
             var home=new Rect(area.x,area.y+99,area.width*.5f-2,40);
             StationButton(home,"Your base   Home",Action.LocateBase,0,ice);
-            StationButton(new Rect(home.xMax+4,home.y,home.width,home.height),"Rival base   O",Action.Enemy,0,paper);
+            StationButton(new Rect(home.xMax+4,home.y,home.width,home.height),"Rival base   O",Action.Enemy,play.NextRival,paper,RivalBaseHint);
             float y=home.yMax+12;
             if (play.First is Group g)
             {
@@ -1093,7 +1092,7 @@ namespace Siltline
             rosterFocus=first;
             rosterRows=rows;
             rosterStart=Mathf.Clamp(rosterStart,0,Mathf.Max(0,count-1))/rows*rows;
-            float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112 : BarHeight+6;
+            float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112+ExtraBaseRow : BarHeight+6;
             objectiveBounds=new Rect(ObjectiveCenter-220,0,440,objectiveHeight);
             if (Dispatches)
             {
@@ -1758,7 +1757,15 @@ namespace Siltline
             Text(detail,r.x+8,r.y+30,14,paper,max:width);
         }
 
-        string ContactName(Sighting seen) => seen.Stats.NameFor(Game.Foe.Faction);
+        string RivalBaseHint => Join("Enemy FOB  /  ",ArmyLabel(Game.Rules,RivalAt(play.NextRival).Side));
+
+        string ContactName(Sighting seen)
+        {
+            int side=Game.ContactSide(seen.Key);
+            if (side==0) return "Enemy contact";
+            string unit=seen.Stats.NameFor(Game.Of(side).Faction);
+            return Join(unit,"  /  ",ArmyLabel(Game.Rules,side));
+        }
 
         string ReportDetail(Sighting seen) => Join(ContactName(seen),"  /  ",GridName(seen.Position),
             Phrase("  /  Reported {0}s ago",ReportAge(seen.At)));
@@ -2169,6 +2176,44 @@ namespace Siltline
             if (!single || orderableUnits>0) TextLink(hold,"Hold   X",Action.Halt,0,paper);
         }
 
+        Force ScoreArmy(int slot) => slot==0 ? Game.Own : RivalAt(slot-1);
+
+        void ArmyScores(Rect score,string goal,bool hot)
+        {
+            int count=Game.Armies.Count;
+            float wing=(score.width-Game.Towns.Count*24)*.5f;
+            bool mirrored=count==2 && Game.Own.Faction==RivalAt(0).Faction;
+            float nameWidth=(score.width-Length(goal,13,Type.Heavy,.45f))*.5f-30;
+            for (int i=0;i<count;i++)
+            {
+                var army=ScoreArmy(i);
+                bool left=i%2==0;
+                var cell=new Rect(left?score.x:score.xMax-wing,score.y,wing,score.height);
+                var tint=OwnerTint(army.Side);
+                string points=Number(Game.Score(army.Side));
+                string team=MatchRules.TeamName(army.Side);
+                if (count>2)
+                {
+                    cell.height*=.5f;
+                    if (i>=2) cell.y+=cell.height;
+                    float y=cell.center.y;
+                    Crest(army.Faction,cell.x+6,y-7,14,tint);
+                    Text(team,cell.x+23,y,13,tint,Type.Heavy,max:wing-66);
+                    Text(points,cell.xMax-5,y,16,white,Type.Heavy,Align.Right,max:36);
+                }
+                else
+                {
+                    var align=left?Align.Left:Align.Right;
+                    string name=mirrored ? team : FactionName(army.Faction);
+                    Crest(army.Faction,left?cell.x+12:cell.xMax-28,13,16,tint);
+                    Text(points,left?cell.x+34:cell.xMax-34,21,21,white,Type.Heavy,align,max:wing-40);
+                    Text(Upper(name),left?cell.x+12:cell.xMax-12,40,13,ice,Type.Heavy,align,.45f,max:nameWidth);
+                }
+                if (hot && cell.Contains(mouse))
+                    hint=Join(i==0?"You  /  ":null,ArmyLabel(Game.Rules,army.Side),"  /  ",hint);
+            }
+        }
+
         void ScoreSummary(float cx)
         {
             var rules=Game.Rules;
@@ -2185,16 +2230,19 @@ namespace Siltline
             {
                 if (hot) hint=Join(Objective(rules,Game.Map.Layout),"   /   Show objective details");
                 details=Phrase("GOAL {0}",rules.TownTarget);
-                float nameWidth=(score.width-Length(details,13,Type.Heavy,.45f))*.5f-30;
-                float pointsWidth=(score.width-Game.Towns.Count*24)*.5f-40;
-                Crest(Game.Own.Faction,score.x+12,13,16,OwnerTint(Game.Viewer));
-                Crest(Game.Foe.Faction,score.xMax-28,13,16,OwnerTint(-Game.Viewer));
-                Text(Number(Game.OwnScore),score.x+34,21,21,white,Type.Heavy,max:pointsWidth);
-                Text(Number(Game.FoeScore),score.xMax-34,21,21,white,Type.Heavy,Align.Right,max:pointsWidth);
-                Text(Upper(FactionName(Game.Own.Faction)),score.x+12,40,13,ice,Type.Heavy,spacing:.45f,max:nameWidth);
-                Text(Upper(FactionName(Game.Foe.Faction)),score.xMax-12,40,13,ice,Type.Heavy,Align.Right,.45f,max:nameWidth);
+                ArmyScores(score,details,hot);
                 for (int i=0;i<Game.Towns.Count;i++)
-                    TownDiamond(i,new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,21),10);
+                {
+                    var p=new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,21);
+                    TownDiamond(i,p,10);
+                    if (hot && (mouse-p).sqrMagnitude<144)
+                    {
+                        var town=Game.Towns[i];
+                        string owner=town.Owner==0 ? "Neutral" : ArmyLabel(rules,town.Owner);
+                        hint=Join(town.Name,"  /  ",owner,town.Contested ?
+                            "  /  Contested  /  Show objective details":"  /  Show objective details");
+                    }
+                }
             }
             else
                 Text(Objective(rules,Game.Map.Layout),mid,21,15,white,Type.Heavy,Align.Center,max:score.width-24);
@@ -2214,6 +2262,8 @@ namespace Siltline
             }
         }
 
+        int ExtraBaseRow => Game.Armies.Count>2 ? 24 : 0;
+
         // Expanded objectives keep the score in place and expose map targets.
         void Objective()
         {
@@ -2221,51 +2271,58 @@ namespace Siltline
             var close=new Rect(cx-64,objectiveBounds.yMax-40,128,34);
             TopButton(close,"Close   Esc",Action.Back,"Return to the field");
             if (Game.Rules.Towns) { TownBoard(cx); return; }
-            var r = new Rect(cx-200,12,400,54);
+            var r = new Rect(cx-200,12,400,54+ExtraBaseRow);
             Hitbox(r,Action.Block);
             bool hot=CanFold && Hitbox(r,Action.ToggleScore,"Hide objective details");
             TopPlate(r,hot);
             int left=(Game.Rules.Deadline-Game.Ticks+19)/20;
             bool both=play.Prefs.Clock.Enabled && Game.Rules.Deadline>0;
-            Text(Objective(Game.Rules,Game.Map.Layout),r.x+12,r.y+40,14,paper,Type.Heavy,max:both?244:309);
+            float y=r.yMax-14;
+            Text(Objective(Game.Rules,Game.Map.Layout),r.x+12,y,14,paper,Type.Heavy,max:both?244:309);
             string timer=Game.Rules.Deadline>0?Minutes(left):"OPEN";
             if (play.Prefs.Clock.Enabled)
             {
                 int seconds=Game.Ticks/20;
                 string elapsed=seconds<3600?Minutes(seconds):Phrase("{0}m",seconds/60);
                 if (Game.Rules.Deadline==0) timer=elapsed;
-                else Code(elapsed,r.xMax-79,r.y+40,quiet,12,Align.Right);
+                else Code(elapsed,r.xMax-79,y,quiet,12,Align.Right);
             }
-            Code(timer,r.xMax-12,r.y+40,left<=60 && left>0?accent:amber,13,Align.Right);
-            for (int i=0;i<2;i++)
+            Code(timer,r.xMax-12,y,left<=60 && left>0?accent:amber,13,Align.Right);
+            for (int i=0;i<Game.Armies.Count;i++)
             {
-                var f = i==0?Game.Own:Game.Foe;
-                var cell = new Rect(r.x+6+i*196,r.y+4,192,24);
-                bool over = Hitbox(cell,i==0?Action.LocateBase:Action.Enemy,i==0?
-                    Game.Viewer<0 && Game.Rules.Mode==BattleMode.Breakthrough?"Losing Thorn ends the battle.":
-                    Game.Viewer>0 && Game.Rules.Mode==BattleMode.Holdout?"Losing Alder ends the battle.":"Lose every FOB and you lose.":
-                    Game.Viewer<0 && Game.Rules.Mode==BattleMode.Holdout?"Take Alder before the deadline.":
-                    Game.Viewer>0 && Game.Rules.Mode==BattleMode.Breakthrough?"Take Thorn before the deadline.":"Take every enemy FOB to win.",0);
-                if (over) Paint(cell,Fade(paper,.12f));
-                var tint = i==0?friendlyMark:accent;
+                var f=ScoreArmy(i);
+                bool ours=f==Game.Own;
+                var cell=new Rect(r.x+6+i%2*196,r.y+4+i/2*24,192,24);
+                if (Hitbox(cell,ours?Action.LocateBase:Action.Enemy,id:ours?0:EnemySiteId(f,0)))
+                {
+                    Paint(cell,Fade(paper,.12f));
+                    string rule=DefendsBase(Game.Rules.Mode,f.Side) ?
+                        Join(ours?"Losing ":"Take ",MatchRules.TeamName(f.Side),ours?" ends the battle.":" before the deadline.") :
+                        Game.Rules.TeamCount>2 ? Game.Rules.Objective : ours?"Lose every FOB and you lose.":"Take every enemy FOB to win.";
+                    hint=Join(ours?"You  /  ":"Reported FOBs  /  ",ArmyLabel(Game.Rules,f.Side),"  /  ",rule);
+                }
+                var tint=ExtraBaseRow>0 ? OwnerTint(f.Side) : ours?friendlyMark:accent;
                 Icon(10,cell.x+6,cell.y+4,16,tint);
-                Text(i==0?"YOUR FOBS":"ENEMY FOBS",cell.x+28,cell.y+12,13,paper,Type.Heavy);
+                string label=ExtraBaseRow>0 || play.Lan.Active ? Join(Upper(MatchRules.TeamName(f.Side))," FOBS") :
+                    ours?"YOUR FOBS":"ENEMY FOBS";
+                Text(label,cell.x+28,cell.y+12,13,paper,Type.Heavy,max:96);
                 int held = 0;
                 float danger = 0;
                 for (int j=0;j<f.Sites.Count;j++)
                 {
                     var site=f.Sites[j];
-                    if (site.Type!=Works.ForwardBase || (i==0 ? site.Lost : !play.View.ShowsSite(site) || play.View.RivalSiteTaken(j))) continue;
+                    if (site.Type!=Works.ForwardBase || !play.View.ShowsSite(site)) continue;
+                    if (ours ? site.Lost : play.View.RivalSiteTaken(f,j)) continue;
                     ++held;
                     danger = Mathf.Max(danger,play.View.SiteCapture(site));
                 }
-                string state = danger>0 ? Phrase(i==0?"{0}% overrun":"{0}% taken",Mathf.RoundToInt(danger*100)) :
+                string state = danger>0 ? Phrase(ours?"{0}% overrun":"{0}% taken",Mathf.RoundToInt(danger*100)) :
                     Number(held);
-                Code(state,cell.xMax-6,cell.y+12,danger>0?(i==0?accent:calm):tint,danger>0?10:14,Align.Right);
+                Code(state,cell.xMax-6,cell.y+12,danger>0?(ours?accent:calm):tint,danger>0?10:14,Align.Right);
                 if (danger>0)
                 {
                     Block(cell.x+128,cell.y+22,58,2,steel);
-                    Block(cell.x+128,cell.y+22,58*danger,2,i==0?accent:calm);
+                    Block(cell.x+128,cell.y+22,58*danger,2,ours?accent:calm);
                 }
             }
         }

@@ -34,23 +34,27 @@ namespace Siltline
     sealed class Skirmish
     {
         internal const float Step=.05f;
-        internal int Ticks, Computer;
+        internal readonly MatchRules Rules;
+        internal int Ticks, AiMask;
         internal int WinAt;
         internal int Winner => WinAt>0 && Ticks>=WinAt ? 1 : 0;
         uint hash;
         internal Skirmish(LanSession lan)
         {
             hash=(uint)lan.Seed;
-            var rules=lan.Rules;
-            Mix((int)lan.Map); Mix((int)rules.Mode); Mix((int)rules.Rival);
-            Mix(rules.Minutes); Mix(rules.Supplies); Mix(rules.TownTarget);
-            Mix(rules.Versus ? 1 : 0); Mix((int)rules.AlderFaction);
+            Rules=lan.Rules;
+            AiMask=Rules.AiMask;
+            Mix((int)lan.Map); Mix((int)Rules.Mode); Mix((int)Rules.Rival);
+            Mix(Rules.Minutes); Mix(Rules.Supplies); Mix(Rules.TownTarget);
+            Mix(Rules.Versus ? 1 : 0); Mix(Rules.TeamCount); Mix(AiMask);
+            for (int i=0;i<Rules.TeamCount;i++) Mix((int)Rules.FactionFor(MatchRules.SideAt(i)));
         }
         internal void Mix(int value) => hash=unchecked((hash^(uint)value)*16777619u);
-        internal void Tick() { Mix(++Ticks); Mix(Computer); }
+        internal void Tick() { Mix(++Ticks); Mix(AiMask); }
         internal uint LanFingerprint() => hash;
-        internal void Handover(int side) { Computer=side; Mix(side); }
-        internal void Reclaim(int side) { Computer=0; Mix(-side); }
+        internal bool IsAI(int side) => (AiMask & (1<<MatchRules.IndexOf(side)))!=0;
+        internal void Handover(int side) { AiMask|=1<<MatchRules.IndexOf(side); Mix(AiMask); }
+        internal void Reclaim(int side) { AiMask&=~(1<<MatchRules.IndexOf(side)); Mix(AiMask); }
     }
 
     struct BattleOrder
@@ -60,7 +64,7 @@ namespace Siltline
         internal static BattleOrder Read(BinaryReader r,Skirmish game)
         {
             var order=new BattleOrder { Side=r.ReadInt32(), Value=r.ReadInt32() };
-            if (order.Side is not (1 or -1) || order.Value<0) throw new InvalidDataException();
+            if (!game.Rules.HasSide(order.Side) || order.Value<0) throw new InvalidDataException();
             return order;
         }
         internal Receipt Apply(Skirmish game)
@@ -185,7 +189,7 @@ namespace Siltline
             Deliver();
             peer=first;
             Loaded(match);
-            Check(Active && match.Computer==0);
+            Check(Active && match.AiMask==0);
             Edit(Packet.Side,start,1,reject:true);
 
             // A forged clock frame cannot substitute for a proposal.
@@ -224,9 +228,9 @@ namespace Siltline
             Drop(teammate);
             Check(!Paused && VoteId==0);
             string oneDeparture=Status;
-            Check(match.Computer==0 && HandoverTick<0);
+            Check(match.AiMask==0 && HandoverTick<0);
             Drop(peer);
-            Check(match.Computer==-1 && Status!=oneDeparture);
+            Check(match.IsAI(-1) && Status!=oneDeparture);
             int entries=history.Count;
             peer=new Peer(new LanLink());
             Hello(token);
@@ -242,7 +246,7 @@ namespace Siltline
             peer.Link.Dispose();
             Deliver();
             Check(!seats[1].Connected && !seats[1].Ready && tickets[1]==token &&
-                match.Computer==-1 && history.Count==entries);
+                match.IsAI(-1) && history.Count==entries);
             peer=new Peer(new LanLink());
             Hello(token);
             Check(peer.Rejoining && peer.Seat==1);
@@ -461,22 +465,25 @@ namespace Siltline
             return peer;
         }
 
+        void StartGuests(params LanSession[] guests)
+        {
+            foreach (var guest in guests) { guest.Poll(); guest.SetReady(true); }
+            Poll();
+            Start();
+            Loaded(new Skirmish(this));
+            foreach (var guest in guests) { guest.Poll(); guest.Loaded(new Skirmish(guest)); }
+            Poll();
+            foreach (var guest in guests) { guest.Poll(); Check(Active && guest.Active); }
+        }
+
         Peer StartLocal(LanSession guest)
         {
             PrepareLobby();
             var peer=ConnectLocal(guest);
             Poll();
             SetSide(peer.Seat,-1);
-            guest.Poll();
-            guest.SetReady(true);
-            Poll();
-            Start();
-            Loaded(new Skirmish(this));
-            guest.Poll();
-            guest.Loaded(new Skirmish(guest));
-            Poll();
-            guest.Poll();
-            Check(Active && guest.Active && guest.LocalSide==-1);
+            StartGuests(guest);
+            Check(guest.LocalSide==-1);
             return peer;
         }
 
@@ -495,10 +502,35 @@ namespace Siltline
         internal void CheckMovingRejoin()
         {
             using var guest=new LanSession("test");
-            StartLocal(guest);
+            using var other=new LanSession("test");
+            PrepareLobby();
+            ConnectLocal(guest);
+            Poll();
+            ConnectLocal(other);
+            Poll();
+            Arrange(4);
+            SetSide(2,2);
+            SetSide(0,-1);
+            SetSide(1,-2);
+            StartGuests(guest,other);
+            Check(LocalSide==-1 && guest.LocalSide==-2 && other.LocalSide==2 && Rules.IsAI(1) &&
+                game.AiMask==Rules.AiMask && !game.IsAI(-2) && !game.IsAI(2) && HandoverTick<0);
+            Check(guest.Submit(new BattleOrder { Value=21 }).Pending && other.Submit(new BattleOrder { Value=22 }).Pending);
+            Poll();
+            foreach (var player in new[]{guest,other})
+            {
+                player.Poll();
+                player.Advance(0);
+                Check(player.LastSubmission.State==LanOrderState.Applied && player.game.LanFingerprint()==game.LanFingerprint());
+            }
             guest.Dispose();
             Poll();
-            Check(!Paused && game.Computer==-1);
+            other.Poll();
+            other.Advance(0);
+            Check(other.game.IsAI(-2) && !other.game.IsAI(2) && other.game.LanFingerprint()==game.LanFingerprint());
+            other.Dispose();
+            Poll();
+            Check(!Paused && game.IsAI(1) && game.IsAI(-2) && game.IsAI(2) && !game.IsAI(-1));
             var peer=ConnectLocal(guest);
             Poll();
             guest.Poll();
@@ -515,7 +547,8 @@ namespace Siltline
             guest.Advance(0);
             Poll();
             Check(Paused && guest.Active && guest.Paused && !GuestBehind && peer.Ack==game.Ticks &&
-                game.Computer==0 && game.LanFingerprint()==guest.game.LanFingerprint());
+                guest.LocalSide==-2 && !game.IsAI(-2) && game.IsAI(2) && game.IsAI(1) &&
+                game.LanFingerprint()==guest.game.LanFingerprint());
         }
 
         internal void CheckReplayVictory(bool loaded)
@@ -534,7 +567,7 @@ namespace Siltline
             Poll();
             Check(peer.Ack==game.Ticks && !peers.Contains(peer) && !seats[peer.Seat].Ready &&
                 seats[peer.Seat].Connected==loaded);
-            Check(game.Computer==-1 && token!=Guid.Empty);
+            Check(game.IsAI(-1) && token!=Guid.Empty);
             if (returning!=null)
             {
                 // Caught followed by EOF must not reclaim the team even briefly.
@@ -547,7 +580,7 @@ namespace Siltline
                 guest.Advance(0);
                 guest.Dispose();
                 Poll();
-                Check(returning.Ack==game.Ticks && !seats[peer.Seat].Connected && game.Computer==-1 &&
+                Check(returning.Ack==game.Ticks && !seats[peer.Seat].Connected && game.IsAI(-1) &&
                     history.Count==before && game.LanFingerprint()==hash);
             }
             // A guest still loading at victory must cross more than one replay batch.
@@ -581,7 +614,7 @@ namespace Siltline
             Check(guest.Confirmed==game.Ticks &&
                 guest.game.LanFingerprint()==final && game.LanFingerprint()==final && history.Count==entries);
             Check(!Paused && Speed==1 && !peer.Rejoining && seats[peer.Seat].Ready &&
-                guest.LastSubmission==null && tickets[peer.Seat]==token && game.Computer==-1);
+                guest.LastSubmission==null && tickets[peer.Seat]==token && game.IsAI(-1));
             Console.WriteLine($"PASS victory with {(loaded?"Sync":"Loaded")} in flight, replayed {entries} entries through tick {guest.Confirmed}, matching hash {final:X8}, AI and ticket retained");
         }
 
@@ -633,7 +666,7 @@ namespace Siltline
             Poll();
             guest.Poll();
             Check(peers.Count==0 && !seats[peer.Seat].Connected && tickets[peer.Seat]==guest.ticket.token &&
-                guest.Stage==LanStage.Failed && guest.Status==Message(Reason.Timeout) && game.Computer==-1);
+                guest.Stage==LanStage.Failed && guest.Status==Message(Reason.Timeout) && game.IsAI(-1));
         }
 #endif
 
@@ -706,6 +739,55 @@ namespace Siltline
             Until(()=>players.All(p=>p.StartBlocker==null),"ready");
         }
 
+        static void Teams()
+        {
+            void Expect(int count,params int[] sides)
+            {
+                Until(()=>players.All(p=>p.Revision==Host.Revision && p.Rules.TeamCount==count &&
+                    p.Seats.Select(s=>s.Side).SequenceEqual(sides)),"team assignment "+string.Join(",",sides));
+                Require(players.All(p=>p.Rules.Equals(Host.Rules) && p.Seats.Skip(1).All(s=>!s.Ready)),
+                    "team settings or readiness differed");
+            }
+
+            Ready();
+            Host.Arrange(4,2);
+            Expect(4,1,-1,2,-2);
+            Require(Host.Versus && Host.Rules.AiMask==0,"four independent players");
+            Ready();
+            var original=Host.Rules.FactionFor(-2);
+            var target=Host.Rules.FactionFor(2);
+            Host.CycleFaction(-2);
+            Expect(4,1,-1,2,-2);
+            Require(Host.Rules.FactionFor(-2)!=original,"fourth faction did not change");
+            for (int i=0;i<2 && Host.Rules.FactionFor(-2)!=target;i++) Host.CycleFaction(-2);
+            Expect(4,1,-1,2,-2);
+            Require(players.All(p=>p.Rules.FactionFor(2)==target && p.Rules.FactionFor(-2)==target),
+                "two teams sharing a faction");
+
+            Ready();
+            players[3].RequestSide(2);
+            Expect(4,1,-1,2,2);
+            Require(Host.Rules.IsAI(-2) && !Host.Rules.IsAI(2),"vacated fourth team");
+            Host.Arrange(3);
+            Expect(3,1,-1,2,2);
+            Require(!Host.Rules.HasSide(-2) && Host.Rules.AiMask==0,"removed fourth team");
+            Host.Arrange(2,1);
+            Expect(2,1,-1,1,-1);
+            Require(Host.Versus && Host.Rules.AiMask==0,"split teams");
+            Host.Arrange(2,0);
+            Expect(2,1,1,1,1);
+            Require(!Host.Versus && Host.Rules.IsAI(-1) && !Host.Rules.IsAI(1),"co-op against Thorn");
+            players[1].RequestSide(-1);
+            Expect(2,1,-1,1,1);
+            Host.SetSide(0,-1); Host.SetSide(2,-1); Host.SetSide(3,-1);
+            Expect(2,-1,-1,-1,-1);
+            Require(Host.Versus && Host.Rules.IsAI(1) && !Host.Rules.IsAI(-1),"all players against Alder");
+            Ready();
+            Host.SetSide(0,1); Host.SetSide(2,1); Host.SetSide(3,1);
+            Expect(2,1,-1,1,1);
+            Require(Host.Versus && Host.Rules.AiMask==0,"restored versus teams");
+        }
+
         static void Lobby()
         {
             var rules=new MatchRules(BattleMode.Holdout,5);
@@ -737,6 +819,8 @@ namespace Siltline
             Until(()=>browser.Stage==LanStage.Failed,"listed game join",Browse);
             Require(browser.Status.Contains("version") && browser.Address==Address,"listed game chose a different host or port");
             Require(!browser.CanRetry,"retry offered after listed game version rejection");
+            Host.Start();
+            Require(Host.Stage==LanStage.Waiting && Host.StartBlocker!=null,"host still needs a guest");
             Join(1); Join(2); Join(3);
             browser.Browse(port);
             Until(()=>Index()>=0 && browser.Offer(Index()).Open==0,"full listing",Browse);
@@ -753,12 +837,7 @@ namespace Siltline
             Require(browser.Status!=full,"stale full listing after a seat opened");
             Join(2);
             Require(Host.MenuRevision!=displayed && Host.Revision==settings,"reused seat kept stale controls or reset settings");
-            players[1].RequestSide(-1);
-            Until(()=>players.All(p=>p.Versus && p.Seats[1].Side==-1),"guest side request");
-            Host.SetSide(0,-1); Host.SetSide(2,-1); Host.SetSide(3,-1);
-            Require(Host.StartBlocker.Contains("company"),"empty company");
-            Host.SetSide(0,1); Host.SetSide(2,1); Host.SetSide(3,1);
-            Until(()=>players.All(p=>p.Revision==Host.Revision),"side assignment");
+            Teams();
             Ready();
             int revision=Host.Revision;
             players[3].SetReady(true); // A response already in flight for the old settings.
@@ -801,7 +880,7 @@ namespace Siltline
             Until(()=>Index()>=0 && browser.Offer(Index()).Battle,"battle advertisement",Browse);
             browser.JoinOffer(Index());
             Require(browser.Stage==LanStage.Browse && browser.Discovering,"spectator joined without a return ticket");
-            Console.WriteLine("PASS discovery, version, 4 seats, kick, sides, settings, stale readiness, start and clock");
+            Console.WriteLine("PASS discovery, version, kick, 2-4 teams, shared factions, AI teams, stale readiness, start and clock");
         }
 
         static void Orders()
@@ -889,7 +968,7 @@ namespace Siltline
         {
             players[1].Dispose();
             Until(()=>!Host.Seats[1].Connected && players[3].HandoverTick>=0,"handover");
-            Require(Host.HandoverTick==players[2].HandoverTick && Game.Computer==-1 &&
+            Require(Host.HandoverTick==players[2].HandoverTick && Game.IsAI(-1) &&
                 notices[3].Last().EndsWith(" left"),"handover tick and notice");
             Continue(200);
             using var stranger=new LanSession("test");
@@ -901,7 +980,7 @@ namespace Siltline
             probe.Connect(IPAddress.Loopback,port);
             int hostNotices=notices[0].Count,otherNotices=notices[3].Count;
             Rejoin(1);
-            Require(games.All(g=>g.Computer==0) && replayMax<=256,"reclaim");
+            Require(games.All(g=>g.AiMask==0) && replayMax<=256,"reclaim");
             Require(notices[0].Count==hostNotices+1 && notices[3].Count==otherNotices+1 &&
                 notices[0].Last()==notices[3].Last(),"missing or duplicate return notice");
             Console.WriteLine($"PASS continuation, AI handover, token-only rejoin, replay and reclaim (max {replayMax} replay ticks/call)");
@@ -987,6 +1066,7 @@ namespace Siltline
 #if !UNITY_WEBGL
             using (var link=new LanLink()) link.CheckInterfaceChange();
             using (var session=new LanSession("test")) session.CheckMovingRejoin();
+            Console.WriteLine("PASS four-team start with AI Alder, orders, independent handovers and moving rejoin");
             using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:true);
             using (var session=new LanSession("test")) session.CheckReplayVictory(loaded:false);
             using (var session=new LanSession("test")) session.CheckBufferedVictory();

@@ -51,6 +51,15 @@ namespace Siltline
         // in a separate range so later musters can't reuse a fallen person's key.
         const int FirstReplacement=1_000_000;
         int replacementKey=FirstReplacement;
+        readonly System.Collections.Generic.List<int> replacementSides=new();
+
+        // Names and uniforms keep their original army even after a slot is refilled.
+        internal int ContactSide(int key)
+        {
+            if ((uint)key<people.Count) return people[key].Team.Side;
+            int recruit=key-FirstReplacement;
+            return (uint)recruit<replacementSides.Count ? replacementSides[recruit] : Opposing(Viewer);
+        }
         internal const int ReplacementTicks=200;
 
         // The drone overlay queries a roster slot, while visible poses carry permanent keys.
@@ -89,6 +98,7 @@ namespace Siltline
                 // everyone else's array positions remain unchanged.
                 int index=people.IndexOf(vacancy);
                 int key=replacementKey++;
+                replacementSides.Add(f.Side);
                 string name=Section.Surname(key);
                 bool duplicate=false;
                 foreach (var p in s.People) duplicate|=p.Name==name;

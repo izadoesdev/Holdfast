@@ -105,12 +105,23 @@ namespace Siltline
             }
             h.Add(seed); h.Add(resident.DecisionState); h.Add((int)resident.Chosen);
             h.Add(resident.Phase); h.Add(resident.Secured); h.Add(resident.Mark);
-            h.Add(LastCommandTick); h.Add(reactionDue); h.Add(replacementKey);
-            h.Add(outbound.PendingFingerprint()); h.Add(inland.PendingFingerprint());
+            h.Add(LastCommandTick); h.Add(replacementKey);
+            h.Add(Rules.TeamCount); h.Add(Rules.AiMask); h.Add(Winner);
+            for (int i=0;i<sides.Length;i++)
+            {
+                var f=sides[i];
+                h.Add((int)f.Faction); h.Add(radios[i].PendingFingerprint());
+                if (i<2) continue;
+                h.Add(Score(f.Side));
+                var ai=extraPlanners[i];
+                h.Add(ai!=null);
+                if (ai==null) continue;
+                h.Add(ai.DecisionState); h.Add((int)ai.Chosen); h.Add(ai.Phase); h.Add(ai.Secured); h.Add(ai.Mark);
+            }
             h.Add(CompanyScore); h.Add(RivalScore); h.Add(towns.Length);
             foreach (var town in towns)
             {
-                h.Add(town.Owner); h.Add(town.Claim); h.Add(town.Contested);
+                h.Add(town.Owner); h.Add(town.Claimant); h.Add(town.Claim); h.Add(town.Contested);
                 h.Add(town.Scoring); h.Add(town.VacantSeconds); h.Add(town.Abandoned); h.Add(town.Called);
             }
 
@@ -122,7 +133,17 @@ namespace Siltline
                 foreach (var s in Teams(f.Side)) h.Unit(f,s,desk.Units[s.Id]);
             }
             h.Add(people.Count);
-            foreach (var p in people) h.Member(p,Ticks);
+            foreach (var p in people)
+            {
+                h.Member(p,Ticks);
+                foreach (var force in sides)
+                {
+                    if (force.Side==p.Team.Side) continue;
+                    ref var sight=ref p.SightFor(force.Side);
+                    h.Add(sight.LiveWitness?.Key ?? -1);
+                    h.Add(sight.NextLook);
+                }
+            }
 
             h.Add(stockReports.Count);
             foreach (var report in stockReports)
@@ -260,7 +281,7 @@ namespace Siltline
                 foreach (var site in f.Sites)
                 {
                     Add((int)site.Type); Add(site.Side); Add(site.Position); Add(site.Yaw); Add(site.Host?.Id ?? -1);
-                    Add(site.Lost); Add(site.Capture); Add(site.Seen); Add(site.Reporting); Add(site.Ammo);
+                    Add(site.Lost); Add(site.Claimant); Add(site.Capture); Add(site.ReportedTo); Add(site.PendingReports); Add(site.Ammo);
                     Add(site.Reported); Add(site.ReportedAt); Add(site.JamUntil); Add(site.NextReport);
                     Add((int)site.Priority); Add(site.Target); SiteRef(f,site.Parent);
                     Add(site.RunnerStores);
@@ -310,7 +331,7 @@ namespace Siltline
 
             public void Reports(CommandPost desk)
             {
-                Add(desk.Fatalities); Add(desk.ReviewPending); Add(desk.Units.Count); Add(desk.PendingDroneReports.Count);
+                Add(desk.Fatalities); Add(desk.ReviewPending); Add(desk.ReactionDue); Add(desk.Units.Count); Add(desk.PendingDroneReports.Count);
                 // Fold entries independently so dictionary iteration order is immaterial.
                 uint contacts=0, bases=0, sites=0;
                 foreach (var pair in desk.Contacts)
@@ -430,8 +451,6 @@ namespace Siltline
                     Add(care.Point);
                 }
                 Add(p.Target?.Key ?? -1); Add(p.LookUntil); Add(p.LookFacing); Add(p.TurretFacing);
-                // Camera previews can change Witness. Only the live observer gets sight retention.
-                Add(p.LiveWitness?.Key ?? -1); Add(p.NextLook);
                 Add(p.ThreatenedKey); Add(p.ThreatUntil); Add(p.PendingArmorDamage);
                 Contact(p.Seen); Contact(p.Heard);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed); Add(p.GrenadeCoverUntil);

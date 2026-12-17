@@ -222,7 +222,7 @@ namespace Siltline
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? Production.ConvoySeconds : Duration(role) };
             // Landlocked districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
-            if (order.source==f.Sites[0]) item.MainApproach=!Map.Layout.HasRiver ? f.Inbound.Approach : Vector2.right*f.Side;
+            if (order.source==f.Sites[0]) item.MainApproach=!Map.Layout.HasRiver || System.Math.Abs(f.Side)>1 ? f.Inbound.Approach : Vector2.right*System.Math.Sign(f.Side);
             item.Left=item.DurationTicks;
             f.Supplies-=item.Cost;
             f.Personnel-=item.Staff;

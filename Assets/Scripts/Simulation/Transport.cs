@@ -92,7 +92,7 @@ namespace Siltline
                         foreach (var p in squad.People)
                             if (p.Aboard) p.TravelWith(carrier.Position,carrier.Leader.Facing);
                         squad.Destination=carrier.Position;
-                        if (Ticks>=squad.NextReport) (squad.Side>0 ? outbound : inland).Report(squad,Supported(squad));
+                        if (Ticks>=squad.NextReport) RadioFor(squad.Side).Report(squad,Supported(squad));
                     }
                 }
                 else if (group.Boarding is Group target)

@@ -28,13 +28,14 @@ data has changed, choose **Download** for the full game.
 
 On the title screen, choose **Learn to play** for a guided solo battle.
 Choose **Single player** to pick your faction, district, mode, supplies and difficulty
-yourself. **Deploy** starts the match. **Local multiplayer** offers co-op and versus for
+yourself. **Deploy** starts the match. **Local multiplayer** offers co-op, teams and free-for-all for
 up to 4 desktop players. **What's new** opens the release notes.
 
 ## Factions
 
 Choose **Union**, **Frontier** or **Free Towns** in **New battle**.
-Union faces Frontier. Both Frontier and Free Towns face Union.
+In solo play, Union faces Frontier. Both Frontier and Free Towns face Union.
+In LAN, the host chooses each army’s faction independently.
 On the map and scoreboard, two upright bars mark Union, chevrons mark
 Frontier and three horizontal bars mark Free Towns.
 
@@ -460,15 +461,17 @@ Off leaves existing files in place. Start with
 
 ## LAN co-op and versus
 
-LAN supports up to 4 players on desktop. Players on one side play co-op
-against the AI. Players on opposing sides play versus. Each side sees
-only what its own troops report. Training is solo only.
+For **1v1v1v1**, connect four computers, choose **Free-for-all** and check that each player has a different army. Each army has its own base, supplies, orders and scouting reports.
 
-1. Use the same desktop version on every computer on the local network.
-2. The host opens **Local multiplayer → Set up game**, chooses the faction for Alder, the district and the rules, then selects **Host game**. Thorn fields Frontier against Union and Union against the other two factions.
-3. Guests open **Local multiplayer**. Select a nearby game or use **Scan again** (F5). For a direct connection the host can choose **Copy address**. Paste or type that address on the guest computer and choose **Join**.
-4. The host assigns each player to **FOB Alder** or **FOB Thorn**. For co-op, put everyone on Alder.
-5. Guests press **Ready**. If the host changes teams or settings, press **Ready** again. Once everyone is ready, the host selects **Start battle**.
+1. Use the same desktop build on 2–4 computers on the local network. Training is solo only.
+2. The host opens **Local multiplayer → Set up game**, chooses the district, rules and AI difficulty, then selects **Host game**.
+3. Guests open **Local multiplayer** and select the game. **Scan again** (F5) refreshes the list. For a direct connection, the host can **Copy address** for guests to paste or type before choosing **Join**.
+4. Pick **Co-op** to command one army together, **Split teams** to alternate players between two armies, or **Free-for-all** for a separate army per player. For a custom match choose **2**, **3** or **4** under **Armies**. Click your team name to switch. The host can move any player.
+5. The host clicks each faction to cycle through **Union**, **Frontier** and **Free Towns (Rebels)**. Multiple armies can play the same faction. Follow the army names on the score bar and map to tell them apart.
+6. Check the **Control** column. AI runs every army with no players. For two friends against two independent AI opponents, choose three armies and put both players on Alder. For 2v1vAI, move one of three players to Thorn and leave Birch empty.
+7. Guests press **Ready**. Changes to the roster or settings can clear readiness. Once everyone is ready, the host selects **Start battle**.
+
+**Town Control** awards each army its own points. A tie for first at the target plays on until one army leads. In **Conquest** the last army with a base wins. **Holdout** and **Breakthrough** use two armies. Adding a third switches those modes to Town Control.
 
 For guests, the move marker appears immediately. The confirmation tone waits
 for the host. A group move gets one result showing how many orders were
@@ -493,9 +496,10 @@ Changing speed while paused sets the speed for when play resumes.
 Choose **Yes** or **No** on the field within 20 seconds. The player who
 called the vote counts as **Yes**. Both players must agree in a two-player
 game. With three players, two must agree. With four, three must agree.
-Both teams vote together. If someone leaves or finishes reconnecting during
+All connected players vote together. If someone leaves or finishes reconnecting during
 a vote, start a fresh vote with the new group.
 
+If the last player on an army disconnects, AI takes command until a player returns.
 A disconnected guest can choose **Reconnect** to try the same host again or **Find other games** to return to the list. If the host
 leaves, the battle ends. See [network details](README.md#lan-co-op-and-versus).
 
@@ -513,7 +517,7 @@ cards. **Num** means the numeric keypad.
 | Wheel / = / - | Camera | Zoom with the wheel, trackpad or keyboard. |
 | Num+ / Num- | Camera | Zoom in or out. |
 | Q / E | Camera | Rotate the view. |
-| Home / O | Camera | Home shows your starting base. O shows your opponent's starting base. |
+| Home / O | Camera | Home shows your starting base. O cycles through rival starting bases. |
 | Backtick | Camera | Show the whole district, north up. |
 | Click / Drag | Map | Center the view or move it across the map. |
 | Click / Drag | Field | Select one unit or draw a selection box. |

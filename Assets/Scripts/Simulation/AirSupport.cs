@@ -39,14 +39,19 @@ namespace Siltline
             return OrderCheck.Cost(f,Sortie.Price).Error;
         }
 
-        // Both starting yards are public. Protect the rival's construction
-        // area plus a second ring of the same width, even if the camera pans in.
+        // Starting yards are public. Protect each enemy's construction area
+        // plus a second ring of the same width, even if the camera pans in.
         internal static float YardProtection(Site home) => 2*BaseReach(home);
         internal bool ProtectedYard(Force f,Vector2 at)
         {
-            var home=Of(-f.Side).Sites[0];
-            float radius=YardProtection(home);
-            return DistanceSquared(home.Position,at)<=radius*radius;
+            foreach (var other in sides)
+            {
+                if (other.Side==f.Side) continue;
+                var home=other.Sites[0];
+                float radius=YardProtection(home);
+                if (DistanceSquared(home.Position,at)<=radius*radius) return true;
+            }
+            return false;
         }
 
         internal const string YardNotice="Enemy main FOB protected";
@@ -95,9 +100,13 @@ namespace Siltline
             samples.Clear();
             var f=Own;
             if (!f.Air.OnStation(Ticks)) return;
-            foreach (var team in Teams(-f.Side))
-                foreach (var p in team.People)
-                    if (AirSees(f,p)) samples.Add(new VisibleEnemy(p,fraction,Ticks));
+            foreach (var other in sides)
+            {
+                if (other.Side==f.Side) continue;
+                foreach (var team in Teams(other.Side))
+                    foreach (var p in team.People)
+                        if (AirSees(f,p)) samples.Add(new VisibleEnemy(p,fraction,Ticks));
+            }
         }
 
         // Draw the current hull after live contacts have been counted. A
@@ -118,12 +127,8 @@ namespace Siltline
 
         Person AirContact(Force f,int key)
         {
-            if ((uint)key<people.Count && people[key].Key==key)
-                return AirSees(f,people[key]) ? people[key] : null;
-            if (key>=FirstReplacement)
-                foreach (var p in people)
-                    if (p.Key==key && AirSees(f,p)) return p;
-            return null;
+            int index=PersonIndex(key);
+            return index>=0 && AirSees(f,people[index]) ? people[index] : null;
         }
 
         internal string StrikeError(Force f,int key)
@@ -177,10 +182,9 @@ namespace Siltline
             var at=p.Position;
             var landing=at.World(Map.Elevation(at));
             // Record only the burst. No launch, warning, or trajectory is
-            // published to either side during the cancellable delay.
+            // published during the cancellable delay.
             var round=new Shell(landing,landing,f.Side,Ticks,0,false,true,false,++nextAudioId);
-            shells.Add(round);
-            thornView?.Shells.Add(round);
+            foreach (var (_,picture) in pictures) picture.Shells.Add(round);
             ResolveBurst(shells.Count-1);
             Desk(f.Side).LogAt(Ticks,"Reaper Drone / Strike complete",position:at);
         }

@@ -538,9 +538,11 @@ namespace Siltline
             winterWear=new Color32[WearStride*(field.Height+1)];
             // Compacted snow under both camps, with paired wheel tracks
             // turning in from the freight spur and a footpath to the stores.
-            foreach (int side in new[]{1,-1})
+            for (int i=0;i<field.Layout.Armies;i++)
             {
-                var yard=side>0 ? field.Layout.home : field.Size.Mirror(field.Layout.home);
+                int team=MatchRules.SideAt(i);
+                int side=System.Math.Sign(team);
+                var yard=Skirmish.Home(field.Layout,team);
                 float approach=yard.y<field.Height*.5f ? -1 : 1;
                 for (int z=-10;z<=10;z++)
                 for (int x=-12;x<=12;x++)
@@ -903,7 +905,13 @@ namespace Siltline
         // eight neighbours. Subdivide one untouched tile while the crew digs.
         void Rebuild(Camera camera,Skirmish game)
         {
-            if (changed.Count==0 && game.Company.Works.Count==0 && game.Rival.Works.Count==0) return;
+            var armies=game.Armies;
+            if (changed.Count==0)
+            {
+                int i=0;
+                while (i<armies.Count && armies[i].Works.Count==0) ++i;
+                if (i==armies.Count) return;
+            }
             // Count mandatory updates against the time for speculative work.
             // Every touched tile still finishes this frame, even over budget.
             clock.Restart();
@@ -917,8 +925,7 @@ namespace Siltline
             changed.Clear();
             if (clock.Elapsed.TotalMilliseconds>=AheadMs) return;
             ahead.Clear();
-            Prepare(game.Company);
-            Prepare(game.Rival);
+            for (int i=0;i<armies.Count;i++) Prepare(armies[i]);
             if (ahead.Count == 0) return;
             var eye = camera.transform.position.Ground();
             Tile nearest=null;
@@ -991,7 +998,7 @@ namespace Siltline
                 {
                     var pose=batch.Poses[i];
                     if (pose.m03!=at.x || pose.m23!=at.y) continue;
-                    if (item.side!=-viewer && tick-item.tick<42 && falls.Count<64 &&
+                    if ((item.side==0 || item.side==viewer) && tick-item.tick<42 && falls.Count<64 &&
                         (kind.Tree || kind.Brush || kind.Grass || prop.model=="SplitRail"))
                     {
                         float reach=Mathf.Max(.5f,kind.Mesh.bounds.size.y*pose.m11);

@@ -244,7 +244,7 @@ namespace Siltline
                 var item=map.Cleared[heard++];
                 RemovePerch(item.prop);
                 if (songAt.Ground()==item.prop.Point) songAt=default;
-                if (entering || item.side==-game.Viewer || item.prop.model=="Tuft" || near<=0) continue;
+                if (entering || item.side!=0 && item.side!=game.Viewer || item.prop.model=="Tuft" || near<=0) continue;
                 float distance=(item.prop.Point-at).magnitude;
                 if (distance>=closest) continue;
                 closest=distance;

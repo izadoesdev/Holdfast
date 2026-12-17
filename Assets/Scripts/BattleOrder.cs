@@ -85,7 +85,7 @@ namespace Siltline
         internal Receipt Apply(Skirmish game)
         {
             int side=Side==0 ? 1 : Side;
-            if (side!=1 && (side!=-1 || !game.Rules.Versus) ||
+            if (!game.Rules.HasSide(side) || game.Rules.IsAI(side) ||
                 Unit!=null && Unit.Side!=side || Target!=null && Target.Side!=side ||
                 Site!=null && Site.Side!=side || Source!=null && Source.Side!=side)
                 return new Receipt { Error="Order belongs to another side" };
@@ -182,12 +182,12 @@ namespace Siltline
             return result;
         }
 
-        // The two rosters reuse indices. Tag references with the owner's
+        // Army rosters reuse indices. Tag references with the owner's
         // side so even a changed order header cannot redirect one to its twin.
         static int Reference(int index,int side)
         {
             if (index<0) throw new InvalidDataException();
-            return index*2+(side<0 ? 1 : 0);
+            return checked(index*4+MatchRules.IndexOf(side));
         }
 
         static int UnitId(Group g) => g==null ? -1 : Reference(g.Id,g.Side);
@@ -224,8 +224,8 @@ namespace Siltline
             if (id==-1) return null;
             if (side!=0)
             {
-                if ((id&1)!=(side<0 ? 1 : 0)) throw new InvalidDataException();
-                id>>=1;
+                if ((id&3)!=MatchRules.IndexOf(side)) throw new InvalidDataException();
+                id>>=2;
             }
             if ((uint)id>=list.Count) throw new InvalidDataException();
             return list[id];
@@ -252,7 +252,7 @@ namespace Siltline
         static BattleOrder ReadOrder(BinaryReader r,Skirmish game)
         {
             int side=r.ReadInt32();
-            if (side!=1 && (side!=-1 || !game.Rules.Versus)) throw new InvalidDataException();
+            if (!game.Rules.HasSide(side) || game.Rules.IsAI(side)) throw new InvalidDataException();
             var groups=game.Desk(side).Units;
             var sites=game.Of(side).Sites;
             var order=new BattleOrder((Request)r.ReadByte())

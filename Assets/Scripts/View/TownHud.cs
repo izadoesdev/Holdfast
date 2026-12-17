@@ -4,23 +4,34 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        Color32 OwnerTint(int side) => side==Game.Viewer ? territoryFriendly : side!=0 ? territoryEnemy : quiet;
+        static Color32 OpponentTint(int side,int viewer,Color32 first) => RivalSlot(side,viewer) switch
+        {
+            1=>new Color32(200,158,248,255),
+            2=>new Color32(247,201,99,255),
+            _=>first
+        };
+        Color32 OwnerTint(int side) => side==Game.Viewer ? territoryFriendly :
+            side==0 ? quiet : OpponentTint(side,Game.Viewer,territoryEnemy);
+        Color32 ContactTint(int key,Color32 fallback) => RivalCount>1 && play.View.InSight.Contains(key)
+            ? OwnerTint(Game.ContactSide(key)) : fallback;
         Color32 TownTint(Town town) => town.Contested ? amber : OwnerTint(town.Owner);
-        string OwnerName(int side) => side==Game.Viewer ? "Yours" : side!=0 ? "Rival" : "Neutral";
+        string OwnerName(int side) => side==Game.Viewer ? "Yours" : side==0 ? "Neutral" :
+            Game.Rules.TeamCount>2 ? MatchRules.TeamName(side) : "Rival";
         string TownState(Town town,bool brief=false)
         {
             if (town.Contested) return brief ? "!" : "Contested";
             if (town.Empty) return Phrase(brief ? "{0}s" : "Empty {0}s",Town.Grace-town.VacantSeconds+1);
-            if (town.Claim==0) return brief ? null : OwnerName(town.Owner);
+            if (town.Claimant==0)
+                return brief && (Game.Rules.TeamCount==2 || town.Owner==0) ? null : OwnerName(town.Owner);
             if (brief) return Phrase("{0}s",town.PhaseLeft);
             if (town.Receding)
-                return Phrase(town.Owner!=0 ? "Recovery {0}s" : "Fading {0}s",town.PhaseLeft);
+                return Phrase(town.Scoring!=0 ? "Recovery {0}s" : "Fading {0}s",town.PhaseLeft);
             if (town.Owner!=0)
                 return Phrase(town.Owner==Game.Viewer ? "Lost in {0}s" : "Clear in {0}s",town.PhaseLeft);
-            return Phrase(town.Claimant==Game.Viewer ? "Yours in {0}s" : "Rival in {0}s",town.PhaseLeft);
+            return Join(OwnerName(town.Claimant),Phrase(" in {0}s",town.PhaseLeft));
         }
 
-        string TownStatus(Town town) => town.Contested || town.Empty || town.Claim!=0 && town.Owner!=0
+        string TownStatus(Town town) => town.Contested || town.Empty || town.Claimant!=0 && town.Owner!=0
             ? Join(OwnerName(town.Owner)," / ",TownState(town)) : TownState(town);
 
         string TownHint(Town town) => Join(Join(town.Name,"  /  ",TownStatus(town)),
@@ -33,7 +44,7 @@ namespace Siltline
 
         bool BellButton(ref Rect row,int index)
         {
-            if (!Game.Own.FreeTowns || !Game.Towns[index].CanRing) return false;
+            if (!Game.Own.FreeTowns || !Game.Towns[index].CanRingFor(Game.Viewer)) return false;
             row.width-=116;
             bool keep=Game.BusAt(Game.Towns[index]);
             StationButton(new Rect(row.xMax+4,row.y+2,112,row.height-4),keep?"Ring & keep":"Ring the bell",
@@ -50,9 +61,9 @@ namespace Siltline
         string TownOutlook(int winner,int seconds)
         {
             if (winner!=0)
-                return Join(winner==Game.Viewer ? "You win in " : "Rival wins in ",TownTime(seconds)," at this pace");
+                return Join(winner==Game.Viewer ? "You win in " : Join(OwnerName(winner)," wins in "),TownTime(seconds)," at this pace");
             if (seconds>0) return "No winner at this pace";
-            if (Game.CompanyScore+Game.RivalScore==0)
+            if (Game.OwnScore==0 && Game.FoeScore==0)
                 return Phrase("Hold {0}s with infantry for +1/s",Town.Seconds);
             for (int i=0;i<Game.Towns.Count;i++)
                 if (Game.Towns[i].Empty)
@@ -60,7 +71,7 @@ namespace Siltline
             return "Scoring paused";
         }
 
-        Color32 ClaimTint(Town town) => OwnerTint(town.Scoring!=0 ? town.Owner : town.Claimant);
+        Color32 ClaimTint(Town town) => OwnerTint(town.Scoring!=0 || town.Claimant==0 ? town.Owner : town.Claimant);
 
         // The same bar appears on the scoreboard and the district map.
         // When defenders are scoring again, show their recovery towards full control.
@@ -86,38 +97,58 @@ namespace Siltline
             Text(columns[index],p.x,p.y,radius+1,hollow?paper:ground,Type.Heavy,Align.Center);
         }
 
-        void TownScore(Rect r,bool ours,int rate)
+        void TownScore(Rect r,int side,int rate)
         {
-            int score=ours ? Game.OwnScore : Game.FoeScore;
-            var tint=ours ? territoryFriendly : territoryEnemy;
-            var align=ours ? Align.Left : Align.Right;
-            float x=ours ? r.x : r.xMax;
-            Text(Number(score),x,r.y+17,25,tint,Type.Heavy,align,max:r.width);
-            Text(ours?"You":"Rival",x,r.y+39,13,paper,Type.Heavy,align);
-            Text(Phrase("+{0}/s",rate),ours?r.xMax:r.x,r.y+39,13,tint,align:ours?Align.Right:Align.Left);
+            bool ours=side==Game.Viewer;
+            int score=Game.Score(side);
+            var tint=OwnerTint(side);
+            string name=ours ? "You" : OwnerName(side);
+            string income=Phrase("+{0}/s",rate);
+            if (Game.Rules.TeamCount>2)
+            {
+                Text(name,r.x,r.y+10,13,paper,Type.Heavy,max:33);
+                Text(Number(score),r.center.x+4,r.y+10,16,tint,Type.Heavy,Align.Center,max:r.width-62);
+                Text(income,r.xMax,r.y+10,12,tint,align:Align.Right,max:25);
+            }
+            else
+            {
+                var align=ours ? Align.Left : Align.Right;
+                float x=ours ? r.x : r.xMax;
+                Text(Number(score),x,r.y+17,25,tint,Type.Heavy,align,max:r.width);
+                Text(name,x,r.y+39,13,paper,Type.Heavy,align);
+                Text(income,ours?r.xMax:r.x,r.y+39,13,tint,align:ours?Align.Right:Align.Left);
+            }
             float progress=r.width*Mathf.Min(1,score/(float)Game.Rules.TownTarget);
             Block(r.x,r.yMax-4,r.width,2,steel);
-            if (progress>0) Block(ours?r.x:r.xMax-progress,r.yMax-4,progress,2,tint);
+            if (progress>0) Block(ours || Game.Rules.TeamCount>2 ? r.x : r.xMax-progress,r.yMax-4,progress,2,tint);
         }
 
         void TownBoard(float cx)
         {
-            const float wing=75;
-            var r=new Rect(cx-215,8,430,54);
-            var (blue,red,winner,seconds)=Town.Forecast(Game.Towns,Game.Rules.TownTarget,Game.CompanyScore,Game.RivalScore);
+            int teams=Game.Rules.TeamCount;
+            float wing=teams>2 ? 0 : 75;
+            var r=new Rect(cx-215,8,430,teams>2 ? 74 : 54);
+            System.Span<int> rates=stackalloc int[teams];
+            var (winner,seconds)=Game.TownForecast(rates);
             var surface=Fade(ink,.88f);
             Shade(r,Fade(slate,.86f),surface,vertical:true);
-            TownScore(new Rect(r.x+8,r.y,wing-13,r.height),true,Game.Viewer>0 ? blue : red);
-            TownScore(new Rect(r.xMax-wing+5,r.y,wing-13,r.height),false,Game.Viewer>0 ? red : blue);
 
             // Register the fold target below the flags so its centre is always reachable.
-            var strip=new Rect(r.x,r.yMax,r.width,40);
+            var strip=new Rect(r.x,r.yMax,r.width,teams>2 ? 24 : 40);
             if (CanFold)
             {
                 Hitbox(strip,Action.ToggleScore,"Hide objective details");
                 Hitbox(r,Action.ToggleScore,"Hide objective details");
             }
             else Hitbox(new Rect(r.x,r.y,r.width,r.height+strip.height),Action.Block);
+            for (int i=0;i<teams;i++)
+            {
+                int side=MatchRules.SideAt(i);
+                var box=teams>2 ? new Rect(r.x+i*r.width/teams+5,r.y,r.width/teams-10,24) :
+                    new Rect(side==Game.Viewer ? r.x+8 : r.xMax-wing+5,r.y,wing-13,r.height);
+                TownScore(box,side,rates[i]);
+            }
+            if (teams>2) r.yMin+=24;
             int count=Game.Towns.Count,held=0;
             float width=(r.width-2*wing)/count;
             for (int i=0;i<count;++i)
@@ -131,11 +162,11 @@ namespace Siltline
                     hint=TownHint(town);
                     Paint(cell,Fade(amber,.12f));
                 }
-                string timer=TownState(town,brief:true);
-                float shift=timer==null ? 0 : (Length(timer,13,Type.Heavy)+3)*.5f;
+                string label=TownState(town,brief:true);
+                float shift=label==null ? 0 : (Length(label,13,Type.Heavy)+3)*.5f;
                 TownDiamond(i,new Vector2(cell.center.x-shift,r.y+18),13);
-                if (timer!=null)
-                    Text(timer,cell.center.x+15,r.y+18,13,town.Contested || town.Empty ? amber : ClaimTint(town),
+                if (label!=null)
+                    Text(label,cell.center.x+15,r.y+18,13,town.Contested || town.Empty ? amber : ClaimTint(town),
                         Type.Heavy,Align.Center);
                 Text(town.Name,cell.center.x,r.y+40,13,hot?amber:paper,Type.Heavy,Align.Center,max:width-4);
                 if (town.Claim!=0) TownProgress(town,cell.x+4,r.yMax-4,width-8,2);
@@ -147,7 +178,7 @@ namespace Siltline
         // Held counts ownership. A contested flag remains owned but stops paying.
         void TownStrip(Rect strip,int held,int winner,int seconds,Color32 surface)
         {
-            bool tied=Game.OwnScore>=Game.Rules.TownTarget && Game.FoeScore==Game.OwnScore;
+            bool tied=Mathf.Max(Game.OwnScore,Game.FoeScore)>=Game.Rules.TownTarget && Game.TownWinner()==0;
             string goal=tied ? "Tied" : Phrase("Goal {0}",Game.Rules.TownTarget);
             string status=Join(Pair(held,Game.Towns.Count)," held  ·  ",goal);
             if (play.Prefs.Clock.Enabled) status=Join(TownTime(Game.Ticks/20),"  ·  ",status);
@@ -155,8 +186,9 @@ namespace Siltline
             float left=Length(status,14,Type.Heavy);
             float right=Mathf.Min(Length(outlook,14),strip.width-left-44);
             float split=strip.center.x+(left-right)*.5f;
-            float y=strip.center.y+2;
-            Block(split-left-22,y-16,left+right+44,32,surface);
+            float height=Mathf.Min(32,strip.height);
+            float y=strip.center.y+(strip.height>height ? 2 : 0);
+            Block(split-left-22,y-height*.5f,left+right+44,height,surface);
             Text(status,split-10,y,14,paper,Type.Heavy,Align.Right);
             Block(split,y-7,1,14,steel);
             Text(outlook,split+10,y,14,winner==0 ? paper : OwnerTint(winner),max:right);
@@ -189,7 +221,7 @@ namespace Siltline
                 var pin=new Rect(p.x-13,p.y-13,26,26);
                 bool clear=bounds.Contains(pin.min) && bounds.Contains(pin.max) && Clear(pin);
                 string title=clear ? town.Name : Join(columns[i],"  ",town.Name);
-                string status=town.Contested || town.Empty || town.Claim!=0 ? TownStatus(town) : null;
+                string status=town.Contested || town.Empty || town.Claimant!=0 ? TownStatus(town) : null;
                 if (status==null && town.Owner!=0) title=Join(title," · ",OwnerName(town.Owner));
                 Marker(p,title,status,20,tint,Action.TownLabel,i,bounds,(chartView?11:10)<<16|i,chartView);
                 if (!clear) continue;
