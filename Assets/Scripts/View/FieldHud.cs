@@ -131,7 +131,7 @@ namespace Siltline
         public void Fold()
         {
             page=Action.Ground;
-            numberedOrders=ResearchOpen=false;
+            ResearchOpen=false;
             radioAnchor=0;
             ResearchFocus=null;
             Station=Clinic=null;

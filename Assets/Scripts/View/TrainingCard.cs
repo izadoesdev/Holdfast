@@ -32,10 +32,11 @@ namespace Siltline
             }
             if (!check.Success) return check.Error;
             if (play.Mode==Tool.Build) return "Press Esc to cancel placement.";
-            if (OpenPanel is not (Action.Recruit or Action.Support)) return "Press R for Recruit · Infantry.";
+            if (OpenPanel==Action.Support) return "Click Recruit for Infantry.";
+            if (OpenPanel!=Action.Recruit) return "Press R for Recruit · Infantry.";
             if (Cards[0].Id!=(int)Role.Line) return "Choose Infantry under the map.";
             string name=Game.Own.UnitName(unit);
-            string order=Keys ? Join("Press 1 to queue ",name) : Join("Click the ",name," card");
+            string order=Join("Press 1 to queue ",name);
             return Game.Personnel==quote.staff ? Join(order," · Uses all people") : order;
         }
 

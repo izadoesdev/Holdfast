@@ -199,8 +199,9 @@ job and press **Delete** or **Backspace**. [How crews take work](README.md#autom
 
 ## Recruiting
 
-Open **Recruit** and choose **Infantry**, **Vehicles** or **Support** under
-the small map. Every faction can order supply and convoy trucks from **Support**.
+Open **Recruit** for **Infantry** or **Vehicles**. Open **Support** beside
+it for supply and convoy trucks. The number on each card works whether
+you navigated with the mouse or keyboard.
 Free Towns can also order a command bus. Union and Frontier can order
 ambulances and workshops.
 Hover over a card for its role and requirements. Click to order a unit
@@ -225,7 +226,8 @@ clear it. [Buildings and queues](README.md#building-and-recruiting).
 
 ## Research
 
-A locked recruit opens its branch in **Research**. Choose a study to
+A locked recruit opens its branch in **Research**. **Esc** returns to the same
+recruit cards. Choose a study to
 queue it with its prerequisites. **Auto** picks studies when your queue
 is empty. One study runs at a time. It needs research points (RP) and a
 working lab. Unlocking a unit makes it available in **Recruit**.

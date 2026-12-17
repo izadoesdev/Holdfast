@@ -334,7 +334,8 @@ namespace Siltline
             string label=air.Active ? Join("Support  ",FlightTime(ready ? air.Remaining(Game.Ticks) :
                 air.UntilReady(Game.Ticks))) : "Support";
             TopButton(cell,label,Action.Support,ready ? "Reaper Drone on station   /   Y opens the view" :
-                air.Active ? "Reaper Drone en route" : TabHelp(SupportTab));
+                air.Active ? "Reaper Drone en route" : OffersReaper ? tabs[SupportTab].help :
+                "Support vehicles, convoys and command bus");
             if (air.Active)
                 Block(cell.x+6,cell.yMax-3,cell.width-12,2,ready ? amber : quiet);
         }

@@ -20,8 +20,8 @@ namespace Siltline
         bool companyHidden => Station!=null || OpenPanel is Action.Ground or Action.Traffic or Action.ToggleScore;
         float Side => companyHidden ? 0 : DockWidth;
         public int Tab;
-        bool numberedOrders;
-        public bool Keys => numberedOrders && !play.DiggingIn && !PlanningWatch;
+        public bool Keys => !play.Minimal && !play.DiggingIn && !PlanningWatch &&
+            OpenPanel is Action.Build or Action.Recruit or Action.Support;
         internal bool UnitDetails => detailGroup!=null;
         internal void ToggleUnit() => detailGroup=detailGroup==null ? play.First : null;
 
@@ -53,11 +53,19 @@ namespace Siltline
             SetVerticesDirty();
         }
 
+        internal bool BackFromResearch()
+        {
+            if (!ResearchOpen || page is not (Action.Recruit or Action.Support)) return false;
+            ResearchOpen=false;
+            ResearchFocus=null;
+            SetVerticesDirty();
+            return true;
+        }
+
         internal const int SupportTab=4;
-        internal void ShowOrders(int tab,bool numbered)
+        internal void ShowOrders(int tab)
         {
             Tab=tab;
-            numberedOrders=numbered;
             ShowPanel(tab<2 ? Action.Build : tab==SupportTab ? Action.Support : Action.Recruit);
         }
 
@@ -68,7 +76,7 @@ namespace Siltline
         internal void SetCollapsed(bool fold)
         {
             Fold();
-            if (!fold) ShowOrders(Tab,false);
+            if (!fold) ShowOrders(Tab);
         }
 
         internal void LeaveMap()
@@ -100,16 +108,6 @@ namespace Siltline
         };
         bool OffersReaper => Game.Own.Offers(Tech.Reaper);
         bool TurnsBuilding => play.Mode==Tool.Build && !play.Plan.Line;
-        string TabHelp(int tab)
-        {
-            string title=tab==SupportTab && !OffersReaper ? "Support vehicles, convoys and command bus" : tabs[tab].help;
-            if (tab>=2 && TurnsBuilding) return Join(title,"   /   Click to leave placement");
-            if (Keys && (tab<2)==(Tab<2))
-                return Join(title,tab<2?"   /   Z cycles build tabs":"   /   R cycles recruit tabs");
-            return Join(title,tab switch {
-                0=>"   Z",1=>"   Z twice",2=>"   R",3=>"   R twice",_=>"   R three times"
-            });
-        }
         static readonly Choice[] fieldBase=System.Array.FindAll(tabs[0].cards,c=>c.Id!=(int)Works.Research);
         readonly Choice[][] recruitCards=new Choice[tabs.Length][];
         Choice[] Cards => Tab switch
@@ -118,11 +116,11 @@ namespace Siltline
             0 or 1 => tabs[Tab].cards,
             _ => recruitCards[Tab]
         };
-        internal void ShowBlueprint(Works type,bool numbered)
+        internal void ShowBlueprint(Works type)
         {
             for (int i=0;i<2;i++)
                 foreach (var card in tabs[i].cards)
-                    if (card.Id==(int)type) { Tab=i; numberedOrders=numbered; return; }
+                    if (card.Id==(int)type) { Tab=i; return; }
         }
 
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
@@ -625,18 +623,18 @@ namespace Siltline
                 else PostOrders(body);
                 return;
             }
-            // The inset, categories and queue stay in the same place on every order page.
-            float left=body.x-4;
-            for (int i=0;i<tabs.Length;i++)
+            // Reserve the same queue on every page. Only Build and Recruit have subcategories.
+            float queueHeight=Mathf.Clamp((body.height-46)*.20f,72,110);
+            if (OpenPanel is Action.Build or Action.Recruit)
             {
-                float width=i==0 ? 44 : 60;
-                PanelTab(new Rect(left,body.y,width,40),tabs[i].title,Action.Tab,i,Tab==i && !ResearchOpen,TabHelp(i));
-                left+=width;
+                int first=OpenPanel==Action.Build ? 0 : 2;
+                float width=(body.width-36)/2;
+                for (int i=first;i<first+2;i++)
+                    PanelTab(new Rect(body.x+(i-first)*width,body.y,width,40),tabs[i].title,Action.Tab,i,Tab==i,tabs[i].help);
+                ToolIcon(new Rect(body.xMax-36,body.y,36,40),15,Action.Back,"Close   Esc");
+                body.yMin+=46;
             }
-            ToolIcon(new Rect(left,body.y,body.xMax+4-left,40),15,Action.Back,"Close   Esc");
-            body.yMin+=46;
             ReadProduction();
-            float queueHeight=Mathf.Clamp(body.height*.20f,72,110);
             var queue=new Rect(body.x,body.yMax-queueHeight,body.width,queueHeight);
             body.yMax=queue.y-8;
             if (ResearchOpen) ResearchBranches(body);

@@ -1379,7 +1379,7 @@ namespace Siltline
                 if (House!=null) { House=null; return; }
                 // Back out of the active interaction before clearing its selection.
                 if (Mode!=Tool.Select || Dragging || draggingMap) { Cancel(); return; }
-                if (hud.BackFromSupply()) return;
+                if (hud.BackFromSupply() || hud.BackFromResearch()) return;
                 if (hud.OpenPanel!=Action.Ground) { hud.Fold(); return; }
                 if (SelectedPerson>=0) { BeginNavigation(); return; }
                 if (hud.UnitDetails) { hud.ToggleUnit(); return; }
@@ -1414,8 +1414,7 @@ namespace Siltline
             }
             if (drawers.Rotate) held=BuildYaw+90;
             else if (drawers.Recruit) Act(Action.Recruit);
-            // With the build or recruit keys up (Z or R), numbers pick sidebar
-            // cards; otherwise they pick units from the roster.
+            // Number keys belong to the visible order cards, then to the roster.
             for (int i = 0; i < 9; ++i)
             {
                 if (!k[Key.Digit1 + i].wasPressedThisFrame) continue;
@@ -1656,7 +1655,11 @@ namespace Siltline
                 }
                 // The active destination closes on click. Repeated Z and R
                 // presses remain shortcuts for cycling through order categories.
-                else if (hit.action is Action.Build or Action.Recruit && hud.OpenPanel==hit.action) Back();
+                else if (hit.action is Action.Build or Action.Recruit)
+                {
+                    if (hud.OpenPanel==hit.action) Back();
+                    else Act(Action.Tab,hit.action==Action.Build ? 0 : 2);
+                }
                 else if (hit.action==Action.Pause) pauseRequested=true;
                 else if (OverHud && !unit) Act(hit.action, hit.value);
                 else if (!Modal)
@@ -1952,9 +1955,8 @@ namespace Siltline
             if (Mode == Tool.Build && Construction == type) { Cancel(); return; }
             string error = Game.BuildError(type,First);
             if (error != null && !Blueprint.Of(type).Adaptable) { Result(error,null); return; }
-            bool keys = hud.Keys;
             Cancel();
-            hud.ShowBlueprint(type,keys);
+            hud.ShowBlueprint(type);
             Construction = type;
             Watch=PostRoster.Empty;
             Mode = Tool.Build;
@@ -2035,12 +2037,13 @@ namespace Siltline
                 case Action.Research:
                 case Action.Support:
                 {
+                    if (action==Action.Research && hud.BackFromResearch()) break;
                     bool close=hud.OpenPanel==action;
                     if (action==Action.Chart && Mode==Tool.AimMission) hud.Fold();
                     else Cancel();
                     Minimal=false;
                     if (close) break;
-                    if (action==Action.Support) hud.ShowOrders(FieldHud.SupportTab,false);
+                    if (action==Action.Support) hud.ShowOrders(FieldHud.SupportTab);
                     else hud.ShowPanel(action);
                     break;
                 }
@@ -2053,7 +2056,7 @@ namespace Siltline
                     int next=hud.Keys && hud.Tab>=first && hud.Tab<=last ? hud.Tab+1 : first;
                     Cancel();
                     Minimal=false;
-                    if (next<=last) hud.ShowOrders(next,true);
+                    if (next<=last) hud.ShowOrders(next);
                     break;
                 }
                 case Action.AidSelect:
@@ -2152,7 +2155,7 @@ namespace Siltline
                 case Action.Tab:
                     Cancel();
                     Minimal=false;
-                    hud.ShowOrders(id,false);
+                    hud.ShowOrders(id);
                     break;
                 case Action.Blueprint:
                     BeginBuild((Works)id);
@@ -2624,7 +2627,8 @@ namespace Siltline
                     if (!Game.Own.Offers(model)) break;
                     if (!Game.Own.CanRecruit(role))
                     {
-                        if (!hud.ResearchOpen) Act(Action.Research);
+                        if (hud.OpenPanel is Action.Recruit or Action.Support) hud.ShowPanel(Action.Research);
+                        else if (!hud.ResearchOpen) Act(Action.Research);
                         hud.SelectResearch(ResearchNode.RequiredFor(role),true);
                         break;
                     }

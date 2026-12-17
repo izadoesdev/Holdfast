@@ -269,8 +269,7 @@ For Union and Frontier, **Vehicles** lists the tank, infantry support vehicle,
 radio relay, carrier and excavator. **Infantry support**
 carries 120 stores and **Radio relay** speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances, workshops
-and convoy trucks. The **Support** tab under **Recruit** opens
-the same panel. A supply truck carries 360 stores. Use the separate convoy
+and convoy trucks. A supply truck carries 360 stores. Use the separate convoy
 card for scheduled deliveries. [Free Towns](#free-towns) have a smaller roster.
 Union and Frontier have a Reaper Drone card that opens Recon research until
 they unlock flights.

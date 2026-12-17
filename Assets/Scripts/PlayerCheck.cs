@@ -1038,8 +1038,9 @@ namespace Siltline
                 field.Act(Action.Blueprint,(int)Works.Trench);
                 yield return null;
                 Require(field.Mode==Tool.Build && hud.Tab==1?null:"Shortcut did not open the matching build tab");
+                yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
-                Require(field.Mode==Tool.Select && !hud.Keys && hud.Tab==3?null:"Hidden build tool stayed active");
+                Require(field.Mode==Tool.Select && hud.Keys && hud.Tab==3?null:"Vehicles kept a build tool or lost its shortcuts");
                 field.Act(Action.Chart);
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Menu));
@@ -1451,7 +1452,10 @@ namespace Siltline
                 {
                     int previousTab=hud.Tab;
                     var pointer=mouse.position.ReadValue();
-                    var centers=Enumerable.Range(0,5).Select(i=>hud.ControlCenter(Action.Tab,i)).ToArray();
+                    yield return Click(mouse,hud.ControlCenter(Action.Build));
+                    var centers=Enumerable.Range(0,2).Select(i=>hud.ControlCenter(Action.Tab,i)).ToArray();
+                    Require(!hud.HasPanelControl(Action.Tab,2) && !hud.HasPanelControl(Action.Tab,4)
+                        ? null : "Build duplicated the recruitment controls");
                     var bounds=new Rect(0,0,buffer.width,buffer.height);
                     foreach (var (tab,name,plans) in new[] {
                         (0,"Base",new[]{Works.ForwardBase,Works.Outpost,Works.Research,Works.Clinic}),
@@ -1472,7 +1476,8 @@ namespace Siltline
                         }
                         Save(lens,buffer,name+suffix);
                     }
-                    yield return Click(mouse,centers[previousTab]);
+                    yield return Click(mouse,hud.ControlCenter(Action.Recruit));
+                    if (previousTab!=hud.Tab) yield return Click(mouse,hud.ControlCenter(Action.Tab,previousTab));
                     Point(mouse,pointer);
                     yield return null;
                 }
@@ -1480,9 +1485,10 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.ResearchBranch,(int)Tech.Snipers));
                 Save(lens,small,"ResearchCompact");
                 var chartCenter=hud.ControlCenter(Action.Map);
-                var infantryTab=hud.ControlCenter(Action.Tab,2);
-                yield return Click(mouse,infantryTab);
-                Require(hud.ControlCenter(Action.Tab,2)==infantryTab?null:"Order tabs moved on leaving research");
+                Require(!hud.Keys && !hud.HasPanelControl(Action.Tab,2) ? null : "Recruit controls over research");
+                yield return Click(mouse,hud.ControlCenter(Action.Recruit));
+                Require(hud.Keys && hud.Tab==2 && !hud.HasPanelControl(Action.Tab,0) && !hud.HasPanelControl(Action.Tab,4)
+                    ? null : "Recruit showed unrelated categories or lost its shortcuts");
                 Require(!hud.ResearchOpen && !hud.HasPanelControl(Action.Study,(int)Tech.Drones)
                     ? null : "Tab left hidden study controls");
                 Require(hud.ControlCenter(Action.Map)==chartCenter ? null : "Map moved on changing tabs");
@@ -1506,15 +1512,20 @@ namespace Siltline
                 for (int i=0;i<5;i++) yield return null;
                 yield return CheckBranches();
                 var narrowMap=hud.ControlCenter(Action.Map);
-                var narrowTabs=Enumerable.Range(0,5).Select(i=>hud.ControlCenter(Action.Tab,i)).ToArray();
+                var narrowRecruit=hud.ControlCenter(Action.Recruit);
                 foreach (var (tab,vehicles) in new[] {
                     (4,new[]{Role.Hauler,Role.Ambulance,Role.Workshop}),
                     (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}) })
                 {
-                    yield return Click(mouse,narrowTabs[tab]);
-                    Require(hud.ControlCenter(Action.Map)==narrowMap ? null : "Map moved on a vehicle tab");
-                    for (int i=0;i<narrowTabs.Length;i++)
-                        Require(hud.ControlCenter(Action.Tab,i)==narrowTabs[i] ? null : "Vehicle tabs moved");
+                    if (tab==4) yield return Click(mouse,hud.ControlCenter(Action.Support));
+                    else
+                    {
+                        yield return Click(mouse,narrowRecruit);
+                        yield return Click(mouse,hud.ControlCenter(Action.Tab,tab));
+                    }
+                    Require(hud.ControlCenter(Action.Map)==narrowMap && hud.ControlCenter(Action.Recruit)==narrowRecruit &&
+                        hud.Keys && hud.Tab==tab && hud.HasPanelControl(Action.Tab,3)==(tab==3)
+                        ? null : "Wrong category, map or shortcut after switching order pages");
                     foreach (var vehicle in vehicles)
                     {
                         var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)vehicle),out bool label);
@@ -1554,7 +1565,9 @@ namespace Siltline
                 Destroy(small);
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"ResearchArmor");
-                yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
+                yield return Escape();
+                Require(hud.OpenPanel==Action.Recruit && hud.Tab==3 && hud.Keys && f.Queue.Count==0
+                    ? null : "Research did not return to the locked vehicle");
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"GroundOrders");
@@ -1633,7 +1646,7 @@ namespace Siltline
                 yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Sniper));
-                yield return Click(mouse,hud.ControlCenter(Action.Tab,4));
+                yield return Click(mouse,hud.ControlCenter(Action.Support));
                 yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
                 Require(f.Queue.Count==2 && f.Queue[1].Waiting ? null : "FOB orders missing");
                 Point(mouse,new Vector2(8,24));
@@ -4421,12 +4434,9 @@ namespace Siltline
             var otherTab=training.Progress(3);
             Require(hud.OpenPanel==Action.Recruit && hud.Tab!=2 && otherTab!=numbered ?
                 null : "Training still offered the first card on another recruit tab");
-            field.Act(Action.Tab,2);
-            var unnumbered=training.Progress(3);
-            Require(!hud.Keys && unnumbered!=otherTab && unnumbered!=numbered ?
-                null : "Training offered a shortcut on an unnumbered card");
-            yield return PressKey(UnityEngine.InputSystem.Key.R);
-            Require(hud.Keys && training.Progress(3)==numbered ? null : "Infantry shortcut did not recover");
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            yield return Click(mouse,hud.ControlCenter(Action.Tab,2));
+            Require(hud.Keys && training.Progress(3)==numbered ? null : "Clicking Infantry changed its shortcut");
             yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
             Require(training.Current==4 && game.Own.Queue.Count==1 && game.Own.Queue[0].Stats.Family==Role.Line ?
                 null : "Missed recruit order");
@@ -5688,7 +5698,7 @@ namespace Siltline
             Require(!hud.HasPanelControl(Action.AirView,0) ? null : "Flight escaped the Support menu");
             var balance=game.Own.Supplies;
             yield return Click(mouse,hud.ControlCenter(Action.Support));
-            Require(hud.OpenPanel==Action.Support && !hud.Keys && hud.HasPanelControl(Action.AirView,0)
+            Require(hud.OpenPanel==Action.Support && hud.Keys && !hud.HasPanelControl(Action.Tab,4) && hud.HasPanelControl(Action.AirView,0)
                 && hud.HasPanelControl(Action.Buy,(int)Role.Hauler) && hud.HasPanelControl(Action.Buy,(int)Role.Ambulance)
                 && hud.HasPanelControl(Action.Buy,(int)Role.Workshop) && hud.HasPanelControl(Action.Fleet,(int)Role.Hauler)
                 ? null : "Support did not present flights and field vehicles together");
@@ -6614,10 +6624,8 @@ namespace Siltline
             Save(lens,target,"SessionArmor");
             Skirmish.StudyForCheck(game.Company,Role.Tank);
             yield return Tap(UnityEngine.InputSystem.Key.U);
-            Require(!hud.ResearchOpen ? null : "Research did not close");
-            yield return Tap(UnityEngine.InputSystem.Key.R);
-            yield return Tap(UnityEngine.InputSystem.Key.R);
-            Require(hud.Tab==3 && hud.Keys ? null : "Ground shortcuts did not reopen");
+            Require(!hud.ResearchOpen && hud.OpenPanel==Action.Recruit && hud.Tab==3 && hud.Keys ?
+                null : "Research lost the vehicle orders or shortcuts");
             int firstVehicle=game.Groups.Count;
             foreach (var key in new[]{UnityEngine.InputSystem.Key.Digit1,UnityEngine.InputSystem.Key.Digit2,UnityEngine.InputSystem.Key.Digit3})
                 yield return Tap(key);
@@ -8275,7 +8283,7 @@ namespace Siltline
                 yield return Click(mouse,Button(Action.Buy,(int)Role.Mole));
                 int ticket=f.Queue[0].Ticket;
                 var cancel=Button(Action.CancelProduction,ticket);
-                yield return Click(mouse,Button(Action.Tab,4));
+                yield return Click(mouse,Button(Action.Support,0));
                 yield return Click(mouse,Button(Action.Buy,truck));
                 yield return Click(mouse,Button(Action.Fleet,truck));
                 Require(f.Queue.Count==capacity && f.Queue[^3].Role==Role.Mole &&
@@ -8285,6 +8293,7 @@ namespace Siltline
                 Button(Action.Fleet,truck);
                 Require(Button(Action.CancelProduction,ticket)==cancel ? null : "Switching to Support moved the queue");
                 yield return CaptureQueue("SupportQueueShort");
+                yield return Click(mouse,Button(Action.Recruit,0));
                 yield return Click(mouse,Button(Action.Tab,3));
                 Button(Action.Buy,(int)Role.Mole);
                 yield return CaptureQueue("GroundQueueShort");

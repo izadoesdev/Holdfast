@@ -384,6 +384,7 @@ namespace Siltline
                 yield return null;
                 Check(hud.OpenPanel==Action.Support,"Y opened a district flight");
             }
+            yield return FieldClick(Action.Recruit);
             yield return FieldClick(Action.Tab,3);
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Tank)!=free && hud.HasPanelControl(Action.Buy,(int)Role.IFV)!=free &&
@@ -398,6 +399,8 @@ namespace Siltline
                 hud.HasPanelControl(Action.Study,(int)Tech.Snipers)!=free && hud.HasPanelControl(Action.Study,(int)Tech.Sweep) &&
                 hud.HasPanelControl(Action.Study,(int)Tech.Reaper)!=free,"wrong faction choices in Recon");
             yield return FieldClick(Action.Research);
+            Check(hud.OpenPanel==Action.Recruit && hud.Tab==2 && hud.Keys,"lost Infantry after a research detour");
+            yield return FieldClick(Action.Recruit);
             Check(hud.HasPanelControl(Action.Aid,0)==free && game.Company.BookedAid==null,
                 "wrong aid access or stale booking");
             if (free)
@@ -590,7 +593,12 @@ namespace Siltline
                 steady("Recruit "+suffix);
                 var recruit=hud.ControlCenter(Action.Buy,(int)Role.Line);
                 Check(hud.Hit(recruit,out _)==(Action.Buy,(int)Role.Line),"covered recruit order "+suffix);
-                if (target==desktop && hud.Tab!=tab) yield return Tap(click:Action.Tab,id:tab);
+                if (target==desktop && hud.Tab!=tab)
+                {
+                    if (tab<2) yield return Tap(click:Action.Build);
+                    if (tab==FieldHud.SupportTab) yield return Tap(click:Action.Support);
+                    else if (hud.Tab!=tab) yield return Tap(click:Action.Tab,id:tab);
+                }
                 yield return Tap(click:Action.MapLayer,id:(int)MapLayer.Control);
                 Check(hud.ExpandedMap && hud.TerritoryOpacity==0 && hud.HasPanelControl(Action.PinLayer,(int)MapLayer.Control),
                     "Control map unavailable "+suffix);
