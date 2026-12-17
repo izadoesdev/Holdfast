@@ -124,7 +124,7 @@ namespace Siltline
         readonly Battlefield map;
         readonly Vector2 home, ahead, side;
         readonly float facing;
-        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point)> lastTask=new();
+        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response)> lastTask=new();
         readonly HashSet<int> claimed = new HashSet<int>();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
@@ -1677,7 +1677,7 @@ namespace Siltline
             (g.Role is Role.Line or Role.Guard) && !Engaged(g,now) && !OnDuty(g);
 
         bool SentTo(Group g,Vector2 point) => g.Order==Intent.Move && ReportedTask(g,out var last) &&
-            SameGoal(last.point,point);
+            (towns.Count==0 || last.response) && SameGoal(last.point,point);
 
         bool CheckApproach(Group g,Vector2 point)
         {
@@ -1686,7 +1686,7 @@ namespace Siltline
             // A section shifted beside another has covered the approach. A
             // failed entry leaves it open for a different section.
             if (SentTo(g,point)) return !FailedMove(g).HasValue;
-            return Task(g,new Direction(g.Id,point,"Contest nearby ground"),now,200);
+            return Task(g,new Direction(g.Id,point,"Contest nearby ground"),now,200,response:true);
         }
 
         // Pin a nearby report for a short visit. Do not chase every position
@@ -2749,7 +2749,7 @@ namespace Siltline
 
         // A handover can replace a dispatch in the same tick. A refusal can
         // acknowledge the new number while leaving the old order in effect.
-        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point) last) =>
+        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response) last) =>
             lastTask.TryGetValue(g.Id,out last) && !g.Pending && g.Reply!=OrderReply.Refused &&
             last.serial==g.Acknowledged && last.tick==g.OrderedAt;
 
@@ -2776,7 +2776,7 @@ namespace Siltline
         static bool AtOrHeadingTo(Group g,Vector2 point) => g.EnRoute
             ? SameGoal(g.Destination,point) : (g.Position-point).sqrMagnitude<12;
 
-        bool Task(Group g, Direction d, int tick, int patience, bool urgent=false)
+        bool Task(Group g, Direction d, int tick, int patience, bool urgent=false,bool response=false)
         {
             if (!CanTask(g,tick,patience,urgent)) return false;
             if (d.Building>=0)
@@ -2786,7 +2786,7 @@ namespace Siltline
             }
             else if (AtOrHeadingTo(g,d.Point)) return false;
             Orders.Add(d);
-            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point);
+            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response);
             return true;
         }
 

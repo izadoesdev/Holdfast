@@ -86,10 +86,12 @@ namespace Siltline.Editor
             CheckpointReports(vale,field,false);
             CheckpointReports(vale,field,true);
             TownReports(vale,field);
+            TownArrival(vale,field);
             TownPosts(vale,field);
             TownRelief(vale,field);
             IsolatedGuard(vale,field);
             OccupiedHouse(vale,field);
+            HouseCover(vale,field);
             VacatedHouse(vale,field);
             TownEngineering(vale,field);
             ForwardWorks(vale,field);
@@ -359,14 +361,25 @@ namespace Siltline.Editor
             Require(ai.Orders.Count==0,"Interrupted a guard already inside");
             house.Integrity=0;
             guard.Garrison=-1;
+            guard.Held=0;
             guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=1 },guard.Position);
             guard.Reply=OrderReply.Refused;
             ai.Think(desk,321,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Building==(house==left ? right.Id : left.Id),
                 "Guard did not replace a collapsed post");
-            left.Integrity=right.Integrity=0;
+            var other=houses[ai.Orders[0].Building];
+            guard.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=321,Building=other.Id },other.Door);
+            guard.Acknowledged=++guard.Issued;
+            guard.Reply=OrderReply.HeldUp;
+            guard.EnRoute=true;
+            guard.ReportedAt=621;
+            house.Integrity=1;
             ai.Think(desk,621,false);
-            Require(ai.Orders.Count==0,"A doorway alone cannot hold the flag");
+            Require(ai.Orders.Count==0,"Retried a failed door too soon or relied on an edge seat");
+            guard.ReportedAt=1201;
+            ai.Think(desk,1201,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Building==house.Id,
+                "A stalled entry held the guard after an alternative reopened");
         }
 
         static void TownRelief(Vale vale,Battlefield field)
@@ -501,6 +514,53 @@ namespace Siltline.Editor
             }
         }
 
+        static void HouseCover(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var far=new Town(field,4);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            foreach (bool vehicle in new[]{false,true})
+            {
+                var desk=new CommandPost();
+                var roads=new Routes();
+                var left=new Structure(0,"Farm","Left",town.Center+new Vector2(-8,-9),180,3.7f,roads,town.Center);
+                var right=new Structure(1,"Farm","Right",town.Center+new Vector2(8,-9),180,3.7f,roads,town.Center);
+                var target=new Structure(2,"Farm","Window",town.Center+Vector2.up*11,0,3.7f,roads,town.Center);
+                var houses=new[]{left,right,target};
+                var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town,far});
+                Register(desk,field,Role.Line,town.Center,1);
+                Register(desk,field,Role.Line,town.Center,1);
+                Register(desk,field,Role.Line,far.Center,1);
+                desk.Receive(new Sighting(501,1,"Window",target.Post(0),Vector2.down,Role.Line),1);
+                ai.Think(desk,321,false);
+                for (int i=0;i<2;i++)
+                {
+                    var g=desk.Units[i];
+                    var order=ai.Orders.Find(d=>d.Group==g.Id);
+                    Require(order.Kind==Directive.Garrison && order.Building!=target.Id,"No friendly covering house");
+                    var b=houses[order.Building];
+                    g.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=321,Building=b.Id },b.Door);
+                    g.Acknowledged=++g.Issued;
+                    g.Garrison=b.Id;
+                    g.Held=1;
+                    g.Position=b.Post(vehicle || i==0 ? 8 : 0);
+                }
+                if (vehicle)
+                {
+                    Register(desk,field,Role.Tank,town.Center-Vector2.up*26,621);
+                    Register(desk,field,Role.Tank,vale.home,621);
+                    ReportMove(desk.Units[4],621,town.Center);
+                    ++desk.Units[4].Issued;
+                    desk.Receive(new Sighting(502,621,"Armour",far.Center,Vector2.left,Role.Tank),621);
+                }
+                desk.Receive(new Sighting(501,621,"Window",target.Post(0),Vector2.down,Role.Line),621);
+                ai.Think(desk,621,false);
+                Require(ai.Orders.Exists(d=>d.Group==(vehicle ? 1 : 0) && d.Building==target.Id) &&
+                    !ai.Orders.Exists(d=>d.Group==(vehicle ? 3 : 1)),
+                    "The only section or vehicle covering the window left during entry");
+            }
+        }
+
         static void VacatedHouse(Vale vale,Battlefield field)
         {
             var town=new Town(field,2);
@@ -618,6 +678,26 @@ namespace Siltline.Editor
             var replacement=Plan();
             Require(replacement.Type==Works.ForwardBase && town.Contains(replacement.Point),
                 "The lost forward base was never restored at the recovered town");
+        }
+
+        static void TownArrival(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var desk=new CommandPost();
+            Register(desk,field,Role.Line,vale.home,1);
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,towns:new[]{town});
+            ai.Think(desk,1,false);
+            var g=desk.Units[0];
+            ReportMove(g,1,ai.Orders[0].Point);
+            g.Position=town.Center;
+            g.EnRoute=false;
+            Register(desk,field,Role.Line,town.Center,201);
+            desk.Units[1].Garrison=0;
+            var at=town.Center+Vector2.right*6;
+            desk.Receive(new Sighting(501,201,"Street",at,Vector2.left,Role.Line),201);
+            ai.Think(desk,201,false);
+            Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==at),
+                "A routine arrival was counted as a response to a new report");
         }
 
         static void TownReports(Vale vale,Battlefield field)
