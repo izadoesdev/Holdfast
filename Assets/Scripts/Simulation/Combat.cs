@@ -16,6 +16,7 @@ namespace Siltline
     // least as far as a mortar bomb and hits much harder close in.
     internal sealed class BlastCharge
     {
+        internal static readonly BlastCharge Autocannon=new(scale:.3f,core:1.5f,fragments:2,radius:3.5f,reach:4,severity:.32f);
         internal static readonly BlastCharge Grenade=new(scale:1,core:2,fragments:5,radius:4.5f,reach:8,severity:.87f);
         internal static readonly BlastCharge Mortar=new(scale:1.4f,core:6,fragments:81,radius:40,reach:55,severity:.6f);
         internal static readonly BlastCharge Tank=new(scale:1.85f,core:7,fragments:81,radius:40,reach:55,severity:.75f,shock:280);
@@ -39,7 +40,8 @@ namespace Siltline
         public readonly Vector3 Muzzle, Impact;
         public readonly int Side, Tick;
         public readonly bool Hit, Sniper, BlastRound;
-        internal BlastCharge Charge => Weapon==Weapon.Cannon && BlastRound ? BlastCharge.Tank : null;
+        internal BlastCharge Charge => Weapon==Weapon.Autocannon ? BlastCharge.Autocannon :
+            Weapon==Weapon.Cannon && BlastRound ? BlastCharge.Tank : null;
         // Whether any of our people can see who fired. A round from out of
         // sight shows only where it lands and is heard only as it goes by.
         public readonly bool Seen;
@@ -1273,7 +1275,7 @@ namespace Siltline
             // Ordinary wall strikes chip the shell. A direct hit on an
             // occupant does not also take a bite out of the structure.
             if (!suppressing && wall!=null && (heavy || !hit))
-                Damage(wall,charge!=null ? .16f : heavy ? .049f : .0002f,impact.Ground());
+                Damage(wall,charge==BlastCharge.Tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
             float impactFloor=enemy.FloorHeight;
             if (hit && !enemy.Team.Isolated)
             {
@@ -1284,7 +1286,7 @@ namespace Siltline
                     // armored profile can survive a first hit at full strength.
                     enemy.Wound(false,Ticks,Of(shot.Side),shot.ArmorDamage);
                 }
-                else if (charge!=null && enemy.Team.Stats.Human)
+                else if (charge==BlastCharge.Tank && enemy.Team.Stats.Human)
                 {
                     if (enemy.Mobile) BlastPerson(charge,impact.Ground(),shot.Side,enemy,0,aim,direct:true,head:head);
                 }
@@ -1300,7 +1302,7 @@ namespace Siltline
             {
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
-                Explode(charge,impact.Ground(),shot.Side,wall,impactFloor,hit ? enemy : null);
+                Explode(charge,impact,shot.Side,wall,hit ? enemy : null);
                 return;
             }
             float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : .116f;
@@ -1391,49 +1393,57 @@ namespace Siltline
         internal void Blast(Grenade round,Structure building)
         {
             var at=round.Landing.Ground();
-            float floor=building!=null ? round.Landing.y-Map.Elevation(at)-.12f : 0;
             Damage(building,.045f,at);
             if (building==null) DamageFreight(at);
-            Explode(BlastCharge.Grenade,at,round.Side,building,floor);
+            Explode(BlastCharge.Grenade,round.Landing,round.Side,building);
         }
 
-        void Explode(BlastCharge charge,Vector2 at,int side,Structure building,float floor=0,Person struck=null)
+        void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null)
         {
-            bool tank=charge==BlastCharge.Tank;
+            var at=impact.Ground();
+            bool shell=charge==BlastCharge.Tank || charge==BlastCharge.Autocannon;
+            float start=Mathf.Max(impact.y,Map.Elevation(at)+.6f);
             var area=Nearby(at,charge.PressureRadius);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
                 if (p==struck || !p.Mobile || p.Team.Isolated) continue;
-                if (tank && (p.Team.Side==side || !p.Team.Stats.Human)) continue;
                 if ((p.Inside ? p.Building : null)!=building) continue;
-                // A window strike doesn't reach the hall or the floor above.
-                if (building!=null && charge!=BlastCharge.Mortar &&
-                    (Mathf.Abs(floor-p.FloorHeight)>FloorTolerance || tank && !p.AtPost)) continue;
-                var delta=(tank ? p.Aperture : p.Position)-at;
+                var delta=p.Position-at;
                 float d2=delta.sqrMagnitude;
                 if (d2>=charge.PressureRadius*charge.PressureRadius) continue;
-                float d=Mathf.Sqrt(d2);
-                if (!p.Team.Stats.Human)
+                float floor=p.Inside && building.CanAdapt ? Map.Natural(building.Center)+p.FloorHeight :
+                    Map.Elevation(p.Position)+p.FloorHeight;
+                // A window burst follows the floor it struck, even if the target has moved.
+                if (building!=null && charge!=BlastCharge.Mortar && (shell && !p.AtPost ||
+                    Mathf.Abs(impact.y-floor-(shell ? FloorTolerance : .12f))>FloorTolerance)) continue;
+                bool human=p.Team.Stats.Human;
+                float body=floor+(human ? .8f : 1.5f);
+                float dy=impact.y-body;
+                float d=Mathf.Sqrt(d2+dy*dy);
+                if (d>=charge.PressureRadius) continue;
+                if (!human)
                 {
-                    BlastVehicle(charge,at,side,p,d);
+                    BlastVehicle(charge,at,start,side,p,d,body);
                     continue;
                 }
-                BlastPerson(charge,at,side,p,d,d>.001f ? delta/d : -p.Facing);
+                bool clear=p.Inside || Map.ClearViewAt(at,start,p.Position,body);
+                BlastPerson(charge,at,side,p,d,d2>.000001f ? delta.normalized : -p.Facing,clear);
             }
         }
 
         void BlastPerson(BlastCharge charge,Vector2 at,int side,Person p,float distance,Vector2 away,
-            bool direct=false,bool head=false)
+            bool clear=true,bool direct=false,bool head=false)
         {
             float d=Mathf.Max(1.2f,distance);
             float impulse=Mathf.Max(0,1-distance/charge.Core);
             bool inside=p.Inside;
-            bool clear=direct || inside || Map.ClearView(at,.6f,p.Position,.8f);
-            float pressure=(1.5f+.5f*impulse)*(1-distance/charge.PressureRadius);
+            float fraction=distance/charge.PressureRadius;
+            bool light=charge==BlastCharge.Autocannon;
+            float pressure=light ? .47f*(1-fraction*fraction) : (1.5f+.5f*impulse)*(1-fraction);
             p.Suppress(at,clear ? pressure : pressure*.2f,Ticks);
-            if (distance<25) p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.25f);
+            if (!light && distance<25) p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.25f);
             if (!clear || distance>charge.FragmentRadius) return;
 
             // Sample posture before the pressure front knocks the person flat.
@@ -1457,18 +1467,20 @@ namespace Siltline
                 p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks);
         }
 
-        void BlastVehicle(BlastCharge charge,Vector2 at,int side,Person p,float distance)
+        void BlastVehicle(BlastCharge charge,Vector2 at,float start,int side,Person p,float distance,float body)
         {
             bool armored=Profile.Armored(p.Team.Role);
+            if (charge==BlastCharge.Autocannon && armored) return;
+            float range=charge==BlastCharge.Grenade || charge==BlastCharge.Autocannon ? charge.FragmentRadius :
+                armored ? 2.5f : 8;
+            if (distance>=range || !Map.ClearViewAt(at,start,p.Position,body)) return;
             if (charge==BlastCharge.Grenade)
             {
-                if (distance>=charge.FragmentRadius || !p.Inside && !Map.ClearView(at,1.5f,p.Position,1.5f)) return;
                 if (armored || Roll()<(distance<2 ? .96f : .68f)) p.Wound(false,Ticks,Of(side));
                 return;
             }
-            float range=armored ? 2.5f : 8;
             float d=Mathf.Max(1.2f,distance);
-            if (d<range && Roll()<(armored ? .18f : .7f)*(1-d/range)) p.Wound(false,Ticks,Of(side));
+            if (Roll()<(armored ? .18f : .7f)*(1-d/range)) p.Wound(false,Ticks,Of(side));
         }
     }
 }

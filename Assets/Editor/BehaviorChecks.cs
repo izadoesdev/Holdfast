@@ -28,6 +28,7 @@ namespace Siltline.Editor
             InfantryBursts(flat,start);
             TeamRoles(flat,start);
             FlightTiming(flat,start);
+            ShellImpacts(flat,start);
             BlastRecovery(flat,start);
             Priorities(flat,start);
             OpenGround(flat,start);
@@ -634,6 +635,41 @@ namespace Siltline.Editor
             game.Tick();
             Check(tank.Injuries==8 && tank.DamageTick==shot.LandingTick,"hit did not resolve on arrival");
             Check(tank.ImpactWeapon==shot.Weapon && tank.ImpactDirection.x>.9f,"missing directional impact cue");
+        }
+
+        static void ShellImpacts(Vale flat,Vector2 at)
+        {
+            foreach (var weapon in new[]{Weapon.Cannon,Weapon.Autocannon})
+            {
+                var game=new Skirmish(flat);
+                var squad=game.StageCheck(-1,Role.Line,at).People;
+                var friendly=game.StageCheck(1,Role.Line,at).Leader;
+                var point=at.World(game.Map.Elevation(at));
+                var muzzle=point+Vector3.left*20+Vector3.up*2;
+                var target=squad[0];
+                target.Position=target.Previous=at+Vector2.right;
+                friendly.Position=friendly.Previous=at-Vector2.right;
+                var far=squad[1];
+                far.Position=far.Previous=at+Vector2.up*60;
+                bool tank=weapon==Weapon.Cannon;
+                var miss=new Shot(muzzle,point,1,game.Ticks,false,true,weapon,Strike.Ground,blastRound:tank);
+                game.Impact(miss,target,null,false);
+                foreach (var p in new[]{target,friendly})
+                {
+                    var motion=new Motion(p,1,game.Ticks);
+                    Check(p.Strain>0 && (motion.Diving || !p.Mobile) &&
+                        (!tank || motion.InjuryTick==game.Ticks),weapon+" close miss left exposed infantry untouched");
+                }
+                Check(far.Strain==0 && far.Injuries==0,weapon+" blast followed the squad beyond the impact");
+
+                game=new Skirmish(flat);
+                target=game.StageCheck(-1,Role.Line,at).Leader;
+                target.Previous=target.Position=at;
+                var hit=new Shot(muzzle,point+Vector3.up,1,game.Ticks,true,true,weapon,Strike.Person,blastRound:tank);
+                game.Impact(hit,target,null,false);
+                Check(target.Injuries==1 && target.InjuryTick==game.Ticks &&
+                    (tank ? !target.Mobile : target.Strain==0),weapon+" direct hit was skipped or also took splash");
+            }
         }
 
         static void BlastRecovery(Vale flat,Vector2 at)

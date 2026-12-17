@@ -565,7 +565,7 @@ namespace Siltline
             var at=round.Landing.Ground();
             if (building!=null) Damage(building,.24f,at);
             else DamageFreight(at);
-            Explode(BlastCharge.Mortar,at,round.Side,building);
+            Explode(BlastCharge.Mortar,round.Landing,round.Side,building);
         }
     }
 }
