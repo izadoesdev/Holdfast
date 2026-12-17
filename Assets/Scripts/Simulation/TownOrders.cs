@@ -405,12 +405,17 @@ namespace Siltline
         bool OpenStation(Town town,Vector2 point,Vector2? failed)
         {
             if (!town.Contains(point) || failed.HasValue && SameGoal(point,failed.Value) || ArmourCovers(point)) return false;
+            return ClearOfBuildings(point,0);
+        }
+
+        bool ClearOfBuildings(Vector2 point,float margin)
+        {
             // The planning map predates new works. Only exclude known footprints.
             for (int i=0;i<buildings.Count;i++)
             {
                 var b=buildings[i];
                 if ((b.BuiltBy==0 || b.BuiltBy==own.Side || b.Service?.Seen==true) &&
-                    !b.Collapsed && b.Contains(point)) return false;
+                    !b.Collapsed && b.Contains(point,margin)) return false;
             }
             return true;
         }
@@ -928,25 +933,39 @@ namespace Siltline
             {
                 if (g.Pending || Engaged(g,now) || !CanTask(g,now,500,false)) continue;
                 int index=TownChoice(g,true);
-                ++townSupport[index];
                 var town=towns[index];
-                var point=town.Center+(home-town.Center).normalized*13;
                 var (_,house,window,_)=townReports[index];
-                if (house!=null)
+                if (house!=null && CoveringHouse(g,index)) { ++townSupport[index]; continue; }
+                var failed=FailedMove(g);
+                var offset=(home-town.Center).normalized*13;
+                // The usual rear station is also where we build the forward base.
+                // Try a sighted angle first, then sweep the flag clear of the apron.
+                int angles=house!=null ? 3 : 0;
+                for (int turn=0;turn<angles+8;turn++)
                 {
-                    if (CoveringHouse(g,index)) continue;
-                    for (int turn=0;turn<3;turn++)
-                    {
-                        var at=house.Port(window)+Turn(house.Facing(window),turn==0 ? 0 : turn==1 ? 45 : -45)*32;
-                        if (map!=null && !map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,6) ||
-                            !Watches(index,at,g)) continue;
-                        point=at;
-                        break;
-                    }
+                    bool watch=turn<angles;
+                    var at=watch ? house.Port(window)+Turn(house.Facing(window),turn==0 ? 0 : turn==1 ? 45 : -45)*32 :
+                        town.Center+Turn(offset,(turn-angles)*45);
+                    if (map!=null && !map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,watch ? 6 : 12) ||
+                        failed.HasValue && SameGoal(at,failed.Value) || !ClearArmourStation(at) ||
+                        watch && !Watches(index,at,g)) continue;
+                    ++townSupport[index];
+                    Task(g,new Direction(g.Id,at,"Support town"),now,500);
+                    break;
                 }
-                if (map!=null && !map.Routes.NearestReachable(g.Position,point,Travel.Wheel,out point,12)) continue;
-                Task(g,new Direction(g.Id,point,"Support town"),now,500);
             }
+        }
+
+        bool ClearArmourStation(Vector2 at)
+        {
+            foreach (var site in own.Sites)
+            {
+                if (site.Lost) continue;
+                float gap=site.Plan.Radius+Production.VehicleRadius;
+                if (site.Type==Works.ForwardBase) gap+=Production.VehicleRadius;
+                if ((site.Position-at).sqrMagnitude<gap*gap) return false;
+            }
+            return ClearOfBuildings(at,RoadUser.HalfWidth);
         }
 
 #if UNITY_EDITOR

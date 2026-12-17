@@ -187,6 +187,8 @@ namespace Siltline
         bool rebuilding;
         int now, retryConstruction, failedBuilds;
         readonly int[] purchaseAfter=new int[Profile.Roster.Length];
+        Site blockedArmourExit;
+        int retryArmourExit;
         readonly int[] roster=new int[Profile.Roster.Length];
         static readonly Role[] vehicleMix={Role.Tank,Role.Warden,Role.IFV,Role.AFV};
         static readonly Works[] rebuildOrder={Works.Research,Works.ForwardBase,Works.Clinic};
@@ -461,9 +463,13 @@ namespace Siltline
             nextVisit=(nextVisit+1)%patrol.Count;
             return true;
         }
-        public void PurchaseResult(Role role,string error,int tick)
+        public void PurchaseResult(Role role,string error,int tick,Site blockedExit=null)
         {
             if (error!=null) purchaseAfter[(int)role]=tick+300;
+            if (blockedExit==null || towns.Count==0 || !Profile.Armored(role)) return;
+            // A refund empties the queue, making the same blocked gate look ideal again.
+            blockedArmourExit=blockedExit;
+            retryArmourExit=tick+2*Production.RefundSeconds*Production.TicksPerSecond;
         }
         Vector2 objective;
         public readonly List<Direction> Orders = new List<Direction>();
@@ -1050,7 +1056,7 @@ namespace Siltline
 
         // One queue per FOB. Prefer a short trip to the current front, but
         // send the next order elsewhere if that queue is backed up or threatened.
-        int ReinforcementBase()
+        int ReinforcementBase(Site avoid=null)
         {
             int choice=-1;
             float best=float.PositiveInfinity;
@@ -1058,7 +1064,7 @@ namespace Siltline
             for (int i=0;i<own.Sites.Count;i++)
             {
                 var site=own.Sites[i];
-                if (site.Lost || site.Type!=Works.ForwardBase) continue;
+                if (site.Lost || site.Type!=Works.ForwardBase || avoid!=null && (site==avoid || site.Capture>0)) continue;
                 int waiting=own.QueueDepth(site);
                 if (waiting>=own.QueueLimit) continue;
                 float cost=Vector2.Distance(target,site.Position)+waiting*60+(site.Capture>0 ? 1000 : 0);
@@ -1420,6 +1426,11 @@ namespace Siltline
             if (!own.OpenCountry && crews<2 && backlogWork && minutes>5) Offer(Role.Engineer,46);
             if (recruit.HasValue)
             {
+                if (Profile.Armored(recruit.Value) && now<retryArmourExit && own.Sites[depot]==blockedArmourExit)
+                {
+                    int alternate=ReinforcementBase(blockedArmourExit);
+                    if (alternate>=0) depot=alternate;
+                }
                 if (depot!=own.DeploymentBase) Orders.Add(Direction.Base(depot));
                 Orders.Add(Direction.Recruit(recruit.Value));
             }

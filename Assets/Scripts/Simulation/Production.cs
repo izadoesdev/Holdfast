@@ -325,7 +325,7 @@ namespace Siltline
                                 item.Request.Due=Ticks+Production.RefundSeconds*Production.TicksPerSecond;
                                 item.Request.Waiting=item.BlockReason+" · retrying";
                             }
-                            Planner(f)?.PurchaseResult(item.Role,"Blocked",Ticks);
+                            Planner(f)?.PurchaseResult(item.Role,"Blocked",Ticks,needsSlot ? null : item.Source);
                         }
                         continue;
                     }

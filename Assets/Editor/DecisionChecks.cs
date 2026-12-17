@@ -112,6 +112,7 @@ namespace Siltline.Editor
             TownRegroup(vale,field);
             VacatedHouse(vale,field);
             TownEngineering(vale,field);
+            TownArmour(vale,field);
             BaseGuns(vale);
             ForwardWorks(vale,field);
             LostBuilders(vale);
@@ -1803,6 +1804,39 @@ namespace Siltline.Editor
             Register(desk,field,Role.AntiArmor,staffed.Center,1501);
             ai.Think(desk,1501,reviewField:false);
             Require(ai.Fortifying==staffed,"The gun pit went to a full rifle section ahead of a crew that fits");
+        }
+
+        static void TownArmour(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var home=vale.Size.Mirror(vale.home);
+            var force=new Force(-1,home,"Test",0){ Personnel=30,Supplies=500 };
+            var forward=new Site { Side=-1,Type=Works.ForwardBase,Position=Vector2.MoveTowards(town.Center,home,15) };
+            force.Sites.Add(forward);
+            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=home });
+            ResearchChecks.Unlock(force,Role.IFV);
+            var desk=new CommandPost();
+            foreach (var role in new[]{Role.Engineer,Role.Line,Role.Guard,Role.AntiArmor,Role.AFV})
+                Register(desk,field,role,home,1);
+            force.Count=desk.Units.Count;
+            var ai=new Commander(force,vale.relays,towns:new[]{town});
+            bool OrdersAt(int tick,int index)
+            {
+                ai.Think(desk,tick,reviewField:false);
+                return ai.Orders.Exists(d=>d.Kind==Directive.Base && d.Building==index) &&
+                    ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.IFV);
+            }
+            Require(OrdersAt(1,1),"Researched IFV not offered at the nearby town base");
+            force.SelectBase(1);
+            ai.PurchaseResult(Role.IFV,"Blocked",2,forward);
+            Require(OrdersAt(302,0) && force.DeploymentBase==1,"Armour retried the blocked exit or changed the base during planning");
+            force.SelectBase(0);
+            Require(OrdersAt(1203,1),"A cleared forward base stayed excluded");
+
+            var vehicle=Register(desk,field,Role.IFV,home,1203);
+            ai.Think(desk,1203,false);
+            Require(ai.Orders.Exists(d=>d.Group==vehicle.Id && d.Reason=="Support town" && town.Contains(d.Point) &&
+                (d.Point-forward.Position).magnitude>forward.Plan.Yard),"IFV parked on the town FOB apron");
         }
 
         static void BaseGuns(Vale vale)
