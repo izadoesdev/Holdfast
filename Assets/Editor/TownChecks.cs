@@ -234,6 +234,12 @@ namespace Siltline.Editor
             Require(history.Strength[end]==(42,180) && history.Strength[0]==(188,34),
                 "control failed to cross the map in both directions");
             reports.Clear();
+            reports.Add((0,188));
+            reports.Add((0,156));
+            reports.Add((0,-180));
+            Require(history.Survey(cost,ref reports) && history.Strength[end]==(42,34) &&
+                history.Strength[0]==(188,180),"moving one report left its old influence or displaced a stationary source");
+            reports.Clear();
             reports.Add((0,156));
             history.Survey(cost,ref reports);
             Require(history.Strength[end]==(10,0) && history.Strength[0]==(156,0),
@@ -250,6 +256,7 @@ namespace Siltline.Editor
             history.Apply(fronts);
             reports.Clear();
             reports.Add((end,-180));
+            Require(!history.Survey(cost,ref reports),"unchanged reports restarted the frontier fade");
             reports.Add((0,160));
             history.Survey(cost,ref reports);
             history.Apply(fronts,.5f);

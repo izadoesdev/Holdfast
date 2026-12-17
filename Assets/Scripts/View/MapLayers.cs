@@ -81,7 +81,7 @@ namespace Siltline
             readonly (byte own,byte foe)[] sources, forward;
             readonly (byte own,byte foe)[] claims;
             internal readonly (byte own,byte foe)[] Strength;
-            internal List<(int cell,int strength)> Seeds=new(256);
+            List<(int cell,int strength)> previous=new(256);
 
             internal ControlHistory(int width,int height,ControlHistory sharedField=null)
             {
@@ -107,29 +107,38 @@ namespace Siltline
                 System.Array.Clear(refresh,0,refresh.Length);
                 System.Array.Clear(forward,0,forward.Length);
                 System.Array.Clear(Strength,0,Strength.Length);
-                foreach (var (cell,_) in Seeds) sources[cell]=default;
-                Seeds.Clear();
+                foreach (var (cell,_) in previous) sources[cell]=default;
+                previous.Clear();
             }
 
             int RunAt(int cell) => cell/across*runs+cell%across/Run;
 
-            internal void Survey(byte[] cost,ref List<(int cell,int strength)> seeds)
+            internal bool Survey(byte[] cost,ref List<(int cell,int strength)> seeds)
             {
-                foreach (var (cell,_) in Seeds)
+                // A moving report affects its old and new cells. Reordering can
+                // mark extra runs, but a stationary source needn't start a sweep.
+                bool changed=false;
+                int count=Mathf.Max(previous.Count,seeds.Count);
+                for (int i=0;i<count;i++)
                 {
-                    sources[cell]=default;
-                    dirty[RunAt(cell)]=true;
+                    if (i<previous.Count && i<seeds.Count && previous[i]==seeds[i]) continue;
+                    if (i<previous.Count) dirty[RunAt(previous[i].cell)]=true;
+                    if (i<seeds.Count) dirty[RunAt(seeds[i].cell)]=true;
+                    changed=true;
                 }
+                if (!changed) return false;
+                // Several reports can share a cell. Keep the strongest remaining one.
+                foreach (var (cell,_) in previous) sources[cell]=default;
                 foreach (var (cell,strength) in seeds)
                 {
                     ref var s=ref sources[cell];
                     if (strength>0) s.own=(byte)Mathf.Max(s.own,strength);
                     else s.foe=(byte)Mathf.Max(s.foe,-strength);
-                    dirty[RunAt(cell)]=true;
                 }
-                (seeds,Seeds)=(Seeds,seeds);
+                (seeds,previous)=(previous,seeds);
                 Spread(1,cost,sources,forward);
                 Spread(-1,cost,forward,Strength);
+                return true;
             }
 
             void Spread(int direction,byte[] cost,(byte own,byte foe)[] input,(byte own,byte foe)[] output)
@@ -302,14 +311,6 @@ namespace Siltline
             }
         }
 
-        bool SameSeeds(List<(int cell,int strength)> previousSeeds)
-        {
-            if (seeds.Count!=previousSeeds.Count) return false;
-            for (int i=0;i<seeds.Count;i++)
-                if (seeds[i]!=previousSeeds[i]) return false;
-            return true;
-        }
-
         // Clamp both ends of a fade before deciding whether the visible field changed.
         internal readonly struct ControlFlag
         {
@@ -477,9 +478,7 @@ namespace Siltline
                     if (town.Owner!=0 && !town.Contested)
                         Presence(town.Center,Town.Radius+Skirmish.PresenceReach,town.Owner==Game.Viewer);
                 }
-            if (SameSeeds(history.Seeds)) return force;
-            history.Survey(crossingCost,ref seeds);
-            return true;
+            return history.Survey(crossingCost,ref seeds) || force;
         }
 
         internal void GroundControl()
