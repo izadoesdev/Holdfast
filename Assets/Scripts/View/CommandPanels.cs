@@ -1974,7 +1974,8 @@ namespace Siltline
             var member=g.Stats.Member(index);
             FacePortrait(frame,g,index);
             Block(frame.x,frame.yMax-3,frame.width,3,StatusTint(p));
-            Hitbox(frame,Action.Frame,"Back to the unit   F");
+            if (p.CanFollow && !play.Following && Hitbox(frame,Action.Inspect,"Follow this soldier   I",index))
+                Border(frame,amber);
             StationButton(new Rect(frame.x,frame.yMax+5,frame.width,34),"Unit   F",Action.Frame,0,paper,"Back to the unit   F");
             float left = r.x+120;
             Text(Upper(p.Grade),left,r.y+22,20,white,Type.Heavy,spacing:.6f,max:54);

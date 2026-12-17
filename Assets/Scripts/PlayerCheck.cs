@@ -7344,8 +7344,12 @@ namespace Siltline
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             for (int i=0;i<6;i++) yield return null;
             Require(!field.Following ? null : "panning did not end following");
+            yield return Click(mouse,hud.ControlCenter(Action.Inspect,2),sameFrame:true);
+            Require(field.Following && field.SelectedPerson==2 && field.First==first && first.Issued==issued ?
+                null : "The portrait did not resume following the inspected soldier");
             Debug.Log($"ZOOM following: a name looks once, I rides along, the wheel zooms on the person ({off:F1} m off), panning ends it; started at {rider}");
-            field.Act(Action.Frame);
+            yield return Click(mouse,hud.ControlCenter(Action.Frame));
+            Require(!field.Following && field.SelectedPerson<0 && field.First==first ? null : "Unit did not return to the squad");
 
             // A key held across a change of window focus must not keep the view
             // moving: its release may have gone to another app.
@@ -8010,6 +8014,7 @@ namespace Siltline
                 {
                     int leader=squad.LeaderSlot;
                     Need(leader!=0 && squad.Reports[leader].CanFollow,"missing reported handover");
+                    Need(!hud.HasPanelControl(Action.Inspect,0),"A fallen soldier's portrait still offered Follow");
                     field.Act(Action.Group,squad.Id);
                     if (!hud.UnitDetails) field.Act(Action.ToggleUnit);
                     yield return Frames(3);
