@@ -106,7 +106,7 @@ namespace Siltline
             field.Act(Action.Pause);
             var game=field.Game;
             Require(game.Map.Layout.Id==District.RedSalt ? null : "Free Towns replay did not start on Red Salt");
-            CheckOpeningRoster(game);
+            game.CheckOpeningRoster();
             var town=game.Towns[0];
             game.StageCheck(1,Role.Line,town.Center);
             var bus=game.StageCheck(1,Profile.FieldBus,town.Center+Vector2.right*6);

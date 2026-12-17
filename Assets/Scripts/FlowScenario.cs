@@ -231,7 +231,7 @@ namespace Siltline
             {
                 Check(field.Game.Rules.FreeTowns==(read==0),"faction lost on deploy or restart");
                 Check(field.Game.Map.Layout.Id==District.RedSalt,"wrong district on deploy or restart");
-                PlayerCheck.CheckOpeningRoster(field.Game);
+                field.Game.CheckOpeningRoster();
                 var focus=field.Rig.Focus;
                 Input(Key.D);
                 yield return null;

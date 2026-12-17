@@ -39,7 +39,7 @@ namespace Siltline.Editor
 
         static void Opening(Skirmish game)
         {
-            PlayerCheck.CheckOpeningRoster(game);
+            game.CheckOpeningRoster();
             var map=game.Map;
             foreach (var f in game.Armies)
             {

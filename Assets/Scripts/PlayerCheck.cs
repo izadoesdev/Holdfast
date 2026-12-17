@@ -295,20 +295,7 @@ namespace Siltline
             var enemy=(game.Rival.Sites[0].Position-game.Company.Sites[0].Position).normalized;
             Require(Vector2.Dot(heading,enemy)>.99999f ? null :
                 $"{game.Map.Layout.Name} opening camera faces {heading}, expected {enemy}");
-            CheckOpeningRoster(game);
-        }
-
-        internal static void CheckOpeningRoster(Skirmish game)
-        {
-            foreach (var army in game.Armies)
-            {
-                int side=army.Side;
-                var units=game.Sections(side);
-                bool assault=game.Rules.Mode==BattleMode.Breakthrough && side==1;
-                Require(units.Count==(assault ? 4 : 3) && (!assault || units[3].Role==Role.Line) &&
-                    units[0].Role==Role.Line && units[1].Role==Role.Line && units[2].Role==Role.Hauler
-                    ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
-            }
+            game.CheckOpeningRoster();
         }
 
         IEnumerator RunScenario()
@@ -9075,6 +9062,18 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
+        internal void CheckOpeningRoster()
+        {
+            foreach (var army in Armies)
+            {
+                var units=Sections(army.Side);
+                bool assault=Rules.Mode==BattleMode.Breakthrough && army.Side==1;
+                if (units.Count!=(assault ? 4 : 3) || assault && units[3].Role!=Role.Line ||
+                    units[0].Role!=Role.Line || units[1].Role!=Role.Line || units[2].Role!=Role.Hauler)
+                    throw new InvalidOperationException($"Incorrect {Rules.Mode} opening for {army.Side} on {Map.Layout.Name}");
+            }
+        }
+
         internal (int fresh,int sent,int slots) RollCallCounts
         {
             get
