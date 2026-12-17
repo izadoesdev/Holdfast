@@ -8,6 +8,7 @@ namespace Siltline
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townSupport;
         readonly Group[] townGuards;
+        readonly Dictionary<int,int> reliefSince=new();
         readonly Dictionary<int,Sighting> townContacts=new();
         readonly (Vector2? approach,Structure house,int window,bool live)[] townReports;
         // Use the first secure town as the next base, with an outpost at its edge.
@@ -72,7 +73,7 @@ namespace Siltline
         bool Challenged(Town town) => town.Contested || town.Claimant==-own.Side;
 
         bool NeedsSecondSection(int index) => townGuards[index]!=null && townPosts[index]==1 &&
-            (Challenged(towns[index]) || townReports[index].approach.HasValue);
+            (Challenged(towns[index]) || townGuards[index].PinnedDown || townReports[index].approach.HasValue);
 
         // A roll call may overtake a map marker. Fuse by observation time so
         // late packets can't put someone back in a house they already left.
@@ -169,7 +170,7 @@ namespace Siltline
                 foreach (var g in reports.Units)
                 {
                     // If both sections are short, send one back at a time.
-                    if (g==guard || !TownSection(g.Role) || g.Pending || g.Entry.Active || StalledEntry(g) ||
+                    if (g==guard || !TownSection(g.Role) || g.Pending || g.PinnedDown || g.Entry.Active || StalledEntry(g) ||
                         !CanRelieve(g,tick,guard.LowAmmo && g.Id<guard.Id)) continue;
                     if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard))) return false;
                 }
@@ -177,6 +178,8 @@ namespace Siltline
             }
             return false;
         }
+
+        Vector2 Departure(Group g) => g.Garrison>=0 && g.Garrison<buildings.Count ? buildings[g.Garrison].Door : g.Position;
 
         // The leader may take any surviving window. A doorstep inside the
         // circle alone doesn't guarantee that the last guard keeps scoring.
@@ -193,8 +196,7 @@ namespace Siltline
         {
             if (!TownPost(town,b) || Blocked(g,b) || ArmourCovers(b.Door)) return false;
             if (map==null) return true;
-            var from=g.Garrison>=0 && g.Garrison<buildings.Count ? buildings[g.Garrison].Door : g.Position;
-            return map.Routes.Nearest(from,Travel.Foot,out var start,4) && map.Routes.Reachable(start,b.Door,Travel.Foot);
+            return map.Routes.Nearest(Departure(g),Travel.Foot,out var start,4) && map.Routes.Reachable(start,b.Door,Travel.Foot);
         }
 
         bool Watches(int index,Vector2 from,float height,Structure post=null)

@@ -1321,24 +1321,37 @@ namespace Siltline
             return false;
         }
 
-        Vector2 RecoveryPoint(Group g,bool stock)
+        Vector2? RecoveryPoint(Group g,bool stock,bool lastGuard)
         {
-            var chosen=own.Depot;
+            Vector2 start=default;
+            if (lastGuard && map!=null && !map.Routes.Nearest(Departure(g),Travel.Foot,out start,4)) return null;
+            Vector2? chosen=null;
             float nearest=float.MaxValue;
             foreach (var site in own.Sites)
             {
                 if (site.Lost || site.Capture>0) continue;
-                if (g.Dead>0 && site.Type==Works.ForwardBase && (!stock || HasStores(site,g.Stats.RoundCost)))
-                { chosen=site; break; }
                 bool clinic=site.Type==Works.Clinic;
                 if (stock ? !HasStores(site,g.Stats.RoundCost) :
                     site.Type!=Works.ForwardBase && !clinic) continue;
+                var at=ApproachSite(site);
+                if (lastGuard && map!=null)
+                {
+                    int reach=stock ? own.ResupplyReach : own.CareReach(site);
+                    if (!map.Routes.NearestReachable(start,at,Travel.Foot,out at,5) ||
+                        (at-site.Position).sqrMagnitude>=reach*reach) continue;
+                }
+                if (g.Dead>0 && site.Type==Works.ForwardBase) return at;
                 float score=(site.Position-g.Position).sqrMagnitude*(clinic?.6f:1);
-                if (score<nearest) { nearest=score; chosen=site; }
+                if (score<nearest) { nearest=score; chosen=at; }
             }
-            var direction=(g.Position-chosen.Position).normalized;
-            if (direction==Vector2.zero) direction=ahead;
-            return chosen.Position+direction*(chosen.Plan.Yard+3);
+            if (chosen.HasValue || lastGuard) return chosen;
+            return ApproachSite(own.Depot);
+
+            Vector2 ApproachSite(Site site)
+            {
+                var direction=(g.Position-site.Position).normalized;
+                return site.Position+(direction==Vector2.zero ? ahead : direction)*(site.Plan.Yard+3);
+            }
         }
 
         bool Rebuild()
@@ -2117,7 +2130,19 @@ namespace Siltline
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
                 bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
-                if ((casualties || low) && !recovering.ContainsKey(g.Id) && AwaitRelief(g,reports,tick)) continue;
+                bool delivery=low && supplied.Contains(g.Id);
+                bool lastGuard=(casualties || low) && !recovering.ContainsKey(g.Id) && AwaitRelief(g,reports,tick);
+                if (lastGuard)
+                {
+                    // A truck sent to stand off may never get into transfer range.
+                    // Give relief a grace period, extended under fire or during delivery.
+                    if (!reliefSince.TryGetValue(g.Id,out int since)) reliefSince[g.Id]=since=tick;
+                    int wait=Town.Grace*Production.TicksPerSecond;
+                    if (tick-since<wait || tick-since<2*wait && (delivery || g.PinnedDown || Engaged(g,tick)) ||
+                        low && Covered(g.Position,true,g.Stats.RoundCost)) continue;
+                    delivery=false;
+                }
+                else if (towns.Count>0) reliefSince.Remove(g.Id);
                 // Give each replacement a muster and a roll call. Only a change
                 // in strength buys more time at the yard.
                 if (casualties && !low && recovering.TryGetValue(g.Id,out int due) && Covered(g.Position,false))
@@ -2127,7 +2152,6 @@ namespace Siltline
                     lightDuty.Add(g.Id);
                     casualties=false;
                 }
-                bool delivery=low && supplied.Contains(g.Id);
                 if (casualties || low && (!delivery || g.EmptyAmmo))
                 {
                     assault.Remove(g.Id);
@@ -2138,7 +2162,7 @@ namespace Siltline
                         if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
                         continue;
                     }
-                    var at=RecoveryPoint(g,low);
+                    if (RecoveryPoint(g,low,lastGuard) is not Vector2 at) continue;
                     bool returning=recovering.ContainsKey(g.Id);
                     recovering[g.Id]=tick+300;
                     Task(g,new Direction(g.Id,Around(g,at),"Recover and resupply"),tick,returning?300:100);

@@ -88,6 +88,7 @@ namespace Siltline.Editor
             TownReports(vale,field);
             TownPosts(vale,field);
             TownRelief(vale,field);
+            IsolatedGuard(vale,field);
             OccupiedHouse(vale,field);
             TownEngineering(vale,field);
             ObjectiveArrival(vale,field,false);
@@ -396,6 +397,53 @@ namespace Siltline.Editor
             ai.Think(desk,202,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Group==guard.Id && !town.Contains(ai.Orders[0].Point),
                 "Arrival of relief did not release a guard for resupply");
+        }
+
+        static void IsolatedGuard(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Line,town.Center,1,reserve:0);
+            var truck=Register(desk,field,Role.Hauler,vale.home,1,reserve:100);
+            var force=new Force(-1,vale.home,"Test",0);
+            var ai=new Commander(force,vale.relays,towns:new[]{town});
+            void Review(int tick)
+            {
+                foreach (var member in team.People)
+                {
+                    member.Ammo=0;
+                    team.LocalReports[member.Slot]=new PersonReport(member,tick);
+                }
+                desk.Receive(new RollCall(team,tick),tick);
+                desk.Receive(new RollCall(truck,tick),tick);
+                desk.Units[team.Id].UnderFire=desk.Units[team.Id].PinnedDown=true;
+                ai.Think(desk,tick,false);
+            }
+            int grace=Town.Grace*Production.TicksPerSecond;
+            Review(2);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==truck.Id && !town.Contains(ai.Orders[0].Point),
+                "A pinned guard drew a supply truck into the fight or left without waiting");
+            Review(grace+2);
+            Require(!ai.Orders.Exists(d=>d.Group==team.Id),"A pinned guard left before the resupply attempt could finish");
+            Review(2*grace+2);
+            Require(!ai.Orders.Exists(d=>d.Group==team.Id),"The last guard went to an empty depot");
+            force.Sites[0].Ammo=100;
+            Review(2*grace+102);
+            var pull=ai.Orders.Find(d=>d.Group==team.Id);
+            Require(pull.Kind==Directive.Move && Vector2.Distance(pull.Point,vale.home)<force.ResupplyReach,
+                "A stalled delivery trapped an empty section on the flag");
+            team.Leader.Position=pull.Point;
+            team.Reserve=team.Capacity;
+            foreach (var member in team.People)
+            {
+                member.Ammo=team.Stats.Member(member.Slot).PersonalStores;
+                team.LocalReports[member.Slot]=new PersonReport(member,2*grace+402);
+            }
+            desk.Receive(new RollCall(team,2*grace+402),2*grace+402);
+            ai.Think(desk,2*grace+402,false);
+            Require(ai.Orders.Exists(d=>d.Group==team.Id && d.Point==town.Center),
+                "A resupplied section failed to return to the empty flag");
         }
 
         static void OccupiedHouse(Vale vale,Battlefield field)
