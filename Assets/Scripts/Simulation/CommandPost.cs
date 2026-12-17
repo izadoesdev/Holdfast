@@ -265,6 +265,8 @@ namespace Siltline
             ReviewPending = ReviewPending || first || report.Safe || report.At-g.ReportedAt>=240 ||
                 report.Number!=g.Acknowledged || report.LeaderSlot!=g.LeaderSlot || report.AtPoint!=g.Position || contact!=g.Contact ||
                 report.Working!=g.Busy || report.Paused!=g.WorkPaused || report.Reply!=g.Reply ||
+                report.OnMission!=g.OnMission || report.OnMission &&
+                    (report.MissionTarget!=g.MissionTarget || report.MissionAim!=g.MissionAim) ||
                 report.Garrison!=g.Garrison || report.Held!=g.Held || report.Entry.Active!=g.Entry.Active ||
                 report.Number>=g.Issued && report.Destination!=g.Destination;
             // A crew can discover a blocked approach after acknowledging the order.
@@ -361,6 +363,8 @@ namespace Siltline
             g.Contact = contact;
             g.EnRoute = report.Moving;
             g.OnMission=report.OnMission;
+            g.MissionTarget=report.MissionTarget;
+            g.MissionAim=report.MissionAim;
             g.Acknowledged = report.Number;
             g.Safe = report.Safe;
             g.FieldStation = report.FieldStation;
@@ -385,6 +389,7 @@ namespace Siltline
         public readonly OrderReply Reply;
         public bool Unable => Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp;
         public readonly bool Safe, Surrendered, Moving, Working, Paused, OnMission, FieldStation;
+        internal readonly Vector2 MissionTarget, MissionAim;
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
@@ -407,7 +412,11 @@ namespace Siltline
             Surrendered=s.Surrendered;
             Destination = s.Destination;
             Working = s.Work != null;
-            OnMission=s.Mission!=null;
+            // Corrections can change again while this roll call is in transit.
+            var mission=s.Mission;
+            OnMission=mission!=null;
+            MissionTarget=mission?.Target ?? default;
+            MissionAim=OnMission ? MissionTarget+mission.Offset : default;
             Paused=Working && s.Work.ResumeAt>tick;
             Response = Reply==OrderReply.HeldUp ? "Held up: no way through" : s.Response;
             People = buffer ?? new PersonReport[s.People.Length];

@@ -645,6 +645,7 @@ namespace Siltline
         internal DroneState FlightState;
         internal bool Scouting => FlightState==DroneState.Scouting;
         internal bool OnMission { get; set; }
+        internal Vector2 MissionTarget, MissionAim;
         // While pending this is the request. A reply confirms the actual order,
         // including a refusal that leaves the previous one in effect.
         OrderDetails details;

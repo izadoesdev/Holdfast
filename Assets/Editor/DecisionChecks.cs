@@ -86,6 +86,7 @@ namespace Siltline.Editor
             CheckpointReports(vale,field,false);
             CheckpointReports(vale,field,true);
             OutpostReports(vale);
+            MortarReports(field);
             TownReports(vale,field);
             TownArrival(vale,field);
             TownPosts(vale,field);
@@ -390,6 +391,32 @@ namespace Siltline.Editor
             desk.ConfirmSurrender(new(){516},at,2527,2527);
             ai.Think(desk,2527,false,reviewField:false);
             Require(ai.GunNear(away) && !ai.GunNear(at),"Surrender cleared the wrong survey after replacement");
+        }
+
+        static void MortarReports(Battlefield field)
+        {
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Mortar,field.Yard,1);
+            var g=desk.Units[team.Id];
+            var flag=new Town(field,2).Center;
+            team.Mission=new FireMission { Target=flag, Offset=Vector2.left*30 };
+            var first=new RollCall(team,2);
+            team.Mission.Offset=Vector2.right*20;
+            var correction=new RollCall(team,3);
+            desk.ReviewPending=false;
+            desk.Receive(first,4);
+            Require(desk.ReviewPending && g.OnMission && g.MissionTarget==flag && g.MissionAim==flag+Vector2.left*30,
+                "A correction in transit changed the original mortar warning");
+            desk.ReviewPending=false;
+            team.Mission=null;
+            desk.Receive(correction,5);
+            Require(desk.ReviewPending && g.OnMission && g.MissionAim==flag+Vector2.right*20,
+                "An undelivered ceasefire cleared the corrected aim");
+            desk.ReviewPending=false;
+            desk.Receive(new RollCall(team,6),7);
+            desk.Receive(first,8);
+            Require(desk.ReviewPending && !g.OnMission && g.MissionTarget==default && g.MissionAim==default,
+                "A late mission report renewed a completed bombardment");
         }
 
         static void ReportPost(Group guard,Structure house,int tick,int post=0)

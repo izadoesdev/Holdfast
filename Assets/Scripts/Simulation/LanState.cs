@@ -50,7 +50,8 @@ namespace Siltline
                 h.Add(call.Id); h.Add(call.Number); h.Add(call.At); h.Add(call.LeaderSlot);
                 h.Order(call.Accepted); h.Add((int)call.Reply);
                 h.Add(call.Safe); h.Add(call.Surrendered); h.Add(call.Working); h.Add(call.Paused);
-                h.Add(call.OnMission); h.Add(call.FieldStation); h.Add(call.AtPoint); h.Add(call.Destination);
+                h.Add(call.OnMission); h.Add(call.MissionTarget); h.Add(call.MissionAim);
+                h.Add(call.FieldStation); h.Add(call.AtPoint); h.Add(call.Destination);
                 h.Add(Skirmish.LanHash.MemberReports(call.People));
             }
             return h.Value;
@@ -358,6 +359,7 @@ namespace Siltline
                 Add(s.Surrendered); Add(s.BreakingSince); Add(s.EntryLostUntil); Add(s.Reserve); Add(s.TransferUntil);
                 Add(g.Issued); Add(g.Acknowledged); Add(g.ReportedAt); Add(g.Position); Add(g.Destination);
                 Add(g.Garrison); Add(g.Present); Add(g.Dead); Add(g.Busy); Add(g.EnRoute); Add((int)g.Reply);
+                Add(g.OnMission); Add(g.MissionTarget); Add(g.MissionAim);
                 Add(g.Contact); Add(g.UnderFire); Add(g.PinnedDown); Add(g.LastFireReport);
                 Order(g.Details); Order(s.Accepted);
                 Add(s.LastOrder); Add(s.LastReceived); Add(s.NextReport); Add(s.FreeChannel); Add(s.Radio);
