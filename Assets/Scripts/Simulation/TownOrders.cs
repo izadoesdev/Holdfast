@@ -10,6 +10,7 @@ namespace Siltline
         readonly Group[] townGuards;
         readonly Dictionary<int,int> reliefSince=new();
         readonly Dictionary<int,Sighting> townContacts=new();
+        readonly List<int> expiredContacts=new();
         readonly (Vector2? approach,Structure house,int window,bool live)[] townReports;
         // Use the first secure town as the next base, with an outpost at its edge.
         static readonly Step[] townProgram =
@@ -93,10 +94,13 @@ namespace Siltline
         // late packets can't put someone back in a house they already left.
         void ReadTownReports()
         {
-            townContacts.Clear();
+            expiredContacts.Clear();
+            foreach (var seen in townContacts.Values)
+                if (now-seen.At>=PressureMemory || desk.Surrendered(seen.Key)) expiredContacts.Add(seen.Key);
+            foreach (int key in expiredContacts) townContacts.Remove(key);
             void Note(Sighting seen)
             {
-                if (!seen.Stats.Human || seen.At<0 || now-seen.At is <0 or >=450 || desk.Surrendered(seen.Key)) return;
+                if (seen.At<0 || now-seen.At is <0 or >=PressureMemory || desk.Surrendered(seen.Key)) return;
                 if (!townContacts.TryGetValue(seen.Key,out var old) || old.At<seen.At)
                     townContacts[seen.Key]=seen;
             }

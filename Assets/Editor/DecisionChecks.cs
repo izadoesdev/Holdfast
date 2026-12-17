@@ -90,6 +90,7 @@ namespace Siltline.Editor
             TownRelief(vale,field);
             IsolatedGuard(vale,field);
             OccupiedHouse(vale,field);
+            VacatedHouse(vale,field);
             TownEngineering(vale,field);
             ForwardWorks(vale,field);
             ObjectiveArrival(vale,field,false);
@@ -498,6 +499,39 @@ namespace Siltline.Editor
                 Require(ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==far.Center,
                     faction+" held relief at an expired contact");
             }
+        }
+
+        static void VacatedHouse(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            var house=new Structure(0,"Farm","House",town.Center+Vector2.up*11,0,3.7f,new Routes(),town.Center);
+            var force=new Force(-1,vale.home,"Test",0){ Supplies=300 };
+            force.Sites.Add(new Site { Side=-1,Type=Works.Research,Position=vale.home });
+            var desk=new CommandPost();
+            var team=Register(desk,field,Role.Line,town.Center,1);
+            Register(desk,field,Role.Engineer,vale.home,1);
+            var ai=new Commander(force,vale.relays,new[]{house},towns:new[]{town});
+            Sighting Seen(int key,int tick,Vector2 point) => new(key,tick,"Window",point,Vector2.down,Role.Line);
+            desk.Receive(Seen(501,5,house.Post(0)),10);
+            ai.Think(desk,10);
+            Require(ai.Fortifying==null && !ai.Orders.Exists(d=>d.Kind==Directive.Garrison),
+                "The only guard entered a reported enemy house");
+            team.Leader.See(Seen(501,20,vale.home));
+            desk.Receive(new RollCall(team,21),21);
+            ai.Think(desk,21,reviewField:false);
+            team.Leader.See(Seen(502,30,vale.home));
+            desk.Receive(new RollCall(team,31),31);
+            desk.Receive(Seen(501,15,house.Post(0)),32);
+            ai.Think(desk,32);
+            Require(ai.Fortifying==town && ai.Orders.Exists(d=>d.Kind==Directive.Garrison && d.Building==house.Id),
+                "An old marker restored pressure after a newer report placed its subject outside");
+            desk.Receive(Seen(501,41,house.Post(0)),41);
+            ai.Think(desk,41,reviewField:false);
+            Require(ai.Fortifying==null,"A fresh return to the window was ignored");
+            desk.ConfirmSurrender(new(){501},house.Center,42,42);
+            ai.Think(desk,42,reviewField:false);
+            Require(ai.Fortifying==town,"Confirmed surrender kept the flag under pressure");
         }
 
         static void TownEngineering(Vale vale,Battlefield field)

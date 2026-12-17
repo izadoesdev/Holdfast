@@ -353,17 +353,18 @@ namespace Siltline
 
         // Compare costs in equivalent metres, only between commitments. Reports
         // fade over 30 seconds; sum integer ticks so arrival order cannot sway ties.
+        const int PressureMemory=600;
         float LocalPressure(CommandPost reports,Vector2 point)
         {
             int weight=0;
-            foreach (var c in reports.Contacts.Values)
+            foreach (var c in (towns.Count==0 ? reports.Contacts : townContacts).Values)
             {
                 int age=now-c.At;
-                if (age<0 || age>=600 || (c.Position-point).sqrMagnitude>=30*30) continue;
-                weight+=600-age;
-                if (weight>=2400) return 64;
+                if (age<0 || age>=PressureMemory || (c.Position-point).sqrMagnitude>=30*30) continue;
+                weight+=PressureMemory-age;
+                if (weight>=4*PressureMemory) return 64;
             }
-            return weight*(16f/600);
+            return weight*(16f/PressureMemory);
         }
 
         Vector2 NextStop(CommandPost reports)
