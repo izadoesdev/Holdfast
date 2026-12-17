@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Earlier peers end recovery on a hold or an unassigned trench post.
-        internal const uint Protocol = 0x534C001A;
+        // Earlier peers reclaim vacant trench posts when replacements join.
+        internal const uint Protocol = 0x534C001B;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

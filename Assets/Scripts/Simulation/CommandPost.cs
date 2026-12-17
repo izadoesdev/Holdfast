@@ -345,7 +345,7 @@ namespace Siltline
         public readonly Vector2 AtPoint, Destination;
         public readonly string Response, GarrisonName;
         public readonly PersonReport[] People;
-        public readonly (int posted,int watch,bool alert) Trench;
+        public readonly (int posted,int unassigned,int watch,bool alert,bool pending) Trench;
 
         public RollCall(Section s, int tick, bool fieldStation=false, PersonReport[] buffer=null)
         {
@@ -370,8 +370,8 @@ namespace Siltline
             People = buffer ?? new PersonReport[s.People.Length];
             GarrisonName = null;
             Wounded = Present = Held = Dead = 0;
-            int posted=0,watch=0;
-            bool alert=false;
+            int posted=0,unassigned=0,watch=0;
+            bool alert=false,pending=false;
             Moving = false;
             Garrison = -1;
             Entry=default;
@@ -384,12 +384,17 @@ namespace Siltline
                 if (p.Entry.Active && p.Entry.Building==s.Garrison?.Id && (!Entry.Active || p.Entry.At>Entry.At))
                     Entry=p.Entry;
                 if (p.Condition==Condition.Dead) ++Dead;
-                else if (p.Condition != Condition.Unable)
+                else if (p.Condition != Condition.Unable) ++Present;
+                if (Accepted.TrenchPosts!=null && p.Condition!=Condition.Dead)
                 {
-                    ++Present;
-                    if (Accepted.TrenchPosts!=null && p.InTrench)
+                    if (p.PostOrder!=s.LastOrder) pending=true;
+                    else if (p.CanReport)
                     {
-                        if (p.PostOrder==s.LastOrder) ++posted;
+                        if (p.TrenchPost==default) ++unassigned;
+                        else if (p.AtTrench) ++posted;
+                    }
+                    if (p.CanReport && p.InTrench)
+                    {
                         if (p.Vigil==Vigil.Watching) ++watch;
                         alert|=p.Vigil==Vigil.Alert;
                     }
@@ -404,7 +409,7 @@ namespace Siltline
                     ++Held;
                 }
             }
-            Trench=(posted,watch,alert);
+            Trench=(posted,unassigned,watch,alert,pending);
         }
     }
 

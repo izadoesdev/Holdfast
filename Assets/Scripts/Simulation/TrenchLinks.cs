@@ -813,30 +813,20 @@ namespace Siltline
             {
                 if (g.Safe) continue;
                 bool moving=selection.Contains(g);
-                if (!moving && g.TrenchPosts!=null && g.Ready && KeepClaims(g)) reservedLine.AddRange(g.TrenchPosts);
+                // Until everyone has heard the order, any marked post could be taken.
+                bool claims=!moving && g.TrenchPosts!=null && g.Ready;
+                bool all=claims && (g.Pending || g.Trench.pending);
+                if (all) reservedLine.AddRange(g.TrenchPosts);
                 // ResolveBodies still sees a casualty until a carrier takes them away.
                 foreach (ref readonly var person in g.Reports)
+                {
+                    if (claims && !all && person.Condition!=Condition.Dead && person.TrenchPost!=default)
+                        reservedLine.Add(person.TrenchPost);
                     if ((!moving || person.Condition is Condition.Unable or Condition.Dead) && person.Building<0 &&
                         !person.Recovered && person.Duty!=Duty.Evacuated && Map.CutWeight(person.Position)>1.09f)
                         reservedLine.Add(person.Position);
+                }
             }
-        }
-
-        // Until the whole surviving file reports in, an empty post can
-        // still have a walker on the way. A settled casualty's post reopens.
-        static bool KeepClaims(Group g)
-        {
-            if (g.Pending || g.EnRoute || g.Present>=g.TrenchPosts.Length) return true;
-            foreach (ref readonly var person in g.Reports)
-            {
-                if (person.Condition==Condition.Dead) continue;
-                if (person.At<g.OrderedAt || !person.InTrench || person.Duty!=Duty.Waiting) return true;
-                bool settled=false;
-                foreach (var post in g.TrenchPosts)
-                    if ((person.Position-post).sqrMagnitude<Person.AtPostSquared) { settled=true; break; }
-                if (!settled) return true;
-            }
-            return false;
         }
 
         bool ClaimPost(Vector2 point,float gapSquared)

@@ -1561,9 +1561,9 @@ namespace Siltline
             if (g.Entry.Active && !g.Pending && g.Ready) return EntryLine(g.Entry);
             if (detail==Group.ActivityDetail.Trench)
             {
-                var (posted,watch,alert)=g.Trench;
-                if (g.NeedsTrenchPosts && !alert)
-                    return Join(Pair(posted,g.Present)," at posts",Phrase(" / {0} unassigned",g.Present-posted));
+                var (posted,unassigned,watch,alert,_)=g.Trench;
+                if (unassigned>0 && !alert)
+                    return Join(Pair(posted,g.Present)," at posts",Phrase(" / {0} unassigned",unassigned));
                 bool settled=posted==g.Present;
                 return Join(Pair(posted,g.Present),settled?" in trench":" at trench posts",
                     alert?" / Alert":watch>0?Phrase(" / {0} on watch",watch):

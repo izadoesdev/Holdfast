@@ -343,6 +343,8 @@ namespace Siltline
         // must never poll a person, their helper or a live route for updates.
         internal readonly bool EnRoute, HeldUp, Approaching, Dragging, Transferring, UnderFire, Suppressing, InTrench;
         internal readonly int PostOrder;
+        internal readonly Vector2 TrenchPost;
+        internal readonly bool AtTrench;
         // Resting, watching or alert in a trench, as of this roll call.
         internal readonly Vigil Vigil;
         internal readonly byte AidPercent;
@@ -382,8 +384,10 @@ namespace Siltline
             shared = p.SharedReport;
             Sheltered = p.Sheltered;
             InTrench=p.InTrench;
-            // An older member report can ride along with a new trench assignment.
-            PostOrder=p.AtTrench ? p.LastOrder : -1;
+            // The guide assigns MarchGoal before the individual hears the order.
+            PostOrder=p.HasTeamOrder && p.Team.TrenchOrder==p.LastOrder ? p.LastOrder : -1;
+            TrenchPost=PostOrder>=0 ? p.MarchGoal : default;
+            AtTrench=p.AtTrench;
             Vigil=p.Vigil;
             Recovered=p.Recovered;
             EnRoute=p.Mobile && (p.TravelPending || Duty is Duty.Moving or Duty.Returning or Duty.SeekingShelter);
@@ -658,8 +662,7 @@ namespace Siltline
         internal OrderReply Reply { get; set; }
         public string Place { get => details.Place; internal set => details.Place=value; }
         internal Vector2[] TrenchPosts => details.TrenchPosts;
-        internal (int posted,int watch,bool alert) Trench;
-        internal bool NeedsTrenchPosts => Trench.posted<Present && Trench.posted==TrenchPosts?.Length;
+        internal (int posted,int unassigned,int watch,bool alert,bool pending) Trench;
         internal bool Posted => Garrison>=0 || Target>=0 || TrenchPosts!=null;
         // The building this unit last reported holding, and how many are inside.
         public int Garrison { get; internal set; } = -1;
@@ -752,7 +755,7 @@ namespace Siltline
             {
                 detail=ActivityDetail.Trench;
                 return Trench.posted==Present ? "Holding trench" :
-                    NeedsTrenchPosts ? "Trench post needed" : "Taking trench positions";
+                    Trench.unassigned>0 ? "Trench post needed" : "Taking trench positions";
             }
             if (EnRoute) return Place==null ? "Moving" :
                 Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);

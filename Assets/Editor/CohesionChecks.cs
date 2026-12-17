@@ -213,6 +213,16 @@ namespace Siltline.Editor
             Check(pair.TrenchOrder>=0 && posts.Contains(wounded.MarchGoal) &&
                 wounded.MarchGoal!=pair.Leader.MarchGoal,"wounded walker lost their place during delivery");
 
+            // Restoring the original headcount must not take those places back from the pair.
+            for (int slot=4;slot<6;slot++)
+                squad.AdmitRecruit(new Person("Relief",squad,stub-rise*2+Vector2.right*slot,10000+slot,slot)
+                    { LastOrder=squad.LastOrder },game.Ticks+1);
+            game.Headquarters.Receive(new RollCall(squad,game.Ticks+2),game.Ticks+2);
+            Check(group.Present==6 && group.Trench.unassigned==2 && !group.Trench.pending,
+                "replacement inherited a fallen member's post");
+            Check(game.PlanOccupation(selected,stub,posts)>0 && posts.Count==selected[0].Present,
+                "replacements reclaimed the pair's posts");
+
             // The nearer free sample across this footprint requires a climb.
             var closed=start+rise*3;
             map.Excavate(bend+rise*3,bend+rise*3+across);

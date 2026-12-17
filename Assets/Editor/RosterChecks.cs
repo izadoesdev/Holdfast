@@ -514,13 +514,15 @@ namespace Siltline.Editor
             guide.Duty=Duty.Waiting;
             guide.InTrench=true;
             Report(start+100,false);
-            Require(arrivals==0 && group.Reports[1].PostOrder==1 && group.Trench.posted==1 && Line().Contains("1/2"),
+            Require(arrivals==0 && group.Reports[1].PostOrder==1 && group.Trench.pending &&
+                group.Trench.unassigned==0 && group.Trench.posted==1 && Line().Contains("1/2"),
                 "Old post completed a new trench order");
 
             mate.LastOrder=team.LastOrder;
             mate.Goal=mate.MarchGoal;
             Report(start+120);
-            Require(group.Trench.posted==1 && group.Activity=="Taking trench positions","Rest counted as arrival");
+            Require(!group.Trench.pending && group.Trench.unassigned==0 && group.Trench.posted==1 &&
+                group.Activity=="Taking trench positions","Rest counted as arrival or a missing post");
             mate.Duty=Duty.Moving;
             mate.InTrench=false;
             Report(start+140);
@@ -535,10 +537,18 @@ namespace Siltline.Editor
                 "Arrival, watch and radio report disagreed");
 
             // A member absent from the dispatch roster comes back without a place.
-            Assign(3,guide.Position);
+            guide.Duty=Duty.Moving;
+            team.Destination=guide.Goal=guide.MarchGoal=guide.Position+Vector2.right*3;
+            Assign(3,guide.MarchGoal);
             mate.LastOrder=3;
             Report(start+260);
-            Require(group.NeedsTrenchPosts && Line().Contains("1 unassigned") && arrivals==1,
+            Require(group.Trench.posted==0 && Line().Contains("1 unassigned"),
+                "Walker with an assigned post counted as unassigned");
+            guide.Position=guide.Goal;
+            guide.Duty=Duty.Waiting;
+            Report(start+340);
+            Require(group.Trench.posted==1 && group.Trench.unassigned==1 && group.Activity=="Trench post needed" &&
+                Line().Contains("1 unassigned") && arrivals==1,
                 "Returning member was counted at an unassigned post");
         }
 

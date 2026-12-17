@@ -283,6 +283,7 @@ namespace Siltline
                 Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
                 Add(report.Building); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
+                if (report.PostOrder>=0) { Add(report.PostOrder); Add(report.TrenchPost); }
             }
 
             public void Reports(CommandPost desk)
@@ -326,7 +327,12 @@ namespace Siltline
                 Add(s.Overwatch); Add(s.Bound); Add(s.NextBound); Add(s.NextAreaEvent); Add(s.Spacing); Add(s.Garrison?.Id ?? -1);
                 Add(g.LeaderSlot); Add(s.ActingLeader?.Key ?? -1); Add(s.HandoverTicks);
                 Add(g.Held);
-                if (g.Held>0 || g.Dead>0)
+                if (g.TrenchPosts!=null)
+                {
+                    Add(g.Trench.pending);
+                    foreach (ref readonly var report in g.Reports) Status(report);
+                }
+                else if (g.Held>0 || g.Dead>0)
                     foreach (ref readonly var report in g.Reports)
                     {
                         Add(report.Key); Add(report.Building); Add((int)report.Condition); Add(report.Recovered);
