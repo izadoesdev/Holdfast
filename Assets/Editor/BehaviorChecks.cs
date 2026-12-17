@@ -681,7 +681,8 @@ namespace Siltline.Editor
             Check(Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)),"repair did not restore plaster");
             var arcStart=P(-14,-20,4);
             var arcEnd=P(-14,20,4);
-            Check(SameShot(map,arcStart,arcEnd).Wall==barn && SameShot(map,arcStart,arcEnd,true).Wall==null,
+            Check(SameShot(map,arcStart,arcEnd).Wall==barn && SameShot(map,arcStart,arcEnd,true).Wall==null &&
+                ShotPath.Crosses(map,barn,arcStart,arcEnd) && !ShotPath.Crosses(map,barn,arcStart,arcEnd,true),
                 "rocket hit the obstacle under its arc");
             // At half flight the rocket has covered .41 of the horizontal leg.
             var start=new Vector3(16.4f,1,at.y+35);

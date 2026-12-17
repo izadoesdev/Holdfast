@@ -1140,14 +1140,19 @@ namespace Siltline
             if (thornView!=null) SampleContacts(thornView,-1,record:true);
         }
 
-        Vector3 Point(Person p)
+        internal static float BodyHeight(Battlefield map,Person p)
         {
-            var at=p.Aperture;
             float height=!p.Team.Stats.Human ? 2.1f : p.Inside && p.Ducked ? .62f : p.Stance==Stance.Prone ? .37f :
                 p.Stance==Stance.Crouch ? 1.02f : 1.38f;
             if (p.Inside) height+=p.FloorHeight;
-            else if (Map.CutWeight(at)>1.09f) height+=.42f;
-            return at.World(Map.SightBase(at,p.Inside ? p.Building : null)+height);
+            else if (map.CutWeight(p.Aperture)>1.09f) height+=.42f;
+            return height;
+        }
+
+        Vector3 Point(Person p)
+        {
+            var at=p.Aperture;
+            return at.World(Map.SightBase(at,p.Inside ? p.Building : null)+BodyHeight(Map,p));
         }
 
         // Single shots have a higher chance than each round in a three-shot burst.

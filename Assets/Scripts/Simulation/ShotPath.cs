@@ -27,9 +27,9 @@ namespace Siltline
             Bend*=t*t;
         }
 
-        internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end)
+        internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end,bool rocket=false)
         {
-            var path=new ShotPath { time=1 };
+            var path=new ShotPath { time=1, Bend=rocket ? Arc(end-start) : default };
             path.Trace(map,building,start,end);
             return path.Wall!=null;
         }
