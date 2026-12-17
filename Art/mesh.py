@@ -16,6 +16,10 @@ RESOURCES = ROOT / "Assets" / "Resources" / "Field"
 MODELS = RESOURCES / "Models"
 EDITOR_MODELS = ROOT / "Assets" / "Editor" / "Models"
 
+# Keep these in the editable libraries and portrait sheets without writing Unity FBXs.
+AUTHORING_ONLY = {"Engineer", "RivalEngineer", "FreeEngineer", "Mole", "RivalMole",
+                  "FreeMole", "Workshop", "RivalWorkshop", "Bridge", "Landing"}
+
 IDENTITY = Matrix.Identity(3)
 Piece = namedtuple("Piece", "verts faces smooth")
 
@@ -365,6 +369,8 @@ class Model(Part):
             obj.hide_set(False)
             obj.select_set(True)
         bpy.context.view_layer.update()
+        if self.name in AUTHORING_ONLY:
+            return group
         path = folder / f"{self.name}.fbx"
         # Keep the last good export and resolve texture paths relative to its directory.
         with NamedTemporaryFile(dir=folder, prefix=".", suffix=".fbx", delete=False) as tmp:
