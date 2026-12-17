@@ -607,7 +607,6 @@ namespace Siltline
         {
             if (Profile.Armored(report.Shape)) NoteArmor(report.Position,report.At);
             Seen = report;
-            if (Launcher && Team.VehiclePriority?.Key==report.Key) Team.VehiclePriority=report;
             if (!Team.Stats.Human && Team.ArrivalOrder==LastOrder) return;
             face = Vector2.zero;
             if (Team.Stats.Human && !Walking && (report.Position-Position).sqrMagnitude > .001f)

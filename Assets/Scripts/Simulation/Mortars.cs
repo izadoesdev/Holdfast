@@ -61,6 +61,7 @@ namespace Siltline
         internal int LaidAt=-1;
         internal Vector2 Baseplate, Lay;
         internal FireMission Mission;
+        internal bool CanFireMortar => !HoldFire && !ForcedTarget.HasValue;
         internal Vector2 OrderedPoint;
         internal int MissionOrder=-1;
         // Reserve an automatic job while its radio message is still in flight.
@@ -314,7 +315,7 @@ namespace Siltline
             AllEmplacements.Add(Pose());
             if (shown) alderView.Emplacements.Add(AllEmplacements[^1]);
             if (residentShown) thornView.Emplacements.Add(AllEmplacements[^1]);
-            if (!laid || Ticks<s.NextMortar) return;
+            if (!laid || !s.CanFireMortar || Ticks<s.NextMortar) return;
             if (s.Mission==null)
             {
                 if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||

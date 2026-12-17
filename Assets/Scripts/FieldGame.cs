@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation }
+    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation, ForceTarget }
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew }
     public enum Action
     {
@@ -24,7 +24,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, Aid, AidRoute, AidNext, AidSelect, BookAid, LocateAid, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -965,11 +965,12 @@ namespace Siltline
             Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
             if (Conversion!=null && !Conversion.CanAdapt) Conversion=null;
             HoveredWork = selecting && !OverHud ? Game.WorkAt(WorldMouse) : null;
-            HoveredStructure = !selecting ? null :
+            bool inspectBuilding=!wasModal && !InAir && Mode is Tool.Select or Tool.ForceTarget;
+            HoveredStructure = !inspectBuilding ? null :
                 hit.action == Action.Structure ? Game.Structures[hit.value] :
                 OverHud ? null : StructureUnder(Pointer) ?? HoveredWork?.Building;
             // A roof or label may project outside the job's ground footprint.
-            if (HoveredStructure != null && HoveredWork?.Building != HoveredStructure)
+            if (selecting && HoveredStructure != null && HoveredWork?.Building != HoveredStructure)
             {
                 HoveredWork = null;
                 foreach (var job in Game.WorksInProgress)
@@ -979,7 +980,7 @@ namespace Siltline
             bool pauseRequested=false;
             if (acceptInput && keyboard!=null && (wasModal || !CommandHeld)) KeyboardOrders(keyboard,ref pauseRequested);
             Settle();
-            if (Mode==Tool.Occupy && First==null) Cancel();
+            if ((Mode==Tool.Occupy && First==null) || (Mode==Tool.ForceTarget && !CanAim())) Cancel();
             if (Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0)) Cancel();
             if (!InAir && !Modal && First!=null && Game.Map.Cuts.Count!=0 && !OverHud &&
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
@@ -1197,10 +1198,10 @@ namespace Siltline
             toastTime = Prefs.Notices.Value;
         }
 
-        void Result(string error, string success)
+        void Result(string error, string success, bool priority=false)
         {
             Diagnostics.Result(error);
-            Notify(error ?? success);
+            Notify(error ?? success,priority && !sentRequest);
             OrderSound(error == null);
         }
 
@@ -1372,6 +1373,12 @@ namespace Siltline
                 if (plainTab) Act(Action.All);
                 plainTab=false;
             }
+            if (k.pKey.wasPressedThisFrame)
+            {
+                Act(k.shiftKey.isPressed ? Action.FireAtWill : Action.ForceTarget);
+                return;
+            }
+            if (k.slashKey.wasPressedThisFrame) { Act(Action.HoldFire); return; }
             if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
             if (Mode==Tool.Select)
             {
@@ -1497,7 +1504,12 @@ namespace Siltline
                     if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
                     if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
                 }
-                if (!shift && !fortify && !OverHud && !hud.SupplyOpen && FocusVehicle()) return;
+                if (!shift && !fortify && !OverHud && !hud.SupplyOpen && CanAim() &&
+                    EnemyUnderPointer() is VisibleEnemy target)
+                {
+                    ForceTarget(target);
+                    return;
+                }
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
                 else if (hit.action == Action.Enemy) Issue(Game.Foe.Sites[hit.value].Position,shift);
@@ -1531,6 +1543,12 @@ namespace Siltline
             }
             if (click)
             {
+                if (Mode==Tool.ForceTarget && !OverHud)
+                {
+                    if (EnemyUnderPointer() is VisibleEnemy enemy) ForceTarget(enemy);
+                    else Result("Click a visible enemy",null,priority:true);
+                    return;
+                }
                 if (Mode==Tool.AirStation && !OverHud)
                 {
                     if (Game.AirStationError(Game.Own,WorldMouse)!=null) { OrderSound(false); return; }
@@ -2227,6 +2245,13 @@ namespace Siltline
                     DiggingIn=Mode==Tool.Build && Construction==Works.Trench;
                     if (DiggingIn) Notify("Click to dig in or drag a trench");
                     break;
+                case Action.ForceTarget:
+                    if (CanAim()) { BeginTool(Tool.ForceTarget); PriorityMessage=false; }
+                    else Result("Select an armed unit",null);
+                    break;
+                case Action.HoldFire: case Action.FireAtWill:
+                    FireDiscipline(action==Action.HoldFire);
+                    break;
                 case Action.Suppress:
                     if (Mode!=Tool.Select) Cancel();
                     if (Order(new(Request.Suppress){Teams=Selection}).Suppressing is bool suppressing)
@@ -2676,31 +2701,43 @@ namespace Siltline
             SelectSound();
         }
 
-        bool FocusVehicle()
+        bool CanAim()
         {
-            if (!Selection.Exists(g=>g.Role==Role.AntiArmor)) return false;
-            var lens=Rig.Lens;
-            if (View.VehicleUnder(lens.ScreenPointToRay(Pointer),9*hud.Scale*Rig.Span/lens.pixelHeight)
-                is not VisibleEnemy vehicle) return false;
-
-            int sent=0;
-            bool inReach=false, loaded=false;
-            string error=null;
             foreach (var g in Selection)
+                if (Game.CanDirectFire(g)) return true;
+            return false;
+        }
+
+        internal VisibleEnemy? EnemyUnderPointer()
+        {
+            var lens=Rig.Lens;
+            if (OverHud || lens.pixelHeight<=0) return null;
+            return View.EnemyUnder(lens.ScreenPointToRay(Pointer),9*hud.Scale*Rig.Span/lens.pixelHeight);
+        }
+
+        void ForceTarget(VisibleEnemy enemy)
+        {
+            var order=Order(new(Request.ForceTarget,value:enemy.Key){Teams=Selection});
+            if (order.Ok)
             {
-                if (g.Role!=Role.AntiArmor) continue;
-                var order=Order(new(Request.FocusVehicle,g,vehicle.Key));
-                if (!order.Ok) { error=order.Error; continue; }
-                ++sent;
-                if (g.EmptyAmmo) continue;
-                loaded=true;
-                inReach|=!g.HasReports ||
-                    (g.Reports[0].Position-vehicle.Motion.Position).sqrMagnitude<=Person.AntiArmorRange*Person.AntiArmorRange;
+                if (Mode==Tool.ForceTarget) Cancel();
+                Mark(enemy.Motion.Position);
             }
-            if (sent>0) Mark(vehicle.Motion.Position);
-            string reach=!loaded ? " / Out of rockets" : inReach ? "" : $" / Beyond {Person.AntiArmorRange:0} m reach";
-            Result(sent>0 ? null : error,"AT priority / "+vehicle.Stats.NameFor(Game.Foe.Faction)+reach);
-            return true;
+            string label="Target  /  "+enemy.Stats.NameFor(Game.Foe.Faction);
+            Result(order.Error,order.Confirmation(label,Selection.Count),priority:true);
+        }
+
+        void FireDiscipline(bool toggle)
+        {
+            if (!CanAim()) { Result("Select an armed unit",null); return; }
+            if (Mode!=Tool.Select || Aiming || Dragging) Cancel();
+            bool hold=false;
+            if (toggle)
+                foreach (var g in Selection)
+                    if (Game.CanDirectFire(g) && !Game.Sections(Game.Viewer)[g.Id].HoldFire)
+                    { hold=true; break; }
+            var order=Order(new(hold ? Request.HoldFire : Request.FireAtWill){Teams=Selection});
+            Result(order.Error,order.Confirmation(hold ? "Holding fire" : "Fire at will",Selection.Count));
         }
 
         Group Pick(Vector2 point)

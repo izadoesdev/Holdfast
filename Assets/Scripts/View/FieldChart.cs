@@ -335,6 +335,7 @@ namespace Siltline
             // At inset scale the home badge can cover the entire view.
             if (!ExpandedMap) Viewport();
             SupportOverlay(true);
+            if (play.Mode==Tool.Select) OrderedTarget(true);
             if (Game.Rules.Towns) TownMarkers(inside,true);
             if (!ExpandedMap)
             {

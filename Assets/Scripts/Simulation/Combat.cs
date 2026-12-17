@@ -353,6 +353,8 @@ namespace Siltline
             float angle;
             if (tracking)
                 angle=Vector2.SignedAngle(TurretFacing,LookFacing);
+            else if (DirectedTarget is Sighting order)
+                angle=Vector2.SignedAngle(TurretFacing,order.Position-Position);
             else
             {
                 float sweep=tick*Skirmish.Step*(role==Role.AFV ? 1.08f : role==Role.Tank ? .52f : .77f)+Key;
@@ -415,7 +417,7 @@ namespace Siltline
         internal bool WatchingPost => AtPost && Building.HasPort(Post) && Duty is Duty.Holding or Duty.Working;
         internal bool Launcher => MemberRole==Role.AntiArmor && !Gunner;
         public bool CanShoot => Target!=null && Mobile && !Team.Isolated && patient==null &&
-            !(Serving && Team.Mission!=null || Team.Flight>0 && Team.Leader==this) &&
+            !(Serving && Team.Mission!=null && Team.CanFireMortar || Team.Flight>0 && Team.Leader==this) &&
             Duty is not (Duty.Working or Duty.SeekingShelter or Duty.Returning or Duty.Carrying) &&
             (!Inside || WatchingPost && Duty==Duty.Holding) && Helper==null;
 
@@ -512,6 +514,7 @@ namespace Siltline
 
         internal bool ShouldSuppress(Person contact,int tick)
         {
+            if (Team.ForcedTarget.HasValue) return false;
             if (Team.SuppressionOrdered) return true;
             if (!Team.CanSuppress || Pinned || !contact.Team.Stats.Human) return false;
             if (Burst>0) return Suppressing(tick);
@@ -560,12 +563,18 @@ namespace Siltline
         bool Withdrawing(int tick) => Walking && (Duty==Duty.Returning || Duty==Duty.Carrying ||
             (Duty==Duty.Moving && tick<alarmUntil && Vector2.Dot(Goal-Position,danger-Position)<0));
 
+        internal static bool InThrowRange(float distanceSquared) => distanceSquared>=8*8 && distanceSquared<=24*24;
+
         internal bool CanThrow(int tick,float distanceSquared) =>
             !Team.SuppressionOrdered && Grenades>0 && !Launcher && !Pinned && tick>=NextThrow && tick>=Team.NextAreaEvent &&
-            distanceSquared>=8*8 && distanceSquared<=24*24;
+            InThrowRange(distanceSquared);
 
-        internal bool NeedsGrenade(Person enemy) => Profile.Armored(enemy.Team.Role) &&
-            Team.Stats.Human && !Launcher;
+        internal bool NeedsGrenade(Profile enemy) => Profile.Armored(enemy.Family) && Team.Stats.Human && !Launcher;
+
+        internal bool DirectWeapon(Profile enemy) => Launcher ? !enemy.Human : !NeedsGrenade(enemy);
+
+        internal Sighting? DirectedTarget => Ammo>0 && Team.ForcedTarget is Sighting target &&
+            DirectWeapon(target.Stats) ? target : null;
 
         // Remember each firer's last witnessed attack separately so alternating
         // shots don't keep replacing one another as the only threat.
@@ -586,12 +595,14 @@ namespace Siltline
 
         bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared)
         {
-            if (rangeSquared==0 || distanceSquared>rangeSquared) return false;
-            if (Launcher) return Ammo>0 && !enemy.Team.Stats.Human && enemy.Team.Side!=Team.Side;
+            if (rangeSquared==0 || distanceSquared>rangeSquared || Team.HoldFire || enemy.Team.Side==Team.Side ||
+                Team.ForcedTarget is Sighting target && target.Key!=enemy.Key) return false;
             if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
-            if (NeedsGrenade(enemy)) return CanThrow(tick,distanceSquared);
-            // Scouts watch and report at long range until drawn into a fight.
-            return Team.Role!=Role.Scout || distanceSquared<=45*45 || Strain>=.1f || enemy==Target;
+            if (!DirectWeapon(enemy.Team.Stats)) return CanThrow(tick,distanceSquared);
+            if (Launcher) return Ammo>0;
+            // An explicit order releases a scout from its usual short-range restraint.
+            return Team.Role!=Role.Scout || Team.ForcedTarget.HasValue || distanceSquared<=45*45 ||
+                Strain>=.1f || enemy==Target;
         }
 
         internal float TargetScore(Person p,float distanceSquared,int tick) =>
@@ -600,7 +611,6 @@ namespace Siltline
         internal float TargetScore(Person p,float distanceSquared,int tick,float rangeSquared)
         {
             if (!CanEngage(p,distanceSquared,tick,rangeSquared)) return float.MaxValue;
-            if (Launcher && Team.VehiclePriority?.Key==p.Key) return -1;
             float distance=distanceSquared*(p==Target ? .68f : 1);
             if (Profile.Armored(Team.Role))
             {
@@ -846,7 +856,7 @@ namespace Siltline
             bool alert=tick<alarmUntil || Strain>=.3f;
             // Like a window lookout, turn toward the last report. Only a
             // personal observation can confirm someone is still there.
-            if (Launcher && Team.VehiclePriority is Sighting priority && !Walking && CanSetPosture &&
+            if (DirectedTarget is Sighting priority && !Walking && CanSetPosture &&
                 Target?.Key!=priority.Key && tick>=DiveUntil && tick>=FireUntil)
                 face=(priority.Position-Position).normalized;
             else if (!alert && Target==null && Duty==Duty.Waiting && !Walking && CanSetPosture &&
@@ -1161,6 +1171,25 @@ namespace Siltline
                         else if (record) p.NextLook=Ticks+1;
                     }
             picture.SampledAt=Ticks;
+            // Only a simulation sample can refresh an order. Camera previews and
+            // hidden movement must never change where a squad is looking.
+            if (!record) return;
+            foreach (var team in Teams(side))
+            {
+                if (team.ForcedTarget is not Sighting target) continue;
+                var seen=ContactByKey(picture.Contacts,target.Key);
+                if (seen!=null && seen.Mobile)
+                    team.ForcedTarget=new Sighting(target.Key,Ticks,target.Source,seen.Position,seen.Facing,seen.Team.Stats);
+                else if (seen!=null || !Sighting.Recent(target.At,-1,Ticks))
+                    team.DirectFire(Ticks);
+            }
+        }
+
+        static Person ContactByKey(List<Person> contacts,int key)
+        {
+            foreach (var p in contacts)
+                if (p.Key==key) return p;
+            return null;
         }
 
         List<Person> GroundContacts(int side)
@@ -1248,7 +1277,7 @@ namespace Siltline
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
                 if (p.CanThrow(Ticks,d) && !p.ShouldSuppress(enemy,Ticks) && TryThrow(p,enemy)) continue;
-                if (p.NeedsGrenade(enemy))
+                if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
                 Shoot(p,enemy,Mathf.Sqrt(d));

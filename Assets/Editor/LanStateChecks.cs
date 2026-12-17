@@ -21,7 +21,7 @@ namespace Siltline.Editor
             return BattleOrder.Read(reader,to);
         }
 
-        static void VehiclePriority()
+        static void ForcedTarget()
         {
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
@@ -39,7 +39,7 @@ namespace Siltline.Editor
             var squad=a.Sections(-1)[^1];
             var unit=a.ResidentDesk.Units[squad.Id];
             var ifv=a.Sections(1)[^1].Leader;
-            var order=new BattleOrder(Request.FocusVehicle,unit,ifv.Key) { Side=-1 };
+            var order=new BattleOrder(Request.ForceTarget,value:ifv.Key) { Side=-1, Teams=new(){unit} };
             int issued=unit.Issued;
             a.VisibleEnemies(1,new List<VisibleEnemy>());
             Require(order.Apply(a).Ok && a.LanFingerprint()!=b.LanFingerprint(),"vehicle priority absent from fingerprint");
@@ -49,16 +49,30 @@ namespace Siltline.Editor
             b.Tick();
             Require(squad.Leader.Target==ifv && a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash(),
                 "nearer tank displaced the designated IFV or peer replay disagreed");
+            var hold=new BattleOrder(Request.HoldFire) { Side=-1, Teams=new(){unit} };
+            Require(hold.Apply(a).Ok && a.LanFingerprint()!=b.LanFingerprint() &&
+                Transfer(a,b,hold).Apply(b).Ok && squad.HoldFire && squad.ForcedTarget==null &&
+                squad.Leader.Target==null,"holding fire kept a lock or failed to replay");
+            a.Tick();
+            b.Tick();
+            Require(squad.Leader.Target==null && a.LanFingerprint()==b.LanFingerprint(),"silent peers diverged");
+            var auto=new BattleOrder(Request.FireAtWill) { Side=-1, Teams=new(){unit} };
+            Require(auto.Apply(a).Ok && Transfer(a,b,auto).Apply(b).Ok && !squad.HoldFire &&
+                a.StateHash()==b.StateHash() && unit.Issued==issued,"fire at will disturbed the route or peer");
+            Require(order.Apply(a).Ok && Transfer(a,b,order).Apply(b).Ok,"could not retarget");
+            a.Tick();
+            b.Tick();
+            Require(squad.Leader.Target==ifv && a.LanFingerprint()==b.LanFingerprint(),"retarget did not replay");
             var last=ifv.Position;
             ifv.Team.Isolated=true;
             ifv.Position+=Vector2.up*20;
             a.Tick();
-            Require(!order.Apply(a).Ok && squad.Leader.Target!=ifv && squad.VehiclePriority?.Position==last,
+            Require(!order.Apply(a).Ok && squad.Leader.Target==null && squad.ForcedTarget?.Position==last,
                 "lost IFV remained a firing target or disclosed its movement");
             order.Value=squad.Leader.Key;
-            Require(!order.Apply(a).Ok,"accepted a friendly priority");
+            Require(!order.Apply(a).Ok && squad.ForcedTarget?.Key==ifv.Key,"friendly order replaced a valid target");
             a.Stop(unit);
-            Require(squad.VehiclePriority==null,"new order retained an old vehicle priority");
+            Require(squad.ForcedTarget==null,"new order retained an old vehicle priority");
         }
 
         static void AirSupport()
@@ -760,7 +774,7 @@ namespace Siltline.Editor
             for (int i=0;i<32;i++) Require(a.LanFingerprint()==expected,"sampling changed the world");
             long allocations=counter.Stop();
             Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
-            VehiclePriority();
+            ForcedTarget();
             AirSupport();
             DelayedMuster(vale);
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));

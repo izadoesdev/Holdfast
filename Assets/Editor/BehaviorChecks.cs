@@ -18,6 +18,7 @@ namespace Siltline.Editor
             var start=new Vector2(25.5f,157.5f);
             Gestures(flat,start);
             Contacts(flat,start);
+            FireOrders(flat,start);
             SightBoundary(flat,start);
             SupportRoles(flat,start);
             SupportOrders(flat);
@@ -196,6 +197,67 @@ namespace Siltline.Editor
                 Check(new Motion(actor,1,116).ActionFacing==Vector2.up &&
                     new Motion(actor,1,120).ActionFacing==Vector2.zero,role+" gesture changed after losing sight");
             }
+        }
+
+        static void FireOrders(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var squad=game.StageCheck(1,Role.Line,at);
+            var truck=game.StageCheck(1,Role.Hauler,at+Vector2.up*12);
+            var close=game.StageCheck(-1,Role.Line,at+Vector2.right*16);
+            var far=game.StageCheck(-1,Role.Guard,at+new Vector2(48,12));
+            foreach (var team in new[]{squad,close,far})
+                foreach (var member in team.People) member.NextRound=member.NextThrow=int.MaxValue;
+            var unit=game.Groups[squad.Id];
+            var selection=new System.Collections.Generic.List<Group>{unit,game.Groups[truck.Id]};
+            var actor=squad.Leader;
+            actor.NextCheck=0;
+            game.Tick();
+            Check(actor.Target?.Team==close,"missing initial close threat");
+            int serial=unit.Issued;
+            var order=new BattleOrder(Request.ForceTarget,value:far.Leader.Key){Teams=selection};
+            var result=order.Apply(game);
+            Check(result.Ok && result.Directed==1 && actor.Target==null && truck.ForcedTarget==null,
+                "focus moved a support truck, kept the old lock or granted immediate sight");
+            game.Tick();
+            Check(actor.Target==far.Leader && unit.Issued==serial && !actor.ShouldSuppress(far.Leader,game.Ticks),
+                "nearby infantry displaced an explicit target");
+            var silence=new BattleOrder(Request.HoldFire){Teams=selection};
+            Check(silence.Apply(game).Directed==1 && squad.HoldFire && actor.Target==null,"hold fire refused");
+            int ammo=actor.Ammo;
+            actor.NextRound=0;
+            for (int i=0;i<32;i++) game.Tick();
+            Check(actor.Ammo==ammo && actor.Target==null && actor.Seen.HasValue,"hold fire shot or stopped observation");
+            actor.NextRound=int.MaxValue;
+            Check(order.Apply(game).Ok && !squad.HoldFire,"targeting did not release hold fire");
+            game.Tick();
+            Check(actor.Target==far.Leader,"lost the designated soldier on release");
+            far.Isolated=true;
+            game.Tick();
+            Check(actor.Target==null && squad.ForcedTarget.HasValue,"fired on memory or switched immediately");
+            for (int i=0;i<100 && squad.ForcedTarget.HasValue;i++) game.Tick();
+            game.Tick();
+            Check(!squad.ForcedTarget.HasValue && actor.Target?.Team==close,"did not resume after losing contact");
+            Check(silence.Apply(game).Ok && game.ToggleSuppression(selection)==true &&
+                !squad.HoldFire && squad.SuppressionOrdered && unit.Issued==serial,"suppress left weapons silent");
+            far.Isolated=false;
+            game.Tick();
+            Check(order.Apply(game).Ok && !squad.SuppressionOrdered,"targeting did not end suppression");
+            actor.NextRound=0;
+            for (int i=0;i<36 && actor.Ammo==ammo;i++) game.Tick();
+            Check(actor.Ammo<ammo && actor.Target==far.Leader,"did not fire on the selected soldier");
+
+            var crew=game.StageCheck(1,Role.Mortar,at+Vector2.up*6);
+            crew.LaidAt=game.Ticks;
+            crew.Mission=new FireMission { Target=at+Vector2.right*120, Ordered=true };
+            var gunner=crew.Leader;
+            gunner.Acquire(close.Leader,game.Ticks);
+            Check(gunner.Serving && !gunner.CanShoot,"crew broke off a fire mission without orders");
+            var crewOrder=new BattleOrder(Request.ForceTarget,value:close.Leader.Key){Teams=new(){game.Groups[crew.Id]}};
+            Check(crewOrder.Apply(game).Ok && !crew.CanFireMortar && gunner.CanShoot,
+                "direct order failed to switch the crew from tube to rifle");
+            crew.DirectFire(game.Ticks);
+            Check(crew.CanFireMortar && crew.Mission!=null && !gunner.CanShoot,"crew lost the original mission");
         }
 
         static void Contacts(Vale flat,Vector2 at)
@@ -1418,10 +1480,11 @@ namespace Siltline.Editor
             var tank=Unit(Role.Tank,-1);
             var anti=Unit(Role.AntiArmor);
             var sniper=Unit(Role.Sniper);
-            var guard=Unit(Role.Guard);
+            var guard=Unit(Role.Guard,-1);
+            var rivalRifle=Unit(Role.Line,-1);
             Check(anti.TargetScore(Unit(Role.IFV),25,100)==float.MaxValue,"launcher accepted a friendly IFV");
-            Check(anti.TargetScore(tank,70*70,100)<anti.TargetScore(rifle,5*5,100),"ignored armor");
-            Check(sniper.TargetScore(guard,40*40,100)<sniper.TargetScore(rifle,35*35,100),"ignored gunner");
+            Check(anti.TargetScore(tank,70*70,100)<anti.TargetScore(rivalRifle,5*5,100),"ignored armor");
+            Check(sniper.TargetScore(guard,40*40,100)<sniper.TargetScore(rivalRifle,35*35,100),"ignored gunner");
             sniper.Velocity=Vector2.right*2;
             Check(guard.TargetScore(sniper,30*30,100)<guard.TargetScore(rifle,30*30,100),"ignored crossing contact");
             rifle.Facing=Vector2.right;

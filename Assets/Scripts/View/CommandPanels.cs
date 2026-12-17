@@ -1146,6 +1146,7 @@ namespace Siltline
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
                 companyHidden?2*NavRow+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
             card = default;
+            fireOrder=null;
             if (Station!=null) MeasureStation();
             else if (first!=null) MeasureSelection(first);
             dockedStation=Station;
@@ -1424,6 +1425,8 @@ namespace Siltline
 
         const float DigWidth=82, OccupyWidth=70, OrderHeight=34;
         bool digControls, squadControls;
+        (bool hold,bool suppress,Sighting? target)? fireOrder;
+        bool mixedFire;
         int orderableUnits, awaitingReplies;
         int? stanceChoice; // Auto is -1, a mixed selection has no highlighted choice.
         float TrenchWidth => digControls ? DigWidth+(squadControls?OccupyWidth:0) : 0;
@@ -1433,11 +1436,20 @@ namespace Siltline
             bool summary=ShortCard;
             orderableUnits=awaitingReplies=0;
             digControls=squadControls=false;
+            mixedFire=false;
             foreach (var unit in play.Selection)
             {
                 if (!Game.CanOrder(unit)) continue;
                 ++orderableUnits;
                 if (unit.Pending) ++awaitingReplies;
+                if (Game.CanDirectFire(unit))
+                {
+                    var team=Game.Sections(Game.Viewer)[unit.Id];
+                    if (fireOrder is { } firstOrder)
+                        mixedFire |= firstOrder.hold!=team.HoldFire || firstOrder.suppress!=team.SuppressionOrdered ||
+                            firstOrder.target?.Key!=team.ForcedTarget?.Key;
+                    else fireOrder=(team.HoldFire,team.SuppressionOrdered,team.ForcedTarget);
+                }
                 digControls |= Blueprint.Of(Works.Trench).CanBuild(unit.Role);
                 if (!unit.Stats.Human) continue;
                 if (!summary)
@@ -1465,6 +1477,7 @@ namespace Siltline
                 if (PersonCard) height+=20;
             }
             if (support) height+=SupportHeight;
+            if (fireOrder.HasValue) height+=OrderHeight;
             card=new Rect(0,h-height,width,height);
         }
 
@@ -1473,6 +1486,12 @@ namespace Siltline
             if (card.width==0) return;
             var g = play.First;
             var r = new Rect(12,card.y+6,card.width-20,card.height-18);
+            // Grow upwards so the original card and support controls stay put.
+            if (fireOrder is { } order)
+            {
+                FireOrders(new Rect(r.x,r.y,r.width,OrderHeight),order.hold,order.suppress,order.target);
+                r.yMin+=OrderHeight;
+            }
             if (ShortCard) { SelectionSummary(r,g); return; }
             PanelPlate(r,ink);
             if (digControls)
@@ -1492,6 +1511,35 @@ namespace Siltline
             TextLink(key,"Close",Action.ToggleUnit,0,quiet,"Hide unit details");
             if (play.Selection.Count>1) Several(r,key);
             else Unit(r,g,key);
+        }
+
+        void FireOrders(Rect row,bool hold,bool suppress,Sighting? target)
+        {
+            bool picking=play.Mode==Tool.ForceTarget;
+            bool shared=!mixedFire && !picking;
+            PanelPlate(row,ink);
+            var key=new Rect(row.x,row.y,104,row.height);
+            Paint(key,slate);
+            OrderLink(key,"Force target",Action.ForceTarget,"Press P, then left-click a visible enemy. You can also right-click an enemy.",
+                picking || shared && !hold && target.HasValue);
+            key=new Rect(key.xMax+2,row.y,82,row.height);
+            Paint(key,slate);
+            OrderLink(key,"Hold fire",Action.HoldFire,"Toggle hold fire without stopping movement   [/]",shared && hold);
+            key=new Rect(key.xMax+2,row.y,94,row.height);
+            Paint(key,slate);
+            OrderLink(key,"Fire at will",Action.FireAtWill,"Clear the target and resume automatic fire without changing movement   Shift+P",
+                shared && !hold && !suppress && !target.HasValue);
+            string state=picking ? "Pick an enemy" : mixedFire ? "Mixed orders" : hold ? "Holding fire" :
+                suppress ? "Suppressing" : "Automatic";
+            if (shared && target is Sighting seen)
+            {
+                string reason=seen.At<Game.Ticks ? "Last seen" : play.Selection.Count==1 ?
+                    FireStatus(play.First,seen.Key,seen.Stats,seen.Position) : "Target set";
+                string detail=Join(ContactName(seen),"  /  ",reason);
+                state=Length(detail,14,Type.Heavy)<=row.xMax-key.xMax-16 ? detail : reason;
+                if (Hitbox(new Rect(key.xMax,row.y,row.xMax-key.xMax,row.height),Action.Block,detail)) hint=detail;
+            }
+            Text(state,key.xMax+10,row.center.y,14,picking || mixedFire ? amber : ice,Type.Heavy,max:row.xMax-key.xMax-16);
         }
 
         void TrenchOrders(Rect r)
@@ -1583,6 +1631,8 @@ namespace Siltline
             // travel report on the desk while the team is already set up.
             if (team.LaidAt<0 || detail!=Group.ActivityDetail.Idle && !g.EnRoute) return label;
             if (Game.Ticks<team.LaidAt) return "Setting up";
+            if (team.HoldFire) return "Holding fire";
+            if (team.ForcedTarget.HasValue) return "Rifles";
             if (team.Mission!=null) return team.Mission.Ordered ? "Fire mission" : "Auto fire";
             return team.AvailableRounds>0 ? "Ready" : "Out of rounds";
         }
@@ -1624,13 +1674,13 @@ namespace Siltline
             {
                 var issue=SpecialistStatus(g);
                 string status=report.HasValue ? "Last reported target" : "No reported target";
-                if (team.VehiclePriority is Sighting priority)
+                if (team.ForcedTarget is Sighting priority)
                 {
-                    status=report.HasValue ? "Target reported" : "Priority set";
-                    detail=Join("AT priority  /  ",priority.Stats.NameFor(Game.Foe.Faction));
+                    status=report.HasValue ? "Target reported" : "Target set";
+                    detail=Join("Target  /  ",ContactName(priority));
                 }
                 else detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
-                    g.Role==Role.Sniper ? PairRoles(g.Stats) : "Right-click a visible vehicle to prioritize it.";
+                    g.Role==Role.Sniper ? PairRoles(g.Stats) : "Right-click a visible vehicle to target it.";
                 state=Join(issue ?? AmmoReadout(g) ?? g.Stats.NameFor(Game.Own.Faction),
                     issue==null ? Join("  /  ",Metres(team.People[0].Range)," reach") : "", "  /  ",status);
                 action=locate ? Action.FindReport : issue==null ? Action.MapLayer : Action.Frame;
@@ -1650,6 +1700,8 @@ namespace Siltline
                     team.LaidAt<0 ? "Sets up when the team stops" :
                     team.LaidAt>Game.Ticks ? Phrase("Setting up  /  {0}s",SecondsUntil(team.LaidAt)) :
                     mission?.Spotting>=0 ? Phrase("Waiting for impact  /  {0}s",SecondsUntil(mission.Spotting)) :
+                    team.HoldFire ? "Holding fire" :
+                    team.ForcedTarget.HasValue ? "Crew targeting with rifles" :
                     rounds==0 ? "Out of rounds" :
                     g.Holding ? "Automatic orders paused" :
                     mission?.Effect==true ? Phrase("Firing  /  {0} left in mission",mission.Rounds) :

@@ -45,8 +45,8 @@ namespace Siltline
                     if (g.Role==Role.AntiArmor && member.Key!=g.Reports[0].Key) continue;
                     if (!member.CanReport || !member.Focused || member.Direct is not Sighting seen ||
                         !Sighting.Recent(seen.At,-1,Game.Ticks) || !play.Picture.ContainsKey(seen.Key)) continue;
-                    // The marker and Find report must refer to the vehicle named on the card.
-                    if (g.Role==Role.AntiArmor && Game.Sections(Game.Viewer)[g.Id].VehiclePriority is Sighting priority &&
+                    // The marker and Find report must refer to the enemy named on the card.
+                    if (Game.Sections(Game.Viewer)[g.Id].ForcedTarget is Sighting priority &&
                         seen.Key!=priority.Key) continue;
                     if (!latest.HasValue || seen.At>latest.Value.At) latest=seen;
                 }
@@ -249,10 +249,73 @@ namespace Siltline
             }
         }
 
+        // Use the last roll call for readiness, even when the target is live.
+        // Another squad seeing it is not proof this weapon has a clear shot.
+        string FireStatus(Group g,int key,Profile enemy,Vector2 point)
+        {
+            if (!g.HasReports) return "Awaiting report";
+            var team=Game.Sections(Game.Viewer)[g.Id];
+            bool equipped=false, loaded=false, close=false, ready=false;
+            for (int i=0;i<g.Reports.Length;i++)
+            {
+                ref readonly var report=ref g.Reports[i];
+                if (!report.CanReport) continue;
+                var member=team.People[i];
+                bool direct=member.DirectWeapon(enemy);
+                if (!direct && (member.Launcher || report.Grenades==0)) continue;
+                equipped=true;
+                if (direct && report.Ammo==0) continue;
+                loaded=true;
+                float d=(point-report.Position).sqrMagnitude;
+                if (direct ? d>member.RangeSquared : !Person.InThrowRange(d)) continue;
+                close=true;
+                if (report.Pinned && (!direct || member.Launcher || member.MemberRole==Role.Sniper)) continue;
+                ready=true;
+                if (report.Focused && report.Direct?.Key==key && Sighting.Recent(report.SawAt,-1,Game.Ticks))
+                    return "Tracking";
+            }
+            return !equipped ? "No suitable weapon" : !loaded ? "Out of ammo" :
+                !close ? "Out of range" : !ready ? "Pinned" : "Awaiting aim";
+        }
+
+        string TargetPreview()
+        {
+            if (play.EnemyUnderPointer() is not VisibleEnemy enemy)
+            {
+                if (!play.OverHud && OnField(mouse)) TargetMark(mouse,white,22);
+                return "Click a visible enemy   /   Esc to cancel";
+            }
+            if (play.View.DisplayedAlpha(enemy.Key,out var at)>0 && Project(at+Vector3.up,out var spot))
+                TargetMark(spot,amber,32);
+            var name=enemy.Stats.NameFor(Game.Foe.Faction);
+            if (play.Selection.Count!=1) return Join("Force target  /  ",name);
+            string distance=Metres(Vector2.Distance(play.First.Position,enemy.Motion.Position));
+            return Join(Join(name,"  /  ",distance),"  /  ",FireStatus(play.First,enemy.Key,enemy.Stats,enemy.Motion.Position));
+        }
+
+        void OrderedTarget(bool map)
+        {
+            if (mixedFire || fireOrder?.target is not Sighting target) return;
+            bool seen=target.At==Game.Ticks && play.View.InSight.Contains(target.Key);
+            Vector2 point;
+            if (map)
+            {
+                point=MapPoint(target.Position);
+                if (!chart.Contains(point)) return;
+            }
+            else
+            {
+                var at=target.Position.World(Game.Map.Elevation(target.Position));
+                if (seen && play.View.DisplayedAlpha(target.Key,out var current)>0) at=current;
+                if (!Project(at+Vector3.up,out point)) return;
+            }
+            TargetMark(point,seen ? amber : quiet,map && !ExpandedMap ? 16 : 32);
+        }
+
         void SupportOverlay(bool map)
         {
             var g=play.First;
-            if (g==null || !ShowSupport(g) || play.Mode is not (Tool.Select or Tool.AimMission)) return;
+            if (g==null || !ShowSupport(g) || play.Mode is not (Tool.Select or Tool.AimMission or Tool.ForceTarget)) return;
             var team=Game.Sections(Game.Viewer)[g.Id];
             var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
             var origin=SupportScreen(g.Position,map);
@@ -290,6 +353,7 @@ namespace Siltline
                 RangeCaption(bounds,map,arc,"Range ",distance,distance,ice);
             }
 
+            if (team.ForcedTarget.HasValue || play.Mode==Tool.ForceTarget) return;
             bool mission=g.Role==Role.Mortar;
             var report=SupportReport(g);
             if ((mission ? Game.MissionPoint(g) : report?.Position) is not Vector2 location) return;

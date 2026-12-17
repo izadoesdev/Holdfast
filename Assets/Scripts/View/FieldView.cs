@@ -1878,23 +1878,44 @@ namespace Siltline
             return hull.center+d;
         }
 
-        // Pick the displayed chassis. Fading contacts and remembered wrecks are scenery.
-        internal VisibleEnemy? VehicleUnder(Ray ray,float minimum)
+        // A direct hit beats a generous pick radius. For crowded distant
+        // contacts, choose the closest screen centre within that radius.
+        internal VisibleEnemy? EnemyUnder(Ray ray,float minimum)
         {
             VisibleEnemy? pick=null;
-            float best=float.PositiveInfinity;
+            float best=float.PositiveInfinity, nearest=minimum*minimum;
             foreach (var e in visible)
             {
-                if (e.Stats.Human || e.Motion.Health is Condition.Dead or Condition.Unable ||
+                if (e.Motion.Health is Condition.Dead or Condition.Unable ||
                     !InSight.Contains(e.Key) || !sightings.TryGetValue(e.Key,out var f) ||
-                    !f.Shown || f.Opacity<=0 || f.Vehicle==null) continue;
-                var body=f.Body;
-                var local=new Ray(body.InverseTransformPoint(ray.origin),body.InverseTransformDirection(ray.direction));
-                var hull=f.Vehicle.Hull;
-                hull.extents=Vector3.Max(hull.extents,Vector3.one*minimum);
-                if (!hull.IntersectRay(local,out float distance) || distance>=best) continue;
+                    !f.Shown || f.Opacity<=0 || f.CarryHidden) continue;
+                Ray local=ray;
+                Bounds bounds;
+                if (e.Stats.Human)
+                {
+                    float height=e.Motion.Stance switch { Stance.Prone=>.55f, Stance.Crouch=>1.23f, _=>1.8f };
+                    bounds=new Bounds(f.DisplayPoint+Vector3.up*(height*.5f),new Vector3(.74f,height,.74f));
+                }
+                else
+                {
+                    if (f.Vehicle==null) continue;
+                    var body=f.Body;
+                    local=new Ray(body.InverseTransformPoint(ray.origin),body.InverseTransformDirection(ray.direction));
+                    bounds=f.Vehicle.Hull;
+                }
+                if (bounds.IntersectRay(local,out float distance))
+                {
+                    if (distance>=best) continue;
+                    best=distance;
+                }
+                else
+                {
+                    if (best<float.PositiveInfinity) continue;
+                    float gap=Vector3.Cross(bounds.center-local.origin,local.direction).sqrMagnitude;
+                    if (gap>=nearest) continue;
+                    nearest=gap;
+                }
                 pick=e;
-                best=distance;
             }
             return pick;
         }

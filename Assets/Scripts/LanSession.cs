@@ -1113,7 +1113,7 @@ namespace Siltline
                     if (seat==LocalSeat && Active)
                     {
                         awaitingTick.Dequeue().State=result.Error==null ? LanOrderState.Applied : LanOrderState.Failed;
-                        Feedback?.Invoke(result.Error ?? "Order confirmed");
+                        Feedback?.Invoke(result.Error ?? result.Confirmation("Order confirmed",order.Teams.Count));
                     }
                     return;
                 case Packet.Clock:

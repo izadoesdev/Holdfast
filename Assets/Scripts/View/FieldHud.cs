@@ -534,11 +534,14 @@ namespace Siltline
             var house=play.House;
             var job=house==null ? null : play.HouseWork(house);
             bool convert=house!=null && house.CanAdapt && house.Service==null && job==null;
-            if (!ExpandedMap && !ResearchOpen && play.Mode is Tool.Select or Tool.AimMission)
+            string aimHint=null;
+            if (!ExpandedMap && !ResearchOpen && play.Mode is Tool.Select or Tool.AimMission or Tool.ForceTarget)
             {
                 ReserveFieldPanels(convert);
                 if (play.Mode==Tool.Select) FieldLabels();
                 else SupportOverlay(false);
+                if (play.Mode==Tool.ForceTarget) aimHint=TargetPreview();
+                else if (play.Mode==Tool.Select) OrderedTarget(false);
             }
             Timings.Lap(Timings.Part.Counters,counted);
             if (!ExpandedMap && play.ShowTrench)
@@ -609,6 +612,7 @@ namespace Siltline
                         "Right-click to occupy trench  /  {0} infantry  /  Shift to run",play.TrenchNeeded);
             }
             if (play.Mode==Tool.AirStation) Toast(play.Invalid ?? airPlacement);
+            else if (play.Mode==Tool.ForceTarget) Toast(play.PriorityMessage && play.Message!=null ? play.Message : aimHint);
             else if (play.Mode==Tool.Occupy) Toast(hint);
             else if (play.Aiming) MoveArrow();
             else if (house!=null) HouseOrders(house,job,convert);

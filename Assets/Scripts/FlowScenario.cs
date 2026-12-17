@@ -1079,9 +1079,81 @@ namespace Siltline
             yield return null;
             Point(aim);
             yield return null;
-            Check(atTeam.VehiclePriority?.Key==ifv.Key && !field.Aiming && field.First.Issued==before,
+            Check(atTeam.ForcedTarget?.Key==ifv.Key && !field.Aiming && field.First.Issued==before,
                 "right-clicking an IFV issued a move or missed the live hull");
             PlayerCheck.Save(lens,lens.targetTexture,"AtVehiclePriority");
+
+            phase="fire controls";
+            Input(click:Action.HoldFire);
+            yield return null;
+            Input();
+            yield return null;
+            Check(atTeam.HoldFire && !atTeam.ForcedTarget.HasValue,"hold fire did not cancel the mark");
+            Input(Key.P);
+            yield return null;
+            Input();
+            yield return null;
+            Check(field.Mode==Tool.ForceTarget,"target picker shortcut missing");
+            Input(Key.Escape);
+            yield return null;
+            Input();
+            yield return null;
+            Check(field.Mode==Tool.Select && atTeam.HoldFire && field.First.Issued==before,
+                "cancel changed the fire order or route");
+            Input(click:Action.ForceTarget);
+            yield return null;
+            Vector2 empty=lens.WorldToScreenPoint(hull-axis.World(0)*8);
+            Point(empty);
+            yield return null;
+            InputSystem.QueueStateEvent(mouse,new MouseState{position=empty}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left));
+            yield return null;
+            Check(field.Mode==Tool.ForceTarget && atTeam.HoldFire && !atTeam.ForcedTarget.HasValue &&
+                field.First.Issued==before,"empty pick replaced orders or moved the team");
+            Point(aim);
+            yield return null;
+            InputSystem.QueueStateEvent(mouse,new MouseState{position=aim}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left));
+            yield return null;
+            Point(aim);
+            yield return null;
+            Check(field.Mode==Tool.Select && !atTeam.HoldFire && atTeam.ForcedTarget?.Key==ifv.Key,
+                "left-click failed to release hold fire and target the displayed hull");
+            Input(Key.P,modifier:Key.LeftShift);
+            yield return null;
+            Input();
+            yield return null;
+            Check(!atTeam.HoldFire && !atTeam.ForcedTarget.HasValue && field.First.Issued==before,
+                "fire at will did not preserve the movement order");
+
+            phase="mixed fire orders";
+            var rifles=game.StageCheck(1,Role.Line,clear-axis*6);
+            var unarmed=game.StageCheck(1,Role.Hauler,clear-axis*14);
+            var soldier=game.StageCheck(-1,Role.Sniper,clear+axis*2).Leader;
+            game.Tick();
+            field.Selection.Clear();
+            field.Selection.Add(game.Groups[rifles.Id]);
+            field.Selection.Add(game.Groups[unarmed.Id]);
+            field.Rig.Frame(soldier.Position,24);
+            Input();
+            yield return null;
+            Check(field.View.DisplayedAlpha(soldier.Key,out var foot)>0,"missing visible infantry target");
+            Vector2 chest=lens.WorldToScreenPoint(foot+Vector3.up*.9f);
+            int truckOrder=game.Groups[unarmed.Id].Issued;
+            Point(chest,true);
+            yield return null;
+            Point(chest);
+            yield return null;
+            Check(rifles.ForcedTarget?.Key==soldier.Key && !unarmed.ForcedTarget.HasValue &&
+                game.Groups[unarmed.Id].Issued==truckOrder,"mixed click missed a soldier or moved an unarmed truck");
+            Input(Key.Slash);
+            yield return null;
+            Input();
+            yield return null;
+            Check(rifles.HoldFire && !unarmed.HoldFire,"hold fire shortcut reached the wrong units");
+            Input(click:Action.FireAtWill);
+            yield return null;
+            Input();
+            yield return null;
+            Check(!rifles.HoldFire && !rifles.ForcedTarget.HasValue,"automatic fire button left an order active");
         }
     }
 }

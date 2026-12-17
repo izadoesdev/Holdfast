@@ -2131,7 +2131,7 @@ namespace Siltline
                         var previous=hud.SupportPoint(unit);
                         Require(previous.HasValue && unit.Reports[0].Direct?.Key==contact.Leader.Key
                             ? null : "Last launcher report missing before retargeting");
-                        Require(field.Order(new(Request.FocusVehicle,unit,truck.Key)).Error);
+                        Require(field.Order(new(Request.ForceTarget,value:truck.Key){Teams=new(){unit}}).Error);
                         Require(!hud.SupportPoint(unit).HasValue ? null : "Marked truck linked to the previous vehicle");
                         game.Stop(unit);
                         Require(hud.SupportPoint(unit)==previous ? null : "Clearing priority lost the launcher report");
@@ -7999,7 +7999,7 @@ namespace Siltline
                     null : "Vehicle still covered on release");
                 Point(mouse,pixel);
                 yield return null;
-                Require(field.First==team && !field.Aiming && atTeam.VehiclePriority==null &&
+                Require(field.First==team && !field.Aiming && atTeam.ForcedTarget==null &&
                     (team.Issued,field.Marker)==beforeRelease ?
                     null : "Releasing over a vehicle after a layout change issued an order");
             }

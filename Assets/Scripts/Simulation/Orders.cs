@@ -72,21 +72,35 @@ namespace Siltline
             return true;
         }
 
-        // Like suppression, this changes target preference without replacing a route or post.
-        internal string FocusVehicle(Group g,int key)
+        internal bool CanDirectFire(Group g) => Orderable(g) && (g.Stats.Human || Profile.Armored(g.Role));
+
+        internal string DirectFire(List<Group> selection,int? key,bool hold,out int accepted)
         {
-            if (!Orderable(g) || g.Role!=Role.AntiArmor) return "Select an active AT team";
-            foreach (var vehicle in GroundContacts(g.Side))
+            accepted=0;
+            if (selection==null || selection.Count==0) return "Select an armed unit";
+            Sighting? target=null;
+            if (key is int id)
             {
-                if (vehicle.Key!=key || vehicle.Team.Stats.Human || !vehicle.Mobile || vehicle.Team.Isolated) continue;
-                var team=Team(g);
-                var launcher=team.People[0];
-                if (!launcher.Mobile) return "Launcher unavailable";
-                team.VehiclePriority=new Sighting(key,Ticks,g.Call,vehicle.Position,vehicle.Facing,vehicle.Team.Stats);
-                launcher.NextCheck=Ticks+1;
-                return null;
+                var enemy=ContactByKey(GroundContacts(selection[0].Side),id);
+                if (enemy==null || !enemy.Mobile || enemy.Team.Isolated) return "Enemy no longer in sight";
+                target=new Sighting(id,Ticks,"Fire order",enemy.Position,enemy.Facing,enemy.Team.Stats);
             }
-            return "Vehicle no longer in sight";
+            foreach (var g in selection)
+            {
+                if (!CanDirectFire(g)) continue;
+                var team=Team(g);
+                if (target is Sighting contact)
+                {
+                    bool compatible=false;
+                    foreach (var p in team.People)
+                        if (p.Mobile && (p.DirectWeapon(contact.Stats) || p.Grenades>0 && !p.Launcher))
+                        { compatible=true; break; }
+                    if (!compatible) continue;
+                }
+                team.DirectFire(Ticks,target,hold);
+                ++accepted;
+            }
+            return accepted>0 ? null : target.HasValue ? "No suitable weapon selected" : "Select an armed unit";
         }
 
         bool CanSuppress(Group g) => Orderable(g) && Team(g).CanSuppress;
@@ -108,7 +122,12 @@ namespace Siltline
         {
             if (SuppressionOrdered(selection) is not bool active) return null;
             foreach (var g in selection)
-                if (CanSuppress(g)) Team(g).SuppressionOrdered=!active;
+                if (CanSuppress(g))
+                {
+                    var team=Team(g);
+                    if (team.HoldFire || team.ForcedTarget.HasValue) team.DirectFire(Ticks);
+                    team.SuppressionOrdered=!active;
+                }
             return !active;
         }
 
@@ -166,7 +185,7 @@ namespace Siltline
             // An earlier request could already be in effect while its reply travels back.
             if (record.Pending && record.TrenchPosts!=null && record.OrderedAt<Ticks)
                 (record.SupersededPosts??=new()).Enqueue((record.Issued,Ticks,record.TrenchPosts));
-            s.VehiclePriority=null;
+            if (s.ForcedTarget.HasValue || mission && s.HoldFire) s.DirectFire(Ticks);
             int serial=++record.Issued;
             record.ApplyOrder(new OrderDetails
             {

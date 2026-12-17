@@ -1318,8 +1318,11 @@ namespace Siltline
                 ("J / C","Find stray / regroup infantry"),
             }),
             ("Give orders",new[] {
-                ("Right-click","Move, occupy or help"),
+                ("Right-click","Move, occupy, help or target"),
                 ("Right-drag","Set arrival direction"),
+                ("P then left-click","Force target on an enemy"),
+                ("/","Toggle hold fire"),
+                ("Shift+P","Fire at will, clear target"),
                 ("Ctrl+Click","Right-click if enabled"),
                 ("Cmd+Click","Order on Mac if enabled"),
                 ("Shift+Right-click","Run or queue help"),

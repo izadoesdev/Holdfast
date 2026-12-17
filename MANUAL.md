@@ -302,6 +302,32 @@ view and zoom. Your selection stays in place.
 
 ## Sight and fire
 
+### Fire orders
+
+Select one or more units and **right-click a visible enemy soldier or vehicle**
+to make it their only target. For a precise pick, press **P** or choose
+**Force target**, then left-click. A miss in this mode keeps the picker open
+and leaves your route alone. **Esc** or right-click cancels the picker.
+
+The card shows the order and the latest report. In a mixed selection, only
+units with suitable weapons take the order. Troops keep their current route
+and can switch windows for an angle. Each shooter still needs ammunition,
+range and a clear shot. An AT launcher can engage an IFV or truck within
+75 m. Ordinary infantry need grenades to attack armour, at 8–24 m.
+
+If contact breaks, the mark stays at the last sighting for about four seconds
+of battle time. Nobody fires at the marker. Units resume automatic fire when
+the sighting expires or the target is visibly down. A new move clears the mark.
+
+- **Hold fire** (**/**) silences weapons while troops keep moving and observing.
+  Press it again to resume. **X** holds position instead.
+- **Fire at will** (**Shift+P**) clears the target, hold fire or suppression
+  and lets units choose their own targets again.
+- A new target releases hold fire. Use **Alt+right-click** on open ground
+  for a mortar fire mission. Hold fire pauses the tube.
+
+### Spotting and range
+
 Units observe and fire on their own. The map can lag behind events.
 An enemy marker shows the last reported position. It can turn into a
 question mark and disappear. A red frame on a unit means contact.
@@ -449,7 +475,11 @@ cards. **Num** means the numeric keypad.
 | F / I | Selection | Focus the selection or follow the next person. |
 | J / C | Selection | Locate a separated member or regroup infantry. |
 | X | Selection | Hold position and clear queued work. |
-| Right-click | Selection | Move, occupy a trench or help at a work site. |
+| Right-click | Ground or work site | Move, occupy a trench or help at a work site. |
+| Right-click | Visible enemy | Force selected units to target that soldier or vehicle. |
+| P, then left-click | Armed units | Pick a visible enemy. Esc cancels the picker. |
+| / | Armed units | Toggle hold fire without stopping movement. |
+| Shift+P | Armed units | Clear the fire order and return to automatic fire. |
 | Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
 | Right-drag | Open ground or trench | Set the direction on arrival. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |

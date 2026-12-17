@@ -19,6 +19,7 @@ namespace Siltline.Editor
             report.Add(Footprints());
             Openings();
             SteepAngles();
+            DirectedWatch();
             LauncherWatch();
             WindowLaunch();
             MarkedTransport();
@@ -159,6 +160,53 @@ namespace Siltline.Editor
                 "public map hid a matching opening or ignored the boards");
         }
 
+        static void DirectedWatch()
+        {
+            var (map,house)=WatchHouse();
+            var team=new Section(0,1,Role.Line,"Watch",house.Door,-1,map,10);
+            int tick=0;
+            void Enter(Person member)
+            {
+                member.Position=member.Previous=house.Door;
+                Require(member.Hold(map,house,1),"rifle post refused");
+                for (int i=0;i<400 && !member.AtPost;i++) member.Step(map,++tick);
+                Require(member.AtPost && member.Target==null,"rifleman stalled or acquired from an order");
+            }
+            var p=team.Leader;
+            Enter(p);
+            int old=p.Post;
+            var normal=house.Facing(old);
+            var near=p.Aperture+normal*40;
+            int Choose(Vector2 at,bool directed=true)
+            {
+                var report=new Sighting(90,tick,"Spotter",at,-normal,Role.Line);
+                team.ForcedTarget=directed ? report : null;
+                return house.Response(p,map,(at,report.Stats,report.Facing));
+            }
+            for (int i=1;i<=2;i++)
+            {
+                Require(Choose(near)<0,"left a clear firing position");
+                Enter(team.People[i]);
+                Require(house.Faces(team.People[i].Post,near),"another rifleman's view cancelled the order");
+            }
+            var along=Vector2.Perpendicular(normal);
+            if (Vector2.Dot(along,p.Aperture-house.Center)>0) along=-along;
+            var edge=p.Aperture+normal*74+along*31;
+            Require(Choose(near+normal*60)<0 && Choose(edge,false)<0,"pointless move or changed automatic watch");
+            map.AddSmoke(Vector2.Lerp(p.Aperture,edge,.9f).World(0),tick);
+            map.AdvanceSmoke(tick+70);
+            Require(Choose(edge)<0,"directed fire ignored smoke");
+            map.AdvanceSmoke(tick+SmokeCloud.Lifetime);
+            int closer=Choose(edge);
+            Require((edge-p.Aperture).sqrMagnitude>p.RangeSquared && closer>=0 && house.Holders[closer]==null &&
+                (edge-house.Window(closer)).sqrMagnitude<=p.RangeSquared,"covered target prevented an in-range rifle shot");
+            p.Step(map,++tick);
+            Require(p.Relief==closer && house.Holders[old]==p && !p.CanShoot,"lost the claim or fired while moving");
+            for (int i=0;i<200 && !p.AtPost;i++) p.Step(map,++tick);
+            Require(p.AtPost && p.Post==closer && p.Target==null && Choose(edge)<0,
+                "moved again or acquired a target from the order alone");
+        }
+
         static void LauncherWatch()
         {
             var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
@@ -294,7 +342,7 @@ namespace Siltline.Editor
                 var truck=game.StageCheck(-1,Role.Hauler,at).Leader;
                 game.Tick();
                 Require(new Look(escort,game.Ticks).Sees(game.Map,truck) && !house.Faces(post,truck.Position) &&
-                    game.FocusVehicle(game.Groups[p.Team.Id],truck.Key)==null,"missing escort designation");
+                    game.DirectFire(new() {game.Groups[p.Team.Id]},truck.Key,false,out _)==null,"missing escort designation");
                 return truck;
             }
             Mark(100);

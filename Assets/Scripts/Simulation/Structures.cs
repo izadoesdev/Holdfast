@@ -702,6 +702,7 @@ namespace Siltline
             if (Contested || Service!=null || Collapsed) return -1;
             var (point,stats,facing)=report;
             var into=map.StructureAt(point,0);
+            bool directed=p.DirectedTarget.HasValue;
             // Reports carry a profile but no posture. Only a fresh look can
             // replace this estimate with the person's current stance.
             float height=stats==null ? 1.6f : Skirmish.BodyHeight(map,point,stats.Human,Stance.Stand);
@@ -709,11 +710,13 @@ namespace Siltline
             {
                 float reach=Look.Reach(watcher,this,Storey(i));
                 var at=Window(i);
+                bool InReach(float distanceSquared,Structure room=null,int post=-1) =>
+                    (!directed || distanceSquared<=watcher.RangeSquared) && Look.InReach(distanceSquared,reach,room,post);
                 if (into==null || into.Collapsed)
-                    return Look.InReach((point-at).sqrMagnitude,reach) &&
+                    return InReach((point-at).sqrMagnitude) &&
                         Look.Through(map,this,i,point,height,launch:Look.LaunchAt(watcher,stats,facing));
                 for (int j=0;j<into.posts.Length;j++)
-                    if (into.Post(j)==point && Look.InReach((into.Window(j)-at).sqrMagnitude,reach,into,j) &&
+                    if (into.Post(j)==point && InReach((into.Window(j)-at).sqrMagnitude,into,j) &&
                         Look.Through(map,this,i,point,height,into,j)) return true;
                 return false;
             }
@@ -721,7 +724,7 @@ namespace Siltline
             // Keep a useful angle. An escort can report a vehicle without covering
             // it with a rocket, and sight can extend beyond launcher range.
             bool InRange(Person watcher,int i) => (point-Window(i)).sqrMagnitude<=watcher.RangeSquared;
-            bool needsLauncher=p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
+            bool needsLauncher=!directed && p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
             bool watching=Covers(p,p.Post);
             if (watching && (!needsLauncher || InRange(p,p.Post))) return -1;
             int changing=0, covering=0, sameSide=0;
@@ -738,7 +741,8 @@ namespace Siltline
                     if (other.Duty==Duty.Holding) return -1;
                     continue;
                 }
-                if (other.Pinned || other.Meeting || other.Relief>=0) continue;
+                // A teammate's view cannot satisfy an order to take this shot.
+                if (directed || other.Pinned || other.Meeting || other.Relief>=0) continue;
                 if (sides[i]==sides[p.Post]) ++sameSide;
                 if (!Covers(other,i)) continue;
                 if (needsLauncher && other.Launcher && other.Ammo>0 && InRange(other,i)) needsLauncher=false;
@@ -1325,7 +1329,7 @@ namespace Siltline
 
         (Vector2 point,Profile stats,Vector2 facing)? WatchReport(int tick)
         {
-            if (Launcher && Team.VehiclePriority is Sighting priority)
+            if (DirectedTarget is Sighting priority)
                 return (priority.Position,priority.Stats,priority.Facing);
             if (Seen is Sighting direct && tick-direct.At<ContactMemory)
                 return (direct.Position,direct.Stats,direct.Facing);
