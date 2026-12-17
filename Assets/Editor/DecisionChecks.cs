@@ -87,6 +87,8 @@ namespace Siltline.Editor
             CheckpointReports(vale,field,true);
             OutpostReports(vale);
             MortarReports(field);
+            MortarApproach(vale,field);
+            ScreenedApproach(vale,field);
             TownReports(vale,field);
             TownArrival(vale,field);
             TownPosts(vale,field);
@@ -417,6 +419,116 @@ namespace Siltline.Editor
             desk.Receive(first,8);
             Require(desk.ReviewPending && !g.OnMission && g.MissionTarget==default && g.MissionAim==default,
                 "A late mission report renewed a completed bombardment");
+        }
+
+        static void MortarApproach(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var desk=new CommandPost();
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,towns:new[]{town});
+            var from=town.Center-Vector2.up*160;
+            Register(desk,field,Role.Line,from,1);
+            var g=desk.Units[0];
+            g.Position=from;
+            ai.Think(desk,1,false);
+            Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==town.Center),"No incoming section on a clear flag");
+            ReportMove(g,1,town.Center);
+            var mortar=Register(desk,field,Role.Mortar,vale.home,2);
+            var target=town.Center+Vector2.right*100;
+            var aim=town.Center-Vector2.up*65;
+            mortar.Mission=new FireMission { Target=target, Offset=aim-target };
+            var warning=new RollCall(mortar,3);
+            ai.Think(desk,4,false);
+            Require(!ai.Orders.Exists(d=>d.Group==g.Id),"A hidden correction changed the approach");
+            desk.Receive(warning,5);
+            ai.Think(desk,5,false);
+            var stop=ai.Orders.Find(d=>d.Group==g.Id);
+            Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Kind==Directive.Move) &&
+                Battlefield.DistanceToLine(aim,from,stop.Point)>Skirmish.DangerClose &&
+                (stop.Point-town.Center).sqrMagnitude<(from-town.Center).sqrMagnitude,
+                "An accepted march crossed the corrected aim between two safe endpoints");
+            ReportMove(g,5,stop.Point);
+            g.Position=stop.Point;
+            g.EnRoute=false;
+            mortar.Mission=null;
+            ai.Think(desk,205,false);
+            Require(!ai.Orders.Exists(d=>d.Group==g.Id),"Relief moved before the ceasefire reached the desk");
+            desk.Receive(new RollCall(mortar,206),207);
+            ai.Think(desk,207,false);
+            Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==town.Center),"Ceasefire failed to release the staging point");
+            ReportMove(g,207,town.Center);
+            g.ApplyOrder(new OrderDetails { Kind=Intent.Move,Purpose=MovePurpose.Direct,OrderedAt=208 },town.Center);
+            g.Acknowledged=++g.Issued;
+            mortar.Mission=new FireMission { Target=town.Center };
+            desk.Receive(new RollCall(mortar,209),210);
+            ai.Think(desk,210,false);
+            Require(!ai.Orders.Exists(d=>d.Group==g.Id),"A mortar correction superseded a newer player order");
+        }
+
+        static void ScreenedApproach(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var house=new Structure(0,"Farm","North",town.Center+Vector2.up*11,0,3.7f,new Routes(),town.Center);
+            var from=town.Center-Vector2.up*160;
+            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            {
+                var desk=new CommandPost();
+                var ai=new Commander(new Force(-1,vale.home,"Test",0,faction:faction),vale.relays,new[]{house},towns:new[]{town});
+                Register(desk,field,Role.Line,from,1);
+                var g=desk.Units[0];
+                g.Position=from;
+                ai.Think(desk,1,false);
+                ReportMove(g,1,town.Center);
+                Sighting Window(int tick) => new(500,tick,"Window",house.Post(0),Vector2.down,Role.Line);
+                desk.Receive(Window(101),101);
+                ai.Think(desk,101,false);
+                var stop=ai.Orders.Find(d=>d.Group==g.Id);
+                Require(ai.Orders.Count==1 && stop.Kind==Directive.Move && !town.Contains(stop.Point) &&
+                    Mathf.Abs(stop.Point.x-town.Center.x)>Town.Radius && (stop.Point-town.Center).sqrMagnitude<(from-town.Center).sqrMagnitude,
+                    faction+" continued straight at a reported occupied window");
+                ReportMove(g,101,from,OrderReply.Unreachable);
+                desk.Receive(Window(301),301);
+                ai.Think(desk,301,false);
+                Require(ai.Orders.Count==0,faction+" repeated a blocked route before giving relief a chance");
+                desk.Receive(Window(701),701);
+                ai.Think(desk,701,false);
+                var next=ai.Orders.Find(d=>d.Group==g.Id);
+                Require(ai.Orders.Count==1 && next.Kind==Directive.Move && !town.Contains(next.Point) &&
+                    (next.Point-stop.Point).sqrMagnitude>40 && (next.Point-town.Center).sqrMagnitude<(from-town.Center).sqrMagnitude,
+                    faction+" retried the blocked flank or went straight through the defended square");
+                ReportMove(g,701,next.Point);
+                g.ReportedAt=701;
+                g.Position=next.Point;
+                g.EnRoute=false;
+                var mortar=Register(desk,field,Role.Mortar,vale.home,702);
+                mortar.Mission=new FireMission { Target=town.Center };
+                desk.Receive(new RollCall(mortar,900),900);
+                desk.Receive(Window(901),901);
+                ai.Think(desk,901,false);
+                Require(!ai.Orders.Exists(d=>d.Group==g.Id),faction+" abandoned cover while every entry crossed friendly fire");
+                mortar.Mission=null;
+                desk.Receive(new RollCall(mortar,902),902);
+                ai.Think(desk,902,false);
+                Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Kind==Directive.Move && town.Contains(d.Point) &&
+                    d.Point!=town.Center && !house.Contains(d.Point)),faction+" circled the town without entering capture range");
+            }
+
+            var reports=new CommandPost();
+            var planner=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,towns:new[]{town});
+            Register(reports,field,Role.Line,from,1);
+            var team=reports.Units[0];
+            team.Position=from;
+            reports.Receive(new Sighting(501,1,"Armour",town.Center,Vector2.left,Role.Warden),1);
+            planner.Think(reports,1,false);
+            Require(planner.Orders.Count==1 && (planner.Orders[0].Point-town.Center).magnitude>105,
+                "Unsupported infantry walked into the reported gun's reach");
+            ReportMove(team,1,planner.Orders[0].Point);
+            team.Position=team.Destination;
+            team.EnRoute=false;
+            reports.Receive(new Sighting(501,201,"Armour",town.Center+Vector2.right*160,Vector2.left,Role.Warden),201);
+            planner.Think(reports,201,false);
+            Require(planner.Orders.Exists(d=>d.Group==team.Id && d.Point==town.Center),
+                "A newer report of departing armour left the relief section waiting");
         }
 
         static void ReportPost(Group guard,Structure house,int tick,int post=0)

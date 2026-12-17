@@ -217,13 +217,15 @@ namespace Siltline
             }
         }
 
-        bool ArmourCovers(Vector2 p)
+        bool ArmourCovers(Vector2 p) => CoveringArmour(p)!=null;
+
+        Threat CoveringArmour(Vector2 p)
         {
             // A moving vehicle at the door matters while the report is live.
             foreach (var t in threats)
                 if (t.Armour && (t.Still || towns.Count>0 && Sighting.Recent(t.Seen,-1,now) &&
-                    (p-t.At).sqrMagnitude<30*30) && Covers(t,p)) return true;
-            return false;
+                    (p-t.At).sqrMagnitude<30*30) && Covers(t,p)) return t;
+            return null;
         }
 
         internal bool GunNear(Vector2 p)

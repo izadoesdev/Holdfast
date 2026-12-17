@@ -124,7 +124,7 @@ namespace Siltline
         readonly Battlefield map;
         readonly Vector2 home, ahead, side;
         readonly float facing;
-        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response,int? regroup)> lastTask=new();
+        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town)> lastTask=new();
         readonly Dictionary<int,int> claimed=new();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
@@ -584,6 +584,7 @@ namespace Siltline
                 fieldPatients=fieldShortages=0;
             }
             if (planEconomy) System.Array.Clear(roster,0,roster.Length);
+            mortarWarnings.Clear();
             expiredContacts.Clear();
             foreach (var seen in reportedContacts.Values)
                 if (now-seen.At>=PressureMemory || reports.Surrendered(seen.Key)) expiredContacts.Add(seen.Key);
@@ -594,6 +595,11 @@ namespace Siltline
             {
                 if (g.ReportedAt>=0 && tick-g.ReportedAt is >=0 and <CommandPost.Expiry)
                 {
+                    if (towns.Count>0 && g.Ready && g.OnMission && g.Role==Role.Mortar)
+                    {
+                        mortarWarnings.Add(g.MissionTarget);
+                        if (g.MissionAim!=g.MissionTarget) mortarWarnings.Add(g.MissionAim);
+                    }
                     if (g.Ready && g.Garrison>=0) Claim(g,g.Garrison);
                     if (g.Ready && g.Target>=0 && (g.Pending || g.EnRoute || towns.Count>0 && g.Order==Intent.Garrison && !StalledEntry(g)))
                         Claim(g,g.Target);
@@ -1585,6 +1591,14 @@ namespace Siltline
         // the commander 2.7 ms in one decision.
         const float Planning = .5f;
 
+        float FlankCover(Vector2 threat,Vector2 at,Structure house=null,int window=-1)
+        {
+            bool visible=house!=null
+                ? Look.Through(map,house,window,at,Skirmish.BodyHeight(map,at,true,Stance.Stand),planning:Planning)
+                : map==null || map.ClearView(threat,1.6f,at,1.4f,Planning);
+            return (visible ? 0 : 2)+(map!=null && map.Sheltered(at) ? 1 : 0);
+        }
+
         bool PlanFlank(CommandPost reports,Vector2 target,Vector2 from,Vector2? hold=null)
         {
             if (map==null) return false;
@@ -1630,8 +1644,7 @@ namespace Siltline
                 for (int k=1;k<=4;++k)
                 {
                     var q=Vector2.Lerp(close,wide,k/4f);
-                    if (!map.ClearView(target+dir*6,1.6f,q,1.4f,Planning)) hidden+=2;
-                    if (map.Sheltered(q)) hidden+=1;
+                    hidden+=FlankCover(target+dir*6,q);
                 }
                 float score=hidden*10+rest;
                 if (score>best) { best=score; flankWay=wide; flankPost=close; }
@@ -2898,7 +2911,7 @@ namespace Siltline
 
         // A handover can replace a dispatch in the same tick. A refusal can
         // acknowledge the new number while leaving the old order in effect.
-        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response,int? regroup) last) =>
+        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town) last) =>
             lastTask.TryGetValue(g.Id,out last) && !g.Pending && g.Reply!=OrderReply.Refused &&
             last.serial==g.Acknowledged && last.tick==g.OrderedAt;
 
@@ -2937,11 +2950,11 @@ namespace Siltline
             return true;
         }
 
-        void QueueTask(Group g,Direction d,int tick,bool response=false,int? regroup=null)
+        void QueueTask(Group g,Direction d,int tick,bool response=false,int? regroup=null,int town=-1)
         {
             if (d.Building>=0) Claim(g,d.Building);
             Orders.Add(d);
-            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response,regroup);
+            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response,regroup,town);
         }
 
         // The nearest standing building to a post that no other section has taken
