@@ -6424,38 +6424,31 @@ namespace Siltline
             yield return Recording("Depot",30*24,240,lens,target,Shuttle);
         }
 
-        // A fire mission filmed: our mortar team 190 m from an enemy squad in
-        // the open, a scout watching them. MortarLaunch000.jpg... closes on the
-        // tube firing its first round; MortarImpact000.jpg... watches the rounds
-        // for effect land, each with its .wav.
+        // Film a player order from West Wells to Salt Market without a forward observer.
         static IEnumerator Mortar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             var game=field.Game;
             var axis=field.Rig.Right;
-            var point=game.OpenField(axis);
-            Vector2 tube=default, toward=default;
-            for (int k=0;k<24 && toward==Vector2.zero;k++)
+            var towns=Town.District(game.Map.Layout);
+            Vector2 Street(string name)
             {
-                var d=new Vector2(Mathf.Cos(k*Mathf.PI/12),Mathf.Sin(k*Mathf.PI/12));
-                var q=point+d*190;
-                if (q.x<12 || q.y<12 || q.x>game.Map.Size.Width-12 || q.y>game.Map.Size.Height-12) continue;
-                if (!game.Map.Routes.Nearest(q,Travel.Foot,out var open,6) || !game.Map.ClearPlot(open,3)) continue;
-                tube=open;
-                toward=d;
+                var center=towns.Single(t=>t.name==name).point;
+                Require(game.Map.Routes.Nearest(center,Travel.Foot,out var open) ? null : "No open ground at "+name);
+                return open;
             }
-            Require(toward!=Vector2.zero ? null : $"no ground for a mortar 190 m from {point}");
+            var tube=Street("West Wells");
+            var point=Street("Salt Market");
+            var toward=(point-tube).normalized;
             var crew=game.StageCheck(1,Role.Mortar,tube);
-            foreach (var p in crew.People) p.Facing=-toward;
-            Require(game.Map.Routes.Nearest(point+toward*95,Travel.Foot,out var post,10) ? null : "no ground for the observer");
-            game.StageCheck(1,Role.Line,post);
+            var group=game.Groups[crew.Id];
+            foreach (var p in crew.People) p.Facing=toward;
             game.StageCheck(-1,Role.Line,point);
             int pace=Time.captureFramerate;
             Time.captureFramerate=30;
             for (int i=0;i<Skirmish.LayTicks+40;i++) game.Tick();
             Require(crew.LaidAt>=0 && game.Ticks>=crew.LaidAt ? null : "the mortar was not laid");
-            // Start across the line of fire so even a precise first aim needs
-            // a traverse, leaving time to film the launch after the order.
-            crew.Lay=Vector2.Perpendicular(toward);
+            // Leave a short traverse so the camera catches the first launch.
+            crew.Lay=(toward+Vector2.Perpendicular(toward)*.2f).normalized;
             field.Act(Action.Group,crew.Id);
             field.Rig.Center(tube,true);
             for (int i=0;i<4;i++) yield return null;
@@ -6467,15 +6460,15 @@ namespace Siltline
             Require(field.Mode==Tool.Select && field.First==game.Groups[crew.Id] ? null : "Cancelling aim lost the mortar");
             yield return Click(mouse,hud.ControlCenter(Action.AimMission));
             Require(field.Mode==Tool.AimMission ? null : "Missing mission control");
-            int issued=game.Groups[crew.Id].Issued;
+            int issued=group.Issued;
             yield return Click(mouse,lens.WorldToScreenPoint(tube.World(game.Map.Elevation(tube))));
-            Require(field.Mode==Tool.AimMission && game.Groups[crew.Id].Issued==issued ? null : "Invalid target consumed the order");
+            Require(field.Mode==Tool.AimMission && group.Issued==issued ? null : "Invalid target consumed the order");
             field.Rig.Center(point,true);
             Point(mouse,lens.WorldToScreenPoint(point.World(game.Map.Elevation(point))));
             for (int i=0;i<4;i++) yield return null;
             Save(lens,target,"MissionPreview");
             yield return Click(mouse,lens.WorldToScreenPoint(point.World(game.Map.Elevation(point))));
-            Require(field.Mode==Tool.Select && game.Groups[crew.Id].Task=="Fire mission" ? null : "Mission refused");
+            Require(field.Mode==Tool.Select && group.Task=="Fire mission" ? null : "Mission refused");
             field.Rig.Center(crew.Baseplate,true);
             field.Rig.Inspect(crew.Baseplate,false);
             bool Ready() => crew.Mission!=null && crew.Mission.Spotting<0 && crew.NextMortar-game.Ticks<=24 &&
@@ -6483,7 +6476,9 @@ namespace Siltline
             for (int i=0;i<1500 && !Ready();i++) yield return null;
             Require(Ready() ? null : "the fire mission never reached the tube");
             Require(crew.Mission.Ordered ? null : "Manual order did not take priority");
+            int order=group.Issued;
             var requested=crew.Mission.Target;
+            Debug.Log($"MORTAR West Wells to Salt Market: {Vector2.Distance(tube,requested):F1} m");
             Save(lens,target,"MortarStatus");
             Require(hud.ShowsReach($"{Skirmish.MortarMinimum:0}–{Skirmish.MortarMaximum:0} m",ReachSurface.Card) ?
                 null : "Mortar status card lost its range during the mission");
@@ -6506,6 +6501,7 @@ namespace Siltline
             for (int i=0;i<4000 && !Due();i++) yield return null;
             Require(Due() ? null : "no round fired for effect");
             int previous=game.Ticks,bursts=0,onTarget=0;
+            bool tracked=false;
             void Count()
             {
                 foreach (var round in game.Shells)
@@ -6519,6 +6515,13 @@ namespace Siltline
                     Debug.Log($"MORTAR effect {bursts}: miss {miss:F1} m, in view {seen}");
                 }
                 previous=game.Ticks;
+                if (listener || group.Issued!=order || crew.Mission!=null) return;
+                if (bursts<Skirmish.EffectRounds)
+                {
+                    Require(game.MissionPoint(group)==requested ? null : "Mortar target lost before final impact");
+                    tracked=true;
+                }
+                else Require(game.MissionPoint(group)==null ? null : "Mortar target remained after final impact");
             }
             if (!listener) yield return Recording("MortarImpact",540,1,lens,target,Count);
             else
@@ -6564,6 +6567,7 @@ namespace Siltline
                     $"Listener transition: accelerated {faster}, slowed {slower}, half {half}, offscreen blast {offscreen}");
             }
             Time.captureFramerate=pace;
+            Require(listener || tracked ? null : "Never saw the last mortar round in flight");
             Debug.Log($"MORTAR {bursts} bursts, {onTarget} in view within {Skirmish.MortarAccuracy} m of {requested}, tube at {tube}");
             bool complete=listener ? bursts>=3 : bursts==Skirmish.EffectRounds && onTarget>bursts/2;
             Require(complete ? null : $"Mortar volley: {bursts} impacts, {onTarget} on target in view");
