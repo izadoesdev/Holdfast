@@ -3194,6 +3194,15 @@ namespace Siltline
                 Require(!p.Inside && p.Building==null && game.Map.Routes.Reachable(p.Position,bazaar.Door,Travel.Foot)
                     ? null : $"Guard {p.Slot} stranded at {p.Position} after the Grand bazaar collapsed");
             yield return Shot("GrandBazaarCollapsed",away);
+            // The dust front lasts 2.4 seconds of battle time, even on a paused inspection.
+            for (int i=0;i<3*Production.TicksPerSecond;i++) game.Tick();
+            yield return Shot("GrandBazaarSettled",away);
+            var debris=FindObjectsByType<MeshRenderer>().FirstOrDefault(r=>r.enabled && r.name.EndsWith("_Rubble") &&
+                (r.bounds.center.Ground()-bazaar.Center).sqrMagnitude<.01f);
+            bool Blocked(float y) => ShotPath.Crosses(game.Map,bazaar,bazaar.Door.World(y),bazaar.Center.World(y));
+            Require(debris && (debris.localBounds.extents.Ground()-bazaar.Half).sqrMagnitude<.01f &&
+                Blocked(debris.bounds.max.y-.05f) && !Blocked(debris.bounds.max.y+.05f)
+                ? null : "Settled Grand bazaar debris disagrees with the footprint or firing height");
         }
 
         // Direct construction, from a blocked plot through the finished shell.
