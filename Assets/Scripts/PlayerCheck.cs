@@ -2842,6 +2842,22 @@ namespace Siltline
                 field.Act(Action.SetPreference,Array.IndexOf(prefs.Rows,prefs.FogOfWar)*10+(enabled?1:0));
                 field.Act(Action.Back);
             }
+            // Match Sight.hlsl's linear-clamp sampler at mip zero. RG16 stores
+            // current and previous light as two bytes centred on each 4 m cell.
+            static Vector2 Sample(Texture2D map,Vector4 scale,Vector2 at)
+            {
+                int w=map.width,h=map.height;
+                var pixels=map.GetPixelData<byte>(0);
+                Vector2 Texel(int x,int y)
+                {
+                    int p=2*(y*w+x);
+                    return new Vector2(pixels[p],pixels[p+1]) / 255f;
+                }
+                float u=Mathf.Clamp(at.x*scale.x*w-.5f,0,w-1),v=Mathf.Clamp(at.y*scale.y*h-.5f,0,h-1);
+                int x0=(int)u,y0=(int)v,x1=Math.Min(x0+1,w-1),y1=Math.Min(y0+1,h-1);
+                return Vector2.Lerp(Vector2.Lerp(Texel(x0,y0),Texel(x1,y0),u-x0),
+                    Vector2.Lerp(Texel(x0,y1),Texel(x1,y1),u-x0),v-y0);
+            }
             for (int pass=0;pass<3;pass++)
             {
                 bool reveal=pass==1;
@@ -2852,12 +2868,15 @@ namespace Siltline
                 var survey=(Texture2D)Shader.GetGlobalTexture("_SightMap");
                 var settings=Shader.GetGlobalVector("_SightState");
                 var near=game.Teams(game.Viewer)[0].Leader.Position;
-                var patch=survey.GetPixelBilinear(near.x*settings.x,near.y*settings.y);
-                Require(field.View.SurveySettled && settings.w==(reveal?0:1) &&
-                    survey.width*4==game.Map.Width && survey.height*4==game.Map.Height &&
-                    (reveal ? patch.r==0 && patch.g==0 : patch.r>.05f) &&
-                    survey.GetPixelBilinear(site.Position.x*settings.x,site.Position.y*settings.y).r==0 ?
-                    null : $"Wrong ground survey after fog change {pass}");
+                Require(survey!=null && survey.format==TextureFormat.RG16 &&
+                    survey.width*4==game.Map.Width && survey.height*4==game.Map.Height ?
+                    null : $"Fog pass {pass} survey {survey?.format} {survey?.width}x{survey?.height}");
+                var patch=Sample(survey,settings,near);
+                var hidden=Sample(survey,settings,site.Position);
+                Require(field.View.SurveySettled && settings.z==1 && settings.w==(reveal?0:1) &&
+                    (reveal ? patch.x==0 && patch.y==0 : patch.x>.05f) && hidden.x==0 ?
+                    null : $"Wrong ground survey after fog change {pass} settled={field.View.SurveySettled} state={settings:F6} " +
+                    $"leader {near} RG={patch:F6} site {site.Position} RG={hidden:F6}");
                 Canvas.ForceUpdateCanvases();
                 float alpha=field.View.DisplayedAlpha(scout.Key,out _);
                 bool dot=field.Picture.TryGetValue(scout.Key,out var contact);
