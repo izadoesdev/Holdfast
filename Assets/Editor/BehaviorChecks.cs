@@ -379,6 +379,42 @@ namespace Siltline.Editor
                 $"automatic mission interrupted: {group.Task} {group.Feedback}, active={group.OnMission}, setup={team.LaidAt}, at {team.Position}");
         }
 
+        static void MortarReports(Skirmish game,Section crew,Section spare)
+        {
+            var reports=game.Headquarters.Contacts;
+            var first=new Vector2(90,240);
+            var cluster=new Vector2(150,240);
+            var corner=cluster-Vector2.one*.25f;
+            void Report(int key,Vector2 at,int age=0,Role role=Role.Line) =>
+                reports[key]=new Sighting(key,game.Ticks-age,"Scout",at,Vector2.down,role);
+            void Expect(Vector2 at,string reason) =>
+                Check(game.MortarTarget(crew,out var target) && target==at,"mortar reports: "+reason);
+            Report(9010,first);
+            Report(9011,cluster);
+            Report(9012,cluster+Vector2.right*15);
+            Report(9013,cluster,role:Role.Medic);
+            Report(9014,cluster,role:Role.Tank);
+            Expect(first,"tie order, exclusions or exact 15 m boundary changed");
+            Report(9012,corner,399);
+            Expect(cluster,"missed a neighbor across both cell boundaries");
+            spare.PendingAssignment=cluster;
+            Expect(first,"duplicate automatic assignment");
+            spare.PendingAssignment=null;
+            var original=spare.Leader.Position;
+            spare.Leader.Position=cluster;
+            Expect(first,"danger-close group acquired");
+            spare.Leader.Position=original;
+            Report(9012,corner,400);
+            Expect(corner,"age 400 must remain eligible without boosting the fresher report");
+            Report(9012,corner,401);
+            Expect(first,"expired report kept boosting a cell");
+            var near=crew.Baseplate+Vector2.up*(Skirmish.MortarMinimum+6);
+            Report(9011,near,1);
+            Report(9012,near-Vector2.up*2);
+            Expect(near,"an out-of-range neighbor stopped supporting an in-range aim point");
+            for (int key=9010;key<=9014;key++) reports.Remove(key);
+        }
+
         static void SupportOrders(Vale flat)
         {
             var game=new Skirmish(flat);
@@ -388,6 +424,7 @@ namespace Siltline.Editor
             var b=game.StageCheck(1,Role.Mortar,at+Vector2.right*8);
             void Advance(int ticks) { for(int i=0;i<ticks;i++) game.Tick(); }
             Advance(Skirmish.LayTicks-10);
+            MortarReports(game,a,b);
             game.Headquarters.Receive(new Sighting(9001,game.Ticks,"Test",point,Vector2.down,Role.Line),game.Ticks);
             Advance(150);
             Check((a.Mission!=null) != (b.Mission!=null),"one automatic report must get one assignment");

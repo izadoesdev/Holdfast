@@ -325,7 +325,7 @@ namespace Siltline
                 if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
                     Desk(s.Side).Units[s.Id].Issued!=s.LastReceived) return;
                 s.NextMortar=Ticks+40+s.Id%7;
-                if (Target(s,out var point)) Call(s,point,false);
+                if (MortarTarget(s,out var point)) Call(s,point,false);
                 return;
             }
             var mission=s.Mission;
@@ -515,12 +515,27 @@ namespace Siltline
         static bool AutomaticContact(in Sighting c) =>
             !Profile.Armored(c.Shape) && c.Shape is not (Role.Medic or Role.Ambulance);
 
+        const int ClusterRadius=15;
+        readonly Dictionary<Vector2Int,int> mortarCells=new();
+        readonly List<(int key,Vector2 position,int next)> mortarNeighbors=new();
+
         // A mission on what the command post last heard: the freshest knot of
         // the enemy in range, never within danger-close distance of our own.
-        bool Target(Section s,out Vector2 point)
+        internal bool MortarTarget(Section s,out Vector2 point)
         {
             point=default;
             var contacts=Desk(s.Side).Contacts;
+            mortarCells.Clear();
+            mortarNeighbors.Clear();
+            // A report at age 400 can win but no longer boosts a neighbor. Range limits only the aim point.
+            foreach (var other in contacts.Values)
+            {
+                if (Ticks-other.At>=400 || !AutomaticContact(other)) continue;
+                var cell=Vector2Int.FloorToInt(other.Position/ClusterRadius);
+                mortarCells.TryGetValue(cell,out int head);
+                mortarNeighbors.Add((other.Key,other.Position,head));
+                mortarCells[cell]=mortarNeighbors.Count;
+            }
             float best=0;
             foreach (var c in contacts.Values)
             {
@@ -529,9 +544,18 @@ namespace Siltline
                 float range=(c.Position-s.Baseplate).magnitude;
                 if (range<MortarMinimum+5 || range>MortarMaximum-20) continue;
                 float score=1-age/600f;
-                foreach (var other in contacts.Values)
-                    if (other.Key!=c.Key && Ticks-other.At<400 && DistanceSquared(other.Position,c.Position)<15*15 &&
-                        AutomaticContact(other)) score+=1;
+                var center=Vector2Int.FloorToInt(c.Position/ClusterRadius);
+                for (int y=center.y-1;y<=center.y+1;y++)
+                for (int x=center.x-1;x<=center.x+1;x++)
+                {
+                    if (!mortarCells.TryGetValue(new Vector2Int(x,y),out int link)) continue;
+                    while (link!=0)
+                    {
+                        var other=mortarNeighbors[link-1];
+                        if (other.key!=c.Key && DistanceSquared(other.position,c.Position)<ClusterRadius*ClusterRadius) score+=1;
+                        link=other.next;
+                    }
+                }
                 if (score<=best || Near(c.Position,s.Side,DangerClose)) continue;
                 bool taken=false;
                 foreach (var team in Teams(s.Side))
