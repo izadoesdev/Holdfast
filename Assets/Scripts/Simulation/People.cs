@@ -341,7 +341,7 @@ namespace Siltline
             }
             if (mode==Travel.Foot)
             {
-                if (UseTrenchRoute(map,point,next)) return true;
+                if (UseTrenchRoute(map,point,next)) return !Short;
                 // A closed bend must stop a protected rescue before it leaves cover.
                 if (protectedRescue)
                 {

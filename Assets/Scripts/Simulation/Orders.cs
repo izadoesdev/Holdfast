@@ -492,7 +492,7 @@ namespace Siltline
                 {
                     // A blocked run keeps an empty course until the way reopens.
                     record.ClearCourse();
-                    covered=trenchPaths.ToPost(Map,record.Position,record.Destination,record.Course)!=TrenchWalk.Passage.Separate;
+                    covered=trenchPaths.PassageTo(Map,record.Position,record.Destination,record.Course)!=TrenchWalk.Passage.Separate;
                     trenchCourses[record]=(Map.Cuts.Count,foot,record.LeaderSlot,record.Position,covered);
                 }
                 else if (moved) trenchCourses[record]=(prior.cuts,foot,prior.leader,record.Position,covered);

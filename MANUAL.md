@@ -119,8 +119,10 @@ direction and release. Press **Esc** before releasing to cancel.
 
 Right-click a finished trench to occupy it if there's room. Drag from a
 trench to set the facing while keeping the marked positions. If a passage
-closes on the way, troops wait and retry from cover. Moving between
-separate trenches can take them across open ground. To leave a trench,
+closes on the way, troops wait and retry from cover. A blocked medic
+leaves the casualty available to another helper. If they're already
+together, the medic can treat them in place. Moving between separate
+trenches can take troops across open ground. To leave a trench,
 start the move on open ground. To enter an ordinary house, select
 infantry, click the house and choose **Reinforce**.
 Press **X** to hold position and clear queued work. A new order releases

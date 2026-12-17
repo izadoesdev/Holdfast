@@ -913,6 +913,32 @@ namespace Siltline.Editor
                     medic.Position.y<=at.y-RoadUser.HalfWidth,"parked truck caused a crossing or early drop");
             }
             Check(medic.Position==handoff && patient.Duty==Duty.Recovering,"carry did not resume after the truck left");
+
+            // A way around the obstruction exists only over the bank.
+            var relief=new Section(2,1,Role.Medic,"Relief",pickup,-1,map,40);
+            var far=relief.Leader;
+            var near=relief.People[1];
+            var fallen=new Section(3,1,Role.Line,"Line",pickup,-1,map,60).Leader;
+            far.Position=far.Previous=far.Goal=handoff;
+            near.Position=near.Previous=near.Goal=pickup;
+            fallen.Position=fallen.Previous=pickup;
+            fallen.Wound(true,361);
+            nav.Scenery(at,1,Travel.Foot,false);
+            nav.NewTick(362);
+            Check(nav.Reachable(handoff,pickup,Travel.Foot) && !nav.OpenSegment(handoff,pickup,Travel.Foot),
+                "expected an open-ground detour around the closed trench");
+            far.Assist(map,fallen,tick:362);
+            Check(fallen.Helper==null && !far.Walking && !far.InCare,
+                "a blocked approach kept the patient from a closer helper");
+            near.Assist(map,fallen,handoff,362);
+            near.Step(map,362);
+            Check(fallen.Helper==near && fallen.Aid>0 && fallen.Position==pickup && !near.Walking &&
+                !near.ReturningPatient,"a blocked evacuation displaced the patient or delayed treatment");
+            near.Wound(true,363);
+            nav.Scenery(at,1,Travel.Foot,true);
+            nav.NewTick(522);
+            far.Assist(map,fallen,tick:522);
+            Check(fallen.Helper==far && far.FollowingTrench,"relief missed the reopened trench after retry");
         }
 
         static void StartLeg(Battlefield map,Person p,Vector2 at)
