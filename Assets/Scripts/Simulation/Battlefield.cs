@@ -418,7 +418,7 @@ namespace Siltline
                     var room=wall.building;
                     if (room==null)
                     {
-                        if (survey!=null && survey.Unpublished(map.Sandbags[wall.bag].at)) continue;
+                        if (survey!=null && survey.Unpublished(wall.bag)) continue;
                         if (ShotPath.CrossesBag(map,wall.bag,a,b)) return true;
                         continue;
                     }
@@ -869,8 +869,9 @@ namespace Siltline
         {
             readonly Battlefield map;
             internal readonly BitArray Sites;
+            readonly (int index,int scan,bool hidden)[] bags=new (int,int,bool)[1024];
             Force rival;
-            int sites,missing,walls;
+            int sites,missing,walls,scan;
 
             internal SurveyMask(Battlefield map)
             {
@@ -880,6 +881,7 @@ namespace Siltline
 
             internal bool Refresh(Force foe)
             {
+                BeginScan();
                 int hidden=0,building=0;
                 foreach (var site in foe.Sites)
                     if (!site.Seen && site.Host==null) ++hidden;
@@ -896,6 +898,26 @@ namespace Siltline
                     if (!site.Seen && site.Host==null)
                         map.SiteCells(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,0,Sites);
                 return true;
+            }
+
+            internal void BeginScan()
+            {
+                if (scan==int.MaxValue)
+                {
+                    Array.Clear(bags,0,bags.Length);
+                    scan=0;
+                }
+                ++scan;
+            }
+
+            // A long wall can share slots with earlier jobs. Only an exact index is a hit.
+            internal bool Unpublished(int index)
+            {
+                if (walls==0) return false;
+                ref var entry=ref bags[index&(bags.Length-1)];
+                if (entry.scan!=scan || entry.index!=index)
+                    entry=(index,scan,Unpublished(map.Sandbags[index].at));
+                return entry.hidden;
             }
 
             // Completion and cancellation both publish the laid prefix in Defences.
@@ -1177,10 +1199,12 @@ namespace Siltline
             // A moving cloud changes the haze, not the solid terrain underneath.
             if (survey!=null)
             {
-                if (!Size.Inside(a) || !Size.Inside(b) ||
-                    !ClearCells(a,SightBase(a,from)+aHeight,b,SightBase(b,into)+bHeight,from,into,survey:survey)) return false;
+                if (!Size.Inside(a) || !Size.Inside(b)) return false;
+                float start=SightBase(a,from)+aHeight, end=SightBase(b,into)+bHeight;
+                if (!ClearCells(a,start,b,end,from,into,survey:survey)) return false;
+                return Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end));
             }
-            else if (!ClearView(a,aHeight,b,bHeight,from,into)) return false;
+            if (!ClearView(a,aHeight,b,bHeight,from,into)) return false;
             if (Smoke.Count==0) return true;
             var eye=a.World(SightBase(a,from)+aHeight);
             var point=b.World(SightBase(b,into)+bHeight);

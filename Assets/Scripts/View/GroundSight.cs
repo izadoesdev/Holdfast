@@ -16,11 +16,10 @@ namespace Siltline
         readonly Texture2D texture;
         readonly Battlefield.SurveyMask hidden;
         readonly int columns;
-        readonly bool[] dirty;
-        readonly ulong[] coverage;
+        readonly ulong[] dirty,coverage;
         readonly byte[] light, repaint;
         readonly Eye[] eyes=new Eye[CachedEyes];
-        readonly bool[] smoky=new bool[CachedEyes];
+        readonly bool[] smoky=new bool[CachedEyes], marked=new bool[CachedEyes];
         readonly int[] nearby=new int[CachedEyes];
         int count, overflow, pending, cursor, source, cell, active=-1;
         int viewer,seat,tick=-1,revision;
@@ -33,7 +32,9 @@ namespace Siltline
             this.map=map;
             columns=map.Width/Span;
             int tiles=columns*(map.Height/Span);
-            dirty=new bool[tiles];
+            // shortcut: one word covers a row, split rows if a district exceeds 2,048 m.
+            Debug.Assert(columns<=64);
+            dirty=new ulong[map.Height/Span];
             coverage=new ulong[tiles];
             repaint=new byte[tiles];
             light=new byte[(map.Width/Cell+2)*(map.Height/Cell+2)];
@@ -90,19 +91,56 @@ namespace Siltline
             return new Eye(p,game.Ticks);
         }
 
-        void Mark(in Eye eye)
+        (int bottom,int top,ulong bits) Tiles(in Eye eye)
         {
-            if (eye.Radius<=0) return;
+            if (eye.Radius<=0) return default;
             int left=Math.Max(0,(int)(eye.At.x-eye.Radius)/Span);
             int right=Math.Min(columns-1,(int)(eye.At.x+eye.Radius)/Span);
-            int top=Math.Min(map.Height/Span-1,(int)(eye.At.y+eye.Radius)/Span);
-            for (int z=Math.Max(0,(int)(eye.At.y-eye.Radius)/Span);z<=top;z++)
-            for (int x=left;x<=right;x++)
+            int bottom=Math.Max(0,(int)(eye.At.y-eye.Radius)/Span);
+            int top=Math.Min(dirty.Length-1,(int)(eye.At.y+eye.Radius)/Span);
+            if (left>right || bottom>top) return default;
+            return (bottom,top,ulong.MaxValue<<left & ulong.MaxValue>>(63-right));
+        }
+
+        void MarkRow(int z,ulong bits)
+        {
+            ulong added=bits & ~dirty[z];
+            if (added==0) return;
+            dirty[z]|=bits;
+            for (;added!=0;added&=added-1) ++pending;
+        }
+
+        void Mark((int bottom,int top,ulong bits) area,(int bottom,int top,ulong bits) prior=default)
+        {
+            if (area.bits==0) area=prior;
+            if (area.bits==0) return;
+            if (prior.bits==0 || area==prior)
             {
-                int i=z*columns+x;
-                if (dirty[i]) continue;
-                dirty[i]=true;
-                ++pending;
+                for (int z=area.bottom;z<=area.top;z++) MarkRow(z,area.bits);
+                return;
+            }
+            // Union row spans, leaving the gap between disjoint views untouched.
+            for (int z=Math.Min(area.bottom,prior.bottom);z<=Math.Max(area.top,prior.top);z++)
+            {
+                ulong bits=z>=area.bottom && z<=area.top ? area.bits : 0;
+                if (z>=prior.bottom && z<=prior.top) bits|=prior.bits;
+                if (bits!=0) MarkRow(z,bits);
+            }
+        }
+
+        void MarkSmoke(int now,int observers)
+        {
+            foreach (var cloud in map.Smoke)
+            {
+                var at=cloud.Center(now).Ground();
+                float radius=cloud.Radius(now);
+                for (int i=0;i<observers;i++)
+                {
+                    ref readonly var eye=ref eyes[i];
+                    if (smoky[i] || eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius+radius)) continue;
+                    if (!marked[i]) Mark(Tiles(eye));
+                    smoky[i]=true;
+                }
             }
         }
 
@@ -125,25 +163,27 @@ namespace Siltline
                     break;
                 }
                 bool moved=n>=count || !eye.Same(eyes[n]);
-                if (moved && n<count) Mark(eyes[n]);
-                bool haze=false;
-                if (eye.Radius>0)
-                    foreach (var cloud in map.Smoke)
-                        if (Look.InReach((cloud.Center(game.Ticks).Ground()-eye.At).sqrMagnitude,eye.Radius+cloud.Radius(game.Ticks)))
-                        { haze=true; break; }
-                if (moved || rebuild || haze || smoky[n]) Mark(eye);
-                smoky[n]=haze;
+                marked[n]=moved || rebuild || smoky[n];
+                if (marked[n]) Mark(Tiles(eye),moved && n<count ? Tiles(eyes[n]) : default);
+                smoky[n]=false;
                 eyes[n++]=eye;
             }
             if (n>eyes.Length || count>eyes.Length)
             {
-                Array.Fill(dirty,true);
-                pending=dirty.Length;
+                Array.Fill(dirty,ulong.MaxValue>>(64-columns));
+                pending=coverage.Length;
             }
-            else for (int i=n;i<count;i++) Mark(eyes[i]);
+            else for (int i=n;i<count;i++) Mark(Tiles(eyes[i]));
+            if (map.Smoke.Count!=0) MarkSmoke(game.Ticks,Math.Min(n,eyes.Length));
+#if UNITY_EDITOR
+            int queued=0;
+            foreach (ulong row in dirty)
+                for (ulong bits=row;bits!=0;bits>>=1) queued+=(int)(bits&1);
+            Debug.Assert(queued==pending);
+#endif
             // Retry an interrupted cell against changed bounds. In a crowd larger
             // than a whole slice keep advancing, with the tile already requeued.
-            if (active>=0 && dirty[active] && source<Traces) source=0;
+            if (active>=0 && (dirty[active/columns] & (1UL<<(active%columns)))!=0 && source<Traces) source=0;
             count=n;
             tick=game.Ticks;
         }
@@ -159,10 +199,12 @@ namespace Siltline
                 {
                     if (pending==0) break;
                     active=cursor;
-                    if (++cursor==dirty.Length) cursor=0;
+                    if (++cursor==coverage.Length) cursor=0;
                     --visits;
-                    if (!dirty[active]) { active=-1; continue; }
-                    dirty[active]=false;
+                    int row=active/columns;
+                    ulong flag=1UL<<(active%columns);
+                    if ((dirty[row]&flag)==0) { active=-1; continue; }
+                    dirty[row]&=~flag;
                     --pending;
                     source=cell=0;
                 }
@@ -277,12 +319,13 @@ namespace Siltline
                 texture.GetPixelData<byte>(0).AsSpan().Clear();
                 Shader.SetGlobalTexture(SightMap,texture);
                 var home=air ? game.Own.Air.Station : game.Own.Yard;
-                cursor=Mathf.Clamp((int)home.y/Span*columns+(int)home.x/Span,0,dirty.Length-1);
+                cursor=Mathf.Clamp((int)home.y/Span*columns+(int)home.x/Span,0,coverage.Length-1);
             }
             bool upload=reset;
             if (enabled)
             {
                 if (tick!=game.Ticks || revision!=map.SightRevision) Refresh(game);
+                else hidden.BeginScan();
                 Scan(game);
                 blend=Mathf.Min(1,blend+elapsed/Transition);
                 if (changed && blend>=1)
