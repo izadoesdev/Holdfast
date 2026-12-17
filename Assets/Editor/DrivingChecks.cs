@@ -117,6 +117,17 @@ namespace Siltline.Editor
         {
             var roads=new Routes();
             var motor=new WheelSteer();
+            var bay=start+Vector2.down*6;
+            var turn=bay+Vector2.up*SupplyRun.ApproachDistance;
+            var driver=new SupplyRun(start).Driver;
+            driver.Begin(start,Vector2.right,true,turn,1);
+            bool LineUp() => motor.PullUp(roads,driver,start,Vector2.right,0,turn,bay,VehicleLibrary.TruckBrake(1));
+            var gate=(start+bay)*.5f;
+            roads.Scenery(gate,0,Travel.Wheel,false);
+            if (LineUp()) throw new InvalidOperationException("Started backing through a closed bay");
+            roads.Scenery(gate,0,Travel.Wheel,true);
+            if (!LineUp()) throw new InvalidOperationException("Left a clear receiving lane to turn around twice");
+
             var axis=new Vector2(11,10).normalized;
             var at=start;
             float speed=0;

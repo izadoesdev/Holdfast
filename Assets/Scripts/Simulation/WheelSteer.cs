@@ -338,9 +338,14 @@ namespace Siltline
         // centre lies one radius off the straight line out of the bay.
         internal bool PullUp(Routes nav,RoadUser driver,Vector2 at,Vector2 facing,float speed,Vector2 approach,Vector2 goal,float brake)
         {
-            if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed<1 || speed>5.5f ||
+            if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed>5.5f ||
                 (approach-at).sqrMagnitude>25) return false;
             var axis=(approach-goal).normalized;
+            // A truck stopped inside the receiving lane can line up here. Driving
+            // out to the approach first would require a second three-point turn.
+            if (speed<1) return speed==0 && Vector2.Dot(at-goal,axis)>=driver.HalfLength &&
+                Battlefield.DistanceToLine(at,goal,approach)<RoadUser.HalfWidth &&
+                nav.Cruise(at,goal,Travel.Wheel,true) && nav.ParkedClear(at,goal,Travel.Wheel,driver);
             // When already facing out, roll through the approach point
             // and straighten without an extra stop before changing gear.
             float alignment=Vector2.Dot(facing,axis);
