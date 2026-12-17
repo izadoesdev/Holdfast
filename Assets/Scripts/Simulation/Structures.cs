@@ -698,7 +698,8 @@ namespace Siltline
 
         // Stacked windows can share a footprint. Use only the witnessed opening
         // when known, never the opposing building's current occupants.
-        internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats,Vector2 facing,int post) report)
+        internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats,Vector2 facing,int post) report,
+            bool reserveShot=false)
         {
             if (Contested || Service!=null || Collapsed) return -1;
             var (point,stats,facing,post)=report;
@@ -727,10 +728,11 @@ namespace Siltline
 
             // Keep a useful angle. An escort can report a vehicle without covering
             // it with a rocket, and sight can extend beyond launcher range.
-            bool InRange(Person watcher,int i) => (point-Window(i)).sqrMagnitude<=watcher.RangeSquared;
+            var target=post>=0 ? into.Window(post) : point;
+            bool InRange(Person watcher,int i) => (target-Window(i)).sqrMagnitude<=watcher.RangeSquared;
             bool needsLauncher=!directed && p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
             bool watching=Covers(p,p.Post);
-            if (watching && (!needsLauncher || InRange(p,p.Post))) return -1;
+            if (watching && (!(needsLauncher || reserveShot) || InRange(p,p.Post))) return -1;
             if (directed && p.Relief>=0 && Holders[p.Relief]==null && Covers(p,p.Relief)) return p.Relief;
             int changing=0, covering=0, sameSide=0;
             for (int i=0;i<Holders.Length;i++)
@@ -759,15 +761,26 @@ namespace Siltline
             for (int i=0;i<Holders.Length;i++)
             {
                 if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
-                bool canLaunch=needsLauncher && InRange(p,i);
-                if (!canLaunch && (watching || covering>=2 || covering>0 && sameSide==0 && sides[i]!=sides[p.Post])) continue;
+                bool canFire=(needsLauncher || reserveShot) && InRange(p,i);
+                if (!canFire && (watching || covering>=2 || covering>0 && sameSide==0 && sides[i]!=sides[p.Post])) continue;
                 float value=Vector2.Dot(facings[i],(point-Port(i)).normalized);
                 if (Level(i)==Level(p.Post)) value+=.25f;
-                if (canLaunch) value+=2;
+                if (canFire) value+=2;
                 if (value<=score || !Covers(p,i)) continue;
                 score=value;
                 best=i;
             }
+            // Prefer a free firing angle. Only exchange two outside claims
+            // when an escort holds the last usable shot for this weapon.
+            if (reserveShot && (best<0 || !InRange(p,best)))
+                foreach (var mate in p.Team.People)
+                {
+                    int i=mate.Post;
+                    if (mate==p || mate.Inside || mate.Building!=this || i<0 || mate.PostedAt!=null ||
+                        !mate.Mobile || Holders[i]!=mate || !Available(i) || !InRange(p,i)) continue;
+                    if (!p.Launcher && mate.Ammo>0 && InRange(mate,i)) continue;
+                    if (Covers(p,i)) return i;
+                }
             return best;
         }
 
@@ -1292,10 +1305,13 @@ namespace Siltline
             Building.DoorFreeAt=tick+9;
             // The approach can outlast the report. Choose again here, while
             // all windows still share the same entrance and the claim is ours.
-            if (Building.CanAdapt && Team.Work==null && PostedAt==null && WatchReport(tick) is { } report)
+            if (Building.CanAdapt && Team.Work==null && PostedAt==null)
             {
-                int better=Building.Response(this,map,report);
-                if (better>=0) ChangePost(better);
+                // An escort may reach the door before the team's shooter.
+                foreach (var mate in Team.People)
+                    if (mate!=this && mate.Building==Building && mate.Post>=0 && mate.CanReserveShot)
+                        mate.ChooseWindow(map,tick,waiting:true);
+                ChooseWindow(map,tick);
             }
             DropContact(tick);
             Inside = true;
@@ -1305,9 +1321,27 @@ namespace Siltline
             Duty = Duty.Moving;
         }
 
+        bool CanReserveShot => !Inside && Mobile && !Pinned && PostedAt==null && !Team.HoldFire && Ammo>0 &&
+            (Launcher || MemberRole==Role.Sniper);
+
+        void ChooseWindow(Battlefield map,int tick,bool waiting=false)
+        {
+            if (WatchReport(tick) is not { } report) return;
+            bool shot=CanReserveShot && report.stats!=null && DirectWeapon(report.stats);
+            if (waiting && !shot) return;
+            int better=Building.Response(this,map,report,shot);
+            if (better>=0) ChangePost(better);
+        }
+
         void ChangePost(int other)
         {
-            Building.Release(this,Post);
+            var waiting=Building.Holders[other];
+            if (waiting!=null)
+            {
+                if (Inside || waiting.Inside || waiting.Team!=Team) return;
+                waiting.Post=Post;
+            }
+            Building.Holders[Post]=waiting;
             Post=other;
             Building.Holders[Post]=this;
         }

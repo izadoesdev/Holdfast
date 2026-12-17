@@ -21,6 +21,7 @@ namespace Siltline.Editor
             SteepAngles();
             DirectedWatch();
             StackedWindows();
+            EntryWindows();
             LauncherWatch();
             WindowLaunch();
             MarkedTransport();
@@ -265,6 +266,57 @@ namespace Siltline.Editor
             for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
             Require(p.AtPost && p.Lift==Structure.Upstairs && p.Target==null && new Look(p,tick).Sees(map,enemy.high),
                 "failed to gain a real view from a second upstairs window");
+        }
+
+        static void EntryWindows()
+        {
+            var layout=WatchLayout();
+            layout.props[0].model="Barn";
+            void Check(Role role,bool escortFirst,bool late=false)
+            {
+                var map=new Battlefield(layout);
+                var house=map.StructureAt(layout.props[0].Point);
+                var team=new Section(0,escortFirst ? 1 : -1,role,"Entry",house.Door,-1,map,10);
+                var shooter=team.People[0];
+                var escort=team.People[1];
+                foreach (var member in new[]{escort,shooter})
+                {
+                    member.Position=member.Previous=house.Door;
+                    Require(member.Hold(map,house,1),"mixed team reservation refused");
+                }
+                // Along the barn wall only the first sash is within firing range.
+                int angle=escort.Post, blind=shooter.Post, tick=100;
+                var normal=house.Facing(angle);
+                var point=house.Window(angle)+normal*(shooter.Range-.01f);
+                Require(!house.Faces(blind,point),"missing blind reservation");
+                void Report()
+                {
+                    var contact=new Sighting(90,tick,"Road",point,-normal,shooter.Launcher ? Role.IFV : Role.Line);
+                    if (shooter.Launcher) team.DirectFire(tick,contact);
+                    else shooter.Hear(contact);
+                }
+                var first=escortFirst ? escort : shooter;
+                var second=escortFirst ? shooter : escort;
+                if (!late) Report();
+                for (int i=0;i<20 && !first.Inside;i++) first.Step(map,++tick);
+                Require(first.Inside && !second.Inside && second.Position==house.Door &&
+                    house.Holders[first.Post]==first && house.Holders[second.Post]==second &&
+                    shooter.Post==(late ? blind : angle) && escort.Post==(late ? angle : blind),
+                    "wrong outside handoff or a lost reservation");
+                if (late) Report();
+                for (int i=0;i<300 && (!first.AtPost || !second.AtPost);i++)
+                {
+                    first.Step(map,++tick);
+                    second.Step(map,tick);
+                }
+                house.Census();
+                Require(house.Inside==2 && first.AtPost && second.AtPost && shooter.Target==null &&
+                    house.Holders[angle]==(late ? escort : shooter) && house.Holders[blind]==(late ? shooter : escort),
+                    "displaced an indoor guard, fired on a report or lost the entry route");
+            }
+            Check(Role.AntiArmor,true);
+            Check(Role.Sniper,false);
+            Check(Role.AntiArmor,true,late:true);
         }
 
         static void LauncherWatch()
