@@ -68,6 +68,10 @@ data="$next/Contents/Resources/Data"
 # Only newly written data benefits. Leave copy-on-write clones alone.
 compress_resource() {
     [ ! -f cancel ] || exit 1
+    case "$dst" in
+        "$data"/resources.assets*) name=${dst##*/} ;;
+        *) return 0 ;;
+    esac
     if [ -x /usr/bin/aa ] && [ -f "$dst" ] && [ ! -L "$dst" ] &&
         aa archive -d "$data" -include-path "$name" -a raw | aa extract -d new -afsc lzfse -afsc-all &&
         [ "$(stat -f %b "new/$name")" -lt "$(stat -f %b "$dst")" ] && cmp -s "$dst" "new/$name"; then
@@ -75,16 +79,16 @@ compress_resource() {
     fi
     rm -f "new/$name"
 }
-for name in resources.assets resources.assets.resS; do
-    advance
-    src="$app/Contents/Resources/Data/$name"
-    dst="$data/$name"
+restore_file() {
+    [ ! -f cancel ] || exit 1
+    src="$app/Contents/$1"
+    dst="$next/Contents/$1"
     if [ ! -f "$dst.reuse" ]; then
         compress_resource
-        continue
+        return
     fi
     [ "$format" != xz ] || invalid_bundle "Incomplete game data."
-    [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] || incompatible
+    [ -f "$src" ] && [ -r "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] || incompatible
     if [ -f "$dst.blocks" ]; then
         # Little-endian size followed by (source, offset, length). Only fixed local files are read.
         /usr/bin/perl -e '
@@ -124,8 +128,19 @@ for name in resources.assets resources.assets.resS; do
     fi
     actual=$(openssl dgst -sha256 -r < "$dst")
     [ "${actual%% *}" = "$(cat "$dst.reuse")" ] || incompatible
+    # The marker carries the target's permissions, independent of the installed copy and umask.
+    chmod "$(stat -f %OLp "$dst.reuse")" "$dst"
     rm "$dst.reuse"
-done
+}
+# compact_update reads these literal calls from the previously shipped helper.
+advance
+restore_file Resources/Data/resources.assets
+restore_file Frameworks/UnityPlayer.dylib
+restore_file Frameworks/GameAssembly.dylib
+restore_file Resources/Data/il2cpp_data/Metadata/global-metadata.dat
+advance
+restore_file Resources/Data/resources.assets.resS
+restore_file Resources/Data/resources.resource
 advance
 codesign --verify --strict --deep -R='identifier "game.siltline.vale"' "$next" || invalid_bundle "The Mac game failed its signature check."
 [ "$(plutil -extract CFBundleShortVersionString raw -o - "$next/Contents/Info.plist")" = "$version" ] ||

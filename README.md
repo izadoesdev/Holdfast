@@ -484,6 +484,12 @@ game. Changing the game reruns the checks. The ZIP uploads while the disk
 image and update are prepared. Matching uploads stay in place. Inspect
 the draft if an existing file has a different checksum.
 
+The previous ZIP also tells the packager which files the installed updater
+can rebuild. Players on 1.2.1 can reuse the two large resource files.
+Once the new helper is installed, later updates can also reuse the engine,
+game library, audio and metadata. A missing or modified local file triggers
+the full download before the app is replaced.
+
 <details>
 <summary>Local packages, Windows and Web</summary>
 

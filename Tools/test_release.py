@@ -61,7 +61,7 @@ class MacInstaller(unittest.TestCase):
         self.original = self.contents.stat()
 
     def prepare(self, identifier="game.siltline.vale", version="2.0", corrupt=False, compact=False, changed=False,
-                small=False):
+                small=False, runtime=False):
         # The helper only ever swaps temporary bundles containing a signed dummy.
         with patch.object(tool, "PLATFORMS", self.root):
             app = tool.release_folder("mac")
@@ -85,6 +85,8 @@ class MacInstaller(unittest.TestCase):
                 with zipfile.ZipFile(old, "w") as base:
                     base.writestr("Siltline.app/Contents/Info.plist", plistlib.dumps(dict(CFBundleShortVersionString="1.0")))
                     base.write(app/data, "Siltline.app/"+str(data))
+                    if runtime:
+                        self.add_runtime(app, base)
                 if changed:
                     extra = os.urandom(256 << 10)
                     self.expected = b"shift"+(app/data).read_bytes()+extra+extra
@@ -102,7 +104,8 @@ class MacInstaller(unittest.TestCase):
                     with zipfile.ZipFile(archive) as update:
                         self.assertLess(update.getinfo("Siltline.app/"+str(data)+".pieces").file_size, len(extra)*2)
                 if corrupt:
-                    (self.current/data).write_bytes(b"damaged")
+                    damaged = "Contents/Frameworks/UnityPlayer.dylib" if runtime else data
+                    (self.current/damaged).write_bytes(b"damaged")
         digest = tool.digest(archive)
         if corrupt and not compact:
             archive.write_bytes(b"interrupted download")
@@ -156,6 +159,67 @@ class MacInstaller(unittest.TestCase):
     def test_changed_local_data_rejects_compact_update_before_swap(self):
         self.prepare(compact=True, corrupt=True)
         self.check_exit("full update", "full")
+
+    def add_runtime(self, app, base):
+        base.write(tool.ROOT/"Assets/StreamingAssets/InstallMac.sh",
+                   "Siltline.app/Contents/Resources/Data/StreamingAssets/InstallMac.sh")
+        # Use signed Mach-O files for both the clone and block paths.
+        self.runtime = {
+            "Frameworks/UnityPlayer.dylib": (Path("/usr/bin/true").read_bytes(), 0o755, False),
+            "Frameworks/GameAssembly.dylib": (Path("/usr/bin/openssl").read_bytes(), 0o751, True),
+            "Resources/Data/resources.resource": (os.urandom(16384), 0o644, False),
+            "Resources/Data/il2cpp_data/Metadata/global-metadata.dat": (os.urandom(512 << 10), 0o640, True),
+        }
+        for name, (content, mode, changed) in self.runtime.items():
+            target, installed = app/"Contents"/name, self.contents/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            target.chmod(mode)
+            installed.write_bytes(b"old"+content if changed else content)
+            installed.chmod(0o600)
+            base.write(installed, "Siltline.app/Contents/"+name)
+
+    def test_runtime_reuse_preserves_signed_bytes_and_target_modes(self):
+        self.prepare(compact=True, runtime=True)
+        self.apply_and_exit()
+        self.assertEqual(self.helper.wait(timeout=10), 0)
+        with zipfile.ZipFile(self.download[0]) as update:
+            for name, (content, mode, changed) in self.runtime.items():
+                path = "Siltline.app/Contents/"+name
+                self.assertNotIn(path, update.namelist())
+                self.assertEqual(path+".blocks" in update.namelist(), changed)
+                self.assertEqual((self.contents/name).read_bytes(), content)
+                self.assertEqual((self.contents/name).stat().st_mode & 0o777, mode)
+
+    def test_changed_or_missing_library_requests_full_update_before_swap(self):
+        self.prepare(compact=True, runtime=True, corrupt=True)
+        self.check_exit("full update", "full")
+        (self.contents/"Frameworks/UnityPlayer.dylib").unlink()
+        self.stage = self.root/"retry"
+        self.stage.mkdir()
+        self.start_helper()
+        self.check_exit("full update", "full")
+
+    def test_old_and_missing_installers_only_reuse_original_resources(self):
+        previous, archive = self.root/"old.zip", self.root/"new.zip"
+        data = "Siltline.app/Contents/Resources/Data/"
+        helper = data+"StreamingAssets/InstallMac.sh"
+        shared = os.urandom(16384)
+        for old in (None, b"#!/bin/sh\nfor name in resources.assets resources.assets.resS; do :; done\n"):
+            for path, version in ((previous, "1.0"), (archive, "2.0")):
+                with zipfile.ZipFile(path, "w") as bundle:
+                    bundle.writestr("Siltline.app/Contents/Info.plist", plistlib.dumps(dict(CFBundleShortVersionString=version)))
+                    for name in ("resources.assets", "resources.assets.resS", "resources.resource"):
+                        bundle.writestr(data+name, shared)
+                    if path == archive:
+                        bundle.write(tool.ROOT/"Assets/StreamingAssets/InstallMac.sh", helper)
+                    elif old:
+                        bundle.writestr(helper, old)
+            with zipfile.ZipFile(tool.compact_update("mac", previous, archive)) as update:
+                self.assertIn(data+"resources.assets.reuse", update.namelist())
+                self.assertIn(data+"resources.assets.resS.reuse", update.namelist())
+                self.assertEqual(update.read(data+"resources.resource"), shared)
 
     def test_shifted_and_repeated_data_rebuild_before_swap(self):
         self.prepare(compact=True, changed=True)

@@ -1420,7 +1420,13 @@ def compact_update(platform, previous, archive, hashes=digest, reuse=False):
         if not all(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", v) for v in (base, target)) or \
                 tuple(map(int, base.split("."))) >= tuple(map(int, target.split("."))):
             raise Failure("the update base must be an older desktop release")
-        resources = {data+"resources.assets", data+"resources.assets.resS"}.intersection(old.namelist(), new.namelist())
+        resources = {data+"resources.assets", data+"resources.assets.resS"}
+        helper = data+"StreamingAssets/InstallMac.sh"
+        if mac and helper in old.namelist():
+            # The installed helper runs the update. Older copies only know the two resources above.
+            paths = re.findall(rb"^restore_file ((?:\w+/)+[\w.-]+)$", old.read(helper), re.M)
+            resources.update("Siltline.app/Contents/"+path.decode() for path in paths)
+        resources.intersection_update(old.namelist(), new.namelist())
         if not resources:
             return None
         # A rebuilt full ZIP must never pick up a stale companion from an earlier build.
@@ -1431,6 +1437,8 @@ def compact_update(platform, previous, archive, hashes=digest, reuse=False):
             with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED, compresslevel=7) as out:
                 for item in new.infolist():
                     if item.filename in resources and resource_update(old, new, item, out):
+                        if mac:
+                            out.getinfo(item.filename+".reuse").external_attr = item.external_attr
                         smaller = True
                         continue
                     # A copied ZipInfo keeps Unix modes but bypasses the archive's compression settings.
