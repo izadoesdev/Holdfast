@@ -8,6 +8,8 @@ namespace Siltline
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townSupport;
         readonly Group[] townGuards;
+        readonly List<Structure>[] townBuildings;
+        int indexedBuildings;
         readonly (Group unit,int shelter,Vector2 from)[] townEntries;
         readonly bool[] awaitingRelief;
         readonly Dictionary<int,int> reliefSince=new();
@@ -145,6 +147,15 @@ namespace Siltline
         // late packets can't put someone back in a house they already left.
         void ReadTownReports()
         {
+            // Structure IDs are append-only. Keep survey order and check
+            // damage, ownership and reported claims at decision time.
+            while (indexedBuildings<buildings.Count)
+            {
+                var b=buildings[indexedBuildings++];
+                if (b.BuiltBy!=0 && b.BuiltBy!=own.Side) continue;
+                for (int i=0;i<towns.Count;i++)
+                    if ((b.Center-towns[i].Center).sqrMagnitude<=70*70) townBuildings[i].Add(b);
+            }
             expiredContacts.Clear();
             foreach (var seen in townContacts.Values)
                 if (now-seen.At>=PressureMemory || desk.Surrendered(seen.Key)) expiredContacts.Add(seen.Key);
@@ -176,9 +187,9 @@ namespace Siltline
                 if (!approach.HasValue) continue;
                 Sighting? latest=null;
                 Structure house=null;
-                foreach (var b in buildings)
+                foreach (var b in townBuildings[i])
                 {
-                    if (b.BuiltBy!=0 || b.Collapsed || (b.Center-center).sqrMagnitude>70*70) continue;
+                    if (b.BuiltBy!=0 || b.Collapsed) continue;
                     foreach (var seen in townContacts.Values)
                     {
                         if (!b.Contains(seen.Position) || !OnApproach(seen,center) ||
@@ -428,7 +439,7 @@ namespace Siltline
             var town=towns[index];
             Structure best=null;
             var rank=(int.MaxValue,int.MaxValue,float.PositiveInfinity);
-            foreach (var b in buildings)
+            foreach (var b in townBuildings[index])
             {
                 bool pit=b.CrewWork && b.BuiltBy==own.Side;
                 if (!pit && (pitOnly || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;

@@ -403,7 +403,8 @@ namespace Siltline.Editor
             var roads=new Routes();
             var house=new Structure(0,"Farm","House",town.Center+Vector2.left*10,0,3.7f,roads,town.Center);
             var pit=new Structure(1,"MGNest","Pit",town.Center+Vector2.right*10,0,2,roads,town.Center) { BuiltBy=-1 };
-            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{house,pit},towns:new[]{town});
+            var buildings=new System.Collections.Generic.List<Structure>{house,pit};
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,buildings,towns:new[]{town});
             Register(desk,field,Role.Line,town.Center,1);
             var rifle=desk.Units[0];
             ai.Think(desk,1,false);
@@ -416,6 +417,13 @@ namespace Siltline.Editor
             ai.Think(desk,321,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Group==small.Id && ai.Orders[0].Building==pit.Id,
                 "A smaller available crew did not take the pit");
+            pit.Integrity=0;
+            var replacement=new Structure(2,"MGNest","New pit",town.Center+Vector2.up*9,0,2,roads,town.Center) { BuiltBy=-1 };
+            buildings.Add(replacement);
+            ai.Think(desk,621,false);
+            Require(ai.Orders.Exists(d=>d.Group==small.Id && d.Building==replacement.Id),
+                "Town planning missed a completed pit or kept its collapsed predecessor");
+            pit.Integrity=1;
             house.Integrity=0;
             var fresh=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{house,pit},towns:new[]{town});
             rifle.ApplyOrder(default,town.Center);

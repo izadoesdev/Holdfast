@@ -468,6 +468,8 @@ namespace Siltline
             townSupport=new int[this.towns.Count];
             townGuards=new Group[this.towns.Count];
             townEntries=new (Group,int,Vector2)[this.towns.Count];
+            townBuildings=new List<Structure>[this.towns.Count];
+            for (int i=0;i<townBuildings.Length;i++) townBuildings[i]=new List<Structure>();
             awaitingRelief=new bool[this.towns.Count];
             townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
             fortifyAfter=new int[this.towns.Count];
@@ -1133,7 +1135,7 @@ namespace Siltline
             {
                 var town=towns[i];
                 if (now<fortifyAfter[i] || !town.SecureFor(own.Side) || townReports[i].approach.HasValue ||
-                    LocalPressure(desk,town.Center)>0 || ArmourCovers(town.Center) || Fortified(town)) continue;
+                    LocalPressure(desk,town.Center)>0 || ArmourCovers(town.Center) || Fortified(i)) continue;
                 float exposure=(town.Center-enemy).sqrMagnitude;
                 if (exposure>=best) continue;
                 foreach (var g in desk.Units)
@@ -1152,10 +1154,10 @@ namespace Siltline
             return true;
         }
 
-        bool Fortified(Town town)
+        bool Fortified(int index)
         {
-            foreach (var b in buildings)
-                if (b.BuiltBy==own.Side && b.CrewWork && TownPost(town,b)) return true;
+            foreach (var b in townBuildings[index])
+                if (b.BuiltBy==own.Side && b.CrewWork && TownPost(towns[index],b)) return true;
             return false;
         }
 
