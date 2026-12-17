@@ -54,7 +54,7 @@ namespace Siltline
         internal const int FootBudget = 960;
         internal int WalkSlice { get; private set; } = FootBudget;
         internal int FootSpent { get; private set; }
-        readonly Queue<(Person walker,int request)> waiting = new();
+        readonly Queue<(Person walker,int request,Battlefield map)> waiting = new();
         internal void PrepareFoot() => foot ??= new Frontier();
 
         public void NewTick(int tick=0,int participants=0)
@@ -68,8 +68,8 @@ namespace Siltline
             Largest = default;
             while (waiting.Count!=0 && FootSpent<WalkSlice)
             {
-                var (walker,request)=waiting.Peek();
-                if (!walker.ResumeFoot(this,request,tick)) break;
+                var (walker,request,map)=waiting.Peek();
+                if (!walker.ResumeFoot(map,request,tick)) break;
                 waiting.Dequeue();
                 foot.Paused=false;
             }
@@ -910,7 +910,7 @@ namespace Siltline
             return false;
         }
 
-        internal void Enqueue(Person walker,int request) => waiting.Enqueue((walker,request));
+        internal void Enqueue(Person walker,int request,Battlefield map) => waiting.Enqueue((walker,request,map));
 
         // Null is a paused or queued request, distinct from an unreachable goal.
         internal bool? PlanFoot(Vector2 from,Vector2 to,List<Vector2> path,bool queued,bool resume=false)

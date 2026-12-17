@@ -1240,7 +1240,8 @@ namespace Siltline.Editor
 
         static void QueuedCarry(Vale flat)
         {
-            foreach (var order in new Intent?[]{Intent.Hold,Intent.Move,null})
+            foreach (var (order,split) in new (Intent?,bool)[] {
+                (Intent.Hold,false), (Intent.Move,false), (null,false), (null,true) })
             {
                 var game=new Skirmish(flat);
                 game.StageEncounter(0);
@@ -1273,6 +1274,21 @@ namespace Siltline.Editor
                     var pickup=patient.Position;
                     float wall=at.x+5;
                     nav.Wall(new Vector2(wall,0),new Vector2(wall,Battlefield.Height));
+                    if (split)
+                    {
+                        // Two short cuts leave a bank across an otherwise clear one-metre step.
+                        game.Map.Excavate(at-Vector2.up*.5f,at-Vector2.up*4);
+                        game.Map.Excavate(pickup+Vector2.up*.5f,pickup+Vector2.up*4);
+                        Check(nav.OpenSegment(at,pickup,Travel.Foot) && !TrenchWalk.OnFloor(game.Map,at,pickup) &&
+                            game.Map.CutWeight(at)>=Battlefield.TrenchFloor && game.Map.CutWeight(pickup)>=Battlefield.TrenchFloor,
+                            "missing bank between helper and patient");
+                        uint before=patient.AidFingerprint(game.Ticks);
+                        // Drain the queue before the next section can send a replacement.
+                        for (int t=game.Ticks+1;t<=60 && medic.Walking;t++) nav.NewTick(t);
+                        Check(patient.Helper==null && patient.Duty==Duty.Recovering && patient.Position==pickup &&
+                            patient.AidFingerprint(game.Ticks)==before,"failed carry settled a pickup across a bank");
+                        continue;
+                    }
                     while (patient.Duty==Duty.Evacuated && game.Ticks<60) game.Tick();
                     game.Tick();
                     Check(patient.Helper==medic && patient.Aid>0 && medic.Duty==Duty.Assisting &&

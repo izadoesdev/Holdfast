@@ -432,7 +432,7 @@ namespace Siltline
             pendingOrder=LastOrder;
             pendingFoot=true;
             footDuty=next;
-            nav.Enqueue(this,++footRequest);
+            nav.Enqueue(this,++footRequest,map);
             face=(footEnd-Position).normalized;
             Velocity=Vector2.zero;
             return true;
@@ -452,9 +452,10 @@ namespace Siltline
             return false;
         }
 
-        internal bool ResumeFoot(Routes nav,int request,int tick)
+        internal bool ResumeFoot(Battlefield map,int request,int tick)
         {
             if (request!=footRequest || !AwaitingFootRoute()) return true;
+            var nav=map.Routes;
             pendingFoot=false;
             steps.Clear();
             // The leader may have finished while this follower was queued.
@@ -479,7 +480,7 @@ namespace Siltline
             {
                 if (patient!=null && RescueLeg(Duty))
                 {
-                    FailedRescueLeg(nav,tick);
+                    FailedRescueLeg(map,tick);
                     return true;
                 }
                 heldDuty=Duty;
@@ -602,9 +603,8 @@ namespace Siltline
         internal bool HasTeamOrder => LastOrder==Team.LastOrder;
         internal bool HoldingStation => LastOrder>0 && HasTeamOrder && Team.MarchOrder!=LastOrder;
         const float AidReachSquared=2.38f;
-        bool AtPatient(Routes nav,Person other) => (other.Position-Position).sqrMagnitude<AidReachSquared &&
-            nav.OpenSegment(Position,other.Position,Travel.Foot);
-        bool AtPatient(Battlefield map,Person other) => AtPatient(map.Routes,other) &&
+        bool AtPatient(Battlefield map,Person other) => (other.Position-Position).sqrMagnitude<AidReachSquared &&
+            map.Routes.OpenSegment(Position,other.Position,Travel.Foot) &&
             (map.CutWeight(Position)<Battlefield.TrenchFloor || map.CutWeight(other.Position)<Battlefield.TrenchFloor ||
                 TrenchWalk.OnFloor(map,Position,other.Position));
 
@@ -725,10 +725,10 @@ namespace Siltline
             if (patient==other) Release();
         }
 
-        void FailedRescueLeg(Routes nav,int tick)
+        void FailedRescueLeg(Battlefield map,int tick)
         {
             // A blocked evacuation needn't interrupt care at the pickup point.
-            if (Duty==Duty.Carrying && patient.Health==Condition.Unable && AtPatient(nav,patient)) EndCarry();
+            if (Duty==Duty.Carrying && patient.Health==Condition.Unable && AtPatient(map,patient)) EndCarry();
             else DeferAid(patient,tick);
         }
 
@@ -799,7 +799,7 @@ namespace Siltline
             }
             if (!pendingFoot && !contact && (tick-aidProgressAt>240 || Short || Stalled))
             {
-                FailedRescueLeg(map.Routes,tick);
+                FailedRescueLeg(map,tick);
                 if (patient==null) Route(map,Goal,Duty.Moving);
                 return patient!=null;
             }
@@ -825,7 +825,7 @@ namespace Siltline
                     if (ReturnTo is { } alternate && StartCarry(map,alternate.Point,tick)) return true;
                     if (patient.Health!=Condition.Dead)
                     {
-                        EndCarry();
+                        FailedRescueLeg(map,tick);
                         return true;
                     }
                     ReturnTo=null;
@@ -843,7 +843,7 @@ namespace Siltline
                 TravelStep(map,tick);
                 if (Short || Stalled)
                 {
-                    FailedRescueLeg(map.Routes,tick);
+                    FailedRescueLeg(map,tick);
                     return true;
                 }
                 if (Walking && Position==before) return true;
@@ -862,7 +862,7 @@ namespace Siltline
                 else if (Clear(patient.Position,before) && Clear(Position,before)) patient.Position=before;
                 else
                 {
-                    FailedRescueLeg(map.Routes,tick);
+                    FailedRescueLeg(map,tick);
                     return true;
                 }
                 patient.Facing = Facing;

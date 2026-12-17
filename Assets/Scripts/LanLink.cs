@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Older peers omit pending pickups and retry deadlines from the checksum.
-        internal const uint Protocol = 0x534C0010;
+        // Older peers can settle a blocked pickup across a trench bank.
+        internal const uint Protocol = 0x534C0011;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;
