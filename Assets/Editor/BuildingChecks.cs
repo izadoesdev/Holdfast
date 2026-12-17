@@ -107,6 +107,41 @@ namespace Siltline.Editor
             return (map,map.Structures.Find(b=>b.Model=="PostOffice"));
         }
 
+        static void GrenadeCover(Battlefield map,Person guard,Person visitor,ref int tick)
+        {
+            int post=guard.Post, burst=tick+Grenade.Fuse-Grenade.Flight;
+            var house=guard.Building;
+            guard.Acquire(visitor,tick);
+            if (house.IsRoof(post)) guard.ThrowUntil=tick+Grenade.Flight;
+            else guard.FireUntil=tick+Person.FireGestureTicks;
+            int reload=guard.NextRound=burst+5;
+            guard.Cover(tick);
+            var before=new Motion(guard,1,tick);
+            Require(guard.Exposed && (before.Firing || before.Throwing),"missing exposed action before grenade warning");
+            guard.DuckForGrenade(tick,burst-3);
+            guard.Team.DirectFire(tick,hold:true);
+            guard.DuckForGrenade(tick,burst);
+            guard.DuckForGrenade(tick,burst-2);
+            var pose=new Motion(guard,1,tick);
+            Require(pose.Ducked && !pose.Exposed && !pose.Diving && !pose.Aiming && !pose.Firing && !pose.Throwing &&
+                guard.Target==null && guard.NextRound==reload,"grenade warning left a raised shooter or changed the reload");
+            guard.NextCheck=burst+10;
+            while (tick<burst)
+            {
+                guard.Step(map,++tick);
+                guard.Cover(tick);
+                Require(guard.Ducked && !guard.Exposed && !guard.ReadyToFire(tick) && guard.AtPost &&
+                    guard.Position==house.Post(post) && guard.Lift==house.Storey(post) && house.Holders[post]==guard &&
+                    !new Look(guard,tick).Sees(map,visitor),"peeked, fired or left the post before detonation");
+            }
+            guard.Cover(++tick);
+            Require(guard.NextCheck<=tick+1 && guard.Target==null && !guard.Ducked && guard.GrenadeCoverUntil==0 &&
+                guard.Team.HoldFire && new Look(guard,tick).Sees(map,visitor) &&
+                guard.TargetScore(visitor,(guard.Aperture-visitor.Aperture).sqrMagnitude,tick)==float.MaxValue,
+                "lost hold fire or missed the fresh look after a grenade");
+            guard.Team.DirectFire(tick);
+        }
+
         static void SteepAngles()
         {
             var (map,house)=WatchHouse();
@@ -125,6 +160,7 @@ namespace Siltline.Editor
             var visitor=new Section(1,-1,Role.Line,"Visitor",far,-1,map,30).Leader;
             visitor.Position=far;
             Require(new Look(guard,tick).Sees(map,visitor),"roof missed a clear lane");
+            GrenadeCover(map,guard,visitor,ref tick);
             guard.Acquire(visitor,tick);
             visitor.Position=near;
             guard.Track(map,++tick);
@@ -520,6 +556,7 @@ namespace Siltline.Editor
             enemy.Position=point;
             Require(new Look(p,tick,true).Sees(map,enemy) && new Look(enemy,tick,true).Sees(map,p),
                 "camera missed the open slit after the contact returned");
+            if (side>0) GrenadeCover(map,p,enemy,ref tick);
             house.Fortification=0;
             bool ready=false;
             for (int i=0;i<45 && !ready;i++)
@@ -589,6 +626,7 @@ namespace Siltline.Editor
                     p.Previous=p.Position;
                     float lift=p.Lift;
                     p.Step(map,++tick);
+                    p.Cover(tick);
                     float stride=p.Team.Stats.Speed*.62f*Skirmish.Step+.0001f;
                     Require((p.Position-p.Previous).sqrMagnitude+Mathf.Pow(p.Lift-lift,2)<=stride*stride,
                         "skipped an indoor stride");
@@ -622,9 +660,12 @@ namespace Siltline.Editor
             Require(p.Position==house.Step(roof,foot) && p.Lift==0,"climber skipped the foot of the stairs");
             WalkUntil(()=>p.AtDoorway);
             Require(p.Position==house.Doorway,"climber missed the challenged door");
+            p.DuckForGrenade(tick,tick+Grenade.Fuse-Grenade.Flight);
             visitor.LeaveRoom(map);
             house.ResolveEntry(map,tick);
             Require(!p.Meeting && !house.Contested && p.Post==roof,"withdrawn challenge lost the climb");
+            WalkUntil(()=>p.Position!=house.Doorway);
+            Require(p.Ducked && !new Motion(p,1,tick).Diving,"door warning froze the hall route or started an outdoor dive");
             WalkUntil(()=>p.Lift>Structure.RoofLevel-.6f);
             var point=house.Port(roof)+house.Facing(roof)*18+Vector2.right*8;
             p.Wound(false,tick);

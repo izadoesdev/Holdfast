@@ -555,9 +555,28 @@ namespace Siltline
         // Glances are staggered. Pressure shortens each look, pinning stops
         // it entirely. A distant contact keeps a calm lookout at the opening.
         public bool Ducked, Exposed;
+        internal int GrenadeCoverUntil { get; private set; }
+
+        internal void DuckForGrenade(int tick,int explosion)
+        {
+            if (!Inside || !Mobile || !Team.Stats.Human || explosion<tick) return;
+            GrenadeCoverUntil=Mathf.Max(GrenadeCoverUntil,explosion+1);
+            // End the visible gesture, keeping the launched round and reload intact.
+            FireUntil=Mathf.Min(FireUntil,tick);
+            ThrowUntil=Mathf.Min(ThrowUntil,tick);
+            DropContact(tick);
+            Ducked=true;
+            Exposed=false;
+        }
 
         internal void Cover(int tick)
         {
+            if (tick<GrenadeCoverUntil) return;
+            if (GrenadeCoverUntil!=0)
+            {
+                GrenadeCoverUntil=0;
+                NextCheck=Mathf.Min(NextCheck,tick+1);
+            }
             if (!AtPost || !Building.HasPort(Post)) { Ducked=Exposed=false; return; }
             bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
             bool firing=tick<FireUntil || tick<ThrowUntil;

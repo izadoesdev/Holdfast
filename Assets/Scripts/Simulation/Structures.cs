@@ -1368,7 +1368,8 @@ namespace Siltline
             rise.Clear();
             // The door guard can leave after this tick's combat pass.
             Acquire(null,0);
-            Ducked=Exposed=false;
+            Ducked=GrenadeCoverUntil!=0;
+            Exposed=false;
             for (int k=includeCurrent ? reached : reached-1;k>=junction;k--)
             {
                 hall.Add(Building.Step(Post,k));
@@ -1389,7 +1390,7 @@ namespace Siltline
 
         bool CanChangeWatch(int tick) =>
             Building.CanAdapt && Mobile && PostedAt==null && Team.Work==null && Target==null &&
-            (!Ducked || tick>=alarmUntil) && Strain<.3f && tick>=FireUntil && tick>=ThrowUntil;
+            tick>=GrenadeCoverUntil && (!Ducked || tick>=alarmUntil) && Strain<.3f && tick>=FireUntil && tick>=ThrowUntil;
 
         void Watch(Battlefield map,int tick)
         {
@@ -1495,7 +1496,7 @@ namespace Siltline
                 return;
             }
             TurnOnFoot(Building.Facing(Post));
-            if (!Building.HasPort(Post) && Duty==Duty.Holding && !Pinned && Team.Work==null)
+            if (!Building.HasPort(Post) && Duty==Duty.Holding && !Pinned && tick>=GrenadeCoverUntil && Team.Work==null)
             {
                 int slit=Building.FreeSlit();
                 if (slit>=0) BeginRound(slit);
@@ -1524,6 +1525,7 @@ namespace Siltline
         void FinishExit(Battlefield map,int tick,bool forced)
         {
             Inside=exiting=displaced=Ducked=Exposed=Meeting=false;
+            GrenadeCoverUntil=0;
             relief=reached=-1;
             Lift=0;
             steps.Clear();
