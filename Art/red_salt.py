@@ -410,7 +410,9 @@ def chart(plan,h,lots,props):
         d.polygon([(a+c*u-s*v,b+s*u+c*v) for u,v in [(-w,-l),(w,-l),(w,l),(-w,l)]],
                   "#efd4a4" if p["model"]=="Landmark" else "#a24832",outline="#332a29",width=4)
         d.line((a-.74*w*c,b-.74*w*s,a+.74*w*c,b+.74*w*s),"#eda777",2)
-    chart.resize((W,H),Image.Resampling.LANCZOS).save(Path(__file__).with_name("RedSalt.png"))
+    chart=chart.resize((W,H),Image.Resampling.LANCZOS)
+    chart.save(Path(__file__).with_name("RedSalt.png"))
+    chart.save(Path(__file__).parents[1]/"Site/media/red-salt.webp",quality=93,method=6)
 
 
 def bake():

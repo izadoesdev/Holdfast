@@ -12,18 +12,19 @@ export const redSalt = {
   ] as const,
 }
 
-export const mapImage = `/media/${redSalt.id}.png`
+export const mapImage = `/media/${redSalt.id}.webp`
 
 export type Chapter = {
   id: string
   title: string
   intro: string
-  scene?: string
+  scene: string
   notes: [string, string][]
 }
 
 export const guide: Chapter = {
   id: "guide", title: "How to play",
+  scene: "Two squads and a supply truck at the starting base with the Build menu open.",
   intro: "Start Town Control on Red Salt with two six-person infantry squads and a loaded supply truck. Send one squad to West Wells and keep the other ready for Salt Market.",
   notes: [
     ["Start a battle", "Choose Learn to play for training, or Single player and <kbd>Enter</kbd> to deploy. After a battle, <kbd>Enter</kbd> starts a rematch. New battle returns to setup."],
@@ -38,6 +39,7 @@ export const guide: Chapter = {
 
 export const modes: Chapter = {
   id: "game-modes", title: "Game modes",
+  scene: "New battle with Red Salt, four victory conditions and three factions.",
   intro: "Choose between four victory conditions before you deploy.",
   notes: [
     ["Town Control", "Each uncontested town earns one point per second for its owner. Reach the goal with a lead to win. The default is 4,500 points. A tie plays on."],
@@ -50,6 +52,7 @@ export const modes: Chapter = {
 export const systems = [
   {
     id: "orders", title: "Orders and reports",
+    scene: "An infantry squad ordered into the six marked positions in a trench.",
     intro: "A squad keeps moving until it hears your order to halt.",
     notes: [
       ["Selecting units", "Click one unit in a mixed selection to pick it alone. <kbd>Tab</kbd> selects mobile units without posted or reserved duties. Click a portrait to inspect, press <kbd>I</kbd> to follow or <kbd>F</kbd> to return."],
@@ -65,7 +68,7 @@ export const systems = [
   {
     id: "people", title: "People",
     intro: "A kind teammate may leave their route to help someone in another squad.",
-    scene: "Three members of the company walking across the field in their individual kit.",
+    scene: "A selected Free Towns volunteer and the individual members of the squad.",
     notes: [
       ["Personality", "Every soldier has one of five personalities. Experience increases composure regardless of personality."],
       ["Independent decisions", "Each person has their own route, observations and physical condition. A medic can interrupt a journey for an urgent case."],
@@ -78,7 +81,7 @@ export const systems = [
   {
     id: "logistics", title: "Logistics",
     intro: "Staff a bunkhouse first and your squad must wait for the second truck.",
-    scene: "A loaded field supply truck in company colors.",
+    scene: "A loaded supply truck and a Free Towns flatbed at the delivery point.",
     notes: [
       ["At the top of the field", "Click Supplies to see the supply map or Delivery to find your main base. People opens Recruit. Slots opens Units when the roster is enabled. Inspect depot labels without changing deliveries. Right-clicks on the supply map issue no field orders."],
       ["Deliveries", "The first truck brings 90 supplies and six people. Later deliveries bring 90 supplies and three people."],
@@ -89,6 +92,7 @@ export const systems = [
   },
   {
     id: "outposts", title: "Outposts",
+    scene: "An outpost with its supply radius and two teams requested from the base.",
     intro: "When the radio fails, a runner can bring the stock report back.",
     notes: [
       ["Delivery priority", "Select an outpost to see which base supplies it, change its delivery priority or pause deliveries."],
@@ -99,6 +103,7 @@ export const systems = [
   },
   {
     id: "construction", title: "Construction",
+    scene: "A curved trench preview with the marked banks following the drawn path.",
     intro: "Build on the battlefield with nothing selected. Your squads keep their orders.",
     notes: [
       ["Buildings", "Press <kbd>Z</kbd> for Build. Pick a card, check the price and time, then click a green site. Leave the delivery road clear."],
@@ -107,6 +112,7 @@ export const systems = [
       ["Adjust the line", "You can also click both ends. In As drawn, <kbd>V</kbd> pins a bend and <kbd>Backspace</kbd> or Undo point removes one. Repeat or <kbd>Shift</kbd> chains clicked ends. Cancel, <kbd>Esc</kbd> or right-click exits."],
       ["Taking cover", "Dig in on the squad card places a short trench with one click. To use a finished trench, choose Occupy or right-click it with infantry selected."],
       ["Cancel work", "Leave placement and point at unfinished work. Press <kbd>Delete</kbd> or <kbd>Backspace</kbd> to cancel it."],
+      ["Move on", "Place trenches, defences and forward bases in a base area or within 30 m of a unit. It can leave once you place the order. Keep control of buildings during repairs or conversions. After 30 seconds of interrupted work, unused supplies return automatically."],
       ["Time and supplies", "Trenches cost time but no supplies. Active cuts share 2 m per second. Bends take longer. Sandbags, wire and tank traps cost supplies by the metre."],
       ["Work near a base", "Union builds 35% faster within 20 m of a stocked, uncontested base, depot or outpost. Trenches take the same time for everyone."],
       ["Repair or adapt", "Click an existing building to repair and fortify it or fit a service. <a href='/systems/buildings/'>Compare building options</a>."],
@@ -115,6 +121,7 @@ export const systems = [
   },
   {
     id: "buildings", title: "Buildings",
+    scene: "The domed hall and cloth stalls along the road through Salt Market.",
     intro: "Convert a house into a medbay and save 32 supplies. A purpose-built clinic treats people faster.",
     notes: [
       ["Building services", "Click a building to fit a medbay, supply depot, radio station or bunkhouse. Each needs one person and half the usual supplies, rounded up. A collapse cancels work and redirects people on the way."],
@@ -124,6 +131,7 @@ export const systems = [
   },
   {
     id: "recruitment", title: "Recruitment",
+    scene: "The Free Towns support roster with supply trucks and the command bus.",
     intro: "Additional bases let you recruit multiple squads at the same time.",
     notes: [
       ["Reinforcements", "Recruit a squad for 100 supplies and six people. Orders reserve supplies, people and a unit slot."],
@@ -137,6 +145,7 @@ export const systems = [
   },
   {
     id: "movement", title: "Movement and terrain",
+    scene: "A truck and infantry crossing the market from different approaches.",
     intro: "People can vault low barriers that vehicles must find a way around.",
     notes: [
       ["On foot", "People can vault low barriers when moving through the district."],
@@ -148,7 +157,7 @@ export const systems = [
   {
     id: "recovery", title: "Recovery",
     intro: "A replacement starts with a new name and no experience.",
-    scene: "A company medic carrying an injured teammate across the field.",
+    scene: "A casualty being carried to safety beside a trench.",
     notes: [
       ["Keeping pace", "One volunteer may slow down for an injured teammate. Both choose their own routes and keep moving through bottlenecks."],
       ["Getting back on foot", "Medics can carry injured people to care on their own. Treatment can restore mobility before full fitness."],
@@ -159,6 +168,7 @@ export const systems = [
   },
   {
     id: "sound", title: "Field sound",
+    scene: "Audio controls for combat, radio chatter, orders and battle cues.",
     intro: "Clear the tree a bird is singing in and the birdsong stops.",
     notes: [
       ["Vehicles", "Engines follow vehicle speed and distance, while tracks and tires sound different."],
@@ -168,6 +178,7 @@ export const systems = [
   },
   {
     id: "commander", title: "Rival commander",
+    scene: "The Red Salt command map showing the five towns and control of each objective.",
     intro: "Your rival knows a town is contested before anyone reports who is there.",
     notes: [
       ["Shared rules", "The rival commander pays the same prices and receives deliveries on the same schedule."],

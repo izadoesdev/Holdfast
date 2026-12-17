@@ -10,10 +10,11 @@ import { redSalt, mapImage, guide, modes, pitch, systems, examples, groups, rela
 const out = join(import.meta.dirname, "../Builds/Site")
 mkdirSync(out, { recursive: true })
 for (const file of ["brand", "media", "site.css"]) {
-  cpSync(join(import.meta.dirname, file), join(out, file), { recursive: true })
+  cpSync(join(import.meta.dirname, file), join(out, file), {
+    recursive: true,
+    filter: source => source !== join(import.meta.dirname, "media/scenes"),
+  })
 }
-
-cpSync(join(import.meta.dirname, "../Art/RedSalt.png"), join(out, mapImage))
 
 const client = readFileSync(join(import.meta.dirname, "site.ts"), "utf8")
 writeFileSync(join(out, "site.js"), stripTypeScriptTypes(client))
@@ -73,7 +74,7 @@ function render(url: string, title: string, summary: string, body: string) {
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="/brand/insignia.svg">
   <link rel="apple-touch-icon" href="/brand/icon-180.png">
-  ${home ? `<link rel="preload" as="image" href="${mapImage}" fetchpriority="high">` : ""}
+  ${home ? `<link rel="preload" as="image" type="image/avif" href="/media/field/movement.avif" fetchpriority="high">` : ""}
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-700.woff2">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-500.woff2">
   <link rel="stylesheet" href="${stylesheet}">
@@ -128,7 +129,7 @@ function film() {
 render("/", "Siltline", pitch, `
   <div class="hero">
   <div class="landscapes" aria-hidden="true">
-    <div class="scene current">${mapPicture}</div>
+    <div class="scene current">${fieldImage(systems.find(s => s.id === "movement")!)}</div>
     <div class="weather"></div>
   </div>
   <section class="intro">
@@ -144,7 +145,7 @@ render("/", "Siltline", pitch, `
   </div>
   ${intelligence}
   <section class="closing">
-    ${mapPicture}
+    ${fieldImage(systems.find(s => s.id === "buildings")!)}
     <div>
       <h2>Give your first order</h2>
       <p>In Town Control, hold towns to earn points. Reach 4,500 with a lead to win at the default goal.</p>
@@ -156,8 +157,9 @@ render("/", "Siltline", pitch, `
   </section>`)
 
 function fieldImage(chapter: Chapter) {
+  const wide = chapter.id === "movement" || chapter.id === "buildings"
   return `<picture><source type="image/avif" srcset="/media/field/${chapter.id}.avif">
-    <img width="1440" height="900" src="/media/field/${chapter.id}.webp" alt="${chapter.scene}">
+    <img width="${wide ? 1920 : 1440}" height="${wide ? 1080 : 900}" src="/media/field/${chapter.id}.webp" alt="${chapter.scene}">
   </picture>`
 }
 
@@ -169,7 +171,7 @@ function zoom(image: string, label: string) {
 function entry(id: SystemId) {
   const chapter: Chapter = systems.find(s => s.id === id)!
   return `<a href="/systems/${id}/">
-    ${chapter.scene ? `<img width="120" height="75" src="/media/field/${id}-thumb.webp" alt="">` : ""}
+    <img width="120" height="75" src="/media/field/${id}-thumb.webp" alt="">
     <span><strong>${chapter.title}</strong><small>${stripTags(chapter.intro)}</small></span>${icon("right")}
   </a>`
 }
@@ -246,7 +248,7 @@ render("/guide/", guide.title, guide.intro, `
     </div>
   </article>
   <section class="basics"><div><h2>How to play</h2></div>
-    <div class="start"><div class="notes">${notes(guide)}</div>${mapPicture}</div></section>
+    <div class="start"><div class="notes">${notes(guide)}</div>${fieldImage(guide)}</div></section>
   ${pager("/", "Overview", "/game-modes/", "How to win")}`)
 
 function spread(chapter: Chapter, extra: string, footer: string) {
@@ -261,7 +263,7 @@ function spread(chapter: Chapter, extra: string, footer: string) {
         <div class="notes">${notes(chapter)}</div>
       </div>
       <div class="illustration">
-        ${chapter.scene ? zoom(fieldImage(chapter), chapter.title + " gameplay") : ""}
+        ${zoom(fieldImage(chapter), chapter.title + " gameplay")}
         ${extra}
       </div>
     </article>${footer}`)
