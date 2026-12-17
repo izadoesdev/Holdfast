@@ -589,8 +589,8 @@ namespace Siltline
             foreach (var flag in game.Towns)
             {
                 var offset=flag.Center-center;
-                across=Mathf.Max(across,Mathf.Abs(Vector2.Dot(offset,rig.Right))+Town.Radius);
-                depth=Mathf.Max(depth,Mathf.Abs(Vector2.Dot(offset,rig.North))+Town.Radius);
+                across=Mathf.Max(across,Mathf.Abs(Vector2.Dot(offset,rig.Right))+Town.SearchRadius);
+                depth=Mathf.Max(depth,Mathf.Abs(Vector2.Dot(offset,rig.North))+Town.SearchRadius);
             }
             IEnumerator FieldView(RenderTexture target,string name,Action panel)
             {
@@ -604,8 +604,12 @@ namespace Siltline
                     var flag=game.Towns[i];
                     var hit=hud.Hit(hud.ControlCenter(Action.TownLabel,i),out bool label);
                     Check(label && hit==(Action.TownLabel,i),"covered field flag "+flag.Name+" in "+name);
-                    friendly|=flag.Owner==game.Viewer && hud.ZoneAt(flag.Center)==1;
-                    enemy|=flag.Owner==-game.Viewer && hud.ZoneAt(flag.Center)==2;
+                    for (int b=0;b<Town.BlockCount;b++)
+                    {
+                        var block=flag.Block(b);
+                        friendly|=block.Scoring==game.Viewer && hud.ZoneAt(flag.BlockCenter(b))==1;
+                        enemy|=block.Scoring==-game.Viewer && hud.ZoneAt(flag.BlockCenter(b))==2;
+                    }
                 }
                 Check(friendly && enemy,"missing occupied territory in "+name);
                 PlayerCheck.Save(lens,target,name);
@@ -902,10 +906,24 @@ namespace Siltline
             Check(field.House==null && game.Supplies==supplies && !squad.Pending,"right-click confirmed house order");
             Input();
             yield return null;
+            var partner=game.Groups[0];
+            Input(Key.LeftShift,Action.Group,partner.Id);
+            yield return null;
+            Input();
+            yield return null;
             Input(click:Action.Town,right:true);
             yield return null;
             Frame(Panel.Field);
-            Check(hud.OpenPanel!=Action.ToggleScore && squad.Destination==town.Center && squad.Pending,"direct flag order missing");
+            Check(hud.OpenPanel!=Action.ToggleScore && squad.Pending && partner.Pending &&
+                town.Contains(squad.Destination) && town.Contains(partner.Destination) &&
+                town.BlockAt(squad.Destination)!=town.BlockAt(partner.Destination),"town order did not split the two squads");
+            Input();
+            yield return null;
+            Input(Key.LeftShift,Action.Group,partner.Id);
+            yield return null;
+            Input();
+            yield return null;
+            Check(field.First==squad && field.Selection.Count==1,"lost the original squad after ordering both");
             Input(Key.Space);
             yield return null;
             Frame(Panel.Field);
@@ -972,7 +990,7 @@ namespace Siltline
             Input();
             Check(!field.Paused && field.MatchSpeed==shortcut,"territory inspection changed the clock");
             phase="control";
-            game.StageTownContest();
+            var contested=game.StageTownContest();
             Check(town.Contested && town.Scoring==0,"contest did not interrupt income");
             yield return null;
             Frame(Panel.Field);
@@ -986,13 +1004,13 @@ namespace Siltline
             Input();
             yield return null;
             Frame(Panel.Field);
-            Check(hud.ExpandedMap && hud.ContestedAt(town.Center),"control map missed contested town");
+            Check(hud.ExpandedMap && hud.ContestedAt(contested),"control map missed contested town");
             PlayerCheck.Save(lens,lens.targetTexture,"TownControl");
             Input(click:Action.PinLayer,id:(int)MapLayer.Control);
             yield return null;
             Input();
             yield return null;
-            Check(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Control && hud.ContestedAt(town.Center),"field overlay missed contest");
+            Check(!hud.ExpandedMap && hud.FieldLayer==MapLayer.Control && hud.ContestedAt(contested),"field overlay missed contest");
             PlayerCheck.Save(lens,lens.targetTexture,"ControlField");
             Input();
             yield return null;

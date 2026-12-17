@@ -915,6 +915,7 @@ namespace Siltline
     public sealed class Site
     {
         internal const int CaptureSeconds=20;
+        internal float CaptureReach => Mathf.Max(11,Plan.Yard+4);
         public Structure Host;
         public int Ammo;
         public Works Type;

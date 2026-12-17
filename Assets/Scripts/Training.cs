@@ -22,7 +22,7 @@ namespace Siltline
         internal bool Active => running && Available;
         internal bool Finished => confirmationLeft>0 && Available;
         internal string Confirmation => HasSkipped ? "Skipped steps saved. Retry from F1 → Training." :
-            Towns ? "Training complete. Hold flags to keep scoring." : "Training complete. Keep playing.";
+            Towns ? "Training complete. Keep two blocks for the lead." : "Training complete. Keep playing.";
         internal string BattleResult { get; private set; }
         internal bool HasSkipped => mask>>16!=0;
         internal bool LearningBuild => Active && Lesson==Step.Build;
@@ -113,7 +113,12 @@ namespace Siltline
             Step.Recruit => "Recruit a squad",
             Step.Build => "Draw a trench",
             Step.Reports => "Check the radio",
-            Step.Capture => Towns ? "Hold a flag" : "Take a base",
+            Step.Capture => Towns ? "Control a town" : play.Game.Rules.Mode switch
+            {
+                BattleMode.Breakthrough=>"Open a route",
+                BattleMode.Holdout=>"Bring a group home",
+                _=>"Take headquarters"
+            },
             _ => null
         };
 
@@ -121,12 +126,12 @@ namespace Siltline
         {
             Step.Look => "Pan with WASD. Zoom with the wheel or + / −.",
             Step.Select => "Click a squad badge or its name in Units.",
-            Step.Move => Towns ? "Right-click a flag beside the score." : "Right-click open ground near your squad.",
+            Step.Move => Towns ? "Right-click a town beside the score." : "Right-click open ground near your squad.",
             Step.Recruit => "Open Recruit → Infantry. Press 1 for a squad.",
             Step.Build => "Press T and drag near your base. Release on green.",
             Step.Reports => "Press L to open Radio.",
-            Step.Capture => Towns ? $"Hold a neutral flag with infantry for {Town.Seconds}s." :
-                "Send infantry to an enemy base and hold it.",
+            Step.Capture => Towns ? $"Hold two different blocks for {Town.Seconds}s with two squads." :
+                play.Game.Rules.Objective,
             _ => null
         };
 
@@ -165,16 +170,21 @@ namespace Siltline
         internal Group SuggestedSquad()
         {
             Group available=null;
+            int target=Lesson==Step.Capture && Towns ? Flag().index : -1;
             foreach (var unit in play.Game.OwnDesk.Units)
             {
                 if (!unit.Stats.Human || unit.ReportedAt<0 || !play.Game.CanOrder(unit)) continue;
+                if (target>=0 && Committed(unit,play.Game.Towns[target])) continue;
                 if (unit.Role==Role.Line && !unit.Busy) return unit;
                 if (available==null || available.Busy && !unit.Busy) available=unit;
             }
             return available;
         }
 
-        // Follow a player's actual destination before suggesting an unclaimed flag.
+        internal static bool Committed(Group unit,Town town) => unit.Stats.Human && unit.Ready &&
+            unit.Riding==null && town.Contains(unit.Pending || unit.EnRoute ? unit.Destination : unit.Position);
+
+        // Follow a player's actual destination before suggesting an unclaimed town.
         // Only public capture state and friendly order receipts are visible here.
         internal bool Claiming(Town town) =>
             Lesson==Step.Capture && town.Claimant==play.Game.Viewer && !town.Receding && !town.Contested;
@@ -191,7 +201,7 @@ namespace Siltline
                 if (town.Owner==game.Viewer) continue;
                 if (Lesson==Step.Capture)
                 {
-                    if (Claiming(town)) return (i,null);
+                    if (Claiming(town) || town.Held(game.Viewer)>0) return (i,null);
                     if (moving!=null) continue;
                     foreach (var unit in game.OwnDesk.Units)
                         if (unit.Stats.Human && game.CanOrder(unit) && unit.Order==Intent.Move &&
@@ -230,18 +240,10 @@ namespace Siltline
         bool HoldsObjective()
         {
             var game=play.Game;
-            if (Towns)
-            {
-                for (int i=0;i<game.Towns.Count;i++)
-                    if (game.Towns[i].Owner==game.Viewer) return true;
-            }
-            else
-            {
-                var sites=game.Foe.Sites;
-                for (int i=0;i<sites.Count;i++)
-                    if (sites[i].Type==Works.ForwardBase && play.View.ShowsSite(sites[i]) && play.View.RivalSiteTaken(i))
-                        return true;
-            }
+            if (game.Rules.Mode==BattleMode.Holdout) return game.Evacuated>0;
+            if (game.Rules.Mode==BattleMode.Breakthrough) return game.RouteOpen;
+            if (!Towns) return play.View.RivalSiteTaken(0);
+            foreach (var town in game.Towns) if (town.Income==game.Viewer) return true;
             return false;
         }
 

@@ -5,9 +5,7 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        internal string OpeningTip => Game.Rules.Towns ?
-            "Select infantry. Right-click a flag beside the score." :
-            "Select a squad and right-click to move.";
+        internal string OpeningTip => FirstOrder(Game.Rules);
 
         internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && !play.InAir && play.House==null && !SupplyOpen;
 
@@ -139,7 +137,11 @@ namespace Siltline
             bool choose=lesson==Lesson.Select || !training.HasUnit;
             if (!choose && !take && (!Game.Rules.Towns || play.VehiclesOnly))
                 return ("Right-click open ground to move.",play.VehiclesOnly && Game.Rules.Towns ?
-                    "Vehicles can move but cannot take flags." : status,"Find selection",Action.Frame,0);
+                    "Dismount to take a block." : status,"Find selection",Action.Frame,0);
+
+            if (take && Game.Rules.Deadline>0)
+                return (MissionOrder(),Game.Rules.Mode==BattleMode.Holdout ? "Return the loaded truck to Alder." :
+                    "Hold a block in Quarry, Salt Market or Kilns.","View objective",Action.Training,Training.ViewObjective);
 
             if (Game.Rules.Towns && lesson!=Lesson.Select)
             {
@@ -148,17 +150,35 @@ namespace Siltline
                 {
                     var town=Game.Towns[index];
                     bool claiming=training.Claiming(town);
+                    if (take)
+                    {
+                        int posted=0;
+                        foreach (var unit in Game.OwnGroups)
+                            if (Training.Committed(unit,town)) ++posted;
+                        if (posted==1 && training.SuggestedSquad() is Group second)
+                        {
+                            if (!play.Selection.Contains(second))
+                            {
+                                GuideMark(Action.Group,second.Id);
+                                return (Join("Select ",second.Call," too."),"Leave the first squad in its block.",
+                                    "Find squad",Action.Training,Training.FindSquad);
+                            }
+                            GuideMark(Action.Town,index);
+                            return (Join("Right-click ",town.Name," again."),"The second squad takes a different block.",
+                                "View town",Action.Training,Training.ViewObjective);
+                        }
+                    }
                     if (claiming || moving!=null || !choose)
                     {
                         bool marked=GuideMark(Action.Town,index) || GuideMark(Action.TownLabel,index);
                         string task=claiming ? Join("Hold ",town.Name," with infantry.") :
                             moving!=null ? Join(moving.Call," → ",town.Name) :
-                            marked || ExpandedMap ? Join("Right-click the ",town.Name," flag.") : Join("Open Map to find ",town.Name,".");
-                        string tip=town.Contested ? "Contested. Reinforce or try a free flag." :
-                            claiming ? Join(TownState(town),"   ·   Keep infantry inside the circle.") :
+                            marked || ExpandedMap ? Join("Right-click ",town.Name,".") : Join("Open Map to find ",town.Name,".");
+                        string tip=town.Contested ? "Reinforce or secure another block." :
+                            claiming ? Join(TownState(town),"   ·   Keep two squads in separate blocks.") :
                             moving!=null ? moving.Pending ? "Order sent. Wait for the radio reply." : "En route. Keep infantry there on arrival." :
                             town.Owner!=0 ? Phrase("{0}s to clear, then as long to capture.",Town.Seconds) :
-                            Phrase("Hold for {0}s to earn 1 point/s.",Town.Seconds);
+                            Phrase("Two squads, two blocks, {0}s for control.",Town.Seconds);
                         if (play.Paused && take)
                         {
                             GuideMark(Action.Pause);
@@ -166,7 +186,7 @@ namespace Siltline
                         }
                         // Right-clicking a real town sends a move order. Help only frames it.
                         if (claiming || moving!=null || marked || ExpandedMap)
-                            return (task,tip,claiming || moving!=null ? "Watch flag" : "View flag",Action.Training,Training.ViewObjective);
+                            return (task,tip,claiming || moving!=null ? "Watch town" : "View town",Action.Training,Training.ViewObjective);
                         GuideMark(Action.Chart);
                         return (task,tip,"Open map   M",Action.Chart,0);
                     }

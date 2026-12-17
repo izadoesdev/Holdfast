@@ -115,13 +115,12 @@ namespace Siltline
         readonly Step[] program;
 
         readonly Force own;
-        readonly int holdoutMinutes;
         readonly IReadOnlyList<Structure> buildings;
         // Public terrain only: heights, buildings, hedges and what blocks the way.
         readonly Battlefield map;
         readonly Vector2 home, ahead, side;
         readonly float facing;
-        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town)> lastTask=new();
+        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town,int block)> lastTask=new();
         readonly Dictionary<int,int> claimed=new();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
@@ -434,13 +433,12 @@ namespace Siltline
                 var site=own.Sites[i];
                 if (!site.Lost || site.Host!=null && site.Host.Collapsed) continue;
                 known=true;
-                Consider(-1-i,site.Position,site.Type==Works.ForwardBase?-500:0);
+                Consider(-1-i,site.Position,i==0 ? -2000 : site.Type==Works.ForwardBase ? -500 : 0);
             }
             foreach (var pair in reports.KnownBases)
             {
                 // An outlying base is not permission to jump the whole map.
-                // Against the clock, one stop for posts and relays is enough.
-                if (secured<(holdoutMinutes>0 ? 1 : stops.Length) && Vector2.Distance(home,pair.Value)>
+                if (secured<stops.Length && Vector2.Distance(home,pair.Value)>
                     Mathf.Max(110,Vector2.Distance(home,stops[secured])+20))
                 {
                     needsStop=true;
@@ -474,22 +472,21 @@ namespace Siltline
         public int Attacks { get; private set; }
 
         public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null,
-            int seed = 0, IReadOnlyList<Town> towns = null, int holdoutMinutes=0)
-            : this(own,posts,buildings,seed,towns,holdoutMinutes,map==null ? null : new Battlefield(map.Layout)) {}
+            int seed = 0, IReadOnlyList<Town> towns = null)
+            : this(own,posts,buildings,seed,towns,map==null ? null : new Battlefield(map.Layout)) {}
 
         // Both planners run sequentially on one starting survey. Each owns
         // its decisions, intelligence and seed. Movement uses the live field.
-        internal Commander Opponent(Force force) => new(force,map.Layout.relays,buildings,0,towns,0,map);
+        internal Commander Opponent(Force force) => new(force,map.Layout.relays,buildings,0,towns,map);
 
 #if UNITY_EDITOR
         internal Battlefield PlanningMap => map;
 #endif
 
         Commander(Force own,Vector2[] posts,IReadOnlyList<Structure> buildings,int seed,
-            IReadOnlyList<Town> towns,int holdoutMinutes,Battlefield survey)
+            IReadOnlyList<Town> towns,Battlefield survey)
         {
             this.own = own;
-            this.holdoutMinutes=holdoutMinutes;
             this.towns=towns ?? System.Array.Empty<Town>();
             program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
@@ -499,7 +496,8 @@ namespace Siltline
             townEntries=new (Group,int,Vector2)[this.towns.Count];
             townBuildings=new List<Structure>[this.towns.Count];
             for (int i=0;i<townBuildings.Length;i++) townBuildings[i]=new List<Structure>();
-            awaitingRelief=new bool[this.towns.Count];
+            townBlocks=new int[this.towns.Count];
+            awaitingRelief=new int[this.towns.Count];
             townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
             fortifyAfter=new int[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
@@ -569,7 +567,8 @@ namespace Siltline
             }
         }
 
-        public void Think(CommandPost reports, int tick, bool planEconomy=true, bool reviewField=true)
+        public void Think(CommandPost reports, int tick, bool planEconomy=true, bool reviewField=true,
+            IReadOnlyList<Town> crossing=null)
         {
             now=tick;
             desk=reports;
@@ -638,9 +637,9 @@ namespace Siltline
                     hurt[g.Id]=losses;
                 }
                 if (!review || g.Party>=0 || g.Safe) continue;
-                // Away from the flags a depleted section that can't be refilled no
-                // longer fills its role; at a flag one able person still holds it.
-                if (planEconomy && (g.ReportedAt<0 || g.Dead<g.Reports.Length && (towns.Count>0 || !lightDuty.Contains(g.Id))))
+                // A lone survivor can no longer take a block.
+                if (planEconomy && (g.ReportedAt<0 || g.Dead<g.Reports.Length &&
+                    (towns.Count>0 ? !TownSection(g.Role) || g.Reports.Length-g.Dead>=2 : !lightDuty.Contains(g.Id))))
                 {
                     var role=g.Role==Role.AntiArmor && g.ReportedAt>=0 && !g.ArmedLauncher ? Role.Line : g.Role;
                     if (role==g.Role || g.Ready) ++roster[(int)role];
@@ -685,7 +684,7 @@ namespace Siltline
                 supplied.Clear();
                 if (responders.Count>0) Services();
             }
-            Army(reports,tick,threat);
+            Army(reports,tick,threat,crossing);
         }
 
         bool HasStores(Site site,int minimum=1) =>
@@ -1107,7 +1106,7 @@ namespace Siltline
             int cost=Blueprint.Of(Works.MGNest).Cost;
             if (own.Works.Count!=0 || own.Supplies<cost+(reserve is Role role ? own.UnitCost(role) : 0)) return false;
             var enemy=own.Size.Mirror(home);
-            int choice=-1;
+            int choice=-1,block=-1;
             var best=(int.MaxValue,float.PositiveInfinity);
             for (int i=0;i<towns.Count;i++)
             {
@@ -1119,13 +1118,16 @@ namespace Siltline
                 {
                     var rank=(g.Present,exposure);
                     if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Pending || !CanRelieve(g,now) ||
-                        NeedsRest(g) || !OnPost(g,town) || g.Posted && !ReportedTask(g,out _)) continue;
+                        NeedsRest(g) || g.Posted && !ReportedTask(g,out _)) continue;
+                    int post=OnPost(g,town,now);
+                    if (post<0) continue;
                     best=rank;
                     choice=i;
+                    block=post;
                 }
             }
             if (choice<0) return false;
-            var center=towns[choice].Center;
+            var center=towns[choice].BlockCenter(block);
             var toward=(enemy-center).sqrMagnitude>1 ? (enemy-center).normalized : ahead;
             fortifying=choice;
             Orders.Add(BuildOrder(Works.MGNest,center+toward*7));
@@ -1211,7 +1213,7 @@ namespace Siltline
             {
                 if (sawArmor>0) Need(Role.AntiArmor);
                 // The first truck staffs a full squad. Preserve the next loads
-                // for one section per flag and a relief before buying vehicles.
+                // for three pairs of sections on a five-town map before buying vehicles.
                 Need(Role.Line,2);
                 if (townMatch) Need(Role.AntiArmor);
                 Need(Role.Guard);
@@ -1702,11 +1704,12 @@ namespace Siltline
             {
                 int age=now-contact.At;
                 float d=(contact.Position-center).sqrMagnitude;
-                if (town>=0) weight+=PressureTicks(age,d);
+                float gap=town>=0 && towns[town].Contains(contact.Position) ? 0 : d;
+                if (town>=0) weight+=PressureTicks(age,gap);
                 // A fresh observation on the approach can be farther out than
                 // the reports that keep the flag contested after contact fades.
                 if (age<0 || !contact.Stats.Human ||
-                    !Nearby(age,d) && !(contact.CloseTo(center) && desk.IsContact(contact,now)) ||
+                    !Nearby(age,gap) && !(contact.CloseTo(center) && desk.IsContact(contact,now)) ||
                     ArmourCovers(contact.Position)) continue;
                 if (town>=0) townApproaches.Add(contact);
                 if (d>best || d==best && nearest is Sighting other && contact.Key>=other.Key) continue;
@@ -1714,8 +1717,8 @@ namespace Siltline
                 best=d;
             }
             if (town>=0) townPressure[town]=PressureScore(weight);
-            // Keep the responder on the objective even for a report beyond it.
-            return nearest is Sighting seen ? Vector2.MoveTowards(center,seen.Position,CheckpointRadius) : null;
+            if (nearest is not Sighting seen) return null;
+            return town>=0 ? TownApproach(towns[town],seen.Position) : Vector2.MoveTowards(center,seen.Position,CheckpointRadius);
         }
 
         bool CanCheckApproach(Group g) =>
@@ -2121,7 +2124,7 @@ namespace Siltline
             var back=(home-anchor).sqrMagnitude>1 ? (home-anchor).normalized : -ahead;
             var point=g.Role switch
             {
-                Role.Mortar=>towns.Count>0 ? Vector2.MoveTowards(anchor,home,Skirmish.MortarMinimum+Town.Radius+20)
+                Role.Mortar=>towns.Count>0 ? Vector2.MoveTowards(anchor,home,Skirmish.MortarMinimum+Town.SearchRadius+20)
                     : secured>0 ? Frontier+back*30+side*6 : home+side*6,
                 Role.Drone=>anchor+back*16,
                 Role.Sniper=>anchor+side*9,
@@ -2136,7 +2139,55 @@ namespace Siltline
             return true;
         }
 
-        void Army(CommandPost reports,int tick,Sighting? threat)
+        void FightForGate(IReadOnlyList<Town> route)
+        {
+            var gate=route[route.Count-1];
+            // Respond to a publicly claimed route. Without one the central road is shortest.
+            var town=route[1];
+            int block=own.Side==1 ? 3 : 1;
+            bool located=false;
+            for (int i=0;i<route.Count-1 && !located;i++)
+                for (int j=0;j<Town.BlockCount;j++)
+                    if (route[i].Block(j).Scoring==1 || route[i].Block(j).Claimant==1)
+                    {
+                        town=route[i];
+                        block=j;
+                        located=true;
+                        break;
+                    }
+            var post=town.BlockCenter(block);
+            // Include orders on the radio so the next section does not abandon the gate.
+            Group anchor=null;
+            float nearest=float.PositiveInfinity;
+            int squads=0;
+            foreach (var g in desk.Units)
+            {
+                if (!TownSection(g.Role) || g.Present<2 || g.Safe || g.Party>=0 || g.Reserved ||
+                    g.Busy || now-g.ReportedAt>=CommandPost.Expiry || PlayerOrder(g)) continue;
+                ++squads;
+                float d=((g.EnRoute || g.Pending ? g.Destination : g.Position)-post).sqrMagnitude;
+                if (d>=nearest) continue;
+                nearest=d;
+                anchor=g;
+            }
+            if (own.Side!=1 && squads<2) anchor=null;
+            int destination=1;
+            foreach (var g in available)
+            {
+                if (g==anchor)
+                {
+                    Task(g,new Direction(g.Id,post,own.Side==1 ? "Secure the route" : "Cut the route"),now,200);
+                    continue;
+                }
+                var at=gate.BlockCenter(destination);
+                destination=3-destination;
+                if (gate.BeyondGate(g.EnRoute ? g.Destination : g.Position)) continue;
+                Task(g,new Direction(g.Id,at,own.Side==1 ? "Cross East Gate" : "Hold East Gate"),now,200);
+            }
+            DeployVehicles(now,gate.Center,"Cover East Gate");
+        }
+
+        void Army(CommandPost reports,int tick,Sighting? threat,IReadOnlyList<Town> crossing)
         {
             if (launched>=0 && (objectiveKey>0 && !reports.KnownBases.ContainsKey(objectiveKey-1) ||
                 objectiveKey<0 && !own.Sites[-objectiveKey-1].Lost ||
@@ -2187,7 +2238,7 @@ namespace Siltline
                 bool lastGuard=reliefPost>=0;
                 if (lastGuard)
                 {
-                    awaitingRelief[reliefPost]=true;
+                    awaitingRelief[reliefPost]|=1<<OnPost(g,towns[reliefPost],tick);
                     // A truck sent to stand off may never get into transfer range.
                     // Give relief a grace period, extended under fire or during delivery.
                     if (!reliefSince.TryGetValue(g.Id,out int since)) reliefSince[g.Id]=since=tick;
@@ -2250,7 +2301,7 @@ namespace Siltline
                 if (hunting && LauncherReady(g)) { hunters.Add(g); continue; }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
                 if (!g.Stats.Human) continue;
-                if (towns.Count>0)
+                if (towns.Count>0 || crossing!=null)
                 {
                     if (TownSection(g.Role)) available.Add(g);
                     continue;
@@ -2260,6 +2311,11 @@ namespace Siltline
                 available.Add(g);
             }
 
+            if (crossing!=null)
+            {
+                FightForGate(crossing);
+                return;
+            }
             if (towns.Count>0)
             {
                 TownOrders(reports);
@@ -2282,6 +2338,7 @@ namespace Siltline
                 if (site.Lost) lost=true;
                 else if (site.Capture > 0 && (pressed == null || site.Type == Works.ForwardBase)) pressed = site;
             }
+            if (own.Sites[0].Lost || own.Sites[0].Capture>0) pressed=own.Sites[0];
             Vector2? danger=pressed?.Position ?? threat?.Position;
 
             // A transient contact must not suspend the rest of the decision
@@ -2327,10 +2384,7 @@ namespace Siltline
             if (launched>=0 && assault.Count==0) Finish(!checkpoint || committed.Count>0);
             float minutes = tick*Skirmish.Step/60;
             bool canStart=assault.Count==0 && tick>=regroupUntil;
-            // In short Holdout games the usual opening can outlast the match.
-            // Keep the usual three minutes for the last trip across the map.
-            float pairAt=holdoutMinutes>0 ? Mathf.Min(5,holdoutMinutes/3f) : 5;
-            float commitAt=holdoutMinutes>0 ? Mathf.Clamp(holdoutMinutes-3,pairAt,12) : 12;
+            const float pairAt=5,commitAt=12;
             bool readyPair=own.OpenCountry || minutes>pairAt || lost;
             if (canStart && holder!=null && !danger.HasValue && readyPair)
             {
@@ -2819,7 +2873,7 @@ namespace Siltline
 
         // A handover can replace a dispatch in the same tick. A refusal can
         // acknowledge the new number while leaving the old order in effect.
-        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town) last) =>
+        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town,int block) last) =>
             lastTask.TryGetValue(g.Id,out last) && !g.Pending && g.Reply!=OrderReply.Refused &&
             last.serial==g.Acknowledged && last.tick==g.OrderedAt;
 
@@ -2858,11 +2912,11 @@ namespace Siltline
             return true;
         }
 
-        void QueueTask(Group g,Direction d,int tick,bool response=false,int? regroup=null,int town=-1)
+        void QueueTask(Group g,Direction d,int tick,bool response=false,int? regroup=null,int town=-1,int block=-1)
         {
             if (d.Building>=0) Claim(g,d.Building);
             Orders.Add(d);
-            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response,regroup,town);
+            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response,regroup,town,block);
         }
 
         // The nearest standing building to a post that no other section has taken

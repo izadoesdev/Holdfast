@@ -1,0 +1,150 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class Town
+    {
+        internal const int BlockCount=4;
+        readonly Vector2[][] blocks=new Vector2[BlockCount][];
+        readonly Vector2[] posts=new Vector2[BlockCount];
+        readonly string[] names=new string[BlockCount];
+
+        internal IReadOnlyList<Vector2> Outline(int index) => blocks[index];
+        internal string BlockName(int index) => names[index];
+
+        // Each outline starts at the junction and shares its first and last
+        // street with the adjacent blocks. Only the outer lots bound a pickup.
+        internal (int first,int last) OuterLots(int index)
+        {
+            var path=blocks[index];
+            var previous=blocks[(index+BlockCount-1)%BlockCount];
+            var next=blocks[(index+1)%BlockCount];
+            int first=1,last=path.Length-1;
+            while (first<last && path[first+1]==previous[previous.Length-first-1]) ++first;
+            while (last>first && path[last-1]==next[path.Length-last+1]) --last;
+            return (first,last);
+        }
+        internal Vector2 BlockCenter(int index) => posts[index];
+
+        internal bool BeyondGate(Vector2 at) => BlockAt(at) is 1 or 2;
+
+        // A click on the town name spreads a selection. Clicking the ground
+        // still gives the player an exact destination.
+        internal int Approach(Group group,int reserved,bool gate)
+        {
+            float best=float.PositiveInfinity;
+            int index=0;
+            for (int i=0;i<BlockCount;i++)
+            {
+                if (gate && i is not (1 or 2)) continue;
+                var b=Block(i);
+                int priority=(reserved & (1<<i))!=0 ? 4 :
+                    b.Owner==group.Side && !b.Contested && b.Claimant==0 ? 3 :
+                    b.Claimant==group.Side && !b.Contested ? 2 :
+                    b.Owner!=0 && b.Owner!=group.Side ? 1 : 0;
+                float score=priority*(SearchRadius*2)+Vector2.Distance(group.Position,posts[i]);
+                if (score>=best) continue;
+                best=score;
+                index=i;
+            }
+            return index;
+        }
+
+        // Crossings on a shared street belong to one side only. The same
+        // outline drives orders, map shading, house positions and capture.
+        internal int BlockAt(Vector2 at)
+        {
+            if ((at-Center).sqrMagnitude>SearchRadius*SearchRadius) return -1;
+            for (int i=0;i<BlockCount;i++)
+            {
+                var path=blocks[i];
+                bool inside=false;
+                var a=path[path.Length-1];
+                foreach (var b in path)
+                {
+                    if ((a.y>at.y)!=(b.y>at.y) && at.x<a.x+(at.y-a.y)*(b.x-a.x)/(b.y-a.y))
+                        inside=!inside;
+                    a=b;
+                }
+                if (inside) return i;
+            }
+            return -1;
+        }
+
+        // Local metres from the junction. In clockwise order from the west,
+        // each outline follows two through roads and the last occupied lots.
+        // The recommended foot destination is inside the block, off the road.
+        void InitBlocks(Battlefield map,int index)
+        {
+            int next=0;
+            void Plot(string name,Vector2 post,params Vector2[] outline)
+            {
+                names[next]=name;
+                posts[next]=Center+post;
+                for (int i=0;i<outline.Length;i++) outline[i]+=Center;
+                blocks[next++]=outline;
+            }
+
+            switch(index)
+            {
+                case 0: // West Wells
+                    Plot("Coaching inn",new(-17,17),
+                        Vector2.zero,new(-56,-4),new(-56,5),new(-41,46),new(6,59),new(14,56),new(20,48),new(10,39),new(5,30));
+                    Plot("North farms",new(14,15),
+                        Vector2.zero,new(5,30),new(10,39),new(20,48),new(45,18),new(48,10),new(45,1));
+                    Plot("Schoolhouse",new(15,-19),
+                        Vector2.zero,new(45,1),new(37,-15),new(9,-53),new(1,-56),new(-11,-53),new(-4,-30));
+                    Plot("South barns",new(-13,-17),
+                        Vector2.zero,new(-4,-30),new(-11,-53),new(-25,-48),new(-53,-30),new(-56,-22),new(-56,-4));
+                    break;
+                case 1: // Quarry
+                    Plot("Tenements",new(-19,15),
+                        Vector2.zero,new(-57,2),new(-59,9),new(-56,17),new(-24,52),new(-12,57),new(-4,36));
+                    Plot("Hill mills",new(16,15),
+                        Vector2.zero,new(-4,36),new(-12,57),new(0,62),new(8,59),new(45,2),new(30,-1));
+                    Plot("Smithy",new(18,-20),
+                        Vector2.zero,new(30,-1),new(45,2),new(47,-8),new(42,-31),new(33,-55),new(25,-58),new(13,-58),new(5,-36));
+                    Plot("Old ruins",new(-10,-18),
+                        Vector2.zero,new(5,-36),new(13,-58),new(-1,-57),new(-41,-44),new(-50,-25),new(-57,2));
+                    break;
+                case 2: // Salt Market
+                    Plot("Grand Bazaar",new(-14,24),
+                        Vector2.zero,new(-18,0),new(-36,-5),new(-46,-10),new(-58,-21),new(-53,20),new(-38,54),new(-15,37),new(-7,28),new(-2,18));
+                    Plot("Merchants’ row",new(7,25),
+                        Vector2.zero,new(-2,18),new(-7,28),new(-15,37),new(-38,54),new(-33,62),new(-25,65),new(55,27),new(58,19),new(57,15),new(47,8),new(30,2));
+                    Plot("Caravanserai",new(12,-25),
+                        Vector2.zero,new(30,2),new(47,8),new(57,15),new(45,-31),new(28,-55),new(17,-44),new(7,-29),new(3,-18));
+                    Plot("South arcades",new(-3,-23),
+                        Vector2.zero,new(3,-18),new(7,-29),new(17,-44),new(28,-55),new(23,-62),new(15,-65),new(-55,-30),new(-58,-21),new(-46,-10),new(-36,-5),new(-18,0));
+                    break;
+                case 3: // Kilns
+                    Plot("Weaving works",new(-19,8),
+                        Vector2.zero,new(-30,0),new(-56,-4),new(-59,6),new(-56,14),new(-24,50),new(-12,55),new(-4,30));
+                    Plot("Granaries",new(9,22),
+                        Vector2.zero,new(-4,30),new(-12,55),new(0,60),new(29,53),new(47,45),new(50,37),new(54,-4),new(30,0));
+                    Plot("Smithy",new(18,-18),
+                        Vector2.zero,new(30,0),new(54,-4),new(54,-12),new(51,-20),new(8,-53),new(2,-30));
+                    Plot("South mills",new(-15,-19),
+                        Vector2.zero,new(2,-30),new(8,-53),new(-2,-58),new(-36,-42),new(-46,-34),new(-56,-4),new(-30,0));
+                    break;
+                case 4: // East Gate
+                    Plot("Post office",new(-12,20),
+                        Vector2.zero,new(-56,-3),new(-57,7),new(-47,32),new(-29,48),new(1,59),new(14,52),new(4,30));
+                    Plot("Coaching inn",new(13,16),
+                        Vector2.zero,new(4,30),new(14,52),new(49,24),new(52,16),new(53,4),new(30,-1));
+                    Plot("Clock hall",new(12,-20),
+                        Vector2.zero,new(30,-1),new(53,4),new(55,-24),new(52,-32),new(29,-54),new(21,-57),new(8,-56),new(-20,-48),new(-11,-40),new(-5,-30));
+                    Plot("West barns",new(-15,-14),
+                        Vector2.zero,new(-5,-30),new(-11,-40),new(-20,-48),new(-28,-45),new(-51,-18),new(-56,-3));
+                    break;
+            }
+            for (int i=0;i<BlockCount;i++)
+            {
+                if (!map.Routes.NearestReachable(map.Yard,posts[i],Travel.Foot,out var at,8) || BlockAt(at)!=i)
+                    throw new System.InvalidOperationException("No approach to "+Name+" / "+names[i]);
+                posts[i]=at;
+            }
+        }
+    }
+}

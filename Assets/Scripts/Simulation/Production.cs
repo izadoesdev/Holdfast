@@ -55,6 +55,7 @@ namespace Siltline
         internal bool NeedsSlot;
         internal string BlockReason => BlockedSince<0 ? null : NeedsSlot ? "No unit slots" : "FOB exit blocked";
         public bool Fleet, Waiting;
+        internal bool UnderAttack => Left>0 && (Source.Capture>0 || Outpost?.Capture>0);
         internal bool FieldTruck => !Fleet && Stats==Profile.Roster[(int)Role.Hauler];
         public int Seconds => (Left+TicksPerSecond-1)/TicksPerSecond;
         internal int DispatchSeconds=ConvoySeconds;
@@ -288,7 +289,7 @@ namespace Siltline
             {
                 var item=f.Queue[i];
                 if (item.Source.Lost || item.Outpost?.Lost==true) { Refund(f,i); continue; }
-                if (item.Waiting) continue;
+                if (item.Waiting || item.UnderAttack) continue;
                 if (item.Left>0 && --item.Left>0) continue;
                 // A team can recover between the last staffing review and
                 // dispatch. Refund the spare order and keep the request.

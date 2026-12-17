@@ -33,6 +33,7 @@ namespace Siltline
             if (!Orderable(vehicle) || squad.Side!=vehicle.Side || vehicle.Stats.Seats==0)
                 return "Choose a friendly transport";
             if (squad.Boarding==vehicle) return "Already boarding";
+            if (Evacuating(vehicle)) return "Return the evacuees to FOB Alder first";
             if (vehicle.Supply!=null) return "End the supply run first";
             if (vehicle.ActiveOrder) return "Stop the vehicle to board";
             foreach (ref readonly var member in squad.Reports)

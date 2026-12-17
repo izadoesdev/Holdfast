@@ -125,18 +125,12 @@ namespace Siltline
                 var f=sides[i];
                 h.Add((int)f.Faction); h.Add(radios[i].PendingFingerprint());
                 if (i<2) continue;
-                h.Add(Score(f.Side));
                 var ai=extraPlanners[i];
                 h.Add(ai!=null);
                 if (ai==null) continue;
                 h.Add(ai.DecisionState); h.Add((int)ai.Chosen); h.Add(ai.Phase); h.Add(ai.Secured); h.Add(ai.Mark);
             }
-            h.Add(CompanyScore); h.Add(RivalScore); h.Add(towns.Length);
-            foreach (var town in towns)
-            {
-                h.Add(town.Owner); h.Add(town.Claimant); h.Add(town.Claim); h.Add(town.Contested);
-                h.Add(town.Scoring); h.Add(town.VacantSeconds); h.Add(town.Abandoned);
-            }
+            ObjectiveState(ref h);
 
             foreach (var f in sides)
             {
@@ -231,6 +225,32 @@ namespace Siltline
                 h.Add(flight.crew.Id); h.Add(flight.crew.Mission==flight.mission);
             }
             return h.Value;
+        }
+
+        void ObjectiveState(ref LanHash h)
+        {
+            h.Add((int)Rules.Mode);
+            if (Rules.Mode==BattleMode.Conquest)
+            {
+                foreach (var force in sides) h.Add(force.OverrunAt);
+                return;
+            }
+            if (Rules.Mode==BattleMode.Holdout)
+            {
+                h.Add(EvacuationRun); h.Add(EvacuationTruck); h.Add(Evacuated);
+                h.Add(EvacuationLoad); h.Add(EvacuationDelivered);
+                return;
+            }
+            if (Rules.Towns)
+                foreach (var force in sides) h.Add(Score(force.Side));
+            else h.Add(AcrossGate);
+            foreach (var town in towns)
+                for (int i=0;i<Town.BlockCount;i++)
+                {
+                    var block=town.Block(i);
+                    h.Add(block.Owner); h.Add(block.Claimant); h.Add(block.Claim); h.Add(block.Contested);
+                    h.Add(block.Scoring); h.Add(block.VacantSeconds); h.Add(block.Abandoned);
+                }
         }
 
         // FNV-style word mixing in a stack value. Round world coordinates to

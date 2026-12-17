@@ -274,11 +274,12 @@ namespace Siltline
                 int depth=indices.Count;
                 var job=jobs[indices[0]];
                 bool blocked=job.Left<=0;
-                string clock=blocked?BlockClock(job):Phrase("{0}s",job.Seconds);
+                string clock=job.UnderAttack ? "Raid" : blocked ? BlockClock(job) : Phrase("{0}s",job.Seconds);
                 if (hot)
                 {
-                    string status=blocked ? BlockReason(job) : "Click to locate";
-                    if (paired && !blocked) status=Join(clock," left / ",status);
+                    string status=job.UnderAttack ? "Retake the yard to resume recruitment" :
+                        blocked ? BlockReason(job) : "Click to locate";
+                    if (paired && !blocked && !job.UnderAttack) status=Join(clock," left / ",status);
                     string route=JobRoute(job);
                     hint=Join(route," / ",job.Name,Join(Phrase(" / {0} ordered / ",depth),status));
                 }
@@ -1205,7 +1206,8 @@ namespace Siltline
                 float nameWidth=space;
                 if (g.Stats.Seats>0 && g.Ready)
                 {
-                    string seats=SeatLabel(Game.SeatsUsed(g),g.Stats.Seats,Game.SeatsReserved(g));
+                    string seats=Game.Evacuating(g) ? "Evacuees aboard" :
+                        SeatLabel(Game.SeatsUsed(g),g.Stats.Seats,Game.SeatsReserved(g));
                     Text(seats,row.xMax-7,row.y+11,13,ice,align:Align.Right);
                     nameWidth-=Length(seats,13)+8;
                 }
@@ -1385,7 +1387,7 @@ namespace Siltline
             {
                 if (!Game.CanOrder(unit)) continue;
                 ++orderableUnits;
-                if (unit.Stats.Seats>0)
+                if (unit.Stats.Seats>0 && !Game.Evacuating(unit))
                 {
                     seats+=unit.Stats.Seats;
                     passengers+=Game.SeatsUsed(unit);
@@ -1481,6 +1483,7 @@ namespace Siltline
 
         string BoardHint(Group vehicle)
         {
+            if (Game.Evacuating(vehicle)) return Join(vehicle.Call,"  /  Return the evacuees to FOB Alder first.");
             if (vehicle.Stats.Seats==0) return Join(vehicle.Call,"  /  Crew only. Right-click to move here.");
             var (fit,total,error)=play.BoardSquads(vehicle,issue:false);
             string action=fit==0 ? error : fit==total ? "Right-click to board" :
@@ -1613,6 +1616,7 @@ namespace Siltline
 
         string Activity(Group g)
         {
+            if (Game.Evacuating(g)) return Phrase("Group {0} aboard / Return to Alder",Game.EvacuationLoad);
             var label=g.DescribeActivity(out var detail);
             if (g.Riding!=null || g.Boarding!=null) return label;
             if (g.Entry.Active && !g.Pending && g.Ready) return EntryLine(g.Entry);
@@ -2261,11 +2265,28 @@ namespace Siltline
                         Paint(cell,Fade(amber,.12f));
                     }
                     TownDiamond(i,p,10);
-                    if (town.Claim!=0) TownProgress(town,p.x-10,31,20,2);
+                    TownProgress(town,p.x-10,32,20,3);
                 }
             }
             else
-                Text(Objective(rules,Game.Map.Layout),mid,21,15,white,Type.Heavy,Align.Center,max:score.width-24);
+            {
+                string task;
+                if (timed)
+                {
+                    task=MissionOrder();
+                    details=MissionStatus();
+                }
+                else
+                {
+                    bool lost=Game.Sites[0].Lost;
+                    task=lost ? "Retake headquarters" : Game.Sites[0].Capture>0 ? "Defend headquarters" :
+                        rules.TeamCount>2 ? "Be the last army in command" : "Seize the rival headquarters";
+                    details=lost ? Phrase("RESERVE  {0}s",Game.Own.CommandLeft(Game.Ticks)) :
+                        Game.Sites[0].Capture>0 ? Phrase("{0}% OVERRUN",Mathf.RoundToInt(Game.Sites[0].Capture*100)) : "HEADQUARTERS";
+                }
+                if (hot) hint=ObjectiveDetail(rules,Game.Map.Layout);
+                Text(task,mid,21,15,white,Type.Heavy,Align.Center,max:score.width-24);
+            }
             float label=Length(details,13,Type.Heavy,.45f);
             Text(details,mid-8-label*.5f,40,13,ice,Type.Heavy,spacing:.45f);
             var tip=new Vector2(mid+label*.5f+4,42);
@@ -2281,6 +2302,22 @@ namespace Siltline
                 Text(timed?"TIME LEFT":elapsed?"ELAPSED":"LOCAL TIME",timer.center.x,40,13,ice,Type.Heavy,Align.Center,.45f);
             }
         }
+
+        string MissionOrder()
+        {
+            if (Game.Rules.Mode==BattleMode.Breakthrough)
+            {
+                if (Game.Viewer!=1) return Game.RouteOpen ? "Cut the route or hold East Gate" : "Deny Alder a foothold";
+                return Game.RouteOpen ? "Cross the east streets on foot" : "Secure a block on any route";
+            }
+            if (Game.Viewer!=1) return "Intercept trucks from West Wells";
+            if (Game.EvacuationTruck>=0) return Join("Return ",Game.OwnGroups[Game.EvacuationTruck].Call," to Alder");
+            return Game.EvacuationDelivered ? "Hold West Wells for the next pickup" : "Stop a truck and guard at West Wells";
+        }
+
+        string MissionStatus() => Game.Rules.Mode==BattleMode.Holdout ?
+            Join(Phrase("{0}/2 HOME",Game.Evacuated),Phrase("   ·   PICKUP {0}   ",Game.EvacuationRun),TownTime(Game.EvacuationLeft)) :
+            Join(Game.RouteOpen ? "ROUTE OPEN" : "ROUTE CLOSED",Phrase("   ·   {0}/2 ACROSS",Mathf.Min(2,Game.AcrossGate)));
 
         int ExtraBaseRow => Game.Armies.Count>2 ? 24 : 0;
 
@@ -2298,7 +2335,8 @@ namespace Siltline
             int left=(Game.Rules.Deadline-Game.Ticks+19)/20;
             bool both=play.Prefs.Clock.Enabled && Game.Rules.Deadline>0;
             float y=r.yMax-14;
-            Text(Objective(Game.Rules,Game.Map.Layout),r.x+12,y,14,paper,Type.Heavy,max:both?244:309);
+            Text(Game.Rules.Deadline>0 ? MissionStatus() : Objective(Game.Rules,Game.Map.Layout),
+                r.x+12,y,14,paper,Type.Heavy,max:both?244:309);
             string timer=Game.Rules.Deadline>0?Minutes(left):"OPEN";
             if (play.Prefs.Clock.Enabled)
             {
@@ -2308,6 +2346,26 @@ namespace Siltline
                 else Code(elapsed,r.xMax-79,y,quiet,12,Align.Right);
             }
             Code(timer,r.xMax-12,y,left<=60 && left>0?accent:amber,13,Align.Right);
+            if (Game.Rules.Deadline>0)
+            {
+                bool evacuation=Game.Rules.Mode==BattleMode.Holdout;
+                int count=evacuation ? 2 : Game.Towns.Count;
+                float width=(r.width-12)/count;
+                for (int i=0;i<count;i++)
+                {
+                    var cell=new Rect(r.x+6+i*width,r.y+4,width,24);
+                    bool home=evacuation && i==1;
+                    var town=home ? null : Game.Towns[i];
+                    var action=home ? Game.Viewer==1 ? Action.LocateBase : Action.Enemy : Action.Town;
+                    if (Hitbox(cell,action,home ? "Return the loaded truck to Alder" : TownHint(town),home ? 0 : i))
+                        Paint(cell,Fade(paper,.12f));
+                    Text(home ? "FOB Alder" : town.Name,cell.center.x,cell.center.y,14,home ? OwnerTint(1) :
+                        Game.IsGate(town) || evacuation ? amber : town.RouteHeld ? OwnerTint(1) : paper,
+                        Type.Heavy,Align.Center,max:cell.width-6);
+                    if (!home) TownProgress(town,cell.x+5,cell.yMax-2,cell.width-10,2);
+                }
+                return;
+            }
             for (int i=0;i<Game.Armies.Count;i++)
             {
                 var f=ScoreArmy(i);
@@ -2316,9 +2374,7 @@ namespace Siltline
                 if (Hitbox(cell,ours?Action.LocateBase:Action.Enemy,id:ours?0:EnemySiteId(f,0)))
                 {
                     Paint(cell,Fade(paper,.12f));
-                    string rule=DefendsBase(Game.Rules.Mode,f.Side) ?
-                        Join(ours?"Losing ":"Take ",MatchRules.TeamName(f.Side),ours?" ends the battle.":" before the deadline.") :
-                        Game.Rules.TeamCount>2 ? Game.Rules.Objective : ours?"Lose every FOB and you lose.":"Take every enemy FOB to win.";
+                    string rule=ours ? ObjectiveDetail(Game.Rules,Game.Map.Layout) : SiteAction(f.Sites[0]);
                     hint=Join(ours?"You  /  ":"Reported FOBs  /  ",ArmyLabel(Game.Rules,f.Side),"  /  ",rule);
                 }
                 var tint=ExtraBaseRow>0 ? OwnerTint(f.Side) : ours?friendlyMark:accent;
@@ -2336,8 +2392,8 @@ namespace Siltline
                     ++held;
                     danger = Mathf.Max(danger,play.View.SiteCapture(site));
                 }
-                string state = danger>0 ? Phrase(ours?"{0}% overrun":"{0}% taken",Mathf.RoundToInt(danger*100)) :
-                    Number(held);
+                string state=ours && f.Sites[0].Lost ? Phrase("{0}s left",f.CommandLeft(Game.Ticks)) :
+                    danger>0 ? Phrase(ours?"{0}% overrun":"{0}% taken",Mathf.RoundToInt(danger*100)) : Number(held);
                 Code(state,cell.xMax-6,cell.y+12,danger>0?(ours?accent:calm):tint,danger>0?10:14,Align.Right);
                 if (danger>0)
                 {

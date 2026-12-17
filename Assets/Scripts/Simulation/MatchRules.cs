@@ -50,15 +50,19 @@ namespace Siltline
         public readonly int TownTarget;
         readonly string townObjective;
         public bool Towns => Mode==BattleMode.TownControl;
+        internal bool ProtectedYards => Mode!=BattleMode.Conquest;
         public int Deadline => Mode is BattleMode.Holdout or BattleMode.Breakthrough ? Minutes*1200 : 0;
         public static string Title(BattleMode mode) => mode==BattleMode.TownControl ? "Town Control" : mode.ToString();
-        public string Objective => Mode switch
+        public string Objective => ObjectiveFor(1);
+        internal string ObjectiveFor(int side) => Mode switch
         {
             BattleMode.TownControl => townObjective,
-            BattleMode.Holdout => "Hold FOB Alder until time runs out.",
-            BattleMode.Breakthrough => "Take FOB Thorn before time runs out.",
-            _ when TeamCount>2 => "Be the last army with a base.",
-            _ => "Take every enemy FOB. Keep at least one."
+            BattleMode.Holdout => side==1 ? "Bring two groups from West Wells to Alder by truck." :
+                "Stop Alder bringing two groups home from West Wells.",
+            BattleMode.Breakthrough => side==1 ? "Hold a route and get two squads through East Gate." :
+                "Block the crossing at East Gate or cut Alder’s route.",
+            _ when TeamCount>2 => "Be the last army with a headquarters.",
+            _ => "Seize the enemy headquarters. Keep yours."
         };
 
         public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran,
@@ -67,7 +71,7 @@ namespace Siltline
             Faction flintFaction=Faction.Union)
         {
             TownTarget=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
-            townObjective=$"Hold towns to score {TownTarget} points.";
+            townObjective=$"Lead in blocks to score. First to {TownTarget} wins.";
             if (teamCount is <2 or >4) throw new System.ArgumentOutOfRangeException(nameof(teamCount));
             extraTeams=teamCount-2;
             Versus = versus || teamCount>2;
@@ -82,22 +86,26 @@ namespace Siltline
             Supplies = supplies;
         }
 
-        // Resolve captures together, before the clock. Losing the last friendly
-        // base (or Alder in Holdout) takes precedence on simultaneous captures.
-        internal Ending Resolve(int ticks, Force company, Force rival, int blueScore=0, int redScore=0)
+        internal int FirstTown => Mode==BattleMode.Breakthrough ? 1 : 0;
+        internal int TownCount(Vale layout) => Mode switch
         {
-            if (Towns)
-            {
-                // Compare the complete second. A tie at the target plays on.
-                if (blueScore==redScore || blueScore<TownTarget && redScore<TownTarget) return Ending.None;
-                return blueScore>redScore ? Ending.TownsWon : Ending.TownsLost;
-            }
-            if (Mode == BattleMode.Holdout && company.Sites[0].Lost) return Ending.AlderLost;
-            if (company.Bases == 0) return Ending.BasesLost;
-            if (Mode == BattleMode.Breakthrough && rival.Sites[0].Lost) return Ending.ThornTaken;
-            if (rival.Bases == 0) return Ending.BasesTaken;
-            if (Deadline == 0 || ticks < Deadline) return Ending.None;
-            return Mode == BattleMode.Holdout ? Ending.Held : Ending.Expired;
+            BattleMode.Conquest=>0,
+            BattleMode.Holdout=>1,
+            _=>Town.District(layout).Length-FirstTown
+        };
+    }
+
+    public sealed partial class Force
+    {
+        internal const int RallySeconds=90;
+        internal int OverrunAt=-1;
+        internal int CommandLeft(int ticks) => !Sites[0].Lost ? RallySeconds : Bases==0 ? 0 :
+            System.Math.Max(0,RallySeconds-System.Math.Max(0,ticks-OverrunAt)/20);
+        internal bool InCommand(int ticks)
+        {
+            if (!Sites[0].Lost) OverrunAt=-1;
+            else if (OverrunAt<0) OverrunAt=ticks;
+            return CommandLeft(ticks)>0;
         }
     }
 }

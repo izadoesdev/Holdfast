@@ -254,7 +254,7 @@ namespace Siltline
         static readonly int territoryMap=Shader.PropertyToID("_TerritoryMap"), territoryWeight=Shader.PropertyToID("_TerritoryWeight");
         static readonly int territoryBlend=Shader.PropertyToID("_TerritoryBlend");
         Texture2D territory;
-        (int tick,int viewer,int seat,int? observer,bool revealed,int flags) control;
+        (int tick,int viewer,int seat,int? observer,bool revealed,long flags) control;
 
         // Crossing costs use only the published district,
         // never pathfinding obstacles, live traffic or unseen construction.
@@ -360,18 +360,21 @@ namespace Siltline
         void MapFlags()
         {
             publicFlags.Clear();
-            if (!Game.Rules.Towns) return;
-            const int reach=Town.Radius+Cell;
-            for (int i=0;i<Game.Towns.Count;i++)
+            const int reach=Town.SearchRadius+Cell;
+            for (int i=0;i<Game.CaptureTowns;i++)
             {
                 var town=Game.Towns[i];
                 for (int y=Mathf.Max(0,(int)(town.Center.y-reach)/Cell);y<=Mathf.Min(Down-1,(int)(town.Center.y+reach)/Cell);y++)
                 for (int x=Mathf.Max(0,(int)(town.Center.x-reach)/Cell);x<=Mathf.Min(Across-1,(int)(town.Center.x+reach)/Cell);x++)
                 {
-                    float distance=(new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-town.Center).magnitude;
-                    if (distance>reach) continue;
-                    int depth=Mathf.FloorToInt(2*(Town.Radius-distance));
-                    publicFlags.Add(new ControlFlag(y*Across+x,i,depth));
+                    var at=new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
+                    int block=town.BlockAt(at);
+                    if (block<0) continue;
+                    var edge=town.Outline(block);
+                    float depth=Town.SearchRadius;
+                    for (int j=0,k=edge.Count-1;j<edge.Count;k=j++)
+                        depth=Mathf.Min(depth,Battlefield.DistanceToLine(at,edge[k],edge[j]));
+                    publicFlags.Add(new ControlFlag(y*Across+x,i*Town.BlockCount+block,Mathf.FloorToInt(2*depth)));
                 }
             }
             publicFlags.Sort((a,b)=>a.Cell==b.Cell ? a.Order.CompareTo(b.Order) : a.Cell.CompareTo(b.Cell));
@@ -441,12 +444,12 @@ namespace Siltline
             lastControlTick=Game.Ticks;
             bool switched=reset || control.revealed!=revealed || control.observer!=observer;
             // Public claims can change immediately before the player pauses.
-            int flags=0;
-            if (Game.Rules.Towns)
-                for (int i=0;i<Game.Towns.Count;i++)
+            long flags=0;
+            for (int i=0;i<Game.CaptureTowns;i++)
+                for (int j=0;j<Town.BlockCount;j++)
                 {
-                    var town=Game.Towns[i];
-                    flags=flags*4+(town.Contested ? 3 : Game.Relative(town.Owner)+1);
+                    var block=Game.Towns[i].Block(j);
+                    flags=flags*4+(block.Contested ? 3 : Game.Relative(block.Owner)+1);
                 }
             bool flagsChanged=control.flags!=flags;
             if (!switched && !flagsChanged && Game.Ticks-control.tick<(play.Paused ? 1 : SurveyTicks)) return;
@@ -466,8 +469,8 @@ namespace Siltline
                 for (int i=0;i<publicFlags.Count;i++)
                 {
                     var flag=publicFlags[i];
-                    var town=Game.Towns[flag.Order];
-                    publicFlags[i]=flag.For(town.Owner,town.Contested,Game.Viewer);
+                    var block=Game.Towns[flag.Order/Town.BlockCount].Block(flag.Order%Town.BlockCount);
+                    publicFlags[i]=flag.For(block.Owner,block.Contested,Game.Viewer);
                 }
             bool changed=active.Apply(fronts,FrontBlend(Game.Ticks),switched,publicFlags,flagsChanged);
             frontStart=switched ? Game.Ticks-SurveyTicks : Game.Ticks;
@@ -497,13 +500,6 @@ namespace Siltline
                 if (Current(g)) Presence(g.Position,Skirmish.PresenceReach,true);
             foreach (var report in reports.Values)
                 if (Current(report)) Presence(report.Position,Skirmish.PresenceReach,false);
-            if (Game.Rules.Towns)
-                for (int i=0;i<Game.Towns.Count;i++)
-                {
-                    var town=Game.Towns[i];
-                    if (town.Owner!=0 && !town.Contested)
-                        Presence(town.Center,Town.Radius+Skirmish.PresenceReach,town.Owner==Game.Viewer);
-                }
             return history.Survey(crossingCost,ref seeds) || force;
         }
 
@@ -543,7 +539,7 @@ namespace Siltline
 
         void ControlMarkers(Rect space)
         {
-            if (Game.Rules.Towns) TownMarkers(space,true);
+            if (Game.Towns.Count>0) TownMarkers(space,true);
             for (int a=0;a<Game.Armies.Count;a++)
             {
                 bool own=a==0;
@@ -657,9 +653,9 @@ namespace Siltline
             Text(controlRevealed?"Fog of war off":latest>=0?Join("Last enemy report  /  ",ReportLabel(latest)):
                 "Move over the map to inspect another area.",r.x+12,top+58,14,quiet,max:r.width-18);
             float y0=top+97;
-            if (Game.Rules.Towns)
+            if (Game.Towns.Count>0)
             {
-                Text("Town flags",r.x+4,y0,18,paper,Type.Heavy);
+                Text(Game.Rules.Towns ? "Town blocks" : "Objectives",r.x+4,y0,18,paper,Type.Heavy);
                 Text("Click to locate",r.xMax-4,y0,14,quiet,align:Align.Right);
                 float pitch=Mathf.Min(49,(r.yMax-63-y0)/Game.Towns.Count);
                 for (int i=0;i<Game.Towns.Count;i++)

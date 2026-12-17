@@ -240,7 +240,7 @@ namespace Siltline
                     bool taken=play.View.RivalSiteTaken(enemy,i);
                     var badge=ChartSite(MapPoint(site.Position),site,taken,OwnerTint(enemy.Side));
                     if (Hitbox(badge,Action.Enemy,null,EnemySiteId(enemy,i)))
-                        hint=Join("Enemy ",RivalSiteName(site,i),taken?" (taken)":null);
+                        hint=Join("Enemy ",RivalSiteName(site,i),taken?" (taken)":Join(" / ",SiteAction(site)));
                 }
             }
             foreach(var job in Game.WorksInProgress)
@@ -336,7 +336,7 @@ namespace Siltline
             if (!ExpandedMap) Viewport();
             SupportOverlay(true);
             if (play.Mode==Tool.Select) OrderedTarget(true);
-            if (Game.Rules.Towns) TownMarkers(inside,true);
+            if (Game.Towns.Count>0) TownMarkers(inside,true);
             if (!ExpandedMap)
             {
                 // The marker pass reused the reservation list. Keep field
@@ -921,6 +921,9 @@ namespace Siltline
 
         bool LabelHit(Rect r,Action action,int id) => opacity>=LabelHitAlpha && action!=Action.Block && Hitbox(r,action,null,id);
 
+        string SiteAction(Site site) => Game.Protected(site) ? "Protected headquarters" :
+            "Right-click to seize with infantry. Occupying the yard stops recruitment.";
+
         void PaintLabel(Rect r,string title,string status,string[] rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)
         {
             opacity=alpha;
@@ -942,6 +945,7 @@ namespace Siltline
                 hint=Join(title," / ",StockReport(post),RunnerStatus(post) is string info ?
                     Join(" / ",info) : " / Request teams");
             }
+            else if (over && action==Action.Enemy && target.Contains(mouse)) hint=SiteAction(EnemySite(id));
             else if (over && action==Action.PlanWatch) hint="Change the teams requested for this outpost";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
@@ -1103,7 +1107,6 @@ namespace Siltline
         {
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-14,h-12);
-            if (Game.Rules.Towns) TownBounds();
             SupportOverlay(false);
             foreach (var team in play.Selection)
             {
@@ -1161,7 +1164,11 @@ namespace Siltline
                     Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
                 }
             ReserveCounters();
-            if (Game.Rules.Towns) TownMarkers(bounds,false);
+            if (Game.Towns.Count>0)
+            {
+                TownMarkers(bounds,false);
+                TownBounds();
+            }
             if (wide>0)
             {
                 // Routes from afar only for the units the player is looking at,
@@ -1259,7 +1266,7 @@ namespace Siltline
                     string status=taken?"Taken":capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(capture*100))):null;
                     if (Game.Rules.TeamCount>2)
                         status=Join(MatchRules.TeamName(enemy.Side),status==null?null:" / ",status);
-                    else status??="Enemy";
+                    else status??=Game.Protected(site) ? "Protected" : play.HasInfantry ? "Seize yard" : "Enemy";
                     if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
                         SiteMarker(site,EnemySiteId(enemy,i),p,status,capture>0||taken?calm:OpponentTint(enemy.Side,Game.Viewer,accent),Action.Enemy,alpha);
                 }

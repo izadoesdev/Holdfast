@@ -39,12 +39,12 @@ namespace Siltline.Editor
 
         static void Opening(Skirmish game)
         {
+            PlayerCheck.CheckOpeningRoster(game);
             var map=game.Map;
             foreach (var f in game.Armies)
             {
                 var teams=game.Sections(f.Side);
-                Require(teams.Count==3 && teams[0].Role==Role.Line && teams[1].Role==Role.Line &&
-                    teams[2].Role==Role.Hauler && teams[2].Reserve==teams[2].Capacity && teams[2].Reserve>0,
+                Require(teams[2].Reserve==teams[2].Capacity && teams[2].Reserve>0,
                     $"wrong opening company for {f.Faction} at {f.Yard}");
                 foreach (var team in teams)
                 {
@@ -55,8 +55,13 @@ namespace Siltline.Editor
                             "overlapping starting positions at "+f.Yard);
                 }
                 foreach (var town in game.Towns)
+                {
                     Require(map.Routes.Reachable(teams[2].Position,town.Center,Travel.Wheel),
                         $"no vehicle route from {f.Yard} to {town.Name}");
+                    for (int i=0;i<Town.BlockCount;i++)
+                        Require(map.Routes.Reachable(teams[0].Position,town.BlockCenter(i),Travel.Foot),
+                            $"no approach from {f.Yard} to {town.Name} {town.BlockName(i)}");
+                }
             }
         }
 
@@ -98,9 +103,13 @@ namespace Siltline.Editor
             foreach (var town in game.Towns)
             {
                 Require(map.Routes.Free(town.Center,Travel.Foot),"blocked "+town.Name);
-                int buildings=map.Structures.FindAll(b=>Vector2.Distance(b.Center,town.Center)<=Town.Radius).Count;
-                Require(map.Layout.OpenCountry ? buildings==0 : buildings>=2,
-                    $"{town.Name} has {buildings} buildings inside the flag");
+                for (int i=0;i<Town.BlockCount;i++)
+                    Require(town.BlockAt(town.BlockCenter(i))==i && town.Contains(town.BlockCenter(i)),
+                        $"wrong block at {town.Name} {town.BlockName(i)}");
+                var buildings=map.Structures.FindAll(b=>town.Contains(b.Center));
+                Require(map.Layout.OpenCountry ? buildings.Count==0 : buildings.Count>=2 &&
+                    buildings.Exists(b=>Vector2.Distance(b.Center,town.Center)>20),
+                    $"{town.Name} does not include its outer streets");
                 foreach (var other in game.Towns)
                     Require(other==town || other.Name!=town.Name && Vector2.Distance(other.Center,town.Center)>80,
                         "duplicate or crowded: "+town.Name);
@@ -259,37 +268,75 @@ namespace Siltline.Editor
                 hidden[width*(height/2+1)].r==0,"a distant report lost a pending fade or crossed a blocked row");
         }
 
+        static void Place(Section team,Vector2 point)
+        {
+            foreach (var p in team.People) p.Position=point;
+        }
+
+        static Section Post(Battlefield map,List<Person> people,int side,Vector2 point)
+        {
+            var team=new Section(people.Count,side,Profile.Roster[(int)Role.Line],"Guard",point,-1,map,
+                people.Count,faction:Faction.FreeTowns);
+            Place(team,point);
+            people.AddRange(team.People);
+            return team;
+        }
+
         static void Flags(Skirmish game)
         {
             var flag=new Town(game.Map,0);
-            var p=game.Sections(1)[0].Leader;
-            var vehicle=game.Sections(-1)[2].Leader;
-            p.Position=vehicle.Position=flag.Center;
-            var sample=new List<Person>{p,vehicle};
-            p.Health=Condition.Unable;
+            var outside=flag.Center+Vector2.right*(Town.SearchRadius+1);
+            var first=flag.BlockCenter(0);
+            var next=flag.BlockCenter(1);
+            var vehicle=game.Sections(-1)[2];
+            Place(vehicle,first);
+            var sample=new List<Person>(vehicle.People);
+            var squad=Post(game.Map,sample,1,outside);
+            var member=squad.People[1];
+            member.Position=squad.People[2].Position=first;
+            void NoVote(string reason)
+            {
+                flag.Sample(sample);
+                Require(flag.Claim==0 && !flag.Contested,reason+" counted with a lone guard");
+            }
+            foreach (var health in new[]{Condition.Unable,Condition.Dead,Condition.Injured,Condition.Exhausted})
+            {
+                member.Health=health;
+                NoVote(health.ToString());
+            }
+            member.Health=Condition.Fit;
+            member.Duty=Duty.Evacuated;
+            NoVote("evacuee");
+            member.Duty=Duty.Waiting;
+            squad.Isolated=true;
+            NoVote("isolated section");
+            squad.Isolated=false;
+            squad.Riding=vehicle;
+            NoVote("passengers");
+            squad.Riding=null;
+            squad.Safe=true;
+            NoVote("retired section");
+            squad.Safe=false;
+            member.Position=outside;
+            NoVote("outside the town");
+
+            member.Position=first;
+            squad.People[3].Position=squad.People[4].Position=next;
             flag.Sample(sample);
-            p.Health=Condition.Fit;
-            p.Duty=Duty.Evacuated;
+            sample.Reverse();
             flag.Sample(sample);
-            p.Duty=Duty.Waiting;
-            p.Team.Isolated=true;
+            Require(flag.Block(0).Claim==2 && flag.Block(1).Claim==0 && !flag.Receding &&
+                flag.PhaseLeft==Town.Seconds-2,"split section voted twice or relied on its leader or sample order");
+            squad.People[5].Position=next;
             flag.Sample(sample);
-            Require(flag.Claim==0 && !flag.Contested,"incapacitated, evacuated, absent or vehicle captured");
-            p.Team.Isolated=false;
-            p.Position=flag.Center+Vector2.right*(Town.Radius+1);
-            flag.Sample(sample);
-            Require(flag.Claim==0,"claimed from outside the circle");
-            var member=p.Team.People[1];
-            member.Position=flag.Center+Vector2.right*Town.Radius;
-            sample.Add(member);
-            flag.Sample(sample);
-            Require(flag.Claim==1 && !flag.Contested,"member on the boundary did not count with the leader outside");
-            flag.Advance(true,false);
-            Require(!flag.Receding && flag.PhaseLeft==Town.Seconds-2,"capture countdown");
-            flag.Advance(false,false);
-            Require(flag.Receding && flag.PhaseLeft==1 && flag.Income==0,"abandoned claim still advancing");
-            flag.Advance(false,false);
-            Require(flag.Claim==0,"abandoned claim");
+            Require(flag.Block(0).Receding && flag.Block(0).PhaseLeft==1 && flag.Block(1).Claim==1 &&
+                !flag.Block(1).Receding && flag.Income==0,"section failed to shift to its strongest block");
+            for (int i=1;i<=Town.Seconds;i++) flag.Sample(sample);
+            Require(flag.Held(1)==1 && flag.Owner==0 && flag.Scoring==0 && flag.Income==0,
+                "one section earned town income");
+            Place(squad,outside);
+            for (int i=0;i<=Town.Grace;i++) flag.Sample(sample);
+            Require(flag.Block(1).Abandoned && flag.Claim==0,"unguarded block survived its grace period");
             foreach (bool blue in new[]{true,false})
             {
                 int side=blue?1:-1;
@@ -332,10 +379,87 @@ namespace Siltline.Editor
                 Require(!flag.Abandoned,"empty town reported a second departure");
             }
             game.Company.Sites[0].Lost=game.Rival.Sites[0].Lost=true;
-            Ending Result(int a,int b) => game.Rules.Resolve(100000,game.Company,game.Rival,a,b);
-            Require(Result(0,0)==Ending.None && Result(Town.Standard,Town.Standard)==Ending.None &&
-                Result(Town.Standard+1,Town.Standard)==Ending.TownsWon && Result(Town.Standard,Town.Standard+1)==Ending.TownsLost,
+            int Result(int a,int b) => Town.Winner(stackalloc int[]{a,b},game.Rules.TownTarget,out _);
+            Require(game.TownWinner()==0 && Result(Town.Standard,Town.Standard)==0 &&
+                Result(Town.Standard+1,Town.Standard)==1 && Result(Town.Standard,Town.Standard+1)==-1,
                 "HQ shortcut or side-biased tiebreak");
+        }
+
+        static void StreetFight(Battlefield map)
+        {
+            var town=new Town(map,2);
+            var people=new List<Person>();
+            // Two posts beyond the junction, with only the people actually
+            // inside the house or down in the cut able to vote.
+            var house=map.Structures.Find(b=>b.CanAdapt && b.Inside==0 && b.Holders.Length>=2 &&
+                town.Contains(b.Center) && Vector2.Distance(town.Center,b.Center)>20);
+            Require(house!=null,"no outer house at "+town.Name);
+            int room=town.BlockAt(house.Center);
+            var cut=town.BlockCenter((room+2)%Town.BlockCount);
+            var watch=Post(map,people,1,map.Yard);
+            var trench=Post(map,people,1,map.Yard);
+            map.Excavate(cut-Vector2.right*2,cut+Vector2.right*2);
+            int tick=0;
+            for (int i=0;i<2;i++)
+            {
+                var p=watch.People[i];
+                p.Position=p.Previous=house.Door;
+                Require(p.Hold(map,house,1),"outer house refused a guard");
+                for (int j=0;j<400 && !p.AtPost;j++) p.Step(map,++tick);
+                Require(p.AtPost && town.BlockAt(p.Position)==room,"window outside its block");
+                var guard=trench.People[i];
+                guard.Position=guard.Previous=cut+Vector2.right*(i-.5f);
+                guard.Step(map,++tick);
+                Require(guard.InTrench,"no cover at the trench post");
+            }
+
+            int corner=(room+1)%Town.BlockCount;
+            var street=town.BlockCenter(corner);
+            var rival=Post(map,people,-1,street);
+            Post(map,people,-1,town.BlockCenter((room+3)%Town.BlockCount));
+            var birch=Post(map,people,2,map.Yard);
+            var flint=Post(map,people,-2,map.Yard);
+            birch.Leader.Position=flint.Leader.Position=street;
+            for (int i=1;i<Town.Seconds;i++) town.Sample(people);
+            var block=town.Block(corner);
+            Require(block.Claim==1-Town.Seconds && !block.Contested,"two lone scouts pooled a vote");
+            Place(birch,street);
+            Place(flint,street);
+            town.Sample(people);
+            people.Reverse();
+            town.Sample(people);
+            Require(block.Contested && block.PhaseLeft==1 && block.Scoring==0 && town.Held(1)==2 &&
+                town.Held(-1)==1 && town.Scoring==1 && town.Income==1,
+                "a three-way contest stopped scoring in the house and trench");
+            Place(birch,map.Yard);
+            Place(flint,map.Yard);
+            town.Sample(people);
+            Require(block.Owner==-1 && block.Scoring==0 && town.Scoring==1 && town.Income==0,
+                "last block skipped its first full second");
+            town.Sample(people);
+            Require(town.Held(1)==2 && town.Held(-1)==2 && town.Scoring==0 && town.Owner==0,
+                "a 2-2 split paid a point");
+
+            Place(rival,map.Yard);
+            Place(birch,street);
+            town.Sample(people);
+            town.Sample(people);
+            Require(block.Claim==2 && town.Scoring==1,"challenge failed to break a tied town");
+            Place(birch,map.Yard);
+            town.Sample(people);
+            Require(block.Empty && block.Receding && block.PhaseLeft==1 && town.Scoring==0,
+                "retreat failed to restore the tied block during recovery");
+            for (int i=1;i<Town.Grace-1;i++) town.Sample(people);
+            var pace=Town.Forecast(new[]{town},2,0,0);
+            Require(block.VacantSeconds==Town.Grace-1 && pace==(0,0,1,3),
+                "forecast missed an idle town becoming payable after a single block expired");
+            town.Sample(people);
+            Require(town.Scoring==0 && town.Income==1,"grace stopped one second early");
+            town.Sample(people);
+            Require(block.Abandoned && town.Scoring==1 && town.Held(-1)==1,"grace expired across blocks");
+            Place(rival,street);
+            for (int i=0;i<=Town.Seconds;i++) town.Sample(people);
+            Require(town.Held(-1)==2 && town.Scoring==0 && town.Income==0,"relief failed to retake the block");
         }
 
         // Compare the HUD forecast to actual payments and match resolution.
@@ -366,9 +490,9 @@ namespace Siltline.Editor
                         if (flags[i].Scoring<0) red++;
                     }
                     if (t==1) Require(blue-a==pace.blue && red-b==pace.red,"wrong next payout");
-                    var outcome=rules.Resolve(t*20,null,null,blue,red);
-                    if (outcome==Ending.None) continue;
-                    Require(pace.seconds==t && pace.winner==(outcome==Ending.TownsWon ? 1 : -1),
+                    int outcome=Town.Winner(new[]{blue,red},rules.TownTarget,out _);
+                    if (outcome==0) continue;
+                    Require(pace.seconds==t && pace.winner==outcome,
                         $"projected {pace} but got {outcome} after {t}s");
                     return;
                 }
@@ -390,12 +514,13 @@ namespace Siltline.Editor
         {
             var flags=new Town[5];
             var guards=new List<Person>();
+            var first=new Section[flags.Length];
             for (int i=0;i<flags.Length;i++)
             {
                 var flag=flags[i]=new Town(map,i);
                 int side=MatchRules.SideAt(Math.Min(i,3));
-                guards.Add(new Section(i,side,Profile.Roster[(int)Role.Line],flag.Name,flag.Center,-1,map,
-                    i*100,faction:Faction.FreeTowns).Leader);
+                first[i]=Post(map,guards,side,flag.BlockCenter(0));
+                Post(map,guards,side,flag.BlockCenter(1));
             }
             foreach (var flag in flags)
                 for (int i=0;i<=Town.Seconds;i++) flag.Sample(guards);
@@ -413,42 +538,45 @@ namespace Siltline.Editor
 
             var birch=flags[2];
             Require(birch.SecureFor(2) && !birch.SecureFor(1),"rival Free Towns shared control");
-            guards[0].Position=birch.Center;
+            Place(first[0],birch.BlockCenter(0));
             birch.Sample(guards);
-            Require(birch.Contested && birch.Scoring==0,"Alder and Birch shared a flag");
-            guards[2].Position=flags[0].Center;
+            Require(birch.Contested && birch.Scoring==0 && birch.Held(2)==1 && birch.Block(0).Contested,
+                "Alder and Birch shared a block or the contest stopped the other block");
+            Place(first[2],flags[0].BlockCenter(0));
             birch.Sample(guards);
             Require(birch.Claimant==1 && birch.Claim==1,"wrong attacker at Birch");
-            guards[0].Position=flags[0].Center;
-            guards[3].Position=birch.Center;
+            Place(first[0],flags[0].BlockCenter(0));
+            Place(first[3],birch.BlockCenter(0));
             birch.Sample(guards);
             Require(birch.Claim==0 && birch.Income==0 && !birch.SecureFor(2),
                 "changing attackers transferred progress or resumed scoring");
             for (int i=0;i<Town.Seconds;i++) birch.Sample(guards);
-            Require(birch.Owner==0 && birch.Scoring==0,"Flint skipped neutralization");
+            Require(birch.Owner==0 && birch.Scoring==0 && birch.Block(0).Owner==0 && birch.Block(1).Owner==2,
+                "Flint skipped neutralization or took the other block");
         }
 
         static void SettledTowns(Skirmish game)
         {
             var towns=new[]{new Town(game.Map,2),new Town(game.Map,3),new Town(game.Map,4)};
             var desk=new CommandPost();
+            var guards=new List<Section>();
             for (int i=0;i<2;i++)
             {
                 var home=towns[i+1];
                 for (int j=0;j<=Town.Seconds;j++) home.Advance(false,true);
-                var team=new Section(i,-1,Role.Line,"Town "+i,home.Center,-1,game.Map,i*100);
-                desk.Register(team);
-                desk.Receive(new RollCall(team,1),1);
+                for (int b=0;b<2;b++)
+                    guards.Add(DecisionChecks.Station(desk,game.Map,Role.Line,home.BlockCenter(b),1));
             }
             var ai=new Commander(game.Rival,game.Map.Layout.relays,Array.Empty<Structure>(),towns:towns);
             int tick=0;
             void Review(int seconds)
             {
                 tick+=seconds*Production.TicksPerSecond;
+                foreach (var guard in guards) DecisionChecks.ReportAt(desk,guard,guard.Position,tick);
                 foreach (var g in desk.Units) g.ReportedAt=tick;
                 ai.Think(desk,tick,false);
             }
-            int Moves() => ai.Orders.FindAll(d=>d.Point==towns[0].Center).Count;
+            int Moves() => ai.Orders.FindAll(d=>towns[0].Contains(d.Point)).Count;
             Review(60);
             Require(Moves()==0,"left a scoring post during a short pause");
             ai.ForecastWinner=Town.Forecast(towns,game.Rules.TownTarget,0,0).winner;
@@ -457,14 +585,13 @@ namespace Siltline.Editor
             ai.ForecastWinner=1;
             Review(10);
             Require(Moves()==0,"lost a scoring post to chase the lead without relief");
-            var spare=new Section(2,-1,Role.Line,"Relief",towns[1].Center,-1,game.Map,200);
-            desk.Register(spare);
-            desk.Receive(new RollCall(spare,tick),tick);
+            DecisionChecks.Station(desk,game.Map,Role.Line,towns[1].BlockCenter(0),tick);
             Review(10);
             Require(Moves()==1,"failed to send the spare to the open flag");
-            var moving=desk.Units[ai.Orders.Find(d=>d.Point==towns[0].Center).Group];
+            var move=ai.Orders.Find(d=>towns[0].Contains(d.Point));
+            var moving=desk.Units[move.Group];
             moving.EnRoute=true;
-            moving.ApplyOrder(new OrderDetails { Kind=Intent.Move },towns[0].Center);
+            moving.ApplyOrder(new OrderDetails { Kind=Intent.Move },move.Point);
             Review(15);
             Require(!ai.Orders.Exists(d=>d.Group==moving.Id),"repeated or reversed a move already accepted");
             Review(Town.Grace);
@@ -512,7 +639,7 @@ namespace Siltline.Editor
             {
                 var near=new Town(game.Map,3);
                 var far=new Town(game.Map,2);
-                var start=Vector2.MoveTowards(near.Center,far.Center,Town.Radius+10);
+                var start=Vector2.MoveTowards(near.Center,far.Center,Town.SearchRadius+10);
                 var desk=new CommandPost();
                 for (int i=0;i<2;i++)
                 {
@@ -522,15 +649,16 @@ namespace Siltline.Editor
                 }
                 var trip=desk.Units[moving];
                 // A route can end off centre and still reach the flag.
-                trip.ApplyOrder(new OrderDetails { Kind=Intent.Move },near.Center+Vector2.right*12);
+                var target=near.BlockCenter(0)+Vector2.right*2;
+                trip.ApplyOrder(new OrderDetails { Kind=Intent.Move },target);
                 trip.EnRoute=true;
                 var ai=new Commander(game.Rival,game.Map.Layout.relays,Array.Empty<Structure>(),towns:new[]{near,far});
                 ai.Think(desk,1,false);
                 Require(!ai.Orders.Exists(d=>d.Group==moving) &&
-                    ai.Orders.Exists(d=>d.Group!=moving && d.Point==far.Center),
-                    "report order displaced a group already headed to an open town");
+                    ai.Orders.Exists(d=>d.Group!=moving && near.Contains(d.Point) && near.BlockAt(d.Point)!=near.BlockAt(target)),
+                    "report order displaced the inbound group or duplicated its block");
 
-                desk.Units[1-moving].Position=near.Center;
+                var partner=DecisionChecks.Station(desk,game.Map,Role.Line,near.BlockCenter(1),201);
                 foreach (var g in desk.Units) g.ReportedAt=251;
                 ai.Think(desk,251,false);
                 Require(!ai.Orders.Exists(d=>d.Group==moving),"turned back before the flag was ours");
@@ -544,9 +672,12 @@ namespace Siltline.Editor
 
                 // A confirmed handover frees the original traveller to reconsider.
                 near.Advance(false,true);
-                foreach (var g in desk.Units) g.ReportedAt=vacant+Production.TicksPerSecond;
+                int arrival=vacant+Production.TicksPerSecond;
+                DecisionChecks.Station(desk,game.Map,Role.Line,near.BlockCenter(0),arrival);
+                DecisionChecks.ReportAt(desk,partner,near.BlockCenter(1),arrival);
+                foreach (var g in desk.Units) g.ReportedAt=arrival;
                 ai.Think(desk,trip.ReportedAt,false);
-                Require(ai.Orders.Exists(d=>d.Group==moving && d.Point==far.Center),
+                Require(ai.Orders.Exists(d=>d.Group==moving && far.Contains(d.Point)),
                     "kept a duplicate trip after a different group took over the town");
             }
         }
@@ -583,10 +714,13 @@ namespace Siltline.Editor
                 var town=game.Rules.Towns ? game.Towns[2] : new Town(game.Map,2);
                 if (!game.Rules.Towns) game.StageEncounter(0);
                 game.Tick();
-                var team=game.StageCheck(-1,Role.Line,town.Center+Vector2.left*8);
+                // The opposite block has its own guard, unavailable as relief here.
+                if (game.Rules.Towns) game.StageCheck(-1,Role.Line,town.BlockCenter(3));
+                var post=town.BlockCenter(1);
+                var team=game.StageCheck(-1,Role.Line,post+Vector2.left*8);
                 team.NextReport=game.Ticks+1;
                 var guard=desk.Units[team.Id];
-                Require(game.Move(guard,town.Center),"guard could not take the post");
+                Require(game.Move(guard,post),"guard could not take the post");
                 game.Handover(-1);
                 int sent=game.Ticks, expires=sent+60*Production.TicksPerSecond;
                 while (game.Ticks<expires-Production.TicksPerSecond && game.Winner==0) game.Tick();
@@ -598,7 +732,7 @@ namespace Siltline.Editor
                 if (game.Rules.Towns) game.StageEncounter(0);
                 Structure Raise()
                 {
-                    var at=game.FindSite(game.Rival,Works.Bunker,town.Center,0,local?10:Town.Radius+6);
+                    var at=game.FindSite(game.Rival,Works.Bunker,local?post:town.Center,0,local?10:Town.SearchRadius+6);
                     Require(at.HasValue,"no space for crew assignment");
                     game.Complete(new Assignment { Side=-1,Type=Works.Bunker,Start=at.Value,End=at.Value });
                     var b=game.Map.Structures[^1];
@@ -630,7 +764,7 @@ namespace Siltline.Editor
                     $"automatic staffing took the only guard after {guard.OrderedAt-sent} ticks, target {guard.Target}");
 
                 // StageCheck marks the new section busy until its next roll call.
-                var relief=game.StageCheck(-1,Role.Line,town.Center+(town.Center-first.Door).normalized*10);
+                var relief=game.StageCheck(-1,Role.Line,post+(post-first.Door).normalized*10);
                 var other=desk.Units[relief.Id];
                 Review();
                 Require(guard.Issued==1,"busy relief released the guard");
@@ -658,10 +792,12 @@ namespace Siltline.Editor
             for (int i=0;i<=Town.Seconds;i++) near.Advance(false,true);
             var desk=new CommandPost();
             var ai=new Commander(game.Rival,game.Map.Layout.relays,towns:new[]{near,far});
-            var team=new Section(0,-1,Role.Line,"Guard",near.Center,-1,game.Map,0);
+            var post=near.BlockCenter(0);
+            var team=new Section(0,-1,Role.Line,"Guard",post,-1,game.Map,0);
             var relief=new Section(1,-1,Role.Line,"Relief",game.Rival.Yard,-1,game.Map,100);
             var medic=new Section(2,-1,Role.Medic,"Care",game.Rival.Yard,-1,game.Map,200);
-            var sections=new[]{team,relief,medic};
+            var partner=new Section(3,-1,Role.Line,"East",near.BlockCenter(1),-1,game.Map,300);
+            var sections=new[]{team,relief,medic,partner};
             foreach (var s in sections) desk.Register(s);
             for (int i=team.People.Length/2;i<team.People.Length;i++)
             {
@@ -670,30 +806,34 @@ namespace Siltline.Editor
             }
             void Review(int tick)
             {
-                foreach (var s in sections) desk.Receive(new RollCall(s,tick),tick);
+                foreach (var s in sections)
+                {
+                    foreach (var p in s.People) s.LocalReports[p.Slot]=new PersonReport(p,tick);
+                    desk.Receive(new RollCall(s,tick),tick);
+                }
                 ai.Think(desk,tick,false);
             }
             Review(1);
             Require(!ai.Orders.Exists(d=>d.Group==team.Id) &&
-                ai.Orders.Exists(d=>d.Group==relief.Id && d.Point==near.Center) &&
+                ai.Orders.Exists(d=>d.Group==relief.Id && near.BlockAt(d.Point)==0) &&
                 ai.Orders.Exists(d=>d.Group==medic.Id && d.Reason=="Recover casualties"),
                 "last guard left before relief or no pickup was sent");
-            relief.Leader.Position=near.Center+Vector2.up*(Town.Radius+1);
-            relief.People[1].Position=near.Center+Vector2.up*(Town.Radius-1);
+            relief.Leader.Position=near.Center+Vector2.up*(Town.SearchRadius+1);
+            relief.People[1].Position=near.BlockCenter(0);
             relief.LocalReports[1]=new PersonReport(relief.People[1],201);
             Review(201);
             Require(!ai.Orders.Exists(d=>d.Group==team.Id),"a straggler released the guard before the section reported in");
-            relief.Leader.Position=near.Center+Vector2.up*Town.Radius;
+            relief.Leader.Position=near.BlockCenter(0);
             Review(301);
             Require(ai.Orders.Exists(d=>d.Group==team.Id && d.Reason=="Recover and resupply"),
                 "guard stayed behind after relief arrived");
-            team.Leader.Position=game.Rival.Yard;
+            Place(team,game.Rival.Yard);
             Review(601);
-            Require(ai.Orders.Exists(d=>d.Group==team.Id && d.Point==near.Center),
+            Require(ai.Orders.Exists(d=>d.Group==team.Id && near.BlockAt(d.Point)==0),
                 "uncollected losses kept survivors at the yard");
-            team.Leader.Position=near.Center+Vector2.up*5;
+            Place(team,post);
             Review(901);
-            Require(ai.Orders.Exists(d=>d.Group==relief.Id && d.Point==far.Center) &&
+            Require(ai.Orders.Exists(d=>d.Group==relief.Id && far.Contains(d.Point)) &&
                 !ai.Orders.Exists(d=>d.Group==team.Id),"rested survivors failed to release the fresh section");
         }
 
@@ -703,7 +843,7 @@ namespace Siltline.Editor
             var desk=new CommandPost();
             for (int i=0;i<2;i++)
             {
-                var s=new Section(i,-1,Role.Line,"Town "+i,i==0?near.Center:game.Map.Opposite,-1,game.Map,i*100);
+                var s=new Section(i,-1,Role.Line,"Town "+i,i==0?near.BlockCenter(0):game.Map.Opposite,-1,game.Map,i*100);
                 desk.Register(s);
                 desk.Receive(new RollCall(s,1),1);
             }
@@ -717,19 +857,19 @@ namespace Siltline.Editor
             near.Advance(true,true);
             ai.Think(desk,1,false);
             Require(!ai.Orders.Exists(d=>d.Group==guard.Id),"contest pulled the guard out of its building");
-            Require(ai.Orders.Exists(d=>d.Group==1 && d.Point==near.Center && d.Reason=="Reinforce town"),
+            Require(ai.Orders.Exists(d=>d.Group==1 && near.Contains(d.Point) && d.Reason=="Reinforce town"),
                 "ignored contested town");
             near.Advance(true,false);
             near.Advance(true,false);
             near.Advance(false,true);
             ai.Think(desk,301,false);
             Require(near.Receding && near.Scoring==-1 && !ai.Orders.Exists(d=>d.Group==guard.Id) &&
-                ai.Orders.Exists(d=>d.Group==1 && d.Point==near.Center),"abandoned the post during recovery");
+                ai.Orders.Exists(d=>d.Group==1 && near.Contains(d.Point)),"abandoned the post during recovery");
             for (int i=0;i<2*Town.Seconds;i++) near.Advance(true,false);
             desk.Units[0].Safe=true;
             desk.Units[1].ReportedAt=601;
             ai.Think(desk,601,false);
-            Require(ai.Orders.Exists(d=>d.Group==1 && d.Point==near.Center && d.Reason=="Retake town"),"ignored lost town");
+            Require(ai.Orders.Exists(d=>d.Group==1 && near.Contains(d.Point) && d.Reason=="Retake town"),"ignored lost town");
         }
 
         static void ReportResponse(Skirmish game)
@@ -744,7 +884,7 @@ namespace Siltline.Editor
                 desk.Receive(new Sighting(701,100,"Test",far,Vector2.left,shape),100);
                 var ai=new Commander(game.Rival,game.Map.Layout.relays,towns:game.Towns);
                 ai.Think(desk,100,false);
-                return ai.Orders.Exists(d=>d.Group==0 && d.Point==far);
+                return ai.Orders.Exists(d=>d.Group==0 && game.Towns[0].Contains(d.Point));
             }
             Require(!Redirected(Role.Line) && Redirected(Role.IFV),"town response ignored reported mix");
         }
@@ -779,7 +919,7 @@ namespace Siltline.Editor
                     if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
                     float distance=Vector2.Distance(s.Position,flag.Center);
                     if (distance<45 && (s.Role==Role.AntiArmor || Profile.Armored(s.Role))) response=true;
-                    if (response && distance<Town.Radius && s.Stats.Human && flag.Scoring<0) held=true;
+                    if (response && flag.Contains(s.Position) && s.Stats.Human && flag.Scoring<0) held=true;
                 }
                 if (held) break;
             }
@@ -812,10 +952,11 @@ namespace Siltline.Editor
             var occupants=new List<Person>{bus.Leader};
             for (int i=0;i<=Town.Seconds;i++) town.Sample(occupants);
             Require(town.Owner==0 && town.Claim==0,"a vehicle captured an empty flag");
-            occupants.Add(game.StageCheck(1,Role.Line,town.Center).Leader);
+            occupants.AddRange(game.StageCheck(1,Role.Line,town.BlockCenter(0)).People);
+            occupants.AddRange(game.StageCheck(1,Role.Line,town.BlockCenter(1)).People);
             for (int i=0;i<=Town.Seconds;i++) town.Sample(occupants);
             bus.Leader.Duty=Duty.Moving;
-            bus.Leader.Position=town.Center+Vector2.right*(Town.Radius+1);
+            bus.Leader.Position=town.Center+Vector2.right*(Town.SearchRadius+1);
             town.Sample(occupants);
             Require(!game.MobileRelay(bus) && town.Owner==1 && town.Scoring==1 &&
                 f.NextRecruits==DeliverySchedule.Recruits,"moving the bus changed town income or personnel");
@@ -866,10 +1007,9 @@ namespace Siltline.Editor
             foreach (int target in new[]{Town.Short,Town.Medium,Town.Standard,Town.Long})
             {
                 var match=new MatchRules(BattleMode.TownControl,townTarget:target);
-                Require(match.Resolve(0,null,null,target-1,0)==Ending.None &&
-                    match.Resolve(0,null,null,target,target)==Ending.None &&
-                    match.Resolve(0,null,null,target,0)==Ending.TownsWon &&
-                    match.Resolve(0,null,null,0,target)==Ending.TownsLost,"point goal "+target);
+                int Result(int a,int b) => Town.Winner(stackalloc int[]{a,b},match.TownTarget,out _);
+                Require(Result(target-1,0)==0 && Result(target,target)==0 &&
+                    Result(target,0)==1 && Result(0,target)==-1,"point goal "+target);
             }
             var game=new Skirmish(vale,rules,17);
             FreeTowns(vale,game);
@@ -892,13 +1032,14 @@ namespace Siltline.Editor
             var held=loss.Towns[0];
             for (int t=0;t<Town.Seconds;t++) held.Advance(true,false);
             Require(held.Owner==1,"Alder failed to secure the flag");
-            loss.StageCheck(-1,Role.Line,held.Center);
+            loss.StageCheck(-1,Role.Line,held.BlockCenter(0));
             for (int t=0;t<60;t++) loss.Tick();
             var alerts=loss.Headquarters.Log.FindAll(d=>d.Urgent && d.Position==held.Center);
             Require(held.Owner==1 && held.Claim==-3 && held.Income==0 && alerts.Count==1 && alerts[0].At==20,
                 "unopposed flag loss must alert its owner once on the first missed point");
             Relief(replay);
             FourForces(replay.Map);
+            StreetFight(replay.Map);
             var challenge=LoneCarrier(vale);
             Require(challenge.StateHash()==LoneCarrier(vale).StateHash(),"lone IFV replay diverged");
             summary+=$"; lone IFV arrived and reported, {challenge.Towns[4].Name} defended and scoring at "+
@@ -918,7 +1059,7 @@ namespace Siltline.Editor
                     if (s.Role==Role.Line) ++lines;
                     if (s.Role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper) ++posts;
                     foreach (var town in game.Towns)
-                        if (Vector2.Distance(s.Position,town.Center)<(s.Stats.Human?Town.Radius:40))
+                        if (s.Stats.Human ? town.Contains(s.Position) : Vector2.Distance(s.Position,town.Center)<40)
                             deployed.Add(s.Role);
                 }
                 peakLines=Mathf.Max(peakLines,lines);
@@ -926,7 +1067,7 @@ namespace Siltline.Editor
                 foreach (var town in game.Towns)
                     if (town.Owner<0 && town.VacantSeconds==0)
                         foreach (var g in game.ResidentDesk.Units)
-                            if (g.Ready && g.Stats.Human && !g.EnRoute && Vector2.Distance(g.Position,town.Center)<Town.Radius)
+                            if (g.Ready && g.Stats.Human && !g.EnRoute && town.Contains(g.Position))
                             { ++staffed; break; }
                 defended|=staffed==game.Towns.Count && game.Seconds<=900;
                 // The rival digs a gun pit at a flag it holds and its guard mans it.
@@ -960,7 +1101,8 @@ namespace Siltline.Editor
             Require(player.CompanyScore==0 && player.RivalScore==0 && first.Owner==0,"fresh match");
             var infantry=player.Groups[0];
             Require(player.Groups.Count==3 && player.Groups[2].Role==Role.Hauler &&
-                infantry.Role==Role.Line && player.Move(infantry,first.Center),"opening order");
+                infantry.Role==Role.Line && player.Move(infantry,first.BlockCenter(0)) &&
+                player.Move(player.Groups[1],first.BlockCenter(1)),"opening orders");
             while (player.CompanyScore==0 && player.Ticks<150*Production.TicksPerSecond) player.Tick();
             int score=player.CompanyScore;
             Require(score>0 && first.Owner==1,"company never reached first town");

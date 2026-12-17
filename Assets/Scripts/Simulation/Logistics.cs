@@ -130,7 +130,7 @@ namespace Siltline
 
     // One side's stock, buildings and works: the company's and the resident
     // force's are kept apart and neither reads the other's. Sites[0] is the main
-    // FOB; it stays open throughout Town Control.
+    // FOB. Objective modes keep the starting yards open.
     public sealed partial class Force
     {
         public readonly int Side;
@@ -286,6 +286,7 @@ namespace Siltline
             foreach (var item in Queue)
             {
                 if (item.Source!=order.Source || ReliefCancelled(item)) continue;
+                if (item.UnderAttack) return (-1,"Yard under attack");
                 if (item.BlockReason is string reason) return (-1,reason);
                 ticks+=item.Left;
                 if (item==order)
@@ -428,17 +429,17 @@ namespace Siltline
             return false;
         }
 
-        internal bool FindBay(Force f,Role role,out Vector2 at)
+        internal bool FindBay(Force f,Role role,out Vector2 at,Vector2? muster=null)
         {
             var profile=Profile.Roster[(int)role];
-            var origin=f.Depot.Position;
+            var origin=muster ?? f.Depot.Position;
             float radius=profile.Members>=6 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
             for (int i=0;i<220;i++)
             {
                 float angle=i*2.39996f+.45f;
                 at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(System.Math.Sign(f.Side)*(11+i*.16f));
                 if (!Map.ClearPlot(at,radius) || f.Inbound.Reserved(at,radius) || !Map.Routes.Free(at,profile.Travel)) continue;
-                if (profile.Human && !Map.Routes.Reachable(at,Map.Apron(f.Side),Travel.Foot)) continue;
+                if ((profile.Human || muster.HasValue) && !Map.Routes.Reachable(at,Map.Apron(f.Side),profile.Travel)) continue;
                 bool available=true;
                 foreach (var team in Teams(f.Side))
                 {
@@ -461,7 +462,7 @@ namespace Siltline
         {
             var blueprint=Blueprint.Of(type);
             float edge=blueprint.Radius+1;
-            float radius=type==Works.MGNest ? Town.Radius-edge : type==Works.Outpost ? Town.Radius : PresenceReach;
+            float radius=type==Works.MGNest ? Town.SearchRadius-edge : type==Works.Outpost ? Town.SearchRadius : PresenceReach;
             float limit=defend==null ? float.PositiveInfinity : radius+Vector2.Distance(near,defend.Center);
             // Automatic siting leaves a usable vehicle exit at a new FOB.
             var probe=type==Works.ForwardBase ?
@@ -472,7 +473,8 @@ namespace Siltline
                 if (reach>limit) break;
                 var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
                 if (avoid.HasValue && (p-avoid.Value).sqrMagnitude<edge*edge) continue;
-                if (defend!=null && (p-defend.Center).sqrMagnitude>radius*radius) continue;
+                if (defend!=null && ((p-defend.Center).sqrMagnitude>radius*radius ||
+                    type is Works.Outpost or Works.MGNest && !defend.Contains(p))) continue;
                 // Most points of a crowded spiral fail on the ground at their
                 // middle: test that first, not a whole footprint at each.
                 if (!Map.Size.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
@@ -685,6 +687,81 @@ namespace Siltline
             }
         }
 
+        public int Evacuated { get; private set; }
+        public int EvacuationRun { get; private set; }=1;
+        public int EvacuationTruck { get; private set; }=-1;
+        public int EvacuationLoad { get; private set; }
+        public bool EvacuationDelivered { get; private set; }
+        int WindowEnd => Rules.Deadline*EvacuationRun/3;
+        public int EvacuationLeft => Mathf.Max(0,(WindowEnd-Ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond);
+
+        bool GuardAtWells()
+        {
+            foreach (var p in people)
+                if (p.Team.Side==1 && Town.CanHold(p) && !p.TravelPending && Wells.Contains(p.Position))
+                    return true;
+            return false;
+        }
+
+        bool EvacuationVehicle(Section truck)
+        {
+            if (truck.Stats!=Profile.Roster[(int)Role.Hauler] || truck.Wiped || !truck.Leader.Mobile ||
+                truck.Isolated || truck.Supply!=null || truck.Work!=null || truck.InboundOrder) return false;
+            // Boarding reserves the seats before the passengers' first roll call.
+            var vehicle=Groups[truck.Id];
+            foreach (var team in blue)
+                if (team.Riding==truck || Groups[team.Id].Boarding==vehicle) return false;
+            return true;
+        }
+
+        // Pickup expires with the window. A loaded truck can still take a detour
+        // into the next window, and only that truck can deliver its passengers.
+        internal Ending Evacuate()
+        {
+            if (EvacuationTruck>=0)
+            {
+                var truck=blue[EvacuationTruck];
+                if (!EvacuationVehicle(truck))
+                {
+                    Headquarters.LogAt(Ticks,$"{truck.Call} lost / group {EvacuationLoad} not delivered",true);
+                    EvacuationTruck=-1;
+                    EvacuationLoad=0;
+                }
+                else if (Parked(truck) && DistanceSquared(truck.Position,Company.Yard)<=Company.ResupplyReach*Company.ResupplyReach)
+                {
+                    ++Evacuated;
+                    EvacuationDelivered=EvacuationLoad==EvacuationRun;
+                    foreach (var desk in desks)
+                        desk.LogAt(Ticks,$"Group {EvacuationLoad} reached Alder / {Evacuated} of 2 home",position:Company.Yard);
+                    EvacuationTruck=-1;
+                    EvacuationLoad=0;
+                    if (Evacuated==2) return Ending.Held;
+                }
+            }
+            if (Ticks>=Rules.Deadline) return Ending.AlderLost;
+            if (EvacuationTruck<0 && !EvacuationDelivered && GuardAtWells())
+                foreach (var truck in blue)
+                {
+                    if (!Wells.Contains(truck.Position) || !Parked(truck) || truck.AwaitingOrder(Groups[truck.Id]) ||
+                        !EvacuationVehicle(truck)) continue;
+                    EvacuationTruck=truck.Id;
+                    EvacuationLoad=EvacuationRun;
+                    Headquarters.LogAt(Ticks,$"{truck.Call} / group {EvacuationLoad} aboard. Return to Alder",true,Company.Yard);
+                    break;
+                }
+            bool nextWindow=Ticks>=WindowEnd;
+            if (nextWindow)
+            {
+                ++EvacuationRun;
+                EvacuationDelivered=false;
+            }
+            int remaining=3-EvacuationRun+(EvacuationDelivered ? 0 : 1);
+            if (EvacuationLoad>0 && EvacuationLoad<EvacuationRun) ++remaining;
+            if (Evacuated+remaining<2) return Ending.AlderLost;
+            if (nextWindow) Headquarters.LogAt(Ticks,$"Group {EvacuationRun} ready at {Wells.Name}",position:Wells.Center);
+            return Ending.None;
+        }
+
         // A large yard can hide a last occupant behind its solid centre.
         // A two-to-one majority there can make slower progress. At exactly
         // 2:1 the surplus is one third of those present, so it takes a minute.
@@ -703,7 +780,7 @@ namespace Siltline
             return next<.000001f ? 0 : next>.999999f ? 1 : next;
         }
 
-        // Town Control keeps every starting yard open for recruits.
+        // Objective modes keep every starting yard open for recruits.
         void Bastions()
         {
             if (Ticks%20 != 0) return;
@@ -712,14 +789,14 @@ namespace Siltline
                 bool relink=false;
                 for (int id=0;id<f.Sites.Count;++id)
                 {
-                    if (Rules.Towns && id==0) continue;
+                    if (Rules.ProtectedYards && id==0) continue;
                     var site=f.Sites[id];
                     if (site.Host!=null && site.Host.Collapsed) continue;
-                    float reach = Mathf.Max(11,site.Plan.Yard+4), guard = reach+5;
+                    float reach=site.CaptureReach,guard=reach+5;
                     int defenders=0, attackers=0, attacker=0;
                     foreach (var p in people)
                     {
-                        if (!p.Mobile || p.Team.Safe || p.Team.Isolated || !p.Team.Stats.Human) continue;
+                        if (!p.Mobile || p.Team.Isolated || !p.Team.Stats.Human || p.Duty==Duty.Evacuated || p.Recovered) continue;
                         float d = (p.Position-site.Position).sqrMagnitude;
                         if (p.Team.Side == f.Side) { if (d < (site.Lost ? reach*reach : guard*guard)) ++defenders; }
                         else if (d < (site.Lost ? guard*guard : reach*reach))
@@ -766,6 +843,82 @@ namespace Siltline
                 // A recaptured post can request a crew before the next staggered road review.
                 if (relink) Link(f);
             }
+        }
+    }
+
+    public sealed partial class Commander
+    {
+        Group EvacuationDriver(int loaded)
+        {
+            if (loaded>=0) return desk.Units[loaded];
+            foreach (var g in desk.Units)
+            {
+                if (g.Stats!=Profile.Roster[(int)Role.Hauler] || !g.Ready || g.Busy || g.Supply!=null ||
+                    g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry) continue;
+                bool occupied=false;
+                foreach (var squad in desk.Units)
+                    if (squad.Boarding==g || squad.Riding==g) { occupied=true; break; }
+                if (!occupied) return g;
+            }
+            return null;
+        }
+
+        internal void ThinkHoldout(CommandPost reports,int tick,Town wells,int loaded,bool periodic,bool review,bool delivered)
+        {
+            desk=reports;
+            now=tick;
+            Orders.Clear();
+            bool defend=own.Side==1;
+            var driver=defend ? EvacuationDriver(loaded) : null;
+            if (periodic)
+            {
+                // Save for a replacement before the ordinary staff spend the next delivery.
+                if (defend && driver==null && !own.Queue.Exists(job=>job.FieldTruck))
+                {
+                    if (tick>=purchaseAfter[(int)Role.Hauler] && own.Count+own.Reserved<own.Slots &&
+                        own.Supplies>=own.UnitCost(Role.Hauler) && own.Personnel>=Profile.Roster[(int)Role.Hauler].Personnel)
+                        Orders.Add(Direction.Recruit(Role.Hauler));
+                }
+                else Think(reports,tick,reviewField:false);
+            }
+            if (!review) return;
+
+            // Plan the ambush from the known yard, even when the truck is out of sight.
+            var road=Vector2.MoveTowards(wells.Center,own.Size.Mirror(home),50);
+            bool escortNear=false;
+            assault.Clear();
+            foreach (var g in reports.Units)
+            {
+                if (g.Party>=0 || !g.Ready || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry ||
+                    g.Riding!=null || g.Boarding!=null || !TownSection(g.Role) && !Profile.Armored(g.Role)) continue;
+                if (g.Stats.Human && (g.Position-wells.Center).sqrMagnitude<140*140) escortNear=true;
+                if (g.Busy || g.Reserved || PlayerOrder(g)) continue;
+                assault.Add(g.Id);
+                if (g.Pending || g.EnRoute && g.Reply!=OrderReply.HeldUp) continue;
+                bool intercept=!defend && g.Id%2==1;
+                if (intercept ? (g.Position-road).sqrMagnitude<=16*16 : wells.Contains(g.Position)) continue;
+                var goal=intercept ? road : wells.Center+Vector2.right*(g.Id%2==0 ? 9 : -9);
+                string task=intercept ? "Cut the road to Alder" : defend ? "Guard West Wells" : "Take West Wells";
+                Task(g,new Direction(g.Id,goal,task),tick,200);
+            }
+            if (current<0 && assault.Count>0) current=Open(Approach.Contest,wells.Center,home);
+
+            if (driver==null || !driver.Ready || delivered || !driver.AllowsDispatch || PlayerOrder(driver) || driver.ReportedAt<0 ||
+                tick-driver.ReportedAt>=CommandPost.Expiry || driver.EnRoute && driver.Reply!=OrderReply.HeldUp) return;
+            bool returning=loaded>=0;
+            if (!returning && !escortNear) return;
+            var center=returning ? home : wells.Center;
+            bool arrived=returning ? (driver.Position-home).sqrMagnitude<=own.ResupplyReach*own.ResupplyReach :
+                wells.Contains(driver.Position);
+            if (arrived && driver.Reply!=OrderReply.HeldUp) return;
+            var offset=returning ? (wells.Center-home).normalized*13 : Vector2.down*8;
+            // The driver can report a successful stop beside another unit but outside the yard.
+            if (ReportedTask(driver,out var trip))
+            {
+                if (tick-trip.tick<100) return;
+                if (SameGoal(trip.point,center+offset)) offset=Vector2.Perpendicular(offset);
+            }
+            QueueTask(driver,new Direction(driver.Id,center+offset,returning ? "Evacuate to Alder" : "Collect at West Wells"),tick);
         }
     }
 }

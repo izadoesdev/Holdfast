@@ -1249,7 +1249,7 @@ namespace Siltline.Editor
         {
             var market=game.Towns[2];
             var map=game.Map;
-            const int reach=3*Town.Radius;
+            const int reach=60;
             foreach (var army in game.Armies)
             {
                 var entrance=market.Center+(army.Yard-market.Center).normalized*reach;

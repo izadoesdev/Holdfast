@@ -229,7 +229,7 @@ namespace Siltline.Editor
                         if (walking) ++Walking;
                         var group=desk.Units[j];
                         bool Arrived(int index) => index>=0 &&
-                            (team.Position-game.Towns[index].Center).sqrMagnitude<=Town.Radius*Town.Radius;
+                            game.Towns[index].Contains(team.Position);
                         if (fighter)
                         {
                             ++sections;
@@ -256,7 +256,7 @@ namespace Siltline.Editor
                             int goal=-1;
                             if (group.Task is "Secure town" or "Retake town" or "Reinforce town")
                                 for (int i=0;i<standing.Length;i++)
-                                    if (group.Destination==game.Towns[i].Center) { goal=i; break; }
+                                    if (game.Towns[i].Contains(group.Destination)) { goal=i; break; }
                             if (goal>=0 && fighter) ++orders;
                             if (goal<0 || Arrived(goal)) trip.Target=trip.Previous=-1;
                             else if (goal!=trip.Target)

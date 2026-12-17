@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Older peers interpret unit slots and construction orders as assigned crews.
-        internal const uint Protocol = 0x534C002C;
+        // Every peer must agree on the objectives, opening deployments and block boundaries.
+        internal const uint Protocol = 0x534C002E;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

@@ -375,6 +375,7 @@ namespace Siltline
             NextRival=0;
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map, Game.Viewer);
+            if (rules.Deadline>0) Rig.Center(Game.OwnGroups[0].Position);
             EndVisits();
             Rig.Halt();
             LoadStage=2;
@@ -1652,8 +1653,17 @@ namespace Siltline
                 if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.Tab or Action.Blueprint) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
-                if (fortify && HoveredStructure==null && (hit.action == Action.Map || !OverHud) &&
-                    FireMission(hit.action == Action.Map ? hud.ToMap(Pointer) : WorldMouse)) return;
+                if (fortify && (hit.action is Action.Map or Action.Enemy or Action.Structure || !OverHud))
+                {
+                    var aim=hit.action switch
+                    {
+                        Action.Map=>hud.ToMap(Pointer),
+                        Action.Enemy=>hud.EnemySite(hit.value).Position,
+                        Action.Structure=>Game.Structures[hit.value].Center,
+                        _=>WorldMouse
+                    };
+                    if (FireMission(aim)) return;
+                }
                 if (!shift && !fortify && Selection.Count==1 && Game.CanHaul(First))
                 {
                     var group=hit.action is Action.Group or Action.Unit ? Game.OwnGroups[hit.value] : Hovered;
@@ -1677,14 +1687,26 @@ namespace Siltline
                     return;
                 }
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
-                else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
-                else if (hit.action == Action.Enemy) Issue(hud.EnemySite(hit.value).Position,shift);
+                else if (hit.action is Action.Town or Action.TownLabel)
+                {
+                    var town=Game.Towns[hit.value];
+                    Issue(town.Center,shift,town:town);
+                }
+                else if (hit.action==Action.Enemy)
+                {
+                    var site=hud.EnemySite(hit.value);
+                    Issue(site.Position,shift,site:site);
+                }
                 else if (hit.action is Action.Group or Action.Unit)
                 {
                     var targetGroup=Game.OwnGroups[hit.value];
                     Issue((targetGroup.Riding ?? targetGroup).Position,shift);
                 }
-                else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
+                else if (hit.action is Action.Base or Action.LocateBase)
+                {
+                    var site=Game.Sites[hit.value];
+                    Issue(site.Position,shift,site:site);
+                }
                 else if (hit.action is Action.Outpost or Action.Care && Game.Sites[hit.value].Host is Structure host)
                     Occupy(host,fortify,infantryOnly:HasInfantry);
                 else if (HoveredStructure!=null)
@@ -2061,7 +2083,9 @@ namespace Siltline
             if (id==Training.ViewObjective)
             {
                 if (Menu!=Panel.Field || !Training.Active || Training.Lesson is not (Training.Step.Move or Training.Step.Capture)) return;
-                if (!Game.Rules.Towns) Act(Action.Enemy);
+                if (Game.Rules.Mode==BattleMode.Holdout && Game.EvacuationTruck>=0) Act(Action.LocateBase);
+                else if (Game.Rules.Deadline>0) Act(Action.Town,Game.Rules.Mode==BattleMode.Holdout ? 0 : 1);
+                else if (!Game.Rules.Towns) Act(Action.Enemy);
                 else
                 {
                     int index=Training.Flag().index;
@@ -3138,18 +3162,34 @@ namespace Siltline
             return Game.Map.Size.Clamp(destination)+offset*spacing;
         }
 
-        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default,bool flag=false)
+        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default,Town town=null,Site site=null)
         {
             if (First == null) { Notify("Select a group first"); return; }
             destination = Game.Map.Size.Clamp(destination);
-            int sent = 0, runners = 0;
+            int sent=0,runners=0,assigned=0;
             bool infantrySent=false;
+            bool crossing=Game.IsGate(town);
+            bool pickup=town!=null && Game.Rules.Mode==BattleMode.Holdout;
+            bool seize=site!=null && site.Side!=Game.Viewer && !Game.Protected(site);
+            if (town!=null && !pickup)
+                foreach (var ally in Game.OwnGroups)
+                {
+                    if (!ally.Stats.Human || !ally.Ready || ally.Riding!=null || Selection.Contains(ally)) continue;
+                    int index=town.BlockAt(ally.EnRoute || ally.Pending ? ally.Destination : ally.Position);
+                    if (index>=0) assigned|=1<<index;
+                }
             LanSession.MoveBatch moves=null;
             string failure=null;
             for (int i = 0; i < Selection.Count; ++i)
             {
-                var receipt=Order(new(Request.Move,Selection[i],flag:run){Point=MoveSlot(i,destination,arrival),Heading=arrival});
+                var unit=Selection[i];
+                int block=town!=null && !pickup && unit.Stats.Human ? town.Approach(unit,assigned,crossing) : -1;
+                var goal=block>=0 ? town.BlockCenter(block) :
+                    site!=null && (unit.Stats.Human || Game.Evacuating(unit)) ? Game.YardApproach(unit,site) :
+                    MoveSlot(i,destination,arrival);
+                var receipt=Order(new(Request.Move,unit,flag:run){Point=goal,Heading=arrival});
                 if (!receipt.Ok) { failure??=receipt.Error; continue; }
+                if (block>=0) assigned|=1<<block;
                 if (receipt.Pending) Lan.TrackMove(ref moves,Selection.Count);
                 ++sent;
                 if (Selection[i].Stats.Human)
@@ -3159,21 +3199,27 @@ namespace Siltline
                 }
             }
             if (sent > 0) { Mark(destination); Training.Moved(); }
-            bool needsFoot=flag && !infantrySent;
+            bool needsFoot=(town!=null && !pickup || seize) && !infantrySent;
             if (moves!=null)
             {
                 moves.Error=failure;
-                Notify(needsFoot ? "Order sent to host  /  Only infantry can hold flags" : "Order sent to host",needsFoot);
+                Notify(needsFoot ? "Order sent to host  /  Send infantry to secure ground" : "Order sent to host",needsFoot);
                 return;
             }
             if (sent < Selection.Count) Notify(sent==0 ?
                 (Lan.Guest ? failure : "No clear route / choose open ground") :
-                $"{sent} of {Selection.Count} moves confirmed  /  "+(needsFoot?"Send infantry to hold the flag":"Check the route"),needsFoot);
+                $"{sent} of {Selection.Count} moves confirmed  /  "+(needsFoot?"Send infantry to secure ground":"Check the route"),needsFoot);
             else
             {
-                string detail=needsFoot ? "  /  Only infantry can hold flags" :
+                string detail=needsFoot ? "  /  Dismount infantry to secure ground" :
+                    seize ? "  /  Seize the yard" :
+                    site!=null && Game.Evacuating(First) && site==Game.Company.Sites[0] ? "  /  Bring the group home" :
+                    site!=null && site.Side!=Game.Viewer ? "  /  Protected headquarters" :
+                    pickup && Game.Viewer==1 ? "  /  Stop truck and escort inside" :
+                    crossing && Game.Viewer==1 ? "  /  Cross on foot" :
+                    town!=null && sent==1 && Game.Rules.Towns && town.Held(Game.Viewer)==0 ? "  /  Send a second squad" :
                     runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run";
-                Notify((sent==1?First.Call:sent+" units")+" to "+Game.Location(destination)+detail,needsFoot);
+                Notify((sent==1?First.Call:sent+" units")+" to "+(town?.Name ?? site?.Name ?? Game.Location(destination))+detail,needsFoot);
             }
             OrderSound(sent==Selection.Count);
         }

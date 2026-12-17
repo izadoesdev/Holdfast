@@ -5,9 +5,12 @@ using UnityEngine;
 namespace Siltline
 {
     // Public flags never expose headcounts or who is standing guard.
-    public sealed class Town
+    public sealed partial class Town
     {
-        public const int Radius=20, Seconds=20, Grace=45;
+        // Broad-phase search bound only. BlockAt defines the playable territory.
+        public const int SearchRadius=75;
+        public const int Seconds=20, Grace=45;
+        const int RequiredBlocks=2;
         public const int Short=2400, Medium=3600, Standard=4500, Long=5400;
 
         static readonly (string name,Vector2 point)[] RedSalt =
@@ -20,25 +23,43 @@ namespace Siltline
 
         public readonly string Name;
         public readonly Vector2 Center;
+        readonly BlockState[] control=new BlockState[BlockCount];
+        internal BlockState Block(int index) => control[index];
+        internal bool Contains(Vector2 point) => BlockAt(point)>=0;
+
         public int Owner { get; private set; }
         public bool Contested { get; private set; }
-        int claimSeconds, previousClaimant;
-        internal int Claimant { get; private set; }
-        public int Claim => Math.Sign(Claimant)*claimSeconds; // signed seconds for two-side replays
-        public float Progress => claimSeconds/(float)Seconds;
         public int Scoring { get; private set; }
+        internal int Income { get; private set; }
         public int VacantSeconds { get; private set; }
-        // A lone challenger pauses the vacancy clock while taking control.
+        internal bool Abandoned { get; private set; }
         internal bool Empty => VacantSeconds>0 && Scoring!=0;
         internal bool SecureFor(int side) => side!=0 && Owner==side && !Contested && Claimant==0 && VacantSeconds==0;
-        internal bool Contains(Vector2 point) => (point-Center).sqrMagnitude<=Radius*Radius;
-        internal bool Receding { get; private set; }
-        internal int PhaseLeft => Receding ? claimSeconds : Seconds-claimSeconds;
 
-        // Scoring is the last point paid. The next point includes a newly
-        // captured flag, and excludes the last second before an empty flag lapses.
-        internal int Income => VacantSeconds>=Grace ? 0 : Scoring!=0 ? Scoring :
-            !Contested && Claimant==0 ? Owner : 0;
+        BlockState phase;
+        internal int Claimant => phase?.Claimant ?? 0;
+        public int Claim => phase?.Claim ?? 0;
+        public float Progress => Mathf.Abs(Claim)/(float)Seconds;
+        internal bool Receding => phase?.Receding ?? false;
+        internal int PhaseLeft => phase?.PhaseLeft ?? Seconds;
+
+        internal bool RouteHeld
+        {
+            get
+            {
+                foreach (var block in control) if (block.Income==1) return true;
+                return false;
+            }
+        }
+
+        internal int Held(int side)
+        {
+            if (side==0) return 0;
+            int count=0;
+            foreach (var block in control)
+                if (block.Scoring==side) ++count;
+            return count;
+        }
 
         internal static int Winner(ReadOnlySpan<int> scores,int goal,out int high)
         {
@@ -53,8 +74,27 @@ namespace Siltline
             return high>=goal ? leader : 0;
         }
 
-        // Project only public income. Recalculate at each empty flag's expiry
-        // rather than assuming it will keep paying or predicting troop arrivals.
+        // An expiry can break a 2-2 tie even when no town is currently paying.
+        int ProjectedIncome(int elapsed,ref int span)
+        {
+            Span<int> held=stackalloc int[4];
+            held.Clear();
+            foreach (var block in control)
+            {
+                int side=block.Income;
+                if (side==0) continue;
+                if (block.VacantSeconds>0)
+                {
+                    int left=Grace-block.VacantSeconds-elapsed;
+                    if (left<=0) continue;
+                    span=Mathf.Min(span,left);
+                }
+                ++held[MatchRules.IndexOf(side)];
+            }
+            return Winner(held,RequiredBlocks,out _);
+        }
+
+        // Project only public income, without predicting troop arrivals.
         internal static (int blue,int red,int winner,int seconds) Forecast(
             IReadOnlyList<Town> flags,int goal,int company,int rival)
         {
@@ -76,22 +116,15 @@ namespace Siltline
                 bool paying=false;
                 for (int i=0;i<flags.Count;i++)
                 {
-                    var flag=flags[i];
-                    int side=flag.Income;
+                    int side=flags[i].ProjectedIncome(elapsed,ref span);
                     if (side==0) continue;
-                    if (flag.VacantSeconds>0)
-                    {
-                        int left=Grace-flag.VacantSeconds-elapsed;
-                        if (left<=0) continue;
-                        span=Mathf.Min(span,left);
-                    }
                     ++rates[MatchRules.IndexOf(side)];
                     paying=true;
                 }
                 if (elapsed==0) rates.CopyTo(income);
                 int winner=Winner(points,goal,out int high);
                 if (winner!=0) return (winner,elapsed);
-                if (!paying) return (0,0);
+                if (!paying && span==int.MaxValue) return (0,0);
 
                 // Jump to the first goal or flag expiry. In overtime, a lead
                 // can only change when someone passes the slowest tied leader.
@@ -112,14 +145,14 @@ namespace Siltline
             }
         }
 
-        internal bool Abandoned { get; private set; }
-
         internal Town(Battlefield map,int index)
         {
             var place=District(map.Layout)[index];
             Name=place.name;
             if (!map.Routes.NearestReachable(map.Yard,place.point,Travel.Foot,out Center,6))
                 throw new InvalidOperationException("No shared town approach at "+Name);
+            InitBlocks(map,index);
+            for (int i=0;i<BlockCount;i++) control[i]=new BlockState();
             for (int i=1;i<map.Layout.Armies;i++)
             {
                 int side=MatchRules.SideAt(i);
@@ -128,24 +161,120 @@ namespace Siltline
             }
         }
 
-        // One presence vote per side, even if a whole squad is inside a house.
-        internal void Sample(List<Person> people)
+        struct Presence
         {
-            int side=0;
-            bool contested=false,defended=false;
-            foreach (var p in people)
+            internal int Side;
+            internal bool Contested, Defended;
+
+            internal void Add(int side,int owner)
             {
-                if (!p.Mobile || !p.Team.Stats.Human || p.Team.Side==0 || p.Team.Isolated || p.Team.Party>=0 ||
-                    p.Duty==Duty.Evacuated || p.Recovered || !Contains(p.Position)) continue;
-                contested|=side!=0 && p.Team.Side!=side;
-                side=p.Team.Side;
-                defended|=side==Owner;
-                if (contested && (defended || VacantSeconds==0)) break;
+                Contested|=Side!=0 && Side!=side;
+                Side=side;
+                Defended|=side==owner;
             }
-            Advance(side,contested,defended);
         }
 
-        int previousHolder, contestAt=-1;
+        // Reuse the scratch rows, but retain no contacts between samples.
+        readonly Dictionary<Section,int[]> groups=new();
+        readonly List<int[]> rows=new();
+
+        internal static bool CanHold(Person p) => p.Mobile && p.Health==Condition.Fit &&
+            p.Team.Stats.Human && p.Team.Side!=0 && !p.Team.Isolated && p.Team.Party<0 &&
+            p.Duty!=Duty.Evacuated && !p.Recovered;
+
+        internal void Sample(List<Person> people)
+        {
+            foreach (var p in people)
+            {
+                var team=p.Team;
+                if (!CanHold(p)) continue;
+                int index=BlockAt(p.Position);
+                if (index<0) continue;
+                if (!groups.TryGetValue(team,out var counts))
+                {
+                    if (groups.Count==rows.Count) rows.Add(new int[BlockCount]);
+                    counts=rows[groups.Count];
+                    groups.Add(team,counts);
+                }
+                ++counts[index];
+            }
+
+            Span<Presence> votes=stackalloc Presence[BlockCount];
+            votes.Clear();
+            foreach (var entry in groups)
+            {
+                var counts=entry.Value;
+                int best=0;
+                for (int i=1;i<BlockCount;i++)
+                    if (counts[i]>counts[best]) best=i;
+                if (counts[best]>=2) votes[best].Add(entry.Key.Side,control[best].Owner);
+                Array.Clear(counts,0,counts.Length);
+            }
+            groups.Clear();
+            Advance(votes);
+        }
+
+        // Existing two-army scenarios put one section in each of two blocks.
+        internal void Advance(bool blue,bool red)
+        {
+            Span<Presence> votes=stackalloc Presence[BlockCount];
+            votes.Clear();
+            for (int i=0;i<RequiredBlocks;i++)
+            {
+                if (blue) votes[i].Add(1,control[i].Owner);
+                if (red) votes[i].Add(-1,control[i].Owner);
+            }
+            Advance(votes);
+        }
+
+        void Advance(ReadOnlySpan<Presence> votes)
+        {
+            previousClaimant=Claimant;
+            int previous=Owner;
+            bool disputed=false,lapsed=false;
+            Span<int> owned=stackalloc int[4], paid=stackalloc int[4];
+            owned.Clear();
+            paid.Clear();
+            for (int i=0;i<BlockCount;i++)
+            {
+                var block=control[i];
+                var vote=votes[i];
+                bool heldBefore=block.Owner==previous;
+                block.Advance(vote.Side,vote.Contested,vote.Defended);
+                disputed|=block.Contested;
+                lapsed|=heldBefore && block.Abandoned;
+                if (block.Owner!=0) ++owned[MatchRules.IndexOf(block.Owner)];
+                if (block.Scoring!=0) ++paid[MatchRules.IndexOf(block.Scoring)];
+            }
+            Scoring=Winner(paid,RequiredBlocks,out _);
+            int span=int.MaxValue;
+            Income=ProjectedIncome(0,ref span);
+            // Retain the holder during neutralization. In a split town only
+            // the side with a clear lead in paying blocks can take control.
+            Owner=Winner(owned,RequiredBlocks,out int most);
+            if (Owner==0) Owner=Income;
+            Contested=Owner==0 && most>=RequiredBlocks || disputed && Income==0 && Scoring==0;
+            Abandoned=lapsed && Owner==0;
+
+            // Show the furthest challenge to the holder. A spare block going
+            // empty doesn't start the town countdown while two others are safe.
+            phase=null;
+            int youngest=int.MaxValue,second=int.MaxValue;
+            foreach (var block in control)
+            {
+                if (Owner!=0 && block.Owner!=Owner) continue;
+                if (block.Claimant!=0 && (phase==null || Mathf.Abs(block.Claim)>Mathf.Abs(phase.Claim)))
+                    phase=block;
+                if (Owner==0) continue;
+                if (Income!=0 ? block.Income==0 : Scoring!=0 && block.Scoring==0) continue;
+                int age=block.VacantSeconds;
+                if (age<youngest) { second=youngest; youngest=age; }
+                else if (age<second) second=age;
+            }
+            VacantSeconds=second==int.MaxValue ? 0 : second;
+        }
+
+        int previousClaimant, previousHolder, contestAt=-1;
 
         // Use only public changes. Brief interruptions need no second radio call.
         internal string Report(int tick,(int Owner,bool Contested,int Scoring) previous,bool teamNames=false)
@@ -170,7 +299,7 @@ namespace Siltline
             }
             // Warn on the first challenge, even just after capture, and again
             // if scoring resumed before the earlier claim fully receded.
-            if (Owner!=0 && Scoring==0 && (previousClaimant==0 || previous.Scoring!=0))
+            if (Owner!=0 && Claimant!=0 && Scoring==0 && (previousClaimant==0 || previous.Scoring!=0))
                 return Name+" / "+holder+" losing control";
             if (contestAt<0 || Scoring==0) return null;
             int duration=tick-contestAt;
@@ -179,47 +308,63 @@ namespace Siltline
             return holder+" held "+Name+" / scoring again";
         }
 
-        internal void Advance(bool blue,bool red) =>
-            Advance(blue ? 1 : red ? -1 : 0,blue && red,Owner==1 && blue || Owner==-1 && red);
-
-        void Advance(int side,bool contested,bool defended)
+        internal sealed class BlockState
         {
-            previousClaimant=Claimant;
-            Abandoned=Receding=false;
-            Contested=contested;
-            Scoring=0;
-            // Only the flag's own side can renew it. A brief challenge pauses
-            // scoring without buying the absent defenders another grace period.
-            if (defended) VacantSeconds=0;
-            if (Contested) return;
-            bool challenging=side!=0 && side!=Owner;
-            if (challenging && (claimSeconds==0 || Claimant==side))
+            int claimSeconds;
+            internal int Owner { get; private set; }
+            internal int Claimant { get; private set; }
+            internal int Claim => Math.Sign(Claimant)*claimSeconds;
+            internal int Scoring { get; private set; }
+            internal bool Contested { get; private set; }
+            internal int VacantSeconds { get; private set; }
+            internal bool Abandoned { get; private set; }
+            internal bool Receding { get; private set; }
+            internal int PhaseLeft => Receding ? claimSeconds : Seconds-claimSeconds;
+            internal bool Empty => VacantSeconds>0 && Scoring!=0;
+
+            // Scoring was paid this second. Income includes a new capture
+            // and excludes an empty block that just paid its last point.
+            internal int Income => VacantSeconds>=Grace ? 0 : Scoring!=0 ? Scoring :
+                !Contested && Claimant==0 ? Owner : 0;
+
+            internal void Advance(int side,bool contested,bool defended)
             {
-                Claimant=side;
-                if (++claimSeconds<Seconds) return;
-                Owner=Owner==0 ? side : 0;
-                Claimant=claimSeconds=VacantSeconds=0;
-                return; // first point comes after a full second of control
+                Abandoned=Receding=false;
+                Contested=contested;
+                Scoring=0;
+                // Only the flag's own side can renew it. A brief challenge pauses
+                // scoring without buying the absent defenders another grace period.
+                if (defended) VacantSeconds=0;
+                if (Contested) return;
+                bool challenging=side!=0 && side!=Owner;
+                if (challenging && (claimSeconds==0 || Claimant==side))
+                {
+                    Claimant=side;
+                    if (++claimSeconds<Seconds) return;
+                    Owner=Owner==0 ? side : 0;
+                    Claimant=claimSeconds=VacantSeconds=0;
+                    return; // first point comes after a full second of control
+                }
+                // A replacement attacker must erase the old claim before advancing.
+                if (claimSeconds>0) --claimSeconds;
+                Receding=claimSeconds>0;
+                if (claimSeconds==0) Claimant=challenging && Owner!=0 ? side : 0;
+                if (challenging) return;
+                if (Owner!=0 && side==0 && ++VacantSeconds>Grace)
+                {
+                    Abandoned=true;
+                    Owner=Claimant=claimSeconds=VacantSeconds=0;
+                    Receding=false;
+                    return;
+                }
+                Scoring=Owner;
             }
-            // A replacement attacker must erase the old claim before advancing.
-            if (claimSeconds>0) --claimSeconds;
-            Receding=claimSeconds>0;
-            if (claimSeconds==0) Claimant=challenging && Owner!=0 ? side : 0;
-            if (challenging) return;
-            if (Owner!=0 && side==0 && ++VacantSeconds>Grace)
-            {
-                Abandoned=true;
-                Owner=Claimant=claimSeconds=VacantSeconds=0;
-                Receding=false;
-                return;
-            }
-            Scoring=Owner;
         }
     }
 
     public sealed partial class Skirmish
     {
-        readonly Town[] towns=System.Array.Empty<Town>();
+        readonly Town[] towns;
         public IReadOnlyList<Town> Towns => towns;
         readonly int[] townScores=new int[4];
         ReadOnlySpan<int> TownScores => townScores.AsSpan(0,Rules.TeamCount);

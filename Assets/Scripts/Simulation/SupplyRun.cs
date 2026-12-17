@@ -785,13 +785,27 @@ namespace Siltline
         public SupplyLine SupplyFor(Group truck) =>
             Registered(truck) ? truck.Supply : null;
 
-        public bool CanHaul(Group truck) => Orderable(truck) && truck.Role==Role.Hauler &&
+        internal bool Evacuating(Group truck) => Rules.Mode==BattleMode.Holdout &&
+            truck is { Side:1, Role:Role.Hauler } && truck.Id==EvacuationTruck;
+
+        public bool CanHaul(Group truck) => Orderable(truck) && truck.Role==Role.Hauler && !Evacuating(truck) &&
             truck.Stats.Cargo>0 && SeatsUsed(truck)==0 && SeatsReserved(truck)==0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
 
         // Only an explicit assignment may divert a held truck.
-        internal bool AvailableTruck(Group truck,bool selected=false) =>
-            CanHaul(truck) && !truck.ActiveOrder && SupplyFor(truck)==null &&
-            (selected || truck.AllowsDispatch);
+        internal bool AvailableTruck(Group truck,bool selected=false)
+        {
+            if (!CanHaul(truck) || truck.ActiveOrder || truck.Supply!=null) return false;
+            if (selected) return true;
+            if (!truck.AllowsDispatch) return false;
+            if (Rules.Mode!=BattleMode.Holdout || truck.Side!=1 || EvacuationTruck>=0 ||
+                truck.Stats!=Profile.Roster[(int)Role.Hauler]) return true;
+            // Keep a truck for the next pickup even when the depot requests supplies.
+            foreach (var other in Headquarters.Units)
+                if (other!=truck && other.Stats==truck.Stats && other.AllowsDispatch && !other.ActiveOrder &&
+                    other.Supply==null && CanHaul(other))
+                    return true;
+            return false;
+        }
 
         public bool CanSupplyGroup(Group target) => Orderable(target) && target.Role!=Role.Hauler &&
             (Team(target).Capacity>0 || target.Stats.PersonalStores>0) && !Team(target).Wiped && !Team(target).Safe;

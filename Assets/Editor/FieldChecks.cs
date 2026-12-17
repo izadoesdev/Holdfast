@@ -455,7 +455,7 @@ namespace Siltline.Editor
                             "delivery advantage "+difficulty);
                     if (tick%100==0) Require(a.StateHash()==b.StateHash(),"divergent battle "+difficulty);
                 }
-                Require(a.Result==Ending.Held && b.Result==a.Result,"battle result "+difficulty);
+                Require(a.Result==Ending.AlderLost && b.Result==a.Result && a.Evacuated==0,"battle result "+difficulty);
 
                 // Compare identical orders at the starting FOB, independent of
                 // what each commander would choose to spend its supplies on.
@@ -498,37 +498,66 @@ namespace Siltline.Editor
                 yard.Capture=Skirmish.AdvanceClaim(yard,4,8);
             }
             Require(yard.Capture==0,"The original owner could not retake the yard under the same conditions");
-            var conquest=new MatchRules(BattleMode.Conquest);
-            var hold=new MatchRules(BattleMode.Holdout,1,200);
-            var rush=new MatchRules(BattleMode.Breakthrough,1);
-            var game=new Skirmish(vale,hold);
+            var game=new Skirmish(vale,new MatchRules(BattleMode.Holdout,1,200,versus:true));
             Require(game.Company.Supplies==200 && game.Rival.Supplies==200,"opening supplies");
+            var rush=new MatchRules(BattleMode.Breakthrough,1,versus:true);
             var attack=new Skirmish(vale,rush);
-            for (int i=0;i<1200;i++)
+            for (int i=0;i<rush.Deadline;i++)
             {
-                Require(game.Winner==0 && attack.Winner==0,"premature deadline");
+                Require((i>=800 || game.Winner==0) && attack.Winner==0,"premature deadline");
                 game.Tick();
                 attack.Tick();
             }
-            Require(game.Winner==1 && game.Result==Ending.Held,"holdout deadline");
+            Require(game.Winner==-1 && game.Result==Ending.AlderLost && game.Ticks==800,"idle evacuation");
             Require(attack.Winner==-1 && attack.Result==Ending.Expired,"breakthrough deadline");
-            game.Tick();
             attack.Tick();
-            Require(game.Ticks==1200 && attack.Ticks==1200,"clock advanced after result");
+            Require(attack.Ticks==rush.Deadline,"clock advanced after result");
 
-            var us=game.Company;
-            var them=game.Rival;
-            them.Sites[0].Lost=true;
-            Require(hold.Resolve(20,us,them)==Ending.BasesTaken,"early holdout victory");
-            them.Sites.Add(new Site { Type=Siltline.Works.ForwardBase });
-            Require(rush.Resolve(1200,us,them)==Ending.ThornTaken,"last-second capture");
-            Require(conquest.Resolve(60000,us,them)==Ending.None,"conquest ended with a surviving base");
-            us.Sites[0].Lost=true;
-            Require(rush.Resolve(1200,us,them)==Ending.BasesLost,"simultaneous loss");
-            us.Sites.Add(new Site { Type=Siltline.Works.ForwardBase });
-            Require(hold.Resolve(1200,us,them)==Ending.AlderLost,"Alder lost despite backup FOB");
-            Require(conquest.Resolve(1200,us,them)==Ending.None,"backup FOB ignored");
-            return "opening supplies, timers, main and last FOBs, simultaneous captures and terminal ticks";
+            // Two teams at the far side need a real foothold. A truck cannot substitute.
+            var pass=new Skirmish(vale,rush);
+            foreach (var team in pass.Sections(-1)) team.Safe=true;
+            pass.StageCheck(1,Role.Line,pass.EastGate.BlockCenter(1));
+            pass.StageCheck(1,Role.Hauler,pass.EastGate.BlockCenter(2));
+            for (int i=0;i<20;i++) pass.Tick();
+            Require(pass.AcrossGate==1 && !pass.RouteOpen,"driver counted at East Gate");
+            pass.StageCheck(1,Role.Line,pass.EastGate.BlockCenter(2)+Vector2.right*6);
+            while (pass.Ticks<rush.Deadline-Town.Seconds*20 && pass.Winner==0) pass.Tick();
+            Require(pass.AcrossGate==2 && pass.Winner==0,"East Gate bypassed the route");
+            pass.StageCheck(1,Role.Line,pass.Towns[0].BlockCenter(0));
+            while (pass.Ticks<rush.Deadline && pass.Winner==0) pass.Tick();
+            Require(pass.Ticks==rush.Deadline && pass.RouteOpen && pass.Result==Ending.ThornTaken,
+                $"last-second crossing {pass.Ticks}, {pass.AcrossGate} squads, {pass.Result}");
+
+            var campaign=new Skirmish(vale,new MatchRules(BattleMode.Conquest,versus:true));
+            var us=campaign.Company;
+            var main=us.Sites[0];
+            foreach (var team in campaign.Sections(1)) team.Safe=true;
+            us.Personnel=12;
+            Require(campaign.OrderUnit(us,Role.Line)==null,"raid recruitment setup");
+            var recruit=us.Queue[0];
+            var entry=campaign.YardApproach(campaign.ResidentDesk.Units[0],main);
+            var raiders=campaign.StageCheck(-1,Role.Line,entry);
+            for (int i=0;i<20;i++) campaign.Tick();
+            Require(main.Capture>0 && recruit.UnderAttack,"infantry did not interrupt recruitment at the yard");
+            int held=recruit.Left;
+            raiders.Safe=true;
+            for (int i=0;i<20;i++) campaign.Tick();
+            Require(main.Capture==0 && !recruit.UnderAttack && recruit.Left==held,"raid lost time or never cleared");
+            campaign.Tick();
+            Require(recruit.Left==held-1,"clearing the yard did not resume the paid order");
+
+            main.Lost=true;
+            Require(!us.InCommand(20),"no reserve kept headquarters alive");
+            us.Sites.Add(new Site { Type=Works.ForwardBase });
+            int until=20+20*Force.RallySeconds;
+            Require(us.InCommand(until-20) && !us.InCommand(until),"forward base did not buy exactly 90 seconds");
+            main.Lost=false;
+            Require(us.InCommand(until+20) && us.OverrunAt<0,"retaken headquarters kept its deadline");
+            main.Lost=true;
+            Require(us.InCommand(until+40),"a second siege inherited the old deadline");
+            us.Sites[1].Lost=true;
+            Require(!us.InCommand(until+60),"last forward base fell but grace remained");
+            return "lost and retaken headquarters, missed pickups, unguarded gate and last-second crossing";
         }
 
         // The camera moves only when steered, zooms a fixed step per notch about
@@ -1831,17 +1860,19 @@ namespace Siltline.Editor
                 foreach (var p in team.People) p.NextRound=int.MaxValue;
                 return team;
             }
-            var red=Place(-1,town.Center);
+            var red=Place(-1,town.BlockCenter(0));
             var leader=red.Leader;
             foreach (var p in red.People)
             {
-                p.Wound(p.Slot>=3,game.Ticks);
+                // Two fit but shaken defenders still contest their street.
+                if (p.Slot is 0 or >=3) p.Wound(p.Slot>=3,game.Ticks);
                 p.Strain=1;
             }
             Advance(game,3);
             Require(!red.Surrendered && red.BreakingSince<0,"surrender without a witness");
             var blue=Place(1,leader.Position-Vector2.right*8);
-            var sample=new List<Person>{blue.Leader,leader};
+            var sample=new List<Person>(blue.People);
+            sample.AddRange(red.People);
             town.Sample(sample);
             Require(town.Contested,"surrender fixture outside town");
             foreach (var p in red.People) p.Strain=1;

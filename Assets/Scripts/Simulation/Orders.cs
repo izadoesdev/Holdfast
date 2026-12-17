@@ -38,6 +38,18 @@ namespace Siltline
 
         public string Location(Vector2 at) => Location(at,Viewer);
 
+        internal bool Protected(Site site) => Rules.ProtectedYards && site==Of(site.Side).Sites[0];
+
+        // Approach the near edge of the yard. Its centre may be solid.
+        internal Vector2 YardApproach(Group group,Site site)
+        {
+            Vector2 line=(group.Position-site.Position).normalized;
+            if (line==Vector2.zero) line=Vector2.right;
+            var goal=site.Position+line*(site.CaptureReach-3);
+            return Map.Routes.NearestReachable(group.Position,goal,group.Stats.Travel,out var at,6) &&
+                (at-site.Position).sqrMagnitude<site.CaptureReach*site.CaptureReach ? at : goal;
+        }
+
         static string KnownSiteName(Site site,int side) =>
             site!=null && site.SeenBy(side) ? site.Name : null;
 
@@ -50,6 +62,11 @@ namespace Siltline
                     if ((site.Position-at).sqrMagnitude < 9*9 && KnownSiteName(site,side) is string name) return name;
             foreach (var b in Map.Structures)
                 if ((b.Door-at).sqrMagnitude<2.5f || b.Contains(at)) return b.Name;
+            foreach (var town in towns)
+            {
+                int block=town.BlockAt(at);
+                if (block>=0) return town.Name+" / "+town.BlockName(block);
+            }
             return Map.Size.Grid(at);
         }
 

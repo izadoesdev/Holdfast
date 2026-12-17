@@ -152,7 +152,8 @@ namespace Siltline
             IEnumerator VictoryReplay(Group home,Group rival)
             {
                 var match=field.Game;
-                int deadline=match.Rules.Deadline;
+                // Both sides leave the truck at home. Missing two windows decides this game.
+                int deadline=match.Rules.Deadline*2/3;
                 field.Act(Action.Overview);
                 // Hold the shared clock through the trip to Main. Once admitted, the
                 // guest needs multiple 32-entry batches even at 256 ticks per frame.
@@ -205,7 +206,7 @@ namespace Siltline
                 var report=field.Game;
                 Verify(lan.Active && lan.LocalSeat==seat && report.Viewer==match.Viewer && lan.HandoverTick==pausedAt &&
                     lan.Confirmed==deadline && !lan.Paused && lan.Speed==4,"lost the seat, handover or clock");
-                Verify(report.Ticks==deadline && report.Result==Ending.Held && report.Winner==1 &&
+                Verify(report.Ticks==deadline && report.Result==Ending.AlderLost && report.Winner==-1 &&
                     report.LanFingerprint()==frozen,"winning frame changed");
                 if (!host) { VerifyReplay(home); VerifyReplay(rival); }
                 Debug.Log($"LAN {role} victory replay tick {report.Ticks}, winner {report.Winner}, hash {frozen:X8}");

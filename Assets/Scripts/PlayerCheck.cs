@@ -304,7 +304,9 @@ namespace Siltline
             {
                 int side=army.Side;
                 var units=game.Sections(side);
-                Require(units.Count==3 && units[0].Role==Role.Line && units[1].Role==Role.Line && units[2].Role==Role.Hauler
+                bool assault=game.Rules.Mode==BattleMode.Breakthrough && side==1;
+                Require(units.Count==(assault ? 4 : 3) && (!assault || units[3].Role==Role.Line) &&
+                    units[0].Role==Role.Line && units[1].Role==Role.Line && units[2].Role==Role.Hauler
                     ? null : $"Incorrect starting roster on {game.Map.Layout.Name} for side {side}");
             }
         }
@@ -729,12 +731,28 @@ namespace Siltline
                 foreach (var step in CheckBattleMenus(mouse)) yield return step;
                 foreach (var mode in new[]{BattleMode.Holdout,BattleMode.Breakthrough})
                 {
-                    field.Restart(new MatchRules(mode,1));
-                    for (int i=0;i<1200;i++) field.Game.Tick();
+                    field.Restart(new MatchRules(mode,5));
                     yield return null;
                     yield return null;
-                    Require(field.Menu==Panel.Report ? null : "Missing report");
-                    Save(lens,target,mode==BattleMode.Holdout?"Victory":"Defeat");
+                    Save(lens,target,mode+"Opening");
+                    field.Act(Action.ToggleScore);
+                    yield return null;
+                    yield return null;
+                    Require(hud.HasPanelControl(Action.Town,0) && hud.HasPanelControl(mode==BattleMode.Holdout ?
+                        Action.LocateBase : Action.Town,mode==BattleMode.Holdout ? 0 : 3) ? null : "Missing "+mode+" objectives");
+                    Save(lens,target,mode+"Orders");
+                    field.Act(Action.Back);
+                    field.Act(Action.Chart);
+                    yield return null;
+                    yield return null;
+                    Require(hud.ExpandedMap ? null : "Missing "+mode+" map");
+                    Save(lens,target,mode+"Map");
+                    field.Act(Action.Chart);
+                    while (field.Game.Winner==0 && field.Game.Ticks<field.Game.Rules.Deadline) field.Game.Tick();
+                    yield return null;
+                    yield return null;
+                    Require(field.Menu==Panel.Report && field.Game.Winner==-1 ? null : "Idle player won "+mode+" or missed report");
+                    Save(lens,target,mode+"Defeat");
                     field.Act(Action.Confirm);
                     yield return null;
                     if (field.Menu==Panel.Loading) Save(lens,target,"Loading");
@@ -4336,6 +4354,18 @@ namespace Siltline
             Save(lens,target,"TrainingRadio");
             yield return PressKey(UnityEngine.InputSystem.Key.M);
             Require(hud.ExpandedMap && hud.ShowsTraining ? null : "Capture lesson missing on the map");
+            var second=training.SuggestedSquad();
+            Require(second!=null && second!=squad && flag.Owner==0 ? null : "One squad claimed the whole town or no relief suggested");
+            field.Act(Action.Group,second.Id);
+            yield return null;
+            Point(mouse,hud.ControlCenter(Action.TownLabel,0));
+            yield return null;
+            PressRight(mouse,hud.ControlCenter(Action.TownLabel,0));
+            yield return null;
+            Point(mouse,field.Pointer);
+            yield return null;
+            Require(second.Issued>0 && flag.Contains(second.Destination) &&
+                flag.BlockAt(second.Destination)!=flag.BlockAt(squad.Destination) ? null : "Follow-up order missed the second block");
             field.Act(Action.Guide);
             field.Act(Action.Training,0);
             Require(hud.ExpandedMap && hud.ShowsTraining ? null : "Resuming the capture lesson closed the map");
@@ -9113,11 +9143,20 @@ namespace Siltline
         // The camera check ends the battle on the spot.
         internal void DeclareWinner(int side) => Result=side>0 ? Ending.BasesTaken : side<0 ? Ending.BasesLost : Ending.None;
 
-        internal void StageTownContest()
+        internal Vector2 StageTownContest()
         {
             while (Ticks%20!=19 && Winner==0) Tick();
-            StageCheck(-1,Role.Line,Towns[0].Center);
-            Tick();
+            var town=Towns[0];
+            for (int i=0;i<Town.BlockCount;i++)
+            {
+                var block=town.Block(i);
+                if (block.Scoring!=Viewer || block.Empty) continue;
+                var at=town.BlockCenter(i);
+                StageCheck(-1,Role.Line,at);
+                Tick();
+                return at;
+            }
+            throw new System.InvalidOperationException("Missing live defenders in "+town.Name);
         }
 
         internal void FinishTownCheck()
@@ -9127,8 +9166,8 @@ namespace Siltline
             // staffing the next three. Keep capture and scoring live.
             for (int i=0;i<=3;++i)
             {
-                StageCheck(1,Role.Line,Towns[i].Center,"Post "+i);
-                StageCheck(1,Role.Guard,Towns[i].Center+Vector2.left*6,"Relief "+i);
+                StageCheck(1,Role.Line,Towns[i].BlockCenter(0),"Post "+i);
+                StageCheck(1,Role.Guard,Towns[i].BlockCenter(2),"Relief "+i);
             }
             while (Winner==0 && Ticks<20*(Rules.TownTarget+120)) Tick();
         }

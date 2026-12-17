@@ -114,8 +114,6 @@ namespace Siltline
         bool PreviewingBattle => play.AtTitle || play.Menu is Panel.Setup or Panel.Lan;
         int BriefingSide => PreviewingBattle ? play.Lan.LocalSide : Game.Viewer;
         Color32 BriefingTint(int side) => side==BriefingSide ? friendlyMark : OpponentTint(side,BriefingSide,accent);
-        static bool DefendsBase(BattleMode mode,int side) =>
-            side==1 && mode==BattleMode.Holdout || side==-1 && mode==BattleMode.Breakthrough;
         string ArmyLabel(MatchRules rules,int side) => Join(MatchRules.TeamName(side),"  /  ",FactionName(rules.FactionFor(side)));
         string YourArmy(MatchRules rules) => Join("You command ",ArmyLabel(rules,play.Lan.LocalSide));
         static readonly string[] armyInitials=new string[4];
@@ -138,7 +136,7 @@ namespace Siltline
                 var p=Skirmish.Home(layout,side);
                 var center=new Vector2(box.x+box.width*p.x/layout.Size.Width,box.yMax-box.height*p.y/layout.Size.Height);
                 var color=BriefingTint(side);
-                if (setup && (rules.Mode==BattleMode.Conquest || DefendsBase(rules.Mode,side)))
+                if (setup && (rules.Mode==BattleMode.Conquest || rules.Mode==BattleMode.Holdout && side==1))
                 {
                     float pulse=Mathf.Repeat(play.MenuTime*.55f,1);
                     Dot(center,36+pulse*46,Fade(white,.9f*(1-pulse)),true);
@@ -157,17 +155,31 @@ namespace Siltline
                         left+(setup?26:24),top+9,setup?18:17,paper,Type.Heavy,max:setup?176:169);
                 }
             }
-            if (!rules.Towns) return;
             var district=Town.District(layout);
-            for (int i=0;i<district.Length;++i)
+            Vector2 Pin(Vector2 at) => new(box.x+box.width*at.x/layout.Size.Width,box.yMax-box.height*at.y/layout.Size.Height);
+            int count=rules.TownCount(layout);
+            if (rules.Deadline>0)
             {
-                var place=district[i];
-                var center=new Vector2(box.x+box.width*place.point.x/layout.Size.Width,
-                    box.yMax-box.height*place.point.y/layout.Size.Height);
+                var goal=Pin(rules.Mode==BattleMode.Holdout ? layout.home : district[district.Length-1].point);
+                for (int i=0;i<(rules.Mode==BattleMode.Holdout ? 1 : count-1);i++)
+                {
+                    var from=Pin(district[i+rules.FirstTown].point);
+                    var direction=(goal-from).normalized;
+                    var end=goal-direction*16;
+                    Trace(from,end,Fade(amber,.75f),2);
+                    ArrowHead(end,direction,amber,7);
+                }
+            }
+            for (int i=0;i<count;++i)
+            {
+                var place=district[i+rules.FirstTown];
+                var center=Pin(place.point);
+                bool goal=rules.Mode==BattleMode.Breakthrough && i==count-1;
+                if (goal) Dot(center,30,white,true);
                 Dot(center,16,ink);
                 int owner=PreviewingBattle ? 0 : Game.Towns[i].Owner;
-                Dot(center,10,setup ? amber : OwnerTint(owner),ring:!setup && owner==0);
-                if (setup) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
+                Dot(center,10,setup || goal ? amber : OwnerTint(owner),ring:!setup && owner==0);
+                if (setup || rules.Deadline>0) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
             }
         }
 
@@ -256,23 +268,31 @@ namespace Siltline
 
         const string Season="HIGH DESERT";
 
-        string Objective(MatchRules rules,Vale layout)
-        {
-            if (rules.Deadline==0 || BriefingSide==1) return rules.Objective;
-            return DefendsBase(rules.Mode,BriefingSide) ? "Hold FOB Thorn until time runs out." : "Take FOB Alder before time runs out.";
-        }
+        string Objective(MatchRules rules,Vale layout) => rules.ObjectiveFor(BriefingSide);
 
-        string ObjectiveDetail(MatchRules rules,Vale layout)
+        string ObjectiveDetail(MatchRules rules,Vale layout) => rules.Mode switch
         {
-            if (rules.Towns)
-                return Join("Each uncontested town scores 1/s. Hold three for ",Minutes(rules.TownTarget/3),".");
-            if (rules.Mode==BattleMode.Conquest)
-                return rules.TeamCount>2 ? "Rival armies contest each other at a base. Use O to cycle their yards." :
-                    "You can retake a lost base while you still hold another.";
-            return DefendsBase(rules.Mode,BriefingSide)
-                ? Join("You lose if ",MatchRules.TeamName(BriefingSide)," falls. Take all enemy FOBs to win early.")
-                : "You lose if time expires or your last FOB falls.";
-        }
+            BattleMode.TownControl=>"Hold at least two blocks and lead the town for +1/s.",
+            BattleMode.Holdout=>"Three pickup windows. A guard on foot must cover the truck.",
+            BattleMode.Breakthrough=>"Hold one block in Quarry, Salt Market or Kilns.",
+            _=>Phrase("A forward base buys {0}s to retake headquarters.",Force.RallySeconds)
+        };
+
+        string FirstOrder(MatchRules rules) => rules.Mode switch
+        {
+            BattleMode.TownControl=>"Select two squads. Right-click a town name.",
+            BattleMode.Holdout=>BriefingSide==1 ? "Stop the truck and guard inside West Wells." : "Block the road from West Wells to Alder.",
+            BattleMode.Breakthrough=>BriefingSide==1 ? "Leave a squad on your route to East Gate." : "Defend the eastern streets of East Gate.",
+            _=>"Right-click a rival yard to send infantry."
+        };
+
+        string ModeTip(MatchRules rules) => rules.Mode switch
+        {
+            BattleMode.TownControl=>Phrase("Two fit soldiers in one squad hold a block in {0}s.",Town.Seconds),
+            BattleMode.Holdout=>"Stop within 20 m of Alder to deliver a group.",
+            BattleMode.Breakthrough=>"Reach the two eastern blocks on foot.",
+            _=>Phrase("Infantry take an empty yard in {0}s. Raids halt recruits.",Site.CaptureSeconds)
+        };
 
         // Use the printed survey while the real terrain is still being built.
         // The four sections follow the builder, regardless of frame rate.
@@ -450,7 +470,7 @@ namespace Siltline
                 "The host picks each faction. AI runs unclaimed armies.",
                 "Use F5 to scan again or paste the host's address."),
             ("Training",29,Picture(Role.Line),"Learn in a battle",
-                "Learn to play guides you to your first flag.",
+                "Learn to play guides you through taking a town.",
                 "Follow the gold marks. You give every order.",
                 "Use F1 → Training to practise steps you skipped."),
             ("Building",Glyph(Works.Trench),Art(Works.Trench).picture,"Draw your trench",
@@ -1068,9 +1088,8 @@ namespace Siltline
             Code(Join(Number(layout.Size.Width)," x ",Number(layout.Size.Height)," m"),map.xMax,map.y-27,quiet,14,Align.Right);
             Block(map.x,y+447,map.width,1,steel);
             Text("First orders",map.x,y+474,21,white,Type.Heavy);
-            Text("Click a squad. Right-click the ground to move.",map.x,y+505,18,paper,max:map.width);
-            Text(rules.Towns ? "Right-click a town name to send infantry to its flag." :
-                "Right-click a building to send infantry inside.",map.x,y+532,18,paper,max:map.width);
+            Text(FirstOrder(rules),map.x,y+505,18,paper,max:map.width);
+            Text(ModeTip(rules),map.x,y+532,18,paper,max:map.width);
             Text("M opens the map. Home returns to your base.",map.x,y+567,17,quiet,max:map.width);
             for (int i=0;i<setupModes.Length;i++)
             {
@@ -1240,18 +1259,13 @@ namespace Siltline
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
             Text(lan?YourArmy(Game.Rules):play.Training.BattleResult,r.xMax-30,r.y-78,20,calm,Type.Heavy,Align.Right);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
-            string ending=lan && Game.Rules.Deadline==0 ? Join(MatchRules.TeamName(Game.Winner),Game.Rules.Towns ?
-                Phrase(" won with {0} points.",Game.Score(Game.Winner)) : " is the last army with a base.") :
-                Game.Viewer==-1 ? ThornEnding : Game.Result switch
+            string ending=Game.Rules.Mode switch
             {
-                Ending.TownsWon => $"Your company won the race to {Game.Rules.TownTarget} points.",
-                Ending.TownsLost => $"The rival won the race to {Game.Rules.TownTarget} points.",
-                Ending.BasesTaken => "All enemy FOBs have fallen.",
-                Ending.BasesLost => "Your last FOB has fallen.",
-                Ending.AlderLost => "FOB Alder fell before the deadline.",
-                Ending.ThornTaken => "FOB Thorn was taken in time.",
-                Ending.Held => "You held FOB Alder until the deadline.",
-                _ => "Time expired with FOB Thorn still standing."
+                BattleMode.TownControl=>$"{MatchRules.TeamName(Game.Winner)} won with {Game.Score(Game.Winner)} points.",
+                BattleMode.Holdout=>$"{Game.Evacuated} of 2 groups reached Alder from West Wells.",
+                BattleMode.Breakthrough=>Game.Result==Ending.ThornTaken ? "Alder crossed East Gate with a route open." :
+                    !Game.RouteOpen ? "Alder had no open route at the deadline." : "Thorn stopped the crossing at East Gate.",
+                _=>MatchRules.TeamName(Game.Winner)+" is the last army in command."
             };
             Text(ending,r.x+35,r.y+76,24,paper,max:multi?525:590);
             if (Game.Rules.Towns)
@@ -1309,19 +1323,6 @@ namespace Siltline
             Button(new Rect(r.center.x-119,r.yMax-76,204,46),"New battle",Action.Setup);
             Button(new Rect(r.center.x+99,r.yMax-76,238,46),"Rematch    [Enter]",Action.Confirm,true);
         }
-
-        // Endings are named from FOB Alder's side; a LAN player on Thorn reads them from theirs.
-        string ThornEnding => Game.Result switch
-        {
-            Ending.TownsWon => $"FOB Alder's company won the race to {Game.Rules.TownTarget} points.",
-            Ending.TownsLost => $"Your force won the race to {Game.Rules.TownTarget} points.",
-            Ending.BasesTaken => "Your last FOB has fallen.",
-            Ending.BasesLost => "All enemy FOBs have fallen.",
-            Ending.AlderLost => "You took FOB Alder before the deadline.",
-            Ending.ThornTaken => "FOB Thorn fell before the deadline.",
-            Ending.Held => "FOB Alder held until the deadline.",
-            _ => "You held FOB Thorn until time ran out."
-        };
 
         // Three columns, read top to bottom. Keep each input beside the context in which it works.
         static readonly (string group,(string keys,string action)[] rows)[] controls =
@@ -1460,8 +1461,7 @@ namespace Siltline
             Border(map,steel);
             Text(Objective(rules,layout),x,y+427,22,white,Type.Heavy,max:width);
             Text(ObjectiveDetail(rules,layout),x,y+456,18,paper,max:width);
-            Text(rules.Towns ? Phrase("Hold a neutral flag with infantry for {0}s.",Town.Seconds) :
-                Phrase("Infantry take an undefended base in {0} seconds.",Site.CaptureSeconds),x,y+481,18,paper,max:width);
+            Text(ModeTip(rules),x,y+481,18,paper,max:width);
 
             float left=x+width+46,span=box.xMax-left;
             Block(left-23,y,1,box.height,steel);
@@ -1476,8 +1476,7 @@ namespace Siltline
             }
             Tip("Look around","Pan with WASD, zoom with the wheel and turn with Q/E. Home shows your base.");
             Tip("Give an order","Click a squad or drag a box. Right-click to move. Portraits only inspect.",
-                rules.Towns ? "Click a flag by the score to look. Right-click to send infantry." :
-                "Right-click an enemy base to send infantry. Keep yours defended.");
+                FirstOrder(rules));
             Tip("Supplies and recruits","Supplies opens the supply map. Delivery shows your main base.",
                 "People opens Recruit. Slots opens Units when the roster is on.");
             Tip("Build","Press Z, choose a card and click a green site. Check the cost and time.",

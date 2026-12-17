@@ -115,11 +115,8 @@ namespace Siltline
             sectors=new Person[Columns*Rows];
             occupants=new byte[sectors.Length];
             nearbySides=new byte[sectors.Length];
-            if (rules.Towns)
-            {
-                towns=new Town[Town.District(layout).Length];
-                for (int i=0;i<towns.Length;++i) towns[i]=new Town(Map,i);
-            }
+            towns=new Town[rules.TownCount(layout)];
+            for (int i=0;i<towns.Length;++i) towns[i]=new Town(Map,i+rules.FirstTown);
             var camp = layout.home;
             var other = Map.Size.Mirror(camp);
             Company = new Force(1,camp,"FOB Alder",-17,layout.OpenCountry,rules.FactionFor(1),Map.Size);
@@ -145,8 +142,7 @@ namespace Siltline
             }
             InitExtraPictures();
             WarmNetwork();
-            resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed,towns,
-                rules.Mode==BattleMode.Holdout ? rules.Minutes : 0);
+            resident = new Commander(Rival,layout.relays,Map.Structures,Map,seed,rules.Towns ? towns : null);
             foreach (var f in sides)
             {
                 f.Supplies=rules.Supplies;
@@ -160,28 +156,40 @@ namespace Siltline
             {
                 var home=f.Sites[0];
                 Map.AddHub(new TrenchHub(home.Plan,home.Position,home.Yaw,f.Side,home,main:true));
-                // The two squads can split up or ride together in the loaded truck.
-                void DeployOpening(Role role)
+                void DeployOpening(Role role,Vector2? front=null)
                 {
-                    if (!FindBay(f,role,out var at))
+                    if (!FindBay(f,role,out var at,front))
                         throw new System.InvalidOperationException($"No clear starting space for {role} at {home.Name}");
                     Add(f.Side,role,NextCall(f,role),at);
                 }
-                DeployOpening(Role.Line);
-                DeployOpening(Role.Line);
-                DeployOpening(Role.Hauler);
+                // Timed missions start in the field. Every reinforcement still comes from a real base.
+                if (rules.Mode==BattleMode.Holdout)
+                {
+                    DeployOpening(Role.Line,Wells.Center+(f==Company ? new Vector2(-33,-66) : new Vector2(87,66)));
+                    DeployOpening(Role.Line,f==Company ? null : Wells.Center+new Vector2(-98,45));
+                    DeployOpening(Role.Hauler);
+                }
+                else if (rules.Mode==BattleMode.Breakthrough)
+                {
+                    var muster=towns[1].Center+new Vector2(-105,-45);
+                    DeployOpening(Role.Line,f==Company ? muster : EastGate.Center+new Vector2(60,68));
+                    DeployOpening(Role.Line,f==Company ? muster : towns[1].Center+new Vector2(95,45));
+                    DeployOpening(Role.Hauler,f==Company ? muster : null);
+                    if (f==Company) DeployOpening(Role.Line,muster);
+                }
+                else
+                {
+                    DeployOpening(Role.Line);
+                    DeployOpening(Role.Line);
+                    DeployOpening(Role.Hauler);
+                }
             }
             OpeningCount=Company.Count;
-            var goal=layout.OpenCountry ? "flag" : "town";
             foreach (var f in sides)
             {
                 var desk=Desk(f.Side);
-                if (rules.Towns) desk.LogAt(0,$"Infantry ready. Right-click a {goal} to send them.");
-                else if (rules.Versus) desk.LogAt(0,$"{f.Sites[0].Name} ready. {rules.Objective}");
-                else if (f==Company)
-                {
-                    desk.LogAt(0,"FOB Alder ready. The resident force holds FOB Thorn in the northeast.");
-                }
+                if (rules.Towns) desk.LogAt(0,"Send two squads to different blocks. Lead the town to score.");
+                else desk.LogAt(0,rules.ObjectiveFor(f.Side));
             }
         }
 
@@ -715,8 +723,6 @@ namespace Siltline
         Commander companyAI;
         internal int CompanyCheckpoints => companyAI?.Secured ?? 0;
         internal Commander CompanyAI => companyAI;
-        // The company defends Alder in Holdout, in a duel or after a LAN
-        // handover; only Thorn's attacker plays against the clock.
         internal void EnableDuel()
         {
             companyAI=resident.Opponent(Company);
@@ -746,7 +752,10 @@ namespace Siltline
         {
             if (review) desk.ReviewPending=false;
             long t = Timings.Now;
-            planner.Think(desk,Ticks,planEconomy:periodic,reviewField:review);
+            if (Rules.Mode==BattleMode.Holdout)
+                planner.ThinkHoldout(desk,Ticks,Wells,force==Company ? EvacuationTruck : -1,periodic,review,EvacuationDelivered);
+            else planner.Think(desk,Ticks,planEconomy:periodic,reviewField:review,
+                crossing:Rules.Mode==BattleMode.Breakthrough ? towns : null);
             t = Timings.Lap(Timings.Part.Planning,t);
             foreach (var d in planner.Orders)
             {
@@ -884,14 +893,9 @@ namespace Siltline
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211; }
             void Real(float v) => Mix(System.BitConverter.SingleToInt32Bits(v));
             Mix(Ticks); Mix(Winner); Mix((int)seed);
-            if (Rules.Towns)
-            {
-                foreach (var f in sides) Mix(Score(f.Side));
-                foreach (var town in towns)
-                {
-                    Mix(town.Owner); Mix(town.Claimant); Mix(town.Claim); Mix(town.Contested?1:0); Mix(town.Scoring); Mix(town.VacantSeconds);
-                }
-            }
+            var objectives=LanHash.Start;
+            ObjectiveState(ref objectives);
+            Mix(unchecked((int)objectives.Value));
             foreach (var f in sides)
             {
                 if (f.Air.Ticket!=0)
@@ -1020,16 +1024,58 @@ namespace Siltline
         internal StepSample WalkingSample;
 #endif
 
-        int LastBase()
+        internal Town Wells => towns[0];
+        internal Town EastGate => towns[towns.Length-1];
+        internal bool IsGate(Town town) => Rules.Mode==BattleMode.Breakthrough && town==EastGate;
+        internal int CaptureTowns => Rules.Towns ? towns.Length : Rules.Mode==BattleMode.Breakthrough ? towns.Length-1 : 0;
+        internal int AcrossGate { get; private set; }
+        internal bool RouteOpen
         {
-            int survivor=0;
+            get
+            {
+                for (int i=0;i<towns.Length-1;i++) if (towns[i].RouteHeld) return true;
+                return false;
+            }
+        }
+
+        // The gate is a crossing, not another flag to capture. Troops must
+        // still be on the far side when the route is open.
+        Ending BreakThrough()
+        {
+            for (int i=0;i<towns.Length-1;i++) towns[i].Sample(people);
+            int previous=AcrossGate;
+            AcrossGate=0;
+            foreach (var group in blue)
+            {
+                int through=0;
+                foreach (var p in group.People)
+                    if (Town.CanHold(p) && EastGate.BeyondGate(p.Position) && ++through==2)
+                    {
+                        ++AcrossGate;
+                        break;
+                    }
+            }
+            if (previous!=AcrossGate)
+                foreach (var force in sides)
+                    Desk(force.Side).LogAt(Ticks,$"East Gate / {AcrossGate} of 2 squads across",true,EastGate.Center);
+            if (AcrossGate>=2 && RouteOpen) return Ending.ThornTaken;
+            return Ticks>=Rules.Deadline ? Ending.Expired : Ending.None;
+        }
+
+        int LastCommand()
+        {
+            int survivor=0,count=0;
             foreach (var force in sides)
             {
-                if (force.Bases==0) continue;
-                if (survivor!=0) return 0;
+                bool overrun=force.OverrunAt>=0;
+                if (!force.InCommand(Ticks)) continue;
+                if (!overrun && force.OverrunAt>=0)
+                    Desk(force.Side).LogAt(Ticks,"Headquarters lost. Retake it within 90 seconds.",true,force.Yard);
                 survivor=force.Side;
+                count++;
             }
-            return survivor;
+            // Simultaneous losses leave the field open for a recapture.
+            return count==1 ? survivor : 0;
         }
 
         public void Tick()
@@ -1074,12 +1120,12 @@ namespace Siltline
             // Captures and timed objectives settle on the same one-second boundary.
             if (Ticks%20==0)
             {
-                if (Rules.Towns) ScoreTowns();
-                if (sides.Length==2)
-                    Result=Rules.Resolve(Ticks,Company,Rival,CompanyScore,RivalScore);
+                if (Rules.Mode==BattleMode.Holdout) Result=Evacuate();
+                else if (Rules.Mode==BattleMode.Breakthrough) Result=BreakThrough();
                 else
                 {
-                    winningSide=Rules.Towns ? TownWinner() : LastBase();
+                    if (Rules.Towns) ScoreTowns();
+                    winningSide=Rules.Towns ? TownWinner() : LastCommand();
                     if (winningSide!=0) Result=Rules.Towns
                         ? (winningSide==1 ? Ending.TownsWon : Ending.TownsLost)
                         : (winningSide==1 ? Ending.BasesTaken : Ending.BasesLost);
