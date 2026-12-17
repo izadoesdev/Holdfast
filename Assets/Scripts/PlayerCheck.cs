@@ -944,6 +944,13 @@ namespace Siltline
                     yield return Click(mouse,hud.ControlCenter(Action.SettingsPage,page));
                     Require(prefs.Page==page && field.Menu==Panel.Options?null:"Cannot reach "+prefs.Pages[page].name);
                     Save(lens,target,"Settings"+prefs.Pages[page].name);
+                    if (prefs.Rows.Contains(prefs.Modifier))
+                    {
+                        yield return Click(mouse,hud.ControlCenter(Action.Guide));
+                        Require(field.Menu==Panel.Guide && field.GuidePage==1 ? null : "Controls did not open shortcuts");
+                        yield return PressKey(UnityEngine.InputSystem.Key.F1);
+                        Require(field.Menu==Panel.Options && prefs.Page==page ? null : "Lost control settings on return");
+                    }
                     int[] defaults=Array.ConvertAll(prefs.Rows,row=>row.Value);
                     if (prefs.Rows.Contains(prefs.Combat))
                     {

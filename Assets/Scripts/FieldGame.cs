@@ -52,6 +52,7 @@ namespace Siltline
         public Panel Menu => dialogs.Count==0 ? Root : dialogs.Peek();
         internal bool AtTitle => Root==Panel.Main;
         internal int GuidePage { get; private set; }
+        internal bool ControlSettings => Menu==Panel.Options && Prefs.Rows==Prefs.Controls;
         internal Training Training { get; private set; }
         public MatchRules Setup { get; private set; }
         internal Preferences Prefs { get; private set; }
@@ -1424,7 +1425,8 @@ namespace Siltline
                 else if (Menu==Panel.Options)
                 {
                     int step=(k.downArrowKey.wasPressedThisFrame?1:0)-(k.upArrowKey.wasPressedThisFrame?1:0);
-                    if (step!=0) Act(Action.SettingsPage,(Prefs.Page+step+Prefs.Pages.Length)%Prefs.Pages.Length);
+                    if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
+                    else if (step!=0) Act(Action.SettingsPage,(Prefs.Page+step+Prefs.Pages.Length)%Prefs.Pages.Length);
                 }
                 else if (enter)
                 {
@@ -2476,7 +2478,10 @@ namespace Siltline
                     if (Lan.Active) Lan.ChangeSpeed(speed);
                     else soloSpeed=speed;
                     break;
-                case Action.Guide: Push(Panel.Guide); break;
+                case Action.Guide:
+                    if (ControlSettings) GuidePage=1;
+                    Push(Panel.Guide);
+                    break;
                 case Action.GuidePage: if ((uint)id<3) GuidePage=id; break;
                 case Action.Menu: Push(Panel.Pause); break;
                 case Action.Options: Push(Panel.Options); break;

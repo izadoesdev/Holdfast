@@ -185,7 +185,7 @@ namespace Siltline
             Modifier=Toggle("ModifierOrders","Ctrl / Cmd click","Treat Ctrl or Command plus left click as a right-click order.");
 
         internal readonly (string name,Preference[] rows)[] Pages;
-        internal readonly Preference[] Video,Graphics;
+        internal readonly Preference[] Video,Graphics,Controls;
         internal static readonly string[] PresetNames={"Low","Medium","High","Ultra"};
         // Choice indices in Graphics order. Presets leave screen mode, UI and
         // color calibration alone. Derive the highlight from the actual values.
@@ -226,6 +226,7 @@ namespace Siltline
             Video=Application.platform==RuntimePlatform.WebGLPlayer ?
                 new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats};
             Graphics=new[]{Textures,ShadowMap,Distance,Scenery,Foliage,Particles};
+            Controls=new[]{DoubleClick,Drag,Modifier};
             Pages=new[]
             {
                 ("Video",Video),
@@ -233,7 +234,7 @@ namespace Siltline
                 ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast}),
                 ("Audio",new[]{Mute,Volume,Combat,Effects,Voices,Chatter,Selection,Orders,Errors,Results}),
                 ("Camera",new[]{Pan,Zoom,Turn,Boost,Invert,Anchor}),
-                ("Controls",new[]{DoubleClick,Drag,Modifier}),
+                ("Controls",Controls),
                 ("Interface",new[]{HudScale,Motion,Tips,Hints,Roster,Radio,Notices,Clock}),
                 ("Gameplay",new[]{StartPaused,FocusPause,Fast,FogOfWar,Diagnostics})
             };

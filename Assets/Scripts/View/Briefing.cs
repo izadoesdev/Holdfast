@@ -63,7 +63,8 @@ namespace Siltline
             var r=new Rect((w-width)/2,(h-572)/2,width,572);
             PanelPlate(new Rect(r.x-30,r.y-34,r.width+60,r.height+64),ink);
             bool settings=play.Menu==Panel.Options;
-            Button(new Rect(r.xMax-166,r.y,166,46),settings?"Field guide":"Back    [Esc]",settings?Action.Guide:Action.Back,!settings);
+            string help=play.ControlSettings?"Shortcuts   F1":"Field guide   F1";
+            Button(new Rect(r.xMax-166,r.y,166,46),settings?help:"Back    [Esc]",settings?Action.Guide:Action.Back,!settings);
             Block(r.x,r.y+61,r.width,1,steel);
             if (settings) Settings(r);
             else Guide(r);
