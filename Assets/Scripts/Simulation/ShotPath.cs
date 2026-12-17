@@ -52,9 +52,12 @@ namespace Siltline
 
         internal static float PoseRadiusSquared(Structure b) => (b.Half+Vector2.one*2).sqrMagnitude;
 
-        internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,List<Structure> candidates=null)
+        internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,
+            List<Structure> candidates=null,List<Person> hulls=null)
         {
             var path=new ShotPath { Time=1, Point=to, Bend=bend };
+            if (hulls!=null)
+                foreach (var vehicle in hulls) path.CheckHull(map,vehicle,from,to);
             path.Find(map,from,to,candidates ?? map.ShotCandidates(from.Ground(),to.Ground()),from,to);
             return path;
         }

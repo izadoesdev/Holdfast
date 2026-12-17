@@ -1071,8 +1071,13 @@ namespace Siltline.Editor
             Check(candidates.Contains(edge) && !candidates.Contains(far),"missed a rotated chassis corner or included a remote tank");
             edge.Wound(false,game.Ticks);
             Check(game.ShotHulls(corner,at).Contains(edge),"fresh wreck vanished from the reverse query");
+            var start=edge.Position.World(4);
+            var end=edge.Position.World(.1f);
+            ShotPath Drop() => ShotPath.Toss(game.Map,start,end,default,hulls:game.ShotHulls(edge.Position,edge.Position));
+            var hit=Drop();
+            Check(hit.Contact==edge && hit.Normal==Vector3.up && hit.Point.y>2,"falling grenade missed a wreck roof");
             edge.Scrapped=true;
-            Check(!game.ShotHulls(at,corner).Contains(edge),"scrapped wreck stayed solid within a tick");
+            Check(!game.ShotHulls(at,corner).Contains(edge) && Drop().Passed,"scrapped wreck stayed solid within a tick");
         }
 
         static void InterveningHull(Vale flat,Vector2 at)
