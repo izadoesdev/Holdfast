@@ -107,11 +107,8 @@ class Workwear:
         if role=="Medic":
             with option(h,"Face",range(len(FACES))):
                 # Close-fitting rescue helmet with a rubber lip and a brow cross.
-                garment(h,[(0,1.66,.002,.12,.147),(0,1.673,.001,.127,.153),
-                           (0,1.68,-.004,.122,.146)],"elastic",kit.n(12))
-                crown([(0,1.675,-.005,.124,.149),(0,1.688,-.008,.125,.148),
-                       (0,1.729,-.008,.12,.143),(0,1.772,-.006,.105,.124),
-                       (0,1.796,-.004,.08,.092)],"linen")
+                headwear(h,kit,"Rescue")
+                panel(h,(0,1.793,-.004),.096,.092,role,rotation(90))
                 panel(h,(0,1.709,-.159),.064,.06,role,rotation(7),"linen")
         elif role=="Engineer":
             with option(h,"Face",range(len(FACES))):
