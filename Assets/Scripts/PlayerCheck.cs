@@ -5466,8 +5466,16 @@ namespace Siltline
                 p.Previous=p.Position=center+right*(1+i*.9f)+north*(i%2==0 ? 0 : 2);
                 p.Facing=-right;
             }
-            field.Rig.Frame(center+right*1.8f,12);
-            for (int i=0;i<12;i++) yield return null;
+            bool close=Flag("-cinematic");
+            using var film=DetailFilm.Open(lens,target,close ? "BurstClose" : "BurstField");
+            var focus=center+right*1.8f;
+            if (film!=null && !close) field.Rig.Center(focus,true);
+            else field.Rig.Frame(focus,12);
+            for (int i=0;i<(film==null ? 12 : 30);i++)
+            {
+                yield return null;
+                if (film!=null) yield return film.Record();
+            }
             Save(lens,target,"BurstBefore");
             var subject=squad.People[0];
             var shot=StageBurst(game,subject,subject.Position-right,right);
@@ -5475,7 +5483,7 @@ namespace Siltline
             for (int frame=0;frame<360 && age<64;frame++)
             {
                 yield return null;
-                yield return posed;
+                yield return film?.Record() ?? posed;
                 int now=game.Ticks-shot.LandingTick;
                 bool visible=field.View.HasPressureFront(shot.LandingTick);
                 if (now<0)
@@ -5507,6 +5515,13 @@ namespace Siltline
             Require(age>=64 ? null : "Blast replay did not advance");
             Require(!field.View.HasPressureFront(shot.LandingTick) ? null : "Pressure front never settled");
             Save(lens,target,"BurstAfter");
+            // The smoke keeps moving after the pressure front has settled.
+            if (film!=null)
+                for (int i=0;i<6*Time.captureFramerate;i++)
+                {
+                    yield return null;
+                    yield return film.Record();
+                }
         }
 
         // Isolate the receiving vehicle from firing flashes. Stage the
