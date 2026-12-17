@@ -94,6 +94,10 @@ namespace Siltline
         readonly List<Tile> changed = new List<Tile>();
         readonly List<Tile> ahead = new List<Tile>();
         readonly Dictionary<Vector2Int, List<Batch>> plants = new Dictionary<Vector2Int, List<Batch>>();
+        readonly Dictionary<Vector2Int, PlantBlock> plantBlocks = new();
+        readonly List<List<Batch>> visiblePatches = new();
+        List<Batch>[] patches;
+        uint[] visibleBits;
         readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
         static readonly int[] naturalTriangles = Triangles(Size,Size), fineTriangles = Triangles(Edges,Edges);
@@ -151,6 +155,14 @@ namespace Siltline
             // Whole metres (inclusive) to recompute, when Pending.
             public int X0, Z0, X1, Z1;
             public bool Pending, Fine;
+        }
+
+        sealed class PlantBlock
+        {
+            public const int Side=4;
+            public readonly List<int> Patches=new(Side*Side);
+            public Bounds Bounds;
+            public bool InFrame;
         }
 
         sealed class Batch
@@ -406,7 +418,29 @@ namespace Siltline
                 kind.Visible=new Matrix4x4[kind.Count];
                 kind.Count=0;
             }
+            IndexPlants();
             Trenches.Update();
+        }
+
+        // Only the finished patch bounds include both shadow margins and tall crowns.
+        void IndexPlants()
+        {
+            patches=new List<Batch>[plants.Count];
+            visibleBits=new uint[(plants.Count+31)/32];
+            visiblePatches.Capacity=plants.Count;
+            int index=0;
+            foreach (var pair in plants)
+            {
+                var key=pair.Key/PlantBlock.Side;
+                var bounds=pair.Value[0].Bounds;
+                if (!plantBlocks.TryGetValue(key,out var block))
+                    plantBlocks.Add(key,block=new PlantBlock { Bounds=bounds });
+                else block.Bounds.Encapsulate(bounds);
+                block.Patches.Add(index);
+                patches[index++]=pair.Value;
+            }
+            // Allow for rounding when the union is stored as centre and extents.
+            foreach (var block in plantBlocks.Values) block.Bounds.Expand(.01f);
         }
 
         // A seamless density mask in the directional light's plane. It shades
@@ -733,10 +767,22 @@ namespace Siltline
             if (count!=field.Width/Size*(field.Height/Size))
                 throw new System.InvalidOperationException($"Incomplete landscape: {count} ground tiles");
 
-            // Compare cached roots with a fresh pass after travel or excavation.
+            foreach (var block in plantBlocks.Values)
+            foreach (int index in block.Patches)
+            {
+                var bounds=patches[index][0].Bounds;
+                if (!block.Bounds.Contains(bounds.min) || !block.Bounds.Contains(bounds.max))
+                    throw new System.InvalidOperationException($"Scenery extends outside its block at {bounds.center}");
+            }
+
+            // Compare cached patches and roots with a fresh pass after travel or excavation.
             if (plantView.size==0) return;
-            var visible=plants.Values.Where(group=>GeometryUtility.TestPlanesAABB(planes,group[0].Bounds))
-                .SelectMany(group=>group).Where(batch=>batch.Kind.InRange(plantDetail)).ToLookup(batch=>batch.Kind);
+            var expected=plants.Values.Where(group=>GeometryUtility.TestPlanesAABB(planes,group[0].Bounds)).ToArray();
+            if (!expected.SequenceEqual(visiblePatches) ||
+                !expected.SequenceEqual(plants.Values.Where(group=>group[0].InFrame)))
+                throw new System.InvalidOperationException("Scenery patches disagree with the camera or draw order");
+            var visible=expected.SelectMany(group=>group)
+                .Where(batch=>batch.Kind.InRange(plantDetail)).ToLookup(batch=>batch.Kind);
             foreach (var kind in kinds.Values)
             {
                 if (kind.Tree && plantView.size<Cutaway) continue;
@@ -1389,14 +1435,7 @@ namespace Siltline
             {
                 plantView=view;
                 GeometryUtility.CalculateFrustumPlanes(camera,planes);
-                foreach (var groups in plants.Values)
-                {
-                    var patch=groups[0];
-                    bool visible=GeometryUtility.TestPlanesAABB(planes,patch.Bounds);
-                    if (visible==patch.InFrame) continue;
-                    patch.InFrame=visible;
-                    foreach (var batch in groups) batch.Kind.Dirty=true;
-                }
+                UpdatePatches();
             }
             bool collect=false;
             foreach (var kind in kinds.Values)
@@ -1410,15 +1449,46 @@ namespace Siltline
             if (collect) Collect(camera);
         }
 
+        void UpdatePatches()
+        {
+            bool membershipChanged=false;
+            foreach (var block in plantBlocks.Values)
+            {
+                bool overlaps=GeometryUtility.TestPlanesAABB(planes,block.Bounds);
+                // Visit a departing block once to retire its visible patches.
+                if (!overlaps && !block.InFrame) continue;
+                block.InFrame=overlaps;
+                foreach (int index in block.Patches)
+                {
+                    var groups=patches[index];
+                    var patch=groups[0];
+                    bool visible=overlaps && GeometryUtility.TestPlanesAABB(planes,patch.Bounds);
+                    if (visible==patch.InFrame) continue;
+                    patch.InFrame=visible;
+                    visibleBits[index/32]^=1u<<(index%32);
+                    membershipChanged=true;
+                    foreach (var batch in groups) batch.Kind.Dirty=true;
+                }
+            }
+            if (!membershipChanged) return;
+            // Spatial neighbours need not be adjacent in the original draw order.
+            visiblePatches.Clear();
+            for (int word=0;word<visibleBits.Length;word++)
+            {
+                uint bits=visibleBits[word];
+                for (int i=word*32;bits!=0;i++,bits>>=1)
+                    if ((bits&1)!=0) visiblePatches.Add(patches[i]);
+            }
+        }
+
         void Collect(Camera camera)
         {
             float size=plantView.size, width=plantView.width;
             // Ease the inspection cutaway closed in world metres. Scenery
             // quality must not change which trunks hide a selected unit.
             float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));
-            foreach (var groups in plants.Values)
+            foreach (var groups in visiblePatches)
             {
-                if (!groups[0].InFrame) continue;
                 foreach (var batch in groups)
                 {
                     var kind = batch.Kind;
