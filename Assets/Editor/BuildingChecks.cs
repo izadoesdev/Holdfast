@@ -202,8 +202,14 @@ namespace Siltline.Editor
                 (edge-house.Window(closer)).sqrMagnitude<=p.RangeSquared,"covered target prevented an in-range rifle shot");
             p.Step(map,++tick);
             Require(p.Relief==closer && house.Holders[old]==p && !p.CanShoot,"lost the claim or fired while moving");
+            team.DirectFire(tick,hold:true);
+            for (int i=0;i<100 && p.Post==old;i++) p.Step(map,++tick);
+            house.Census();
+            Require(house.Inside==3 && house.Side==team.Side && p.Post==closer && !p.AtPost && !p.CanShoot &&
+                house.Holders[old]==null && house.Holders[closer]==p,"hold fire broke the window handoff");
+            team.DirectFire(tick);
             for (int i=0;i<200 && !p.AtPost;i++) p.Step(map,++tick);
-            Require(p.AtPost && p.Post==closer && p.Target==null && Choose(edge)<0,
+            Require(p.AtPost && p.Post==closer && p.NextCheck==tick+1 && p.Target==null && Choose(edge)<0,
                 "moved again or acquired a target from the order alone");
         }
 
@@ -504,6 +510,27 @@ namespace Siltline.Editor
             Require(p.Target==null && !pose.Aiming && !pose.Firing,"guard carried a shot into the hall");
             p.Return();
             WalkUntil(()=>p.AtPost);
+
+            // Replace a close street target on the descent. The new view is
+            // already covered by the reserved terrace, one flight back up.
+            var normal=house.Facing(roof);
+            p.Team.DirectFire(tick,new Sighting(41,tick,"Street",house.Port(0)+normal*2,-normal,Role.Line));
+            WalkUntil(()=>p.Lift<Structure.RoofLevel-.6f);
+            int lower=p.Relief;
+            Require(lower>=0 && house.Storey(lower)==0 && house.Holders[roof]==p,"missed the lower firing position");
+            p.Team.DirectFire(tick,new Sighting(42,tick,"Road",point,-normal,Role.Line));
+            WalkUntil(()=>p.Lift==Structure.Upstairs);
+            Require(p.Post==roof && p.Relief<0 && house.Holders[lower]==null && !p.AtPost,"passed the turn for a replaced target");
+            WalkUntil(()=>p.Lift>Structure.Upstairs+.4f);
+            var rear=house.Center-normal*30;
+            p.Team.DirectFire(tick,new Sighting(43,tick,"Rear",rear,normal,Role.Line));
+            WalkUntil(()=>p.Lift==Structure.RoofLevel);
+            Require(!p.AtPost && house.Holders[roof]==null && house.Holders[p.Post]==p && house.IsRoof(p.Post) &&
+                house.Faces(p.Post,rear),"missed the new approach at the roof landing");
+            roof=p.Post;
+            WalkUntil(()=>p.AtPost);
+            Require(p.Post==roof && p.NextCheck==tick+1 && p.Target==null,"replacement skipped a stair or granted a lock");
+            p.Team.DirectFire(tick);
 
             var goal=house.Door+Vector2.down*8;
             Require(p.Accept(map,goal,2),"exit rejected");

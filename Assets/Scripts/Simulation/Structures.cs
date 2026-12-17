@@ -727,6 +727,7 @@ namespace Siltline
             bool needsLauncher=!directed && p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
             bool watching=Covers(p,p.Post);
             if (watching && (!needsLauncher || InRange(p,p.Post))) return -1;
+            if (directed && p.Relief>=0 && Holders[p.Relief]==null && Covers(p,p.Relief)) return p.Relief;
             int changing=0, covering=0, sameSide=0;
             for (int i=0;i<Holders.Length;i++)
             {
@@ -1307,9 +1308,12 @@ namespace Siltline
         void BeginRound(int other)
         {
             int junction=0;
-            while (junction+1<reached && junction+1<Building.Steps(other)-1 &&
+            int last=Mathf.Min(Building.Steps(Post),Building.Steps(other))-1;
+            while (junction<reached && junction+1<last &&
                 Building.Step(Post,junction+1)==Building.Step(other,junction+1) &&
                 Building.Rise(Post,junction+1)==Building.Rise(other,junction+1)) ++junction;
+            hall.Clear();
+            rise.Clear();
             Retrace(junction);
             // Remain on holding duty: a round isn't a new march order.
             relief=other;
@@ -1338,6 +1342,10 @@ namespace Siltline
             return null;
         }
 
+        bool CanChangeWatch(int tick) =>
+            Building.CanAdapt && Health==Condition.Fit && PostedAt==null && Team.Work==null && Target==null &&
+            (!Ducked || tick>=alarmUntil) && Strain<.3f && tick>=FireUntil && tick>=ThrowUntil;
+
         void Watch(Battlefield map,int tick)
         {
             var outward=Building.Facing(Post);
@@ -1354,8 +1362,7 @@ namespace Siltline
                 42*Mathf.Clamp(Mathf.Sin(phase*(2*Mathf.PI/period))*1.35f,-1,1);
             float angle=Vector2.SignedAngle(outward,Facing);
             Facing=Rotate(outward,Mathf.MoveTowardsAngle(angle,turn,ahead ? 9 : 5));
-            if (!Building.CanAdapt || Health!=Condition.Fit || PostedAt!=null || Team.Work!=null || Target!=null ||
-                (Ducked && tick<alarmUntil) || Strain>=.3f || tick<FireUntil || tick<ThrowUntil) return;
+            if (!CanChangeWatch(tick)) return;
             if (report.HasValue)
             {
                 if (tick<nextResponse) return;
@@ -1394,6 +1401,19 @@ namespace Siltline
                 rise.RemoveAt(0);
                 // An exit includes the current waypoint and ends at the door.
                 reached = exiting ? hall.Count-1 : relief>=0 || Meeting ? reached-1 : reached+1;
+                // Reconsider a directed shot at a junction or landing, never halfway up a flight.
+                bool turning=hall.Count==0 ? relief>=0 : vertical!=0;
+                if (turning && Duty==Duty.Holding && !Meeting && !exiting && CanChangeWatch(tick) &&
+                    DirectedTarget is Sighting order)
+                {
+                    int other=Building.Response(this,map,(order.Position,order.Stats,order.Facing));
+                    if (other>=0 && other!=relief) BeginRound(other);
+                    else if (other<0 && relief>=0)
+                    {
+                        relief=-1;
+                        Way(reached+1);
+                    }
+                }
                 if (hall.Count > 0) return;
                 if (relief>=0)
                 {
