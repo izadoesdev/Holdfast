@@ -474,7 +474,11 @@ namespace Siltline
             ("Updates",46,Picture(Role.Workshop),"Smaller downloads",
                 "The game reuses matching data from your installed copy.",
                 "It chooses the download with the fewest bytes left.",
-                "Choose Install and restart when you're ready.")
+                "Choose Install and restart when you're ready."),
+            ("Transport",Insignia(Role.Warden),Picture(Role.Warden),"Move squads by vehicle",
+                "Select infantry and right-click a parked vehicle.",
+                "Wait for the squad to board, then drive to cover.",
+                "Choose Unload or press Shift+U to get everyone out.")
         };
 
         internal int NewsIndex { get; private set; }
@@ -1325,7 +1329,8 @@ namespace Siltline
                 ("J / C","Find stray / regroup infantry"),
             }),
             ("Give orders",new[] {
-                ("Right-click","Move, occupy, help or target"),
+                ("Right-click","Move, board, occupy, help or target"),
+                ("Shift+U","Stop and unload passengers"),
                 ("Right-drag","Set arrival direction"),
                 ("P then left-click","Force target on a visible enemy"),
                 ("/","Toggle hold fire"),

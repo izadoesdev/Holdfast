@@ -48,6 +48,7 @@ namespace Siltline
                 }
                 ref readonly var call=ref entry.Packet;
                 h.Add(call.Id); h.Add(call.Number); h.Add(call.At); h.Add(call.LeaderSlot);
+                if (call.Riding>=0) h.Add(call.Riding);
                 h.Order(call.Accepted); h.Add((int)call.Reply);
                 h.Add(call.Safe); h.Add(call.Surrendered); h.Add(call.Working); h.Add(call.Paused);
                 h.Add(call.OnMission); h.Add(call.MissionTarget); h.Add(call.MissionAim);
@@ -303,6 +304,7 @@ namespace Siltline
             internal void Status(in PersonReport report)
             {
                 Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
+                if (report.Aboard) Add(true);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
                 Add(report.Building); Add(report.Post); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
                 Add((int)report.Stance); Add(report.Strain); Add(report.Pinned); Add(report.UnderFire);
@@ -360,6 +362,10 @@ namespace Siltline
                 Add(g.Issued); Add(g.Acknowledged); Add(g.ReportedAt); Add(g.Position); Add(g.Destination);
                 Add(g.Garrison); Add(g.Present); Add(g.Dead); Add(g.Busy); Add(g.EnRoute); Add((int)g.Reply);
                 Add(g.OnMission); Add(g.MissionTarget); Add(g.MissionAim);
+                if (s.Riding!=null || g.Riding!=null || g.Boarding!=null)
+                {
+                    Add(s.Riding?.Id ?? -1); Add(g.Riding?.Id ?? -1); Add(g.Boarding?.Id ?? -1);
+                }
                 Add(g.Contact); Add(g.UnderFire); Add(g.PinnedDown); Add(g.LastFireReport);
                 Order(g.Details); Order(s.Accepted);
                 if (s.AwaitingOrder(g) && g.PendingMove is { } move)

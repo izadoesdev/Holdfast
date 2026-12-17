@@ -73,7 +73,7 @@ namespace Siltline
                 var g=desk.Units[s.Id];
                 int cost=(s.Stats.Cost+s.Stats.Members-1)/s.Stats.Members;
                 if (f.Learned(Tech.Cadre)) cost=Mathf.RoundToInt(cost*(100-f.Bonus(Tech.Cadre))/100f);
-                var vacancy=!s.Wiped && !s.Safe && !s.Isolated && g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost
+                var vacancy=s.Riding==null && g.Boarding==null && !s.Wiped && !s.Safe && !s.Isolated && g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost
                     ? Vacancy(s,g) : null;
                 var site=vacancy==null ? null : ReplacementSite(f,s,radius);
                 // A different vacancy or accepted order cannot inherit time

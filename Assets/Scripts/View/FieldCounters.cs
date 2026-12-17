@@ -205,7 +205,7 @@ namespace Siltline
                 // Zero is a real cluster root. Only inherit a grid from a prior plate.
                 t.Previous = t.Rect.width==0 ? -1 : t.Cluster;
                 t.Cluster = -1;
-                if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) { t.Known = t.Shown = false; continue; }
+                if (!OnMap(g)) { t.Known = t.Shown = false; continue; }
                 var centre = Centre(g,ref t);
                 bool fresh = !t.Known || (t.World-centre).sqrMagnitude > 64;
                 t.World = fresh ? centre : Vector3.Lerp(t.World,centre,settle);

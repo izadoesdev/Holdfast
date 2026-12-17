@@ -406,7 +406,7 @@ namespace Siltline
         }
 
         bool Current(int tick) => tick>=0 && (uint)(Game.Ticks-tick)<=ReportLife;
-        bool Current(Group g) => g.LostAt<0 && !g.Safe && Current(g.ReportedAt);
+        bool Current(Group g) => g.LostAt<0 && OnMap(g) && Current(g.ReportedAt);
         bool Current(Sighting report) => Current(report.At);
 
         bool RivalNode(int index,bool command)

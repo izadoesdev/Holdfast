@@ -344,6 +344,14 @@ namespace Siltline
                 LogAt(now,$"{g.Call} / Contact restored",true,report.AtPoint,report.At);
                 Net?.Restored(g, now);
             }
+            var riding=report.Riding<0 ? null : Units[report.Riding];
+            if (g.Riding!=riding)
+            {
+                LogAt(now,riding!=null ? $"{g.Call} aboard {riding.Call}" : $"{g.Call} dismounted",false,report.AtPoint,report.At);
+                g.Riding=riding;
+            }
+            if (riding!=null || report.Safe || report.Number==g.Issued && report.Reply is (OrderReply.Refused or OrderReply.Unreachable))
+                g.Boarding=null;
             g.SetReports(report.People,fromRadio);
             g.LeaderSlot=report.LeaderSlot;
             g.Position = report.AtPoint;
@@ -383,7 +391,7 @@ namespace Siltline
 
     internal readonly struct RollCall
     {
-        public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead, LeaderSlot;
+        public readonly int Id, Number, At, Wounded, Present, Garrison, Held, Dead, LeaderSlot, Riding;
         public readonly OrderDetails Accepted;
         internal readonly EntryReport Entry;
         public readonly OrderReply Reply;
@@ -398,6 +406,7 @@ namespace Siltline
         public RollCall(Section s, int tick, bool fieldStation=false, PersonReport[] buffer=null)
         {
             FieldStation = fieldStation;
+            Riding=s.Riding?.Id ?? -1;
             At = tick;
             Id = s.Id;
             var leader=s.Leader;
@@ -431,7 +440,7 @@ namespace Siltline
             {
                 var member = s.People[i];
                 if (GarrisonName==null && member.Inside) GarrisonName=member.Building.Name;
-                var p = member == leader || s.Safe || s.Wiped ? new PersonReport(member,tick) : s.LocalReports[i];
+                var p = member == leader || s.Safe || s.Wiped || s.Riding!=null ? new PersonReport(member,tick) : s.LocalReports[i];
                 People[i] = p;
                 if (p.Entry.Active && p.Entry.Building==s.Garrison?.Id && (!Entry.Active || p.Entry.At>Entry.At))
                     Entry=p.Entry;
@@ -626,7 +635,7 @@ namespace Siltline
             for (int i = 0; i < s.People.Length; ++i)
             {
                 var person = s.People[i];
-                if (person == s.Leader || s.Safe || s.Wiped) continue;
+                if (person == s.Leader || s.Safe || s.Wiped || s.Riding!=null) continue;
                 float gap = Mathf.Min(1,Vector2.Distance(person.Position,s.Position)/50);
                 int lag = Mathf.RoundToInt((4+gap*34+person.Strain*11)/(s.Radio+1)*(1-s.Bonus(Tech.RollCalls)/100f));
                 var entry = Enqueue(now+lag);

@@ -605,7 +605,7 @@ namespace Siltline
             float margin = (w.Line ? w.Plan.Width*.5f : 0)+2.5f;
             foreach (var p in people)
             {
-                if (p.Inside || p.Team.Safe || (!p.Team.Stats.Human && !p.Mobile) || w.Away(p.Position) > margin) continue;
+                if (p.Inside || p.Aboard || p.Team.Safe || (!p.Team.Stats.Human && !p.Mobile) || w.Away(p.Position) > margin) continue;
                 var travel = p.Team.Stats.Travel;
                 if (Map.Routes.Free(p.Position,travel)) continue;
                 if (!Map.Routes.Nearest(p.Position,travel,out var free,8)) continue;

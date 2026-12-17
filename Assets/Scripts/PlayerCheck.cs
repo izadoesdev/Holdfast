@@ -746,6 +746,8 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.DownArrow);
                 Require(hud.NewsIndex==8 ? null : "Cannot advance to update notes");
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
+                Require(hud.NewsIndex==9 ? null : "Cannot advance to transport notes");
+                yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
                 Require(hud.NewsIndex==0 ? null : "Notes did not wrap to highlights");
                 yield return Escape();
                 Require(field.Menu==Panel.Main ? null : "Notes lost the title menu");

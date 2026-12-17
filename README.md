@@ -294,6 +294,11 @@ card for scheduled deliveries. [Free Towns](#free-towns) have a smaller roster.
 Union and Frontier have a Reaper Drone card that opens Recon research until
 they unlock flights.
 
+**Move infantry by vehicle.** Select your squads and right-click a parked
+transport. The starting supply truck fits two full infantry squads.
+Wait for **Aboard**, drive to cover, then press **Shift+U** to stop and unload.
+[See passenger capacities and boarding controls](MANUAL.md#carrying-infantry).
+
 Field units reserve supplies, people and a unit slot. Convoy trucks use supplies
 and people without taking a unit slot. Flights spend supplies on dispatch.
 Right-click a unit card to cancel your last matching manual order.

@@ -178,4 +178,97 @@ namespace Siltline
             nextCall=new TrafficCall(caller,driver,tick);
         }
     }
+
+    public sealed partial class Skirmish
+    {
+        // Three files off the rear or either flank. Keep the rows outside
+        // the actual chassis, including the overhang on a long truck.
+        static Vector2 TransportPoint(Section vehicle,int face,int file,int row)
+        {
+            var hull=vehicle.Leader;
+            var half=Routes.WreckSize(vehicle.Role);
+            var normal=face==0 ? -hull.Facing : Vector2.Perpendicular(hull.Facing)*(face==1 ? 1 : -1);
+            float edge=face==0 ? half.x : half.y;
+            return hull.Position+normal*(edge+1.1f+row*1.5f)+Vector2.Perpendicular(normal)*(Production.Spread(file)*1.5f);
+        }
+
+        bool TransportClear(Section vehicle,Vector2 point)
+        {
+            var start=vehicle.Position;
+            if (!Map.PassableGoal(point,Travel.Foot) || !Map.Routes.OpenSegment(start,point,Travel.Foot)) return false;
+
+            // Sweep to the landing, using current poses even before the next traffic snapshot.
+            var middle=(start+point)*.5f;
+            var axis=(point-start).normalized;
+            float radius=BodyGap*.5f;
+            var half=new Vector2((point-start).magnitude*.5f+radius,radius);
+            bool Blocks(Role role,Vector2 at,Vector2 facing) =>
+                Routes.Gap(half,axis,Routes.WreckSize(role),facing,middle-at)<=0;
+
+            foreach (var other in vehicles)
+                if (other.Team!=vehicle && other.HullPresent(Ticks) &&
+                    Blocks(other.Team.Role,other.Position,other.Facing)) return false;
+            foreach (var side in sides)
+            {
+                var truck=side.Inbound;
+                if (truck.Visible && Blocks(Role.Hauler,truck.Position,truck.Direction)) return false;
+                foreach (var site in side.Sites)
+                    if (!site.Lost && site.Run is { } run && (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)) &&
+                        Blocks(Role.Hauler,run.Position,run.Facing)) return false;
+            }
+            return true;
+        }
+
+        internal bool TransportDoor(Section vehicle,Vector2 from,out Vector2 door)
+        {
+            door=default;
+            float best=float.PositiveInfinity;
+            for (int face=0;face<3;face++)
+            for (int file=0;file<3;file++)
+            {
+                var point=TransportPoint(vehicle,face,file,0);
+                float distance=(point-from).sqrMagnitude;
+                if (distance>=best || !TransportClear(vehicle,point) || !Map.Routes.Reachable(from,point,Travel.Foot)) continue;
+                door=point;
+                best=distance;
+            }
+            return best<float.PositiveInfinity;
+        }
+
+        internal bool ExitSpots(Section vehicle,Section squad,System.Span<Vector2> spots,bool emergency)
+        {
+            int count=0;
+            foreach (var p in squad.People)
+                if (p.Health!=Condition.Dead) ++count;
+            if (count==0) return false;
+
+            // The preceding squad may have stepped out since the last crowd grid was built.
+            bool Taken(Vector2 point)
+            {
+                foreach (var p in people)
+                    if (p.Team.Stats.Human && !p.Aboard && !p.Inside && !p.Team.Safe && !p.Recovered &&
+                        (p.Position-point).sqrMagnitude<Battlefield.SlotGapSquared) return true;
+                return false;
+            }
+
+            // Try every close exit before looking farther from a wreck.
+            System.Span<Vector2> free=stackalloc Vector2[count];
+            int placed=0;
+            for (int band=0;band<(emergency ? 2 : 1);band++)
+            for (int face=0;face<3;face++)
+            for (int row=0;row<3;row++)
+            for (int file=0;file<3;file++)
+            {
+                var point=TransportPoint(vehicle,face,file,band*3+row);
+                if (!TransportClear(vehicle,point) || Taken(point)) continue;
+                free[placed++]=point;
+                if (placed<count) continue;
+                int next=0;
+                foreach (var p in squad.People)
+                    if (p.Health!=Condition.Dead) spots[p.Slot]=free[next++];
+                return true;
+            }
+            return false;
+        }
+    }
 }

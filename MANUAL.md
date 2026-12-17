@@ -173,6 +173,32 @@ Press **X** to hold position and clear queued work. This cancels the
 move without interrupting recovery. A new order releases the unit.
 [More about units](README.md#watching-the-units).
 
+### Carrying infantry
+
+Select one or more squads and **right-click a parked friendly vehicle** on
+the field, on the map or in the roster. The vehicle card shows occupied
+seats and how many people are on their way. Squads board together in
+selection order as space allows. Finish casualty care first. A new move
+order for a squad cancels its reservation.
+
+| Vehicle | Passenger seats |
+|---|---:|
+| Free Towns command bus | 18 |
+| Supply truck | 12 |
+| Infantry support vehicle | 8 |
+| Carrier, utility pickup or radio relay | 6 |
+| Ambulance or workshop | 4 |
+
+Tanks and excavators carry only their crews. End a supply route before
+loading a truck. Wait for **Aboard** before driving away. Click a passenger
+squad in the roster to select its vehicle. Passengers cannot fire, spot
+enemies or capture ground from inside.
+
+Drive to cover and choose **Unload** or press **Shift+U**. The driver
+stops first. Each squad needs space at the rear or sides. If a squad
+stays aboard, move to open ground and try again. Survivors of a wreck
+try to get out under suppression.
+
 ## Building and digging
 
 Press **Z** for **Build → Base**. Press it again for **Defence**.
@@ -514,6 +540,8 @@ cards. **Num** means the numeric keypad.
 | / | Armed units | Toggle hold fire without stopping movement. |
 | Shift+P | Armed units | Clear the fire order and return to automatic fire. |
 | Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
+| Right-click | Infantry selected | Board a parked friendly vehicle. |
+| Shift+U | Transport selected | Stop and unload passengers. |
 | Right-drag | Open ground or trench | Set the direction on arrival. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
 | Shift+Right-click | Ground or map | Run to the destination. |

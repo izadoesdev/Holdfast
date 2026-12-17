@@ -269,7 +269,7 @@ namespace Siltline
             }
             foreach(var g in Units)
             {
-                if(g.Safe || g.ReportedAt<0 || g.Archived(Game.Ticks)) continue;
+                if (!OnMap(g)) continue;
                 bool picked=CounterPicked(g.Id);
                 Vector2 p=MapPoint(g.Position);
                 if(g.ActiveOrder && (picked || ExpandedMap))
@@ -350,11 +350,11 @@ namespace Siltline
                 return;
             }
             foreach(var g in Units)
-                if(!g.Safe && !g.Archived(Game.Ticks) && g.ActiveOrder && g.Course.Count>0)
+                if (OnMap(g) && g.ActiveOrder && g.Course.Count>0)
                     Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart,CounterPicked(g.Id));
             foreach(var g in Units)
             {
-                if(g.Safe || g.ReportedAt<0 || g.Archived(Game.Ticks)) continue;
+                if (!OnMap(g)) continue;
                 var p=MapPoint(g.Position);
                 var activity=Activity(g);
                 Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g.Role),CounterPicked(g.Id)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
@@ -644,7 +644,8 @@ namespace Siltline
             return first<=last;
         }
 
-        internal bool CanMark(Group g) => !g.Safe && g.ReportedAt>=0 && g.Id<play.View.VisibleGroups;
+        bool OnMap(Group g) => !g.Safe && g.Riding==null && g.ReportedAt>=0 && !g.Archived(Game.Ticks);
+        internal bool CanMark(Group g) => OnMap(g) && g.Id<play.View.VisibleGroups;
         internal bool ShowWideOrder(Group g) => play.Hovered==g || g.Pending || Game.Ticks-g.OrderedAt<60;
 
         void WideOrder(Group g,Rect bounds,bool picked)
@@ -1273,7 +1274,7 @@ namespace Siltline
             }
             foreach (var g in Units)
             {
-                if(g.ReportedAt<0 || g.Safe || g.Id>=play.View.VisibleGroups) continue;
+                if (!CanMark(g)) continue;
                 if (near>.01f && g.ActiveOrder && g.Course.Count>0 && CounterPicked(g.Id))
                 {
                     var p=g.Course[g.Course.Count-1];
@@ -1342,7 +1343,7 @@ namespace Siltline
             System.Array.Clear(garrisons,0,Buildings.Count);
             foreach (var g in Units)
             {
-                if (g.Safe || g.ReportedAt<0) continue;
+                if (!OnMap(g)) continue;
                 var entry=g.Entry;
                 if (g.Ready && entry.Active && entry.Building<Buildings.Count && entry.At>=garrisons[entry.Building].entry.At)
                     garrisons[entry.Building].entry=entry;

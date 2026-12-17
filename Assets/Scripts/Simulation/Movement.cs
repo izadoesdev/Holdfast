@@ -37,7 +37,7 @@ namespace Siltline
         public readonly float Storey;
         public readonly bool Ducked, Exposed;
         internal readonly Vigil Vigil;
-        internal readonly bool CrossingDoor;
+        internal readonly bool CrossingDoor, Aboard;
 
         internal Motion(Person actor, float fraction, int tick, bool forView=false)
         {
@@ -76,6 +76,7 @@ namespace Siltline
             DamageTick = human ? -1 : actor.DamageTick;
             Wear = human ? 0 : Dead ? 1 : Mathf.Clamp01((float)actor.Injuries/Profile.Durability(actor.Team.Role));
             Recovered=actor.Recovered || actor.WreckExpired(tick);
+            Aboard=actor.Aboard;
             Indoors=actor.Inside;
             CrossingDoor=actor.CrossingDoor;
             bool mobile = actor.Mobile;
@@ -751,6 +752,7 @@ namespace Siltline
             for (int i=0; i<people.Count; ++i)
             {
                 var a = people[i];
+                if (a.Aboard) continue;
                 // A new footprint can also catch a walker halfway along an
                 // existing path. Resolve penetration before interpolation.
                 if (terrainChanged && (a.Team.Stats.Human || a.Mobile) && !a.Inside && !a.Recovered && !a.Team.Safe &&
@@ -916,7 +918,7 @@ namespace Siltline
                 for (int x=-1;x<=1;x++)
                 for (var b=cells[key+row+x];b!=null;b=b.Neighbor)
                 {
-                    if (a==b || b.Inside || b.Helper==a || b.Duty==Duty.Evacuated) continue;
+                    if (a==b || b.Inside || b.Aboard || b.Helper==a || b.Duty==Duty.Evacuated) continue;
                     Vector2 delta=a.Position-b.Position;
                     float d2=delta.sqrMagnitude;
                     if (d2>5) continue;

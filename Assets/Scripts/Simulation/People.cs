@@ -117,7 +117,8 @@ namespace Siltline
         public bool Sheltered;
         internal bool InTrench;
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;
-        public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe;
+        internal bool Aboard => Team.Riding!=null && Health!=Condition.Dead;
+        public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe && !Aboard;
         internal bool CanSetPosture => Mobile && !Inside && !Pinned && patient==null && Helper==null &&
             Duty is Duty.Waiting or Duty.Moving or Duty.Returning or Duty.Holding;
         public bool Walking => cursor < steps.Count;
@@ -643,7 +644,7 @@ namespace Siltline
         // observation pass; the caller still checks sight before committing.
         internal float AidCost(Person other,float gap,int tick)
         {
-            if (gap>=256 || other.Helper!=null || other.Inside || other.Recovered || other.Team.Safe ||
+            if (gap>=256 || other.Helper!=null || other.Inside || other.Recovered || other.Aboard || other.Team.Safe ||
                 !other.Team.Stats.Human || AidDeferred(other,tick))
                 return float.PositiveInfinity;
 
@@ -690,7 +691,7 @@ namespace Siltline
 
         public void Assist(Battlefield map, Person other,Vector2? returnTo=null,int tick=0)
         {
-            if (other == null || other == this || other.Helper != null || patient != null || other.Recovered ||
+            if (other == null || other == this || other.Helper != null || patient != null || other.Recovered || other.Aboard ||
                 other.Health is Condition.Fit or Condition.Exhausted || other.Team.Safe ||
                 Building!=null || Team.Garrison!=null || Helper!=null ||
                 AidDeferred(other,tick) ||
@@ -1346,6 +1347,7 @@ namespace Siltline
         // The order that has actually reached the team. Each member still
         // learns about it through the local message for LastOrder.
         internal OrderDetails Accepted;
+        internal Section Riding;
         internal bool Holding => Accepted.Kind==Intent.Hold;
         // Delivery, local receipt and the reply to headquarters happen separately.
         internal bool AwaitingOrder(Group record) => LastReceived!=record.Issued;
@@ -1502,13 +1504,13 @@ namespace Siltline
             !p.Short && !p.Delayed && !p.UnderFire(tick) && !p.HasNews(tick) && tick>=p.DiveUntil &&
             (p.Goal-p.Position).sqrMagnitude>49;
 
-        public Person Leader => ActingLeader is { Mobile:true } ? ActingLeader : FirstMobile;
+        public Person Leader => ActingLeader is { Mobile:true } or { Aboard:true } ? ActingLeader : FirstMobile;
 
         Person FirstMobile
         {
             get
             {
-                foreach (var p in People) if (p.Mobile) return p;
+                foreach (var p in People) if (p.Mobile || p.Aboard) return p;
                 return People[0];
             }
         }

@@ -24,7 +24,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, Aid, AidSelect, BookAid, LocateAid, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -878,10 +878,12 @@ namespace Siltline
             var beforeAir=(InAir,Mode==Tool.AirStation);
             bool picking=Mode==Tool.ForceTarget;
             int beforeNetwork=Game.Ticks;
+            int beforeSelection=selectionRevision;
             if (Lan.Stage!=LanStage.Idle)
             {
                 UpdateLan();
                 if (loading!=null) return;
+                if (Game.Ticks!=beforeNetwork) RefreshSelection();
                 // A reply can replace the entire view before input. Discard
                 // presses aimed at the old controls on this frame.
                 if (InAir || airRequest!=null || Mode==Tool.AirStation) SyncAir();
@@ -918,7 +920,7 @@ namespace Siltline
             bool acceptInput = !arriving && Menu==before && focused && !focusTransition &&
                 (Root!=Panel.Field || Game.Winner==0) &&
                 (before!=Panel.Lan || beforeLan==Lan.MenuRevision) &&
-                picking==(Mode==Tool.ForceTarget) && beforeAir==(InAir,Mode==Tool.AirStation);
+                picking==(Mode==Tool.ForceTarget) && beforeAir==(InAir,Mode==Tool.AirStation) && beforeSelection==selectionRevision;
             // Acknowledge the last focused layout before Back can close it.
             if (acceptInput && Menu==Panel.WhatsNew && Updates.NewsPending && hud.HasPanelControl(Action.NewsTopic,0))
                 Updates.MarkNewsSeen();
@@ -1036,7 +1038,7 @@ namespace Siltline
             ValidateOrderTool();
             if (!InAir && !Modal && First!=null && Game.Map.Cuts.Count!=0 && !OverHud &&
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
-                 HoveredStructure==null && HoveredWork==null))
+                 HoveredStructure==null && HoveredWork==null && BoardTarget(hit)==null))
                 PreviewOccupation(aimTrench ? AimPoint : WorldMouse);
             else if (TrenchNeeded!=0)
             {
@@ -1131,16 +1133,8 @@ namespace Siltline
             }
             SimulationMs = Elapsed(ref started);
             Timings.Add(Timings.Part.Simulation,SimulationMs);
-            int selected=Selection.Count;
-            for (int i=Selection.Count-1;i>=0;i--)
-                if (Selection[i].Safe || Selection[i].Archived(Game.Ticks))
-                {
-                    if (Aiming) ReleasePointer();
-                    if (i==0) SelectedPerson=-1;
-                    Training.SelectionPruned(Selection[i]);
-                    Selection.RemoveAt(i);
-                }
-            if (Selection.Count!=selected) ValidateOrderTool();
+            RefreshSelection();
+            if (Hovered?.Riding!=null) Hovered=null;
             if (House!=null && (House.Collapsed || Modal || Minimal || Mode!=Tool.Select || First==null && !House.CanAdapt))
                 House=null;
             // A replacement takes the slot, but the old member's local view lasts until the new roll call.
@@ -1296,6 +1290,58 @@ namespace Siltline
             return result;
         }
 
+        static bool BoardingCandidate(Group g) => g.Stats.Human && g.Ready && g.Riding==null;
+
+        internal Group BoardTarget((Action action,int value) hit,bool hint=false)
+        {
+            if (Mode!=Tool.Select || Dragging || draggingMap || Aiming || House!=null || hud.SupplyOpen || Rig.Grabbing ||
+                Keyboard.current is Keyboard k && (k.shiftKey.isPressed || k.altKey.isPressed)) return null;
+            var vehicle=hit.action is (Action.Group or Action.Unit) && (uint)hit.value<Game.OwnGroups.Count
+                ? Game.OwnGroups[hit.value] : hit.action==Action.Ground ? Hovered : null;
+            return vehicle!=null && !vehicle.Stats.Human && (hint || vehicle.Stats.Seats>0) &&
+                Selection.Exists(g=>BoardingCandidate(g)) ? vehicle : null;
+        }
+
+        internal (int sent,int total,string error) BoardSquads(Group vehicle,bool issue)
+        {
+            // Reserve in selection order even when guest orders haven't reached the host.
+            int free=vehicle.Stats.Seats-Game.SeatsUsed(vehicle)-Game.SeatsReserved(vehicle);
+            int sent=0,total=0;
+            string failure=null;
+            foreach (var squad in Selection)
+            {
+                if (!BoardingCandidate(squad)) continue;
+                ++total;
+                string error=Game.BoardError(squad,vehicle);
+                if (error==null && squad.Present>free) error="Not enough seats for the whole squad";
+                if (error==null && issue) error=Order(new(Request.Board,squad){Target=vehicle}).Error;
+                if (error!=null) { failure??=error; continue; }
+                free-=squad.Present;
+                ++sent;
+            }
+            return (sent,total,failure);
+        }
+
+        void Unload()
+        {
+            int sent=0;
+            string failure=null;
+            Group carrier=null;
+            foreach (var vehicle in Selection)
+            {
+                if (vehicle.Stats.Seats<=0 || Game.SeatsUsed(vehicle)==0) continue;
+                var result=Order(new(Request.Unload,vehicle));
+                if (!result.Ok) { failure??=result.Error; continue; }
+                carrier=vehicle;
+                ++sent;
+            }
+            if (sent==0) { Result(failure ?? "Select a vehicle carrying troops",null,priority:true); return; }
+            string status=sent>1 ? $"{sent} vehicles ordered to unload" :
+                Game.SeatsUsed(carrier)==0 ? $"{carrier.Call}  /  Passengers unloaded" :
+                carrier.EnRoute ? $"{carrier.Call}  /  Stopping to unload" : $"{carrier.Call}  /  Unloading passengers";
+            Result(null,failure==null ? status : $"{status}  /  {failure}",priority:true);
+        }
+
         void OrderSupply(Site site,Group group,Group selected=null)
         {
             bool manage=selected==null && Game.Serving(site,group)!=null;
@@ -1320,7 +1366,7 @@ namespace Siltline
         // Read once before steering, dispatch in the usual order around number keys.
         readonly struct DrawerKeys
         {
-            public readonly bool Rotate,Recruit,Chart,Research,Aid,Build,Traffic;
+            public readonly bool Rotate,Recruit,Chart,Research,Unload,Aid,Build,Traffic;
 
             public DrawerKeys(Keyboard k,bool placing,bool freeTowns)
             {
@@ -1328,7 +1374,8 @@ namespace Siltline
                 Rotate=r && placing;
                 Recruit=r && !placing;
                 Chart=k.mKey.wasPressedThisFrame;
-                Research=k.uKey.wasPressedThisFrame;
+                Unload=k.uKey.wasPressedThisFrame && k.shiftKey.isPressed;
+                Research=k.uKey.wasPressedThisFrame && !Unload;
                 Aid=freeTowns && k.kKey.wasPressedThisFrame;
                 Build=k.zKey.wasPressedThisFrame;
                 Traffic=k.lKey.wasPressedThisFrame;
@@ -1473,6 +1520,7 @@ namespace Siltline
             if (k.fKey.wasPressedThisFrame) Act(Action.Frame);
             if (Mode==Tool.Select)
             {
+                if (drawers.Unload && !hud.SupplyOpen && !hud.ResearchOpen) Act(Action.Unload);
                 if (k.cKey.wasPressedThisFrame) Act(Action.Regroup);
                 if (k.jKey.wasPressedThisFrame) Act(Action.LocateStray);
                 if (k.vKey.wasPressedThisFrame && !hud.ExpandedMap && !Dragging)
@@ -1606,6 +1654,14 @@ namespace Siltline
                     if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
                     if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
                 }
+                if (BoardTarget(hit) is Group vehicle)
+                {
+                    var (sent,total,error)=BoardSquads(vehicle,issue:true);
+                    if (sent>0) Mark(vehicle.Position);
+                    string status=sent==total ? $"Boarding {vehicle.Call}" : $"{sent} of {total} squads boarding {vehicle.Call}  /  {error}";
+                    Result(sent==0 ? error : null,status,priority:true);
+                    return;
+                }
                 if (!shift && !fortify && !OverHud && !hud.SupplyOpen && CanAim() &&
                     hud.EnemyUnderPointer(out _) is VisibleEnemy target)
                 {
@@ -1615,7 +1671,11 @@ namespace Siltline
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
                 else if (hit.action == Action.Enemy) Issue(Game.Foe.Sites[hit.value].Position,shift);
-                else if (hit.action == Action.Group || hit.action == Action.Unit) Issue(Game.OwnGroups[hit.value].Position,shift);
+                else if (hit.action is Action.Group or Action.Unit)
+                {
+                    var targetGroup=Game.OwnGroups[hit.value];
+                    Issue((targetGroup.Riding ?? targetGroup).Position,shift);
+                }
                 else if (hit.action == Action.Base) Issue(Game.BasePosition(hit.value),shift);
                 else if (hit.action == Action.Outpost) Occupy(Game.Sites[hit.value].Host,fortify);
                 else if (HoveredStructure != null && (fortify || !shift || HoveredWork == null || First == null))
@@ -2323,6 +2383,7 @@ namespace Siltline
                     break;
                 case Action.Group:
                     var picked = Game.OwnGroups[id];
+                    picked=picked.Riding ?? picked;
                     if (picked.ReportedAt >= 0 && !picked.Safe)
                     {
                         bool additive = Keyboard.current != null && Keyboard.current.shiftKey.isPressed;
@@ -2732,6 +2793,9 @@ namespace Siltline
                 case Action.LocateStray:
                     LocateStray();
                     break;
+                case Action.Unload:
+                    Unload();
+                    break;
                 case Action.Halt:
                     foreach (var g in Selection) Order(new(Request.Hold,g));
                     Cancel();
@@ -2820,6 +2884,24 @@ namespace Siltline
             }
         }
 
+        void RefreshSelection()
+        {
+            int revision=selectionRevision;
+            for (int i=Selection.Count-1;i>=0;i--)
+            {
+                var group=Selection[i];
+                if (!group.Safe && !group.Archived(Game.Ticks) && group.Riding==null) continue;
+                ++selectionRevision;
+                if (Aiming) ReleasePointer();
+                if (i==0) SelectedPerson=-1;
+                Training.SelectionPruned(group);
+                if (group.Riding is Group vehicle && Game.CanOrder(vehicle) && !Selection.Contains(vehicle))
+                    Selection[i]=vehicle;
+                else Selection.RemoveAt(i);
+            }
+            if (revision!=selectionRevision) ValidateOrderTool();
+        }
+
         void Choose(Group g, bool additive)
         {
             ++selectionRevision;
@@ -2837,6 +2919,7 @@ namespace Siltline
         // second click soon after picks every unit of that kind in view.
         void Click(Group g, bool shift)
         {
+            g=g.Riding ?? g;
             float now = Time.unscaledTime;
             bool twice = !shift && g == lastClicked && now-lastClickAt < Prefs.DoubleClick.Value*.001f;
             if (twice) SelectKind(g);
@@ -2904,7 +2987,7 @@ namespace Siltline
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
                 var g = Game.OwnGroups[i];
-                if (g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) continue;
+                if (!hud.CanMark(g)) continue;
                 float size = g.Stats.Human ? 1.46f : FieldView.Radius(g)*.92f;
                 float reach = Mathf.Max(minimum, height * size / Rig.Span);
                 for (int m = 0; m < g.Reports.Length; ++m)

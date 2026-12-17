@@ -36,7 +36,7 @@ namespace Siltline
         bool Registered(Group g) => g!=null && PlayerSide(g.Side) &&
             (uint)g.Id<Desk(g.Side).Units.Count && Desk(g.Side).Units[g.Id]==g;
 
-        bool Orderable(Group g) => Winner==0 && Registered(g) && g.Ready && g.Party<0;
+        bool Orderable(Group g) => Winner==0 && Registered(g) && g.Ready && g.Party<0 && g.Riding==null && Team(g).Riding==null;
 
         public string Location(Vector2 at) => Location(at,Viewer);
 
@@ -185,6 +185,7 @@ namespace Siltline
         {
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
+            record.Boarding=null;
             // A change of assignment releases the standing purchase immediately.
             // A task performed at the current post keeps that assignment.
             bool mission=intent==Intent.Mission;
@@ -297,7 +298,7 @@ namespace Siltline
                     bool halt=intent is Intent.Hold or Intent.SupplyWait;
                     bool move=intent is Intent.Move or Intent.Supply;
                     var guide=s.Leader;
-                    if (move && posts==null) at = Alongside(s,at);
+                    if (move && posts==null && purpose!=MovePurpose.Board) at = Alongside(s,at);
                     s.Destination = halt ? guide.BrakePoint(Map.Routes) : at;
                     s.Garrison=job?.Building;
                     if (halt)

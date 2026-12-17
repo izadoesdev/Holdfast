@@ -54,7 +54,7 @@ namespace Siltline
         void StepDrone(Section s,Radio radio)
         {
             var record=Desk(s.Side).Units[s.Id];
-            bool idle=!s.AwaitingOrder(record) && s.CanScout(Ticks);
+            bool idle=record.Boarding==null && !s.AwaitingOrder(record) && s.CanScout(Ticks);
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             var previousVelocity=s.Flight==0 ? Vector2.zero : (s.DronePoint-s.PreviousDronePoint)/Step;
             s.PreviousFlight=s.Flight;

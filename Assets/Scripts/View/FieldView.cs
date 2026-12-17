@@ -1510,6 +1510,13 @@ namespace Siltline
                         continue;
                     }
                     var pose = game.FriendlyMotion(g,i,fraction);
+                    if (pose.Aboard)
+                    {
+                        Show(f,false);
+                        ResetPlacement(f);
+                        f.DisplayPoint=Sample(f,pose.Position);
+                        continue;
+                    }
                     // A vacancy stays empty until the recruit's first report.
                     ref readonly var report=ref g.Reports[i];
                     if (pose.Recovered || report.Recovered) { Show(f,false); continue; }
@@ -1647,6 +1654,16 @@ namespace Siltline
             return point.World(f.SampleNatural+Battlefield.Deformation(f.SampleWeight));
         }
 
+        static void ResetPlacement(Figure f)
+        {
+            f.Placed=false;
+            f.Distant=default;
+            f.OverviewFrame=-1;
+            f.PosedPhase=float.NegativeInfinity;
+            f.Pulse=0;
+            f.ActionUntil=0;
+        }
+
         // Cull, pick and draw against the same floor, including on first sight.
         // A storey can change without a change of horizontal position or terrain.
         Vector3 Sample(Figure f,in Motion pose,Vector2 offset=default)
@@ -1657,11 +1674,7 @@ namespace Siltline
             bool ejectedCasualty=!pose.Indoors && f is { LastRoom:>=0 } && Fallen(pose);
             if (pose.Pose!=Duty.Evacuated && (skippedExit || ejectedCasualty))
             {
-                f.Placed=false;
-                f.Distant=default;
-                f.PosedPhase=float.NegativeInfinity;
-                f.Pulse=0;
-                f.ActionUntil=0;
+                ResetPlacement(f);
                 if (ejectedCasualty) f.Hit=default;
             }
             var point=pose.Position+offset;
@@ -2296,7 +2309,7 @@ namespace Siltline
                 if (team.Isolated || team.Safe) continue;
                 foreach (var p in team.People)
                 {
-                    if (p.Recovered || p.WreckExpired(game.Ticks)) continue;
+                    if (p.Aboard || p.Recovered || p.WreckExpired(game.Ticks)) continue;
                     var enemy=new VisibleEnemy(p,fraction,game.Ticks);
                     visible.Add(enemy);
                     if (p.Helper is { } helper) revealedHelpers.Add(p.Key,helper.Key);

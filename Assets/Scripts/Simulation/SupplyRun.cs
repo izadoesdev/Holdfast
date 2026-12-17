@@ -786,7 +786,7 @@ namespace Siltline
             Registered(truck) ? truck.Supply : null;
 
         public bool CanHaul(Group truck) => Orderable(truck) && truck.Role==Role.Hauler &&
-            truck.Stats.Cargo>0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
+            truck.Stats.Cargo>0 && SeatsUsed(truck)==0 && SeatsReserved(truck)==0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
 
         // Only an explicit assignment may divert a held truck or the district office.
         internal bool AvailableTruck(Group truck,bool selected=false) =>

@@ -362,6 +362,7 @@ namespace Siltline
 
         void StepSection(Section s, Radio radio)
         {
+            if (s.Riding!=null) return;
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
             if (s.Side<0 && residentActive && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
@@ -929,6 +930,8 @@ namespace Siltline
                 foreach (var c in post.Contacts.Values) { Mix(c.Key); Mix(c.At); Real(c.Position.x); Real(c.Position.y); }
                 foreach (var g in post.Units)
                 {
+                    if (g.Boarding!=null) { Mix(-6); Mix(g.Boarding.Id); }
+                    if (g.Riding!=null) { Mix(-7); Mix(g.Riding.Id); }
                     Mix(g.Issued); Mix(g.Acknowledged); Mix(g.ReportedAt); Mix(g.Garrison); Mix(g.LeaderSlot);
                     Mix(g.Contact?1:0); Mix(g.UnderFire?1:0); Mix(g.PinnedDown?1:0); Mix(g.LastFireReport);
                     Mix(unchecked((int)LanHash.MemberReports(g.Reports)));
@@ -942,6 +945,7 @@ namespace Siltline
                         Mix(f.Sites.IndexOf(s.Replacement.Base)); Mix(s.Replacement.Key);
                         Mix(s.Replacement.Order); Mix(s.ReplacementDue);
                     }
+                    if (s.Riding!=null) { Mix(-8); Mix(s.Riding.Id); }
                     if (s.Holding) Mix(-1);
                     if (s.Surrendered) Mix(-2);
                     if (s.BreakingSince>=0) Mix(s.BreakingSince);
@@ -1052,6 +1056,7 @@ namespace Siltline
             t = Timings.Lap(Timings.Part.Resident,t);
             ResolveBodies();
             ResolveHulls();
+            MovePassengers();
             t = Timings.Lap(Timings.Part.Bodies,t);
             CombatStep();
             KeepTrenchWatch();

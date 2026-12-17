@@ -75,6 +75,8 @@ namespace Siltline
         public float Speed { get; private set; }
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
+        // Passenger places are separate from the permanent vehicle crew.
+        internal readonly int Seats;
         // The section owns orders and reports. Equipment belongs to the slot,
         // including when a replacement fills it or someone else takes command.
         internal Profile Member(int slot) => Family switch
@@ -90,7 +92,7 @@ namespace Siltline
         public static int Durability(Role role) => VehicleLibrary.Durability(role);
         public float Eye => Human ? 1.59f : 2.24f;
 
-        Profile(string name, string description, Travel travel, int members, int cost, float speed=0, int crew = 0, int cargo = 0, int relay = 0)
+        Profile(string name, string description, Travel travel, int members, int cost, float speed=0, int crew = 0, int cargo = 0, int relay = 0, int seats = 0)
         {
             Name = name;
             Description = description;
@@ -100,6 +102,7 @@ namespace Siltline
             Members = members;
             Personnel = crew > 0 ? crew : members;
             Cargo = cargo;
+            Seats = seats;
             RelayRange = relay;
             Cost = cost;
             Travel = travel;
@@ -118,15 +121,15 @@ namespace Siltline
             new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
             new Profile("Engineers", "Build, convert and fortify buildings.", Travel.Foot, 4, 55, 2.46f),
             new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 105, 2.28f),
-            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140,crew:2),
+            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 140,crew:2,seats:6),
             new Profile("Excavator", "Drag a line to commission new earthworks.", Travel.Wheel, 1, 105),
-            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,crew:2,cargo:360),
-            new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,crew:3),
-            new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,crew:2),
+            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,85,crew:2,cargo:360,seats:12),
+            new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,crew:3,seats:4),
+            new Profile("Workshop", "Park beside builders. Does not stack.", Travel.Wheel,1,115,crew:2,seats:4),
             new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,105,2.48f),
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,245,crew:4),
-            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,crew:3,cargo:120),
-            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,crew:2,relay:35),
+            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,185,crew:3,cargo:120,seats:8),
+            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,160,crew:2,relay:35,seats:6),
             new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,155,1.95f),
             new Profile("Specialists", "Mobile builders. Complete field defences faster than engineers.", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
@@ -136,7 +139,7 @@ namespace Siltline
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
         internal static readonly Profile FieldBus=new("Branik Command","Park to raise the mast.",Travel.Wheel,1,
-            Roster[(int)Role.Hauler].Cost,crew:Roster[(int)Role.Hauler].Personnel,cargo:90,relay:50) { Family=Role.Hauler, Model="FieldBus" };
+            Roster[(int)Role.Hauler].Cost,crew:Roster[(int)Role.Hauler].Personnel,cargo:90,relay:50,seats:18) { Family=Role.Hauler, Model="FieldBus" };
         internal static Profile[] SharedOrders => Roster;
         internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus }.ToArray();
 
@@ -333,7 +336,8 @@ namespace Siltline
         public int SawAt => direct?.Value.At ?? -1;
         public int HeardAt => shared?.Value.At ?? -1;
         public readonly bool Sheltered, Recovered, Running, Smoking, Pinned;
-        internal bool CanFollow => Condition!=Condition.Dead && !Recovered;
+        internal readonly bool Aboard;
+        internal bool CanFollow => Condition!=Condition.Dead && !Recovered && !Aboard;
         internal bool CanReport => CanFollow && Condition!=Condition.Unable;
         // A wounded member on the ground still has a position of their own.
         // During a carry only the helper supplies a point for field interaction.
@@ -359,6 +363,7 @@ namespace Siltline
             Position = p.Position;
             Facing = p.Facing;
             Duty = p.Duty;
+            Aboard=p.Aboard;
             Running = p.Running;
             Smoking = p.OnBreak(tick);
             Condition = p.Health;
@@ -449,7 +454,7 @@ namespace Siltline
 
     // Labels can change without changing dispatch, retry or acknowledgement.
     internal enum OrderReply : byte { Update, Acknowledged, Refused, Unreachable, Short, HeldUp }
-    internal enum MovePurpose : byte { Other, Direct, DefendBase, Attack }
+    internal enum MovePurpose : byte { Other, Direct, DefendBase, Attack, Board, Unload }
 
     // The requested and accepted orders can differ while a message travels.
     // Copy their map details together so a refusal restores the entire assignment.
@@ -656,10 +661,11 @@ namespace Siltline
         internal (bool run,Vector2 heading)? PendingMove;
         internal StaffRequest Staffing;
         internal SupplyLine Supply;
+        internal Group Boarding, Riding;
         internal int SupplyTicket;
         public bool Pending => Issued > Acknowledged;
         internal bool Holding => !Pending && Order==Intent.Hold;
-        internal bool Reserved => Holding || Staffing!=null || Supply!=null;
+        internal bool Reserved => Holding || Staffing!=null || Supply!=null || Boarding!=null || Riding!=null;
         internal bool AllowsDispatch => !Pending && !Reserved;
 
         // The same rule drives both the placement preview and automatic assignment.
@@ -727,6 +733,8 @@ namespace Siltline
                     if (people[i].Condition==Condition.Unable && people[i].Duty==Duty.Evacuated) return "Wounded in transit";
                 return "Needs aid";
             }
+            if (Riding!=null) return Label("Aboard ",Riding.Call);
+            if (Boarding!=null) return Label("Boarding ",Boarding.Call);
             if (Party>=0) return "Returning to FOB";
             if (Pending) return Purpose==MovePurpose.Direct ? Label("Sent to ",Place) : Label("Sent: ",Task);
             if (Entry.Active) return Entry.Status;

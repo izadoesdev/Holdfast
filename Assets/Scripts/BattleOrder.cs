@@ -13,7 +13,7 @@ namespace Siltline
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, Study, RemoveStudy, ClearStudies,
         Auto, Resume, CancelStudy, PrioritizeStudy, CallAir, RecallAir, Strike, RingBell, BookAid,
-        ForceTarget, HoldFire, FireAtWill
+        ForceTarget, HoldFire, FireAtWill, Board, Unload
     }
 
     internal struct Receipt
@@ -123,6 +123,8 @@ namespace Siltline
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
                 case Request.Suppress: result.Suppressing=game.ToggleSuppression(Teams); accepted=result.Suppressing!=null; break;
                 case Request.Mission: result.Error=game.FireMission(Unit,Point); break;
+                case Request.Board: result.Error=game.Board(Unit,Target); break;
+                case Request.Unload: result.Error=game.Unload(Unit); break;
                 case Request.Garrison: accepted=game.Garrison(Unit,House); break;
                 case Request.Occupy:
                     if (!game.OccupyTrench(Teams,Path,Flag,Heading))
@@ -314,6 +316,8 @@ namespace Siltline
                 case Request.ForceTarget: return Teams.Count>0 && Value>=0;
                 case Request.HoldFire: case Request.FireAtWill: return Teams.Count>0;
                 case Request.Posture: return Unit!=null && Value>=-1 && Value<=(int)Stance.Prone;
+                case Request.Board: return Unit?.Stats.Human==true && Target?.Stats.Seats>0 && Teams.Count==0;
+                case Request.Unload: return Unit?.Stats.Seats>0 && Target==null && Teams.Count==0;
                 case Request.Garrison: case Request.Fortify: return House!=null && Unit!=null;
                 case Request.Man: return House!=null;
                 case Request.Occupy: return Path!=null && Teams.Count>0;

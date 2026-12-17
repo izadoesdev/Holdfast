@@ -91,6 +91,78 @@ namespace Siltline.Editor
             Require(squad.ForcedTarget==null,"new order retained an old vehicle priority");
         }
 
+        static void Transport()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var rules=new MatchRules(BattleMode.Conquest,versus:true);
+            var a=new Skirmish(flat,rules,17);
+            var b=new Skirmish(flat,rules,17) { Viewer=-1 };
+            var park=new Vector2(25.5f,157.5f);
+            foreach (var game in new[]{a,b})
+            {
+                game.StageCheck(1,Role.Hauler,park);
+                game.StageCheck(1,Role.Line,park-Vector2.up*18);
+                game.StageCheck(1,Role.Line,park+Vector2.up*18);
+                game.StageCheck(1,Role.Engineer,park+Vector2.left*15);
+            }
+            var teams=a.Sections(1);
+            int id=teams.Count-4;
+            var truck=a.Groups[id];
+            var first=a.Groups[id+1];
+            var second=a.Groups[id+2];
+            var driver=teams[id].Leader;
+            bool Synced() => a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash();
+            void Order(BattleOrder order,bool expected=true)
+            {
+                var copy=Transfer(a,b,order);
+                var result=order.Apply(a);
+                var other=copy.Apply(b);
+                Require(result.Ok==expected && result.Error==other.Error && Synced(),
+                    $"Transport {order.Kind} at {a.Ticks} / {result.Error} / {other.Error}");
+            }
+            void Until(Func<bool> done,string step)
+            {
+                for (int i=0;i<600 && !done();i++) { a.Tick(); b.Tick(); }
+                Require(done() && Synced(),$"{step} at {a.Ticks} / {first.Activity} / {second.Activity} / {truck.Activity}");
+            }
+            var board=new BattleOrder(Request.Board,first){Target=truck};
+            Order(board);
+            Order(new(Request.Hold,first));
+            Require(a.SeatsReserved(truck)==0,"hold retained a seat reservation");
+            Order(board);
+            Order(new(Request.Board,second){Target=truck});
+            Order(new(Request.Board,a.Groups[id+3]){Target=truck},false);
+            Require(a.SeatsReserved(truck)==12 && a.SeatsUsed(truck)==0 && !a.CanHaul(truck),
+                "units boarded remotely or a loaded truck was available for dispatch");
+            Until(()=>first.Riding==truck && second.Riding==truck,"squad pickup");
+            Require(a.SeatsUsed(truck)==12 && a.SeatsReserved(truck)==0 && !a.CanOrder(first),
+                "reported riders still orderable or counted twice");
+            Order(new(Request.Move,first){Point=park},false);
+            Order(new(Request.Move,truck){Point=park+Vector2.right*22});
+            Until(()=>(driver.Position-park).sqrMagnitude>64,"drive with passengers");
+            foreach (var p in teams[id+1].People)
+                Require(p.Aboard && !p.Mobile && p.Position==driver.Position && !first.Reports[p.Slot].OnField,
+                    "a rider was left on the field");
+            Order(new(Request.Unload,truck));
+            Until(()=>first.Riding==null && second.Riding==null,"stop and dismount");
+            Require(!driver.TravelPending && a.CanOrder(first) && a.SeatsUsed(truck)==0,"unloaded in motion");
+            foreach (var p in teams[id+1].People)
+            {
+                Require(p.Mobile && a.Map.Routes.Free(p.Position,Travel.Foot),"invalid passenger exit");
+                foreach (var q in teams[id+2].People)
+                    Require((p.Position-q.Position).sqrMagnitude>=Battlefield.SlotGapSquared,"overlapping squads");
+            }
+            Until(()=>!truck.ActiveOrder,"unload acknowledgement");
+            Order(board);
+            Until(()=>first.Riding==truck,"second pickup");
+            foreach (var game in new[]{a,b})
+                game.Sections(1)[id].Leader.Wound(false,game.Ticks,damage:Profile.Durability(Role.Hauler));
+            Until(()=>first.Riding==null,"escape wreck");
+            Require(a.CanOrder(first) && teams[id+1].Leader.Strain>0,"wreck stranded passengers or caused no pressure");
+        }
+
         static void AirSupport()
         {
             var flat=Vale.Load();
@@ -837,6 +909,7 @@ namespace Siltline.Editor
             long allocations=counter.Stop();
             Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
             ForcedTarget();
+            Transport();
             AirSupport();
             DelayedMuster(vale);
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));

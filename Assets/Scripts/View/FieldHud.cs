@@ -625,6 +625,7 @@ namespace Siltline
             FieldBar();
             if (!companyHidden) Sidebar();
             if (chart.width>0) Map();
+            if (play.Prefs.Hints.Enabled && play.BoardTarget(hover,hint:true) is Group vehicle) hint=BoardHint(vehicle);
             // Coach the actual final hit rectangles, including labels displaced on the map.
             TrainingCard();
             if (ExpandedMap || ResearchOpen)

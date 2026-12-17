@@ -944,6 +944,7 @@ namespace Siltline
                     Join(Phrase("{0}s prep",seconds),source==null?null:" at ",source?.Name);
                 string description=complete ? Phrase("Deliveries every {0}s",Game.Inbound.Interval) :
                     fleet ? ConvoyHint() : UnitDescription(unit);
+                if (!fleet && unit.Seats>0) description=Join(Phrase("{0} passenger seats. ",unit.Seats),description);
                 string action=check.Error ??
                     (fleet ? "Click to upgrade the convoy" : Join("Click to queue at ",source.Name));
                 string extra=last!=null ? Join("Right-click refunds last at ",BaseLabel(last.Source)," · ",RefundAmount(last)) :
@@ -1265,7 +1266,8 @@ namespace Siltline
                 bool active = play.Selection.Contains(g);
                 var row = new Rect(x,y,width,RosterPitch);
                 bool over = Hitbox(row,Action.Group,null,g.Id);
-                if (over) hint = Join(OrderInfo(g),UnitKey(g) ? Join("  /  Press ",g.Number," to select") : "",
+                if (over) hint = g.Riding!=null ? Join(g.Call,"  /  Click to select ",g.Riding.Call) :
+                    Join(OrderInfo(g),UnitKey(g) ? Join("  /  Press ",g.Number," to select") : "",
                     "  /  Click again to locate");
                 var tint = UnitTint(g);
                 Shade(row,active||over?raised:slate,active?slate:Fade(ink,.95f));
@@ -1274,7 +1276,14 @@ namespace Siltline
                 UnitBadge(g,new Rect(row.x+9,row.center.y-11,22,22),active);
                 Icon(Insignia(g.Role),row.x+38,row.center.y-12,24,tint);
                 float space=row.width-76;
-                Text(g.Call,row.x+69,row.y+11,16,active?amber:white,Type.Heavy,max:space);
+                float nameWidth=space;
+                if (g.Stats.Seats>0 && g.Ready)
+                {
+                    string seats=SeatLabel(Game.SeatsUsed(g),g.Stats.Seats,Game.SeatsReserved(g));
+                    Text(seats,row.xMax-7,row.y+11,13,ice,align:Align.Right);
+                    nameWidth-=Length(seats,13)+8;
+                }
+                Text(g.Call,row.x+69,row.y+11,16,active?amber:white,Type.Heavy,max:nameWidth);
                 TaskSummary(g,row.x+69,row.y+28,space,14);
                 y+=RosterPitch;
             }
@@ -1291,6 +1300,11 @@ namespace Siltline
         // The reply note is dropped rather than shrinking the line where it does not fit.
         internal string TaskLine(Group g,float width,out bool waiting,float size=15)
         {
+            if (g.Riding!=null || g.Boarding!=null)
+            {
+                waiting=g.Pending;
+                return Activity(g);
+            }
             waiting=true;
             if (g.Pending)
             {
@@ -1310,9 +1324,10 @@ namespace Siltline
         void TaskSummary(Group g,float x,float y,float width,float size,Align align=Align.Left,string rounds=null)
         {
             string task=TaskLine(g,width,out bool waiting,size);
-            string alert=waiting || g.Wounded>0 ? null : StockAlert(g);
+            bool passenger=g.Riding!=null || g.Boarding!=null;
+            string alert=waiting || passenger || g.Wounded>0 ? null : StockAlert(g);
             var tint=waiting || alert!=null ? amber : g.ActiveOrder || g.Wounded>0 || g.Damaged ? UnitTint(g) : quiet;
-            Text(waiting?task:alert??rounds??task,x,y,size,tint,align:align,max:width);
+            Text(waiting || passenger ? task : alert??rounds??task,x,y,size,tint,align:align,max:width);
         }
 
         string OrderInfo(Group g)
@@ -1430,6 +1445,7 @@ namespace Siltline
         (bool hold,bool suppress,Sighting? target)? fireOrder;
         bool mixedFire;
         int orderableUnits, awaitingReplies;
+        int seats,passengers,inboundSeats;
         int? stanceChoice; // Auto is -1, a mixed selection has no highlighted choice.
         float TrenchWidth => digControls ? DigWidth+(squadControls?OccupyWidth:0) : 0;
 
@@ -1437,12 +1453,19 @@ namespace Siltline
         {
             bool summary=ShortCard;
             orderableUnits=awaitingReplies=0;
+            seats=passengers=inboundSeats=0;
             digControls=squadControls=false;
             mixedFire=false;
             foreach (var unit in play.Selection)
             {
                 if (!Game.CanOrder(unit)) continue;
                 ++orderableUnits;
+                if (unit.Stats.Seats>0)
+                {
+                    seats+=unit.Stats.Seats;
+                    passengers+=Game.SeatsUsed(unit);
+                    inboundSeats+=Game.SeatsReserved(unit);
+                }
                 if (unit.Pending) ++awaitingReplies;
                 if (!mixedFire && Game.CanDirectFire(unit))
                 {
@@ -1468,7 +1491,7 @@ namespace Siltline
             float width,height;
             if (summary)
             {
-                width=ShowMembers ? fullWidth : support ? 604 : 414+TrenchWidth;
+                width=ShowMembers || seats>0 ? fullWidth : support ? 604 : 414+TrenchWidth;
                 height=68;
             }
             else
@@ -1481,6 +1504,7 @@ namespace Siltline
             }
             if (ShowMembers) height+=MemberHeight;
             if (support) height+=SupportHeight;
+            if (seats>0) height+=OrderHeight;
             if (fireOrder.HasValue) height+=OrderHeight;
             card=new Rect(0,h-height,width,height);
         }
@@ -1491,6 +1515,11 @@ namespace Siltline
             var g = play.First;
             var r = new Rect(12,card.y+6,card.width-20,card.height-18);
             // Grow upwards so the original card and support controls stay put.
+            if (seats>0)
+            {
+                PassengerOrders(new Rect(r.x,r.y,r.width,OrderHeight));
+                r.yMin+=OrderHeight;
+            }
             if (fireOrder is { } order)
             {
                 FireOrders(new Rect(r.x,r.y,r.width,OrderHeight),order.hold,order.suppress,order.target);
@@ -1520,6 +1549,50 @@ namespace Siltline
             TextLink(key,"Close",Action.ToggleUnit,0,quiet,"Hide unit details");
             if (play.Selection.Count>1) Several(r,key);
             else Unit(r,g,key);
+        }
+
+        string SeatLabel(int used,int capacity,int inbound) =>
+            Join("Seats ",Pair(used,capacity),inbound>0 ? Phrase("  ·  {0} boarding",inbound) : null);
+
+        string BoardHint(Group vehicle)
+        {
+            if (vehicle.Stats.Seats==0) return Join(vehicle.Call,"  /  Crew only. Right-click to move here.");
+            var (fit,total,error)=play.BoardSquads(vehicle,issue:false);
+            string action=fit==0 ? error : fit==total ? "Right-click to board" :
+                Join("Right-click to board ",Pair(fit,total)," squads");
+            return Join(action,"  /  ",vehicle.Call,
+                Join("  /  ",SeatLabel(Game.SeatsUsed(vehicle),vehicle.Stats.Seats,Game.SeatsReserved(vehicle))));
+        }
+
+        void PassengerOrders(Rect row)
+        {
+            PanelPlate(row,ink);
+            var label=SeatLabel(passengers,seats,inboundSeats);
+            Text(label,row.x+12,row.center.y,15,ice,Type.Heavy);
+            row.xMin+=Length(label,15,Type.Heavy)+26;
+            if (passengers>0)
+            {
+                var button=new Rect(row.xMax-144,row.y,144,row.height);
+                Paint(button,slate);
+                OrderLink(button,"Unload   Shift+U",Action.Unload,"Stop and unload all passengers",false);
+                row.xMax=button.x-8;
+            }
+            string detail=null;
+            if (passengers+inboundSeats==0) detail="Select infantry, then right-click a vehicle to board.";
+            else if (play.Selection.Count==1)
+            {
+                foreach (var squad in Units)
+                {
+                    bool aboard=squad.Riding==play.First;
+                    if (!aboard && squad.Boarding!=play.First) continue;
+                    detail=Join(detail,detail==null?null:"  /  ",aboard?"Aboard ":"Boarding ",squad.Call);
+                }
+            }
+            if (detail!=null)
+            {
+                Hitbox(row,Action.Block,detail);
+                Text(detail,row.x,row.center.y,14,paper,max:row.width);
+            }
         }
 
         void FireOrders(Rect row,bool hold,bool suppress,Sighting? target)
@@ -1618,6 +1691,7 @@ namespace Siltline
         string Activity(Group g)
         {
             var label=g.DescribeActivity(out var detail);
+            if (g.Riding!=null || g.Boarding!=null) return label;
             if (g.Entry.Active && !g.Pending && g.Ready) return EntryLine(g.Entry);
             if (detail==Group.ActivityDetail.TrenchBlocked)
                 return Join(Pair(g.Trench.posted,g.Present)," at posts / Held up");

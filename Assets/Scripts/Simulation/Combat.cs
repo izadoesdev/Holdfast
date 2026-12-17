@@ -331,8 +331,8 @@ namespace Siltline
 
         // No sight into the hallway. A brief duck can preserve a lock on
         // the same opening, but cannot expose anyone new to the camera.
-        internal static bool Hidden(Person p,bool tracking=false) => p.Inside && !p.AtPost
-            ? !p.CrossingDoor || p.Building.Contains(p.Position) : p.Ducked && !tracking;
+        internal static bool Hidden(Person p,bool tracking=false) => p.Aboard || (p.Inside && !p.AtPost
+            ? !p.CrossingDoor || p.Building.Contains(p.Position) : p.Ducked && !tracking);
 
         bool Spot(Battlefield map,Person p,Vector2 point,float? exposure,bool retainWitness,out bool blocked)
         {
@@ -1318,7 +1318,7 @@ namespace Siltline
             System.Array.Clear(nearbySides,0,nearbySides.Length);
             foreach (var p in people)
             {
-                if (p.Team.Safe || p.Team.Isolated) continue;
+                if (p.Team.Safe || p.Team.Isolated || p.Aboard) continue;
                 int i=SectorAt(p.Position);
                 byte side=p.Team.Side>0 ? CompanyPresent : RivalPresent;
                 if ((occupants[i]&side)==0)
@@ -2086,7 +2086,7 @@ namespace Siltline
             foreach (var active in live)
                 if (active.round.Side==p.Team.Side && DistanceSquared(active.round.Landing.Ground(),at)<81) return false;
             foreach (var mate in people)
-                if (mate.Team.Side==p.Team.Side && !mate.Team.Isolated && !mate.Team.Safe &&
+                if (mate.Team.Side==p.Team.Side && !mate.Team.Isolated && !mate.Team.Safe && !mate.Aboard &&
                     DistanceSquared(mate.Position,at)<25) return false;
             float angle=Roll()*Mathf.PI*2;
             at=Map.Size.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));

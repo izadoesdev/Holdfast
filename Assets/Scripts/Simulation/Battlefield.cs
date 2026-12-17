@@ -1044,7 +1044,7 @@ namespace Siltline
                 if (team.Safe || team.Wiped) continue;
                 foreach (var other in team.People)
                 {
-                    if (other==walker || other.Inside || other.Health==Condition.Dead) continue;
+                    if (other==walker || other.Inside || other.Aboard || other.Health==Condition.Dead) continue;
                     bool walking=other.Walking;
                     if ((!reserved || !walking) && (other.Position-point).sqrMagnitude<rangeSquared)
                     {
