@@ -1021,20 +1021,45 @@ namespace Siltline
             if (Mathf.Abs(map.Elevation(end)-height)>.45f ||
                 Mathf.Abs(map.Elevation((Position+end)*.5f)-height)>.45f ||
                 !ClearStep(Position,front,map.Routes) || map.CrossesRail(Position,front-Position)) return false;
-            if (game!=null) return game.DiveClear(this,front,tick);
+            var path=new DivePath(this,front,tick);
+            if (game!=null) return game.DiveClear(path);
             // Standalone movement checks have a battlefield without combat sectors.
             foreach (var team in map.Residents)
                 foreach (var other in team.People)
-                    if (BlocksDive(other,front,tick)) return false;
+                    if (path.BlockedBy(other)) return false;
             return true;
         }
 
-        internal bool BlocksDive(Person other,Vector2 front,int tick)
+        internal readonly struct DivePath
         {
-            if (other==this || other.Recovered || other.Inside || !other.Team.Stats.Human ||
-                other.Team!=Team && (!other.Mobile || other.Team.Isolated)) return false;
-            return Battlefield.DistanceToLine(other.Position,Position,front)<DiveGap ||
-                tick<other.DiveUntil && Battlefield.DistanceToLine(other.DiveGoal,Position,front)<DiveGap;
+            internal readonly Vector2 Start,Front;
+            readonly Vector2 low,high;
+            readonly Person diver;
+            readonly int tick;
+
+            internal DivePath(Person diver,Vector2 front,int tick)
+            {
+                this.diver=diver;
+                this.tick=tick;
+                Start=diver.Position;
+                Front=front;
+                // Round outward only for rejection. The actual clearance stays strict.
+                var pad=Vector2.one*(DiveGap+.001f);
+                low=Vector2.Min(Start,front)-pad;
+                high=Vector2.Max(Start,front)+pad;
+            }
+
+            bool Within(Vector2 p) => p.x>=low.x && p.x<=high.x && p.y>=low.y && p.y<=high.y;
+
+            internal bool BlockedBy(Person other)
+            {
+                bool body=Within(other.Position);
+                bool goal=tick<other.DiveUntil && Within(other.DiveGoal);
+                if ((!body && !goal) || other==diver || other.Recovered || other.Inside || !other.Team.Stats.Human ||
+                    other.Team!=diver.Team && (!other.Mobile || other.Team.Isolated)) return false;
+                return body && Battlefield.DistanceToLine(other.Position,Start,Front)<DiveGap ||
+                    goal && Battlefield.DistanceToLine(other.DiveGoal,Start,Front)<DiveGap;
+            }
         }
 
         // Unlike an evasive dive the impulse can't steer around an obstacle.
@@ -2006,14 +2031,14 @@ namespace Siltline
             return false;
         }
 
-        internal bool DiveClear(Person diver,Vector2 front,int tick)
+        internal bool DiveClear(in Person.DivePath path)
         {
             // A diver in the next sector can already have claimed a landing in this one.
-            var area=Nearby(diver.Position,(front-diver.Position).magnitude+Person.DiveReach+Person.DiveGap);
+            var area=Nearby(path.Start,(path.Front-path.Start).magnitude+Person.DiveReach+Person.DiveGap);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
-                if (diver.BlocksDive(p,front,tick)) return false;
+                if (path.BlockedBy(p)) return false;
             return true;
         }
 

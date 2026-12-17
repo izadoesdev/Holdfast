@@ -2982,6 +2982,25 @@ namespace Siltline.Editor
                 {
                     other.Dive(game.Map,other.Position+Vector2.up,game.Ticks,game);
                     Check(other.DiveGoal==goal,"second squad missed the shared landing");
+                    Check(new Person.DivePath(diver,goal,game.Ticks).BlockedBy(other) &&
+                        !new Person.DivePath(diver,goal,other.DiveUntil).BlockedBy(other) &&
+                        new Person.DivePath(diver,other.Position,game.Ticks).BlockedBy(other),
+                        "a distant body hid a live landing, a goal outlived its dive or a moving body was ignored");
+                }
+                else
+                {
+                    foreach (var front in new[]{goal,at+Vector2.one*2,at})
+                    {
+                        var path=new Person.DivePath(diver,front,game.Ticks);
+                        foreach (var offset in new[]{Vector2.up,Vector2.left,Vector2.one})
+                        foreach (float margin in new[]{-.0005f,0,.0005f,2f})
+                        {
+                            other.Position=front+offset*(Person.DiveGap+margin);
+                            bool blocks=Battlefield.DistanceToLine(other.Position,at,front)<Person.DiveGap;
+                            Check(path.BlockedBy(other)==blocks,"dive bounds changed exact shoulder clearance");
+                        }
+                    }
+                    other.Position=goal;
                 }
                 diver.Dive(game.Map,at+Vector2.right,game.Ticks,game);
                 Check(diver.DiveUntil>game.Ticks && (diver.DiveGoal-goal).sqrMagnitude>1,
