@@ -924,6 +924,14 @@ namespace Siltline
                 (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame)))
                 ReleasePointer();
             var hit = hud.Hit(Pointer,out bool fieldLabel);
+            // A resized canvas has no valid targets until the next HUD draw.
+            bool currentLayout=hud.LayoutCurrent;
+            if (!currentLayout)
+            {
+                ReleasePointer();
+                hit=(Action.Block,0);
+                fieldLabel=false;
+            }
             OverHud = hit.action != Action.Ground;
             // While placing a building, Q and E turn it instead of the camera.
             Rig.SpinLocked = Mode == Tool.Build && !Plan.Line;
@@ -958,13 +966,13 @@ namespace Siltline
                 foreach (var job in Game.WorksInProgress)
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
-            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation,Linking);
+            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First);
             bool pauseRequested=false;
             if (acceptInput && keyboard!=null && (wasModal || !CommandHeld)) KeyboardOrders(keyboard,ref pauseRequested);
             Settle();
             if (Mode==Tool.Occupy && First==null) Cancel();
             if (Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0)) Cancel();
-            if (!InAir && !Modal && First!=null && Game.Map.Cuts.Count!=0 && (!OverHud || aimTrench) &&
+            if (!InAir && !Modal && First!=null && Game.Map.Cuts.Count!=0 && !OverHud &&
                 (Mode==Tool.Occupy || aimTrench || Mode==Tool.Select && !Dragging && !Aiming &&
                  HoveredStructure==null && HoveredWork==null))
                 PreviewOccupation(aimTrench ? AimPoint : WorldMouse);
@@ -975,8 +983,8 @@ namespace Siltline
                 trenchSelection.Clear();
             }
             // Ignore clicks meant for the previous panel or a discarded trench start.
-            if (acceptInput && mouse!=null && Menu==before && Modal==wasModal &&
-                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode==Tool.AirStation,Linking))
+            if (acceptInput && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
+                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             // Let Back cancel before claiming a helper that became ready this frame.
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
@@ -1407,6 +1415,12 @@ namespace Siltline
         {
             if (Rig.Grabbing || mouse.leftButton.wasPressedThisFrame || Mode!=Tool.Select ||
                 First==null || Game.Winner!=0 || Modal) { ReleasePointer(); return; }
+            if (OverHud)
+            {
+                AimHeading=default;
+                if (!mouse.rightButton.isPressed) ReleasePointer();
+                return;
+            }
             float threshold=Mathf.Max(7,Prefs.Drag.Value);
             AimHeading=(Pointer-aimPress).sqrMagnitude>threshold*threshold ?
                 (WorldMouse-AimPoint).normalized : default;
@@ -1550,8 +1564,8 @@ namespace Siltline
                 }
             }
             // A line of work follows the cursor: a point every couple of metres.
-            if (Dragging && Mode==Tool.Build && Plan.Line) TraceLine();
-            if (Dragging && Mode==Tool.Build && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
+            if (Dragging && Mode==Tool.Build && !OverHud && Plan.Line) TraceLine();
+            if (Dragging && Mode==Tool.Build && !OverHud && !Plan.Line && (Pointer-DragStart).sqrMagnitude>144)
             {
                 if (!rotatingSite) { DigFrom=BuildPoint; rotatingSite=true; }
                 Vector2 dir=(WorldMouse-DigFrom)*Front;
@@ -1742,7 +1756,6 @@ namespace Siltline
 
         void TraceLine()
         {
-            if (Construction==Works.Trench && OverHud) return;
             if (Linking && Path.Count==1)
             {
                 // A second click ends the link. Dragging from that click instead

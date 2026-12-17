@@ -595,8 +595,8 @@ namespace Siltline
                 if (!Grabbing)
                     optionDrag = !mouse.middleButton.wasPressedThisFrame && key != null && key.altKey.isPressed;
                 var button = optionDrag ? mouse.leftButton : mouse.middleButton;
-                input.Grab = button.isPressed && (!optionDrag || key!=null && key.altKey.isPressed) &&
-                    (Grabbing || (!overPanel && !pointerBusy && button.wasPressedThisFrame));
+                input.Grab = !overPanel && button.isPressed && (!optionDrag || key!=null && key.altKey.isPressed) &&
+                    (Grabbing || (!pointerBusy && button.wasPressedThisFrame));
                 // A stuck mouse button cannot block keyboard takeover.
                 if (input.Pan!=Vector2.zero || input.Spin!=0) input.Grab=false;
             }

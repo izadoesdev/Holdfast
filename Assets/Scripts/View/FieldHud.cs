@@ -194,7 +194,7 @@ namespace Siltline
             int best=PanelAt(p);
             fieldLabel=false;
             if (best>=0) return (hits[best].action,hits[best].id);
-            if (play.Mode!=Tool.Select || play.Dragging) return (Action.Ground,0);
+            if (play.Mode!=Tool.Select || play.Dragging || play.Aiming) return (Action.Ground,0);
             float nearest=float.MaxValue;
             // Back to front, so the last drawn mark also wins exact ties.
             for(int i=fieldHits-1;i>=0;--i)
@@ -456,6 +456,8 @@ namespace Siltline
         }
 
         float? BattleScale => play.Modal ? null : play.Prefs.HudScale.Factor;
+        (Vector2 size,float? scale) drawnAt;
+        internal bool LayoutCurrent => drawnAt==(rectTransform.rect.size,BattleScale);
 
         void MeasureScreen(float? battleScale)
         {
@@ -473,6 +475,8 @@ namespace Siltline
             if (!play) return;
             // Resolve against the same complete layout and scale that received input.
             hover=Hit(play.Pointer,out bool fieldLabel);
+            if (!LayoutCurrent) hover=(Action.Ground,0);
+            drawnAt=(rectTransform.rect.size,BattleScale);
             pointerOnPanel=hover.action!=Action.Ground && !fieldLabel;
             hits.Clear();
             fieldHits=0;
@@ -567,10 +571,12 @@ namespace Siltline
                 Performance();
                 return;
             }
-            if (hint == null && play.HoveredStructure != null && !play.OverHud &&
+            // A hotkey can put a window under a stationary cursor this frame.
+            if (!pointerOnPanel && PanelAt(mouse)>=0) { pointerOnPanel=true; hint=null; }
+            if (hint == null && play.HoveredStructure != null && !play.OverHud && !pointerOnPanel &&
                 (play.Hovered == null || play.Hovered.Garrison == play.HoveredStructure.Id))
                 hint = StructureHint(play.HoveredStructure);
-            if (hint == null && play.HoveredWork != null && !play.OverHud)
+            if (hint == null && play.HoveredWork != null && !play.OverHud && !pointerOnPanel)
             {
                 var work=play.HoveredWork;
                 hint=Join(work.Label,"  /  ",WorkLabel(work),

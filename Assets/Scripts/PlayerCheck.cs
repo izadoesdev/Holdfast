@@ -832,6 +832,9 @@ namespace Siltline
                 Save(lens,target,"BuildPanel");
                 float fullInset=hud.Inset;
                 var mapCenter=hud.ControlCenter(Action.Map);
+                yield return Click(mouse,hud.ControlCenter(Action.Tab,1));
+                steady("Switch Build tabs");
+                Require(hud.Tab==1 && hud.ControlCenter(Action.Map)==mapCenter ? null : "Build tab moved the minimap");
                 yield return Click(mouse,hud.ControlCenter(Action.Back));
                 steady("Close Build");
                 Require(fullInset>0 && hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
@@ -4433,6 +4436,13 @@ namespace Siltline
             yield return Click(mouse,at);
             Require(field.Mode==Tool.Select && group.Issued==order+1 && group.TrenchPosts!=null ?
                 null : "Could not reassign via Occupy");
+            // Releasing over the bar cancels even a trench order already aimed.
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+            yield return null;
+            Require(field.Aiming && field.ShowTrench ? null : "Trench drag did not start");
+            Point(mouse,hud.ControlCenter(Action.Menu));
+            yield return null;
+            Require(!field.Aiming && group.Issued==order+1 ? null : "A release over the menu issued a trench order");
             Point(mouse,at);
             yield return null;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
@@ -6042,6 +6052,11 @@ namespace Siltline
             field.Rig.Center(tube,true);
             for (int i=0;i<4;i++) yield return null;
             var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            var aimView=SteadyField(field);
+            yield return Click(mouse,hud.ControlCenter(Action.AimMission));
+            yield return Escape();
+            aimView("Cancel fire mission");
+            Require(field.Mode==Tool.Select && field.First==game.Groups[crew.Id] ? null : "Cancelling aim lost the mortar");
             yield return Click(mouse,hud.ControlCenter(Action.AimMission));
             Require(field.Mode==Tool.AimMission ? null : "Missing mission control");
             int issued=game.Groups[crew.Id].Issued;
@@ -7063,6 +7078,9 @@ namespace Siltline
                 yield return null;
                 Canvas.ForceUpdateCanvases();
                 stable("Open drawer at "+scale.Value+"%");
+                Mouse(Centre(),middleButton:true);
+                yield return null;
+                Need(field.Rig.Grabbing,"could not start a camera drag clear of the drawer");
                 Mouse(plate,1,middleButton:true);
                 yield return null;
                 stable("Wheel and grab over drawer");
