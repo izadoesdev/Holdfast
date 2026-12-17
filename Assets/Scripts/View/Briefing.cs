@@ -715,12 +715,13 @@ namespace Siltline
             return Join(lan.Summary,ai,goal,Phrase(" / {0} supplies per side",rules.Supplies));
         }
 
+        string displayedLanAddress;
         float addressCopiedUntil;
         internal void CopyLanAddress()
         {
-            var lan=play.Lan;
-            if (lan.Stage is not (LanStage.Waiting or LanStage.Ready)) return;
-            GUIUtility.systemCopyBuffer=lan.Hosting ? lan.LocalAddress : lan.Address;
+            // The host can switch networks between drawing the button and handling the click.
+            if (displayedLanAddress==null || displayedLanAddress!=play.Lan.ShareAddress) return;
+            GUIUtility.systemCopyBuffer=displayedLanAddress;
             addressCopiedUntil=Time.unscaledTime+2;
         }
 
@@ -728,7 +729,13 @@ namespace Siltline
         {
             var lan=play.Lan;
             bool browse=lan.Stage==LanStage.Browse,failed=lan.Stage==LanStage.Failed;
-            bool lobby=lan.Stage is LanStage.Waiting or LanStage.Ready;
+            bool lobby=lan.Lobby;
+            string address=lan.ShareAddress;
+            if (address!=displayedLanAddress)
+            {
+                displayedLanAddress=address;
+                addressCopiedUntil=0;
+            }
             // Keep Back under the pointer through connection, failure and retry.
             var r=new Rect(w/2-500,h/2-264,1000,528);
             float x=r.x,y=r.y;
@@ -740,8 +747,7 @@ namespace Siltline
             Text(title,x+58,y+24,42,white,Type.Heavy);
             if (lobby)
             {
-                string address=lan.Hosting?lan.LocalAddress:lan.Address;
-                bool localOnly=address=="127.0.0.1";
+                bool localOnly=address==null;
                 Text(localOnly?"This computer only":Join("Host   ",address),r.xMax-(localOnly?0:174),y+24,20,amber,Type.Mono,Align.Right,max:335);
                 if (!localOnly) Button(new Rect(r.xMax-156,y+2,156,44),Time.unscaledTime<addressCopiedUntil?"Copied":"Copy address",Action.LanCopy);
             }
@@ -768,7 +774,7 @@ namespace Siltline
                 Block(x+(play.MenuMotion?Mathf.PingPong(Time.unscaledTime*.55f,1):0)*(r.width-180),center+52,180,3,amber);
             }
             if (!failed || lan.CanRetry)
-                Text(Join("Host   ",lan.Hosting?lan.LocalAddress:lan.Address),x,center,20,amber,Type.Mono);
+                Text(Join("Host   ",lan.HostAddress),x,center,20,amber,Type.Mono);
         }
 
         void LanSeats(Rect r)

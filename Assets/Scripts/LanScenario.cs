@@ -296,7 +296,12 @@ namespace Siltline
                     field.Act(Action.Deploy);
                     yield return null;
                     Debug.Log($"LAN host listening {lan.LocalAddress}, direct={direct}");
-                    if (!direct) Capture("Waiting");
+                    if (!direct)
+                    {
+                        Capture("Waiting");
+                        Verify(hud.HasPanelControl(Action.LanSettings,0) &&
+                            hud.HasPanelControl(Action.LanCopy,0)==(lan.LocalAddress!=local),"wrong address controls in the host lobby");
+                    }
                     yield return Until(Ready,"ready guest");
                     if (!direct) Capture("Ready");
                     hud.NavigateMenu(0);

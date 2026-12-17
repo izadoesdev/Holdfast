@@ -92,7 +92,7 @@ namespace Siltline
         internal bool Guest { get; private set; }
         internal bool Active => Stage==LanStage.Playing;
         bool Finished => Active && game.Winner!=0;
-        bool Lobby => Stage is LanStage.Waiting or LanStage.Ready;
+        internal bool Lobby => Stage is LanStage.Waiting or LanStage.Ready;
         internal bool NeedsBuild => Stage==LanStage.Loading && game==null;
         internal bool Behind
         {
@@ -115,6 +115,9 @@ namespace Siltline
         }
         internal string Address { get; private set; }="";
         internal string LocalAddress => link?.LocalAddress ?? "";
+        internal string HostAddress => Hosting ? LocalAddress : Address;
+        internal string ShareAddress => Lobby && HostAddress.Length>0 && !HostAddress.StartsWith("127.",StringComparison.Ordinal)
+            ? HostAddress : null;
         internal bool Discovering => link?.Discovering==true;
         internal bool Scanning => link?.Scanning==true;
         internal bool CanRetry { get; private set; }
@@ -149,7 +152,7 @@ namespace Siltline
             {
                 if (!Lobby || Count()==1)
                 {
-                    if (Stage==LanStage.Waiting && !Discovering && LocalAddress!="127.0.0.1")
+                    if (Stage==LanStage.Waiting && !Discovering && ShareAddress!=null)
                         return "Discovery is unavailable. Copy the address for your guests.";
                     return "Waiting for a guest";
                 }

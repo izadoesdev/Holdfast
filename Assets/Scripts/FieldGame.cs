@@ -2375,7 +2375,7 @@ namespace Siltline
                     break;
                 case Action.LanKick: if (Lan.Hosting && id>0) Lan.Kick(id); break;
                 case Action.LanSettings:
-                    if (!Lan.Hosting || Lan.Stage is not (LanStage.Waiting or LanStage.Ready)) break;
+                    if (!Lan.Hosting || !Lan.Lobby) break;
                     district=Lan.Map;
                     Setup=Lan.Rules;
                     Push(Panel.Setup);
