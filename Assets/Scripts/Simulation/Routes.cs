@@ -699,7 +699,7 @@ namespace Siltline
 
         // Signed separation along the best of the four hull axes. A
         // negative gap also tells an already trapped driver which way is out.
-        static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta)
+        internal static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta)
         {
             float c=Mathf.Abs(Vector2.Dot(along,axis)), s=Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(along),axis));
             float Axes(Vector2 forward,Vector2 size,Vector2 other) => Mathf.Max(

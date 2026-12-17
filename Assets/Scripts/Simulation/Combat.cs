@@ -1464,6 +1464,10 @@ namespace Siltline
             // Trace from the incoming side of the surface. Keep range and push at the contact.
             var origin=building!=null && muzzle.HasValue ? Vector3.MoveTowards(impact,muzzle.Value,.1f) : impact;
             var sourceRoom=building is { CanAdapt:true, Collapsed:false } && building.Contains(origin.Ground()) ? building : null;
+            bool hull=struck!=null && !struck.Team.Stats.Human;
+            var half=hull ? Routes.WreckSize(struck.Team.Role) : default;
+            // A moving hull can overlap the frozen impact. Let fragments escape back out of that face.
+            float entry=hull ? Mathf.Min(0,Routes.Gap(half,struck.Facing,Vector2.zero,struck.Facing,struck.Position-at)) : 0;
             float reach2=charge.PressureRadius*charge.PressureRadius;
             var area=Nearby(at,charge.PressureRadius);
             for (int y=area.yMin;y<area.yMax;y++)
@@ -1481,18 +1485,20 @@ namespace Siltline
                 float dy=impact.y-body;
                 if (d2+dy*dy>=reach2) continue;
                 float d=Mathf.Sqrt(d2+dy*dy);
+                var away=d2>.000001f ? delta.normalized : -p.Facing;
+                // Test the fragment path as a zero-width box against the same chassis as the hit.
+                bool shielded=hull && dy>=0 && Routes.Gap(half,struck.Facing,new Vector2(delta.magnitude*.5f,0),
+                    away,struck.Position-at-delta*.5f)<entry-.001f;
                 if (!human)
                 {
-                    BlastVehicle(charge,origin,side,p,d,body);
+                    if (!shielded) BlastVehicle(charge,origin,side,p,d,body);
                     continue;
                 }
-                bool clear=OpenToBlast(p,room,body);
-                BlastPerson(charge,at,side,p,d,d2>.000001f ? delta.normalized : -p.Facing,clear);
+                BlastPerson(charge,at,side,p,d,away,!shielded && OpenToBlast(p,room,body));
             }
 
             bool OpenToBlast(Person p,Structure room,float body)
             {
-                if (struck?.Driver?.BlocksStep(at,p.Position)==true) return false;
                 var end=p.Position.World(body);
                 if (room!=null)
                 {

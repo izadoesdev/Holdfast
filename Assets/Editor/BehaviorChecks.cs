@@ -831,7 +831,7 @@ namespace Siltline.Editor
 
         static void HullBlast(Vale flat,Vector2 at)
         {
-            foreach (var role in new[]{Role.Tank,Role.Hauler})
+            foreach (var role in new[]{Role.Tank,Role.AFV,Role.Hauler})
             {
                 var game=new Skirmish(flat);
                 game.StageEncounter(0);
@@ -843,6 +843,7 @@ namespace Siltline.Editor
                 game.Tick();
                 float half=Routes.WreckSize(role).y;
                 var face=hull.Position+Vector2.up*half;
+                if (role==Role.Hauler) hull.Position+=Vector2.up*.25f;
                 var near=squad[0];
                 var behind=squad[1];
                 near.Previous=near.Position=face+Vector2.up;
@@ -850,7 +851,7 @@ namespace Siltline.Editor
                 var point=face.World(game.Map.Elevation(face)+1.4f);
                 var hit=new Shot(point+Vector3.forward*18,point,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,blastRound:true);
                 game.Impact(hit,hull,null,false);
-                Check(hull.Injuries==(role==Role.Tank ? 2 : 1) && hull.DamageTick==game.Ticks &&
+                Check(hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
                     hull.ImpactWeapon==Weapon.Cannon && near.InjuryTick==game.Ticks &&
                     behind.Injuries==0 && behind.Strain<near.Strain,role+" lost the hull reaction or exposed the wrong side");
             }
