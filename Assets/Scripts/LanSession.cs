@@ -1421,10 +1421,20 @@ namespace Siltline
         internal int PendingTicks => game==null ? 0 : lastSent-game.Ticks;
         internal bool HasUpdates => pending.Count!=0 || PendingTicks>0;
 
+#if ENABLE_PROFILER
+        static readonly Unity.Profiling.ProfilerMarker advanceMarker=new("Holdfast.LAN.Advance");
+        static readonly Unity.Profiling.ProfilerMarker replayMarker=new("Holdfast.LAN.Replay");
+        static readonly Unity.Profiling.ProfilerMarker tickMarker=new("Holdfast.LAN.GuestTick");
+        static readonly Unity.Profiling.ProfilerMarker applyMarker=new("Holdfast.LAN.ApplyPacket");
+#endif
+
         internal int Advance(float dt)
         {
             if (!Guest || game==null || !Active && !rejoining) return 0;
             bool replay=rejoining;
+#if ENABLE_PROFILER
+            using var advance=(replay ? replayMarker : advanceMarker).Auto();
+#endif
             double deadline=replay ? Now+.008 : 0;
             int steps=0, lag=PendingTicks;
             // At 4x and 20 fps the host adds four ticks a frame. Keep the fractional catch-up credit.
@@ -1441,12 +1451,18 @@ namespace Siltline
                     {
                         if (steps>=limit || replay && Active) break;
                         Check(game.Winner==0);
+#if ENABLE_PROFILER
+                        using var tick=tickMarker.Auto();
+#endif
                         game.Tick();
                         steps++;
                         continue;
                     }
                     var packet=pending.Dequeue().data;
                     queuedBytes-=packet.Length;
+#if ENABLE_PROFILER
+                    using var apply=applyMarker.Auto();
+#endif
                     Apply(packet);
                     if (!Guest || game==null) return steps;
                 }
