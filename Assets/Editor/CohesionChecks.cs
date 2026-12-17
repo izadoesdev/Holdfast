@@ -279,6 +279,15 @@ namespace Siltline.Editor
             Check(reported.Course.Count>0 && reported.Course[^1]==reported.Destination,
                 "clearing the displayed course hid a valid approach on the same tick");
 
+            // The clicked sample is free, but the only covered approach ends one cell short.
+            var farPost=link-Vector2.up*.75f;
+            for (int i=-1;i<=1;i++) map.Routes.Scenery(link+Vector2.right*i,0,Travel.Foot,false);
+            Check(map.Routes.Free(farPost,Travel.Foot) && game.PlanOccupation(selected,farPost,posts)==2 &&
+                posts.Count==2 && posts[0]==link+Vector2.up*.5f,"missed the nearest reachable post behind a closed link");
+            for (int i=-1;i<=1;i++) map.Routes.Scenery(link+Vector2.right*i,0,Travel.Foot,true);
+            Check(game.PlanOccupation(selected,farPost,posts)==2 && posts.Count==2 && posts[0]==farPost,
+                "the rejected post stayed excluded after the link reopened");
+
             // The helper starts with a direct walk over the bank. A newly
             // completed link must take over before that stale first stride.
             var from=bend+rise+Vector2.right*3;

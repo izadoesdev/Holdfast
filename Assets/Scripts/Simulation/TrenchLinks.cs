@@ -756,10 +756,11 @@ namespace Siltline
                     watcher.SharesOutlook(watchRoll[i])) watchRoll[i].Watched=true;
         }
 
-        bool NearestPost(Vector2 at,out Vector2Int start,List<Group> selection=null,int run=-1)
+        bool NearestPost(Vector2 at,out Vector2Int start,List<Group> selection=null,Vector2Int rejected=default)
         {
             var center=Vector2Int.RoundToInt(at*SamplesPerMetre);
             start=center;
+            int run=selection==null ? -1 : Run(lineRun[rejected]);
             const int reach=2, radius=reach*SamplesPerMetre;
             float best=float.PositiveInfinity;
             for (int y=-radius;y<=radius;y++)
@@ -769,7 +770,7 @@ namespace Siltline
                 if (!trenchLine.TryGetValue(key,out var p)) continue;
                 float d=(p-at).sqrMagnitude;
                 if (d>=reach*reach || d>=best ||
-                    run>=0 && (Run(lineRun[key])!=run || !Map.Routes.Free(p,Travel.Foot) ||
+                    run>=0 && (key==rejected || Run(lineRun[key])!=run || !Map.Routes.Free(p,Travel.Foot) ||
                     !CanReachPosts(selection,p))) continue;
                 start=key;
                 best=d;
@@ -794,8 +795,8 @@ namespace Siltline
             // line when looking for a usable place beside it.
             if (!Map.Routes.Free(trenchLine[start],Travel.Foot) || !CanReachPosts(selection,trenchLine[start]))
             {
-                int run=Run(lineRun[start]);
-                if (!NearestPost(at,out start,selection,run)) return needed;
+                var rejected=start;
+                if (!NearestPost(at,out start,selection,rejected)) return needed;
             }
             ReservePosts(selection);
 
