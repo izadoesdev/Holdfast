@@ -143,15 +143,18 @@ Shader "Siltline/Wind"
                     return smoke;
                 }
                 half cloud=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv.xy).r;
-                // Flat spray ribbons face their +U edge towards the sun.
-                // The incandescent lip cools before the jet loses its shape.
-                if (i.uv.w>0)
+                // Keep UVs affine across both triangles. Erode the spray in
+                // texture space so the lit edge follows individual clumps.
+                UNITY_BRANCH if (i.uv.w>0)
                 {
-                    half heat=i.uv.w-1;
-                    half lip=smoothstep(.49,.81,i.uv.x+.12*cloud);
-                    half3 rim=half3(.49,.38,.27)*_MainLightColor.rgb+half3(6,3.4,1.2)*heat;
-                    half3 soil=i.tint.rgb*(SkyFill()+i.flash);
-                    return half4(soil+lip*rim,smoothstep(.035,.42,cloud)*i.tint.a);
+                    float3 uvw=float3(i.uv.xy*float2(.5,1.3),i.uv.w);
+                    half2 grain=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,uvw,0).rb-.5h;
+                    half side=2*i.uv.x-1+.76h*grain.y;
+                    half depth=.7h-.38h*i.uv.y-abs(side)+.82h*grain.x;
+                    half coverage=smoothstep(-.13h,.24h,depth)*saturate(1.6h*cloud);
+                    half lip=smoothstep(.04h,.33h,side)*saturate(.95h-2.6h*depth);
+                    half3 rim=half3(.53,.39,.28)*saturate(_MainLightColor.r*.36h)+half3(3,1.33,.48)*i.flash.r;
+                    return half4(i.tint.rgb*(SkyFill()+i.flash)+lip*rim,coverage*i.tint.a);
                 }
                 half alpha=i.tint.a*cloud;
                 if (alpha==0) discard;

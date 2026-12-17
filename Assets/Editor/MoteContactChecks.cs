@@ -209,6 +209,13 @@ namespace Siltline.Editor
             }
             var early=Head(502,out _);
             var high=Head(509,out float dense);
+            earth.Column(2*Skirmish.Step,out float push,out _);
+            var jet=earth.Jet(fan,push,false);
+            var side=earth.Jet(fan,push,true);
+            Check(jet.y>early.y && jet.y<high.y && side.y<jet.y &&
+                (side-at).Ground().sqrMagnitude>(jet-at).Ground().sqrMagnitude &&
+                FieldEffects.Wave.Spray(2*Skirmish.Step)>0 && FieldEffects.Wave.Spray(9*Skirmish.Step)==0,
+                "the fast spray lost its low fan or still covered the smoke after it rose");
             var drift=Head(545,out float thinning);
             var tail=Head(590,out float faint);
             float Heat(int tick) => FieldEffects.ImpactHeat((tick-earth.Born)*Skirmish.Step);
