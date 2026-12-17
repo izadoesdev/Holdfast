@@ -17,7 +17,8 @@ if sys.flags.isolated:
 import hud
 from paint import image, noise, rgb
 
-OUT = Path(__file__).resolve().parents[1]/"Assets"/"Resources"/"Field"
+# Red Salt supplies its player destination explicitly.
+OUT = hud.ROOT/"Builds"/"RetiredMaps"
 W, H = 640, 512
 SPAN = W+64
 NORTH = H+(SPAN-H)//2
@@ -915,13 +916,13 @@ def landform(heights,n):
     return project(heights),project(np.hypot(*np.gradient(heights))),project(np.tanh(basin*1.85))
 
 
-def cover_map(filename,size,straw,gravel,rows,bearing):
+def cover_map(filename,size,straw,gravel,rows,bearing,folder=OUT):
     # Only albedo needs the full 4K. Average the continuous weights separately
     # so the image resampler never treats the packed bearing as transparency.
     def weight(data):
         return image(data*255).resize((size,size),Image.Resampling.BOX)
     direction=image(bearing).resize((size,size),Image.Resampling.NEAREST)
-    Image.merge("RGBA",(weight(straw),weight(gravel),weight(rows),direction)).save(OUT/filename)
+    Image.merge("RGBA",(weight(straw),weight(gravel),weight(rows),direction)).save(folder/filename)
 
 
 def tussocks(n,seed):
@@ -1126,7 +1127,7 @@ def surface(heights,props,parcels,rng):
     cover_map("Cover.png",2880,dry,gravel,rows,angle)
 
 
-def far_cover(props,filename="Canopy.png"):
+def far_cover(props,filename="Canopy.png",folder=OUT):
     # Real trees remain visible at full zoom. Only the local sky occlusion
     # remains under the crown, within the area erased when a tree falls.
     n=2048
@@ -1141,10 +1142,11 @@ def far_cover(props,filename="Canopy.png"):
         radius=widths.get(prop.get("variety"),1.72 if name.startswith("Fir") else 2.04)
         r=unit*prop["size"]*radius
         stamp.ellipse((x-r,y-r,x+r,y+r),235)
-    shade.filter(ImageFilter.GaussianBlur(.52*unit)).save(OUT/filename)
+    shade.filter(ImageFilter.GaussianBlur(.52*unit)).save(folder/filename)
 
 
-def export(name,home,props,sites,roads,bridges,channel,heights):
+def export(name,home,props,sites,roads,bridges,channel,heights,folder=OUT):
+    folder.mkdir(parents=True,exist_ok=True)
     mid,width=channel(np.arange(H+1)) if channel else (np.array([]),np.array([]))
     # One bit per metre cell, south row first. Sample the same splines and
     # widths as the painted surface, before adding gravel or grassy verges.
@@ -1155,11 +1157,10 @@ def export(name,home,props,sites,roads,bridges,channel,heights):
             "roads":base64.b64encode(np.packbits(cells,bitorder="little")).decode("ascii"),
             "bridges":bridges,"middle":mid.round(3).tolist(),"halfWidth":width.round(3).tolist(),
             "levels":np.rint(heights*100).astype(int).ravel().tolist()}
-    (OUT/(name+".json")).write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
+    (folder/(name+".json")).write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
     print(name,len(props),"objects,",len(layout["levels"]),"height samples")
 
 def bake():
-    OUT.mkdir(parents=True,exist_ok=True)
     rng=np.random.default_rng(2757)
     props,parcels=place_objects()
     check_districts(props)
@@ -1253,7 +1254,7 @@ def bake():
     for cross in BRIDGES:
         a,b=plan(mid[cross],cross)
         d.rectangle((a-42,b-9,a+42,b+9),"#ffedc0",outline="#171e1c",width=4)
-    hud.save(chart.resize((640,512),Image.Resampling.LANCZOS),hud.CHART)
+    hud.save(chart.resize((640,512),Image.Resampling.LANCZOS),OUT/"Chart.png")
     far_cover(props)
 
     # Current samples R and B at different speeds and headings. Bake periodic

@@ -1,5 +1,4 @@
 """Bake the two open districts, their terrain materials and briefing charts."""
-from pathlib import Path
 from random import Random
 
 import numpy as np
@@ -155,7 +154,7 @@ def chart(name,heights,roads,sites,props,winter):
     for x,z in sites+[(p["x"],p["z"]) for p in props if p["model"]=="Barn"]:
         x,z=x*3,(H-z)*3
         d.rectangle((x-9,z-7,x+9,z+7),"#9c5538",outline="#303841",width=3)
-    paper.resize((W,H),Image.Resampling.LANCZOS).save(Path(__file__).with_name(name+".png"))
+    paper.resize((W,H),Image.Resampling.LANCZOS).save(OUT/(name+".png"))
 
 
 def bake(winter):

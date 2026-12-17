@@ -10,7 +10,8 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 from scipy.spatial import cKDTree
 
 import ground
-from ground import OUT, path, saturate
+from ground import path, saturate
+from hud import FIELD as OUT
 from paint import image, noise, rgb
 
 W, H = 1280, 1024
@@ -377,8 +378,8 @@ def surface(lots,props,h,salt,dune,rng):
     atlas.putalpha(image(255*earth))
     atlas.save(OUT/"RedSaltGround.png")
     ground.cover_map("RedSaltCover.png",2048,np.ones_like(earth),saturate(gravel),
-                     np.zeros_like(earth),np.full_like(earth,4*(32-24)))
-    ground.far_cover(props,"RedSaltCanopy.png")
+                     np.zeros_like(earth),np.full_like(earth,4*(32-24)),folder=OUT)
+    ground.far_cover(props,"RedSaltCanopy.png",folder=OUT)
     return plan
 
 
@@ -419,7 +420,7 @@ def bake():
     rng=np.random.default_rng(8802)
     h,verge,salt,dune=relief(lots,rng)
     scatter(props,h,verge,salt,walk,rng)
-    ground.export("RedSalt",BASES[0],props,SITES,ROADS,[],None,h)
+    ground.export("RedSalt",BASES[0],props,SITES,ROADS,[],None,h,folder=OUT)
     plan=surface(lots,props,h,salt,dune,rng)
     chart(plan,h,lots,props)
 

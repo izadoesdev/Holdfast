@@ -202,7 +202,7 @@ def bake():
     for b in BRIDGES:
         u,v=bank(b)*3,(H-b)*3
         d.rectangle((u-32,v-7,u+32,v+7),"#ffedc0",outline="#182632",width=3)
-    hud.save(chart.resize((560,448),Image.Resampling.LANCZOS),hud.SNOW_CHART)
+    hud.save(chart.resize((560,448),Image.Resampling.LANCZOS),OUT/"SnowChart.png")
 
 
 if __name__=="__main__":
