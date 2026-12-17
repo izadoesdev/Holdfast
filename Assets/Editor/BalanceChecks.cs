@@ -8,8 +8,7 @@ namespace Siltline.Editor
     {
         const int Trials=10, Seconds=90, Distance=42;
 
-        // A short Holdout can end before the normal opening has finished.
-        // Leave the player idle and observe when the rival first leaves home.
+        // Idle defenders should see pressure at West Wells during the first pickup.
         internal static string Pacing()
         {
             var results=new StringBuilder();
@@ -18,17 +17,16 @@ namespace Siltline.Editor
             {
                 var game=new Skirmish(Vale.Load(district),rules,17);
                 int first=-1;
-                while (game.Winner==0 && game.Ticks<rules.Deadline)
+                while (game.Winner==0 && game.EvacuationRun==1 && first<0)
                 {
                     game.Tick();
-                    if (first<0 && game.Resident.Operations.Count>0) first=game.Ticks;
+                    foreach (var team in game.Sections(-1))
+                        if (team.Stats.Human && team.Leader.Mobile && game.Wells.Contains(team.Position))
+                            first=game.Ticks;
                 }
-                // Allow the second team to arrive. A launch in the final
-                // two minutes leaves too little time to reach the far yard.
-                if (first<0 || first>rules.Deadline-120*Production.TicksPerSecond)
-                    throw new InvalidOperationException($"{district} first Holdout operation at tick {first} of {rules.Deadline}");
-                string began=$"{first*Skirmish.Step:F1}s";
-                results.Append($" {district} first operation {began}, {game.Resident.Operations.Count} total.");
+                if (first<0 || game.Resident.Operations.Count==0)
+                    throw new InvalidOperationException($"{district} first pickup went unopposed at West Wells");
+                results.Append($" {district} first attackers entered West Wells at {first*Skirmish.Step:F1}s.");
             }
             return results.ToString();
         }

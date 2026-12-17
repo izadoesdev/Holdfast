@@ -2229,7 +2229,11 @@ namespace Siltline.Editor
             game.StageCheck(1,Role.Medic,at);
             bool responded=false, resumed=false;
             float closest=float.PositiveInfinity;
-            for (int i=0;i<603*20 && game.Winner==0;++i)
+            // Red Salt puts the yards 1.28 km apart. Require all three stops
+            // and a real attack on time, then allow the pair its final march.
+            const int advance=603*Production.TicksPerSecond;
+            int limit=advance;
+            for (int i=0;i<limit && game.Winner==0;++i)
             {
                 game.Tick();
                 if (game.LastCommandTick==game.Ticks)
@@ -2243,6 +2247,17 @@ namespace Siltline.Editor
                 foreach (var team in game.Teams(-1))
                     if (team.Role==Role.Line && !team.Safe && team.Leader.Mobile)
                         closest=Mathf.Min(closest,Vector2.Distance(team.Position,alder));
+                if (i==advance-20 && closest>=48)
+                {
+                    var operations=game.Resident.Operations;
+                    float leg=0;
+                    foreach (var op in operations)
+                        if (op.Kind==Approach.Stop && op.End>=0 && !op.Failed) leg=Vector2.Distance(op.Objective,alder);
+                    Require(resumed && game.Resident.Secured==3 && closest<leg &&
+                        operations[^1].Objective==alder && !operations[^1].Failed,
+                        $"No attack beyond the third checkpoint by {game.Seconds:F0}s, nearest Line {closest:F1} m");
+                    limit+=Mathf.CeilToInt(leg/Profile.Roster[(int)Role.Guard].Speed/Skirmish.Step);
+                }
                 if (closest>=48) continue;
                 Require(resumed && game.Resident.Secured==3,"Skipped local response, regrouping or checkpoint progression");
                 return;
