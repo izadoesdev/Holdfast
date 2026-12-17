@@ -205,6 +205,10 @@ namespace Siltline
 
     public sealed partial class FieldView
     {
+        const float SkullRadius=.153f, SkullOffset=.145f;
+        static Vector3 SkullCenter(Transform head,float scale) => head.position+head.up*(SkullOffset*scale);
+        static float ChestDepth(FieldLoad load) => load==FieldLoad.NoVest ? .145f : .204f;
+
 #if UNITY_EDITOR
         // Exercise the real solver on a cloned imported rig without loading a
         // field, camera or match. Rewind to zero to reuse the same figure.
@@ -378,7 +382,7 @@ namespace Siltline
                 var down=Vector3.down*(h.FatalHead ? 1.24f : h.Dead ? .99f : .83f);
                 Launch(Seat,links[0].position,down+motion+push*.22f);
                 Launch(Chest,bones[1].position,down+motion+push*.76f);
-                Launch(Skull,bones[3].position+bones[3].up*(.145f*scale),down+motion+push*(h.FatalHead ? 1.65f : 1.18f));
+                Launch(Skull,SkullCenter(bones[3],scale),down+motion+push*(h.FatalHead ? 1.65f : 1.18f));
                 Launch(Kit,bones[12].position,motion-f.Body.right*1.45f);
                 dropTurn=bones[12].rotation;
                 Side(Left,6,f.Left,f.Body.right);
@@ -433,8 +437,8 @@ namespace Siltline
                 // shoulders with both gloves, not the old impact direction.
                 centre=Vector3.Lerp(centre,origin+along*(.037f*scale),f.Hit.Pull);
                 Point(Seat,0,0,f.Hit.FaceDown ? .15f : .166f);
-                Point(Chest,0,.246f,f.Hit.FaceDown ? (f.Person.Load==FieldLoad.NoVest ? .145f : .204f) : pack-.018f);
-                Point(Skull,.067f*lean,.64f,.153f);
+                Point(Chest,0,.246f,f.Hit.FaceDown ? ChestDepth(f.Person.Load) : pack-.018f);
+                Point(Skull,.067f*lean,.64f,SkullRadius);
                 Point(Kit,-.74f,.08f+.26f*f.Phase,kitWidth);
                 Side(Left,1);
                 Side(Right,-1);
@@ -852,7 +856,7 @@ namespace Siltline
                 neck.rotation=Quaternion.RotateTowards(neck.rotation,orient,38);
                 var reach=Vector3.RotateTowards(chest.up,(crown-head.position).normalized,.98f,0);
                 float radius=scale*(h.FaceDown ? .155f : .157f);
-                float arm=.145f*scale;
+                float arm=SkullOffset*scale;
                 float floor=ground.Floor(head.position+reach*arm)+radius;
                 if (head.position.y+reach.y*arm<floor) reach=Elevate(reach,(floor-head.position.y)/arm);
                 var look=Quaternion.FromToRotation(head.up,reach)*head.rotation;

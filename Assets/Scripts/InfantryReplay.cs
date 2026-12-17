@@ -7,6 +7,20 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
+        internal float LinePackClearance(Person patient,Person helper)
+        {
+            var body=groups[patient.Team.Id][patient.Slot];
+            var carrier=groups[helper.Team.Id][helper.Slot];
+            if (body.Person.Load==FieldLoad.NoPack)
+                throw new System.InvalidOperationException("Trench handoff needs a loaded pack");
+            // The central panel of the Line pack, inside the rounded corners on every cut.
+            var panel=new Bounds(new Vector3(0,0,.203f),new Vector3(.24f,.2f,.14f));
+            var chest=body.Upper.Bones[1];
+            var head=SkullCenter(carrier.Upper.Bones[3],carrier.Stature);
+            var local=Quaternion.Inverse(chest.rotation)*(head-chest.position)/body.Stature;
+            return Mathf.Sqrt(panel.SqrDistance(local))*body.Stature-SkullRadius*carrier.Stature;
+        }
+
         // Exercise each member through the same differential fitting path as
         // replacements. The view's cached occupant must agree with both skins.
         internal void Wardrobe(Person actor,bool rival)
@@ -1030,6 +1044,8 @@ namespace Siltline
                 }
                 void Halt(Person helper) => Require(helper.Accept(game.Map,helper.Position,helper.LastOrder+1) &&
                     actor.Helper==null ? null : "Trench helper did not release the patient");
+                float clearance=float.PositiveInfinity;
+                int closest=-1;
                 for (int frame=0;frame<156;frame++)
                 {
                     if (frame%samples==0) game.AdvancePoseClock();
@@ -1043,15 +1059,32 @@ namespace Siltline
                     {
                         Require(field.View.ShowsRescue(actor,frame<78 ? first : relief) && hips.position.y>floor.y+1
                             ? null : $"Trench handoff lost shoulder support at frame {frame}");
+                        float gap=field.View.LinePackClearance(actor,relief);
+                        if (gap<clearance) { clearance=gap; closest=frame; }
                         foreach (var limb in joints)
                             Require(limb.position.y>=bank.Floor(limb.position) ? null :
                                 $"Trench handoff buried {limb.name} at frame {frame}");
                     }
                     if (frame is 77 or 94 or 119 or 155)
                         Save(lens,target,frame switch { 77=>"TrenchPickup",94=>"TrenchHandoff",119=>"TrenchRelief",_=>"TrenchLanding" });
+                    if (frame is 100 or 155)
+                    {
+                        // Look along the trench past the sandbags without advancing either pose.
+                        var camera=lens.transform;
+                        camera.GetPositionAndRotation(out var home,out var turn);
+                        try
+                        {
+                            var look=Quaternion.LookRotation(Vector3.left+Vector3.down);
+                            camera.SetPositionAndRotation(floor+look*Vector3.back*8,look);
+                            Photo(lens,target,frame==100 ? "TrenchExchangeSide" : "TrenchLandingSide",body);
+                        }
+                        finally { camera.SetPositionAndRotation(home,turn); }
+                    }
                 }
                 Require(hips.position.y<floor.y+.5f && field.View.Member(group,actor.Slot).Ground()==actor.Position
                     ? null : "Trench handoff missed the landing");
+                Debug.Log($"TERRAIN receiving helmet to pack {clearance:F3} m at frame {closest}");
+                Require(closest>=0 && clearance>=0 ? null : $"Trench handoff hit the pack at frame {closest}");
                 yield break;
             }
 

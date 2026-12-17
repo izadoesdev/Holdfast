@@ -140,7 +140,8 @@ namespace Siltline
         struct Evacuation
         {
             const float LiftSeconds=.58f;
-            Vector3 start,markerStart,centre,grip;
+            const float SeatOffset=.163f, ShoulderOffset=.34f;
+            Vector3 start,markerStart,centre,grip,handoffFrom;
             Quaternion frame;
             LoadPoint shoulder,hip;
             Vector3 wristLag,bootLag;
@@ -189,6 +190,7 @@ namespace Siltline
                     Mathf.MoveTowards(f.Transfer,goal,dt/(lift ? LiftSeconds : .48f)) : goal;
                 Weight=Mathf.SmoothStep(0,1,f.Transfer);
                 f.Shouldered=lift;
+                if (!lift) handoff=0;
                 if (!f.InTransfer) supported=false;
             }
 
@@ -200,8 +202,16 @@ namespace Siltline
                 if (helper!=null)
                 {
                     var arms=helper.Upper.Bones;
-                    // Dip into the handoff above the planted lower body.
-                    arms[0].rotation=Quaternion.AngleAxis(-13*Bend,helper.Body.right)*arms[0].rotation;
+                    if (!supported || elapsed<0) handoff=0;
+                    else if (f.Shouldered && carrier!=helper.Person.Key)
+                    {
+                        handoffFrom=centre;
+                        handoff=LiftSeconds;
+                    }
+                    float remaining=handoff>0 ? Mathf.Max(0,handoff-elapsed) : 0;
+                    float progress=1-remaining/LiftSeconds;
+                    float dip=4*progress*(1-progress);
+                    arms[0].rotation=Quaternion.AngleAxis(-13*Mathf.Max(Bend,dip),helper.Body.right)*arms[0].rotation;
                     if (f.Shouldered)
                     {
                         var shoulders=(arms[5].position+arms[9].position)*.5f;
@@ -212,17 +222,26 @@ namespace Siltline
                         var point=anchor && helper.Carry!=null ? Vector3.Lerp(rest,anchor.position,helper.Carry.weight) : rest;
                         var palm=Palm(arms,5);
                         float floor=helper.DisplayPoint.y;
-                        // Two helpers can trade places between samples without a set-down.
-                        if (!supported || elapsed<0) handoff=0;
-                        else if (carrier!=helper.Person.Key) handoff=LiftSeconds;
                         if (handoff>0)
                         {
                             float t=elapsed/handoff;
-                            point=Vector3.Lerp(centre,point,t);
                             basis=Quaternion.Slerp(frame,basis,t);
                             palm=Vector3.Lerp(grip,palm,t);
                             floor=Mathf.Lerp(carrierFloor,floor,t);
-                            handoff=Mathf.Max(0,handoff-elapsed);
+                            handoff=remaining;
+                            // Pass over the receiving helmet before settling behind it.
+                            // Use the original chord so a pause never adds the lift twice.
+                            point=elapsed==0 ? centre : Vector3.Lerp(handoffFrom,point,Mathf.SmoothStep(0,1,progress));
+                            if (elapsed>0 && handoff>0)
+                            {
+                                var head=SkullCenter(arms[3],helper.Stature);
+                                var along=(basis*Vector3.up).Ground()*scale;
+                                float gap=Battlefield.DistanceToLine(head.Ground(),
+                                    point.Ground()-along*SeatOffset,point.Ground()+along*ShoulderOffset);
+                                float clearance=SkullRadius*helper.Stature+ChestDepth(f.Person.Load)*scale;
+                                float crossing=Mathf.SmoothStep(0,1,2-gap/clearance);
+                                point.y+=Mathf.Max(0,head.y+clearance-point.y)*crossing*Mathf.SmoothStep(0,1,dip);
+                            }
                         }
                         (centre,frame,grip,carrierFloor)=(point,basis,palm,floor);
                         // The two ends of a passenger sweep opposite arcs in a
@@ -232,7 +251,7 @@ namespace Siltline
                         carrier=helper.Person.Key;
                         var span=frame*Vector3.up*scale;
                         var travel=helper.Feet.Course*helper.Speed;
-                        wristLag=shoulder.Follow(centre+span*.34f,travel,1.18f,elapsed);
+                        wristLag=shoulder.Follow(centre+span*ShoulderOffset,travel,1.18f,elapsed);
                         bootLag=hip.Follow(centre-span*.16f,travel,.89f,elapsed);
                         elapsed=0;
                         supported=true;
@@ -246,7 +265,7 @@ namespace Siltline
                 // independently of the two grips and the supported pelvis.
                 var hand=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(wristLag,up)/scale,.11f);
                 var trail=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(bootLag,up)/scale,.13f);
-                var seat=centre+(up*.026f-across*.163f)*scale;
+                var seat=centre+(up*.026f-across*SeatOffset)*scale;
                 hips.SetPositionAndRotation(Travel(f,start,seat,hips.position)+Arc,
                     Quaternion.Slerp(hips.rotation,frame*Quaternion.Euler(18,0,0),w));
                 Drape(bones[0],frame,5,0,w);
