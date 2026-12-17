@@ -645,8 +645,10 @@ namespace Siltline.Editor
 
         static void ReportedFloor(Battlefield field)
         {
-            var center=field.Yard+Vector2.up*5.2f;
-            var house=new Structure(0,"PostOffice","Street",center,0,4,new Routes(),field.Yard);
+            var town=new Town(field,2);
+            var roads=new Routes();
+            var center=town.Center+Vector2.up*5.2f;
+            var house=new Structure(0,"PostOffice","Street",center,0,4,roads,town.Center);
             int upper=1;
             while (upper<house.Holders.Length && house.Post(upper)!=house.Post(0)) ++upper;
             Require(upper<house.Holders.Length && house.Storey(upper)>house.Storey(0),"No stacked windows in the fixture");
@@ -664,10 +666,49 @@ namespace Siltline.Editor
             while (!member.AtPost && tick<401) member.Step(field,++tick);
             Require(member.AtPost && member.Post==upper && !Commander.ReportedWatch(crew,house,upper,tick),
                 "An unreported lookout supplied covering fire");
-            desk.Receive(new RollCall(team,tick),tick);
+            var upstairs=new RollCall(team,tick);
+            desk.Receive(upstairs,tick);
             Require(Commander.ReportedWatch(crew,house,upper,tick) && !Commander.ReportedWatch(crew,house,0,tick) &&
                 !Commander.ReportedWatch(crew,house,upper,tick+CommandPost.Expiry),
                 "The friendly upstairs report covered both floors or survived expiry");
+
+            member.LeaveRoom(field);
+            while (member.Inside && tick<801) member.Step(field,++tick);
+            Require(!member.Inside,"Lookout never left the upper floor");
+            house.Holders[0]=member;
+            Require(member.Hold(field,house,2),"Lookout could not return downstairs");
+            while (!member.AtPost && tick<1201) member.Step(field,++tick);
+            var downstairs=new RollCall(team,tick);
+            Require(member.AtPost && member.Post==0 && downstairs.AtPoint==upstairs.AtPoint,
+                "Lookout did not reach the matching ground floor window");
+
+            var target=new Structure(1,"Farm","South",town.Center-Vector2.up*11,180,3.7f,roads,town.Center);
+            var ai=new Commander(new Force(-1,field.Yard,"Test",0),field.Layout.relays,new[]{house,target},towns:new[]{town});
+            var spare=Register(desk,field,Role.Line,town.Center,tick);
+            var entry=desk.Units[spare.Id];
+            desk.Receive(new Sighting(502,tick,"South",target.Post(0),Vector2.up,Role.Line),tick);
+            ai.Think(desk,tick,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),"No entry under upstairs cover");
+            ++entry.Issued;
+            entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=tick,Building=target.Id },target.Door);
+
+            // Damage closes the lower opening while the change of floor is still in transit.
+            house.BreakOrigin=house.ToWorld(new Vector2(-.8f,-.6f));
+            house.Integrity=.7f;
+            Require(!house.Available(0) && house.Available(upper),"Damage did not separate the two openings");
+            ai.Think(desk,tick+1,false);
+            Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"A hidden change of floor recalled the assault");
+            desk.ReviewPending=false;
+            desk.Receive(downstairs,tick+2);
+            desk.Receive(upstairs,tick+3);
+            Require(desk.ReviewPending && !Commander.ReportedWatch(crew,house,upper,tick+3),
+                "A delivered change of floor failed to trigger review or an old report restored cover");
+            ai.Think(desk,tick+3,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && town.Contains(d.Point)),
+                "An entry continued under a lost window because the other floor was still open");
+            desk.ReviewPending=false;
+            desk.Receive(new RollCall(team,tick+4),tick+4);
+            Require(!desk.ReviewPending,"An unchanged post triggered another review");
             house.Integrity=.25f;
             Require(Commander.ReportedWindow(house,witnessed)==upper,"Damage relocated a remembered contact downstairs");
         }

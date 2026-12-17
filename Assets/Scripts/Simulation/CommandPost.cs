@@ -280,9 +280,11 @@ namespace Siltline
                 {
                     var member=report.People[i];
                     ref readonly var prior=ref g.Reports[i];
+                    // Stacked windows share a map point but cover different approaches.
                     if (!ReviewPending)
-                        ReviewPending = (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
-                                     != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve);
+                        ReviewPending = member.Post!=prior.Post || member.Building!=prior.Building ||
+                            (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
+                            != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve);
                     if (!g.Stats.Human && member.Condition!=Condition.Dead && member.Injuries>prior.Injuries)
                     {
                         ReviewPending=true;
