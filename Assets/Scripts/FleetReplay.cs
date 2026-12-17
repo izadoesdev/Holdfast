@@ -164,6 +164,10 @@ namespace Siltline
                         Require(size*2==rig.Span && (near ? size<cutoff : size>cutoff) && detailed==near
                             ? null : $"{name}: span {rig.Span}, size {size}, detail layer {detailed}");
                         Require(Drawn(body,lens) ? null : $"{name}: invisible at span {rig.Span}");
+                        var distant=body.Find(model+"_Running_LOD1");
+                        if (distant)
+                            Require(Drawn(distant,lens)!=near && Drawn(belts[0],lens)==near
+                                ? null : $"{name}: missing or doubled running gear");
                         Save(lens,target,name);
                     }
                 }

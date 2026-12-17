@@ -3,6 +3,7 @@ from collections import namedtuple
 from functools import lru_cache
 from math import cos, sin, pi, radians
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import bpy
 import bmesh
@@ -337,6 +338,16 @@ class Model(Part):
             self._detail = self.joint("Detail", (0, 0, 0))
         return self._detail
 
+    def assemble(self, material, group):
+        for part in self.parts:
+            if part.verts:
+                part.object(material, group)
+            else:
+                # Export a bare joint as a named FBX transform without a mesh.
+                obj = bpy.data.objects.new(part.name, None)
+                obj.location = blender(part.pivot)
+                group.objects.link(obj)
+
     def export(self, material):
         # These sites supply portraits and editor references. Only the transport arrives in play.
         folder = MODELS
@@ -346,21 +357,25 @@ class Model(Part):
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
         bpy.ops.object.select_all(action="DESELECT")
-        types = {"MESH"}
-        for part in self.parts:
-            if part.verts:
-                obj = part.object(material, group)
-            else:
-                # Export a bare joint as a named FBX transform without a mesh.
-                types.add("EMPTY")
-                obj = bpy.data.objects.new(part.name, None)
-                obj.location = blender(part.pivot)
-                group.objects.link(obj)
+        self.assemble(material, group)
+        for obj in group.objects:
+            obj.hide_set(False)
             obj.select_set(True)
         bpy.context.view_layer.update()
-        bpy.ops.export_scene.fbx(
-            filepath=str(folder / f"{self.name}.fbx"), use_selection=True,
-            apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
-            object_types=types, use_triangles=True, bake_anim=False,
-            bake_space_transform=True, path_mode="RELATIVE", add_leaf_bones=False)
+        path = folder / f"{self.name}.fbx"
+        # Keep the last good export and resolve texture paths relative to its directory.
+        with NamedTemporaryFile(dir=folder, prefix=".", suffix=".fbx", delete=False) as tmp:
+            stage = Path(tmp.name)
+        try:
+            result = bpy.ops.export_scene.fbx(
+                filepath=str(stage), use_selection=True,
+                apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
+                object_types={"MESH","EMPTY"}, use_triangles=True, bake_anim=False,
+                bake_space_transform=True, path_mode="RELATIVE", add_leaf_bones=False)
+            if "FINISHED" not in result or not stage.stat().st_size:
+                raise RuntimeError(f"FBX export failed for {self.name}")
+            stage.chmod(0o644)
+            stage.replace(path)
+        finally:
+            stage.unlink(missing_ok=True)
         return group

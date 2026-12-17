@@ -251,6 +251,9 @@ namespace Siltline
                 var joint=f.Renderers[i].transform;
                 int wheel=System.Array.IndexOf(rig.Wheels,joint);
                 if (wheel>=0) parts[i]=rig.Axles[wheel].x<0 ? WearPart.Left : WearPart.Right;
+                else if (rig.LeftRun!=null && (joint.name.Contains("_Roll") || joint.name.Contains("_Arm") ||
+                    joint.name.Contains("_Drive") || joint.name.Contains("_Idler") || joint.name.Contains("_Belt") ||
+                    joint.name.Contains("_Pad"))) parts[i]=joint.localPosition.x<0 ? WearPart.Left : WearPart.Right;
                 else if (joint==rig.LeftBelt) parts[i]=WearPart.Left;
                 else if (joint==rig.RightBelt) parts[i]=WearPart.Right;
                 else if (System.Array.IndexOf(rig.Hubs,joint)>=0) parts[i]=WearPart.Axle;

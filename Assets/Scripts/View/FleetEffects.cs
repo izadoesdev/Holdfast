@@ -394,14 +394,15 @@ namespace Siltline
             var rig=v.Rig;
             var breach=rig.Breach;
             bool direct=rig.ContactTick>=0 && rig.ContactTick==rig.ImpactTick;
-            var source=direct ? rig.Body.TransformPoint(rig.ContactMark) : breach.position;
+            var source=direct ? rig.ContactPoint : breach.position;
             float wear=Breakup(v.Role).scale*(.35f+.67f*v.Wear);
             float scale=direct ? rig.ContactSize : wear;
             float heat=Mathf.Clamp01(1-v.Age/1.35f);
             if (zoom<42)
             {
-                var across=direct ? rig.Body.TransformDirection(Vector3.Cross(Vector3.up,rig.ContactFace))*scale : breach.right*scale;
-                var along=direct ? rig.Body.up*scale : breach.forward*scale;
+                var vertical=rig.Plates!=null && Mathf.Abs(rig.ContactFace.y)>.99f ? Vector3.forward : Vector3.up;
+                var across=direct ? rig.ContactPart.TransformDirection(Vector3.Cross(vertical,rig.ContactFace))*scale : breach.right*scale;
+                var along=direct ? rig.ContactPart.TransformDirection(vertical)*scale : breach.forward*scale;
                 Puff(source,across*.93f,along*.68f,new Color(.023f,.017f,.012f,.84f));
                 var lip=Color.Lerp(new Color(.055f,.035f,.021f,.86f),new Color(3.4f,.72f,.11f,1),heat*heat);
                 Quad(source-across*.53f,source+along*.12f,source+across*.4f-along*.09f,

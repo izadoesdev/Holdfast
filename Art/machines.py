@@ -475,8 +475,8 @@ class FieldModel(Model):
         paint_fleet()
         group = super().export(material)
         for obj in group.objects:
-            obj.hide_render = obj.name.endswith(("_Site", "_Frame", "_Debris", "_Breach"))
-            if obj.name.endswith(("_Debris", "_Breach")):
+            obj.hide_render = obj.name.endswith(("_Site", "_Frame", "_Debris", "_Breach", "_Running_LOD1"))
+            if obj.name.endswith(("_Debris", "_Breach", "_Running_LOD1")):
                 obj.hide_set(True)
         return group
 
@@ -1986,7 +1986,7 @@ def models(rival=False):
             (armor.warden,1.36,3.04,  (-.11,2.051,1.73), .46),
             (support.digger,1.48,2.24,(-.47,2.913,1.47), .67),
             (support.truck,1.25,4.16, (.29,2.91,-2.17), .62),
-            (armor.heavy,1.91,3.19,   (.31,1.542,1.98), .74),
+            (armor.Grom,1.91,3.19,   (.31,1.542,1.98), .74),
             (armor.ifv,1.57,2.94,     (.42,1.906,1.68), .57),
             (armor.relay,1.32,2.78,   (.27,3.076,.42), .55),
             (support.ambulance,1.15,2.73,(.22,3.19,.67), .73),

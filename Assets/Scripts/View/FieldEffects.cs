@@ -1922,9 +1922,22 @@ namespace Siltline
             // Smoke rolls up past the roof. A short burst should still leave
             // the next contact visible through the previous one.
             Cloud(lip,up*2.8f+normal*2,born,.42f+size,.36f*size,.95f*size,1.85f,new Color(.18f,.16f,.15f,.67f));
+            MarkHull(hull,shot,normal,size);
+        }
+
+        internal static void MarkHull(FieldView.VehicleRig hull,in Shot shot,Vector3 normal,float size)
+        {
+            // Fit only the lingering mark to the metal. At the end of a
+            // rocket's arc the incoming tangent is impact - muzzle - bend.
+            var point=shot.Impact;
+            var from=shot.Anchored ? shot.Muzzle+shot.Bend : shot.Muzzle;
+            var part=FieldView.PlateContact(hull,from,ref point,ref normal);
+            if (part) point+=normal*.035f;
+            else part=hull.Body;
             hull.ContactTick=shot.LandingTick;
-            hull.ContactMark=hull.Body.InverseTransformPoint(point);
-            hull.ContactFace=hull.Body.InverseTransformDirection(normal);
+            hull.ContactPart=part;
+            hull.ContactMark=part.InverseTransformPoint(point);
+            hull.ContactFace=part.InverseTransformDirection(normal);
             hull.ContactSize=size;
         }
 

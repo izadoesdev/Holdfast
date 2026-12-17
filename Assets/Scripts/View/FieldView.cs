@@ -93,7 +93,7 @@ namespace Siltline
         // Levels of detail by zoom. Close-up meshes (<Model>_Detail, and the fine
         // soldier skin) sit on their own layers and the lens draws a layer only
         // inside its range, so zoomed out the field costs what the base meshes cost.
-        const int DetailLayer = 8, NearLayer = 9, FarLayer = 10;
+        const int DetailLayer = 8, NearLayer = 9, FarLayer = 10, RunningLayer = 11;
         const float DetailSize = 32, PersonSize = 24, OverviewSize = 45, ReturnMargin = .5f;
         readonly ZoomLevels levels=new();
         Vector3 detailForward => levels.DetailForward;
@@ -135,8 +135,8 @@ namespace Siltline
                 // Zooming out crosses the original thresholds immediately.
                 heldSize=continuous ? Mathf.Clamp(heldSize,size,size+ReturnMargin) : size;
                 int previous=camera.cullingMask;
-                int mask=previous & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer);
-                if (Detail) mask |= 1<<DetailLayer;
+                int mask=previous & ~(1<<DetailLayer | 1<<NearLayer | 1<<FarLayer | 1<<RunningLayer);
+                mask |= 1<<(Detail ? DetailLayer : RunningLayer);
                 mask |= 1<<(heldSize<PersonSize ? NearLayer : FarLayer);
                 if (previous!=mask) camera.cullingMask=mask;
             }
@@ -726,6 +726,7 @@ namespace Siltline
                 // Window glass is close-up detail too: from afar a pane and the dark room behind look alike.
                 var part=renderer.name;
                 if (part.EndsWith("_Detail") || part.EndsWith("_Glass")) renderer.gameObject.layer = DetailLayer;
+                else if (part.EndsWith("_Running_LOD1")) renderer.gameObject.layer = RunningLayer;
                 else if (renderer is SkinnedMeshRenderer) renderer.gameObject.layer = part.EndsWith("_LOD1") ? FarLayer : NearLayer;
                 if (side>0 && faction==Faction.Union) continue;
                 var slots = renderer.sharedMaterials;
@@ -1860,20 +1861,88 @@ namespace Siltline
             }
             else if (!sightings.TryGetValue(id,out f) || f.SeenAt!=Time.frameCount) return null;
             if (!f.Shown || f.Vehicle==null) return null;
+            HullSurface(f.Vehicle,shot,from,out at,out normal);
+            return f.Vehicle;
+        }
+
+        internal static void HullSurface(VehicleRig rig,in Shot shot,Vector3 from,out Vector3 at,out Vector3 normal)
+        {
             // The rig can turn between contact and the next rendered frame.
-            if (shot.ImpactNormal!=Vector3.zero)
-            {
-                normal=shot.ImpactNormal;
-                return f.Vehicle;
-            }
-            var body=f.Body;
-            var hull=f.Vehicle.Hull;
+            at=shot.Impact;
+            normal=shot.ImpactNormal;
+            if (normal!=Vector3.zero) return;
+            if (!shot.Anchored && PlateContact(rig,from,ref at,ref normal)) return;
+            var body=rig.Body;
             // The stationary mesh can include aerials well above the deck.
-            var local=HullFace(hull,body.InverseTransformPoint(from),out normal);
-            local.y=Mathf.Min(local.y,f.Vehicle.TailLight.y);
+            var local=HullFace(rig.Hull,body.InverseTransformPoint(from),out normal);
+            local.y=Mathf.Min(local.y,rig.TailLight.y);
             normal=body.TransformDirection(normal);
             if (!shot.Anchored) at=body.TransformPoint(local)+normal*.035f;
-            return f.Vehicle;
+        }
+
+        // The markers are siblings in the untouched prefab. Only the turret's
+        // box needs to move from vehicle space into its pivot's frame.
+        static (Bounds Box,bool Traverses)[] BindPlates(Transform body,string asset)
+        {
+            if (!body.Find(asset+"_HitHullMin")) return null;
+            var turret=body.Find(asset+"_Turret");
+            if (!turret) return null;
+            var names=new[]{"Hull","TrackL","TrackR","Engine","Turret"};
+            var plates=new (Bounds,bool)[names.Length];
+            for (int i=0;i<names.Length;i++)
+            {
+                string prefix=asset+"_Hit"+names[i];
+                var min=body.Find(prefix+"Min");
+                var max=body.Find(prefix+"Max");
+                if (!min || !max) return null;
+                var box=new Bounds(min.localPosition,Vector3.zero);
+                box.Encapsulate(max.localPosition);
+                if (box.size.x<=0 || box.size.y<=0 || box.size.z<=0) return null;
+                bool traverses=names[i]=="Turret";
+                if (traverses) box.center-=turret.localPosition;
+                plates[i]=(box,traverses);
+            }
+            return plates;
+        }
+
+        // Prefer the first incoming face. A grazing hit on the broader
+        // simulation hull may miss every plate, so keep its nearest edge.
+        internal static Transform PlateContact(VehicleRig rig,Vector3 from,ref Vector3 at,ref Vector3 normal)
+        {
+            if (rig.Plates==null) return null;
+            var travel=at-from;
+            Ray Approach(Transform frame) => new(frame.InverseTransformPoint(from),frame.InverseTransformDirection(travel));
+            var body=Approach(rig.Body);
+            Transform part=null;
+            float gap=float.PositiveInfinity, first=float.PositiveInfinity;
+            foreach (var (box,traverses) in rig.Plates)
+            {
+                var frame=traverses ? rig.Turret : rig.Body;
+                var ray=traverses ? Approach(frame) : body;
+                var min=box.min;
+                var max=box.max;
+                for (int axis=0;axis<3;axis++)
+                {
+                    float d=ray.direction[axis];
+                    if (Mathf.Abs(d)<.00001f) continue;
+                    float face=d>0 ? min[axis] : max[axis];
+                    float distance=(face-ray.origin[axis])/d;
+                    if (distance<0) continue;
+                    var hit=ray.GetPoint(distance);
+                    hit[axis]=face;
+                    var point=Vector3.Max(min,Vector3.Min(hit,max));
+                    float miss=(point-hit).sqrMagnitude;
+                    if (miss>gap || miss==gap && distance>=first) continue;
+                    gap=miss;
+                    first=distance;
+                    part=frame;
+                    at=frame.TransformPoint(point);
+                    var outward=Vector3.zero;
+                    outward[axis]=-Mathf.Sign(d);
+                    normal=frame.TransformDirection(outward);
+                }
+            }
+            return part;
         }
 
         // Intersect the approach with the fixed chassis in model space. Use

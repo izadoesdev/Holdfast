@@ -554,6 +554,40 @@ namespace Siltline.Editor
                 "re-entering the surface failed to wrap the rolling position");
         }
 
+        static void VehicleMotors(Battlefield map)
+        {
+            var tank=new Section(0,-1,Role.Tank,"Motor",map.Yard,-1,map,0).Leader;
+            var motor=new FieldAudio.Motor();
+            void Sample(Vector2 hull,Vector2 gun,float step=Skirmish.Step)
+            {
+                tank.Facing=hull;
+                tank.TurretFacing=gun;
+                motor.Observe(tank.Team.Stats,new Motion(tank,1,1),step);
+            }
+
+            var left=new Vector2(-.01f,-1).normalized;
+            var right=new Vector2(.01f,-1).normalized;
+            tank.Previous=tank.Position;
+            Sample(left,-left);
+            Check(motor.Traverse==0 && motor.SpeedFraction==0,"first sight invented a turn");
+            Sample(right,-right);
+            Check(motor.Traverse==0 && motor.SpeedFraction>0,"locked turret sounded during a hull pivot");
+            Sample(left,-right);
+            float holding=motor.Traverse;
+            Check(holding>0 && holding<1 && motor.SpeedFraction>0,"held bearing lost the drive or took the long way round");
+            Sample(left,-left,2*Skirmish.Step);
+            Check(motor.Traverse>0 && motor.Traverse<holding && motor.SpeedFraction==0,"slow traverse drove the tracks");
+            tank.Turn=1;
+            Sample(left,-left);
+            Check(motor.Traverse==0 && motor.SpeedFraction==0,"stopped motors kept running");
+            Sample(Vector2.up,left,0);
+            Check(motor.Traverse==0 && motor.SpeedFraction==0,"listener cut played missed motion");
+            tank.Previous=tank.Position-Vector2.up*Skirmish.Step;
+            Sample(Vector2.up,right);
+            Check(Mathf.Abs(motor.Traverse-holding)<.001f && motor.Load>motor.SpeedFraction && motor.SpeedFraction>0,
+                "lost traverse or engine pickup on departure");
+        }
+
         public static void Run()
         {
             Rain();
@@ -610,6 +644,7 @@ namespace Siltline.Editor
             flat.relays[0]=new Vector2(80,80);
             flat.relays[2]=new Vector2(145,80);
             var map=new Battlefield(flat);
+            VehicleMotors(map);
             var ear=new FieldAcoustics();
             var at=new Vector2(24,70);
             var source=(at+Vector2.right*4).World(1.38f);

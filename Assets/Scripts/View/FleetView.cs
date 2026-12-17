@@ -80,21 +80,24 @@ namespace Siltline
         internal sealed class VehicleLayout
         {
             public readonly Bounds Hull;
+            public readonly (Bounds Box,bool Traverses)[] Plates;
             public readonly Vector3 Tip;
             public readonly int[] Wheels,Hubs;
+            public readonly int Shoes;
             public readonly float BoomSide, WheelTrack;
 
             public VehicleLayout(Transform body,string asset)
             {
                 var wheels=new List<int>();
                 var hubs=new List<int>();
-                string boom=asset+"_Boom";
+                string boom=asset+"_Boom", pad=asset+"_PadL";
                 for (int i=0;i<body.childCount;i++)
                 {
                     var joint=body.GetChild(i);
                     string name=joint.name;
                     if (name.Contains("_Wheel")) wheels.Add(i);
                     else if (name.Contains("_Roll")) hubs.Add(i);
+                    else if (name.StartsWith(pad,System.StringComparison.Ordinal)) Shoes++;
                     else if (name==boom) BoomSide=joint.localPosition.x-body.Find(asset+"_Cab").localPosition.x;
                 }
                 Wheels=wheels.ToArray();
@@ -129,6 +132,7 @@ namespace Siltline
                     }
                 }
                 Hull=found ? hull : extent;
+                Plates=BindPlates(body,asset);
             }
         }
 
@@ -151,6 +155,7 @@ namespace Siltline
             public float Elevation;
             public readonly Transform LeftBelt, RightBelt, Debris, Breach;
             public readonly Transform[] Wheels, Hubs;
+            public readonly TrackRun LeftRun, RightRun;
             public struct Tyre
             {
                 public float Lock, Spin;
@@ -167,8 +172,11 @@ namespace Siltline
             public readonly float Radius, Track, Pitch, Front, Rear;
             public readonly Bounds Hull;
             public readonly Transform Body;
+            public readonly (Bounds Box,bool Traverses)[] Plates;
+            public Transform ContactPart;
             public int ContactTick=-1;
             public Vector3 ContactMark, ContactFace;
+            public Vector3 ContactPoint => ContactPart.TransformPoint(ContactMark);
             public float ContactSize;
             public float Steering, Sway, Pitching, Speed;
             public int BedCuts=-1;
@@ -209,6 +217,7 @@ namespace Siltline
                 Livery=livery;
                 layout??=new VehicleLayout(body,asset);
                 Hull=layout.Hull;
+                Plates=layout.Plates;
                 tip=layout.Tip;
                 // Resolve sibling indices on the clone before reparenting.
                 Transform[] Bind(int[] indices)
@@ -262,7 +271,8 @@ namespace Siltline
                     "Mole"=>(.26f,.23f,1.21f,.394f),
                     _=>(1f,1f,1f,.2185f)
                 };
-                Axles=new Vector3[Wheels.Length>0 ? Wheels.Length : 2*Hubs.Length];
+                var spec=body.Find(asset+"_TrackSpec");
+                Axles=new Vector3[Wheels.Length>0 ? Wheels.Length : spec ? Hubs.Length : 2*Hubs.Length];
                 if (Wheels.Length>0)
                 {
                     Tyres=new Tyre[Wheels.Length];
@@ -270,13 +280,24 @@ namespace Siltline
                     Radius=Mathf.Clamp(Axles[0].y,.4f,.8f);
                     Track=layout.WheelTrack;
                 }
+                else if (spec)
+                {
+                    var dimensions=spec.localPosition;
+                    Pitch=Mathf.Abs(dimensions.x);
+                    Radius=dimensions.y;
+                    for (int i=0;i<Hubs.Length;i++) Axles[i]=Hubs[i].localPosition;
+                    Track=Mathf.Abs(Axles[0].x);
+                    var a=new TrackRun(body,asset,"L",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
+                    var b=new TrackRun(body,asset,"R",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
+                    (LeftRun,RightRun)=body.Find(asset+"_BeltL_Detail").localPosition.x<0 ? (a,b) : (b,a);
+                }
                 else if (Hubs.Length>0)
                 {
                     Track=BeltGauge(model);
                     Pitch=model=="Mole" ? .231f : .28f;
                     Radius=model switch
                     {
-                        "Tank"=>rival ? .469f : .411f,
+                        "Tank"=>.411f,
                         "IFV"=>free ? .411f : rival ? .377f : .525f,
                         _=>.289f
                     };
@@ -1030,8 +1051,9 @@ namespace Siltline
             float arc=turn*v.Track;
             var run=new Vector2(travel-arc,travel+arc);
             v.Roll=Wrap(v.Roll-run*(Mathf.Rad2Deg/v.Radius),360);
-            v.Run=Wrap(v.Run+run,v.Pitch);
-            if (v.Cab) v.EndRoll=Wrap(v.EndRoll-run*(Mathf.Rad2Deg/.472f),360);
+            v.Run=Wrap(v.Run+run,v.LeftRun?.Length ?? v.Pitch);
+            if (v.LeftRun!=null || v.Cab)
+                v.EndRoll=Wrap(v.EndRoll-run*(Mathf.Rad2Deg/(v.LeftRun?.Radius ?? .472f)),360);
             v.TracksDirty=true;
 
             static Vector2 Wrap(Vector2 value,float length) =>
@@ -1066,7 +1088,9 @@ namespace Siltline
         void RunningGear(Figure f,in Motion pose,Quaternion chassis,float height,bool moved,float impact)
         {
             var v=f.Vehicle;
-            if (v.Wheels.Length==0 || !moved && v.Sunk==impact && height==f.DisplayPoint.y && chassis.Equals(f.Body.rotation)) return;
+            if (!moved && v.Sunk==impact && height==f.DisplayPoint.y && chassis.Equals(f.Body.rotation)) return;
+            if (v.LeftRun!=null) v.TracksDirty=true;
+            if (v.Wheels.Length==0) return;
             var origin=pose.Position.World(height);
             var normal=f.GroundTilt*Vector3.up;
             var up=chassis*Vector3.up;
@@ -1082,11 +1106,20 @@ namespace Siltline
             }
         }
 
-        // Both ends of an axle share one mesh. A paused camera can cross to
-        // the other side after a turn, even when no new travel was sampled.
         void DrawTracks(VehicleRig v)
         {
             if (v.Hubs.Length==0 || detailForward==Vector3.zero) return;
+            if (v.LeftRun!=null)
+            {
+                if (!v.TracksDirty) return;
+                v.LeftRun.Seat(game.Map,v.Body);
+                v.RightRun.Seat(game.Map,v.Body);
+                v.LeftRun.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
+                v.RightRun.Draw(v.Run.y,v.Roll.y,v.EndRoll.y);
+                v.TracksDirty=false;
+                return;
+            }
+            // Shared axle meshes show the near side, even on a paused camera turn.
             bool minus=Vector3.Dot(v.Body.right,detailForward)>0;
             if (!v.TracksDirty && v.ShowingNegativeSide==minus) return;
             v.ShowingNegativeSide=minus;

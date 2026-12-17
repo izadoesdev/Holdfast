@@ -1030,6 +1030,16 @@ Use the Outliner to reveal construction stages, damage and distance variants.
 Timeline markers name the infantry motions. The Python sources and exported
 FBXs may be newer. A full bake replaces the Blender file, exported models
 and textures. Preserve hand edits separately.
+
+Edit the Frontier Grom in `Art/Grom.blend`. The fleet bake reads the Grom
+collection and leaves that file alone. Keep each moving part at its own
+origin, with local X along the axle. Edit a linked shoe in Edit Mode to
+change the other shoes. The collection holds the shoe pitch, rolling radius,
+suspension stroke in metres and drive tooth count. Reveal the five hidden
+cubes to edit the hull, turret, engine and track impact zones. These locate
+visible scars. The simulation owns hits and damage. Rebuild with
+`Art/bake.py --only RivalTank --skip-portraits` and check Vehicles after import.
+
 Edit tyres and wheel centres in `Art/RunningGear.blend`. The Field casings
 share mesh data. Edit one sector in Edit Mode and leave the radial arrays
 live. The axle is local X, with a 0.60 m rolling radius and a 0.46 m section.

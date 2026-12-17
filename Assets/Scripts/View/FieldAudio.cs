@@ -27,7 +27,7 @@ namespace Siltline
         const float IncomingSeconds = 1.6f;
         readonly double epoch=AudioSettings.dspTime;
         float lastSpeed=1;
-        float landedTo;
+        float landedTo, lastFraction, motionStep;
         const float Bus = .36f;
         readonly float districtDistance;
         // Levels the player chose, 0 to 1: weapons and blasts, and machines,
@@ -123,10 +123,52 @@ namespace Siltline
         struct Rumble
         {
             public Role Role;
-            public float Pan, Load, Cutoff, Speed, SpeedFraction;
-            public float TyrePitch => Mathf.Lerp(.55f,1.25f,SpeedFraction);
-            public bool Digging, Watching, Wheeled;
+            public float Pan, Cutoff, Speed;
+            public bool Digging, Wheeled;
             public FieldAcoustics.WheelContact Wheels;
+        }
+
+        internal struct Motor
+        {
+            bool sampled;
+            float hull, ring, pace;
+            internal float Traverse, SpeedFraction, Load;
+            internal float GearPitch => Mathf.Lerp(.55f,1.25f,SpeedFraction);
+
+            internal void Observe(Profile profile,in Motion pose,float seconds)
+            {
+                float gauge=FieldView.VehicleRig.BeltGauge(profile.Model);
+                float top=Mathf.Max(.5f,profile.Speed);
+                bool turret=Profile.Armored(profile.Family);
+                if (gauge==0)
+                {
+                    SpeedFraction=Mathf.Clamp01(pose.Speed/top);
+                    Load=Mathf.Clamp01(SpeedFraction+Mathf.Abs(pose.Turn)*.2f);
+                    if (!turret) return;
+                }
+
+                bool continuous=sampled && seconds>0;
+                sampled=true;
+                float heading=Mathf.Atan2(pose.Facing.x,pose.Facing.y)*Mathf.Rad2Deg;
+                if (turret)
+                {
+                    // A gun holding its world bearing still turns on a pivoting hull.
+                    float yaw=Mathf.Atan2(pose.TurretFacing.x,pose.TurretFacing.y)*Mathf.Rad2Deg-heading;
+                    float slew=continuous ? Mathf.Abs(Mathf.DeltaAngle(ring,yaw))/seconds : 0;
+                    Traverse=Mathf.InverseLerp(.5f,45,slew);
+                    ring=yaw;
+                }
+                if (gauge==0) return;
+
+                // Mean absolute belt speed, including opposite runs during a pivot.
+                float pivot=continuous ? Mathf.Abs(Mathf.DeltaAngle(hull,heading))*Mathf.Deg2Rad*gauge/seconds : 0;
+                hull=heading;
+                SpeedFraction=Mathf.Clamp01(Mathf.Max(pose.Speed,pivot)/top);
+                // Smooth over the stepped speed reports so pickup lasts between ticks.
+                pace=continuous ? Mathf.Lerp(pace,pose.Speed,1-Mathf.Exp(-seconds*4)) : pose.Speed;
+                float push=Mathf.Max(0,pose.Speed-pace);
+                Load=Mathf.Clamp01((pose.Speed+pivot+push*3)/top);
+            }
         }
 
         // One vehicle's loops. Wheel contacts sit lower than the engine
@@ -137,7 +179,8 @@ namespace Siltline
             public int Key = int.MinValue;
             public Rumble Now;
             public FieldFoley.WheelPhase Phase;
-            public float Level, Target, Throttle, WorkLevel, TurretFrom, TurretUntil;
+            public Motor Motor;
+            public float Level, Target, Throttle, WorkLevel;
         }
 
         public FieldAudio(Skirmish game,Transform parent)
@@ -470,6 +513,9 @@ namespace Siltline
                     if (events.Impact(shot)) Landed(rig,shot);
                 }
             }
+            // Subtract whole ticks first to keep sub-frame precision late in a match.
+            motionStep=cut || mixer.Suspended ? 0 : (now-heardTo+fraction-lastFraction)*Skirmish.Step;
+            lastFraction=fraction;
             landedTo=tick;
             // Both public lists are viewer-filtered. Index them to avoid
             // boxing their enumerators on every frame.
@@ -522,7 +568,7 @@ namespace Siltline
                 if (!changed && p.Settled) continue;
                 FollowListener(rig,p,time,dt,retrace && i<continuing,turned && i<continuing,cut);
             }
-            UpdateMachines(time,dt,cut);
+            UpdateMachines(dt,cut);
             skipped=false;
             // Publish the new listener and queued stops before the first resumed block.
             mixer.Suspended=false;
@@ -791,7 +837,7 @@ namespace Siltline
             foreach (var bed in beds)
             {
                 if (bed.Target>0 && bed.Now.Wheeled)
-                    bed.Phase.Advance(elapsed,bed.Now.Speed,bed.Now.TyrePitch);
+                    bed.Phase.Advance(elapsed,bed.Now.Speed,bed.Motor.GearPitch);
                 bed.Target=0;
             }
             float duck=quiet=Mathf.Lerp(1,.82f,Mathf.Max(intensity,duckPass)*CombatVolume);
@@ -849,8 +895,8 @@ namespace Siltline
                 }
                 machines.Add(key,bed);
                 bed.Key=key;
-                bed.Level=bed.WorkLevel=bed.Throttle=bed.TurretUntil=0;
-                bed.TurretFrom=lastTime+1+Roll()*3;
+                bed.Level=bed.WorkLevel=bed.Throttle=0;
+                bed.Motor=default;
                 Start(bed.Engine,Clip(machine.engine));
                 bed.Phase=new FieldFoley.WheelPhase(bed.Engine.Source.Seek);
                 Start(bed.Gear,Clip(machine.gear));
@@ -859,14 +905,12 @@ namespace Siltline
             bed.Target=level*body.Gain;
             var profile=Profile.Roster[(int)role];
             var axles=AxleLayout.For(profile);
-            float speedFraction=pose.Speed/Mathf.Max(.5f,profile.Speed);
+            bed.Motor.Observe(profile,pose,motionStep);
             bed.Now=new Rumble
             {
                 Role=role,Pan=pan,Cutoff=Mathf.Min(air,body.Cutoff),
-                Load=Mathf.Clamp01(speedFraction+Mathf.Abs(pose.Turn)*.2f),
-                Wheeled=axles.Wheelbase>0, Speed=pose.Speed, SpeedFraction=Mathf.Clamp01(speedFraction),
-                Digging=role==Role.Mole && pose.Pose==Duty.Working,
-                Watching=Profile.Armored(role) && pose.Alert && !pose.Firing && pose.Speed<.3f
+                Wheeled=axles.Wheelbase>0, Speed=pose.Speed,
+                Digging=role==Role.Mole && pose.Pose==Duty.Working
             };
             if (!bed.Now.Wheeled || pose.Speed<=0 || EffectsVolume<=0) return;
 
@@ -1011,7 +1055,7 @@ namespace Siltline
                 return;
             }
             var tyre=bed.Gear;
-            float level=path.Gain*now.SpeedFraction*EffectsVolume;
+            float level=path.Gain*bed.Motor.SpeedFraction*EffectsVolume;
             // Keep the dirt-road recording running across boundaries. Soft
             // ground absorbs its gravel clicks, timber and snow replace them.
             float amount=1-.32f*tread.Soft-.46f*tread.Deck-.58f*tread.Snow;
@@ -1020,13 +1064,13 @@ namespace Siltline
             tyre.Pan=tyre.Gain==0 ? path.Pan : Mathf.Lerp(tyre.Pan,path.Pan,blend);
             tyre.Cutoff=tyre.Gain==0 ? cutoff : Mathf.Lerp(tyre.Cutoff,cutoff,blend);
             tyre.Gain=Mathf.Lerp(tyre.Gain,level*amount,blend);
-            tyre.Pitch=now.TyrePitch;
+            tyre.Pitch=bed.Motor.GearPitch;
 
             var foley=view?.Foley;
             Layer(ref bed.Deck,foley?.Deck,tread.Deck*.87f,path.Pan,now.Speed/FieldFoley.DeckSpeed,path.Cutoff);
             Layer(ref bed.Powder,foley?.Powder,tread.Snow*.76f,path.Pan,tyre.Pitch,path.Cutoff);
             // The tyre still rolls at a crawl, but throws little water.
-            Layer(ref bed.Spray,foley?.Spray,tread.Spray*.85f*now.SpeedFraction,tread.SprayPan,tyre.Pitch,path.Cutoff);
+            Layer(ref bed.Spray,foley?.Spray,tread.Spray*.85f*bed.Motor.SpeedFraction,tread.SprayPan,tyre.Pitch,path.Cutoff);
             // A diffuse, darker copy of continuous tread noise from the
             // strongest wall. Keep it off the combat-only impulse return.
             Layer(ref bed.Reflection,tyre.Source.Sound,path.Echo*amount,path.EchoPan,tyre.Pitch,
@@ -1063,7 +1107,7 @@ namespace Siltline
             parked.Push(bed);
         }
 
-        void UpdateMachines(float time,float dt,bool cut)
+        void UpdateMachines(float dt,bool cut)
         {
             // Shorter crossings at fast forward need a quicker crossfade,
             // but the motor and tyre recordings keep their natural pitches.
@@ -1078,28 +1122,26 @@ namespace Siltline
                     continue;
                 }
                 bed.Level = cut ? bed.Target : Mathf.MoveTowards(bed.Level,bed.Target,dt*(bed.Target > bed.Level ? 1.2f : 2.5f));
-                // Engines spool up and down over about a second.
-                bed.Throttle = Mathf.MoveTowards(bed.Throttle,bed.Now.Load,dt*.9f);
-                // A turret tracking a target traverses for a moment every few seconds.
-                if (bed.Now.Watching && time >= bed.TurretFrom)
-                {
-                    bed.TurretUntil = time+.5f+Roll()*.7f;
-                    bed.TurretFrom = bed.TurretUntil+2.5f+Roll()*4;
-                }
-                float work = bed.Now.Digging ? .7f : bed.Now.Watching && time < bed.TurretUntil ? .25f : 0;
-                bed.WorkLevel = Mathf.MoveTowards(bed.WorkLevel,work,dt*2);
+                if (bed.Target==0) bed.Motor=default;
+                // Only the engine spools down. The bus smooths short motor and belt stops.
+                float spool=bed.Now.Wheeled ? dt : Mathf.Max(0,motionStep);
+                bed.Throttle = Mathf.MoveTowards(bed.Throttle,bed.Motor.Load,spool*.9f);
+                bed.WorkLevel = bed.Now.Role==Role.Mole
+                    ? Mathf.MoveTowards(bed.WorkLevel,bed.Now.Digging ? .7f : 0,dt*2)
+                    : .25f*bed.Motor.Traverse;
                 float lift = bed.Level*EffectsVolume;
                 // An idling engine is a murmur; under load it comes up.
                 bed.Engine.Gain = lift*(.3f+.7f*bed.Throttle);
                 bed.Engine.Pitch = bed.Now.Role == Role.Tank ? Mathf.Lerp(.84f,1.14f,bed.Throttle) : Mathf.Lerp(.72f,1.32f,bed.Throttle);
                 bed.Work.Gain = lift*bed.WorkLevel;
+                if (Profile.Armored(bed.Now.Role)) bed.Work.Pitch=Mathf.Lerp(.76f,1.13f,bed.Motor.Traverse);
                 bed.Engine.Pan = bed.Work.Pan = cut ? bed.Now.Pan : Mathf.MoveTowards(bed.Engine.Pan,bed.Now.Pan,dt*8);
                 bed.Engine.Cutoff=bed.Work.Cutoff=bed.Now.Cutoff;
                 if (bed.Now.Wheeled) RollWheels(bed,blend);
                 else
                 {
-                    bed.Gear.Gain = lift*bed.Throttle;
-                    bed.Gear.Pitch = Mathf.Lerp(.55f,1.25f,bed.Throttle);
+                    bed.Gear.Gain = lift*bed.Motor.SpeedFraction;
+                    bed.Gear.Pitch = bed.Motor.GearPitch;
                     bed.Gear.Pan=bed.Engine.Pan;
                     bed.Gear.Cutoff=bed.Now.Cutoff;
                 }

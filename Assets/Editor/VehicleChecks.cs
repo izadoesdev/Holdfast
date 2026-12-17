@@ -270,6 +270,7 @@ namespace Siltline.Editor
                     if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.Workshop or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
                     Departures(v,role,asset);
+                    if (role==Role.Tank && asset==model.RivalModel) PlateMarks(v,asset);
                     if (role==Role.Warden) Require(v.Wheels.Length==4,asset+" must have two axles");
                     if (role==Role.AFV)
                     {
@@ -288,20 +289,22 @@ namespace Siltline.Editor
                         $"{role}: degenerate suspension footprint");
                     if (v.Hubs.Length>0)
                     {
-                        Require(v.Axles.Length==2*v.Hubs.Length && v.LeftBelt && v.RightBelt,
+                        int stations=v.Axles.Length/2;
+                        Require(stations*(v.LeftRun==null ? 1 : 2)==v.Hubs.Length && v.LeftBelt && v.RightBelt,
                             $"{role}: disconnected track supports");
                         if (role is Role.Tank or Role.IFV)
                         {
                             // The hub spacing must leave a small gap between tyres.
                             // A stale roll radius makes them visibly slide on the belt.
-                            float gap=(v.Rear-v.Front)/(v.Hubs.Length-1)-2*v.Radius;
+                            float gap=(v.Rear-v.Front)/(stations-1)-2*v.Radius;
                             Require(gap>0 && gap<v.Pitch*.5f,asset+" track radius differs from axle spacing");
                         }
                         FieldView.RollTracks(v,0,.04f);
                         float arc=.04f*v.Track;
-                        Require(Mathf.Abs(v.Run.x-(v.Pitch-arc))<.0001f && Mathf.Abs(v.Run.y-arc)<.0001f &&
+                        Require(Mathf.Abs(v.Run.x-((v.LeftRun?.Length ?? v.Pitch)-arc))<.0001f && Mathf.Abs(v.Run.y-arc)<.0001f &&
                             Mathf.DeltaAngle(0,v.Roll.x)>0 && Mathf.DeltaAngle(0,v.Roll.y)<0,
                             $"{role}: track pivot did not counter-rotate");
+                        if (v.Plates!=null) TrackTravel(v,asset,stations);
                         continue;
                     }
                     var axles=AxleLayout.For(model);
@@ -323,6 +326,55 @@ namespace Siltline.Editor
                     }
                 }
                 finally { UnityEngine.Object.DestroyImmediate(copy); }
+            }
+        }
+
+        static void TrackTravel(FieldView.VehicleRig v,string asset,int stations)
+        {
+            Require(v.LeftRun!=null && v.RightRun!=null && v.Body.Find(asset+"_Running_LOD1"),
+                asset+" missing independent runs or distant running gear");
+            v.LeftRun.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
+            v.RightRun.Draw(v.Run.y,v.Roll.y,v.EndRoll.y);
+            foreach (var wheel in v.Hubs)
+                Require(wheel.localPosition.x*Mathf.DeltaAngle(0,wheel.localEulerAngles.x)<0,
+                    wheel.name+" turned with the opposite side");
+            foreach (var belt in new[]{v.LeftBelt,v.RightBelt})
+                Require(belt.localPosition.x*belt.localPosition.z>0,asset+" shoe moving against its wheel");
+
+            // Sweep alternating stops too. A belt can be closed on level ground
+            // and still cut through a raised wheel or foul the sliding idler.
+            var run=v.LeftRun;
+            bool left=v.LeftBelt.localPosition.x<0;
+            string side=left ? "L" : "R";
+            Transform Part(string name) => v.Body.Find(asset+"_"+name+"_Detail");
+            var beltStart=left ? v.LeftBelt : v.RightBelt;
+            var shoes=new Transform[Mathf.RoundToInt(run.Length/v.Pitch)];
+            shoes[0]=beltStart;
+            for (int i=1;i<shoes.Length;i++) shoes[i]=Part($"Pad{side}{i:00}");
+            var wheelRow=Enumerable.Range(0,stations).Select(i=>Part((left ? "Roll" : "RollR")+i)).ToArray();
+            float stroke=v.Body.Find(asset+"_TrackSpec").localPosition.z;
+            float idle=wheelRow[0].localPosition.y;
+            for (int mask=0;mask<1<<stations;mask++)
+            {
+                for (int i=0;i<stations;i++) run.Suspend(i,(mask & 1<<i)==0 ? -1 : 1);
+                run.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
+                var prev=Part("Drive"+side).localPosition;
+                for (int i=0;i<=stations;i++)
+                {
+                    var p=i==stations ? Part("Idler"+side).localPosition : wheelRow[i].localPosition;
+                    Require((p-prev).magnitude>2*v.Radius,asset+" rollers overlap at full stroke");
+                    prev=p;
+                    if (i==stations) break;
+                    float rise=(mask & 1<<i)==0 ? -stroke : stroke;
+                    Require(Mathf.Abs(p.y-idle-rise)<.0001f,asset+" suspension overran a stop");
+                    float gap=shoes.Min(t=>(t.localPosition-p).magnitude)-run.Radius;
+                    Require(gap>=-.001f && gap<.04f,asset+" track lost contact with a wheel");
+                }
+                for (int i=0;i<shoes.Length;i++)
+                {
+                    float chord=(shoes[i].localPosition-shoes[(i+1)%shoes.Length].localPosition).magnitude;
+                    Require(Mathf.Abs(chord-v.Pitch)<.003f,asset+" open or bunched track shoes");
+                }
             }
         }
 
@@ -359,6 +411,44 @@ namespace Siltline.Editor
                 rig.LaunchAt(5)==rig.Muzzle,asset+" burst overwrote the previous departure");
             rig.Recoil(Shot.RetentionTicks+1,.05f);
             Require(!rig.HasLaunch(0) && rig.HasLaunch(5),asset+" stale departure after slot reuse");
+        }
+
+        static void PlateMarks(FieldView.VehicleRig rig,string asset)
+        {
+            Require(rig.Plates!=null,asset+" missing impact markers");
+            var turret=rig.Turret;
+            Vector3 Marker(string name) => rig.Body.Find(asset+"_Hit"+name).localPosition;
+            var min=Marker("TurretMin");
+            var max=Marker("TurretMax");
+            var aim=turret.TransformPoint((min+max)*.5f-turret.localPosition);
+            var from=aim+turret.right*20;
+            var shot=new Shot(from,aim,1,7,true,true,Weapon.Autocannon,Strike.Armor);
+            FieldView.HullSurface(rig,shot,from,out var point,out var face);
+            Require((point-aim-turret.right*Mathf.Abs(max.x-min.x)*.5f).magnitude<.001f && Vector3.Dot(face,turret.right)>.999f,
+                asset+" posed shot missed the turned turret");
+
+            var fixedHit=new Shot(from,aim+turret.right*3,1,8,true,true,Weapon.Autocannon,Strike.Armor,
+                path:new ShotPath { Normal=rig.Body.right });
+            FieldView.HullSurface(rig,fixedHit,from,out var at,out var normal);
+            Require(at==fixedHit.Impact && normal==fixedHit.ImpactNormal,asset+" moved a simulated impact");
+            FieldEffects.MarkHull(rig,fixedHit,normal,.48f);
+            var mark=rig.ContactPoint;
+            turret.Rotate(0,90,0);
+            Require(rig.ContactTick==fixedHit.LandingTick && (mark-point).magnitude<.05f &&
+                (rig.ContactPoint-mark).magnitude>.5f,asset+" scar did not follow the turret");
+
+            min=Marker("TrackLMin");
+            max=Marker("TrackLMax");
+            var track=(min+max)*.5f;
+            aim=rig.Body.TransformPoint(track);
+            from=aim+rig.Body.right*(Mathf.Sign(track.x)*20);
+            shot=new Shot(from,aim,1,15,true,true,Weapon.Autocannon,Strike.Armor);
+            FieldView.HullSurface(rig,shot,from,out point,out face);
+            FieldEffects.MarkHull(rig,new Shot(shot,from,point),face,.48f);
+            mark=rig.ContactPoint;
+            turret.Rotate(0,90,0);
+            Require(Mathf.Abs((point-aim).magnitude-Mathf.Abs(max.x-min.x)*.5f)<.001f &&
+                (mark-point).magnitude<.05f && mark==rig.ContactPoint,asset+" scar left the outer track face");
         }
 
         // Exercise the imported hierarchy through work, a pause, and stowing

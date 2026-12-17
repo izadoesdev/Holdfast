@@ -1,9 +1,12 @@
 """Bodywork, markings and stowage for the resident fleet."""
+from math import hypot, isfinite, tau
+
+import bpy
 from mathutils import Vector
 
 import machines
 from machines import FieldModel, SIDES, grab, roof_hatch, slide, studs, tracks, wheels
-from mesh import circle, rotation
+from mesh import ROOT, blender, circle, rotation
 
 
 def bars(m, center, width, length, tilt=0, bank=0):
@@ -43,79 +46,97 @@ def lamps(m, front, rear):
         m.detail.pipe((s*(u+.116),h,w-.083),(s*(u+.116),h,w-.039),.04,"amber",n=8)
 
 
-def heavy():
-    """Short wedge with exposed belts and a cast, forward-set oval crown."""
-    def strapped_bag(part, center, size, bevel, tile, turn=0, top=None):
-        # The long axis is local Z. Keep both bands on the bevel as the bag turns.
-        width,height,length=size
-        frame=rotation(0,turn)
-        part.rounded(center,size,tile,bevel,frame,top)
-        for end in SIDES:
-            strap=Vector(center)+frame @ Vector((0,0,end*length*.27))
-            part.block(strap,(width+.018,.084,height+.018),"web",bevel+.005,frame @ rotation(90))
+class Grom(FieldModel):
+    """The editable assembly lives outside the generated fleet collection."""
+    def __init__(self):
+        super().__init__("Tank")
 
-    m=FieldModel("Tank")
-    tracks(m,rival=True)
-    m.hull([(.334,2.166,4.76,.342,0,.019),(.938,2.179,6.046,.324,0,-.257),
-            (1.281,2.642,5.716,.326,0,-.093),(1.459,2.836,4.799,.292,0,.277)],
-           "armor","fleck",{(1,0):"hull",(2,0):"hull"})
-    m.pipe((0,1.416,-.584),(0,1.561,-.584),1.232,"alloy",cap="armor",n=24)
-    m.rounded((0,1.489,1.899),(2.411,.087,1.354),"alloy",.029,top="louver")
-    nose,tilt=Vector((0,1.379,-2.529)),-12.12
-    bars(m,nose,1.714,.659,tilt)
-    bars(m,(0,1.467,.947),.947,.343)
-    # Seat the housings across the rear faces of the mud flaps. The brake
-    # light origin sits just beyond the red lens, as on the other bodies.
-    lamps(m,(1.205,1.487,-2.775),(1.376,1.145,3.278))
-    slope=rotation(tilt)
-    span=slope @ Vector((0,0,.327))
-    for s in SIDES:
-        # Nest the canvas against the larger roll below the deck, straps aligned.
-        for y,z,r,tile in ((1.055,3.158,.345,"hull"),(1.385,2.836,.122,"canvasroll")):
-            roll(m,(s*.053,y,z),(s*1.003,y,z),r,tile)
-        for x in (.242,.82):
-            m.block((s*x,.641,2.841),(.119,.134,1.016),"alloy")
-        for j in range(5):
-            m.block((s*.585,1.561,1.401+j*.243),(1.043,.064,.061),"armor")
-        # Keep the inner corners clear of the turning crown and the outer belt edges open.
-        for z in (-1.83,1.767):
-            strapped_bag(m,(s*1.472,1.439,z),(.619,.242,.904),.063,"armor",top="panel")
-            rail(m.detail,(s*1.609,1.55,z-.162),(s*1.609,1.55,z+.162),(0,.062,0))
-        # Rolled edges turn down onto the separate rubber flaps.
-        for end in SIDES:
-            m.detail.rounded((s*1.49,1.36,end*2.992),(.942,.116,.151),"dust",.044,top="armor")
-        m.detail.tube([(s*1.442,1.519,-2.219),(s*1.576,1.58,-2.315),
-                       (s*1.698,1.52,-2.654),(s*1.698,1.368,-2.899)],.033,"steel")
-        center=nose+Vector((s*.947,-.014,0))
-        studs(m.detail,center-span,center+span,3,.041,"steel",slope @ Vector((0,1,0)))
-        rail(m.detail,(s*1.147,1.503,1.361),(s*1.147,1.503,2.449),(s*.079,.118,0))
-    # Elliptical rings close down to a flat cap. Keep the faint mould seam
-    # and the roof fittings on the rotating part at every zoom level.
-    t=m.joint("Turret",(0,1.53,-.584))
-    d=m.joint("Turret_Detail",t.pivot)
-    rings=[(1.513,1.247,1.116,-.593),(1.593,1.486,1.253,-.594),
-           (1.71,1.556,1.302,-.581),(1.838,1.515,1.269,-.546),
-           (2.034,1.344,1.145,-.471),(2.192,1.034,.867,-.424),(2.244,.866,.743,-.406)]
-    rim=circle(28)
-    layers=[[Vector((x*w,y,z+u*length)) for x,u in rim] for y,w,length,z in rings]
-    t.sweep(layers,"hull","fleck",wrap=True)
-    t.smooth.extend(range(1,len(t.faces)-1))
-    seam=layers[2]
-    d.tube(seam+seam[:1],.024,"dust")
-    roof_hatch(t,d,-.368,2.239,-.436,.419)
-    t.pipe((.421,2.218,-.421),(.421,2.307,-.421),.289,"armor",cap="panel",n=16)
-    t.block((.436,2.343,-.518),(.308,.089,.111),"trim",.019,front="glass")
-    for s in SIDES:
-        front,back=(s*1.299,1.914,-1.064),(s*1.203,1.866,.152)
-        rail(d,front,back,(s*.282,.129,0))
-        for foot in (front,back):
-            d.block(foot,(.115,.101,.119),"alloy",.018)
-        strapped_bag(t,(s*.682,1.803,.611),(.476,.382,1.023),.136,"tarp",90+s*18)
-    t.pipe((.825,2.064,-.073),(.896,2.814,.088),.025,"trim",.011,n=6)
-    # The cast nose ends on the same lower edge as the oval crown.
-    t.lathe((0,1.855,-1.554),(0,1.855,-2.145),[(0,.342),(.45,.338),(.77,.312),(1,.244)],"armor",16)
-    slide(m,(0,1.855,-1.99),(0,1.855,-5.172),.135,"hull",collar=True)
-    return m
+    def assemble(self, material, group):
+        with bpy.data.libraries.load(str(ROOT/"Art"/"Grom.blend")) as (_, source):
+            source.collections = ["Grom"]
+        rig = source.collections[0]
+        if not rig or rig.children:
+            raise ValueError("Grom.blend needs a single flat Grom collection")
+        pitch, radius, stroke = (rig[k] for k in ("pitch","radius","stroke"))
+        if not (0 < pitch < radius and 0 < stroke < radius and isfinite(radius) and rig["teeth"]>0):
+            raise ValueError("Grom: invalid track pitch, wheel radius or suspension stroke")
+        parts = {obj.name:obj for obj in rig.objects}
+
+        def take(name, kind="MESH"):
+            obj = parts.pop(name, None)
+            if not obj or obj.type!=kind or obj.parent or obj.constraints or obj.hide_viewport:
+                raise ValueError(f"Grom: missing or invalid free joint {name}")
+            if not all(isfinite(x) for row in obj.matrix_basis for x in row) or min(obj.scale)<=0:
+                raise ValueError(f"Grom: invalid transform on {name}")
+            return obj
+
+        def mesh(tag=""):
+            obj = take(self.name+("_"+tag if tag else ""))
+            if (obj.scale-Vector((1,1,1))).length>.0001 or not obj.data.uv_layers.get("Paint"):
+                raise ValueError(f"{obj.name}: apply scale and provide Paint UVs")
+            if tag.startswith("Roll") and abs(max(hypot(v.co.y,v.co.z) for v in obj.data.vertices)-radius)>.001:
+                raise ValueError(f"{obj.name}: rolling radius differs from the tyre")
+            if not tag.startswith("Pad") and obj.matrix_basis.to_quaternion().angle>.0001:
+                raise ValueError(f"{obj.name}: apply bind rotation")
+            obj.data.materials.clear()
+            obj.data.materials.append(material(self.atlas))
+            group.objects.link(obj)
+            x,y,z = obj.location
+            return Vector((x,z,-y))
+
+        def marker(tag, point):
+            obj = bpy.data.objects.new(self.name+"_"+tag, None)
+            obj.location = blender(point)
+            group.objects.link(obj)
+
+        anchors = {"HitTurret":mesh("Turret"), "HitEngine":next(p.pivot for p in self.parts if p.name.endswith("_Breach"))}
+        for tag in ("","Detail","Turret_Detail","Cradle","Emitter","Running_LOD1"):
+            mesh(tag)
+        for side, sign in zip("LR",SIDES):
+            front = mesh("Drive"+side+"_Detail")
+            rear = mesh("Idler"+side+"_Detail")
+            wheels = []
+            for i in range(6):
+                wheel = mesh(f"Roll{'' if side=='L' else side}{i}_Detail")
+                pin = mesh(f"Arm{side}{i}_Detail")
+                if (abs(wheel.x-front.x)+abs(pin.x-wheel.x)+abs(pin.y-wheel.y)>.001 or
+                        wheel.z-pin.z<=stroke or wheels and abs(wheel.y-wheels[0].y)>.001):
+                    raise ValueError(f"Grom: misaligned swing arm {side}{i} or impossible travel")
+                wheels.append(wheel)
+            shoes = [mesh(f"Belt{side}_Detail")]+[mesh(f"Pad{side}{i:02}_Detail") for i in range(1,64)]
+            anchors["HitTrack"+side] = (front+rear)*.5
+            anchors["HitHull"] = Vector((0,front.y,0))
+            r = wheels[0].y-shoes[0].y
+            hubs = [front,*wheels,rear]
+            perimeter = (rear-front).length + tau*r
+            for a,b in zip(hubs,hubs[1:]):
+                if b.z<=a.z or (b-a).length<=2*radius:
+                    raise ValueError(f"Grom: overlapping or reversed wheels on {side}")
+                perimeter += (b-a).length
+            if (sign*front.x<=0 or abs(front.y-rear.y)+abs(front.x-rear.x)>.001 or
+                    abs(front.z+rear.z)+abs(shoes[0].z)+abs(wheels[0].z+wheels[-1].z)>.001 or
+                    abs(tau*r-pitch*rig["teeth"])>.001 or abs(perimeter-len(shoes)*pitch)>.001):
+                raise ValueError(f"Grom: {side} track length or drive pitch mismatch")
+            for i,shoe in enumerate(shoes):
+                if abs(shoe.x-front.x)>.001 or abs((shoe-shoes[i-1]).length-pitch)>.004:
+                    raise ValueError(f"Grom: disconnected shoe {side}{i}")
+        marker("TrackSpec", (pitch,radius,stroke))
+        for zone, anchor in anchors.items():
+            box = take(zone,"EMPTY")
+            if box.empty_display_type!="CUBE" or box.matrix_basis.to_quaternion().angle>.0001:
+                raise ValueError(f"Grom: {zone} must be an axis-aligned box in its part's bind pose")
+            size = box.scale * box.empty_display_size
+            delta = Vector(blender(anchor))-box.location
+            if min(size)<=0 or any(abs(d)>s+.025 for d,s in zip(delta,size)):
+                raise ValueError(f"Grom: {zone} detached from its assembly")
+            for suffix, sign in (("Min",-1),("Max",1)):
+                x,y,z = box.location+Vector((size.x,-size.y,size.z))*sign
+                marker(zone+suffix, (x,z,-y))
+        if parts:
+            raise ValueError(f"Grom: unbound parts {sorted(parts)}")
+        bpy.data.collections.remove(rig)
+        for part in self.parts[1:]:
+            part.object(material,group)
 
 
 def ifv():
