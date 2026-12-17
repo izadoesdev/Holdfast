@@ -247,7 +247,7 @@ namespace Siltline
                     else if (pendingFoot) pendingOrder=number;
                 }
                 if (Health==Condition.Injured && Helper?.Duty==Duty.Assisting &&
-                    (at-Position).sqrMagnitude>16 && !Helper.AtPatient(map,this)) Helper.Release();
+                    (at-Position).sqrMagnitude>16 && !InAidReach(map,Helper.Position,Position)) Helper.Release();
             }
             LastOrder = number;
             Goal = at;
@@ -603,10 +603,10 @@ namespace Siltline
         internal bool HasTeamOrder => LastOrder==Team.LastOrder;
         internal bool HoldingStation => LastOrder>0 && HasTeamOrder && Team.MarchOrder!=LastOrder;
         const float AidReachSquared=2.38f;
-        bool AtPatient(Battlefield map,Person other) => (other.Position-Position).sqrMagnitude<AidReachSquared &&
-            map.Routes.OpenSegment(Position,other.Position,Travel.Foot) &&
-            (map.CutWeight(Position)<Battlefield.TrenchFloor || map.CutWeight(other.Position)<Battlefield.TrenchFloor ||
-                TrenchWalk.OnFloor(map,Position,other.Position));
+        internal static bool InAidReach(Battlefield map,Vector2 helper,Vector2 casualty) =>
+            (casualty-helper).sqrMagnitude<AidReachSquared && map.Routes.OpenSegment(helper,casualty,Travel.Foot) &&
+            (map.CutWeight(helper)<Battlefield.TrenchFloor || map.CutWeight(casualty)<Battlefield.TrenchFloor ||
+                TrenchWalk.OnFloor(map,helper,casualty));
 
         internal bool AvailableForAid(int tick) =>
             Team.Stats.Human && Team.Party<0 && Team.Work==null && Team.Garrison==null &&
@@ -681,7 +681,7 @@ namespace Siltline
                 if (returnTo is Vector2 point) handoff=(null,point);
                 else if (other.NeedsPickup || other.Health==Condition.Dead) handoff=Evacuation(map,other);
             }
-            bool contact=AtPatient(map,other);
+            bool contact=InAidReach(map,Position,other.Position);
             if ((!contact && (HoldingStation || !map.Routes.Reachable(Position,other.Position,Travel.Foot))) ||
                 (other.Health==Condition.Dead && (!handoff.HasValue ||
                     returnTo.HasValue && !map.Routes.Reachable(other.Position,returnTo.Value,Travel.Foot))))
@@ -728,7 +728,7 @@ namespace Siltline
         void FailedRescueLeg(Battlefield map,int tick)
         {
             // A blocked evacuation needn't interrupt care at the pickup point.
-            if (Duty==Duty.Carrying && patient.Health==Condition.Unable && AtPatient(map,patient)) EndCarry();
+            if (Duty==Duty.Carrying && patient.Health==Condition.Unable && InAidReach(map,Position,patient.Position)) EndCarry();
             else DeferAid(patient,tick);
         }
 
@@ -782,15 +782,22 @@ namespace Siltline
 
         bool AidStep(Battlefield map,int tick)
         {
-            // A route can end close to the patient on the wrong side of a wall.
-            bool contact=Duty!=Duty.Carrying && AtPatient(map,patient);
+            // A new bank or wall can split a pair even while the route ahead stays open.
+            bool together=InAidReach(map,Position,patient.Position);
+            if (Duty==Duty.Carrying && !together)
+            {
+                DeferAid(patient,tick);
+                return true;
+            }
             if (Team.Work!=null || Team.Garrison!=null || Building!=null || patient.Inside ||
-                patient.Building!=null || HoldingStation && !contact && Duty!=Duty.Carrying)
+                patient.Building!=null || HoldingStation && !together)
             {
                 Release();
                 if (Building==null && Team.Garrison==null && Team.Work==null) Route(map,Goal,Duty.Moving);
                 return false;
             }
+            // Being carried does not count as progress along a blocked route.
+            bool contact=Duty!=Duty.Carrying && together;
             if (contact) aidProgressAt=tick;
             else if (Walking && !pendingFoot)
             {
@@ -857,7 +864,8 @@ namespace Siltline
                 // keep both the trailing offset and the swept step inside it.
                 bool Clear(Vector2 from,Vector2 to) => trenchRoute && map.CutWeight(from)>=Battlefield.TrenchFloor
                     ? TrenchWalk.Open(map,from,to) : map.Routes.OpenSegment(from,to,Travel.Foot);
-                if (Clear(Position,trailing) && Clear(patient.Position,trailing)) patient.Position=trailing;
+                bool paired=trenchRoute ? Clear(Position,trailing) : InAidReach(map,Position,trailing);
+                if (paired && Clear(patient.Position,trailing)) patient.Position=trailing;
                 else if (Clear(patient.Position,Position)) patient.Position=Position;
                 else if (Clear(patient.Position,before) && Clear(Position,before)) patient.Position=before;
                 else

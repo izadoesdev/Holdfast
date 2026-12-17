@@ -38,6 +38,7 @@ namespace Siltline.Editor
             Volunteers(flat,start);
             TrenchCare(flat,start);
             TrenchTraffic(flat,start);
+            InterruptedPickup(flat,start);
             Rendezvous(flat,start);
             SharedCare(flat);
             MobilityDuringRescue(flat,start);
@@ -939,6 +940,43 @@ namespace Siltline.Editor
             nav.NewTick(522);
             far.Assist(map,fallen,tick:522);
             Check(fallen.Helper==far && far.FollowingTrench,"relief missed the reopened trench after retry");
+        }
+
+        static void InterruptedPickup(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var map=game.Map;
+            var crew=game.StageCheck(1,Role.Medic,at).People;
+            var carrier=crew[0];
+            var patient=crew[1];
+            var relief=crew[2];
+            var pickup=at+Vector2.up*1.5f;
+            carrier.Position=carrier.Goal=at;
+            patient.Position=pickup;
+            patient.Wound(true);
+            relief.Position=relief.Goal=at+Vector2.up*.35f;
+            carrier.Assist(map,patient,at+Vector2.right*8);
+            game.Tick();
+            Check(carrier.Passenger==patient && carrier.Position==at && relief.Position.y>at.y+.35f,
+                "crowding broke contact at pickup");
+
+            // The way ahead stays open, but two new cuts separate the pair.
+            map.Excavate(at-Vector2.up*.5f,at-Vector2.up*4);
+            map.Excavate(pickup+Vector2.up*.5f,pickup+Vector2.up*4);
+            Check(map.Routes.OpenSegment(at,carrier.Destination,Travel.Foot) && map.Routes.OpenSegment(at,pickup,Travel.Foot) &&
+                map.CutWeight(at)>=Battlefield.TrenchFloor && map.CutWeight(pickup)>=Battlefield.TrenchFloor &&
+                !TrenchWalk.OnFloor(map,at,pickup),
+                "expected a bank behind the carrier");
+            uint before=patient.AidFingerprint(2);
+            carrier.Step(map,2);
+            Check(!carrier.InCare && !carrier.Walking && patient.Helper==null &&
+                patient.Duty==Duty.Recovering && patient.Position==pickup && patient.AidFingerprint(2)==before,
+                "carry pulled a patient across a new bank or retained the claim");
+            map.Excavate(at,pickup);
+            relief.Assist(map,patient,at-Vector2.up*3,3);
+            relief.Step(map,3);
+            Check(relief.Passenger==patient && relief.FollowingTrench,"relief missed the joined trench");
         }
 
         static void StartLeg(Battlefield map,Person p,Vector2 at)

@@ -924,6 +924,7 @@ namespace Siltline
                     if (low && d<reach-.12f && a.DiveUntil<=Ticks && a.CanSetPosture &&
                         a.Team.OrderedStance!=Stance.Prone) a.Stance=Stance.Crouch;
                     var next=a.Position+dir*Mathf.Min(d<.55f?.18f:.075f,(reach-d)*(mobile?.52f:1));
+                    if (a.Passenger is { } passenger && !Person.InAidReach(Map,next,passenger.Position)) continue;
                     // Interpolation draws a straight segment across the entire
                     // tick, including every separation correction at this corner.
                     if (a.KeepsTrench(Map,next) && a.ClearStep(a.Position,next,Map.Routes) &&
