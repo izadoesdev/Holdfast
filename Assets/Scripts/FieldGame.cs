@@ -952,7 +952,9 @@ namespace Siltline
             var mouse = Mouse.current;
             if (acceptInput && mouse != null) Pointer = mouse.position.ReadValue();
             if (Boxing) boxStarted=true;
-            if (Aiming && (mouse==null || !mouse.rightButton.isPressed && !mouse.rightButton.wasReleasedThisFrame))
+            // A release and another press can arrive together, even when a shortcut consumes this frame.
+            if (Aiming && (mouse==null || mouse.rightButton.wasPressedThisFrame ||
+                !mouse.rightButton.isPressed && !mouse.rightButton.wasReleasedThisFrame))
                 ReleasePointer();
             if ((Dragging || draggingMap) && (mouse == null ||
                 (!mouse.leftButton.isPressed && !mouse.leftButton.wasReleasedThisFrame)))
@@ -1532,12 +1534,13 @@ namespace Siltline
             float threshold=Mathf.Max(7,Prefs.Drag.Value);
             AimHeading=(Pointer-aimPress).sqrMagnitude>threshold*threshold ?
                 (WorldMouse-AimPoint).normalized : default;
+            if (mouse.rightButton.isPressed) return;
             if (mouse.rightButton.wasReleasedThisFrame)
             {
                 if (aimTrench) TakeTrench(aimRun,AimHeading);
                 else Issue(AimPoint,aimRun,AimHeading);
             }
-            if (!mouse.rightButton.isPressed) ReleasePointer();
+            ReleasePointer();
         }
 
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel, ref bool pauseRequested)

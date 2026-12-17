@@ -5818,7 +5818,19 @@ namespace Siltline
             yield return null;
             Require(field.Aiming ? null : "Missing ground aim during Reaper transit");
             int issued=field.First.Issued;
-            Point(mouse,hud.ControlCenter(Action.Speed,changedSpeed),left:true,right:true);
+            var speedButton=hud.ControlCenter(Action.Speed,changedSpeed);
+            Point(mouse,speedButton);
+            Point(mouse,speedButton,left:true,right:true);
+            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            Require(!field.Aiming && !field.InAir && FieldGame.SpeedChoice(field.SpeedStep)==priorSpeed ?
+                null : "A new right press kept the old aim or activated the clock");
+            Point(mouse,ground);
+            yield return null;
+            Require(field.First.Issued==issued ? null : "Releasing the new press issued the old order");
+            PressRight(mouse,ground);
+            yield return null;
+            Require(field.Aiming ? null : "A fresh aim failed after pressing again over the clock");
+            Point(mouse,speedButton,left:true,right:true);
             yield return PressKey(UnityEngine.InputSystem.Key.Y);
             Require(!field.Aiming && !field.InAir && field.SpeedStep==changedSpeed ? null : "Held aim consumed the speed click");
             Point(mouse,ground);
