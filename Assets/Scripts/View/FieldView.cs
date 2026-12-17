@@ -410,7 +410,7 @@ namespace Siltline
             public Quaternion Lean = Quaternion.identity;
             public string PendingPose;
             public float PoseSince, Pace;
-            public float Rise, RiseVelocity, HoldUntil, Standing;
+            public float Rise, RiseVelocity, HoldUntil, Standing, PortLift;
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
             public FieldWear Wear;
@@ -1585,8 +1585,11 @@ namespace Siltline
                 else if (pose.Ducked) f.HoldUntil=phase;
                 bool up=phase<f.HoldUntil;
                 if (dt>0) f.Rise=Mathf.SmoothDamp(f.Rise,up?1:0,ref f.RiseVelocity,up?.19f:.24f,2.8f,Mathf.Min(dt,.05f));
-                // Blend the kneeling and standing aim to the actual opening.
-                f.Standing=Mathf.InverseLerp(1.02f,1.38f,building.PortHeight(pose.Post))*f.Rise;
+                // KneelAim and Aim put the muzzle at 1.02 and 1.38 m at bind scale.
+                float height=building.PortHeight(pose.Post);
+                float standing=1.38f*f.Stature;
+                f.Standing=Mathf.InverseLerp(1.02f*f.Stature,standing,height)*f.Rise;
+                f.PortLift=Mathf.Max(0,height-standing)*f.Rise;
                 var post=building.Post(pose.Post);
                 // The authored post already sits inside the sill, clear of the aisle.
                 var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-post,.13f);
@@ -1599,7 +1602,7 @@ namespace Siltline
                 if (!fallen && building!=null && continuous && f.LastRoom==pose.Building &&
                     (point-f.DisplayPoint.Ground()).sqrMagnitude<1)
                     point=Vector2.MoveTowards(f.DisplayPoint.Ground(),point,dt*2.4f);
-                f.Rise=f.RiseVelocity=0;
+                f.Rise=f.RiseVelocity=f.PortLift=0;
             }
             f.LastRoom=pose.Building;
             f.LastPost=pose.Post;
@@ -2792,6 +2795,9 @@ namespace Siltline
                         Hold(f,5,prop.TransformPoint(Tall.LeftGrip));
                         Hold(f,9,prop.position);
                     }
+                    // Above standing height, lift only as far as both arms can reach.
+                    if (f.WindowBlend && f.PortLift>0)
+                        SupportArms(f,Bones,ElbowCentre(Bones)+Vector3.up*f.PortLift,w,grounded:false);
                 }
                 if (f.MotionDetail.Detail>0) f.MotionDetail.Apply(f,Bones);
                 if (swinging) SettleArms(f,prop);

@@ -128,7 +128,7 @@ namespace Siltline
 
         // Only a closed pair can pivot the prop around the two sleeves. Keep
         // the actual glove offsets through the blend, including a partial release.
-        static void SupportArms(Figure f,Transform[] bones,Vector3 pivot,float weight)
+        static void SupportArms(Figure f,Transform[] bones,Vector3 pivot,float weight,bool grounded=true)
         {
             var prop=bones[^1];
             var left=Reach.Glove(bones[6],bones[7]);
@@ -175,6 +175,7 @@ namespace Siltline
                 var arm=bones[i];
                 var elbow=bones[i+1];
                 var goal=grip+shift;
+                if (!grounded) return FitChain(arm,elbow,grip,goal);
                 var ground=f.Fall.Surface;
                 float radius=.083f*f.Stature;
                 var at=elbow.position;

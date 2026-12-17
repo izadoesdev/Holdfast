@@ -1313,6 +1313,64 @@ namespace Siltline.Editor
                 Check(!Drawn(passenger) && !Drawn(porter) && view.Member(section,friend.Slot).Ground()==pickup &&
                     view.LocateMember(section,friend.Slot)==pickup,
                     "release left an active rig or a marker on the helper");
+
+                // These two recruits span the authored height range (0.939 to 1.061).
+                lens.orthographicSize=8;
+                var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));
+                var roster=game.Groups[watch.Id];
+                var target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;
+                foreach (var model in new[]{"Barn","PostOffice"})
+                {
+                    var room=new Structure(game.Structures.Count,model,model,
+                        new Vector2(210,model=="Barn" ? 240 : 270),0,4,game.Map.Routes,game.Map.Yard);
+                    game.Map.Structures.Add(room);
+                    foreach (int key in new[]{2117,2494})
+                    {
+                        room.Fortification=0;
+                        var guard=watch.People[0]=new Person("Lookout",watch,room.Door,key,0);
+                        Check(guard.Hold(game.Map,room,1),"window order refused");
+                        for (int tick=1;tick<=200 && !guard.AtPost;tick++) guard.Step(game.Map,tick);
+                        Check(guard.AtPost && guard.Post==0,"missing lookout");
+                        guard.Previous=guard.Position;
+                        guard.Facing=room.Facing(guard.Post);
+                        target.Position=guard.Aperture+guard.Facing*20;
+                        guard.Acquire(target,game.Ticks);
+                        roster.People[0]=new PersonReport(guard,game.Ticks);
+                        Frame(room.Center);
+                        var lookout=BodyAt(view.Member(roster,0));
+                        Check(lookout && Drawn(lookout),"aiming lookout hidden");
+                        var partsAtPost=lookout.GetComponentsInChildren<Transform>();
+                        var rifle=Array.Find(partsAtPost,t=>t.name=="Prop");
+                        var glove=Array.Find(partsAtPost,t=>t.name=="HandL");
+                        var grip=FieldView.GripPoint(rifle,glove);
+                        var feet=lookout.position;
+                        float Muzzle() => FieldView.PropTip(Role.Line,rifle).y-feet.y;
+                        void Aligned()
+                        {
+                            Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f && lookout.position==feet &&
+                                (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
+                                $"{model} lookout {key} lost the slit, feet or grip at {Muzzle():F3} m");
+                        }
+                        Aligned();
+                        room.Fortification=Structure.Fortified;
+                        Frame(room.Center,.4f);
+                        Aligned();
+                        guard.FireUntil=game.Ticks+Person.FireGestureTicks;
+                        Frame(room.Center,.05f);
+                        Check(Muzzle()>room.PortHeight(guard.Post)-.08f && lookout.position==feet,
+                            "shot dropped into the boards");
+                        guard.FireUntil=0;
+                        guard.Ducked=true;
+                        for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
+                        Check(Muzzle()<room.PortHeight(guard.Post)-.08f,"duck left a rifle in the slit");
+                        guard.Ducked=false;
+                        for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
+                        Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f &&
+                            Vector3.Distance(lookout.position,feet)<.16f,"failed to return to the opening");
+                        guard.Eject(game.Map);
+                        Frame(farm.Center);
+                    }
+                }
             }
             finally
             {
