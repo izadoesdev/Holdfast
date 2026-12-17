@@ -98,6 +98,7 @@ namespace Siltline.Editor
             TownRelief(vale,field,Faction.Union,Role.Line);
             TownRelief(vale,field,Faction.FreeTowns,Role.Scout);
             GuardHandover(vale,field);
+            SplitGarrison(vale,field);
             CarryAcrossFlag(vale,field);
             IsolatedGuard(vale,field);
             IncomingFire(field);
@@ -931,6 +932,39 @@ namespace Siltline.Editor
             ai.Think(desk,tick,false);
             Require(ai.Orders.Count==1 && ai.Orders[0].Group==guard.Id && !town.Contains(ai.Orders[0].Point),
                 "An independent relief section failed to free only the guard");
+        }
+
+        static void SplitGarrison(Vale vale,Battlefield field)
+        {
+            var local=new Town(field,1);
+            var remote=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++)
+            {
+                local.Advance(false,true);
+                remote.Advance(false,true);
+            }
+            remote.Advance(true,true);
+            var bunker=new Structure(0,"Bunker","Post",local.Center+Vector2.up*9,0,3,new Routes(),local.Center) { BuiltBy=-1 };
+            foreach (var flags in new[]{new[]{local,remote},new[]{remote,local}})
+            {
+                var desk=new CommandPost();
+                var team=Register(desk,field,Role.Line,local.Center,1);
+                var guard=desk.Units[team.Id];
+                team.People[1].Position=remote.Center;
+                team.LocalReports[1]=new PersonReport(team.People[1],2);
+                desk.Receive(new RollCall(team,2),2);
+                var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{bunker},towns:flags);
+                var player=Register(desk,field,Role.Line,remote.Center,2);
+                ReportMove(desk.Units[player.Id],2,vale.home);
+                ai.Think(desk,2,false);
+                Require(!ai.CanSpare(guard,desk,2,bunker) && ai.Orders.Count==0,
+                    "A local garrison pulled the last defender off another flag or interrupted a player move");
+                Register(desk,field,Role.Line,remote.Center,3);
+                ai.Think(desk,3,false);
+                Require(ai.CanSpare(guard,desk,3,bunker) && ai.Orders.Count==1 &&
+                    ai.Orders[0].Group==guard.Id && ai.Orders[0].Building==bunker.Id,
+                    "Relief at the second flag failed to release only the local bunker crew");
+            }
         }
 
         static void CarryAcrossFlag(Vale vale,Battlefield field)

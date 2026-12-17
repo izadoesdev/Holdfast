@@ -432,13 +432,13 @@ namespace Siltline
 
         // A section waiting for relief still holds the flag. Leave its post
         // open in the plan until another section actually reports in there.
-        int UnrelievedTown(Group guard,CommandPost reports,int tick,Structure destination=null)
+        int UnrelievedTown(Group guard,CommandPost reports,int tick,Structure destination=null,Town staying=null)
         {
             if (towns.Count==0 || !TownSection(guard.Role)) return -1;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
-                if (town.Owner!=own.Side || !OnPost(guard,town,protectAt:tick)) continue;
+                if (town==staying || town.Owner!=own.Side || !OnPost(guard,town,protectAt:tick)) continue;
                 // A separated member can still hold another flag. Relief covers only this one.
                 if (destination!=null && TownPost(town,destination)) continue;
                 var entering=ApproachingHouse(i);
@@ -771,7 +771,16 @@ namespace Siltline
                     // A house door can be more than ten metres from the flag.
                     // Finish entering it instead of marching back to the centre.
                     if (!OnPost(g,town)) continue;
-                    if (WaitingForCover(g,town) is int shelter && !g.Entry.Active &&
+                    // Even a local garrison order moves the whole section. Keep
+                    // its current watch available while a distant member holds another flag.
+                    int other=UnrelievedTown(g,reports,now,staying:town);
+                    if (other>=0)
+                    {
+                        awaitingRelief[other]=true;
+                        available.RemoveAt(j--);
+                        Post(g,i);
+                    }
+                    else if (WaitingForCover(g,town) is int shelter && !g.Entry.Active &&
                         (!g.EnRoute || FailedMove(g).HasValue) && !g.RecentFire(now) && CanRelieve(g,now) &&
                         CanTask(g,now,200,false) && ReturnToCover(g,i,shelter))
                     {
@@ -795,11 +804,8 @@ namespace Siltline
                     best=rank;
                 }
                 townGuards[i]=guard;
-                if (guard!=null)
-                {
-                    available.Remove(guard);
-                    Post(guard,i);
-                }
+                bool canMoveGuard=guard!=null && available.Remove(guard);
+                if (canMoveGuard) Post(guard,i);
                 if (entering!=null)
                 {
                     if (guard!=null && live && house.Id==entering.Target && now-entering.ReportedAt<CommandPost.Expiry &&
@@ -813,7 +819,7 @@ namespace Siltline
                     continue;
                 }
                 if (guard==null) continue;
-                HoldTown(guard,i);
+                if (canMoveGuard) HoldTown(guard,i);
                 if (house!=null && claimed.ContainsKey(house.Id)) KeepCover(i);
                 if (approach is Vector2 point)
                 {
