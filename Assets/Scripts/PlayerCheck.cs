@@ -7549,6 +7549,9 @@ namespace Siltline
                 field.Act(Action.Inspect,0);
                 yield return Frames(40);
                 Need(field.Following,"I did not ride along");
+                field.Act(Action.Research);
+                yield return null;
+                Need(hud.ResearchOpen && field.Following,"opening research interrupted the ride");
                 Section unit=null;
                 foreach (var s in game.Sections(1)) if (s.Id==squad.Id) unit=s;
                 Need(unit!=null,"no section behind "+squad.Call);
@@ -7561,6 +7564,8 @@ namespace Siltline
                 if (wholeUnit) Need(squad.Archived(game.Ticks),"the wiped-out unit was never archived");
                 yield return Frames(3);
                 Need(!field.Following,wholeUnit ? "following survived the unit's loss" : "following survived the person's death");
+                Need(hud.ResearchOpen,"loss of the followed person closed research");
+                field.Act(Action.Research);
                 // Measure the stop before selecting the squad starts a new camera glide.
                 yield return Calm(wholeUnit ? "followed unit destroyed" : "followed person died");
                 if (!wholeUnit)

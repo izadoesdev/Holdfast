@@ -1083,10 +1083,15 @@ namespace Siltline
             // A replacement takes the slot, but the old member's local view lasts until the new roll call.
             if (SelectedPerson>=0 && (First==null || SelectedPerson>=First.Reports.Length ||
                 First.Reports[SelectedPerson].Key!=selectedPersonKey)) SelectedPerson=-1;
+            // A lost rider stops the camera without dismissing the player's current panel.
+            if (following && (SelectedPerson<0 || !First.Reports[SelectedPerson].CanFollow))
+            {
+                following=false;
+                Rig.CancelNavigation();
+            }
             Picture.Clear();
             if (SelectedPerson < 0)
             {
-                if (following) BeginNavigation(keepMap:true);
                 if (!View.RevealEnemies)
                     foreach (var pair in Game.OwnDesk.Contacts) Picture.Add(pair.Key,pair.Value);
             }
@@ -1098,8 +1103,6 @@ namespace Siltline
                     Remember(person.Shared);
                     Remember(person.Direct);
                 }
-                // The ride-along ends where the person falls; their picture stays.
-                if (following && !person.CanFollow) BeginNavigation(SelectedPerson,keepMap:true);
                 if (!InAir && following && Live && First.Id < View.VisibleGroups) Rig.Follow(View.Member(First,SelectedPerson).Ground());
             }
             Rig.Watch(Time.unscaledDeltaTime, Live && !InAir, overPanel);
