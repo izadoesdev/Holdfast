@@ -118,7 +118,9 @@ direction and release. Press **Esc** before releasing to cancel.
 **Shift** makes infantry run on that move. A normal move restores walking.
 
 Right-click a finished trench to occupy it if there's room. Drag from a
-trench to set the facing while keeping the marked positions. To leave,
+trench to set the facing while keeping the marked positions. If a passage
+closes on the way, troops wait and retry from cover. Moving between
+separate trenches can take them across open ground. To leave a trench,
 start the move on open ground. To enter an ordinary house, select
 infantry, click the house and choose **Reinforce**.
 Press **X** to hold position and clear queued work. A new order releases

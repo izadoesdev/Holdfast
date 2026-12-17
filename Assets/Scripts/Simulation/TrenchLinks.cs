@@ -152,7 +152,8 @@ namespace Siltline
 
         Vector2 Point(Vector2Int key) => key==root ? origin : (Vector2)key/SamplesPerMetre;
 
-        internal bool Next(Battlefield map,out Vector2Int key,out Vector2 point,RoadUser obstacle=null,Vector2? body=null)
+        internal bool Next(Battlefield map,out Vector2Int key,out Vector2 point,RoadUser obstacle=null,Vector2? body=null,
+            bool floorOnly=false)
         {
             if (!frontier.TryDequeue(out key)) { point=default; return false; }
             point=Point(key);
@@ -160,11 +161,29 @@ namespace Siltline
             for (int x=-1;x<=1;x++)
             {
                 var near=key+new Vector2Int(x,y);
-                if (parent.ContainsKey(near) || !Open(map,point,Point(near),obstacle,body)) continue;
+                if (parent.ContainsKey(near)) continue;
+                var end=Point(near);
+                if (floorOnly ? !OnFloor(map,point,end) : !Open(map,point,end,obstacle,body)) continue;
                 parent.Add(near,key);
                 frontier.Enqueue(near);
             }
             return true;
+        }
+
+        internal enum Passage { Separate, Clear, Blocked }
+
+        internal Passage ToPost(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path)
+        {
+            if (Plan(map,from,to,path)) return Passage.Clear;
+            if (map.CutWeight(from)<Battlefield.TrenchFloor || map.CutWeight(to)<Battlefield.TrenchFloor)
+                return Passage.Separate;
+            // Only a gap in the excavation permits a crossing over open ground.
+            if (!map.Routes.Free(to,Travel.Foot) || OnFloor(map,from,to)) return Passage.Blocked;
+            Begin(to);
+            const float radius=Battlefield.TrenchFloorRadius;
+            while (Next(map,out _,out var point,floorOnly:true))
+                if ((point-from).sqrMagnitude<=radius*radius && OnFloor(map,from,point)) return Passage.Blocked;
+            return Passage.Separate;
         }
 
         // Search back from the exact post. Only straighten a bend if the
@@ -241,20 +260,22 @@ namespace Siltline
             if (map.CutWeight(Position)<Battlefield.TrenchFloor) return false;
             triedTrench=(map.Cuts.Count,map.Routes.RevisionOf(Travel.Foot));
             if (map.CutWeight(point)<Battlefield.TrenchFloor) return false;
-            // A post can close in transit. The ordinary stalled-order retry
-            // keeps the claim and clears the report when it reopens.
-            if (next==Duty.Moving && OwnPost && !map.Routes.Free(point,Travel.Foot))
-            {
-                steps.Clear();
-                destination=point;
-                heldDuty=next;
-                Duty=Duty.Waiting;
-                Stalled=true;
-                return true;
-            }
-            // A helper can set out before the team's first movement order.
             Team.TrenchPaths ??= new TrenchWalk();
-            if (!Team.TrenchPaths.Plan(map,Position,point,steps)) return false;
+            if (next==Duty.Moving && OwnPost)
+            {
+                var route=Team.TrenchPaths.ToPost(map,Position,point,steps);
+                if (route==TrenchWalk.Passage.Separate) return false;
+                if (route==TrenchWalk.Passage.Blocked)
+                {
+                    steps.Clear();
+                    destination=point;
+                    heldDuty=next;
+                    Duty=Duty.Waiting;
+                    Stalled=true;
+                    return true;
+                }
+            }
+            else if (!Team.TrenchPaths.Plan(map,Position,point,steps)) return false;
             FollowTrench();
             Duty=next;
             return true;
@@ -703,23 +724,6 @@ namespace Siltline
             start=center;
             const int reach=2, radius=reach*SamplesPerMetre;
             float best=float.PositiveInfinity;
-            // A blocked click can have two free ends. Prefer the side the
-            // nearest reported occupant can reach without crossing a bank.
-            Vector2? anchor=null;
-            if (run>=0)
-                foreach (var g in selection)
-                {
-                    if (!Orderable(g) || !g.Stats.Human) continue;
-                    foreach (ref readonly var person in g.Reports)
-                    {
-                        var p=person.Position;
-                        if (!person.OnField || person.Building>=0 || person.Condition==Condition.Unable ||
-                            Map.CutWeight(p)<Battlefield.TrenchFloor || !Map.Routes.Free(p,Travel.Foot) ||
-                            anchor.HasValue && (p-at).sqrMagnitude>=(anchor.Value-at).sqrMagnitude) continue;
-                        int line=RunAt(p);
-                        if (line>=0 && Run(line)==run) anchor=p;
-                    }
-                }
             for (int y=-radius;y<=radius;y++)
             for (int x=-radius;x<=radius;x++)
             {
@@ -729,8 +733,6 @@ namespace Siltline
                 if (d>=reach*reach || d>=best ||
                     run>=0 && (Run(lineRun[key])!=run || !Map.Routes.Free(p,Travel.Foot) ||
                     !CanReachPosts(selection,p))) continue;
-                if (anchor.HasValue && !trenchPaths.Plan(Map,anchor.Value,p,null)) d+=reach*reach;
-                if (d>=best) continue;
                 start=key;
                 best=d;
             }
@@ -793,8 +795,10 @@ namespace Siltline
                 {
                     if (person.Condition is Condition.Dead or Condition.Unable) continue;
                     var from=person.Building>=0 ? Structures[person.Building].Door : person.Position;
-                    if (!Map.Routes.Nearest(from,Travel.Foot,out var open) ||
-                        !Map.Routes.Reachable(open,post,Travel.Foot) && !trenchPaths.Plan(Map,open,post,null)) return false;
+                    if (!Map.Routes.Nearest(from,Travel.Foot,out var open)) return false;
+                    var route=trenchPaths.ToPost(Map,open,post,null);
+                    if (route==TrenchWalk.Passage.Blocked ||
+                        route==TrenchWalk.Passage.Separate && !Map.Routes.Reachable(open,post,Travel.Foot)) return false;
                 }
             }
             return true;

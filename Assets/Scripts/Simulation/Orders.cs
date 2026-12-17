@@ -486,12 +486,13 @@ namespace Siltline
                 covered=prior.covered;
                 bool moved=prior.from!=record.Position;
                 if (!cached || record.CourseRevision<0 || prior.leader!=record.LeaderSlot || prior.foot!=foot ||
-                    (!covered && (prior.cuts!=Map.Cuts.Count ||
-                        moved && !TrenchWalk.Open(Map,prior.from,record.Position))) ||
-                    (covered && (record.Course.Count==0 || moved && !TrenchWalk.Open(Map,record.Position,record.Course[0]))))
+                    (covered && record.Course.Count>0
+                        ? moved && !TrenchWalk.Open(Map,record.Position,record.Course[0])
+                        : prior.cuts!=Map.Cuts.Count || moved && !TrenchWalk.Open(Map,prior.from,record.Position)))
                 {
-                    if (covered || cached && prior.leader!=record.LeaderSlot) record.ClearCourse();
-                    covered=trenchPaths.Plan(Map,record.Position,record.Destination,record.Course);
+                    // A blocked run keeps an empty course until the way reopens.
+                    record.ClearCourse();
+                    covered=trenchPaths.ToPost(Map,record.Position,record.Destination,record.Course)!=TrenchWalk.Passage.Separate;
                     trenchCourses[record]=(Map.Cuts.Count,foot,record.LeaderSlot,record.Position,covered);
                 }
                 else if (moved) trenchCourses[record]=(prior.cuts,foot,prior.leader,record.Position,covered);

@@ -234,6 +234,15 @@ namespace Siltline.Editor
                 previous=point;
             }
             Check(previous==reported.Destination,"missing the new approach on the map");
+            var link=bend+rise*2.5f;
+            map.Routes.Scenery(link,1,Travel.Foot,false);
+            game.UpdateCourse(reported);
+            Check(reported.Course.Count==0 && !game.OccupyTrench(selected,posts,false),
+                "drew or accepted an exposed shortcut around the closed link");
+            map.Routes.Scenery(link,1,Travel.Foot,true);
+            game.UpdateCourse(reported);
+            Check(reported.Course.Count>0 && reported.Course[^1]==reported.Destination,
+                "reopening the link did not restore the route");
 
             // The helper starts with a direct walk over the bank. A newly
             // completed link must take over before that stale first stride.
@@ -286,6 +295,20 @@ namespace Siltline.Editor
             map.Routes.NewTick(++rescueTick);
             walker.Step(map,rescueTick);
             Check(walker.FollowingTrench && walker.Goal==north,"rest resumed across a bank during radio delivery");
+            // Close the bend after departure while both posts remain free.
+            map.Routes.Scenery(bend,1.5f,Travel.Foot,false);
+            map.Routes.NewTick(++rescueTick);
+            walker.Previous=walker.Position;
+            walker.Step(map,rescueTick);
+            Check(walker.HeldUp && walker.Position==walker.Previous && walker.Goal==north,
+                "abandoned the protected route when a bend closed");
+            map.Routes.Scenery(bend,1.5f,Travel.Foot,true);
+            for (int i=0;i<100 && walker.HeldUp;i++)
+            {
+                map.Routes.NewTick(++rescueTick);
+                walker.Step(map,rescueTick);
+            }
+            Check(walker.FollowingTrench && walker.Destination==north,"forgot the post when the bend reopened");
         }
 
         static void ConstructionCrossing(Vale flat)
