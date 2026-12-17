@@ -597,9 +597,12 @@ namespace Siltline
             return first<=last;
         }
 
+        internal bool CanMark(Group g) => !g.Safe && g.ReportedAt>=0 && g.Id<play.View.VisibleGroups;
+        internal bool ShowWideOrder(Group g) => play.Hovered==g || g.Pending || Game.Ticks-g.OrderedAt<60;
+
         void WideOrder(Group g,Rect bounds)
         {
-            if (g.Course.Count==0 || (!g.Pending && !g.EnRoute)) return;
+            if (!FieldMarks.HasRoute(g)) return;
             bool focused=play.Selection.Contains(g) || play.Hovered==g;
             var tint=g.Pending?amber:focused?white:calm;
             Place(play.View.Anchor(g),out var a);
@@ -1087,8 +1090,7 @@ namespace Siltline
                 opacity=wide;
                 foreach (var g in Units)
                 {
-                    if (g.ReportedAt<0 || g.Safe || g.Id>=play.View.VisibleGroups || play.Selection.Contains(g)) continue;
-                    if (play.Hovered==g || g.Pending || Game.Ticks-g.OrderedAt<60) WideOrder(g,bounds);
+                    if (CanMark(g) && !play.Selection.Contains(g) && ShowWideOrder(g)) WideOrder(g,bounds);
                 }
                 foreach (var g in play.Selection) WideOrder(g,bounds);
                 opacity=1;

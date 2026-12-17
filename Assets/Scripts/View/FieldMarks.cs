@@ -318,9 +318,12 @@ namespace Siltline
             }
         }
 
+        Group HoverOrder => play.Dragging ? null : play.Hovered;
+        internal static bool HasRoute(Group g) => (g.Pending || g.EnRoute) && g.Course.Count>0;
+
         void DrawOrder(Group g,bool hovered=false)
         {
-            if (g.Safe || g.ReportedAt < 0 || g.Id>=play.View.VisibleGroups) return;
+            if (!play.Display.CanMark(g)) return;
             bool focus=play.First==g && play.SelectedPerson>=0;
             var color=focus ? amber : hovered ? highlight : ivory;
             float width=stroke*(focus ? 1.5f : hovered ? 1.25f : 1);
@@ -330,10 +333,23 @@ namespace Siltline
                 if (!g.Reports[i].OnField) continue;
                 Ring(play.View.Member(g,i).Ground(),FieldView.Radius(g),width,color,5);
             }
-            if ((!g.Pending && !g.EnRoute) || g.Course.Count==0) return;
+            if (!HasRoute(g)) return;
             var tone = g.Pending ? amber : ivory;
             var end=Course(g,play.View.Anchor(g).Ground(),stroke*.95f,tone);
             Ring(end,Mathf.Max(1.1f,stroke*6),stroke,tone,5);
+        }
+
+        void AssignmentCourse(Group g,Color tint)
+        {
+            if (!g.ActiveOrder) return;
+            if (play.Display.CanMark(g) && HasRoute(g))
+            {
+                // DrawOrder handles focus. Recent dispatches also get a HUD line at wide zoom.
+                if (g==HoverOrder || play.Selection.Contains(g)) return;
+                if (play.Display.ShowWideOrder(g)) fade=1-play.Rig.Wideness;
+            }
+            if (fade>.01f) Course(g,g.Position,stroke*2,tint);
+            fade=1;
         }
 
         // A group reports the next waypoint first. Construction paths and
@@ -379,7 +395,7 @@ namespace Siltline
                 var tint=line.Destination?.Priority==Urgency.Paused?quiet:amber;
                 Dashes(line.Source.Position,line.Target?.Position??line.Destination.Position,stroke*3,tint);
                 if (line.Bay is Vector2 bay) Ring(bay,2,stroke*2,tint);
-                if (g.ActiveOrder) Course(g,g.Position,stroke*2,tint);
+                AssignmentCourse(g,tint);
             }
         }
 
@@ -404,8 +420,8 @@ namespace Siltline
             if (fade>.01f)
             {
                 foreach (var g in play.Selection) DrawOrder(g);
-                if (!play.Dragging && play.Hovered!=null && !play.Selection.Contains(play.Hovered))
-                    DrawOrder(play.Hovered,hovered:true);
+                if (HoverOrder is Group hovered && !play.Selection.Contains(hovered))
+                    DrawOrder(hovered,hovered:true);
             }
             fade = 1;
             // Enemies in sight of our people, ringed in coral once the view is wide
@@ -450,7 +466,7 @@ namespace Siltline
                     if (focus && play.Game.Medbay(site).Team is Group team && team.ReportedAt>=0 && team.LostAt<0)
                     {
                         Ring(team.Position,1.6f,stroke*2,sage);
-                        if (team.ActiveOrder) Course(team,team.Position,stroke*2,sage);
+                        AssignmentCourse(team,sage);
                     }
                 }
             if (play.Pulse > 0) Ring(play.Marker, 2.95f-play.Pulse*2.81f, stroke*2, amber, 10);

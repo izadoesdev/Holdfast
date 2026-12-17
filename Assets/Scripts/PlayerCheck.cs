@@ -911,6 +911,27 @@ namespace Siltline
             CheckOpening(field);
             if (game.Count!=game.Groups.Count || game.Personnel!=0 || game.Groups.Any(g=>g.Issued!=0))
                 throw new Exception("Incorrect starting force or an unsolicited order");
+
+            bool Dispatched(Group unit) => unit.Issued>0 && !unit.Pending && unit.EnRoute &&
+                game.Sections(unit.Side)[unit.Id].Leader.Walking;
+
+            IEnumerator FirstLeg(Group unit,UnityEngine.InputSystem.Mouse mouse,string shot)
+            {
+                Point(mouse,new Vector2(8,24));
+                yield return null;
+                Require(Dispatched(unit) && unit.Course.Count>0
+                    ? null : $"No moving course for {unit.Call} / {unit.Activity}");
+                var from=field.View.Anchor(unit).Ground();
+                var ahead=Vector2.MoveTowards(from,unit.Course[0],10);
+                field.Rig.Frame((from+ahead)*.5f,24);
+                for (int i=0;i<4;i++) yield return null;
+                bool Visible(Vector2 p) => field.Rig.FieldViewport.Contains(lens.WorldToViewportPoint(p.World(game.Map.Elevation(p))));
+                Require(!field.Selection.Contains(unit) && field.Hovered!=unit && from!=ahead &&
+                    Visible(unit.Position) && Visible(from) && Visible(ahead)
+                    ? null : $"Cannot see the unfocused first leg for {unit.Call}");
+                Save(lens,target,shot);
+            }
+
             bool units=Flag("-check-units"), fleet=Flag("-check-fleet");
             bool rivalArt=units && Flag("-rival-units") || fleet && Flag("-rival-fleet");
             Save(lens,target,units && rivalArt ? "LowWaterRival" : "LowWater");
@@ -1083,6 +1104,16 @@ namespace Siltline
                 Require(ward.Recovered>0 && ward.Team!=null?null:"Medbay did not recover patient and dispatch team");
                 for (int i=0;i<8;i++) yield return null;
                 Save(lens,target,"CareReady");
+                // The first march only clears the FOB. Wait for the medbay dispatch.
+                var medics=ward.Team;
+                for (int i=0;i<1200 && !Dispatched(medics);i++) game.Tick();
+                Require(hud.Clinic==clinic && ward.Team==medics ? null : "Lost the open medbay's team");
+                yield return FirstLeg(medics,input,"CareFirstLeg");
+                Point(input,lens.WorldToScreenPoint(field.View.Anchor(medics)));
+                for (int i=0;i<3;i++) yield return null;
+                Require(field.Hovered==medics && hud.Clinic==clinic ? null : "Medics not hovered with the medbay open");
+                Save(lens,target,"CareFirstLegHover");
+                Point(input,new Vector2(8,24));
                 field.Act(Action.Back);
                 foreach (var type in new[]{Works.Bunkhouse,Works.Depot,Works.Relay})
                 {
@@ -1743,6 +1774,19 @@ namespace Siltline
                 field.Act(Action.Chart);
                 yield return null;
                 Require(!hud.ExpandedMap ? null : "Supply map still open at match end");
+                field.Act(Action.MapLayer,(int)MapLayer.Supply);
+                yield return null;
+                yield return Click(mouse,hud.ControlCenter(Action.PinLayer,(int)MapLayer.Supply));
+                var delivery=game.SupplyFor(secondTruck);
+                Require(hud.FieldLayer==MapLayer.Supply && delivery?.Target==sniper &&
+                    delivery.Stage==SupplyStage.Delivering && delivery.Delivered==0
+                    ? null : "No active delivery on the field: "+Trip());
+                yield return FirstLeg(secondTruck,mouse,"SupplyFirstLeg");
+                field.Act(Action.Group,secondTruck.Id);
+                for (int i=0;i<3;i++) yield return null;
+                Require(field.First==secondTruck && hud.FieldLayer==MapLayer.Supply ? null : "Truck selection lost the overlay");
+                Save(lens,target,"SupplyFirstLegSelected");
+                field.Act(Action.PinLayer);
                 Require(game.ResidentLog==null ? null : "Enemy research exposed during play");
                 game.DeclareWinner(1);
                 for (int i=0;i<4;++i) yield return null;
