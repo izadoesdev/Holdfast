@@ -282,7 +282,7 @@ namespace Siltline
             Training=new Training(this);
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
-                !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-snow") &&
+                !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-redsalt") &&
                 !SavedOptions.Flag("-check-lan") && !SavedOptions.Flag("-check-updates");
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
             int rival=SavedOptions.Read("RivalCommand",(int)Difficulty.Veteran);

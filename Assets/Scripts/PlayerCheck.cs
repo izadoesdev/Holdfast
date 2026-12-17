@@ -368,10 +368,40 @@ namespace Siltline
                 small.Release();
                 Destroy(small);
                 Require(field.Game.Map.Layout.Id==loaded.Id && field.Game.Slots==8 ? null : "Restart changed district or capacity");
+                using var market=DetailFilm.Open(lens,target,"SaltMarket");
+                if (market!=null)
+                {
+                    yield return CleanView(field);
+                    if (field.Paused) field.Act(Action.Pause);
+                    var battle=field.Game;
+                    var crossing=battle.Towns[2].Center;
+                    var bazaar=crossing+new Vector2(-18,5);
+                    field.Rig.Frame(bazaar,14);
+                    for (int i=0;i<12;i++) yield return null;
+                    Save(lens,target,"SaltMarketHall");
+                    // The freight road passes the hall. Infantry approach through the south gate.
+                    var truck=battle.StageCheck(1,Role.Hauler,crossing+new Vector2(-22,-1));
+                    var foot=battle.StageCheck(1,Role.Line,crossing+new Vector2(2,-11));
+                    Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) &&
+                        battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ?
+                        null : "Salt Market approaches blocked");
+                    Time.captureFramerate=30;
+                    for (int i=0;i<240;i++)
+                    {
+                        float t=Mathf.SmoothStep(0,1,i/239f);
+                        field.Rig.Frame(Vector2.Lerp(bazaar,crossing+Vector2.right*5,t),14+8*t);
+                        yield return null;
+                        yield return market.Record(true);
+                        if (i==120) Save(lens,target,"SaltMarketCrossing");
+                    }
+                    Time.captureFramerate=60;
+                    Require(truck.Position.x>crossing.x && foot.Position.y>crossing.y ?
+                        null : $"Market traffic stalled at {truck.Position} and {foot.Position}");
+                }
                 Passed("Headless check passed: Red Salt setup and restart");
                 Application.Quit();
             }
-            if (Flag("-check-menus") || Flag("-check-snow") || Flag("-check-lan") || checkUpdates)
+            if (Flag("-check-menus") || Flag("-check-redsalt") || Flag("-check-lan") || checkUpdates)
             {
                 Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
                 field.Act(Action.Setup);
@@ -460,7 +490,7 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
-            if (Flag("-check-snow"))
+            if (Flag("-check-redsalt"))
             {
                 yield return RedSalt(hud,lens,target);
                 yield break;
@@ -517,7 +547,7 @@ namespace Siltline
                 yield return ModelChecks(field,hud,lens,target,fleet,rivalArt);
             else if (Flag("-check-session"))
                 yield return PlaySession(field,hud,lens,target);
-            else if (Flag("-check-engineers"))
+            else if (Flag("-check-fortification"))
                 foreach (var step in CheckFortification()) yield return step;
             else if (Flag("-check-contacts"))
                 foreach (var step in CheckContacts()) yield return step;

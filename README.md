@@ -871,7 +871,7 @@ with an absolute path to a saved GitHub release response, including each asset's
 Without that flag the check requests the latest release from GitHub.
 
 Compatible headless scenarios share one player and reload the scene between
-checks. Grouped scenarios and batch editor checks decode the Alder map once
+checks. Grouped scenarios and batch editor checks decode Red Salt once
 and copy its arrays on every load. Each scenario has its own log in
 `Logs/siltline/`. Timing, startup, persistence,
 and dedicated audio tests still launch separately. Older players and runs
@@ -886,6 +886,10 @@ and rechecks the front window before resuming queued work.
 the rival and the base objectives. With a check player, run
 `python3 Tools/siltline.py scenario --app "$app" towns` to exercise New battle,
 town navigation and orders, scoring, contestation, the report and rematch.
+Use `redsalt` for deployment and restart, `fortification` for reinforcing a house
+and `trench` for dragging cover. Add `-- -capture-detail` to record movement
+through Salt Market or a trench stroke. Run `fire -- -blast-replay -capture-detail`
+for a shell impact at field zoom. Add `-cinematic` for the same shot up close.
 
 Run the full checks in the editor via **Holdfast → Test FOB Alder**.
 `python3 Tools/siltline.py check Battle` runs one test. The editor's
@@ -929,7 +933,7 @@ exchange. The second scene shows the Badger in evening light. Add
 hold the second shot on one unit. Both clips record the player mix,
 including any command-line volume settings.
 `-check-convoy` records four tanks driving past at mid zoom (`Convoy.wav`) and
-`-check-depot` a busy base with trucks and a digging excavator (`Depot.wav`).
+`-check-depot` a busy base with trucks and a trench under construction (`Depot.wav`).
 `-check-radio` records an order and a casualty exchange in `RadioExchange.wav`
 and saves the radio captions at desktop and compact sizes. Use `-combat-volume`,
 `-effects-volume` and `-voice-volume` to adjust the mix for a run. Each accepts
@@ -1073,14 +1077,15 @@ uv venv --python 3.11 .art-env
 uv pip install --python .art-env/bin/python bpy==4.5.17 numpy==1.26.4 pillow==13.0.0 fonttools brotli scipy==1.16.3
 npm install --prefix .art-tools --ignore-scripts --no-audit --no-fund @fontsource/barlow-semi-condensed@5.3.1
 .art-env/bin/python Art/bake.py
-.art-env/bin/python Art/ground.py
-.art-env/bin/python Art/frostmill.py
-.art-env/bin/python Art/uplands.py
 .art-env/bin/python Art/red_salt.py
 .art-env/bin/python Art/icons.py
 .art-env/bin/python Art/hud.py
 .art-env/bin/python Art/sounds.py
 ```
+
+After changing Red Salt, run `.art-env/bin/python Art/hud.py --maps` to refresh
+the chart on both faction sheets. The retired district generators write their
+maps to `Builds/RetiredMaps`, outside the player.
 
 Run `.art-env/bin/python Art/hud.py --verify` to check the full sheet, widths
 and licenses without writing. Add any combination of `--maps`, `--marks`,
@@ -1096,7 +1101,6 @@ Use `Art/bake.py --only people,machines` for Union,
 `Art/bake.py --only free_people,free_machines` for Free Towns.
 Rebuild all three after changing shared joints. Each alternate uniform uses its
 role's animation clips and has its own two meshes and wardrobe shapes.
-`Art/bake.py --only Mole,RivalMole` rebuilds the excavator models for both sides.
 Targeted bakes leave `Art/Siltline.blend` unchanged. A successful bake updates
 the existing `Print.png` with just the portraits and busts it rendered. New
 infantry faces update both `Art/Muster.png` and its region on the sheet.
