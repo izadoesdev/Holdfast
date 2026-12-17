@@ -12,7 +12,7 @@ namespace Siltline.Editor
         [Serializable] sealed class Take { public string name; public int start, end; public bool once; }
         [Serializable] sealed class Timeline { public Take[] clips; }
 
-        public override uint GetVersion() => 1;
+        public override uint GetVersion() => 2;
 
         void OnPostprocessModel(GameObject root)
         {
@@ -46,7 +46,9 @@ namespace Siltline.Editor
                     for (int i=0;i<n;i++)
                     {
                         moved[i]=!positions[i].Equals(Vector3.zero);
-                        keep[i]=moved[i] || !normals[i].Equals(Vector3.zero);
+                        // Re-normalizing untouched normals leaves float noise that can
+                        // otherwise keep a full tangent rotation on a stationary rifle.
+                        keep[i]=moved[i] || normals[i]!=Vector3.zero;
                     }
                     // A stationary corner still needs its tangent if either neighbour moved.
                     for (int t=0;t<triangles.Length;t+=3)
@@ -54,7 +56,7 @@ namespace Siltline.Editor
                         int a=triangles[t],b=triangles[t+1],c=triangles[t+2];
                         if (moved[a] || moved[b] || moved[c]) keep[a]=keep[b]=keep[c]=true;
                     }
-                    for (int i=0;i<n;i++) if (!keep[i]) tangents[i]=default;
+                    for (int i=0;i<n;i++) if (!keep[i]) normals[i]=tangents[i]=default;
                     mesh.AddBlendShapeFrame(source.GetBlendShapeName(shape),source.GetBlendShapeFrameWeight(shape,frame),
                         positions,normals,tangents);
                 }

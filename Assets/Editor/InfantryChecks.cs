@@ -103,12 +103,15 @@ namespace Siltline.Editor
                             // Changing the face must not rotate the normal map on the detached weapon.
                             int faceIndex=FieldView.Individual.Shape(mesh,"Face1");
                             var before=baked.tangents;
-                            Check(faceIndex>=0 && before.Length==pointsAtRest.Length,mesh.name+" missing face or tangent basis");
+                            var normals=baked.normals;
+                            Check(faceIndex>=0 && before.Length==pointsAtRest.Length && normals.Length==before.Length,
+                                mesh.name+" missing face or tangent basis");
                             skin.SetBlendShapeWeight(faceIndex,100);
                             skin.BakeMesh(baked);
                             skin.SetBlendShapeWeight(faceIndex,0);
                             var shaped=baked.vertices;
                             var after=baked.tangents;
+                            var shapedNormals=baked.normals;
                             bool changed=false,weapon=false;
                             for (int i=0;i<pointsAtRest.Length;i++)
                             {
@@ -116,7 +119,9 @@ namespace Siltline.Editor
                                 if (local.MultiplyPoint3x4(point).z<-.2f)
                                 {
                                     weapon=true;
-                                    Check(point==shaped[i] && before[i]==after[i],mesh.name+" face changed rifle shading");
+                                    if (point!=shaped[i] || normals[i]!=shapedNormals[i] || before[i]!=after[i])
+                                        Check(false,$"{mesh.name} face changed rifle vertex {i}, position {(point-shaped[i]).magnitude:G4}, "+
+                                            $"normal {(normals[i]-shapedNormals[i]).magnitude:G4}, tangent {(before[i]-after[i]).magnitude:G4}");
                                 }
                                 else if (point!=shaped[i]) changed=true;
                             }
