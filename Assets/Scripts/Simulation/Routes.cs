@@ -41,6 +41,7 @@ namespace Siltline
         public Routes(FieldSize size=default)
         {
             Size=size;
+            Walkers=new RoadGrid(size);
             Width=size.Width;
             Height=size.Height;
             Across=Width/Side;
@@ -744,7 +745,7 @@ namespace Siltline
             }
             return true;
         }
-        internal readonly RoadGrid Walkers=new();
+        internal readonly RoadGrid Walkers;
 
         // A detour's temporary grid is gone by the time a walker or driver can
         // drop its bend. Check the entire shortcut, including projected turns.

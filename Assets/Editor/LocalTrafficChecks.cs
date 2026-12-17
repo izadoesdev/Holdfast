@@ -51,7 +51,7 @@ namespace Siltline.Editor
         // every cell boundary, map edges, reordered traffic and an empty tick.
         static void Index()
         {
-            var grid=new RoadGrid();
+            var grid=new RoadGrid(FieldSize.Standard);
             var traffic=new List<RoadUser>();
             for (int i=0;i<100;i++)
             {
@@ -93,7 +93,7 @@ namespace Siltline.Editor
         static void DepartedDriver()
         {
             var roads=new Routes();
-            var grid=new RoadGrid();
+            var grid=new RoadGrid(roads.Size);
             var waiting=new SupplyRun(Center).Driver;
             var gone=new SupplyRun(Center+Vector2.right*9).Driver;
             gone.Begin(Center+Vector2.right*9,Vector2.left,true,Center,1);
@@ -122,7 +122,7 @@ namespace Siltline.Editor
         {
             var roads=new Routes();
             var traffic=roads.Traffic;
-            var grid=new RoadGrid();
+            var grid=new RoadGrid(roads.Size);
             for (int i=0;i<100;i++)
             {
                 var at=new Vector2(i%10*45+.5f,i/10*40+.5f);

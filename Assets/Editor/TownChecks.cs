@@ -26,7 +26,19 @@ namespace Siltline.Editor
                         Require(map.Routes.Reachable(gate,town.Center,Travel.Wheel),"no vehicle route to "+town.Name);
                 }
             }
-            return Routes(game);
+            var routes=Routes(game);
+            // Planning alone never puts the vehicles at the far base in the walkers' grid.
+            game.Tick();
+            var roads=game.Map.Routes;
+            var grid=roads.Walkers;
+            for (int i=0;i<roads.Traffic.Count;i++)
+            {
+                var at=roads.Traffic[i].At;
+                int link=grid.First(at);
+                while (link!=0 && grid.Index(link)!=i) link=grid.Next(link);
+                Require(link!=0,$"missing opening traffic at {at}");
+            }
+            return routes;
         }
 
         internal static string OpenDistrict(Siltline.District id,bool winter)

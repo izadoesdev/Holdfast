@@ -13,7 +13,7 @@ namespace Siltline
         readonly int Columns;
         readonly int[] heads;
 
-        internal RoadGrid(FieldSize size=default)
+        internal RoadGrid(FieldSize size)
         {
             this.size=size;
             Columns=size.Width/Range+1;
