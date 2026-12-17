@@ -734,6 +734,9 @@ namespace Siltline
         static bool CommandHeld => Keyboard.current is Keyboard k &&
             (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
 
+        bool AirShortcut(Keyboard k) => k.yKey.wasPressedThisFrame &&
+            (InAir || !k.altKey.isPressed && Game.Own.Offers(Tech.Reaper));
+
         // Measure the previous Update interval, independent of captureFramerate
         // and the gameplay time caps. Background time never enters percentiles.
         int collections, gapCount, steeringFrames, slowSteering, slowRun, longestRun;
@@ -967,7 +970,7 @@ namespace Siltline
             // Give the menu its opening frame, including a drag or wheel sample
             // delivered with the shortcut, before steering can consume it.
             bool interrupt=keyboard!=null && !CommandHeld &&
-                (keyboard.f1Key.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame);
+                (keyboard.f1Key.wasPressedThisFrame || keyboard.escapeKey.wasPressedThisFrame || Live && AirShortcut(keyboard));
             if (Live && !interrupt)
             {
                 // Field steering already caps stalls at 50 ms. A second cap
@@ -1362,7 +1365,12 @@ namespace Siltline
                 AirKeys(k);
                 return;
             }
-            if (k.yKey.wasPressedThisFrame && !k.altKey.isPressed && Game.Own.Offers(Tech.Reaper)) { ToggleAir(); return; }
+            if (AirShortcut(k))
+            {
+                if (Rig.Grabbing) Rig.CancelNavigation();
+                ToggleAir();
+                return;
+            }
             if (k.escapeKey.wasPressedThisFrame)
             {
                 if (Aiming || draggingMap && hud.SupplyOpen) { ReleasePointer(); return; }

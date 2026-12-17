@@ -5688,7 +5688,19 @@ namespace Siltline
             Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && game.Own.Supplies==balance &&
                 !game.Own.Air.Active ? null : "Locked support card missed research or spent supplies");
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
-            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            field.Rig.CancelNavigation();
+            IEnumerator AirKey(Vector2 at,float wheel=0,bool middle=false)
+            {
+                var steady=SteadyField(field);
+                Point(mouse,at,wheel,middle:middle);
+                var key=PressKey(UnityEngine.InputSystem.Key.Y);
+                while (key.MoveNext())
+                {
+                    yield return key.Current;
+                    steady(middle ? "Drag across Reaper placement" : "Wheel on the Reaper research shortcut");
+                }
+            }
+            yield return AirKey(lens.pixelRect.center,1);
             Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && !game.Own.Air.Active ?
                 null : "Locked shortcut missed the Recon path");
             Save(lens,target,"ReaperResearch");
@@ -5716,7 +5728,11 @@ namespace Siltline
             Require(field.Mode==Tool.AirStation ? null : "Reaper Drone did not arm placement");
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
             Require(field.Mode==Tool.Select && game.Own.Supplies==Sortie.Price ? null : "Cancelling placement spent supplies");
-            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            Point(mouse,lens.pixelRect.center,middle:true);
+            yield return null;
+            Require(rig.Grabbing ? null : "No camera grab before Reaper placement");
+            yield return AirKey(lens.pixelRect.center+Vector2.right*60,middle:true);
+            Require(!rig.Grabbing && field.Mode==Tool.AirStation ? null : "Reaper shortcut retained the camera grab");
             yield return Click(mouse,lens.WorldToScreenPoint(station.World(game.Map.Elevation(station))));
             Require(!field.InAir && game.Own.Supplies==0 && game.Own.Air.Active &&
                 game.Own.Air.UntilReady(game.Ticks)==Sortie.Travel ? null : "Flight skipped transit or charged incorrectly");
