@@ -240,7 +240,7 @@ namespace Siltline
                 int n=i*4;
                 if (scarTint[n].a==0 || wallStamps[i].Owner!=0 || !Displaced(map,scarAt,n)) continue;
                 System.Array.Clear(scarTint,n,4);
-                swept=true;
+                ScarRange(scarTints,n,4);
             }
         }
 

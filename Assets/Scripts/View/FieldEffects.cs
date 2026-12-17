@@ -63,7 +63,7 @@ namespace Siltline
         readonly Vector3[] rim = new Vector3[9];
         (int shape,bool cut,bool changed,bool geometry)[] wallStates=new (int,bool,bool,bool)[64];
         int cursor, pending, scarCursor, scarPending, nextMote, moteSpan;
-        readonly List<(int start,int end)> wallTints=new(16);
+        readonly List<(int start,int end)> scarTints=new(16);
         int firedThrough=-1;
         bool started => firedThrough>=0;
         float lastUpload, lastTick;
@@ -302,13 +302,13 @@ namespace Siltline
             if (waves.Count>0) DrawWaves(tick,pixel);
             if (moteSpan>0) Motes(tick,toward,right,up,pixel);
             // Landings in Spawn and Motes can write the last marks before pause.
-            if (wallTints.Count>0 || (pending>0 || scarPending>0) && time-lastUpload>.081f)
+            if (scarTints.Count>0 || (pending>0 || scarPending>0) && time-lastUpload>.081f)
             {
                 if (pending>0) Rewrite(tracks,imprints,null,cursor,pending,Count);
                 if (scarPending>0) Rewrite(scars,scarAt,scarTint,scarCursor,scarPending,ScarCount);
-                foreach (var (start,end) in wallTints)
+                foreach (var (start,end) in scarTints)
                     scars.SetVertexBufferData(scarTint,start,start,end-start,1,MeshUpdateFlags.DontRecalculateBounds);
-                wallTints.Clear();
+                scarTints.Clear();
                 pending=scarPending=0;
                 lastUpload=time;
             }
@@ -2517,7 +2517,7 @@ namespace Siltline
                     if (available<stamp.Radius) stamp.Owner=0;
                 }
                 int n=q*4;
-                WallAlpha(scarTint,n,state.cut || stamp.Owner==0 ? (byte)0 : stamp.Alpha,wallTints);
+                WallAlpha(scarTint,n,state.cut || stamp.Owner==0 ? (byte)0 : stamp.Alpha,scarTints);
             }
         }
 
@@ -2525,9 +2525,14 @@ namespace Siltline
         {
             if (colors[n].a==alpha && colors[n+1].a==alpha) return;
             colors[n].a=colors[n+1].a=alpha;
-            // Each fan quad has two centre vertices followed by its transparent rim.
-            if (ranges.Count>0 && ranges[^1].end+2==n) ranges[^1]=(ranges[^1].start,n+2);
-            else ranges.Add((n,n+2));
+            ScarRange(ranges,n,2);
+        }
+
+        internal static void ScarRange(List<(int start,int end)> ranges,int n,int count)
+        {
+            // A ground quad clears all four vertices. Wall fans leave two transparent rim vertices.
+            if (ranges.Count>0 && n-ranges[^1].end is 0 or 2) ranges[^1]=(ranges[^1].start,n+count);
+            else ranges.Add((n,n+count));
         }
 
         static Vector3 Where(in Mote m,float age)

@@ -63,6 +63,12 @@ namespace Siltline.Editor
             Set(1,230); Set(2,0); Set(2,0);
             Check(runs.Count==1 && runs[0]==(8,10) && colors[8].a==0 && colors[9].a==0,
                 "a changed wall hid an unrelated mark or resent an unchanged one");
+            runs.Clear();
+            FieldEffects.ScarRange(runs,8,4);
+            FieldEffects.ScarRange(runs,12,4);
+            Set(4,0); Set(0,0);
+            Check(runs.Count==2 && runs[0]==(8,18) && runs[1]==(0,2),
+                "an excavation lost the outer ground tint or wrapped a wall upload through clean marks");
         }
 
         static void FrameEvents()
