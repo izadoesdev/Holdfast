@@ -298,6 +298,19 @@ namespace Siltline
             return from;
         }
 
+        // A correction can beat the order's acknowledgement back to the desk.
+        // IncomingTown matches our serial even while the old reply is still showing.
+        bool DivertFromFire(Group g,int assigned)
+        {
+            if (assigned<0 || mortarWarnings.Count==0 || g.Entry.Active || towns[assigned].Contains(g.Position)) return false;
+            var from=Departure(g);
+            if (!CrossesFire(from,g.Destination,out var danger)) return false;
+            var stop=WaitForFire(from,danger);
+            if (stop!=g.Destination)
+                QueueTask(g,new Direction(g.Id,stop,"Wait for mortar fire"),now,town:assigned);
+            return true;
+        }
+
         bool Defended(Group g,int index) => townReports[index].approach.HasValue ||
             !LauncherReady(g) && Exposure(towns[index].Center)>0;
 
@@ -695,6 +708,7 @@ namespace Siltline
             {
                 if (!g.Pending || !TownTrip(g) || !CanRelieve(g,now) || NeedsRest(g)) continue;
                 int assigned=IncomingTown(g);
+                DivertFromFire(g,assigned);
                 for (int i=0;i<towns.Count;++i)
                 {
                     if (TownSection(g.Role) && (assigned>=0 ? assigned==i : towns[i].Contains(g.Destination)) &&
@@ -793,10 +807,8 @@ namespace Siltline
             {
                 var g=available[j];
                 int assigned=IncomingTown(g);
-                if (assigned>=0 && g.EnRoute && !g.Entry.Active && !towns[assigned].Contains(g.Position) &&
-                    CrossesFire(Departure(g),g.Destination,out var danger))
+                if (g.EnRoute && DivertFromFire(g,assigned))
                 {
-                    QueueTask(g,new Direction(g.Id,WaitForFire(Departure(g),danger),"Wait for mortar fire"),now,town:assigned);
                     Post(g,assigned);
                     available.RemoveAt(j);
                     continue;

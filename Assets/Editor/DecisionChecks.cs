@@ -89,6 +89,7 @@ namespace Siltline.Editor
             MortarReports(field);
             MortarApproach(vale,field);
             ScreenedApproach(vale,field);
+            PendingFlank(vale,field);
             TownReports(vale,field);
             TownArrival(vale,field);
             TownPosts(vale,field);
@@ -529,6 +530,74 @@ namespace Siltline.Editor
             planner.Think(reports,201,false);
             Require(planner.Orders.Exists(d=>d.Group==team.Id && d.Point==town.Center),
                 "A newer report of departing armour left the relief section waiting");
+        }
+
+        static void PendingFlank(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            var desk=new CommandPost();
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,towns:new[]{town});
+            var from=town.Center-Vector2.up*160;
+            var team=Register(desk,field,Role.Line,from,1);
+            var g=desk.Units[team.Id];
+            g.Position=team.Leader.Position=from;
+            desk.Receive(new Sighting(501,1,"Guard",town.Center,Vector2.down,Role.Line),1);
+            ai.Think(desk,1,false);
+            Require(ai.Orders.Count==1 && !town.Contains(ai.Orders[0].Point),"Missing outer flank");
+            ReportMove(g,1,from,OrderReply.Unreachable);
+            ai.Think(desk,601,false);
+            Require(ai.Orders.Count==1 && town.Contains(ai.Orders[0].Point) && ai.Orders[0].Point!=town.Center,
+                "An expired warning prevented a blocked flank retry");
+            var retry=ai.Orders[0].Point;
+            g.ApplyOrder(new OrderDetails { Kind=Intent.Move,OrderedAt=601 },retry);
+            team.LastOrder=team.LastReceived=++g.Issued;
+            team.Accepted=g.Details;
+            team.Destination=retry;
+            team.Leader.Duty=Duty.Moving;
+            team.Respond("Moving",OrderReply.Acknowledged);
+            var late=new RollCall(team,603);
+
+            var crew=Register(desk,field,Role.Mortar,vale.home,601);
+            var side=Vector2.Perpendicular((retry-from).normalized);
+            crew.Mission=new FireMission { Target=(from+retry)*.5f+side*55 };
+            desk.Receive(new RollCall(crew,602),602);
+            crew.Mission.Offset=-side*15;
+            var correction=new RollCall(crew,603);
+            ai.Think(desk,603,false);
+            Require(g.Pending && !ai.Orders.Exists(d=>d.Group==g.Id),"A hidden correction stopped a pending retry");
+            desk.Receive(correction,604);
+            ai.Think(desk,604,false);
+            Require(ai.Orders.Count==1 && ai.Orders[0].Group==g.Id && ai.Orders[0].Kind==Directive.Move &&
+                !town.Contains(ai.Orders[0].Point) &&
+                Battlefield.DistanceToLine(correction.MissionAim,from,ai.Orders[0].Point)>Skirmish.DangerClose,
+                "A pending retry waited for acknowledgement before respecting the corrected aim");
+
+            // A player run replaces the diversion in the same tick and shares its move purpose.
+            var move=new OrderDetails { Kind=Intent.Move,OrderedAt=604 };
+            g.ApplyOrder(move,ai.Orders[0].Point);
+            ++g.Issued;
+            var run=Vector2.Lerp(from,retry,.75f);
+            g.ApplyOrder(move,run);
+            ++g.Issued;
+            desk.Receive(late,605);
+            ai.Think(desk,605,false);
+            Require(g.Pending && g.Destination==run && !ai.Orders.Exists(d=>d.Group==g.Id),
+                "A late acknowledgement let a mortar diversion replace a pending player run");
+            team.LastOrder=team.LastReceived=g.Issued;
+            team.Accepted=move;
+            team.Destination=run;
+            desk.Receive(new RollCall(team,606),606);
+            ai.Think(desk,805,false);
+            Require(!g.Pending && g.EnRoute && g.Destination==run && !ai.Orders.Exists(d=>d.Group==g.Id),
+                "A cancelled retry interrupted the accepted run");
+            team.Leader.Position=run;
+            team.Leader.Duty=Duty.Waiting;
+            crew.Mission=null;
+            desk.Receive(new RollCall(team,806),806);
+            desk.Receive(new RollCall(crew,806),806);
+            ai.Think(desk,806,false);
+            Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Point==town.Center),
+                "A superseded flank or mortar stop blocked a fresh assignment after the run");
         }
 
         static void ReportPost(Group guard,Structure house,int tick,int post=0)
