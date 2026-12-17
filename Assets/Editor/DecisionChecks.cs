@@ -386,33 +386,48 @@ namespace Siltline.Editor
         static void TownRelief(Vale vale,Battlefield field)
         {
             var town=new Town(field,2);
+            var open=new Town(field,0);
             for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
             var desk=new CommandPost();
+            var other=Register(desk,field,Role.Line,town.Center+Vector2.right*82,1);
             var team=Register(desk,field,Role.Line,town.Center,1);
-            var guard=desk.Units[0];
+            var guard=desk.Units[team.Id];
             var edge=new Structure(0,"Bunker","Edge",town.Center+Vector2.up*19.5f,0,3,new Routes(),town.Center)
                 { BuiltBy=-1 };
-            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{edge},towns:new[]{town});
+            var force=new Force(-1,vale.home,"Test",0);
+            force.Sites[0].Ammo=100;
+            var ai=new Commander(force,vale.relays,new[]{edge},towns:new[]{town,open});
             Require(town.Contains(edge.Door) && !ai.CanSpare(guard,desk,1,edge),
                 "Automatic staffing drew the only guard to a seat outside the flag");
-            team.Reserve=0;
-            foreach (var member in team.People)
+            foreach (var section in new[]{other,team})
             {
-                member.Ammo=0;
-                team.LocalReports[member.Slot]=new PersonReport(member,2);
+                section.Reserve=0;
+                foreach (var member in section.People)
+                {
+                    if (section==team) member.Strain=.8f;
+                    member.Ammo=0;
+                    section.LocalReports[member.Slot]=new PersonReport(member,2);
+                }
+                desk.Receive(new RollCall(section,2),2);
             }
-            desk.Receive(new RollCall(team,2),2);
-            Register(desk,field,Role.Line,vale.home,2);
+            var reserve=Register(desk,field,Role.Line,Vector2.MoveTowards(open.Center,town.Center,60),2);
+            var relief=desk.Units[reserve.Id];
+            var truck=Register(desk,field,Role.Hauler,vale.home,2,reserve:100);
             ai.Think(desk,2,false);
-            Require(guard.EmptyAmmo && ai.Orders.Count==1 && ai.Orders[0].Group==1 && ai.Orders[0].Point==town.Center,
-                "An empty magazine surrendered the flag before relief arrived");
-            var relief=desk.Units[1];
+            Require(guard.PinnedDown && guard.EmptyAmmo && !ai.Orders.Exists(d=>d.Group==guard.Id) &&
+                ai.Orders.Exists(d=>d.Group==relief.Id && d.Point==town.Center) &&
+                ai.Orders.Exists(d=>d.Group==truck.Id && !town.Contains(d.Point) && d.Point!=other.Position),
+                "A nearer flag or earlier request took relief and stores from a pinned, empty guard");
             ReportMove(relief,2,town.Center);
+            relief.Position=town.Center+Vector2.right*(Town.Radius+1);
+            ai.Think(desk,102,false);
+            Require(!ai.Orders.Exists(d=>d.Group==guard.Id),"The guard left while relief was still outside");
             relief.Position=town.Center;
             relief.EnRoute=false;
             ai.Think(desk,202,false);
-            Require(ai.Orders.Count==1 && ai.Orders[0].Group==guard.Id && !town.Contains(ai.Orders[0].Point),
-                "Arrival of relief did not release a guard for resupply");
+            Require(ai.Orders.Exists(d=>d.Group==guard.Id && !town.Contains(d.Point)) &&
+                !ai.Orders.Exists(d=>d.Group==relief.Id && !town.Contains(d.Point)),
+                "A distant supply truck blocked the handover or both guards left");
         }
 
         static void IsolatedGuard(Vale vale,Battlefield field)

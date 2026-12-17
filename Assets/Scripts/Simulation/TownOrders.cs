@@ -8,6 +8,7 @@ namespace Siltline
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townSupport;
         readonly Group[] townGuards;
+        readonly bool[] awaitingRelief;
         readonly Dictionary<int,int> reliefSince=new();
         readonly Dictionary<int,Sighting> townContacts=new();
         readonly List<int> expiredContacts=new();
@@ -83,7 +84,7 @@ namespace Siltline
 
         bool CanRelieve(Group g,int tick,bool allowLow=false) => g.Party<0 && g.Ready && !g.Reserved && !g.Busy &&
             g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) &&
-            (allowLow || !g.LowAmmo) && !OnDuty(g);
+            !g.PinnedDown && (allowLow || !g.LowAmmo) && !OnDuty(g);
 
         bool Challenged(Town town) => town.Contested || town.Claimant==-own.Side;
 
@@ -177,24 +178,24 @@ namespace Siltline
 
         // A section waiting for relief still holds the flag. Leave its post
         // open in the plan until another section actually reports in there.
-        bool AwaitRelief(Group guard,CommandPost reports,int tick,Structure destination=null)
+        int UnrelievedTown(Group guard,CommandPost reports,int tick,Structure destination=null)
         {
-            if (towns.Count==0 || !TownSection(guard.Role)) return false;
+            if (towns.Count==0 || !TownSection(guard.Role)) return -1;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
                 if (town.Owner!=own.Side || !OnPost(guard,town)) continue;
-                if (destination!=null && TownPost(town,destination)) return false;
+                if (destination!=null && TownPost(town,destination)) return -1;
                 foreach (var g in reports.Units)
                 {
                     // If both sections are short, send one back at a time.
-                    if (g==guard || !TownSection(g.Role) || g.Pending || g.PinnedDown || g.Entry.Active || StalledEntry(g) ||
+                    if (g==guard || !TownSection(g.Role) || g.Pending || g.Entry.Active || StalledEntry(g) ||
                         !CanRelieve(g,tick,guard.LowAmmo && g.Id<guard.Id)) continue;
-                    if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard))) return false;
+                    if (OnPost(g,town) && (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard))) return -1;
                 }
-                return true;
+                return i;
             }
-            return false;
+            return -1;
         }
 
         Vector2 Departure(Group g) => g.Garrison>=0 && g.Garrison<buildings.Count ? buildings[g.Garrison].Door : g.Position;
@@ -390,7 +391,7 @@ namespace Siltline
                     bool spare=approach.HasValue && g.EnRoute || g.Role==Role.AntiArmor && reported>=0 && reported!=i;
                     // Don't swap the guard and reserve as they spread out.
                     bool covering=house!=null && !respondingHere && CoveringHouse(g,i);
-                    var rank=(respondingHere ? 2 : covering ? 0 : 1,keep ? 0 : spare ? 2 : 1,g.Id);
+                    var rank=(g.PinnedDown ? 3 : respondingHere ? 2 : covering ? 0 : 1,keep ? 0 : spare ? 2 : 1,g.Id);
                     if (rank.CompareTo(best)>=0) continue;
                     guard=g;
                     best=rank;
@@ -431,7 +432,7 @@ namespace Siltline
             for (int j=available.Count-1;j>=0;j--)
             {
                 var g=available[j];
-                if (!CanRelieve(g,now) || g.Entry.Active || g.PinnedDown || Engaged(g,now) || g.EnRoute && !TownTrip(g))
+                if (!CanRelieve(g,now) || g.Entry.Active || Engaged(g,now) || g.EnRoute && !TownTrip(g))
                 {
                     available.RemoveAt(j);
                     continue;
@@ -529,7 +530,8 @@ namespace Siltline
                 var town=towns[i];
                 if (failed>=0 && (i==failed || !OpenPost(i))) continue;
                 bool ours=town.Owner==own.Side;
-                bool danger=Challenged(town) || (support ? townReports[i].house!=null : NeedsSecondSection(i));
+                bool relief=townPosts[i]==0 && awaitingRelief[i] || townPosts[i]==1 && townGuards[i]?.PinnedDown==true;
+                bool danger=Challenged(town) || relief || (support ? townReports[i].house!=null : NeedsSecondSection(i));
                 float cost=Vector2.Distance(g.Position,town.Center);
                 if (g.EnRoute && (g.Destination-town.Center).sqrMagnitude<24*24) cost-=100;
                 if (danger) cost-=ours ? 210 : 100;
@@ -546,6 +548,7 @@ namespace Siltline
                 else
                 {
                     cost-=Preference(i);
+                    if (relief && ours) cost-=210;
                     if (townPosts[i]==0 && ours && !danger) cost-=200;
                     if (townPosts[i]==1 && ours && !danger && ForecastWinner==own.Side) cost-=100;
                     // Race for the shared flag with a shorter approach. With

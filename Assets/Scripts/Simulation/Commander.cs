@@ -213,7 +213,7 @@ namespace Siltline
             !Committed(g.Id) && (towns.Count==0 ||
                 CanRelieve(g,tick) && !g.Contact && !g.RecentFire(tick) &&
                 (!avoidBuildings.TryGetValue(post.Id,out int until) || tick>=until) &&
-                !AwaitRelief(g,reports,tick,post));
+                UnrelievedTown(g,reports,tick,post)<0);
         Works PostType => secured==1 ? Works.Bunker : Works.Outpost;
         const float PairDiversionReach=60;
         const float CheckpointRadius=17;
@@ -465,6 +465,7 @@ namespace Siltline
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
             townGuards=new Group[this.towns.Count];
+            awaitingRelief=new bool[this.towns.Count];
             townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
             fortifyAfter=new int[this.towns.Count];
             luck=((uint)seed*2654435761u)^0x9e3779b9u;
@@ -698,10 +699,14 @@ namespace Siltline
             if (low) ++shortages;
             ++fieldShortages;
             if (recovering.ContainsKey(g.Id)) return;
+            bool lastGuard=low && UnrelievedTown(g,desk,now)>=0;
+            // Once relief reaches the flag the old guard collects stores on its way back.
+            if (low && !lastGuard && reliefSince.ContainsKey(g.Id)) return;
             // Before a driver is chosen, use the yard's wheel network.
             var at=Skirmish.Contested(desk,g,now) ?
                 Skirmish.Standoff(own,desk,map,now,g.Position,home,home) : g.Position;
-            requests.Add(new Request(Service.Freight,at,g.EmptyAmmo?95:low?85:55,g.Id));
+            int priority=g.EmptyAmmo ? 95 : low ? 85 : 55;
+            requests.Add(new Request(Service.Freight,at,lastGuard ? priority+5 : priority,g.Id));
         }
 
         static bool OnDuty(Group g)
@@ -2100,6 +2105,7 @@ namespace Siltline
             armour.Clear();
             posted.Clear();
             hunters.Clear();
+            if (towns.Count>0) System.Array.Clear(awaitingRelief,0,awaitingRelief.Length);
             bool hunting=launched>=0 && objectiveKey!=0 && !checkpoint && StillArmourNear(objective,150);
             Group defender = null, holder = null;
             int pendingDefenders=0, pendingMembers=0;
@@ -2138,9 +2144,11 @@ namespace Siltline
                 bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
                 bool delivery=low && supplied.Contains(g.Id);
-                bool lastGuard=(casualties || low) && !recovering.ContainsKey(g.Id) && AwaitRelief(g,reports,tick);
+                int reliefPost=(casualties || low) && !recovering.ContainsKey(g.Id) ? UnrelievedTown(g,reports,tick) : -1;
+                bool lastGuard=reliefPost>=0;
                 if (lastGuard)
                 {
+                    awaitingRelief[reliefPost]=true;
                     // A truck sent to stand off may never get into transfer range.
                     // Give relief a grace period, extended under fire or during delivery.
                     if (!reliefSince.TryGetValue(g.Id,out int since)) reliefSince[g.Id]=since=tick;
@@ -2149,7 +2157,7 @@ namespace Siltline
                         low && Covered(g.Position,true,g.Stats.RoundCost)) continue;
                     delivery=false;
                 }
-                else if (towns.Count>0) reliefSince.Remove(g.Id);
+                else if (towns.Count>0 && reliefSince.Remove(g.Id)) delivery=false;
                 // Give each replacement a muster and a roll call. Only a change
                 // in strength buys more time at the yard.
                 if (casualties && !low && recovering.TryGetValue(g.Id,out int due) && Covered(g.Position,false))
