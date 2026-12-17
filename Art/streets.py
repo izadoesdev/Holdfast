@@ -8,9 +8,11 @@ from mesh import RESOURCES
 import exchange
 import highstreet
 import industry
+import landmarks
 import parish
 
-DESIGNS = {"highstreet": highstreet, "industry": industry, "parish": parish, "exchange": exchange}
+DESIGNS = {"highstreet": highstreet, "industry": industry, "parish": parish, "exchange": exchange,
+           "bazaar": landmarks}
 
 # Gables, barrel vaults and the two pedimented hips drain to the sides.
 # Gutter centres measured down and out from the wall head, in metres.
@@ -94,7 +96,7 @@ def street_building(p, data):
         shell.storey=(top,UPPER,p.top)
         shell.upper_trim=lambda part,state: design.upper(part,p,state is not INTACT)
     shell.door("front",0,2*p.door,2.7 if p.sliding else 1.96)
-    if not p.terrace:  # decks already drain through the parapet scuppers
+    if not p.terrace and p.family!="bazaar":  # flat roofs drain through the parapets
         if p.name in SIDE_EAVES:
             drop, reach = SIDE_EAVES[p.name]
             shell.eaves = [(side, p.top-drop, reach, z) for side in ("left","right")]
@@ -122,11 +124,16 @@ def street_building(p, data):
         if not p.sliding:
             box(part,(-p.door-.19,-.12,-z-.48),(p.door+.19,.23,-z-.08),"crete")
         design.trim(part,p,state is not INTACT)
+        # The cutaway duplicates the intact colonnade.
+        if part is m or state is not INTACT:
+            m.shell["intact" if state is INTACT else "damaged"].extend(getattr(part,"partitions",()))
 
     def roof(part, damaged):
         if p.terrace:
             terrace(part,p,damaged)
         design.roof(part,p,damaged)
+        if not damaged:
+            m.shell["intact"].extend(getattr(part,"partitions",()))
 
     damage=Damage(
         blasts=[("front",-p.front,.86,.92,.68),("right",.16,1.18,1.05,.86),

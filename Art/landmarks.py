@@ -5,6 +5,7 @@ from random import Random
 import numpy as np
 
 from district import Building, ORIGIN, box, canvas, porch_light
+from interior import UPPER, solid
 from mesh import rotation
 
 
@@ -240,6 +241,246 @@ def market(m):
                 [(0,.19),(.65,.247),(.91,.141),(1,.164)],"bag",8)
 
 
+# The same woven panels hang over shopfronts and stand alone in the courts.
+def shade(m,x,y,z,w,d,tile,fall):
+    def row(t,drop=0):
+        return [(x+w*(u-.5),y-fall*t-.19*4*t*(1-t)-.11*4*u*(1-u)-drop,z-d*t)
+                for u in (0,.25,.5,.75,1)]
+    canvas(m,[row(t) for t in (0,.25,.5,.75,.86)],tile)
+    for a,b,color in ((.86,.9,"cream"),(.9,.97,tile),(.97,1,"straw")):
+        canvas(m,[row(a),row(b)],color)
+    canvas(m,[row(1),row(1,.18)],tile)
+    m.bar((x-w/2,y-fall,z-d),(x+w/2,y-fall,z-d),.075,.085,"log")
+    for i in range(-3,4):
+        u=x+i*w/7
+        v=y-fall-.18-.11*(1-(i/3.5)**2)
+        m.pipe((u,v,z-d),(u,v-.105,z-d),.016,"straw",tip=.046,n=5)
+
+
+def jar(m,x,y,z,h,tile):
+    m.lathe((x,y,z),(x,y+h,z),[(0,h*.19),(.22,h*.32),(.61,h*.37),(.79,h*.28),
+            (.9,h*.15),(.95,h*.19),(1,h*.19),(1,h*.12),(.84,h*.11)],tile,9,top="night")
+
+
+def stall(m,rugs):
+    # Tie two corners high and two low. The trade counter, stock and posts
+    # stay inside the foot exclusion even where adjacent canopies meet.
+    y=2.77 if rugs else 3.06
+    for s in (-1,1):
+        for z,h in ((1.38,y),(-1.36,2.34)):
+            m.pipe((s*1.58,-.16,z),(s*1.58,h+.13,z),.062,"log",n=6)
+            m.bar((s*1.58,h-.48,z),(s*1.14,h-.055,z),.057,.068,"timber")
+        m.bar((s*1.58,y,1.38),(s*1.58,2.34,-1.36),.066,.078,"log")
+    m.block((0,y,1.38),(3.95,.073,.083),"timber")
+    shade(m,0,y+.045,1.38,3.94,3.06,"red" if rugs else "straw",y-2.34)
+    m.block((0,.364,-.74),(3.03,.898,.83),"plank",.045)
+    m.block((0,.84,-.74),(3.22,.085,.97),"timber")
+    for x in (-1.41,0,1.41):
+        m.block((x,.393,-1.18),(.087,.84,.083),"log")
+    if rugs:
+        for i,tile in enumerate(("rug","cream","fabric","red","straw","trim")):
+            x=(i-2.5)*.484
+            m.pipe((x,.99,-.97),(x,.99,-.42),.115,tile,n=8)
+            canvas(m,[[(x+u,h,z) for u in (-.222,.222)]
+                      for h,z in ((.896,-1.06),(.889,-1.24),(.41+i%3*.106,-1.27))],tile)
+            m.pipe((x,.02,.72),(x,1.29+i%3*.16,.72),.218,tile,cap="bag",n=8)
+    else:
+        for i,tile in enumerate(("straw","red","canvas","bag","rust")):
+            x=(i-2)*.603
+            m.block((x,.961,-.76),(.565,.158,.768),"crate",top="log")
+            m.bulb((x,1.03,-.76),(.259,.159,.347),tile,8,4)
+        for i in range(4):
+            jar(m,i*.72-1.08,0,.49,.92+.16*(i%2),"clay" if i%2 else "bag")
+
+
+def salt_bench(m):
+    # A waist-high masonry return where two rows of booths meet.
+    m.block((0,.36,.35),(1.92,1.14,.58),"plaster")
+    m.block((0,.976,.35),(1.94,.116,.66),"brick")
+    for s in (-1,1):
+        m.block((s*1.23,.442,.02),(.55,1.31,1.24),"plaster")
+        m.block((s*1.23,1.13,.02),(.61,.09,1.32),"cream")
+    for i in range(3):
+        jar(m,(i-1)*.62,0,-.43,.83-i*.114,"clay" if i!=1 else "bag")
+
+
+# Enterable bazaar buildings. streets.py owns the wall openings, stair and
+# cutaway meshes. Each arch springs between two adjacent firing positions.
+def arch(m,x,y,z,width,rise,tile):
+    def point(i):
+        t=i/5
+        return x+t*width/2,y+rise*(1-abs(t)**1.45)**.5
+    for i in range(-5,5):
+        left,a=point(i)
+        right,b=point(i+1)
+        head=y+rise+.17
+        m.sweep([[(left,a,v),(left,head,v),(right,head,v),(right,b,v)]
+                 for v in (z-.13,z+.13)],tile)
+        m.sweep([[(left,a,v),(left,a+.108,v),(right,b+.108,v),(right,b,v)]
+                 for v in (z-.166,z-.126)],"brick" if i%2 else "straw")
+
+
+def trim(m,p,damaged):
+    hall=p.lot=="Hangar"
+    span=p.front
+    spring,rise=(2.34,1.11) if p.sliding else (2.05,.71)
+    beam=spring+rise+.17
+    # Terrace masonry must stay within the narrower 10 cm sight margin.
+    z=-p.z+(.07 if p.terrace else -.91 if hall else -.18)
+    depth=1.32 if hall else 1.06
+    tile="cream" if p.wall=="plaster" else "plaster"
+    for i in (-1,0,1):
+        if damaged and i>0: continue
+        x=i*span
+        arch(m,x,spring,z,span-.31,rise,tile)
+        m.block((x,beam+.058,(z-p.z)/2-.09),(span,.116,-p.z-z+.44),"timber",top="brick")
+        if i or not hall:
+            shade(m,x,beam+.148,z-.15,span-.022,depth,"red" if i else "straw",.41)
+    for i in (-1.5,-.5,.5,1.5):
+        if damaged and i>1: continue
+        x=span*i
+        solid(m,(x,(beam-.16)/2,z),(.31,beam+.16,.34),tile)
+        m.block((x,.188,z),(.423,.46,.433),"brick",.049)
+        m.block((x,spring-.099,z),(.435,.198,.426),"plaster",.046)
+        m.bar((x,2.1,z),(x,beam-.255,z-depth-.15),.075,.08,"log")
+    for s in (-1,1):
+        loss=1.62 if damaged and s>0 else 0
+        m.block((s*p.x,.54,loss/2),(.086,.27,2*p.z-loss),"brick")
+        m.block((s*p.x,p.split-.12 if p.upper else p.top-.18,loss/2),(.119,.165,2*p.z-.36-loss),"timber")
+        # A second row of stalls faces the service court. Leave the rear breach clear.
+        x=s*span
+        shade(m,x,3.03,p.z,2.39,-1.12,"fabric" if p.sliding else "straw",.28)
+        for j in (-1,1):
+            u=x+j*1.12
+            m.bar((u,2.25,p.z),(u,2.75,p.z+1.12),.078,.076,"wood")
+        m.block((x,.991,p.z+.108),(1.74,.128,.35),"brick")
+        for bay in p.bays:
+            for end in (-1,1):
+                if loss and end<0: continue
+                m.block((s*(p.x+.12),2.56,end*bay*p.z),(.39,.14,1.47),"timber")
+    if not damaged:
+        m.block((0,2.77,p.z+.06),(.98,.135,.22),"log")
+        for w,h,v,tile in ((.96,1.98,.05,"rug"),(.82,1.8,.069,"straw"),(.68,1.68,.086,"red")):
+            m.block((0,1.72,p.z+v),(w,h,.019),tile)
+
+
+def upper(m,p,damaged):
+    # Deep shutter reveals and projecting beams throw shade across the upper gallery.
+    for s in (-1,1):
+        if damaged and s>0: continue
+        x=s*p.front
+        for j in (-1,1):
+            m.block((x+j*.79,4.72,-p.z-.063),(.371,1.41,.126),"wood")
+            for h in (4.22,5.15):
+                m.block((x+j*.79,h,-p.z-.153),(.396,.067,.058),"log")
+        m.block((x,5.468,-p.z-.27),(2.29,.114,.72),"timber")
+        m.block((x,4.04,-p.z-.192),(2.19,.144,.49),"brick")
+    for side in (-1,1):
+        for i in range(-6,7):
+            if damaged and side<0 and i>3: continue
+            m.block((p.x*i/7,5.6,side*(p.z+.118)),(.14,.166,.584),"log")
+        for bay in p.bays:
+            for end in (-1,1):
+                m.block((side*(p.x+.174),5.466,end*bay*p.z),(.51,.126,1.52),"timber")
+    # A hanging carpet over the unglazed bay between the shop windows.
+    for width,height,tile,z in ((1.45,1.93,"rug",.035),(1.27,1.74,"straw",.05),(1.16,1.61,"red",.062)):
+        m.block((0,4.44,-p.z-z),(width,height,.016),tile)
+    for i in range(-1,2):
+        m.block((0,4.44+i*.484,-p.z-.083),(.33,.33,.024),"cream",rot=rotation(z=45))
+
+
+def cupola(m,x,y,z,r,h,tile):
+    # Fluted masonry over a ventilated drum, with a finial at the crown.
+    m.pipe((x,y,z),(x,y+h*.27,z),r*.96,"brick",n=16)
+    m.pipe((x,y+h*.21,z),(x,y+h*.28,z),r*1.026,"straw",n=16)
+    profile=[(.27,1),(.46,.966),(.63,.82),(.78,.56),(.89,.24),(.91,.065)]
+    m.lathe((x,y,z),(x,y+h,z),[(a,b*r) for a,b in profile],tile,24)
+    # Crossed courses follow the narrowing dome above the common parapet.
+    for (a,b),(c,d) in zip(profile,profile[1:]):
+        low=y+.9 if a==profile[0][0] else max(y+a*h,y+.9)
+        if low>=y+c*h: continue
+        radius=r*(b+d)*.5
+        for u,v in ((radius*.9,radius*.46),(radius*.46,radius*.9)):
+            m.partitions.append(((x-u,low,z-v),(x+u,y+c*h,z+v)))
+    for i in range(12):
+        u,v=cos(i*pi/6),sin(i*pi/6)
+        m.tube([(x+r*b*u,y+h*a,z+r*b*v) for a,b in profile],r*.017,"straw",4)
+        m.block((x+r*.952*u,y+.113*h,z+r*.952*v),(.048,.14*h,.19*r),"night",rot=rotation(y=-30*i))
+    m.pipe((x,y+.9*h,z),(x,y+h,z),r*.098,"straw",tip=.022,n=8)
+
+
+def roof(m,p,damaged):
+    if p.terrace:
+        # Shade the rear service corner, away from the stair and four roof posts.
+        for x in (1.06,3.13):
+            for z in (1,2.81):
+                h=p.deck+.32 if damaged else p.height
+                m.pipe((x,p.deck,z),(x,h,z),.07,"log",n=6)
+        if not damaged:
+            m.block((2.095,p.height-.095,2.81),(2.32,.08,.09),"wood")
+            shade(m,2.095,p.height-.05,2.81,2.36,1.81,"fabric",.08)
+        for x in (1.44,2.22):
+            jar(m,x,p.deck,2.18,.79,"clay")
+        return
+    y=p.top+.24
+    m.partitions=[]
+    m.block((0,p.top+.12,0),(2*p.x,.24,2*p.z),"plaster",top="timber")
+    for s in (-1,1):
+        loss=1.66 if damaged and s<0 else 0
+        for h,depth,height,tile in ((.33,.234,.66,p.wall),(.711,.307,.103,"cream")):
+            m.block((-loss/2,y+h,s*(p.z-.12)),(2*p.x-loss,height,depth),tile)
+            m.block((-s*(p.x-.12),y+h,loss/2),(depth,height,2*p.z-.49-loss),tile)
+        for t in (-1,1):
+            if damaged and s>0 and t<0: continue
+            m.block((s*(p.x-.23),y+.472,t*(p.z-.23)),(.53,.947,.53),"plaster",.047,top="cream")
+    if damaged:
+        rng=Random(sum(map(ord,p.name)))
+        for i in (-1,0,1):
+            m.block((i*.83,y+.116,.26*i),(.18,.23,p.z*1.38),"log",rot=rotation(y=rng.randrange(-45,45)))
+        for i in range(19):
+            m.block((rng.uniform(-p.x+.8,p.x-.8),y+.128,rng.uniform(-p.z+.8,p.z-.8)),
+                    (.536,.238,.368),("brick","plaster","cream")[i%3],rot=rotation(14,37*i))
+    elif p.name=="GrandBazaar":
+        cupola(m,0,y,0,2.96,p.height-y,"red")
+        for s in (-1,1):
+            for t in (-1,1):
+                cupola(m,3.81*s,y,2.66*t,.872,1.44,"cream")
+    elif p.name=="Caravanserai":
+        # Paired windcatchers above a shaded strip of high lights.
+        for s in (-1,1):
+            x,z=s*3.66,s*2.68
+            solid(m,(x,(p.height+y-.16)/2,z),(1.64,p.height-y-.16,1.64),"plaster")
+            for t in (-1,1):
+                for i in (-1,0,1):
+                    m.block((x+i*.433,p.height-.88,z+t*.824),(.29,1.19,.022),"trim")
+                    m.block((x+t*.824,p.height-.88,z+i*.433),(.022,1.19,.29),"trim")
+            solid(m,(x,p.height-.102,z),(1.91,.204,1.91),"cream")
+        solid(m,(0,y+.59,0),(6.16,1.18,2.06),"glass")
+        for i in range(-5,6):
+            m.block((i*.609,y+.573,0),(.112,1.18,2.18),"wood")
+        m.block((0,y+1.23,0),(6.81,.133,2.72),"plaster",top="straw")
+    else:
+        for i in (-1,0,1):
+            cupola(m,i*2.15,y,0,1.024,p.height-y,"cream")
+
+
+def detail(m,p):
+    for s in (-1,1):
+        porch_light(m,s*(p.door+.23),2.19,-p.z-.088)
+
+
+def furnish(m,p,level):
+    y=UPPER if level else p.floor
+    for s in (-1,1):
+        x=s*p.x*.425
+        m.block((x,y+.421,0),(.92,.842,2.38),"timber",top="plank")
+        for i in range(-1,2):
+            if level:
+                m.pipe((x-.36,y+.99,i*.61),(x+.36,y+.99,i*.61),.149,("cream","rug","fabric")[i])
+            else:
+                jar(m,x,y+.842,i*.72,.74,"clay" if i else "bag")
+
+
 def glasshouse(m,panes):
     def pane(*points):
         start=len(panes.verts)
@@ -354,6 +595,8 @@ def models():
     windmill(m)
     glasshouse(m.joint("Glasshouse",ORIGIN),m.joint("Panes",ORIGIN))
     for name,build in (("Granary",grain_store),("Market",market),("ClockHall",clock_hall),
+                       ("SpiceStall",lambda part: stall(part,False)),("RugStall",lambda part: stall(part,True)),
+                       ("SaltBench",salt_bench),
                        ("Swan",swan)):
         build(m.joint(name,ORIGIN))
     yield m
