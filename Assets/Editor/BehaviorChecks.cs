@@ -22,6 +22,7 @@ namespace Siltline.Editor
             SightBoundary(flat,start);
             SupportRoles(flat,start);
             SupportOrders(flat);
+            MortarCrews(flat);
             SupportSafety(flat);
             SuppressionVolunteers(flat,start);
             SuppressiveFire(flat,start);
@@ -488,6 +489,46 @@ namespace Siltline.Editor
             Report(9012,near-Vector2.up*2);
             Expect(near,"an out-of-range neighbor stopped supporting an in-range aim point");
             for (int key=9010;key<=9014;key++) reports.Remove(key);
+        }
+
+        static void MortarCrews(Vale flat)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            Section Ready(int side,Vector2 at)
+            {
+                var crew=game.StageCheck(side,Role.Mortar,at);
+                crew.Baseplate=at;
+                crew.LaidAt=0;
+                crew.Lay=Vector2.up*side;
+                return crew;
+            }
+            void Report(int side,int key,Vector2 at,int age=0) =>
+                game.Desk(side).Receive(new Sighting(key,game.Ticks-age,"Scout",at,Vector2.down,Role.Line),game.Ticks);
+
+            var start=new Vector2(80.5f,50.5f);
+            var first=Ready(1,start);
+            var second=Ready(1,start-Vector2.up*20);
+            var third=Ready(1,start+new Vector2(12,-20));
+            var rival=Ready(-1,flat.Size.Mirror(start));
+            // The tightest cluster is below the first tube's minimum range.
+            var close=start+Vector2.up*65;
+            var pair=start+Vector2.up*190;
+            var single=pair+Vector2.right*60;
+            Report(1,9101,close);
+            Report(1,9102,close+Vector2.right);
+            Report(1,9103,close+Vector2.left);
+            Report(1,9104,pair);
+            Report(1,9105,pair+Vector2.up,399);
+            Report(1,9106,single);
+            Report(-1,9101,flat.Size.Mirror(single));
+            game.Tick();
+            Check(first.PendingAssignment==pair+Vector2.up && second.PendingAssignment==close &&
+                third.PendingAssignment==single && rival.PendingAssignment==flat.Size.Mirror(single),
+                "shared mortar scores lost range, age 400, tie order, reservations or side isolation");
+            var later=Ready(-1,flat.Size.Mirror(start+Vector2.right*16));
+            Report(-1,9101,flat.Size.Mirror(pair));
+            game.Tick();
+            Check(later.PendingAssignment==flat.Size.Mirror(pair),"the next mortar pass kept a moved report in its old cell");
         }
 
         static void SupportOrders(Vale flat)

@@ -279,8 +279,11 @@ namespace Siltline
                 inbound.RemoveAt(i);
             }
             foreach (var f in sides)
+            {
+                bool reportsReady=false;
                 foreach (var s in Teams(f.Side))
-                    if (s.Role==Role.Mortar) Mortar(s);
+                    if (s.Role==Role.Mortar) Mortar(s,ref reportsReady);
+            }
         }
 
         void ResolveBurst(int index)
@@ -311,7 +314,7 @@ namespace Siltline
                 if (inbound[j].index>removed) inbound[j]=(inbound[j].index-1,inbound[j].crew,inbound[j].mission);
         }
 
-        void Mortar(Section s)
+        void Mortar(Section s,ref bool reportsReady)
         {
             if (s.Safe || s.Isolated || s.Party>=0) return;
             Person gunner=null;
@@ -366,7 +369,8 @@ namespace Siltline
                 if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
                     Desk(s.Side).Units[s.Id].Issued!=s.LastReceived) return;
                 s.NextMortar=Ticks+40+s.Id%7;
-                if (MortarTarget(s,out var point)) Call(s,point,false);
+                if (MortarTarget(s,out var point,reportsReady)) Call(s,point,false);
+                reportsReady=true;
                 return;
             }
             var mission=s.Mission;
@@ -590,57 +594,72 @@ namespace Siltline
 
         const int ClusterRadius=15;
         readonly Dictionary<Vector2Int,int> mortarCells=new();
-        readonly List<(int key,Vector2 position,int next)> mortarNeighbors=new();
+        readonly List<(int key,Vector2 position,int age,int next,float score)> mortarReports=new();
 
-        // A mission on what the command post last heard: the freshest knot of
-        // the enemy in range, never within danger-close distance of our own.
-        internal bool MortarTarget(Section s,out Vector2 point)
+        // The first ready crew on each side indexes the reports in command-post order.
+        void IndexMortarReports(int side)
         {
-            point=default;
-            var contacts=Desk(s.Side).Contacts;
             mortarCells.Clear();
-            mortarNeighbors.Clear();
-            // A report at age 400 can win but no longer boosts a neighbor. Range limits only the aim point.
-            foreach (var other in contacts.Values)
-            {
-                if (Ticks-other.At>=400 || !AutomaticContact(other)) continue;
-                var cell=Vector2Int.FloorToInt(other.Position/ClusterRadius);
-                mortarCells.TryGetValue(cell,out int head);
-                mortarNeighbors.Add((other.Key,other.Position,head));
-                mortarCells[cell]=mortarNeighbors.Count;
-            }
-            float best=0;
-            foreach (var c in contacts.Values)
+            mortarReports.Clear();
+            foreach (var c in Desk(side).Contacts.Values)
             {
                 int age=Ticks-c.At;
                 if (age>400 || !AutomaticContact(c)) continue;
-                float range=(c.Position-s.Baseplate).magnitude;
-                if (range<MortarMinimum+5 || range>MortarMaximum-20) continue;
-                float score=1-age/600f;
-                var center=Vector2Int.FloorToInt(c.Position/ClusterRadius);
-                for (int y=center.y-1;y<=center.y+1;y++)
-                for (int x=center.x-1;x<=center.x+1;x++)
+                // At age 400 a report can win but no longer boosts a neighbor.
+                int head=0;
+                if (age<400)
                 {
-                    if (!mortarCells.TryGetValue(new Vector2Int(x,y),out int link)) continue;
-                    while (link!=0)
-                    {
-                        var other=mortarNeighbors[link-1];
-                        if (other.key!=c.Key && DistanceSquared(other.position,c.Position)<ClusterRadius*ClusterRadius) score+=1;
-                        link=other.next;
-                    }
+                    var cell=Vector2Int.FloorToInt(c.Position/ClusterRadius);
+                    mortarCells.TryGetValue(cell,out head);
+                    mortarCells[cell]=mortarReports.Count+1;
                 }
-                if (score<=best || Near(c.Position,s.Side,DangerClose)) continue;
+                mortarReports.Add((c.Key,c.Position,age,head,0));
+            }
+        }
+
+        // Only the cluster score is shared. Range, friendlies and missions can differ for the next crew.
+        internal bool MortarTarget(Section s,out Vector2 point,bool reportsReady=false)
+        {
+            if (!reportsReady) IndexMortarReports(s.Side);
+            point=default;
+            float best=0;
+            for (int i=0;i<mortarReports.Count;i++)
+            {
+                var c=mortarReports[i];
+                float range=(c.position-s.Baseplate).magnitude;
+                if (range<MortarMinimum+5 || range>MortarMaximum-20) continue;
+                float score=c.score;
+                // Even the oldest eligible report starts above zero. Add each neighbor in grid order.
+                if (score==0)
+                {
+                    score=1-c.age/600f;
+                    var center=Vector2Int.FloorToInt(c.position/ClusterRadius);
+                    for (int y=center.y-1;y<=center.y+1;y++)
+                    for (int x=center.x-1;x<=center.x+1;x++)
+                    {
+                        if (!mortarCells.TryGetValue(new Vector2Int(x,y),out int link)) continue;
+                        while (link!=0)
+                        {
+                            var other=mortarReports[link-1];
+                            if (other.key!=c.key && DistanceSquared(other.position,c.position)<ClusterRadius*ClusterRadius) score+=1;
+                            link=other.next;
+                        }
+                    }
+                    c.score=score;
+                    mortarReports[i]=c;
+                }
+                if (score<=best || Near(c.position,s.Side,DangerClose)) continue;
                 bool taken=false;
                 foreach (var team in Teams(s.Side))
                 {
                     if (team==s || team.Role!=Role.Mortar) continue;
                     var record=Desk(team.Side).Units[team.Id];
                     var assigned=team.SendingMission(record) ? team.OrderedPoint : team.Mission?.Target ?? team.PendingAssignment;
-                    if (assigned.HasValue && DistanceSquared(assigned.Value,c.Position)<30*30) { taken=true; break; }
+                    if (assigned.HasValue && DistanceSquared(assigned.Value,c.position)<30*30) { taken=true; break; }
                 }
                 if (taken) continue;
                 best=score;
-                point=c.Position;
+                point=c.position;
             }
             return best>0;
         }
