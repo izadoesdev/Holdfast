@@ -511,7 +511,8 @@ namespace Siltline
                     open=Map.Routes.OpenSegment(from,record.Course[i],record.Stats.Travel);
                     from=record.Course[i];
                 }
-                if (!open) Map.Routes.Plan(record.Position,record.Destination,record.Stats.Travel,record.Course);
+                if (!open) Map.Routes.Plan(record.Position,record.Destination,record.Stats.Travel,record.Course,
+                    exact:record.TrenchPosts!=null);
                 record.CourseRevision=Map.Routes.Revision;
             }
             while (record.Course.Count>1 && (record.Position-record.Course[0]).sqrMagnitude<12 &&

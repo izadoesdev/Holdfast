@@ -714,7 +714,7 @@ namespace Siltline
                 RecentReport(tick) is Sighting report)
                 face=(report.Position-Position).normalized;
             bool cover=map.Sheltered(Position,out bool onFloor);
-            InTrench=onFloor && !Inside && !Walking;
+            InTrench=onFloor && !Inside && (!Walking || AwaitingPostRoute);
             Sheltered=Inside || InTrench || (cover || !Walking && map.NearBarrier(Position)) &&
                 CoveredHere(map,Position,tick);
             bool stayLow=tick<lowUntil && !Sheltered && patient==null && Helper==null &&

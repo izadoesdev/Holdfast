@@ -684,7 +684,7 @@ namespace Siltline
 
         internal void ApplyOrder(OrderDetails order,Vector2 destination)
         {
-            if (Pending || Destination!=destination) ClearCourse();
+            if (Pending || Destination!=destination || TrenchPosts!=order.TrenchPosts) ClearCourse();
             details=order;
             Destination=destination;
         }

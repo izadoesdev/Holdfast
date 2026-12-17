@@ -1234,6 +1234,8 @@ namespace Siltline
         internal bool Running => RunEffort>.05f && Velocity.sqrMagnitude>3.4f*3.4f;
 
         internal bool TrenchDuty => Team.TrenchOrder==LastOrder && OnMarch;
+        // The queue placeholder keeps the order active but gives no safe first step over a bank.
+        bool AwaitingPostRoute => pendingFoot && Duty==Duty.Moving && OwnPost;
         internal const float AtPostSquared=.25f;
         internal bool AtTrench => TrenchDuty && InTrench && !TravelPending && (Position-Goal).sqrMagnitude<AtPostSquared;
 
@@ -1241,11 +1243,12 @@ namespace Siltline
         // last body correction can happen after the route has finished.
         internal bool KeepsTrench(Battlefield map,Vector2 point)
         {
-            if (!trenchRoute && (Walking || !InTrench && !OwnPost)) return true;
-            if (!Walking && map.CutWeight(Position)<Battlefield.TrenchFloor) return true;
+            bool moving=Walking && !AwaitingPostRoute;
+            if (!trenchRoute && (moving || !InTrench && !OwnPost)) return true;
+            if (!moving && map.CutWeight(Position)<Battlefield.TrenchFloor) return true;
             return TrenchWalk.OnFloor(map,Position,point) &&
                 (Previous==Position || TrenchWalk.OnFloor(map,Previous,point)) &&
-                (!Walking || TrenchWalk.Open(map,point,steps[cursor]));
+                (!moving || TrenchWalk.Open(map,point,steps[cursor]));
         }
 
         int nextRegroup, catchUpUntil;
@@ -1966,7 +1969,7 @@ namespace Siltline
                 Duty is Duty.Assisting or Duty.Carrying)) RejoinTrench(map);
             if (AwaitingFootRoute())
             {
-                StartFootOrder(nav);
+                if (!AwaitingPostRoute) StartFootOrder(nav);
                 return;
             }
             bool walking = Walking;

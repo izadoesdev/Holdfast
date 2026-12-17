@@ -2567,6 +2567,15 @@ namespace Siltline.Editor
                 p.Position=p.Previous=p.Goal=post-Vector2.up*6;
             }
             Require(game.OccupyTrench(selected,posts,false),"approach was refused");
+            var first=selected[0];
+            game.UpdateCourse(first);
+            Require(first.Course.Count>0 && first.Course[^1]==posts[0],"missing open trench approach");
+            game.Map.Routes.Scenery(posts[0],.8f,Travel.Foot,false);
+            game.UpdateCourse(first);
+            Require(first.Course.Count==0,"route moved a closed trench post onto nearby ground");
+            game.Map.Routes.Scenery(posts[0],.8f,Travel.Foot,true);
+            game.UpdateCourse(first);
+            Require(first.Course.Count>0 && first.Course[^1]==posts[0],"reopened approach lost its marked post");
             for (int i=0;i<120 && team.TrenchOrder<0;i++) game.Tick();
             Require(team.TrenchOrder>=0,"approach was never received");
             foreach (var p in team.People)
@@ -2575,7 +2584,6 @@ namespace Siltline.Editor
                 Require(p.MarchGoal==post,$"trench approach crossed at slot {p.Slot}: {p.MarchGoal} instead of {post}");
             }
             // The guide has the order, but headquarters has not heard back yet.
-            var first=selected[0];
             var relief=game.StageCheck(1,Role.Line,center+Vector2.up*8);
             var second=new List<Group>{game.Groups[relief.Id]};
             var span=Vector2.right*8;

@@ -893,9 +893,10 @@ namespace Siltline
 
         // A click may land on solid ground. A resolved station, pickup or
         // handoff belongs to its caller and must never drift to another cell.
-        public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path)
+        public bool Plan(Vector2 from, Vector2 to, Travel mode, List<Vector2> path, bool exact=false)
         {
-            if (Nearest(to,mode,out var end)) return PlanExact(from,end,mode,path,immediate,false)==true;
+            var end=to;
+            if (exact || Nearest(to,mode,out end)) return PlanExact(from,end,mode,path,immediate,false)==true;
             path.Clear();
             return false;
         }
