@@ -229,6 +229,17 @@ namespace Siltline.Editor
             visitor.Stance=Stance.Stand;
             Require(new Look(flank,tick).Sees(map,visitor) && new Look(visitor,tick,true).Sees(map,flank),
                 "standing above the bags did not restore sight");
+
+            visitor.Position=nest.ToWorld(new Vector2(-3,.76f));
+            flank.Acquire(visitor,tick);
+            visitor.Stance=Stance.Prone;
+            flank.Track(map,++tick);
+            Require(flank.Target==null && flank.Seen?.Key==visitor.Key &&
+                new Look(flank,tick).Spot(map,visitor,out bool blocked) && blocked &&
+                new Look(flank,tick,true).Sees(map,visitor) && new Look(visitor,tick).Sees(map,flank),
+                "flank gunner fired through the front bags or lost the visible approach");
+            visitor.Stance=Stance.Stand;
+            Require(new Look(flank,tick).Sees(map,visitor),"fixed gun stayed blocked above the rim");
         }
 
         static void DirectedWatch()

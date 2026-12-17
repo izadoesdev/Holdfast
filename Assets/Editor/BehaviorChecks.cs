@@ -1088,16 +1088,19 @@ namespace Siltline.Editor
             for (int z=135;z<=145;z++)
             for (int x=20;x<=40;x++)
                 slope.levels[z*(FieldSize.Standard.Width+1)+x]=200+25*(z-140);
-            var map=new Battlefield(slope);
-            var bunker=new Structure(0,"Bunker","Post",new Vector2(25,140),37,4,map.Routes);
-            var nest=new Structure(1,"MGNest","Gun",new Vector2(35,140),217,2,map.Routes);
+            var game=new Skirmish(slope);
+            var map=game.Map;
+            var bunker=new Structure(map.Structures.Count,"Bunker","Post",new Vector2(25,140),37,4,map.Routes);
+            map.Structures.Add(bunker);
+            var nest=new Structure(map.Structures.Count,"MGNest","Gun",new Vector2(35,140),217,2,map.Routes,new Vector2(35,150));
+            map.Structures.Add(nest);
             Vector3 Eye(Structure room,int post)
             {
                 var port=room.PortOrigin(post);
                 return port.World(map.SightBase(port,room)+room.Floor+room.PortHeight(post));
             }
             var slit=Eye(bunker,1);
-            var hit=ShotPath.First(map,slit,bunker.Center.World(slit.y),candidates:new(){bunker});
+            var hit=ShotPath.First(map,slit,bunker.Center.World(slit.y));
             Check(hit.Wall==bunker && Mathf.Abs(bunker.ToLocal(hit.Point.Ground()).y-
                 ShotPath.BunkerBack*Blueprint.ModelScale(bunker.Model))<.001f,"uphill bunker sight hit the lip of the slit");
             var gun=Eye(nest,0);
@@ -1105,6 +1108,51 @@ namespace Siltline.Editor
             var low=gun.Ground().World(map.SightBase(gun.Ground(),null)+nest.PortHeight(0));
             Check(ShotPath.Crosses(map,nest,low,tip) && gun.y==tip.y && !ShotPath.Crosses(map,nest,gun,tip),
                 "downhill sight sank the gun into the nest wall or raised the ground outside");
+
+            var crew=game.StageCheck(1,Role.Guard,nest.Door).People;
+            var flank=crew[1];
+            var launcher=game.StageCheck(1,Role.AntiArmor,nest.Door).Leader;
+            int tick=0;
+            foreach (var p in new[]{crew[0],flank,launcher})
+            {
+                p.Position=p.Previous=nest.Door;
+                Check(p.Hold(map,nest,1),"crew refused the sloping nest");
+                for (int i=0;i<400 && !p.AtPost;i++) p.Step(map,++tick);
+                Check(p.AtPost,"crew did not reach the sloping nest");
+            }
+            // The flank guard sees over the bags but the shared barrel points into them.
+            var side=Eye(nest,1);
+            var visitor=game.StageCheck(-1,Role.Line,nest.Door).Leader;
+            visitor.Position=nest.ToWorld(new Vector2(-2.5f,.6f));
+            visitor.Stance=Stance.Prone;
+            var prone=visitor.Position.World(Skirmish.BodyHeight(map,visitor));
+            var rim=game.StageShot(flank,visitor);
+            Check(!ShotPath.Crosses(map,nest,side,prone) && rim.Muzzle==tip && rim.WallId==nest.Id &&
+                rim.Strike==Strike.Wall && !rim.Hit && visitor.Injuries==0,"flank sight bypassed the fixed gun's rim");
+            visitor.Stance=Stance.Stand;
+            var raised=visitor.Position.World(Skirmish.BodyHeight(map,visitor));
+            Check(ShotPath.First(map,rim.Muzzle,raised).Passed,"standing above the rim failed to clear the fixed gun");
+
+            // Only the diagonal from seat 1 to the barrel crosses this corner.
+            var truck=game.StageCheck(-1,Role.Hauler,nest.Door).Leader;
+            var half=Routes.WreckSize(truck.Team.Role);
+            truck.Facing=(nest.ToWorld(Vector2.left)-nest.Center).normalized;
+            truck.Position=nest.ToWorld(new Vector2(-.5f-half.x,1+half.y));
+            visitor.Position=nest.ToWorld(new Vector2(0,10));
+            var blocked=game.StageShot(flank,visitor);
+            var aimed=game.StageShot(flank,truck);
+            var flash=tip;
+            Check(blocked.Muzzle==side && blocked.Strike==Strike.Armor && !blocked.Hit &&
+                Mathf.Abs(nest.ToLocal(blocked.Impact.Ground()).y-1)<.001f && aimed.Muzzle==side &&
+                aimed.Impact==blocked.Impact && FieldView.Departure(blocked,tip,ref flash)==side && flash==side &&
+                game.StageShot(crew[0],visitor).Muzzle==tip,
+                "the corner moved or blocked another seat when the gunner changed targets");
+            var tank=game.StageCheck(-1,Role.Tank,nest.ToWorld(new Vector2(4,14))).Leader;
+            var rocket=game.StageShot(launcher,tank);
+            flash=tip;
+            Check(rocket.Weapon==Weapon.Launcher && rocket.Muzzle==Eye(nest,2) && rocket.Bend!=default &&
+                FieldView.Departure(rocket,tip,ref flash)==rocket.Muzzle && flash==rocket.Muzzle,
+                "the side launcher or its flash moved to the shared gun");
         }
 
         static void LowCover(Vale flat,Vector2 at)

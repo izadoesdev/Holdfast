@@ -440,6 +440,7 @@ namespace Siltline
             public string PendingPose;
             public float PoseSince, Pace;
             public float Rise, RiseVelocity, HoldUntil, Standing, PortLift;
+            public Vector3 MountSide;
             public int LastRoom=-1, LastPost=-1;
             public float LastFloor, Missing, Opacity=1;
             public FieldWear Wear;
@@ -1630,6 +1631,8 @@ namespace Siltline
                 float standing=1.38f*f.Stature;
                 f.Standing=Mathf.InverseLerp(1.02f*f.Stature,standing,height)*f.Rise;
                 f.PortLift=Mathf.Max(0,height-standing)*f.Rise;
+                f.MountSide=building.Model=="MGNest" && pose.Post==0 && f.ModelRole==Role.AntiArmor ?
+                    Vector2.Perpendicular(building.Facing(0)).World(0) : default;
                 var post=building.Post(pose.Post);
                 // The authored post already sits inside the sill, clear of the aisle.
                 var side=Vector2.ClampMagnitude(building.Cover(pose.Post)-post,.13f);
@@ -1873,7 +1876,8 @@ namespace Siltline
                 var room=buildings[f.LastRoom];
                 if (room.Data.Model=="MGNest")
                 {
-                    point=room.Data.NestMuzzle.World(room.Body.position.y+room.Data.PortHeight(f.LastPost));
+                    var muzzle=f.ModelRole==Role.AntiArmor ? room.Data.PortOrigin(f.LastPost) : room.Data.NestMuzzle;
+                    point=muzzle.World(room.Body.position.y+room.Data.PortHeight(f.LastPost));
                     return true;
                 }
                 if (room.Data.Model=="Bunker" && room.Data.HasPort(f.LastPost))
@@ -3073,9 +3077,17 @@ namespace Siltline
                         Hold(f,5,prop.TransformPoint(Tall.LeftGrip));
                         Hold(f,9,prop.position);
                     }
-                    // Above standing height, lift only as far as both arms can reach.
-                    if (f.WindowBlend && f.PortLift>0)
-                        SupportArms(f,Bones,ElbowCentre(Bones)+Vector3.up*f.PortLift,w,grounded:false);
+                    if (f.WindowBlend)
+                    {
+                        var shift=Vector3.up*f.PortLift;
+                        // Keep a personal launcher beside the mounted grips, opposite the feed box.
+                        if (f.MountSide!=Vector3.zero)
+                        {
+                            float across=Vector3.Dot(prop.position-f.DisplayPoint,f.MountSide);
+                            shift+=f.MountSide*(Mathf.Clamp(.23f-across,0,.35f)*f.Rise);
+                        }
+                        if (shift!=Vector3.zero) SupportArms(f,Bones,ElbowCentre(Bones)+shift,w,grounded:false);
+                    }
                 }
                 if (f.MotionDetail.Detail>0) f.MotionDetail.Apply(f,Bones);
                 if (swinging) SettleArms(f,prop);

@@ -1336,7 +1336,6 @@ namespace Siltline.Editor
                 // These two recruits span the authored height range (0.939 to 1.061).
                 lens.orthographicSize=8;
                 var watch=game.StageCheck(1,Role.Line,new Vector2(210,240));
-                var roster=game.Groups[watch.Id];
                 var target=game.StageCheck(-1,Role.Line,new Vector2(230,240)).Leader;
                 float watchZ=240;
                 foreach (var model in new[]{"Barn","PostOffice","Bunker","MGNest"})
@@ -1345,32 +1344,41 @@ namespace Siltline.Editor
                         new Vector2(210,watchZ),0,4,game.Map.Routes,game.Map.Yard);
                     watchZ+=30;
                     game.Map.Structures.Add(room);
-                    foreach (int key in new[]{2117,2494})
+                    var sentries=model=="MGNest" ? new[]{(2117,false),(2340,true),(2494,false)} :
+                        new[]{(2117,false),(2494,false)};
+                    foreach (var (key,launcher) in sentries)
                     {
                         if (room.CanAdapt) room.Fortification=0;
-                        var guard=watch.People[0]=new Person("Lookout",watch,room.Door,key,0);
+                        var unit=launcher ? game.StageCheck(1,Role.AntiArmor,room.Door) : watch;
+                        var reports=game.Groups[unit.Id];
+                        var guard=unit.People[0]=new Person("Lookout",unit,room.Door,key,0);
                         Check(guard.Hold(game.Map,room,1),"window order refused");
                         for (int tick=1;tick<=200 && !guard.AtPost;tick++) guard.Step(game.Map,tick);
                         Check(guard.AtPost && guard.Post==0,"missing lookout");
                         guard.Previous=guard.Position;
                         guard.Facing=room.Facing(guard.Post);
-                        target.Position=guard.Aperture+guard.Facing*20;
-                        guard.Acquire(target,game.Ticks);
-                        roster.People[0]=new PersonReport(guard,game.Ticks);
+                        var contact=launcher ? game.StageCheck(-1,Role.IFV,room.Center+guard.Facing*20).Leader : target;
+                        contact.Position=guard.Aperture+guard.Facing*20;
+                        guard.Acquire(contact,game.Ticks);
+                        reports.People[0]=new PersonReport(guard,game.Ticks);
                         Frame(room.Center);
-                        var lookout=BodyAt(view.Member(roster,0));
+                        var lookout=BodyAt(view.Member(reports,0));
                         Check(lookout && Drawn(lookout),"aiming lookout hidden");
                         var partsAtPost=lookout.GetComponentsInChildren<Transform>();
                         var rifle=Array.Find(partsAtPost,t=>t.name=="Prop");
                         var glove=Array.Find(partsAtPost,t=>t.name=="HandL");
                         var grip=FieldView.GripPoint(rifle,glove);
                         var feet=lookout.position;
-                        float Muzzle() => FieldView.PropTip(Role.Line,rifle).y-feet.y;
+                        float Muzzle() => FieldView.PropTip(guard.MemberRole,rifle).y-feet.y;
                         void Aligned()
                         {
                             Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f && lookout.position==feet &&
                                 (FieldView.GripPoint(rifle,glove)-grip).sqrMagnitude<1e-5f,
                                 $"{model} lookout {key} lost the slit, feet or grip at {Muzzle():F3} m");
+                            if (launcher)
+                                Check(room.ToLocal(rifle.position.Ground()).x>.18f &&
+                                    room.ToLocal(rifle.TransformPoint(grip).Ground()).x>.18f,
+                                    "launcher hands crossed the fixed gun grips");
                         }
                         Aligned();
                         if (room.CanAdapt) room.Fortification=Structure.Fortified;
@@ -1382,10 +1390,11 @@ namespace Siltline.Editor
                             $"{model} shot dropped below the opening");
                         if (room.CrewWork)
                         {
-                            var shot=new Shot(feet,target.Position.World(1),watch.Side,game.Ticks,true,true,
-                                guard.OnGun ? Weapon.Machinegun : Weapon.Rifle,Strike.Person,watch.Id,slot:0);
+                            var shot=new Shot(feet,contact.Position.World(1),unit.Side,game.Ticks,true,true,
+                                launcher ? Weapon.Launcher : guard.Gunner ? Weapon.Machinegun : Weapon.Rifle,
+                                launcher ? Strike.Armor : Strike.Person,unit.Id,slot:0);
                             view.LaunchPoint(shot,null,out var tip);
-                            var socket=model=="MGNest" ? room.NestMuzzle : room.Port(guard.Post);
+                            var socket=model=="MGNest" && !launcher ? room.NestMuzzle : room.Port(guard.Post);
                             Check((tip-socket.World(feet.y+room.PortHeight(guard.Post))).sqrMagnitude<1e-6f,
                                 $"{model} flash missed the crew's firing point");
                         }
@@ -1397,6 +1406,12 @@ namespace Siltline.Editor
                         for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
                         Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f &&
                             Vector3.Distance(lookout.position,feet)<.16f,"failed to return to the opening");
+                        if (model=="MGNest")
+                        {
+                            Check(lookout.position.Ground()==room.Post(0) && guard.Gunner!=launcher,
+                                "crew change or duck moved the centre operator");
+                            Aligned();
+                        }
                         guard.Eject(game.Map);
                         Frame(farm.Center);
                     }

@@ -221,7 +221,7 @@ namespace Siltline
         public bool Sees(Battlefield map,Person p,bool retainWitness=true) =>
             Spot(map,p,p.Aperture,null,retainWitness,out bool blocked) && !blocked;
 
-        // A visible vehicle can warrant a report even when the launcher
+        // A visible contact can warrant a report even when the weapon
         // cannot clear the sill. Keep both results from the same look.
         internal bool Spot(Battlefield map,Person p,out bool blocked) =>
             Spot(map,p,p.Aperture,null,true,out blocked);
@@ -282,7 +282,8 @@ namespace Siltline
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
-            if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked);
+            if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked,
+                !overall && window.Model=="MGNest" && observer.Gunner);
             if (into!=null && post>=0)
                 return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer));
             return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into);
@@ -295,7 +296,7 @@ namespace Siltline
             Trace(map,room,post,point,height,into,other,launch,planning,out bool blocked) && !blocked;
 
         static bool Trace(Battlefield map,Structure room,int post,Vector2 point,float height,
-            Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked)
+            Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked,bool fixedGun=false)
         {
             blocked=false;
             if (!room.HasPort(post)) return false;
@@ -317,11 +318,14 @@ namespace Siltline
             if (!room.FixedDeck && !(opening && into.FixedDeck)) return true;
             var a=start.World(map.SightBase(start,room)+eye);
             var b=point.World(map.SightBase(point,into)+height);
+            bool Obstructed(Vector3 from) => room.FixedDeck && ShotPath.Crosses(map,room,from,b) ||
+                opening && into.FixedDeck && ShotPath.Crosses(map,into,from,b);
+            if (Obstructed(a)) return false;
+            // A flank guard can see past the bags while the shared barrel points back through them.
+            if (fixedGun) blocked=Obstructed(room.NestMuzzle.World(a.y));
             // Sight is to the center. A hit lands on the near hull and can
             // need a much steeper launch over the same parapet.
-            if (room.FixedDeck && ShotPath.Crosses(map,room,a,b)) return false;
-            if (opening && into.FixedDeck && ShotPath.Crosses(map,into,a,b)) return false;
-            blocked=room.FixedDeck && launch is { } tank &&
+            else blocked=room.FixedDeck && launch is { } tank &&
                 ShotPath.Crosses(map,room,a,Skirmish.HullPoint(tank.role,tank.facing,a,b),true);
             return true;
 
@@ -1533,7 +1537,8 @@ namespace Siltline
             bool fixedGun=p.Gunner && p.Building?.Model=="MGNest";
             var muzzle=fixedGun ? p.Building.NestMuzzle.World(Map.Natural(p.Building.Center)+p.Building.PortHeight(p.Post)) :
                 p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,heavy ? 2 : .68f);
-            var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,enemy);
+            // A truck across the gun rest still blocks the barrel when the crew aims at that truck.
+            var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,fixedGun ? null : enemy);
             bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
             if (hit && !enemy.Team.Stats.Human && (heavy || launcher)) impact=HullPoint(enemy,muzzle,impact);
             if (!hit)
@@ -1555,7 +1560,7 @@ namespace Siltline
             bool pass=path.Outside || atWindow && !hit && path.Passed;
             impact=path.Point;
             if (path.Blocked || pass) hit=false;
-            if (path.Hull) hit=heavy || launcher;
+            if (path.Hull && path.Contact!=enemy) hit=heavy || launcher;
             var recipient=path.Contact ?? enemy;
             var role=p.Team.Role;
             var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
