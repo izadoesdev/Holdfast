@@ -85,7 +85,8 @@ namespace Siltline
         string truckWait,truckPrice;
         BattleOrder? TruckPurchase => truckOrder==null && truckBase!=null && truckWait==null ?
             BattleOrder.Recruit(Profile.Roster[(int)Role.Hauler],truckBase,supplyMap:true) : null;
-        internal bool SupplyOpen => ExpandedMap && layer==MapLayer.Supply && !play.Minimal && !play.Modal;
+        // A local menu covers the survey. Keep its lens until the player leaves Supply.
+        internal bool SupplyOpen => ExpandedMap && layer==MapLayer.Supply && !play.Minimal && play.Root==Panel.Field;
         SupplyLine Operating => editing==null?Game.SupplyFor(truck):null;
         Site Pickup
         {

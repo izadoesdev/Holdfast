@@ -366,7 +366,9 @@ namespace Siltline
             var game=field.Game;
             int paused=game.Ticks;
             bool free=game.Rules.FreeTowns;
+            var steady=PlayerCheck.SteadyField(field);
             yield return FieldClick(Action.Support);
+            steady("Support");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
                 hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free &&
                 hud.HasPanelControl(Action.AirView,0)!=free,"wrong faction choices in Support");
@@ -381,6 +383,7 @@ namespace Siltline
             yield return FieldClick(Action.Back);
             yield return FieldClick(Action.Research);
             yield return FieldClick(Action.ResearchBranch,(int)Tech.Snipers);
+            steady("Research branch");
             Check(hud.HasPanelControl(Action.Study,(int)Tech.Drones) &&
                 hud.HasPanelControl(Action.Study,(int)Tech.Reaper)!=free,"wrong faction choices in Recon");
             yield return FieldClick(Action.Research);
@@ -389,6 +392,7 @@ namespace Siltline
             if (free)
             {
                 yield return FieldClick(Action.Aid);
+                steady("Aid");
                 yield return FieldClick(Action.BookAid);
                 var first=game.Company.BookedAid;
                 Check(first!=null,"aid booking ignored");
@@ -418,10 +422,12 @@ namespace Siltline
             if (free)
             {
                 yield return FieldClick(Action.BookAid,-1);
+                steady("Reopen Aid with K");
                 Check(game.Company.BookedAid==null,"aid cancellation ignored");
                 yield return FieldClick(Action.Back);
             }
             else Check(!hud.HasPanelControl(Action.BookAid,0),"Union could book district aid");
+            steady("Close district orders");
             Check(hud.OpenPanel==Action.Ground && field.Paused && game.Ticks==paused,
                 "district orders left a drawer open or advanced paused time");
         }

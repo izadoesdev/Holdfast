@@ -865,8 +865,10 @@ namespace Siltline
                 field.Act(Action.ToggleUnit);
                 field.Act(Action.Group,0);
                 Require(field.First!=null?null:"Missing test selection");
+                steady=SteadyField(field);
                 field.Act(Action.Research);
                 yield return null;
+                steady("Research");
                 yield return Escape();
                 Require(!hud.ResearchOpen && field.First!=null && field.Menu==Panel.Field ? null : "Escape lost selection behind research");
                 yield return Escape();
@@ -880,18 +882,22 @@ namespace Siltline
                 Require(!hud.ExpandedMap && field.Menu==Panel.Field?null:"Escape did not close the map");
                 yield return Escape();
                 Require(field.Menu==Panel.Pause?null:"Escape should open the pause menu");
+                steady("Pause");
                 int tick=field.Game.Ticks;
                 Save(lens,target,"Pause");
                 yield return Click(mouse,hud.ControlCenter(Action.Options));
                 Require(field.Menu==Panel.Options?null:"Settings should open from pause");
+                steady("Settings");
                 yield return Escape();
                 Require(field.Menu==Panel.Pause?null:"Settings should return to pause");
                 yield return Click(mouse,hud.ControlCenter(Action.Restart));
                 Require(field.Menu==Panel.Confirm?null:"Restart should require confirmation");
+                steady("Restart confirmation");
                 yield return Escape();
                 Require(field.Menu==Panel.Pause && tick>0 && field.Game.Ticks==tick?null:"Pause navigation advanced the match");
                 yield return Escape();
                 Require(field.Menu==Panel.Field && !field.Paused?null:"Escape should resume the battle");
+                steady("Resume");
                 field.Act(Action.Pause);
                 yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 Require(hud.Keys && hud.Tab==2?null:"Recruit heading did not show numbered orders");
@@ -1105,7 +1111,9 @@ namespace Siltline
                 Save(lens,target,"Medbay");
                 if (!field.Paused) field.Act(Action.Pause);
                 var clinic=house.Service;
+                var clinicView=SteadyField(field);
                 yield return Click(input,hud.ControlCenter(Action.Care,game.Sites.IndexOf(clinic)));
+                clinicView("Medbay");
                 Require(hud.Clinic==clinic && hud.HasPanelControl(Action.CareTeam,0)?null:"Missing medbay controls");
                 game.Company.Supplies=500;
                 game.Company.Personnel=0;
@@ -1577,6 +1585,15 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"SupplyOverview");
+                var survey=SteadyField(field);
+                yield return Click(mouse,hud.ControlCenter(Action.Menu));
+                survey("Pause over Supply");
+                yield return Click(mouse,hud.ControlCenter(Action.Options));
+                survey("Settings over Supply");
+                yield return Escape();
+                yield return Escape();
+                survey("Return to Supply");
+                Require(hud.SupplyOpen && !field.Modal ? null : "Menu closed the supply chart");
                 var center=hud.ControlCenter(Action.Map);
                 var sample=center+new Vector2(131,0);
                 float extent=Vector2.Distance(hud.ToMap(center),hud.ToMap(sample));
@@ -5426,8 +5443,10 @@ namespace Siltline
             var rotation=lens.transform.rotation;
             float size=lens.orthographicSize;
             float fieldAlpha=field.View.DisplayedAlpha(truck.Key,out _);
+            var fieldView=SteadyField(field);
             int start=game.Ticks;
             yield return Click(mouse,hud.ControlCenter(Action.Support));
+            fieldView("Support");
             Save(lens,target,"SupportOnStation");
             var onStationBalance=game.Own.Supplies;
             yield return Click(mouse,hud.ControlCenter(Action.AirView));
@@ -5511,6 +5530,7 @@ namespace Siltline
             yield return null;
             Require(field.View.DisplayedAlpha(truck.Key,out _)==1 ? null : "Paused contact did not return");
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            fieldView("Exit Air View");
             Require(!field.InAir && hud.OpenPanel==Action.Ground && hud.Inset==0 &&
                 !field.View.AirFeed && !field.View.Thermal && game.Own.Air.Active &&
                 lens.transform.position==position && lens.transform.rotation==rotation && lens.orthographicSize==size &&
@@ -7419,6 +7439,23 @@ namespace Siltline
             yield return Frames(20);
             Need(field.Rig.Focus==stuck,"a key held across the guide panned once it closed");
             yield return Calm("key held across the guide");
+            var beforeGuide=SteadyField(field);
+            yield return PressKey(UnityEngine.InputSystem.Key.F1);
+            Keys(pan);
+            yield return null;
+            Keys(pan,UnityEngine.InputSystem.Key.Escape);
+            yield return null;
+            Keys(pan);
+            yield return null;
+            Need(!field.Modal,"Escape did not leave the guide");
+            beforeGuide("Pan first pressed in the guide");
+            Keys();
+            yield return null;
+            Keys(pan);
+            yield return null;
+            Need(field.Rig.Steered,"A fresh pan after the guide was ignored");
+            Keys();
+            yield return null;
             Mouse(spot);
             yield return null;
             Mouse(spot,0,true);
@@ -7534,13 +7571,11 @@ namespace Siltline
                 field.Rig.Frame(site.Position,28);
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<8;i++) yield return null;
-                var focus=field.Rig.Focus;
-                float span=field.Rig.Span;
+                var steady=SteadyField(field);
                 yield return Click(mouse,hud.ControlCenter(Action.Base,f.Sites.IndexOf(site)));
                 Require(hud.OpenPanel==Action.Base && hud.Station==site && f.Depot==site && hud.Inset==0 ?
                     null : $"Opening {site.Name} gave {hud.OpenPanel}, muster {f.Depot.Name}, inset {hud.Inset}");
-                Require(field.Rig.Focus==focus && field.Rig.Span==span ?
-                    null : $"Opening {site.Name} moved {focus}/{span} to {field.Rig.Focus}/{field.Rig.Span}");
+                steady(site.Name);
                 Require(hud.HasPanelControl(Action.Fleet,truck)==(site==home) ? null : "Convoy offered at the wrong base");
             }
             IEnumerator CancelRow(Action row,int id=truck)

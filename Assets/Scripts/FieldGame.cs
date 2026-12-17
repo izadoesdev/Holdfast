@@ -520,7 +520,12 @@ namespace Siltline
                 hud.MenuFocus=0;
             }
             if (Menu == Panel.Field) Cancel();
-            else if (dialogs.Count>0) dialogs.Pop();
+            else if (dialogs.Count>0)
+            {
+                dialogs.Pop();
+                // A direction first pressed in a menu still belongs to that menu.
+                if (!Modal) Rig.Halt();
+            }
         }
 
         void EndLan()
@@ -831,7 +836,6 @@ namespace Siltline
             // A Mac starting behind another window initially runs at 15 fps.
             // Restore the chosen rate as soon as focused, including during load.
             Pace();
-            if (!InAir) Rig?.EndSurveyShot();
             bool arriving=loading!=null;
             if (arriving)
             {
@@ -1083,6 +1087,7 @@ namespace Siltline
                 OpenRoofs.Clear();
                 AirShot();
             }
+            else if (!hud.SupplyOpen) Rig.EndSurveyShot();
             if (AtTitle)
             {
                 if (MenuMotion) MenuTime+=Mathf.Min(.05f,Time.unscaledDeltaTime);
@@ -1093,7 +1098,7 @@ namespace Siltline
             stopped|=Modal;
             AudioListener.pause=stopped;
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast,View.Effects);
-            if (!InAir && hud.SupplyOpen) hud.PrepareSupplyShot(remainder/Skirmish.Step);
+            if (!InAir && hud.SupplyOpen && !Modal) hud.PrepareSupplyShot(remainder/Skirmish.Step);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,owner:this);
             long speechStart=Timings.Now;
             Voices.Update(stopped);
@@ -2031,7 +2036,6 @@ namespace Siltline
                     hud.Clinic=medbay;
                     hud.CarePage=0;
                     BeginNavigation();
-                    Rig.Frame(medbay.Position);
                     break;
                 case Action.CareTeam:
                     if (hud.Clinic is Site bay)
