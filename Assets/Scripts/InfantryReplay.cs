@@ -978,10 +978,12 @@ namespace Siltline
             // The film queues its readback after feet and rescue fitting, while
             // this frame's overview instances and transient effects still exist.
             IEnumerator Take(string name,Person p,System.Action<int> act,(int tick,string label)[] frames,
-                bool live=false,float span=6,Vector2? focus=null,System.Func<int,bool> reached=null)
+                bool live=false,float span=6,Vector2? focus=null,System.Func<int,bool> reached=null,bool firstSample=false)
             {
                 const int samples=3;
                 const float dt=Skirmish.Step/samples;
+                // A close tracer can finish its flight by the last sample of the launch tick.
+                int capture=firstSample ? 1 : samples;
                 int next=0;
                 Vector3? head=null;
                 float jump=0;
@@ -1007,7 +1009,7 @@ namespace Siltline
                         camera.position+=Vector3.ProjectOnPlane(at.World(height+.85f)-camera.position,camera.forward);
                         phase+=dt;
                         field.View.Display(lens,dt,phase,fraction,field.Picture,field.OpenRoofs);
-                        if (i==samples && (reached?.Invoke(next) ?? tick==frames[next].tick))
+                        if (i==capture && (reached?.Invoke(next) ?? tick==frames[next].tick))
                         {
                             var shown=field.View.WatchPose(p);
                             if (!checkedZoom)
@@ -1246,8 +1248,9 @@ namespace Siltline
                 return p;
             }
 
-            IEnumerator WatchPort(Person p,string name,float span=5)
+            IEnumerator WatchPort(Person p,string name,float span=5,bool shoot=false)
             {
+                const int fire=23,returnFire=69;
                 var room=p.Building;
                 p.Previous=p.Position;
                 p.Stance=Stance.Crouch;
@@ -1256,12 +1259,21 @@ namespace Siltline
                 yield return Take(name,p,t=>
                 {
                     p.Acquire(t>=12 && t<35 || t>=58 ? other : null,game.Ticks);
-                    if (t==23) Fire(p);
                     if (t==35) p.Suppress(other.Position,3,game.Ticks);
-                    if (t==58) { p.Strain=0; Fire(p); }
+                    if (t==58) p.Strain=0;
+                    if (!shoot && (t==fire || t==58)) Fire(p);
                     p.Cover(game.Ticks);
                     if (t==0) p.Facing=p.PreviousFacing=room.Facing(p.Post);
-                },new[]{(10,"Watch"),(20,"Sight"),(25,"Fire"),(38,"Incoming"),(55,"Duck"),(69,"Return")},span:span);
+                    if (shoot && (t==fire || t==returnFire))
+                    {
+                        Require(p.ReadyToFire(game.Ticks) && p.SpendRound() ? null : "Gun not ready in "+name);
+                        game.ReplayShot(p,other);
+                        var shot=game.Shots[^1];
+                        Require(shot.Tick==game.Ticks && shot.Side==p.Team.Side && shot.Shooter==p.Team.Id &&
+                            shot.Slot==p.Slot && field.View.ShowsLaunch(shot) ? null : "Missing muzzle cue in "+name);
+                    }
+                },new[]{(10,"Watch"),(20,"Sight"),(shoot ? fire : 25,"Fire"),(38,"Incoming"),(55,"Duck"),(returnFire,"Return")},
+                    span:span,firstSample:shoot);
                 p.Acquire(null,game.Ticks);
             }
 
@@ -1399,7 +1411,7 @@ namespace Siltline
                     Require(crew.Take(count).All(p=>p.AtPost) ? null : "Missing crew at "+room.Name);
                     field.OpenRoofs.Add(room.Id);
                     var gun=room.Holders[type==Works.Bunker ? 1 : 0];
-                    yield return WatchPort(gun,room.Model,9);
+                    yield return WatchPort(gun,room.Model,9,shoot:true);
                     if (type==Works.Bunker)
                     {
                         var reserve=room.Holders[3];
@@ -1626,6 +1638,7 @@ namespace Siltline
                 var s=game.StageCheck(1,Role.Mortar,Plot());
                 s.HoldFire=true;
                 var crew=s.Leader;
+                const int launch=37;
                 yield return Take("Mortar",crew,t=>
                 {
                     if (t==5)
@@ -1633,11 +1646,17 @@ namespace Siltline
                         s.LaidAt=game.Ticks+15;
                         s.HoldFire=false;
                         s.Mission=new FireMission { Target=s.Baseplate+s.Lay*120,Ordered=true };
-                        s.NextMortar=game.Ticks+32;
+                        s.NextMortar=game.Ticks+launch-t;
                     }
+                    if (t==launch)
+                        Require(game.Shells.Any(r=>r.Launch && r.Side==s.Side && r.Tick==game.Ticks)
+                            ? null : "Missing mortar launch at the capture tick");
+                    if (t==launch+1)
+                        Require(game.Emplacements.Any(e=>e.Side==s.Side && e.Position==s.Baseplate && e.Laid &&
+                            e.Fired-Person.FireGestureTicks==game.Ticks-1) ? null : "Missing tube recoil");
                     if (t==58) crew.Accept(map,crew.Position+axis*8,1);
-                },new[]{(3,"Set up"),(19,"Baseplate"),(25,"Laid"),(37,"Launch"),(44,"Recoil"),(76,"Pack")},live:true,span:8);
-                Require(game.Shells.Count>0 ? null : "No mortar launch");
+                },new[]{(3,"Set up"),(19,"Baseplate"),(25,"Laid"),(launch,"Launch"),(launch+1,"Recoil"),
+                    (44,"Settled"),(76,"Pack")},live:true,span:8,firstSample:true);
             }
 
             IEnumerator Surrender()
