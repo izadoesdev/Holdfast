@@ -511,7 +511,8 @@ namespace Siltline
         readonly bool[] dugTiles;
         readonly float[] tileTops;
         readonly bool[] crossingRows;
-        int Tile(int x,int z) => (z>>TileShift)*(Width/TileSize)+(x>>TileShift);
+        readonly int tileColumns;
+        int Tile(int x,int z) => (z>>TileShift)*tileColumns+(x>>TileShift);
 
         // Cell ceilings already include the full spoil allowance. Only edits
         // to scenery and walls can change a tile's bound, in either direction.
@@ -534,7 +535,8 @@ namespace Siltline
             Layout = layout;
             Size=layout.Size;
             Routes=new Routes(Size);
-            int tileCount=(Width/TileSize)*(Height/TileSize);
+            tileColumns=Width/TileSize;
+            int tileCount=tileColumns*(Height/TileSize);
             sight=new SightCell[Width*Height];
             fences=new ushort[Width*2,Height*2];
             growth=new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
@@ -787,11 +789,34 @@ namespace Siltline
             return shotCandidates;
         }
 
+        internal readonly Dictionary<float[],ShotPath.Course[]> Courses=new();
+
+        void IndexCourses(float[] boxes)
+        {
+            if (boxes.Length<=6 || Courses.ContainsKey(boxes)) return;
+            var groups=new List<ShotPath.Course>();
+            for (int i=0;i<boxes.Length;)
+            {
+                var group=new ShotPath.Course(boxes,i);
+                groups.Add(group);
+                i=group.End;
+            }
+            Courses.Add(boxes,groups.Count*6<boxes.Length ? groups.ToArray() : null);
+        }
+
         // The grid stores the maximum envelope. Damage changes the solids inside it.
         internal void Silhouette(Structure b)
         {
             if (b.Model=="Outpost" || b.SightMap==this) return;
             b.SightMap=this;
+            if (b.CanAdapt && Architecture.Shell(b.Model) is { } shell)
+            {
+                IndexCourses(shell.intact);
+                IndexCourses(shell.damaged);
+                IndexCourses(shell.rooms);
+                IndexCourses(shell.bags);
+                IndexCourses(shell.boards);
+            }
             var wall=new[]{(building:b,top:Natural(b.Center)+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
             foreach (var point in b.FootprintCells(ShotPath.ShellMargin(b)))
             {
@@ -1390,6 +1415,7 @@ namespace Siltline
             double CrossZ(double edge) => dz==0 ? double.PositiveInfinity : (edge-a.y)/dz;
             Vector2 Point(double t) => new((float)(a.x+dx*t),(float)(a.y+dz*t));
             double HeightAt(double t) => start+rise*t;
+            int width=Width;
             int cellX=(int)a.x, cellZ=(int)a.y;
             double nextX=0, nextZ=0;
             Structure tested=null;
@@ -1411,8 +1437,15 @@ namespace Siltline
                         double low=start+rise*enter;
                         if (size==1)
                         {
-                            ref readonly var cell=ref sight[z*Width+x];
-                            if (cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave)) return false;
+                            ref readonly var cell=ref sight[z*width+x];
+                            if (cell.Top>low)
+                            {
+                                // An unobstructed shell was checked against the whole ray.
+                                bool skip=cell.Ceiling<=low && cell.Obstacle<=low &&
+                                    (layer==SightLayer.Terrain || tested!=null &&
+                                     cell.Walls is { Length:1 } && cell.Walls[0].building==tested);
+                                if (!skip && !ClearCell(in cell,x,z,low,enter,leave)) return false;
+                            }
                         }
                         else
                         {

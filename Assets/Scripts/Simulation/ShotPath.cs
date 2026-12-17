@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Siltline
@@ -327,10 +328,10 @@ namespace Siltline
                 Box(b,-h.x,-1,-h.y,h.x,b.WallHeight,h.y);
                 return;
             }
-            if (Blocks(b,b.Damaged ? shell.damaged : shell.intact) ||
-                Blocks(b,shell.floors) || Blocks(b,shell.rooms) ||
-                b.Fortification>0 && Blocks(b,shell.bags) ||
-                b.Fortification>=Structure.Fortified && Blocks(b,shell.boards)) return;
+            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact) ||
+                Blocks(map,b,shell.floors) || Blocks(map,b,shell.rooms) ||
+                b.Fortification>0 && Blocks(map,b,shell.bags) ||
+                b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards)) return;
             if (b.DoorRemains)
             {
                 // EntryDoor: the sliding leaves have a firing sash in each half.
@@ -639,13 +640,82 @@ namespace Siltline
             return false;
         }
 
-        bool Blocks(Structure b,float[] blocks)
+        // Consecutive jambs and sills share a wall plane. Bound them once in
+        // model space, retaining the original box order for equal-time hits.
+        internal readonly struct Course
         {
-            for (int i=0;i<blocks.Length;i+=6)
+            internal readonly Vector3 Low,High;
+            internal readonly int End;
+
+            internal Course(float[] boxes,int first)
+            {
+                var lo=new Vector3(boxes[first],boxes[first+1],boxes[first+2]);
+                var hi=new Vector3(boxes[first+3],boxes[first+4],boxes[first+5]);
+                bool sameX=true,sameZ=true;
+                int i=first+6;
+                for (;i<boxes.Length;i+=6)
+                {
+                    sameX&=boxes[i]==lo.x && boxes[i+3]==hi.x;
+                    sameZ&=boxes[i+2]==lo.z && boxes[i+5]==hi.z;
+                    if (!sameX && !sameZ) break;
+                    lo=Vector3.Min(lo,new Vector3(boxes[i],boxes[i+1],boxes[i+2]));
+                    hi=Vector3.Max(hi,new Vector3(boxes[i+3],boxes[i+4],boxes[i+5]));
+                }
+                Low=lo;
+                High=hi;
+                End=i;
+            }
+        }
+
+        bool Blocks(Battlefield map,Structure b,float[] blocks)
+        {
+            // A straight segment intersects a box only if it intersects its
+            // enclosing course. Keep both roots of every curved shot untouched.
+            if (blocks.Length==0) return false;
+            bool straight=Bend.Equals(Vector3.zero);
+            if (straight && map.Courses.TryGetValue(blocks,out var courses) && courses!=null)
+            {
+                int first=0;
+                foreach (var course in courses)
+                {
+                    var lo=course.Low;
+                    var hi=course.High;
+                    if ((course.End==first+6 || StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)) &&
+                        BlockRange(b,blocks,first,course.End,anyHit)) return true;
+                    first=course.End;
+                }
+                return false;
+            }
+            return BlockRange(b,blocks,0,blocks.Length,straight && anyHit);
+        }
+
+        bool BlockRange(Structure b,float[] blocks,int first,int end,bool ray)
+        {
+            for (int i=first;i<end;i+=6)
+            {
+                if (ray)
+                {
+                    if (!StraightBox(blocks[i],blocks[i+1],blocks[i+2],blocks[i+3],blocks[i+4],blocks[i+5])) continue;
+                    Wall=b;
+                    return true;
+                }
                 if (Box(b,blocks[i],blocks[i+1],blocks[i+2],blocks[i+3],blocks[i+4],blocks[i+5])) return true;
+            }
             return false;
         }
 
+        // Course rejection and sight need only a non-empty interval, never a face.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool StraightBox(float x0,float y0,float z0,float x1,float y1,float z1)
+        {
+            float enter=after,leave=Time>1 ? Time : 1;
+            int face=-1;
+            return Clip(start.y,delta.y,y0,y1,1,ref enter,ref leave,ref face) &&
+                Clip(start.x,delta.x,x0,x1,0,ref enter,ref leave,ref face) &&
+                Clip(start.z,delta.z,z0,z1,2,ref enter,ref leave,ref face) && leave>after && enter<=Time;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool Clip(float a,float d,float low,float high,int axis,ref float enter,ref float leave,ref int face)
         {
             if (Mathf.Abs(d)<.000001f) return a>=low && a<=high;
