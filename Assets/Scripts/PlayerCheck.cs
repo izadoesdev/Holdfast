@@ -7979,7 +7979,8 @@ namespace Siltline
                     null : "Double-click ignored drawer occlusion or recovery");
             }
 
-            var team=game.Groups[game.StageCheck(1,Role.AntiArmor,patch-axis*7).Id];
+            var atTeam=game.StageCheck(1,Role.AntiArmor,patch-axis*7);
+            var team=game.Groups[atTeam.Id];
             var vehicle=game.StageCheck(-1,Role.IFV,patch+axis*7).Leader;
             game.AdvancePoseClock();
             field.Act(Action.Group,team.Id);
@@ -7997,7 +7998,8 @@ namespace Siltline
                     null : "Vehicle still covered on release");
                 Point(mouse,pixel);
                 yield return null;
-                Require(field.First==team && !field.Aiming && (team.Issued,field.Marker)==beforeRelease ?
+                Require(field.First==team && !field.Aiming && atTeam.VehiclePriority==null &&
+                    (team.Issued,field.Marker)==beforeRelease ?
                     null : "Releasing over a vehicle after a layout change issued an order");
             }
             foreach (int side in new[]{-1,1})
