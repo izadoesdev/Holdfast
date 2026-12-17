@@ -49,6 +49,7 @@ namespace Siltline.Editor
             GrenadeHull(flat,start);
             GrenadeWarnings(flat,start);
             GrenadeWitness(flat,start);
+            InterruptedThrow(flat);
             CommittedShell(flat);
             HullBlast(flat,start);
             MortarHull(flat,start);
@@ -2013,9 +2014,13 @@ namespace Siltline.Editor
                     FieldEffects.GrenadePoint(round,pose.ActionUntil,out var end) && end==round.Landing,
                     "grenade left before the raised hand or missed its arc and landing after a frame skip");
                 game.Viewer=-side;
+                bool lost=seen==0 && side<0;
                 for (int t=1;t<=Grenade.Fuse;t++)
                 {
                     if (t==seen) guard.Team.Isolated=false;
+                    if (lost && t==2) guard.Team.Isolated=true;
+                    if (lost && t==4) thrower.ResolveInjury(game.Map,true,0,game.Ticks);
+                    if (lost && t==6) guard.Team.Isolated=false;
                     if (t==Grenade.Flight)
                         guard.Goal=guard.Position=guard.Previous=round.Landing.Ground()+Vector2.up;
                     game.Tick();
@@ -2029,11 +2034,53 @@ namespace Siltline.Editor
                 }
                 if (seen<0) continue;
                 var viewed=game.Grenades[0];
+                if (lost)
+                    Check(viewed.Release==round.Tick+1 && game.AllGrenades[0].Release==round.Tick+3,
+                        "losing sight exposed a later casualty or replayed the release on reacquisition");
                 Check(viewed.Explosion==round.Explosion && viewed.Landing==round.Landing &&
                     (seen==0 ? viewed.Side==side && viewed.From==round.From :
                         viewed.Side==0 && viewed.From==round.Landing &&
                         FieldEffects.GrenadePoint(viewed,round.Tick,out var still) && still==round.Landing),
                     "seeing the landing exposed the thrower or restarted the fuse");
+            }
+        }
+
+        static void InterruptedThrow(Vale flat)
+        {
+            foreach (var (fatal,collapse) in new[]{(false,false),(true,false),(false,true)})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+                var house=game.Structures[0];
+                var p=game.StageCheck(1,Role.Line,house.Door).Leader;
+                p.Position=p.Previous=house.Door;
+                Check(p.Hold(game.Map,house,1),"missing thrower at window");
+                for (int i=1;!p.AtPost && i<=400;i++) p.Step(game.Map,i);
+                Check(p.AtPost,"thrower did not reach the window");
+                var target=game.StageCheck(-1,Role.Line,p.Aperture+house.Facing(p.Post)*16).Leader;
+                foreach (var team in game.Teams(-1)) team.Isolated=true;
+                target.Sheltered=true;
+                int stock=p.Grenades;
+                Check(game.TryThrow(p,target),"window throw rejected");
+                var original=game.Grenades[0];
+                game.Tick();
+                Check(new Motion(p,0,game.Ticks).Throwing,"throw ended before interruption");
+                if (collapse) { house.Integrity=.002f; house.PendingDamage=.004f; }
+                else if (fatal) p.ResolveInjury(game.Map,true,0,game.Ticks);
+                else p.DuckForGrenade(game.Ticks,game.Ticks+5);
+                game.Tick();
+                var shown=game.Grenades[0];
+                Check((!collapse || house.Collapsed && p.Mobile && !p.Inside) &&
+                    !new Motion(p,0,game.Ticks).Throwing && shown.Release<original.Release &&
+                    shown.From==original.From && FieldEffects.GrenadePoint(shown,game.Ticks,out var point) &&
+                    point!=original.From && !FieldEffects.GrenadePoint(original,game.Ticks,out _),
+                    "grenade waited for a hand that left the window");
+                for (int i=2;i<Grenade.Fuse;i++) game.Tick();
+                Check(p.Grenades==stock-1 && game.Grenades.Count==1 && game.AllGrenades.Count==1 &&
+                    game.Grenades[0].Release==shown.Release && shown.Explosion==game.Ticks &&
+                    shown.Landing==original.Landing && shown.At(shown.Explosion)==original.Landing,
+                    "interruption or recovery duplicated the throw or moved its landing");
+                game.Viewer=-1;
+                Check(game.Grenades.Count==0 && game.UnseenBursts==1,"unseen interruption exposed a grenade");
             }
         }
 

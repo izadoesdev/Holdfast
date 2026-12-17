@@ -1074,6 +1074,7 @@ namespace Siltline
             t = Timings.Lap(Timings.Part.Commander,t);
             Reap();
             AdvanceMedbays();
+            UpdateThrows();
             t = Timings.Lap(Timings.Part.Reap,t);
             Scout();
             t = Timings.Lap(Timings.Part.Scout,t);

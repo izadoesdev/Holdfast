@@ -134,6 +134,7 @@ namespace Siltline
         internal static readonly Vector3 Arc=Vector3.up*14;
         public readonly Vector3 From, Landing;
         public readonly int Side, Tick;
+        internal readonly int Release;
         readonly Vector3 aim;
         readonly float contact;
         public int Explosion => Tick+Fuse;
@@ -141,8 +142,16 @@ namespace Siltline
         internal Grenade(Vector3 from,Vector3 landing,int side,int tick,Vector3? aim=null,float contact=1)
         {
             From=from; Landing=landing; Side=side; Tick=tick;
+            // Art/rig.py raises the throwing hand over the first 40% of the clip.
+            Release=tick+Flight*2/5;
             this.aim=aim ?? landing;
             this.contact=contact;
+        }
+
+        internal Grenade(in Grenade round,int release)
+        {
+            this=round;
+            Release=release;
         }
 
         public Vector3 At(float tick)
@@ -400,6 +409,9 @@ namespace Siltline
         internal Person LiveWitness;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
+        internal bool ThrowInterrupted;
+        internal bool ThrowingAt(int tick) => tick<ThrowUntil && !ThrowInterrupted && Mobile &&
+            tick>=DiveUntil && (!Inside || AtPost);
         internal const int BurstInterval=3, PauseVariation=22;
         internal static (int burst,int pause) Cadence(Role role,bool guard,bool distant) =>
             guard ? (distant ? 3 : 7,50) : (role is Role.Sniper or Role.Scout ? 1 : 2,33);
@@ -1088,6 +1100,7 @@ namespace Siltline
         }
         readonly List<Flight> travelling=new(32);
         readonly List<(Grenade round,Structure building,bool spotted)> live=new List<(Grenade,Structure,bool)>(32);
+        readonly List<(Person actor,Grenade round,BattlePicture witness,bool atPost)> windups=new(8);
         public IReadOnlyList<Shot> Shots => Picture(Viewer).Shots;
         public IReadOnlyList<Grenade> Grenades => Picture(Viewer).Grenades;
         // Visual replay includes the original path, even when observers only
@@ -1427,6 +1440,42 @@ namespace Siltline
         internal static float BodyHeight(Battlefield map,Person p) => p.Inside
             ? p.FloorHeight+(p.Team.Stats.Human && p.Ducked ? .62f : TorsoHeight(p.Team.Stats.Human,p.Stance))
             : BodyHeight(map,p.Aperture,p.Team.Stats.Human,p.Stance);
+
+        void UpdateThrows()
+        {
+            for (int i=windups.Count-1;i>=0;i--)
+            {
+                var (actor,round,witness,atPost)=windups[i];
+                if (Ticks<round.Release)
+                {
+                    bool throwing=actor.AtPost==atPost && actor.ThrowingAt(Ticks);
+                    // Losing sight ends only that viewer's windup. A later hidden injury cannot retime it.
+                    if (witness!=null && (!throwing || !witness.Contacts.Contains(actor)))
+                    {
+                        Release(witness.Grenades,round);
+                        windups[i]=(actor,round,null,atPost);
+                    }
+                    if (throwing) continue;
+                    actor.ThrowInterrupted=true;
+                    Release(AllGrenades,round);
+                    Release(Picture(round.Side)?.Grenades,round);
+                }
+                windups.RemoveAt(i);
+            }
+
+            void Release(List<Grenade> records,Grenade round)
+            {
+                if (records==null) return;
+                for (int j=records.Count-1;j>=0;j--)
+                {
+                    var seen=records[j];
+                    if (seen.Tick!=round.Tick || seen.Side!=round.Side || seen.From!=round.From || seen.Landing!=round.Landing) continue;
+                    // Leave the last visible hand on the original arc, before a casualty can move to the door.
+                    records[j]=new Grenade(round,Mathf.Max(round.Tick,Ticks-1));
+                    return;
+                }
+            }
+        }
 
         Vector3 Point(Person p)
         {
@@ -1778,11 +1827,13 @@ namespace Siltline
             var other=Picture(-round.Side);
             bool spotted=other!=null && Visible(p);
             live.Add((round,building,spotted));
+            windups.Add((p,round,spotted ? other : null,p.AtPost));
             AllGrenades.Add(round);
             Picture(round.Side)?.Grenades.Add(round);
             if (spotted) other.Grenades.Add(round);
             --p.Grenades;
             p.ShotFacing=(at-p.Aperture).normalized;
+            p.ThrowInterrupted=false;
             p.ThrowUntil=Ticks+Grenade.Flight;
             p.NextThrow=Ticks+260+p.Key%65;
             p.NextRound=Ticks+26;

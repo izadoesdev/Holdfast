@@ -82,7 +82,7 @@ namespace Siltline
             FlinchAge=mobile && human ? (tick-actor.FlinchTick+fraction)*Skirmish.Step : -1;
             Diving = mobile && tick < actor.DiveUntil;
             bool armed=mobile && !Diving && (!Indoors || actor.AtPost);
-            Throwing = armed && tick < actor.ThrowUntil;
+            Throwing = actor.ThrowingAt(tick);
             Firing = armed && !Throwing && tick < actor.FireUntil;
             // Keep the knee planted through the first turn out of the gesture.
             // A longer crawl, dive or explicit order still takes its own pose.

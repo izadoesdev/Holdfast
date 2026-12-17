@@ -2849,11 +2849,9 @@ namespace Siltline
 
         internal static bool GrenadePoint(Grenade round,float tick,out Vector3 point)
         {
-            // Art/rig.py finishes raising the hand at 40% of Throw. Keep the committed landing tick.
-            const float release=.4f;
-            float phase=ThrowPhase(tick,round.Tick+Grenade.Flight);
-            point=round.At(round.Tick+Mathf.InverseLerp(release,1,phase)*Grenade.Flight);
-            return round.Side==0 || phase>=release;
+            float flight=Mathf.InverseLerp(round.Release,round.Tick+Grenade.Flight,tick);
+            point=round.At(round.Tick+flight*Grenade.Flight);
+            return round.Side==0 || tick>=round.Release;
         }
 
         // Fraction 1 can reach the fuse time before combat publishes the burst.
