@@ -1594,7 +1594,7 @@ def tracks(m,rival=False,*,free=False):
     skirted=not short and not rival
     wheel_face=tyre_edge+(.010 if skirted else .045)
     axle_cap=tyre_edge+(.040 if skirted else .080)
-    pressing = authored("RunningGear","Bogie") if short and not (rival or free) else None
+    pressing = authored("RunningGear","Bogie") if short and not free else None
     if pressing and any(x>.052 or x<-.035 or y*y+z*z>BOGIE_RADIUS**2 for x,y,z in pressing.verts):
         raise ValueError("Bogie: hub outside the tyre and axle clearances")
     running_gear(m,pivots,tyre_edge+.081,segments,pitch,.108,
