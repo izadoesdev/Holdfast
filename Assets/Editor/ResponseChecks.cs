@@ -249,8 +249,12 @@ namespace Siltline.Editor
             int traces=map.SightTraces;
             if (!map.ClearView(east,1,west,3) || map.SightTraces!=traces)
                 throw new InvalidOperationException("Failed to share the reverse line");
+            if (map.ClearView(east,1,west,2.99f) || !map.ClearView(west,3,east,1) || map.SightTraces!=traces)
+                throw new InvalidOperationException("Alternating views through the same cells lost a terrain trace");
             map.BlockSite(lip,.2f,2.01f);
             if (map.ClearView(east,1,west,3)) throw new InvalidOperationException("Stale height at the tile edge");
+            if (map.ClearView(west,2.99f,east,1) || map.SightTraces!=traces+2)
+                throw new InvalidOperationException("Changing the tile left a cached view intact");
 
             // On the lower slope the floor stays level above the downhill window.
             var farm=new Structure(0,"Farm",null,new Vector2(108,80),0,3.6f,map.Routes);

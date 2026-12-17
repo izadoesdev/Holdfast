@@ -946,7 +946,8 @@ namespace Siltline
         const float SightDensity=1.5f;
         // Observation, tracking and the camera can ask about the same ground.
         // Reuse only the terrain trace. Facing, range and posture are always
-        // tested anew by the caller. Collisions simply replace an old entry.
+        // tested anew by the caller. Keep two exact views per bucket so
+        // observers in the same cells needn't evict each other on every pass.
         struct SightLine
         {
             public int Revision;
@@ -955,7 +956,9 @@ namespace Siltline
             public Structure From, Into;
             public bool Clear;
         }
-        readonly SightLine[] sightLines=new SightLine[1024];
+        const int SightBuckets=512;
+        readonly SightLine[] sightLines=new SightLine[SightBuckets*2];
+        readonly byte[] recentSight=new byte[SightBuckets];
         internal int SightTraces { get; private set; }
 
         public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
@@ -971,10 +974,15 @@ namespace Siltline
             // The map width is a multiple of 128. Fold the high bits back in
             // so parallel streets do not all alias the same few cache entries.
             int hash=(first*397)^second;
-            ref var line=ref sightLines[(hash^(hash>>10))&(sightLines.Length-1)];
-            if (line.Revision==sightRevision && line.A.Equals(a) && line.B.Equals(b) &&
-                line.HeightA==aHeight && line.HeightB==bHeight && line.From==from && line.Into==into)
-                return line.Clear;
+            int bucket=(hash^(hash>>9))&(SightBuckets-1);
+            bool Matches(in SightLine entry) => entry.Revision==sightRevision && entry.A.Equals(a) && entry.B.Equals(b) &&
+                entry.HeightA==aHeight && entry.HeightB==bHeight && entry.From==from && entry.Into==into;
+            int recent=bucket*2+recentSight[bucket];
+            if (Matches(in sightLines[recent])) return sightLines[recent].Clear;
+            // Promote the other entry on a hit, or replace it on a miss.
+            recentSight[bucket]^=1;
+            ref var line=ref sightLines[recent^1];
+            if (Matches(in line)) return line.Clear;
             ++SightTraces;
             line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
                 From=from, Into=into, Clear=ClearView(a,aHeight,b,bHeight,SightDensity,from,into) };
@@ -1082,35 +1090,37 @@ namespace Siltline
 
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)
             {
+                float top=cell.Obstacle;
+                if (top>low && from==null && into==null) return false;
+                // Check walls and openings up to the cell exit even when the ground is split.
+                Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);
+                bool cut=hasExcavation && cell.Ceiling>low && dugTiles[Tile(x,z)];
+                double halfX=cut ? CrossX(x+.5) : 0, halfZ=cut ? CrossZ(z+.5) : 0;
                 do
                 {
-                    double leave=stop;
-                    Vector2 Below(float height) => Point(HeightAt(leave)<=height ? leave : (height-(double)start)/rise);
                     // A facade can share a cell with the pavement outside it.
                     if (cell.Walls!=null)
                         foreach (var wall in cell.Walls)
                             if (wall.top>low && wall.building!=from && wall.building!=into &&
                                 wall.building.Crosses(Point(enter),Below(wall.top))) return false;
-                    float top=cell.Obstacle;
                     if (top>low)
                     {
-                        if (from==null && into==null) return false;
                         var p=Point(enter);
                         var q=Below(top);
                         // The padded footprint is convex, so its two ends suffice.
                         bool Opening(Structure s) => AtWindow(s,p) && AtWindow(s,q);
                         if (!Opening(from) && !Opening(into)) return false;
                     }
+                    double leave=stop;
                     if (cell.Ceiling>low)
                     {
                         // The bed is bilinear within a metre, the trench brush within
                         // half a metre. A bridge replaces the bed only inside its deck.
-                        bool cut=hasExcavation && dugTiles[Tile(x,z)];
                         void Split(double t) { if (t>enter && t<leave) leave=t; }
                         if (cut)
                         {
-                            Split(CrossX(x+.5));
-                            Split(CrossZ(z+.5));
+                            Split(halfX);
+                            Split(halfZ);
                         }
                         if (crossingRows[z])
                             foreach (int row in Layout.bridges)
