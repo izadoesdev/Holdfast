@@ -1668,11 +1668,41 @@ namespace Siltline.Editor
                         }
                         if (role==Role.Drone)
                         {
-                            // One tick into the indoor shot, before its aiming gesture has faded.
                             guard.Acquire(contact,game.Ticks);
-                            guard.FireUntil=game.Ticks+Person.FireGestureTicks-1;
                             Frame(room.Center,.24f);
+                            // The fixture advances poses on a fixed game clock. Give the three shots distinct expiries.
+                            guard.FireUntil=game.Ticks+Person.FireGestureTicks-2;
+                            Frame(room.Center,.05f);
+                            guard.Eject(game.Map,game.Ticks);
+
+                            // Walk straight into a second building without drawing the intervening frames.
+                            var nextRoom=new Structure(game.Structures.Count,"Ruin","Second watch",
+                                guard.Position-Structure.RearDoor(Vector2.zero,90,4),90,4,game.Map.Routes,game.Map.Yard);
+                            game.Map.Structures.Add(nextRoom);
+                            Check(guard.Hold(game.Map,nextRoom,2),"second watch refused");
+                            for (int tick=1;tick<=200 && !guard.AtPost;tick++) guard.Step(game.Map,tick);
+                            Check(guard.AtPost && guard.Building==nextRoom,"second watch never reached its post");
+                            guard.Previous=guard.Position;
+                            guard.Facing=nextRoom.Facing(guard.Post);
+                            guard.Cover(game.Ticks);
+                            Frame(nextRoom.Center,0);
                             Equipped(true);
+                            Check(guard.Exposed && !game.FriendlyMotion(reports,0,1).Aiming &&
+                                Vector2.Dot(-lookout.forward.Ground(),guard.Facing)>.99f &&
+                                Mathf.Abs(FieldView.PropTip(Role.Line,rifle).y-lookout.position.y-nextRoom.PortHeight(guard.Post))<.08f,
+                                "paused arrival retained the old bearing or lowered the new watch");
+
+                            contact=game.StageCheck(-1,Role.Line,guard.Aperture+guard.Facing*20).Leader;
+                            guard.Acquire(contact,game.Ticks);
+                            Frame(nextRoom.Center,.24f);
+                            var newShot=game.StageShot(guard,contact);
+                            Frame(nextRoom.Center,.05f);
+                            Equipped(true);
+                            float recoil=rifle.forward.y;
+                            Frame(nextRoom.Center,.25f);
+                            Check(newShot.Weapon==Weapon.Rifle && game.FriendlyMotion(reports,0,1).Firing &&
+                                Mathf.Abs(rifle.forward.y-recoil)>.02f,"second watch lost its own shot");
+                            guard.FireUntil=game.Ticks+Person.FireGestureTicks-1;
                         }
                         guard.Eject(game.Map,game.Ticks);
                         if (role==Role.Drone)
@@ -1696,7 +1726,7 @@ namespace Siltline.Editor
                             Frame(dropSpot,.25f);
                             Check(Mathf.Abs(rifle.forward.y-kick)>.02f,"new outdoor shot lost its recoil");
 
-                            guard.Accept(game.Map,dropSpot,2);
+                            guard.Accept(game.Map,dropSpot,guard.LastOrder+1);
                             var partner=unit.People[1];
                             partner.Health=Condition.Injured;
                             partner.Position=partner.Previous=dropSpot+guard.Facing*.45f;

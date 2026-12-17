@@ -1629,16 +1629,18 @@ namespace Siltline
         // A storey can change without a change of horizontal position or terrain.
         Vector3 Sample(Figure f,in Motion pose,Vector2 offset=default)
         {
-            // A direct jump from a post to the ground cannot reuse the old aim or fall.
-            if (!pose.Indoors && f is { LastRoom:>=0 } && pose.Pose!=Duty.Evacuated &&
-                (f.LastPost>=0 || Fallen(pose)))
+            // A frame can skip the entire exit and approach. Keep ordinary walks into the hall continuous.
+            bool skippedExit=f is { LastPost:>=0 } &&
+                (f.LastRoom!=pose.Building || pose.Post>=0 && f.LastPost!=pose.Post);
+            bool ejectedCasualty=!pose.Indoors && f is { LastRoom:>=0 } && Fallen(pose);
+            if (pose.Pose!=Duty.Evacuated && (skippedExit || ejectedCasualty))
             {
                 f.Placed=false;
                 f.Distant=default;
                 f.PosedPhase=float.NegativeInfinity;
                 f.Pulse=0;
                 f.ActionUntil=0;
-                if (Fallen(pose)) f.Hit=default;
+                if (ejectedCasualty) f.Hit=default;
             }
             var point=pose.Position+offset;
             if (pose.Building>=0)
