@@ -1,5 +1,5 @@
 """Offline checks for Jev and the Duel comparison. No credentials or API calls."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
@@ -15,8 +15,16 @@ else:
 
 
 class JevTests(unittest.TestCase):
+    def test_only_red_salt_can_be_selected(self):
+        args = ["stock", "trial"]
+        self.assertEqual(jev.parse_args(args).map, "RedSalt")
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+            jev.parse_args([*args, "--map", "Unknown"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertEqual(jev.parse_args([*args, "--map", "RedSalt"]).map, "RedSalt")
+
     def test_lull_alternatives_respect_ownership_and_previous_choice(self):
-        flags = " | 1 Ferry ours scoring | 2 Mill neutral idle | 3 Ridge theirs scoring | 4 Lake neutral idle"
+        flags = " | 1 West Wells ours scoring | 2 Quarry neutral idle | 3 Salt Market theirs scoring | 4 Kilns neutral idle"
         previous = {"board": "t=180 us=10 them=0 goal=2400" + flags,
                     "sameFlagsAtReviewsForSeconds": 60, "applied": "flag2"}
         def choices(t):
@@ -29,12 +37,12 @@ class JevTests(unittest.TestCase):
         self.assertIn("default", choices(240))
 
     def test_matching_flag_snapshots_do_not_imply_continuous_quiet(self):
-        previous = {"board": "t=180 us=10 them=0 goal=2400 | 1 Ferry ours scoring",
+        previous = {"board": "t=180 us=10 them=0 goal=2400 | 1 West Wells ours scoring",
                     "sameFlagsAtReviewsForSeconds": 60, "applied": "default"}
         def observe(time, status):
             pace = "usRate=1 forecast=us forecastSeconds=2370" if status == "scoring" else (
                 "usRate=0 forecast=none forecastSeconds=0")
-            return jev.town_prompt(f"t={time} us=30 them=0 goal=2400 themRate=0 {pace} | 1 Ferry ours {status}",
+            return jev.town_prompt(f"t={time} us=30 them=0 goal=2400 themRate=0 {pace} | 1 West Wells ours {status}",
                                    9, previous)[0]
         early = observe(240, "scoring")
         self.assertEqual(early["sameFlagsAtReviewsForSeconds"], 120)
@@ -43,12 +51,12 @@ class JevTests(unittest.TestCase):
         self.assertEqual(observe(240, "idle")["sameFlagsAtReviewsForSeconds"], 0)
 
     def test_event_review_tracks_public_changes_even_after_abstaining(self):
-        previous = {"board": "t=0 us=0 them=0 goal=100 | 1 Ferry neutral idle | 2 Mill ours scoring",
+        previous = {"board": "t=0 us=0 them=0 goal=100 | 1 West Wells neutral idle | 2 Quarry ours scoring",
                     "applied": "default"}
         board = ("t=73 us=73 them=0 goal=100 usRate=1 themRate=0 forecast=us forecastSeconds=27"
-                 " | 1 Ferry theirs idle | 2 Mill ours scoring")
+                 " | 1 West Wells theirs idle | 2 Quarry ours scoring")
         state, _ = jev.town_prompt(board, 7, previous)
-        self.assertEqual(state["changedFlags"], ["1 Ferry theirs idle"])
+        self.assertEqual(state["changedFlags"], ["1 West Wells theirs idle"])
         self.assertEqual(state["scoreTrend"]["elapsedSeconds"], 73)
         record = dict(previous, board=board, version=7, priority={"choice": "flag1"})
         self.assertTrue(jev.pick(record).startswith("reactive 0 "))
@@ -58,7 +66,7 @@ class JevTests(unittest.TestCase):
         self.assertTrue(jev.pick(record).startswith("lull until-change 1 "))
 
     def test_only_applied_flag_preferences_can_expire(self):
-        record = {"board": "t=0 us=0 them=0 goal=2400 | 1 Ferry neutral idle",
+        record = {"board": "t=0 us=0 them=0 goal=2400 | 1 West Wells neutral idle",
                   "priority": {"choice": "flag1"}, "applied": "flag1", "version": 5}
         fixed = jev.pick(record)
         record["version"] = 6
@@ -67,11 +75,11 @@ class JevTests(unittest.TestCase):
         self.assertEqual(jev.pick(record).split()[0], "0")
 
     def test_score_changes_use_the_public_forecast_after_a_flag_expires(self):
-        previous = {"board": "t=0 us=0 them=0 goal=100 | 1 Ferry neutral idle", "applied": "default"}
+        previous = {"board": "t=0 us=0 them=0 goal=100 | 1 West Wells neutral idle", "applied": "default"}
         # Two pay next second but one then expires. Extrapolating both gives 43s.
         board = ("t=90 us=15 them=9 goal=100 usRate=2 themRate=0 forecast=us forecastSeconds=84"
-                 " | 1 Ferry ours idle | 2 Mill theirs contested"
-                 " | 3 Station ours scoring | 4 Ridge ours scoring | 5 Lake neutral idle")
+                 " | 1 West Wells ours idle | 2 Quarry theirs contested"
+                 " | 3 Salt Market ours scoring | 4 Kilns ours scoring | 5 East Gate neutral idle")
         state, questions = jev.town_prompt(board, 5, previous)
         trend = state["scoreTrend"]
         self.assertEqual(trend["us"]["pointsPerSecond"], 2)
@@ -82,7 +90,7 @@ class JevTests(unittest.TestCase):
         self.assertEqual(old["priority"]["criteria"], questions["priority"]["criteria"])
 
     def test_change_in_lead_is_relative_to_last_observation(self):
-        previous = {"board": "t=180 us=90 them=40 goal=200 | 1 Mill ours scoring", "applied": "flag1"}
+        previous = {"board": "t=180 us=90 them=40 goal=200 | 1 West Wells ours scoring", "applied": "flag1"}
         trend = jev.score_trend("t=360 us=100 them=130 goal=200 usRate=0 themRate=1 "
                                 "forecast=them forecastSeconds=70", previous)
         self.assertEqual(trend["lead"], -30)
@@ -99,7 +107,7 @@ class JevTests(unittest.TestCase):
 
     def test_majority_and_invalid_scores(self):
         # The selected option alone cannot establish a majority.
-        board = "t=0 us=0 them=0 goal=2400 | 1 Ferry neutral idle"
+        board = "t=0 us=0 them=0 goal=2400 | 1 West Wells neutral idle"
         answer = {"choice": "flag1", "probabilities": {"default": .5, "flag1": .5}}
         reply = {"model": "jev-1.14.0", "answers": {"priority": answer},
                  "usage": {"input_tokens": 10, "output_tokens": 20}}
@@ -142,7 +150,7 @@ class DuelTests(unittest.TestCase):
         for seed, ticks, winner, ending in (
                 (17, 1200, -1, "BasesLost"), (43, 24000, 1, "BasesTaken"), (89, 24000, 1, "BasesTaken"),
                 (137, 24000, 0, "None"), (317, 24000, 0, "None"), (911, 24000, 0, "None")):
-            lines.append(f"DUEL {seed} game runner=Duel revision=first rivalSeed=0 map=Alder mode=Conquest "
+            lines.append(f"DUEL {seed} game runner=Duel revision=first rivalSeed=0 map=RedSalt mode=Conquest "
                          "difficulty=Veteran faction=Union target=4500 deadline=0 hz=20 limit=24000 "
                          f"supplies=101 staff=3 rivalSupplies=101 rivalStaff=3 ticks={ticks} "
                          f"winner={winner} ending={ending} hash={seed:016X}")
@@ -194,7 +202,7 @@ class DuelTests(unittest.TestCase):
             duel.ledger(self.other)
 
     def test_pairing_checks_inputs_and_allows_a_different_result(self):
-        for old, new in (("DUEL 17 ", "DUEL 19 "), ("map=Alder", "map=Frostmill"),
+        for old, new in (("DUEL 17 ", "DUEL 19 "), ("map=RedSalt", "map=Unknown"),
                          ("staff=3", "staff=4"), ("rivalSeed=0", "rivalSeed=1"),
                          ("limit=24000", "limit=25000")):
             self.other.write_text(self.text.replace(old, new, 3 if old.startswith("DUEL") else 1))
@@ -205,3 +213,7 @@ class DuelTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as output:
             duel.compare([self.log, self.other])
         self.assertIn("matching_hashes=5/6", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
