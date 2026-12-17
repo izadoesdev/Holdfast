@@ -2851,7 +2851,22 @@ namespace Siltline
                     if (pose.CrossingDoor && (pose.Position-house.Doorway).sqrMagnitude<1) crossing=pose;
                 }
             }
-            for (int i=0;i<20*60;i++) game.Tick();
+            // The second wave also marches from the depot. Crossing the door precedes reaching a post.
+            void WaitForPosts(Structure building,int expected)
+            {
+                for (int i=0;i<120*Production.TicksPerSecond && game.Winner==0;i++)
+                {
+                    game.Tick();
+                    if (building.Inside!=expected || building.Holders.Count(p=>p is { AtPost:true })!=expected) continue;
+                    Debug.Log($"HOUSES {building.Name}: {expected} at posts after {(i+1)*Skirmish.Step:F1}s");
+                    return;
+                }
+                foreach (var p in building.Holders)
+                    if (p is { AtPost:false })
+                        Debug.Log($"HOUSES waiting for {p.Team.Id}/{p.Slot} at {p.Position}, {p.Duty}, {p.IndoorPosition}");
+                Require($"{building.Name} holds {building.Inside}/{expected}, {building.Holders.Count(p=>p is { AtPost:true })} at posts, winner {game.Winner}");
+            }
+            WaitForPosts(house,house.Capacity);
             int upstairs=0;
             for (int i=0;i<house.Capacity;i++) if (house.Holders[i]!=null && house.Holders[i].Inside && house.Storey(i)>1) ++upstairs;
             Require(house.Inside==house.Capacity && upstairs>=4 ? null : $"{house.Name} holds {house.Inside}/{house.Capacity}, {upstairs} upstairs");
@@ -3150,6 +3165,29 @@ namespace Siltline
             for (int i=0;i<walls.Length;i++)
                 Require(field.View.VisibleWallSectors(walls[i].Id)==counts[i] && UpperMark(walls[i])
                     ? null : $"Repair retained old wall marks or lost support on {walls[i].Name}");
+
+            // Approach from the market street and let the squad claim its own windows.
+            var bazaar=game.Structures.Single(b=>b.Model=="GrandBazaar");
+            var guards=game.StageCheck(1,Role.Line,bazaar.Door+new Vector2(10,-2));
+            var unit=game.Groups[guards.Id];
+            Require(game.Garrison(unit,bazaar) ? null : "Grand bazaar hold order refused");
+            WaitForPosts(bazaar,guards.People.Length);
+            field.Act(Action.Group,guards.Id);
+            field.Rig.Inspect(bazaar.Center,false);
+            yield return Shot("GrandBazaarGarrison",away,60);
+            Require(field.OpenRoofs.Contains(bazaar.Id) && guards.People.All(p=>p.Building==bazaar && p.AtPost)
+                ? null : "Could not inspect the Grand bazaar garrison");
+
+            field.Selection.Clear();
+            bazaar.BreakOrigin=bazaar.Doorway;
+            bazaar.PendingDamage=1;
+            for (int i=0;i<15*Production.TicksPerSecond && !bazaar.Collapsed;i++) game.Tick();
+            Require(bazaar.Collapsed && bazaar.Inside==0 && guards.Garrison==null && !game.Garrison(unit,bazaar)
+                ? null : "Collapsed Grand bazaar still holds a garrison or accepts orders");
+            foreach (var p in guards.People)
+                Require(!p.Inside && p.Building==null && game.Map.Routes.Reachable(p.Position,bazaar.Door,Travel.Foot)
+                    ? null : $"Guard {p.Slot} stranded at {p.Position} after the Grand bazaar collapsed");
+            yield return Shot("GrandBazaarCollapsed",away);
         }
 
         // Direct construction, from a blocked plot through the finished shell.
