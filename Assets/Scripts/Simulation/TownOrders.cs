@@ -167,9 +167,9 @@ namespace Siltline
             return (-1,default);
         }
 
-        bool OpenStation(Town town,Vector2 point,Vector2 failed)
+        bool OpenStation(Town town,Vector2 point,Vector2? failed)
         {
-            if (!town.Contains(point) || SameGoal(point,failed) || ArmourCovers(point)) return false;
+            if (!town.Contains(point) || failed.HasValue && SameGoal(point,failed.Value) || ArmourCovers(point)) return false;
             // The planning map predates new works. Only exclude known footprints.
             foreach (var b in buildings)
                 if ((b.BuiltBy==0 || b.BuiltBy==own.Side || b.Service?.Seen==true) &&
@@ -300,20 +300,27 @@ namespace Siltline
                 sent.tick==g.OrderedAt && sent.building==g.Target ? g : null;
         }
 
+        bool ReturnToCover(Group g,int index,int shelter)
+        {
+            if (TownShelter(g,index,returnTo:shelter) is not Structure post) return false;
+            QueueTask(g,new Direction(g.Id,post.Door,"Return to cover",post.Id),now);
+            return true;
+        }
+
+        int? WaitingForCover(Group g,Town town) =>
+            g.Order==Intent.Move && ReportedTask(g,out var trip) && town.Contains(trip.point) ? trip.regroup : null;
+
         void RecallEntry(Group g,int index)
         {
             var (_,shelter,from)=townEntries[index];
             var town=towns[index];
-            if (shelter>=0 && TownShelter(g,index,returnTo:shelter) is Structure post)
-            {
-                QueueTask(g,new Direction(g.Id,post.Door,"Return to cover",post.Id),now);
-                return;
-            }
+            if (shelter>=0 && ReturnToCover(g,index,shelter)) return;
             var door=buildings[g.Target].Door;
-            if (shelter>=0 || map!=null && !map.Routes.NearestReachable(Departure(g),from,Travel.Foot,out from,4) ||
-                !OpenStation(town,from,door))
-                from=RetryStation(g,town,door) ?? Departure(g);
-            QueueTask(g,new Direction(g.Id,from,"Break off entry"),now);
+            var station=shelter<0 && (map==null || map.Routes.NearestReachable(Departure(g),from,Travel.Foot,out from,4)) &&
+                OpenStation(town,from,door) ? from : RetryStation(g,town,door);
+            // Waiting at the departure point keeps a preference, never a claim.
+            QueueTask(g,new Direction(g.Id,station ?? Departure(g),"Break off entry"),now,
+                regroup:station.HasValue ? null : shelter);
         }
 
         // Only dispute an entrance with current evidence and a second unit
@@ -354,7 +361,7 @@ namespace Siltline
             !g.Entry.Active && g.ReportedAt-g.OrderedAt>=300 && (!g.EnRoute || g.Reply==OrderReply.HeldUp) &&
             ReportedTask(g,out _);
 
-        Structure TownShelter(Group g,int index,bool pitOnly=false,int returnTo=-1)
+        Structure TownShelter(Group g,int index,bool pitOnly=false,int? returnTo=null)
         {
             var town=towns[index];
             Structure best=null;
@@ -363,8 +370,8 @@ namespace Siltline
             {
                 bool pit=b.CrewWork && b.BuiltBy==own.Side;
                 if (!pit && (pitOnly || b.BuiltBy!=0 || !Structure.Enterable(b.Model))) continue;
-                if (returnTo>=0 && (b.Id==g.Target || b.Capacity<g.Present)) continue;
-                if (!CanEnter(g,b,town) || Hostile(b,desk,now) || returnTo<0 && !Watches(index,b)) continue;
+                if (returnTo.HasValue && (b.Id==g.Target || b.Capacity<g.Present)) continue;
+                if (!CanEnter(g,b,town) || Hostile(b,desk,now) || !returnTo.HasValue && !Watches(index,b)) continue;
                 if (b.Id==returnTo) return b;
                 var score=(pit ? 0 : 1,-Mathf.Min(g.Present,b.Capacity),(b.Door-town.Center).sqrMagnitude);
                 if (score.CompareTo(rank)>=0) continue;
@@ -393,7 +400,7 @@ namespace Siltline
                 if (contact ? !townReports[index].live || Watches(index,buildings[g.Garrison]) :
                     !town.SecureFor(own.Side)) return;
             }
-            if (TownShelter(g,index,pitOnly:posted && !contact) is Structure best)
+            if (!WaitingForCover(g,town).HasValue && TownShelter(g,index,pitOnly:posted && !contact) is Structure best)
             {
                 var order=new Direction(g.Id,best.Door,best.CrewWork ? "Man "+best.Name : "Hold town",best.Id);
                 // A member still there does not cancel the rest of the squad's blocked trip.
@@ -415,11 +422,10 @@ namespace Siltline
             {
                 var offset=Turn(toward,i*45)*11;
                 if (!map.Routes.NearestReachable(g.Position,town.Center+offset,Travel.Foot,out var at,4) ||
-                    !town.Contains(at) || reserve && (at-anchor).sqrMagnitude<9*9 || ArmourCovers(at) ||
-                    blocked is Vector2 failed && SameGoal(at,failed) || !Watches(index,at,g)) continue;
+                    reserve && (at-anchor).sqrMagnitude<9*9) continue;
                 float score=Vector2.Dot(offset,toward)+(map.AtEdge(at)?12:0)-
                     (map.OnRoad(at)?8:0)-Danger(at)*4;
-                if (score<=top) continue;
+                if (score<=top || !OpenStation(town,at,blocked) || !Watches(index,at,g)) continue;
                 top=score;
                 station=at;
             }
@@ -458,11 +464,20 @@ namespace Siltline
                 else available.Remove(entering);
                 Group guard=null,checking=null;
                 var best=(int.MaxValue,int.MaxValue,int.MaxValue);
-                foreach (var g in available)
+                for (int j=0;j<available.Count;++j)
                 {
+                    var g=available[j];
                     // A house door can be more than ten metres from the flag.
                     // Finish entering it instead of marching back to the centre.
                     if (!OnPost(g,town)) continue;
+                    if (WaitingForCover(g,town) is int shelter && !g.Entry.Active &&
+                        (!g.EnRoute || FailedMove(g).HasValue) && !g.RecentFire(now) && CanRelieve(g,now) &&
+                        CanTask(g,now,200,false) && ReturnToCover(g,i,shelter))
+                    {
+                        available.RemoveAt(j--);
+                        Post(g,i);
+                        continue;
+                    }
                     bool respondingHere=house!=null && g.Target==house.Id && !StalledEntry(g) ||
                         (house==null || g.EnRoute) && approach is Vector2 at && SentTo(g,at) && !FailedMove(g).HasValue;
                     if (respondingHere) checking??=g;

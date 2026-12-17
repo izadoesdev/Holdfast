@@ -94,6 +94,7 @@ namespace Siltline.Editor
             OccupiedHouse(vale,field);
             BlindPost(vale,field);
             HouseCover(vale,field);
+            TownRegroup(vale,field);
             VacatedHouse(vale,field);
             TownEngineering(vale,field);
             ForwardWorks(vale,field);
@@ -730,6 +731,78 @@ namespace Siltline.Editor
                 else ++entry.Issued;
                 ai.Think(desk,981,false);
                 Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"Recall overrode a door fight or a newer order");
+            }
+        }
+
+        static void TownRegroup(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            for (int i=0;i<Town.Seconds;i++) town.Advance(false,true);
+            foreach (bool replaced in new[]{false,true})
+            {
+                var roads=new Routes();
+                var desk=new CommandPost();
+                var houses=new System.Collections.Generic.List<Structure>();
+                void Add(string model,float x,float y,float yaw=0)
+                {
+                    houses.Add(new Structure(houses.Count,model,model,town.Center+new Vector2(x,y),yaw,3.7f,roads,town.Center));
+                }
+                Add("Farm",-8,-9,180);
+                Add("Farm",8,-9,180);
+                Add("Farm",0,11);
+                var target=houses[2];
+                var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,houses,towns:new[]{town});
+                Register(desk,field,Role.Line,town.Center,321);
+                Register(desk,field,Role.Line,town.Center,321);
+                desk.Receive(new Sighting(501,1,"Window",target.Post(0),Vector2.down,Role.Line),321);
+                ai.Think(desk,321,false);
+                var entry=desk.Units[0];
+                var guard=desk.Units[1];
+                var shelter=houses[ai.Orders.Find(d=>d.Group==entry.Id).Building];
+                var watch=houses[ai.Orders.Find(d=>d.Group==guard.Id).Building];
+                ReportPost(entry,shelter,321,8);
+                ReportPost(guard,watch,321);
+                desk.Receive(new Sighting(501,621,"Window",target.Post(0),Vector2.down,Role.Line),621);
+                ai.Think(desk,621,false);
+                Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),"No covered entry to recall");
+                ++entry.Issued;
+                entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=621,Building=target.Id },target.Door);
+                guard.Position=watch.Post(8);
+
+                // The three houses and these five works leave no open station on the flag.
+                Add("Bunker",-12,0);
+                Add("Bunker",12,0);
+                Add("Bunker",0,-12);
+                Add("Bunker",-8.5f,8.5f);
+                Add("Bunker",8.5f,8.5f);
+                var team=Register(desk,field,Role.Engineer,vale.home,631);
+                var other=desk.Units[team.Id];
+                team.LastReceived=++other.Issued;
+                other.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=631,Building=shelter.Id },shelter.Door);
+                ai.Think(desk,641,false);
+                Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && d.Point==shelter.Door),
+                    "A trapped squad kept advancing or moved into a blocked station");
+                entry.Position=shelter.Door;
+                ReportMove(entry,641,shelter.Door);
+                entry.ReportedAt=941;
+                team.Respond("Unable to proceed",OrderReply.Refused);
+                var release=new RollCall(team,921);
+                ai.Think(desk,941,false);
+                Require(!ai.Orders.Exists(d=>d.Group==entry.Id),"An undelivered refusal freed the shelter");
+                if (replaced)
+                {
+                    ReportMove(entry,951,vale.home);
+                    entry.Garrison=-1;
+                    entry.Held=0;
+                }
+                desk.Receive(release,961);
+                var spare=Register(desk,field,Role.Line,town.Center,961);
+                ai.Think(desk,961,false);
+                int expected=replaced ? spare.Id : entry.Id;
+                Require(ai.Orders.Exists(d=>d.Group==expected && d.Building==shelter.Id) &&
+                    !ai.Orders.Exists(d=>d.Group!=expected && d.Building==shelter.Id) &&
+                    (!replaced || !ai.Orders.Exists(d=>d.Group==entry.Id)),
+                    "A released shelter was missed, claimed twice or reserved by a superseded withdrawal");
             }
         }
 

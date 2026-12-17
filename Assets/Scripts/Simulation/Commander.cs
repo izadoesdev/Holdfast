@@ -124,7 +124,7 @@ namespace Siltline
         readonly Battlefield map;
         readonly Vector2 home, ahead, side;
         readonly float facing;
-        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response)> lastTask=new();
+        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response,int? regroup)> lastTask=new();
         readonly Dictionary<int,int> claimed=new();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
@@ -2764,7 +2764,7 @@ namespace Siltline
 
         // A handover can replace a dispatch in the same tick. A refusal can
         // acknowledge the new number while leaving the old order in effect.
-        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response) last) =>
+        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response,int? regroup) last) =>
             lastTask.TryGetValue(g.Id,out last) && !g.Pending && g.Reply!=OrderReply.Refused &&
             last.serial==g.Acknowledged && last.tick==g.OrderedAt;
 
@@ -2803,11 +2803,11 @@ namespace Siltline
             return true;
         }
 
-        void QueueTask(Group g,Direction d,int tick,bool response=false)
+        void QueueTask(Group g,Direction d,int tick,bool response=false,int? regroup=null)
         {
             if (d.Building>=0) Claim(g,d.Building);
             Orders.Add(d);
-            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response);
+            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response,regroup);
         }
 
         // The nearest standing building to a post that no other section has taken
