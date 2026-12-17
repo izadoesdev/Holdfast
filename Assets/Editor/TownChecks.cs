@@ -511,6 +511,22 @@ namespace Siltline.Editor
             }
         }
 
+        static void BlockedPit(Skirmish game,Town town)
+        {
+            const Works type=Works.MGNest;
+            Vector2? Plot() => game.FindSite(game.Rival,type,town.Center,0,4,town);
+            var first=Plot();
+            Require(first.HasValue,"no gun pit site on open ground");
+            var door=Structure.RearDoor(first.Value,0,Blueprint.Of(type).Radius);
+            game.Map.Routes.Block(new Vector2((int)door.x+.5f,(int)door.y+.5f),0,Travel.Foot);
+            var next=Plot();
+            Require(next.HasValue && next!=first,"a blocked rear entrance stranded the gun crew");
+            game.Complete(new Assignment { Type=type,Side=-1,Start=next.Value,End=next.Value });
+            var pit=game.Map.Structures[^1];
+            Require(town.Contains(pit.Door) && game.Map.Routes.Reachable(pit.Door,game.Map.Opposite,Travel.Foot),
+                "the finished pit cut off its approach");
+        }
+
         static void GuardStaffing()
         {
             var layout=Vale.Load(Siltline.District.DryHollow);
@@ -565,6 +581,7 @@ namespace Siltline.Editor
                 {
                     Require(guard.Target==first.Id && guard.OrderedAt>=expires,
                         local ? "guard could not staff its own flag" : "automatic staffing stopped outside Town Control");
+                    if (local) BlockedPit(game,town);
                     return;
                 }
                 Require(guard.Issued==1 && game.NeedsCrew(first),

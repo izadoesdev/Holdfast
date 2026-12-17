@@ -445,7 +445,8 @@ namespace Siltline
         // the nearest spot, facing the given yaw, where it fits and nothing is planned.
         internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10,Town defend=null)
         {
-            float edge = Blueprint.Of(type).Radius+1;
+            var blueprint=Blueprint.Of(type);
+            float edge=blueprint.Radius+1;
             float radius=type==Works.MGNest ? Town.Radius-edge : type==Works.Outpost ? Town.Radius : PresenceReach;
             float limit=defend==null ? float.PositiveInfinity : radius+Vector2.Distance(near,defend.Center);
             // Automatic siting leaves a usable vehicle exit at a new FOB.
@@ -465,8 +466,8 @@ namespace Siltline
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
                 if (defend!=null && type==Works.MGNest)
                 {
-                    var rear=Footprint.ToWorld(Vector2.down*(edge+1),p,yaw);
-                    if (!defend.Contains(rear) || !Map.Routes.Reachable(rear,p,Travel.Foot)) continue;
+                    var rear=Structure.RearDoor(p,yaw,blueprint.Radius);
+                    if (!defend.Contains(rear) || !Map.Routes.Reachable(rear,f.Side>0 ? Map.Yard : Map.Opposite,Travel.Foot)) continue;
                 }
                 if (probe!=null)
                 {
