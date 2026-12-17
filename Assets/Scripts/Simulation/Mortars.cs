@@ -563,7 +563,7 @@ namespace Siltline
                 if ((at-b.Center).sqrMagnitude>ShotPath.PoseRadiusSquared(b)) continue;
                 top=Mathf.Max(top,Map.Natural(b.Center)+b.Height+1);
                 // A nest or ruin can catch a shell on its rim but leave the deck open.
-                if (!b.Collapsed && !b.CanAdapt && b.Overhead==0 &&
+                if (!b.Collapsed && OpenPosition(b) &&
                     (building==null || b.Id<building.Id) && b.Contains(at)) building=b;
             }
             // A passing vehicle can catch the descending round. Never aim the

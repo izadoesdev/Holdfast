@@ -2000,6 +2000,8 @@ namespace Siltline
             Explode(BlastCharge.Grenade,round.Landing,round.Side,building);
         }
 
+        static bool OpenPosition(Structure room) => !room.CanAdapt && room.Overhead==0;
+
         void Explode(BlastCharge charge,Vector3 impact,int side,Structure building,Person struck=null,
             Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
@@ -2078,10 +2080,13 @@ namespace Siltline
                 var end=p.Position.World(body);
                 if (room!=null)
                 {
+                    // A nest, ruin or trench ring has no enclosed room. Its surviving
+                    // walls can screen a burst inside the footprint, even at the same post.
+                    bool open=OpenPosition(room);
                     // A bomb can break into the top room. The deck below still shields the next.
-                    if (room==building && overhead && room.Contains(at))
+                    if (!open && room==building && overhead && room.Contains(at))
                     {
-                        if (!room.CanAdapt) return room.Overhead==0;
+                        if (!room.CanAdapt) return false;
                         if (room.TwoStorey)
                         {
                             // A hatch can land the burst partway down the stairs.
@@ -2092,11 +2097,11 @@ namespace Siltline
                         }
                         return !ShotPath.Crosses(Map,room,at.World(body),end);
                     }
-                    if (room==building && charge==BlastCharge.Grenade && !room.CanAdapt) return !CrossesHull(end);
                     bool raised=p.AtPost && !p.Ducked && p.Stance!=Stance.Prone && room.HasPort(p.Post);
                     // A guard in the hall can be exposed through a breached door without occupying a firing port.
                     bool inHall=room.CanAdapt && !p.AtPost;
-                    if (room!=building && !inHall && room.Model!="Outpost" &&
+                    // Facing still limits warnings. Fragments can enter through an open rear.
+                    if (room!=building && !inHall && room.Model!="Outpost" && (!open || warningUntil.HasValue) &&
                         (!raised || room.Model!="Bunker" && !room.Faces(p.Post,at))) return false;
                     // A lookout can be exposed through a narrow slot even when the torso is below it.
                     if (raised && room.Model=="Bunker")
@@ -2106,11 +2111,11 @@ namespace Siltline
                         slit.y=ShotPath.BunkerBack*Blueprint.ModelScale(room.Model)+.01f;
                         end=room.ToWorld(slit).World(Map.Natural(room.Center)+p.FloorHeight+room.PortHeight(p.Post));
                     }
-                    else if (raised && (room.CanAdapt || room.Model=="MGNest")) end=DirectPoint(p);
+                    else if (raised && (room.CanAdapt || room.Model=="MGNest" && room.Faces(p.Post,at))) end=DirectPoint(p);
                     if (ShotPath.Crosses(Map,room,origin,end)) return false;
                 }
                 if (CrossesHull(end)) return false;
-                if (room!=null && room==building) return true;
+                if (room!=null && room==building && room.FixedDeck) return true;
                 return BlastLine(origin,end,sourceRoom,room);
             }
         }

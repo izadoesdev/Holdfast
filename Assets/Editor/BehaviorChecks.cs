@@ -46,6 +46,7 @@ namespace Siltline.Editor
             ShellWindow(flat,"PostOffice",boarded:true);
             ShellWindow(flat,"Bunker");
             ShellWindow(flat,"MGNest");
+            ShellWindow(flat,"Ruin");
             GrenadeCover(flat);
             GrenadeHull(flat,start);
             GrenadeWarnings(flat,start);
@@ -1962,6 +1963,21 @@ namespace Siltline.Editor
             Check(guard.Hold(game.Map,house,1),"window guard could not reserve a place");
             for (int t=1;t<=400 && !guard.AtPost;t++) guard.Step(game.Map,t);
             Check(guard.AtPost,"window guard did not arrive");
+            if (model=="Ruin")
+            {
+                float x=house.ToLocal(guard.Position).x;
+                var front=house.ToWorld(new Vector2(x,2.8f));
+                var rear=house.ToWorld(new Vector2(x,-3.1f));
+                var grenade=front.World(map.Elevation(front)+.12f);
+                Check(guard.Post==0 && house.Contains(front) && !house.Contains(rear),"missing ruined wall post");
+                game.Scatter(new Grenade(grenade,grenade,1,game.Ticks-Grenade.Flight),house);
+                game.Detonate(front,1);
+                Check(guard.GrenadeCoverUntil==0 && guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,
+                    "a shared ruin footprint bypassed the standing wall");
+                game.Detonate(rear,1);
+                Check(!guard.Mobile || guard.DiveUntil>game.Ticks,"the open rear screened a blast outside the firing arc");
+                return;
+            }
             if (house.CrewWork)
             {
                 game.Detonate(guard.Position,1);
