@@ -139,12 +139,13 @@ namespace Siltline
         // destination moves, even if a different helper resumes the lift.
         struct Evacuation
         {
+            const float LiftSeconds=.58f;
             Vector3 start,markerStart,centre,grip;
             Quaternion frame;
             LoadPoint shoulder,hip;
             Vector3 wristLag,bootLag;
             int carrier;
-            float elapsed,startWeight,carrierFloor;
+            float elapsed,startWeight,carrierFloor,handoff;
             bool supported;
             public float Weight { get; private set; }
             float Bend => 4*Weight*(1-Weight);
@@ -183,7 +184,7 @@ namespace Siltline
                 float goal=lift ? 1 : 0;
                 elapsed=phase<f.PosedPhase ? -1 : dt;
                 f.Transfer=continuous && (lift || supported) ?
-                    Mathf.MoveTowards(f.Transfer,goal,dt/(lift ? .58f : .48f)) : goal;
+                    Mathf.MoveTowards(f.Transfer,goal,dt/(lift ? LiftSeconds : .48f)) : goal;
                 Weight=Mathf.SmoothStep(0,1,f.Transfer);
                 f.Shouldered=lift;
                 if (!f.InTransfer) supported=false;
@@ -203,16 +204,28 @@ namespace Siltline
                     {
                         var shoulders=(arms[5].position+arms[9].position)*.5f;
                         var lateral=arms[5].position-arms[9].position;
-                        frame=Quaternion.LookRotation(up,lateral.normalized);
+                        var basis=Quaternion.LookRotation(up,lateral.normalized);
                         var anchor=helper.Upper.Passenger;
                         var rest=shoulders+(helper.Body.forward*.19f+up*.12f)*helper.Stature;
-                        centre=anchor && helper.Carry!=null ? Vector3.Lerp(rest,anchor.position,helper.Carry.weight) : rest;
-                        // The trailing patient can still be on the other side of a bank.
-                        carrierFloor=helper.DisplayPoint.y;
-                        grip=Palm(arms,5);
+                        var point=anchor && helper.Carry!=null ? Vector3.Lerp(rest,anchor.position,helper.Carry.weight) : rest;
+                        var palm=Palm(arms,5);
+                        float floor=helper.DisplayPoint.y;
+                        // Two helpers can trade places between samples without a set-down.
+                        if (!supported || elapsed<0) handoff=0;
+                        else if (carrier!=helper.Person.Key) handoff=LiftSeconds;
+                        if (handoff>0)
+                        {
+                            float t=elapsed/handoff;
+                            point=Vector3.Lerp(centre,point,t);
+                            basis=Quaternion.Slerp(frame,basis,t);
+                            palm=Vector3.Lerp(grip,palm,t);
+                            floor=Mathf.Lerp(carrierFloor,floor,t);
+                            handoff=Mathf.Max(0,handoff-elapsed);
+                        }
+                        (centre,frame,grip,carrierFloor)=(point,basis,palm,floor);
                         // The two ends of a passenger sweep opposite arcs in a
                         // turn. Follow the actual support, even between strides.
-                        if (!supported || carrier!=helper.Person.Key || elapsed>0 && !helper.Feet.Continuous)
+                        if (!supported || elapsed>0 && !helper.Feet.Continuous)
                             shoulder=hip=default;
                         carrier=helper.Person.Key;
                         var span=frame*Vector3.up*scale;

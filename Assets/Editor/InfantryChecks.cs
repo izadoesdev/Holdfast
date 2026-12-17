@@ -1237,6 +1237,30 @@ namespace Siltline.Editor
                 lens.orthographicSize=21;
                 Frame(pickup,0);
                 Check((seatBone.position-shoulder).sqrMagnitude<.000004f,"paused zoom moved the passenger");
+
+                // Both exchanges happen between frames, with no grounded pose in between.
+                var relief=people.Find(p=>p.Team.Side>0 && p.Team.Role==Role.Guard);
+                Check(medic.Accept(game.Map,medic.Position,medic.LastOrder+1),"medic could not hand over");
+                Carry(friend,relief,pickup,pickup+Vector2.left);
+                Frame(pickup,0);
+                Check((seatBone.position-shoulder).sqrMagnitude<.000004f && view.Member(section,friend.Slot)==carriedMarker,
+                    "changing helpers moved the paused passenger or marker");
+                Frame(pickup,.29f);
+                var between=seatBone.position;
+                var passing=view.Member(section,friend.Slot);
+                Check(Drawn(passenger) && between.y>lifting && Mathf.Abs(between.x-pickup.x)<.5f &&
+                    passing.y>liftMarker && Mathf.Abs(passing.x-pickup.x)<.5f &&
+                    view.LocateMember(section,friend.Slot)==passing.Ground(),"handoff skipped the crossing or lost the marker");
+                Check(relief.Accept(game.Map,relief.Position,relief.LastOrder+1),"relief could not hand back");
+                Carry(friend,medic,pickup,medic.Position);
+                Frame(pickup,0);
+                Check((seatBone.position-between).sqrMagnitude<.000004f && view.Member(section,friend.Slot)==passing,
+                    "reversing the handoff jumped to the medic");
+                Frame(pickup,.58f);
+                carriedMarker=view.Member(section,friend.Slot);
+                Check((seatBone.position-supportBone.position).sqrMagnitude<.10f &&
+                    Mathf.Abs(carriedMarker.y-porter.position.y)<.001f,"handoff did not settle on the returning medic");
+
                 lens.orthographicSize=50;
                 medic.Dragging=true;
                 Frame(pickup,.24f);
