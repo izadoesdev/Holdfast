@@ -21,8 +21,12 @@ namespace Siltline
 {
     // Only the Unity simulation is replaced. The hash depends on each tick,
     // every decision's order and side, the seed, the rules and AI ownership.
-    public enum District { Alder, Frostmill }
-    static class Vale { internal static string Title(District map) => map.ToString(); }
+    public enum District { Alder, Frostmill, DryHollow, WhiteBasin, RedSalt }
+    static class Vale
+    {
+        internal static District Normalize(District map) => District.RedSalt;
+        internal static string Title(District map) => "Red Salt";
+    }
     static class Town { internal const int Short=2400, Medium=3600, Standard=4500, Long=5400; }
     sealed class Force
     {
@@ -106,7 +110,7 @@ namespace Siltline
             LocalSeat=0;
             seats[0]=new LanSeat { Name="Host", Side=1, Host=true, Ready=true, Connected=true };
             Set(LanStage.Waiting,"");
-            Configure(District.Alder,new MatchRules(BattleMode.Conquest));
+            Configure(District.RedSalt,new MatchRules(BattleMode.Conquest));
         }
 
         internal void CheckTransitions()
@@ -262,7 +266,7 @@ namespace Siltline
             host.seats[1]=new LanSeat { Name="Guest", Side=-1, Ready=true, Connected=true };
             host.seats[2]=new LanSeat { Name="Peer", Side=1, Ready=true, Connected=true };
             host.Revision=1;
-            host.Setup(District.Alder,new MatchRules(BattleMode.Conquest,versus:true));
+            host.Setup(District.RedSalt,new MatchRules(BattleMode.Conquest,versus:true));
             host.Set(LanStage.Playing,"");
             host.game=new Skirmish(host);
             var guest=new Peer(new LanLink()) { Seat=1 };
@@ -795,7 +799,7 @@ namespace Siltline
             using (var busy=new Socket(AddressFamily.InterNetwork,SocketType.Dgram,ProtocolType.Udp))
             {
                 busy.Bind(new IPEndPoint(IPAddress.Loopback,port));
-                Host.Host(District.Alder,rules,port);
+                Host.Host(District.RedSalt,rules,port);
                 Require(Host.Stage==LanStage.Waiting && !Host.Discovering,"host without discovery");
                 browser.Join(Address,port);
                 Until(()=>browser.Stage==LanStage.Failed,"manual join",()=>{ browser.Poll(); Pump(); });
@@ -841,12 +845,12 @@ namespace Siltline
             Ready();
             int revision=Host.Revision;
             players[3].SetReady(true); // A response already in flight for the old settings.
-            Host.Configure(District.Frostmill,new MatchRules(BattleMode.TownControl,10,200,Difficulty.Regular,Town.Short,alderFaction:Faction.Frontier));
+            Host.Configure(District.RedSalt,new MatchRules(BattleMode.TownControl,10,200,Difficulty.Regular,Town.Short,alderFaction:Faction.Frontier));
             Host.Start();
             Require(!Host.NeedsBuild && Host.Revision==revision+1 && Host.StartBlocker!=null,"blocked start");
             Until(()=>players.All(p=>p.Revision==Host.Revision && p.Seats.Skip(1).All(s=>!s.Ready)),"reset guests");
             Require(players.All(p=>p.Rules.AlderFaction==Faction.Frontier),"faction propagation");
-            Require(players.All(p=>p.Map==Host.Map && p.Rules.Equals(Host.Rules)),"settings");
+            Require(Host.Map==District.RedSalt && players.All(p=>p.Map==Host.Map && p.Rules.Equals(Host.Rules)),"settings");
             Ready();
             Host.Start();
             Until(()=>players.All(p=>p.Active && !p.Paused),"start");

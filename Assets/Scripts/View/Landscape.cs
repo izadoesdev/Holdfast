@@ -54,7 +54,7 @@ namespace Siltline
         static readonly Color DistantSky=new Color(.228f,.268f,.291f);
         internal static void Haze(Camera lens,Quaternion rotation,float distance,float span)
         {
-            // The clear colour meets the river and terrain at the map edge.
+            // The clear colour meets the terrain at the map edge.
             // Warm the far air when looking up-sun, never the foreground or HUD.
             float detail=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(24,88,span));
             var sun=RenderSettings.sun;
@@ -80,7 +80,7 @@ namespace Siltline
 
         internal static readonly Vector3 Breeze=Battlefield.Breeze;
         internal const int Size = 32;
-        internal readonly SnowSurface Snow;
+        internal SnowSurface Snow => null;
         internal FieldEffects Traffic;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;
@@ -112,32 +112,20 @@ namespace Siltline
         // What one frame may spend giving natural patches near digging their fine vertices.
         const double AheadMs = .5;
         internal readonly Trenchworks Trenches;
-        Mesh cables;
-        Material cablePaint;
-        readonly Material water;
-        Material greenhouseGlass;
         readonly Light sun;
         readonly UniversalAdditionalLightData sunlight;
         readonly Texture2D cloudCover;
         Vector2 cloudOffset;
         float? sceneryTime;
-        static readonly int RiverTime = Shader.PropertyToID("_RiverTime");
         static readonly int GlassDrift = Shader.PropertyToID("_SiltlineGlassDrift");
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
-        static readonly int PowderWeight = Shader.PropertyToID("_PowderWeight");
-        static readonly int ContactWeight = Shader.PropertyToID("_ContactWeight");
         static readonly Vector4 cutBlend=new(.045f,.46f,0,0);
-        static readonly int OuterRipple = Shader.PropertyToID("_OuterRipple");
-        static readonly int InnerRipple = Shader.PropertyToID("_InnerRipple");
-        readonly List<(Transform rotor,Quaternion bearing)> mills = new List<(Transform,Quaternion)>();
-        readonly Transform outerSwan, innerSwan;
-        readonly Mesh channel;
+
         int renderedCuts, renderedClearings;
         Texture2D clearedCrowns;
         bool crownsChanged;
         internal const int BatchSize=511;
         readonly Matrix4x4[] windBatch = new Matrix4x4[BatchSize];
-        (float size,float pixels,bool showPrints) snowView;
         float plantDetail;
         int plantMask=-1;
         (Matrix4x4 eye,Matrix4x4 projection,float size,float width) plantView;
@@ -237,32 +225,14 @@ namespace Siltline
         public Landscape(Battlefield map, Transform root, Material company)
         {
             field = map;
-            if (map.Layout.Winter)
-            {
-                PackSnow();
-                Snow=new SnowSurface(map);
-            }
             parent = root;
-            Shader.SetGlobalFloat("_Frostmill",map.Layout.Winter?1:0);
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
             turf.SetVector("_CutBlend",cutBlend);
-            if (!map.Layout.HasRiver) turf.SetFloat("_Uplands",1);
-            if (map.Layout.Id==District.RedSalt) turf.SetFloat("_Desert",1);
-            if (map.Layout.Winter)
-                turf.SetTexture("_Canopy",Resources.Load<Texture2D>(map.Layout.Id==District.WhiteBasin
-                    ? "Field/BasinCover" : "Field/SnowCover"));
             if (map.Layout.SurveyClearedTrees!=null)
             {
                 foreach (var tree in map.Layout.SurveyClearedTrees) ClearCrown(tree);
                 ApplyCrownChanges();
-            }
-            if (map.Layout.Id is District.DryHollow or District.RedSalt)
-            {
-                string atlas=map.Layout.Id==District.RedSalt ? "Field/RedSalt" : "Field/Hollow";
-                turf.SetTexture("_BaseMap",Resources.Load<Texture2D>(atlas+"Ground"));
-                turf.SetTexture("_Cover",Resources.Load<Texture2D>(atlas+"Cover"));
-                turf.SetTexture("_Canopy",Resources.Load<Texture2D>(atlas+"Canopy"));
             }
             int span=field.Width+2*Battlefield.Border;
             Shader.SetGlobalVector("_Vale",new Vector4(field.Width,field.Height,span,Battlefield.Border));
@@ -273,20 +243,6 @@ namespace Siltline
                 sunlight.lightCookieSize=new Vector2(174,136);
                 cloudCover=CloudCover();
                 sun.cookie=cloudCover;
-            }
-            if (map.Layout.HasRiver)
-            {
-                water = new Material(Resources.Load<Shader>("Field/Current"));
-                water.mainTexture=turf.GetTexture("_Grit");
-                channel=RiverMesh(field);
-                MeshObject(channel,water,"River",root).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-            }
-            if (map.Layout.Id==District.Frostmill || System.Array.Exists(field.Layout.props,p=>p.model=="Landing"))
-            {
-                var swan=Shape("Landmark","_Swan");
-                var feathers=swan.GetComponent<MeshRenderer>().sharedMaterial;
-                outerSwan=MeshObject(swan.sharedMesh,feathers,"Alder swan",root);
-                innerSwan=MeshObject(swan.sharedMesh,feathers,"Alder swan",root);
             }
             Trenches = new Trenchworks(map,root);
         }
@@ -313,7 +269,6 @@ namespace Siltline
                 var tile = MeshObject(mesh, turf, mesh.name, parent);
                 var renderer=tile.GetComponent<MeshRenderer>();
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
-                Snow?.Register(key,renderer);
                 if (clock.ElapsedMilliseconds>=9)
                 {
                     yield return "Surveying the valley";
@@ -322,8 +277,6 @@ namespace Siltline
             }
 
             changed.Clear();
-            var line = new List<Vector3>();
-            Vector3 previous = Vector3.zero;
             foreach (var p in field.Layout.props)
             {
                 if (clock.ElapsedMilliseconds>=9)
@@ -352,7 +305,7 @@ namespace Siltline
                 }
                 if (kind.Grass && field.CutWeight(p.Point) > 0) continue;
                 bool planted=kind.Grass || kind.Tree || kind.Brush || p.model is "SplitRail" or "Stone";
-                Vector3 at = p.Point.World(planted ? RootHeight(field,p.Point) : p.model=="Landing" ? 0 : field.Natural(p.Point));
+                Vector3 at = p.Point.World(planted ? RootHeight(field,p.Point) : field.Natural(p.Point));
                 if (!kind.Grass && !kind.Brush)
                 {
                     // Crowns and tall props can stand above the patch. The
@@ -364,47 +317,9 @@ namespace Siltline
                 Quaternion rotation = Quaternion.Euler(0,p.yaw,0);
                 var scale=Vector3.one*p.size;
                 if (p.Crop) scale=new Vector3(1,p.size,1.09f);
-                if (species=="Tuft" && field.Shore(p.Point)<.75f) scale.y*=2.65f;
                 batch.Poses.Add(Matrix4x4.TRS(at,rotation,scale));
                 ++kind.Count;
-                if (species=="Glasshouse")
-                {
-                    if (!greenhouseGlass) greenhouseGlass=new Material(Resources.Load<Shader>("Field/Hothouse"));
-                    var panes=MeshObject(Shape("Landmark","_Panes").sharedMesh,greenhouseGlass,"Greenhouse panes",parent);
-                    panes.SetPositionAndRotation(at,rotation);
-                    panes.localScale=scale;
-                    panes.GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
-                }
-                if (species=="Landmark")
-                {
-                    var rotor=MeshObject(Shape("Landmark","_Sails").sharedMesh,kind.Material,"Mill sails",parent);
-                    rotor.position=at+rotation*new Vector3(0,7.93f,-3.16f)*p.size;
-                    rotor.localScale=scale;
-                    mills.Add((rotor,rotation));
-                }
-                if (p.model != "Utility") continue;
-                Vector3 anchor = at+Vector3.up*7.33f;
-                if (previous != Vector3.zero)
-                {
-                    for (int side=-1; side<=1; side+=2)
-                    for (int j=0; j<8; ++j)
-                    for (int end=0; end<2; ++end)
-                    {
-                        float t = (j+end)*.125f;
-                        line.Add(Vector3.Lerp(previous,anchor,t) + rotation*Vector3.right*side - Vector3.up*(3.38f*t*(1-t)));
-                    }
-                }
-                previous = anchor;
             }
-            cables = new Mesh {name = "Overhead wire"};
-            cables.SetVertices(line);
-            var ids = new int[line.Count];
-            var wire = new Color32[line.Count];
-            for (int i=0; i<ids.Length; i++) { ids[i]=i; wire[i]=new Color32(21,22,21,165); }
-            cables.colors32 = wire;
-            cables.SetIndices(ids,MeshTopology.Lines,0);
-            cablePaint = new Material(Resources.Load<Shader>("Field/Orders"));
-            MeshObject(cables,cablePaint,"Service lines",parent).GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
             foreach (var kind in kinds.Values)
             {
                 kind.Visible=new Matrix4x4[kind.Count];
@@ -465,42 +380,6 @@ namespace Siltline
 
         static Vector2Int Chunk(Vector2 p) => Vector2Int.FloorToInt(p/Size);
 
-        internal static Mesh RiverMesh(Battlefield field)
-        {
-            const int apron=ApronRows*Size, columns=25;
-            int rows=field.Height+2*apron+1;
-            var positions=new Vector3[rows*columns];
-            var flow=new Vector4[rows*columns];
-            for (int i=0;i<rows;++i)
-            {
-                int z=i-apron;
-                int row=Mathf.Clamp(z,0,field.Height);
-                float x=field.Layout.middle[row], width=field.Layout.halfWidth[row];
-                // The current runs towards smaller z. Turbulence starts just
-                // upstream of the deck, then trails past the second pier.
-                float wake=0;
-                foreach (int crossing in field.Layout.bridges)
-                {
-                    float downstream=crossing-z;
-                    float fade=Mathf.InverseLerp(3,downstream<0 ? 5 : 11,Mathf.Abs(downstream));
-                    wake=Mathf.Max(wake,Mathf.SmoothStep(1,0,fade));
-                }
-                for(int c=0;c<columns;c++)
-                {
-                    int k=i*columns+c;
-                    float across=(2f*c/(columns-1)-1)*(width+1.28f);
-                    positions[k]=new Vector3(x+across,0,z);
-                    // Keep depth in metres, independent of the ripple distortion.
-                    float depth=Mathf.Max(0,-field.Bed(new Vector2(x+across,row)));
-                    float u=across+.17f*Mathf.Sin(z*.63f+across*.81f);
-                    flow[k]=new Vector4(u,depth,wake,across);
-                }
-            }
-            var mesh=new Mesh { name="River channel", vertices=positions, triangles=Triangles(columns-1,rows-1) };
-            mesh.SetUVs(0,flow);
-            return mesh;
-        }
-
         static string Species(Vale.Prop p) => string.IsNullOrEmpty(p.variety) ? p.model : p.variety;
 
         // The original and its cheaper levels share a material and a pivot.
@@ -527,101 +406,6 @@ namespace Siltline
             obj.GetComponent<MeshFilter>().sharedMesh = mesh;
             obj.GetComponent<MeshRenderer>().sharedMaterial = mat;
             return obj.transform;
-        }
-
-        // Roads are baked from the district splines. Stamp only the paths
-        // that depend on camp and door positions onto the metre grid.
-        Color32[] winterWear;
-        int WearStride => field.Width+1;
-        void PackSnow()
-        {
-            winterWear=new Color32[WearStride*(field.Height+1)];
-            // Compacted snow under both camps, with paired wheel tracks
-            // turning in from the freight spur and a footpath to the stores.
-            for (int i=0;i<field.Layout.Armies;i++)
-            {
-                int team=MatchRules.SideAt(i);
-                int side=System.Math.Sign(team);
-                var yard=Skirmish.Home(field.Layout,team);
-                float approach=yard.y<field.Height*.5f ? -1 : 1;
-                for (int z=-10;z<=10;z++)
-                for (int x=-12;x<=12;x++)
-                {
-                    float distance=new Vector2(x*.85f,z).magnitude;
-                    float wear=Mathf.InverseLerp(10,5,distance+.7f*Mathf.Sin(x*.93f+z*.62f));
-                    winterWear[((int)yard.y+z)*WearStride+(int)yard.x+x].a=(byte)(wear*143);
-                }
-                for (int k=0;k<=48;k++)
-                {
-                    float t=k/48f;
-                    float turn=t*Mathf.PI*.5f;
-                    for (int wheel=-1;wheel<=1;wheel+=2)
-                    {
-                        float r=6+wheel*.96f;
-                        Wear(yard+new Vector2(-side*(4+r*Mathf.Cos(turn)),approach*(13-r*Mathf.Sin(turn))));
-                    }
-                    Wear(yard+new Vector2(-8+11*t,2-10*t));
-                }
-            }
-            if (field.Layout.Id==District.Frostmill)
-            {
-                // The station survey adds these streets after the district
-                // bake. Blend their ploughed edges into the spline network.
-                foreach (var street in Vale.Streets)
-                for (int z=street.yMin;z<=street.yMax;z++)
-                for (int x=street.xMin;x<=street.xMax;x++)
-                {
-                    bool edge=x==street.xMin || x==street.xMax || z==street.yMin || z==street.yMax;
-                    ref var wear=ref winterWear[z*WearStride+x];
-                    wear.b=(byte)Mathf.Max(wear.b,edge ? 101 : 192);
-                }
-                // Forklift lanes between the log deck and lumber, and the
-                // lorry's curved approach from the market road. Visual only.
-                for (int side=-1;side<=1;side+=2)
-                {
-                    for (int i=0;i<48;i++)
-                    {
-                        float t=i/47f;
-                        Wear(new Vector2(97+14*t,173.65f+side*.81f+.35f*Mathf.Sin(4*t)));
-                        Wear(new Vector2(111+17*t,176.5f+side*.92f+1.2f*Mathf.Sin(3.14f*t)));
-                        // Store doors to the riverside road, turning around the
-                        // warehouse corners rather than crossing its footprint.
-                        float bend=t*Mathf.PI*.5f;
-                        Wear(Vale.BondStore+new Vector2(4*(1-Mathf.Cos(bend)),
-                             side*(3.8f+2.7f*Mathf.Sin(bend))));
-                        Wear(Vale.BondStore+new Vector2(-4*t,side*(3.8f+.91f*Mathf.Sin(t*Mathf.PI))));
-                    }
-                }
-            }
-            foreach (var house in field.Structures)
-            {
-                var door=house.Door;
-                float best=12*12;
-                var end=door;
-                for (int j=-12;j<=12;j++)
-                for (int i=-12;i<=12;i++)
-                {
-                    var p=door+new Vector2(i,j);
-                    if (i*i+j*j>=best || !field.OnRoad(p) ||
-                        !field.Routes.OpenSegment(door,p,Travel.Foot)) continue;
-                    best=i*i+j*j;
-                    end=p;
-                }
-                if (end==door) continue;
-                int steps=Mathf.CeilToInt(Mathf.Sqrt(best)*2);
-                for (int k=0;k<=steps;k++) Wear(Vector2.Lerp(door,end,(float)k/steps));
-            }
-            void Wear(Vector2 p)
-            {
-                int left=(int)p.x,bottom=(int)p.y;
-                for (int z=bottom;z<=bottom+1;z++)
-                for (int x=left;x<=left+1;x++)
-                {
-                    int index=z*WearStride+x;
-                    int wear=Mathf.RoundToInt(255*Mathf.Clamp01(1.25f-Vector2.Distance(p,new Vector2(x,z))));
-                    winterWear[index].a=(byte)Mathf.Max(winterWear[index].a,wear);
-                }
-            }
         }
 
         internal static float RootHeight(Battlefield field,Vector2 p,float offset=0) => field.RootHeight(p,offset);
@@ -778,8 +562,7 @@ namespace Siltline
                 ref var vertex=ref vertices[i];
                 vertex.Position = p.World(heights[c]);
                 vertex.Normal = new Vector3(heights[c-1]-heights[c+1],2,heights[c-span]-heights[c+span]).normalized;
-                vertex.Mask = winterWear!=null && p.x>=0 && p.x<=field.Width && p.y>=0 && p.y<=field.Height
-                    ? winterWear[(int)p.y*WearStride+(int)p.x] : default;
+                vertex.Mask=default;
                 if (!patch.Fine) continue;
                 if (x>x0) Midpoint(i-1,1);
                 if (z>z0) Midpoint(i-side,side);
@@ -796,13 +579,13 @@ namespace Siltline
                 ref readonly var b=ref vertices[i+offset];
                 point.Position=(a.Position+b.Position)*.5f;
                 point.Normal=(a.Normal+b.Normal)*.5f;
-                point.Mask=winterWear==null ? default : Color32.Lerp(a.Mask,b.Mask,.5f);
+                point.Mask=default;
             }
         }
 
         static byte SoilMask(float weight) => (byte)(Mathf.Clamp01(weight*.88f)*255+.5f);
 
-        // Use the same encoded corner colours that the snow shader interpolates.
+        // Use the same encoded corner colours that the ground shader interpolates.
         internal static bool BareSoil(Battlefield field,Vector2 p)
         {
             var (a,b,c,w)=Battlefield.SurveyFace(p,2);
@@ -1035,14 +818,10 @@ namespace Siltline
                 turf.SetTexture("_ClearedCrowns",clearedCrowns);
             }
             var cleared=clearedCrowns.GetPixelData<byte>(0);
-            // snow_cover stamps a two-metre radius at unit scale. Rounding
-            // that radius out to whole cells erases neighbouring firs too.
-            float radius=field.Layout.Winter ? 2*prop.size :
-                Mathf.CeilToInt(prop.size*(prop.variety=="Willow" ? 3.4f : 2.8f));
-            int r=Mathf.CeilToInt(radius);
+            int r=Mathf.CeilToInt(prop.size*(prop.variety=="Willow" ? 3.4f : 2.8f));
             for (int z=Mathf.Max(0,(int)at.y-r);z<=Mathf.Min(field.Height-1,(int)at.y+r);z++)
             for (int x=Mathf.Max(0,(int)at.x-r);x<=Mathf.Min(field.Width-1,(int)at.x+r);x++)
-                if ((new Vector2(x+.5f,z+.5f)-at).sqrMagnitude<=radius*radius) cleared[z*field.Width+x]=255;
+                if ((new Vector2(x+.5f,z+.5f)-at).sqrMagnitude<=r*r) cleared[z*field.Width+x]=255;
             crownsChanged=true;
         }
 
@@ -1051,20 +830,6 @@ namespace Siltline
             if (!crownsChanged) return;
             clearedCrowns.Apply(false,false);
             crownsChanged=false;
-        }
-
-        // Nested paths keep the pair apart even as they round the bend.
-        void Swim(Transform bird,int ripple,float angle,float radius)
-        {
-            float s=Mathf.Sin(angle), c=Mathf.Cos(angle);
-            float z=226+radius*s;
-            var bank=field.Layout.middle;
-            int row=(int)z;
-            float x=Mathf.Lerp(bank[row],bank[row+1],z-row)+radius*.38f*c;
-            float slope=(bank[row+1]-bank[row-1])*.5f;
-            var dir=new Vector3(slope*c-.38f*s,0,c).normalized;
-            bird.SetPositionAndRotation(new Vector3(x,.022f*Mathf.Sin(angle*23),z),Quaternion.LookRotation(dir));
-            water.SetVector(ripple,new Vector4(x,z,dir.x,dir.z));
         }
 
         void CollectFalls(float size,float tick)
@@ -1134,14 +899,6 @@ namespace Siltline
             pose.m11*=up;
         }
 
-        // The scans already contain fine shading. Fade their extra surface
-        // tilt as a pixel grows from a grain of gravel to several centimetres.
-        internal static float PowderRelief(float size,float pixelHeight)
-        {
-            float pixel=2*size/Mathf.Max(1,pixelHeight);
-            return Mathf.SmoothStep(.55f,0,Mathf.InverseLerp(.008f,.075f,pixel));
-        }
-
         public void Render(Camera camera,float phase,float tick,Skirmish game)
         {
             for (int i=gusts.Count-1;i>=0;--i)
@@ -1161,24 +918,6 @@ namespace Siltline
             Timings.Lap(Timings.Part.Trenches,rebuilt);
             float size=camera.orthographicSize, detail=size/DrawDistance;
             UpdateVisibility(camera,size,detail);
-            if (Snow!=null)
-            {
-                // The ground is drawn at the pipeline's render scale, so each
-                // drawn pixel covers more ground than a screen pixel.
-                var pipeline=UniversalRenderPipeline.asset;
-                float pixels=camera.pixelHeight*(pipeline?pipeline.renderScale:1);
-                if (size!=snowView.size || pixels!=snowView.pixels)
-                {
-                    turf.SetFloat(PowderWeight,PowderRelief(size,pixels));
-                    // Keep prints clear through four default wheel steps out
-                    // from opening. Groove tilt softens sooner than colour.
-                    float contact=Mathf.SmoothStep(0,1,Mathf.InverseLerp(52,44,size));
-                    float groove=Mathf.SmoothStep(1,0,Mathf.InverseLerp(18,68,size));
-                    turf.SetVector(ContactWeight,new Vector4(contact,groove,0,0));
-                    snowView=(size,pixels,contact>0);
-                }
-                Snow.View(planes,snowView.showPrints);
-            }
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
             // Terrain chunks include a generous tree-shadow margin. At close
@@ -1282,23 +1021,7 @@ namespace Siltline
             // Local scenery follows the field clock. Lighting can change during pause.
             if (!newTime) return;
             sceneryTime=phase;
-            if (field.Layout.Id==District.Frostmill)
-            {
-                Trenches.HarborTime(phase);
-                Trenches.LiftTime(phase);
-            }
-            if (water) water.SetFloat(RiverTime,phase);
             turf.SetFloat(FieldTime,phase);
-            foreach (var mill in mills)
-            {
-                float offset=mill.rotor.position.x;
-                mill.rotor.rotation=mill.bearing*Quaternion.Euler(0,0,phase*25+offset+4*Mathf.Sin(phase+offset));
-            }
-            if (outerSwan)
-            {
-                Swim(outerSwan,OuterRipple,phase*.097f,8.6f);
-                Swim(innerSwan,InnerRipple,phase*.097f-.14f,4.8f);
-            }
         }
 
         void DrawTrees(in RenderParams settings, Kind kind,int total,float level,float phase)
@@ -1438,18 +1161,11 @@ namespace Siltline
 
         public void Dispose()
         {
-            Shader.SetGlobalFloat("_Frostmill",0);
             Shader.SetGlobalVector("_Vale",Vector4.zero);
             if (sun && sun.cookie==cloudCover) sun.cookie=null;
             if (cloudCover) Object.Destroy(cloudCover);
             if (clearedCrowns) Object.Destroy(clearedCrowns);
-            Snow?.Dispose();
             Trenches.Dispose();
-            Object.Destroy(cablePaint);
-            Object.Destroy(cables);
-            Object.Destroy(water);
-            if (greenhouseGlass) Object.Destroy(greenhouseGlass);
-            Object.Destroy(channel);
             Object.Destroy(turf);
             foreach (var patch in tiles.Values) Object.Destroy(patch.Mesh);
         }

@@ -8,18 +8,15 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // Saved district IDs. Keep the two original choices at 0 and 1.
+    // Preserve the numeric IDs used by saved preferences and LAN settings.
     public enum District { Alder, Frostmill, DryHollow, WhiteBasin, RedSalt }
 
-    // A preview, a previous match and a new match can coexist while loading.
-    // Keep their metre grids independent. Default construction is the original survey.
     public readonly struct FieldSize
     {
-        readonly bool large;
-        public FieldSize(District district) => large=district==District.RedSalt;
+        public FieldSize(District district) { }
         public static FieldSize Standard => default;
-        public int Width => large ? 1280 : 640;
-        public int Height => large ? 1024 : 512;
+        public int Width => 1280;
+        public int Height => 1024;
         public Vector2 Center => new(Width*.5f,Height*.5f);
         public Vector2 Mirror(Vector2 p) => new(Width-p.x,Height-p.y);
         public bool Inside(Vector2 p,float margin=0) =>
@@ -54,89 +51,27 @@ namespace Siltline
         public float[] middle, halfWidth;
         public int[] bridges, levels;
         public string roads;
-        [NonSerialized] public District Id;
-        public FieldSize Size => new(Id);
-        public bool Winter => Id is District.Frostmill or District.WhiteBasin;
-        public bool OpenCountry => Id is District.DryHollow or District.WhiteBasin;
-        public bool HasRiver => middle.Length!=0;
+        public District Id { get; private set; }
+        public FieldSize Size => FieldSize.Standard;
+        public bool Winter => false;
+        public bool OpenCountry => false;
+        public bool HasRiver => false;
         public string Name => Title(Id);
-        public static string Title(District id) => id switch
-        {
-            District.Alder=>"Alder Reach", District.Frostmill=>"Frostmill",
-            District.DryHollow=>"Dry Hollow", District.WhiteBasin=>"White Basin",
-            District.RedSalt=>"Red Salt",
-            _=>throw new ArgumentOutOfRangeException(nameof(id))
-        };
-        internal static readonly Vector2 Train=new(151,155), Platform=new(150,158), Tower=new(170,158.5f);
-        internal static readonly Vector2 Quay=new(77.5f,154), BondStore=new(83.5f,154);
-        internal static readonly Vector2 LowerLift=new(305,260), LiftTower=new(334,260), UpperLift=new(365,260);
-        internal const float WharfDeck=1.32f, CraneReach=4.35f;
-        // Shared by the scenery and route grid. Dimensions are the solid
-        // objects only; leave the space beneath wires and overhangs open.
-        internal enum Fixture { Logs, Boards, Transformer, Lorry, Estate, Saloon, Stall }
-        internal static readonly (Fixture type,Vector2 at,float width,float depth,float height)[] Parcels={
-            (Fixture.Logs,new(106,171),6.2f,2.8f,1.8f),
-            (Fixture.Boards,new(107,176),6,2.1f,1.6f),
-            (Fixture.Transformer,new(109,151),2.7f,3.2f,2.8f),
-            (Fixture.Lorry,new(117,176.5f),6,2.1f,2.6f),
-            (Fixture.Estate,new(146,151.3f),4.3f,1.8f,1.52f),
-            (Fixture.Saloon,new(155,151.3f),4.3f,1.8f,1.4f),
-            (Fixture.Estate,new(174,151.3f),4.3f,1.8f,1.52f),
-            (Fixture.Stall,new(155.6f,165.2f),3.4f,1.7f,2.4f),
-            (Fixture.Stall,new(175,165.2f),3.4f,1.7f,2.4f)
-        };
-        internal static readonly Vector2[] PowerLine={
-            new(109,153.4f),new(109,161),new(110.5f,172),new(110.5f,178.5f),new(124,178.5f)
-        };
-
-        // Survey chainage (west to east), northing and finished bed height.
-        // The river span and the station throat must each be straight and level.
-        internal const int WestPier=55, EastPier=79;
-        static readonly Vector3[] survey={
-            new(0,151,1.57f),new(WestPier,174,3.45f),new(EastPier,174,3.45f),
-            new(118,161,3.86f),new(140,155,2.45f),new(161,155,2.45f),
-            new(185,155,1.48f),new(234,140,.57f),new(272,152,1.54f),
-            new(305,146,3.06f),new(344,157,1.35f),new(405,185,.72f),
-            new(444,182,2.43f),new(480,179,1.04f),new(546,153,3.7f),
-            new(596,174,4.16f),new(FieldSize.Standard.Width,170,3.2f)
-        };
-
-        internal static Vector3 Railway(float x)
-        {
-            int i=1;
-            while (i<survey.Length-1 && x>survey[i].x) ++i;
-            var a=survey[i-1];
-            var b=survey[i];
-            float t=Mathf.InverseLerp(a.x,b.x,x);
-            return new Vector3(x,Mathf.Lerp(a.z,b.z,t),Mathf.SmoothStep(a.y,b.y,t));
-        }
-
-        internal static readonly RectInt[] Streets={
-            new(139,146,48,4),new(126,160,61,4),new(162,132,4,46),
-            new(183,146,4,33),new(126,141,4,40),new(114,140,16,4),
-            new(294,258,8,4),new(347,258,14,4)
-        };
-
-        // Only the surveyed station streets have signals. The baked district
-        // roads also meet the track and get planked sleepers along the line.
-        internal const float CrossingSetback=2.5f;
-        internal static readonly RectInt[] StationCrossings=Array.FindAll(Streets,street=>
-            street.Contains(Vector2Int.FloorToInt(Railway(street.center.x).Ground())));
+        public static District Normalize(District id) => District.RedSalt;
+        public static string Title(District id) => "Red Salt";
 
         // Batch editors and grouped captures have fixed inputs for the life
         // of the process. Keep the decoded survey private. Tests legitimately
         // flatten terrain, remove props and change roads on their own copy.
-#if !SILTLINE_WATCH
         static Vale batchSurvey;
-#endif
-        public static Vale Load(bool winter=false) => Load(winter ? District.Frostmill : District.Alder);
+        public static Vale Load() => Load(District.RedSalt);
+        public static Vale Load(bool winter=false) => Load();
 
-        public static Vale Load(District id)
+        public static Vale Load(District id=District.RedSalt)
         {
-#if !SILTLINE_WATCH
+            id=Normalize(id);
             bool grouped=Application.isBatchMode && (Application.isEditor || SavedOptions.Flag("-siltline-scenarios"));
-            if (grouped && id==District.Alder) return (batchSurvey??=ReadSurvey(id)).CopySurvey();
-#endif
+            if (grouped) return (batchSurvey??=ReadSurvey(id)).CopySurvey();
             return ReadSurvey(id);
         }
 
@@ -154,31 +89,26 @@ namespace Siltline
 
         static Vale ReadSurvey(District id)
         {
-            string path=id==District.Alder ? "Field/Vale" : "Field/"+id;
+            const string path="Field/RedSalt";
+            var survey=Resources.Load<TextAsset>(path);
+            if (!survey) throw new InvalidOperationException("Missing terrain survey: "+path);
 #if SILTLINE_WATCH
-            // JsonUtility only recognizes nested Prop records registered during
-            // import. Decode with the editor's type, then run the new game code.
-            // Use the host cache only for Alder. Other districts need raw data
-            // so station and district setup run in the current assembly.
-            var data=id!=District.Alder ? JsonUtility.FromJson<Imported::Siltline.Vale>(Resources.Load<TextAsset>(path).text)
-                            : Imported::Siltline.Vale.Load();
+            // JsonUtility only recognizes nested Prop records registered during import.
+            var data=JsonUtility.FromJson<Imported::Siltline.Vale>(survey.text);
             var map=new Vale { home=data.home, relays=data.relays, middle=data.middle, halfWidth=data.halfWidth,
                 bridges=data.bridges, levels=data.levels, roads=data.roads, props=Array.ConvertAll(data.props,
                     p=>new Prop { model=p.model,variety=p.variety,x=p.x,z=p.z,size=p.size,yaw=p.yaw,radius=p.radius }) };
 #else
-            var map=JsonUtility.FromJson<Vale>(Resources.Load<TextAsset>(path).text);
+            var map=JsonUtility.FromJson<Vale>(survey.text);
 #endif
             map.Id=id;
-            if (map.levels.Length!=(map.Size.Width+1)*(map.Size.Height+1) ||
-                (map.HasRiver ? map.middle.Length!=map.Size.Height+1 : map.bridges.Length!=0 || !(map.OpenCountry || id==District.RedSalt)) ||
-                map.halfWidth.Length!=map.middle.Length)
+            if (map.levels?.Length!=(map.Size.Width+1)*(map.Size.Height+1) ||
+                map.middle?.Length!=0 || map.halfWidth?.Length!=0 || map.bridges?.Length!=0)
                 throw new InvalidOperationException("Wrong terrain dimensions in "+path);
-            if (id==District.Frostmill) map.BuildStation();
-            if (map.HasRiver) Architecture.Populate(map);
             return map;
         }
 
-        // SnowCover still contains the crowns of trees removed by the survey.
+        // Extra assembly areas also clear the shade baked into the canopy.
         internal IReadOnlyList<Prop> SurveyClearedTrees { get; private set; }
 
         // Only a multi-army match needs the two additional assembly areas.
@@ -214,132 +144,6 @@ namespace Siltline
             field.props=lots.ToArray();
             field.SurveyClearedTrees=trees;
             return field;
-        }
-
-        void BuildStation()
-        {
-            var lanes=Convert.FromBase64String(roads);
-            int stride=Size.Width+1;
-            var lots=new List<Prop>(props.Length);
-            var trees=new List<Prop>();
-            foreach (var p in props)
-            {
-                bool tree=Battlefield.Tree(p.model);
-                if ((tree || p.model=="Stone") &&
-                    ((p.x>289 && p.x<376 && Mathf.Abs(p.z-LowerLift.y)<7) ||
-                     (p.x>73 && p.x<199 && p.z>126 && p.z<182) ||
-                     Mathf.Abs(p.z-Railway(p.x).z)<4))
-                {
-                    if (tree) trees.Add(p);
-                }
-                else lots.Add(p);
-            }
-            SurveyClearedTrees=trees;
-            foreach (var street in Streets)
-            for (int z=street.yMin;z<street.yMax;z++)
-            for (int x=street.xMin;x<street.xMax;x++)
-            {
-                int i=z*Size.Width+x;
-                lanes[i>>3]|=(byte)(1<<(i&7));
-            }
-            void Lot(string model,int x,int z,int yaw)
-            {
-                bool works=model=="Hangar";
-                lots.Add(new Prop{model=model,x=x,z=z,yaw=yaw,size=1,radius=works?5.6f:3.7f});
-                int pad=works?7:4;
-                int height=levels[z*stride+x];
-                for (int j=-4;j<=4;j++)
-                for (int i=-pad;i<=pad;i++) levels[(z+j)*stride+x+i]=height;
-            }
-            // Freight sheds face the market lane. Two-storey terraces face
-            // each other across High Street, leaving a square at its bend.
-            Lot("Hangar",118,153,-90);
-            Lot("Hangar",118,169,-90);
-            Lot("Mill",150,141,180);
-            Lot("Farm",158,141,180);
-            Lot("Farm",171,141,180);
-            Lot("Mill",179,142,180);
-            Lot("Farm",136,169,90);
-            Lot("Mill",120,135,180);
-            Lot("Barn",193,167,90);
-            Lot("Mill",144,169,0);
-            Lot("Farm",152,169,0);
-            Lot("Farm",171,169,0);
-            Lot("Mill",179,169,0);
-            // The square and market have their own footprints. Keep the
-            // roadside firs in the normal, clearable growth index.
-            lots.Add(new Prop{model="Landmark",variety="ClockHall",x=159,z=169,yaw=0,size=.85f,radius=3});
-            // A level rail bed between the two road crossings. Feather
-            // the embankment to meet the original grade at both ends.
-            for (int z=151;z<=160;z++)
-            for (int x=136;x<=165;x++)
-            {
-                int i=z*stride+x;
-                float fade=Mathf.Min(Mathf.InverseLerp(136,141,x),Mathf.InverseLerp(165,160,x))*
-                    Mathf.Min(Mathf.InverseLerp(151,154,z),Mathf.InverseLerp(160,159,z));
-                levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],245,fade));
-            }
-            // Feather cuttings and embankments into the same height grid
-            // used for walking and construction. Leave the river bed intact.
-            for (int x=0;x<=Size.Width;x++)
-            {
-                if (x>WestPier && x<EastPier) continue;
-                var rail=Railway(x);
-                for (int z=Mathf.FloorToInt(rail.z)-6;z<=rail.z+6;z++)
-                {
-                    int i=z*stride+x;
-                    float weight=Mathf.InverseLerp(6,2.1f,Mathf.Abs(z-rail.z));
-                    levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],rail.y*100,weight));
-                }
-            }
-            // Match the warehouse sill to the apron without raising the
-            // riverbed beneath the jetty or disturbing the road to the east.
-            for (int z=148;z<=160;z++)
-            for (int x=77;x<=87;x++)
-            {
-                int i=z*stride+x;
-                float w=Mathf.Min(Mathf.Clamp01((x-77)*.5f),Mathf.Clamp01((87-x)*.5f));
-                w*=Mathf.Clamp01((6-Mathf.Abs(z-154))*.5f);
-                levels[i]=Mathf.RoundToInt(Mathf.Lerp(levels[i],WharfDeck*100,w));
-                if (x<=80) levels[i]=Mathf.Min(levels[i],Mathf.RoundToInt((WharfDeck-.16f)*100));
-            }
-            foreach (var terminal in new[]{LowerLift,UpperLift})
-            {
-                int cx=(int)terminal.x,cz=(int)terminal.y;
-                int height=levels[cz*stride+cx];
-                for (int j=-6;j<=6;j++)
-                for (int i=-6;i<=6;i++)
-                {
-                    int index=(cz+j)*stride+cx+i;
-                    float blend=Mathf.InverseLerp(6,4,Mathf.Max(Mathf.Abs(i),Mathf.Abs(j)));
-                    levels[index]=Mathf.RoundToInt(Mathf.Lerp(levels[index],height,blend));
-                }
-            }
-            lots.Add(new Prop{model="Stores",x=112,z=158,yaw=-90,size=1,radius=1.7f});
-            lots.Add(new Prop{model="Waypost",variety="Fingerpost",x=166.8f,z=150.7f,size=1,radius=-1});
-            lots.Add(new Prop{model="Waypost",x=140,z=163,size=1,radius=-1});
-            void Fir(float x,float z,float size) => lots.Add(new Prop{
-                model="Fir0",variety="Spruce",x=x,z=z,size=size,yaw=x*17%360
-            });
-            Fir(143,143,.9f);
-            Fir(141,151.8f,.76f);
-            Fir(160,159,.95f);
-            Fir(168.5f,144,.68f);
-            Fir(179.4f,151.6f,.82f);
-            Fir(147.8f,165.5f,.72f);
-            Fir(167.5f,165.4f,.88f);
-            Fir(123,164,.81f);
-            Fir(112,165,.67f);
-            foreach (var lot in Parcels)
-            {
-                int cx=Mathf.RoundToInt(lot.at.x),cz=Mathf.RoundToInt(lot.at.y);
-                int h=levels[cz*stride+cx];
-                for (int z=Mathf.FloorToInt(lot.at.y-lot.depth*.5f);z<=Mathf.CeilToInt(lot.at.y+lot.depth*.5f);z++)
-                for (int x=Mathf.FloorToInt(lot.at.x-lot.width*.5f);x<=Mathf.CeilToInt(lot.at.x+lot.width*.5f);x++)
-                    levels[z*stride+x]=h;
-            }
-            props=lots.ToArray();
-            roads=Convert.ToBase64String(lanes);
         }
     }
 
@@ -541,14 +345,12 @@ namespace Siltline
         readonly byte[] roads;
         int Stride => Width+1;
         readonly float[] surface;
-        // The highest the ground can stand anywhere in each one-metre cell: its
-        // highest corner or a bridge deck, plus the most a trench's spoil
-        // raises it. A sight line above it needs no exact height there.
+        // The highest corner plus the most a trench's spoil raises it.
+        // A sight line above this bound needs no exact height in the cell.
         const float Spoil = .23f;
         const int TileShift=2, TileSize=1<<TileShift;
         readonly bool[] dugTiles;
         readonly float[] tileTops;
-        readonly bool[] crossingRows;
         readonly int tileColumns;
         int Tile(int x,int z) => (z>>TileShift)*tileColumns+(x>>TileShift);
 
@@ -584,47 +386,23 @@ namespace Siltline
             surface=new float[Stride*(Height+1)];
             dugTiles=new bool[tileCount];
             tileTops=new float[tileCount];
-            crossingRows=new bool[Height];
             brush=new float[Width * 2 + 1, Height * 2 + 1];
-            foreach (int bridge in layout.bridges)
-                for (int row=Mathf.Max(0,bridge-5);row<=Mathf.Min(Height-1,bridge+4);row++)
-                    crossingRows[row]=true;
             if (!string.IsNullOrEmpty(layout.roads))
             {
                 roads=Convert.FromBase64String(layout.roads);
                 if (roads.Length!=(Width*Height+7)/8) throw new ArgumentException("Road mask does not match the battlefield");
             }
-            for (int z = 0; z <= Height; ++z)
-            for (int x = 0; x <= Width; ++x)
-            {
-                surface[z*Stride+x] = layout.levels[z*Stride+x]*.01f;
-                if (x>=Width || z>=Height || !layout.HasRiver) continue;
-                var point=new Vector2(x+.5f,z+.5f);
-                float bank=Shore(point);
-                // Side rails continue over dry land. Enter a bridge via its
-                // ends, not through the truss just before the waterline.
-                if ((bank<.52f || Bridge(point,3.75f)) && !Bridge(point,2.5f))
-                    Routes.Block(point,.51f,Travel.Foot);
-                if ((bank<1.24f || Bridge(point,4.5f)) && !Bridge(point,1.75f))
-                    Routes.Block(point,.51f,Travel.Wheel);
-            }
+            for (int i=0;i<surface.Length;i++) surface[i]=layout.levels[i]*.01f;
             for (int z = 0; z < Height; ++z)
             for (int x = 0; x < Width; ++x)
             {
                 int i=z*Stride+x;
                 float high = Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]));
                 // Gradient of the bilinear ground at the cell centre. A
-                // surfaced road or a level bridge replaces the soil below.
+                // surfaced road replaces the soil below.
                 float dx=surface[i+1]-surface[i]+surface[i+Stride+1]-surface[i+Stride];
                 float dz=surface[i+Stride]-surface[i]+surface[i+Stride+1]-surface[i+1];
-                if (dx*dx+dz*dz>4*.32f*.32f)
-                {
-                    var point=new Vector2(x+.5f,z+.5f);
-                    if (!OnRoad(point) && !Bridge(point)) Routes.Steep(x,z);
-                }
-                foreach (int crossing in layout.bridges)
-                    if (Mathf.Abs(z+.5f-crossing)<BridgeWidth+.5f && Mathf.Abs(x+.5f-layout.middle[crossing])<=BridgeReach+.5f)
-                        high = Mathf.Max(high,DeckHeight);
+                if (dx*dx+dz*dz>4*.32f*.32f && !OnRoad(new Vector2(x+.5f,z+.5f))) Routes.Steep(x,z);
                 sight[z*Width+x] = new SightCell(high+Spoil);
             }
             BlockSite(layout.home, 6);
@@ -634,23 +412,6 @@ namespace Siltline
             BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
             BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
             for (int i=0;i<layout.relays.Length;i++) BlockSite(layout.relays[i],3.6f,footprint:i==0 || i==2);
-            if (layout.Id==District.Frostmill)
-            {
-                BlockRect(Vale.Train,0,18,2.6f,4);
-                BlockRect(Vale.Platform,0,13,2.6f,4.4f);
-                BlockSite(Vale.Tower,2.45f,11);
-                BlockRect(Vale.Quay,0,5,12,1.65f);
-                BlockSite(Vale.Quay,1.15f,7);
-                BlockRect(Vale.BondStore,0,4.8f,7.6f,4.8f);
-                BlockRect(Vale.LowerLift,0,7,8,9);
-                BlockRect(Vale.UpperLift,0,7,8,9);
-                BlockSite(Vale.LiftTower,1.24f,10);
-                foreach (var lot in Vale.Parcels)
-                    BlockRect(lot.at,0,lot.width,lot.depth,lot.height);
-                foreach (var pole in Vale.PowerLine) BlockSite(pole,.18f,7.6f);
-                // The high span is rail-only, not another road bridge.
-                BlockRect(Vale.Railway(67).Ground(),0,Vale.EastPier-Vale.WestPier,3.8f,4);
-            }
             var enterable = new List<Vale.Prop>();
             foreach (var prop in layout.props)
             {
@@ -673,9 +434,8 @@ namespace Siltline
                 BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size);
             }
             // The two search sites stand on the outer relays.
-            bool desert=layout.Id==District.RedSalt;
-            Structures.Add(new Structure(0,"Farm",desert ? "Well House" : "Orchard",layout.relays[0],12,3.6f,Routes));
-            Structures.Add(new Structure(1,"Mill",desert ? "Salt Works" : "Sawmill",layout.relays[2],-34,3.6f,Routes));
+            Structures.Add(new Structure(0,"Farm","Well House",layout.relays[0],12,3.6f,Routes));
+            Structures.Add(new Structure(1,"Mill","Salt Works",layout.relays[2],-34,3.6f,Routes));
             foreach (var prop in enterable)
             {
                 Structures.Add(new Structure(Structures.Count,prop.model,null,
@@ -686,7 +446,7 @@ namespace Siltline
             // Give each route the same inward-facing start on its own apron.
             aprons=new Vector2[layout.Armies];
             var apron=layout.home;
-            if (!layout.HasRiver) apron+=(Size.Mirror(apron)-apron).normalized*8;
+            apron+=(Size.Mirror(apron)-apron).normalized*8;
             Routes.Nearest(apron,Travel.Foot,out aprons[0]);
             Routes.Nearest(Size.Mirror(apron),Travel.Foot,out aprons[1]);
             for (int i=2;i<aprons.Length;i++)
@@ -1151,7 +911,7 @@ namespace Siltline
             shelter=floor=false;
             if (!Routes.Free(p,Travel.Foot) || RailInside(p)) return false;
             shelter=Sheltered(p,out floor);
-            return shelter ? floor || CutWeight(p)<=1.09f : NearBarrier(p) && Shore(p)>1.8f;
+            return shelter ? floor || CutWeight(p)<=1.09f : NearBarrier(p);
         }
 
         internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
@@ -1611,24 +1371,14 @@ namespace Siltline
                     if (cell.Ceiling>low)
                     {
                         // The bed is bilinear within a metre, the trench brush within
-                        // half a metre. A bridge replaces the bed only inside its deck.
+                        // half a metre.
                         void Split(double t) { if (t>enter && t<leave) leave=t; }
                         if (cut)
                         {
                             Split(halfX);
                             Split(halfZ);
                         }
-                        if (crossingRows[z])
-                            foreach (int row in Layout.bridges)
-                            {
-                                double center=Layout.middle[row];
-                                Split(CrossX(center-BridgeReach));
-                                Split(CrossX(center+BridgeReach));
-                                Split(CrossZ(row-BridgeWidth));
-                                Split(CrossZ(row+BridgeWidth));
-                            }
-                        bool deck=crossingRows[z] && Bridge(Point((enter+leave)*.5));
-                        if (!ClearGround(enter,leave,cut,deck)) return false;
+                        if (!ClearGround(enter,leave,cut)) return false;
                     }
                     if (leave==stop) return true;
                     enter=leave;
@@ -1637,15 +1387,15 @@ namespace Siltline
                 return true;
             }
 
-            bool ClearGround(double lo,double hi,bool cut,bool deck)
+            bool ClearGround(double lo,double hi,bool cut)
             {
                 double mid=(lo+hi)*.5;
                 var p=Point(lo);
                 var q=Point(mid);
                 var r=Point(hi);
-                double left=HeightAt(lo)-(deck ? DeckHeight : Bed(p));
-                double middle=HeightAt(mid)-(deck ? DeckHeight : Bed(q));
-                double right=HeightAt(hi)-(deck ? DeckHeight : Bed(r));
+                double left=HeightAt(lo)-Bed(p);
+                double middle=HeightAt(mid)-Bed(q);
+                double right=HeightAt(hi)-Bed(r);
                 double gap=Minimum(left,middle,right);
                 if (!cut || gap>=Spoil) return gap>=0;
                 // Even at full depth the boards bound every point on this interval.
@@ -1657,7 +1407,7 @@ namespace Siltline
                 if (left<Deformation(u) || middle<Deformation(v) || right<Deformation(w)) return false;
                 float peak=Mathf.Clamp(SpoilCrest,(float)Minimum(u,v,w),(float)-Minimum(-u,-v,-w));
                 if (gap>=Deformation(peak) || p.Equals(q) || q.Equals(r)) return true;
-                return ClearGround(lo,mid,true,deck) && ClearGround(mid,hi,true,deck);
+                return ClearGround(lo,mid,true) && ClearGround(mid,hi,true);
             }
         }
 
@@ -1675,32 +1425,15 @@ namespace Siltline
             return t*t*(3-2*t);
         }
 
-        public float Shore(Vector2 p)
-        {
-            if (!Layout.HasRiver) return float.PositiveInfinity;
-            float z=Mathf.Clamp(p.y,0,Height);
-            int i=Mathf.Min((int)z,Height-1);
-            return Mathf.Abs(p.x-Mathf.Lerp(Layout.middle[i],Layout.middle[i+1],z-i))
-                 - Mathf.Lerp(Layout.halfWidth[i],Layout.halfWidth[i+1],z-i);
-        }
-
-        const float BridgeWidth=3.25f, BridgeReach=11.8f;
-        public bool Bridge(Vector2 p,float width = BridgeWidth)
-        {
-            if (width<=5 && p.y>=0 && p.y<Height && !crossingRows[(int)p.y]) return false;
-            foreach (int crossing in Layout.bridges)
-                if (Mathf.Abs(p.y-crossing)<width && Mathf.Abs(p.x-Layout.middle[crossing])<=BridgeReach)
-                    return true;
-            return false;
-        }
-
-        public bool PassableGoal(Vector2 p, Travel mode) =>
-            Size.Inside(p) && (Shore(p)>.28f || Bridge(p));
+        // Contact and order callers share these dry-ground answers.
+        public float Shore(Vector2 p) => float.PositiveInfinity;
+        public bool Bridge(Vector2 p,float width=3.25f) => false;
+        public bool PassableGoal(Vector2 p, Travel mode) => Size.Inside(p);
 
         // Scenery sits on one of the two survey triangles, even when a nearby
         // cut subdivides it. The bilinear bed can leave roots hanging on ridges.
         internal float RootHeight(Vector2 p,float offset=0) =>
-            Bridge(p) ? DeckHeight+offset : SurveyHeight(p)+ProfileOffset(p,offset);
+            SurveyHeight(p)+ProfileOffset(p,offset);
 
         // Barycentric coordinates on the same descending diagonal as Triangles.
         internal static (Vector2 a,Vector2 b,Vector2 c,Vector3 weights) SurveyFace(Vector2 p,int scale)
@@ -1745,7 +1478,7 @@ namespace Siltline
             return depth;
         }
 
-        public float Natural(Vector2 p) => Bridge(p) ? DeckHeight : Bed(p);
+        public float Natural(Vector2 p) => Bed(p);
 
         public float Bed(Vector2 p)
         {
@@ -1872,8 +1605,7 @@ namespace Siltline
             {
                 if (x*x+z*z > radius*radius) continue;
                 Vector2 q = p + new Vector2(x,z);
-                if (!Routes.Free(q,Travel.Foot) || Rail(q) || CutWeight(q)>.45f ||
-                    Shore(q)<1.48f || Bridge(q,4)) return false;
+                if (!Routes.Free(q,Travel.Foot) || Rail(q) || CutWeight(q)>.45f) return false;
             }
             return true;
         }

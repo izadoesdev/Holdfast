@@ -41,7 +41,6 @@ Shader "Siltline/Glazed atlas"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
             #include "ReflectedSky.hlsl"
             #include "Sight.hlsl"
-            float _Frostmill;
 
             #if defined(_VEHICLES) || defined(_UNIFORM)
             void Weather(inout SurfaceData surface, half down, half3 normalWS, bool fabric, bool rubber)
@@ -234,29 +233,17 @@ Shader "Siltline/Glazed atlas"
                     #if defined(_VILLAGE)
                     // A few occupied rooms glow behind the glass. Key the
                     // lights to the house, not the camera or frame clock.
-                    if (_Frostmill>0 || _FieldSky.w>0)
+                    if (_FieldSky.w>0)
                     {
                         float2 house=TransformObjectToWorld(float3(0,0,0)).xz;
                         half seed=frac(dot(house,float2(.239,.387)));
                         half lamps=smoothstep(.08+.53*seed,.44+.53*seed,_FieldSky.w);
-                        half lit=max(_Frostmill*step(.47,seed),lamps*(.65+1.55*seed));
+                        half lit=lamps*(.65+1.55*seed);
                         half2 edge=min(pane,1-pane);
                         surface.emission+=half3(.81,.35,.076)*lit*smoothstep(.01,.18,min(edge.x,edge.y));
                     }
                     #endif
                 }
-                #if defined(_VILLAGE)
-                else if (_Frostmill>0)
-                {
-                    // Snow catches on pitched roofs, not the flat interior
-                    // floors exposed when inspecting an occupied building.
-                    half pitch=normalize(input.normalWS).y;
-                    half cap=smoothstep(.45,.78,pitch)*(1-smoothstep(.97,.999,pitch));
-                    half fleck=saturate(surface.albedo.g*1.9);
-                    surface.albedo=lerp(surface.albedo,half3(.62,.73,.82)*(.81+.32*fleck),cap);
-                    surface.smoothness=lerp(surface.smoothness,.19,cap);
-                }
-                #endif
                 #if defined(_VEHICLES) || defined(_UNIFORM)
                 // Widen highlights only where the normals vary within a pixel.
                 surface.smoothness=GeometricNormalFiltering(surface.smoothness,data.normalWS,.14,.16);

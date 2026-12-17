@@ -25,7 +25,6 @@ Shader "Siltline/Alder River"
             #include "Sight.hlsl"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             float _RiverTime;
-            float _Frostmill;
             float4 _OuterRipple, _InnerRipple;
 
             half Ripple(float2 delta,float2 motion,half wave)
@@ -100,9 +99,8 @@ Shader "Siltline/Alder River"
                 // Only submerged gravel refracts. Warm silt falls away first
                 // as the optical path lengthens over a shoal into open water.
                 half bed=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,(xy+tilt*min(depth,1.2))/4.63).g;
-                half3 stones=lerp(half3(.247,.265,.155),half3(.182,.224,.214),_Frostmill)
-                    *(.68+1.26*bed);
-                half3 deep=lerp(half3(.021,.101,.131),half3(.024,.091,.137),_Frostmill);
+                half3 stones=half3(.247,.265,.155)*(.68+1.26*bed);
+                half3 deep=half3(.021,.101,.131);
                 half3 transmission=exp2(-depth*v.bedPath*half3(1.63,.65,.89));
                 half3 water=lerp(deep,stones,transmission);
                 half glint=smoothstep(.38,.61,wave);
@@ -178,23 +176,6 @@ Shader "Siltline/Alder River"
                 half sheen=(.22+.78*nearWater)*v.sunPath*(1-bank);
                 water+=l.color*.31*light*(glint*glint*(.21+.24*nearWater+1.12*sheen)
                     +sheen*.13*smoothstep(.17,.5,wave));
-                if (_Frostmill>0)
-                {
-                    // Still shelf ice hugs the shallow bed. Keep the water
-                    // around the working quay and the deep channel open.
-                    // Use two fixed channels for the lip and trapped snow.
-                    // A passing wave can distort the bed, never the ice.
-                    half2 grit=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,xy/2.81).rb;
-                    half edge=depth+.28*(grit.x-.21)+.11*(grit.y-.29);
-                    half lip=max(.0225,.5*fwidth(edge));
-                    half shelf=(1-smoothstep(.2125-lip,.2125+lip,edge))*smoothstep(1.3,3.1,abs(v.flow.w));
-                    float2 quay=abs(xy-float2(74,154))-float2(2,5);
-                    shelf*=smoothstep(0,1.8,max(quay.x,quay.y));
-                    half rim=smoothstep(.09,.2,edge);
-                    half3 ice=lerp(half3(.56,.7,.82),half3(.21,.4,.54),rim);
-                    ice*=.71+.47*grit.y+.25*grit.x;
-                    water=lerp(water,ice*fill,shelf);
-                }
                 water=GroundShade(water,v.world.xz);
                 return half4(ValleyMist(MixFog(water,v.fog),v.world),1);
             }

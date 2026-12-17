@@ -15,9 +15,9 @@ namespace Siltline.Editor
     {
         const int Minutes = 4;
 
-        public static string Run(District district=District.Alder)
+        public static string Run()
         {
-            var vale = Vale.Load(district);
+            var vale = Vale.Load();
             ReportSnapshots(vale);
             // Mono first compiles the trench index dictionaries about 90 seconds
             // into this battle. Exercise them and the commanders on a separate
@@ -27,10 +27,8 @@ namespace Siltline.Editor
             for (int i = 0; i < 2*60*Production.TicksPerSecond; ++i) warm.Tick();
             var game = new Skirmish(vale);
             var focus=game.StageWorst(12);
-            if (district==District.RedSalt)
-                Require(focus==game.Map.Size.Center,"Red Salt load missed Salt Market");
-            return Measure(game,Minutes*60*Production.TicksPerSecond,
-                district==District.Alder ? "worst case" : vale.Name+" worst case");
+            Require(focus==game.Map.Size.Center,"Red Salt load missed Salt Market");
+            return Measure(game,Minutes*60*Production.TicksPerSecond,vale.Name+" worst case");
         }
 
         // At home in Versus neither crew receives orders or sees the other.

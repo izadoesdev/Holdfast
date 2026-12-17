@@ -180,7 +180,7 @@ namespace Siltline.Editor
 
             // The group walks out of range of both depots. The truck has to
             // reload and follow its new position without replacing that order.
-            var team=game.StageCheck(1,Role.Scout,center);
+            var team=game.StageCheck(1,Role.Line,center);
             var group=SupplyChecks.EmptyGroup(game,team);
             error=game.AssignSupply(truck,source,target:group);
             if (error!=null) throw new InvalidOperationException(error);
@@ -188,11 +188,11 @@ namespace Siltline.Editor
             if (game.AssignSupply(truck,source,source)==null || line!=game.SupplyFor(truck))
                 throw new InvalidOperationException("Rejected order replaced a working supply line");
             var goal=center+Vector2.up*20;
-            if (!game.Move(group,goal)) throw new InvalidOperationException("Scout move refused");
+            if (!game.Move(group,goal)) throw new InvalidOperationException("Infantry move refused");
             bool AtHalt() => !team.Leader.TravelPending && Vector2.Distance(team.Position,goal)<3;
             for (int t=0;t<400 && !AtHalt();t++) game.Tick();
             if (!AtHalt() || line.Delivered!=0)
-                throw new InvalidOperationException("Scout did not reach the halt ahead of its delivery");
+                throw new InvalidOperationException("Squad did not reach the halt ahead of its delivery");
             // Measure the shared reserve at the halt before members draw from it.
             team.Isolated=true;
             for (int t=0;t<1200 && team.Reserve<team.Capacity;t++) game.Tick();
@@ -207,7 +207,7 @@ namespace Siltline.Editor
             int personal=0;
             foreach (var member in team.People) personal+=member.Ammo;
             if (personal==0 || team.Reserve+personal!=line.Delivered)
-                throw new InvalidOperationException("Scouts did not draw their personal stores from the delivery");
+                throw new InvalidOperationException("Riflemen did not draw their personal stores from the delivery");
             // Losing a pickup changes the next trip. Losing the destination ends the job.
             site.Target+=carrier.Capacity;
             if (game.AssignSupply(truck,source,site)!=null) throw new InvalidOperationException("Reassignment failed");
@@ -246,8 +246,8 @@ namespace Siltline.Editor
             var nav=game.Map.Routes;
             nav.Block(at+new Vector2(-3,0),.51f,Travel.Foot);
             nav.Block(at+new Vector2(-2,1),.51f,Travel.Foot);
-            var driver=game.StageCheck(1,Role.Mole,at).Leader;
-            var foot=game.StageCheck(1,Role.Engineer,at+Vector2.up*20).Leader;
+            var driver=game.StageCheck(1,Role.Warden,at).Leader;
+            var foot=game.StageCheck(1,Role.Line,at+Vector2.up*20).Leader;
             foot.Position=foot.Previous=at+new Vector2(-2.25f,.47f);
             if (!driver.Accept(game.Map,at+Vector2.right*12,1) || !foot.Accept(game.Map,at+Vector2.up*6,1))
                 throw new InvalidOperationException("Blocked corner routes refused");
@@ -592,8 +592,6 @@ namespace Siltline.Editor
             layout.home=new Vector2(35,130);
             for (int i=0;i<layout.relays.Length;i++) layout.relays[i]=new Vector2(140,80+i*40);
             var game=new Skirmish(layout);
-            // The western river runs through x=70 at this latitude. Put the
-            // controlled fixture on open land and verify there is a through lane.
             // Force an oncoming truck to back out before it can pull aside.
             for (int x=-16;x<=16;x++)
             for (int side=-1;side<=1;side+=2)
@@ -629,8 +627,7 @@ namespace Siltline.Editor
                     moment=$"t={t}, {east.Position} -> {east.RoadTarget}, {west.Position} -> {west.RoadTarget}, yielding {east.Driver.YieldingTo!=null}/{west.Driver.YieldingTo!=null}";
                 }
                 pulledOver|=Mathf.Abs(west.Position.y-center.y)>4 || Mathf.Abs(east.Position.y-center.y)>4;
-                // The river can send the trucks down parallel lanes separated
-                // by a barrier. Check the actual oriented bodies on both routes.
+                // Compare the oriented bodies even when a barrier separates the lanes.
                 float Yaw(Vector2 axis) => Mathf.Atan2(axis.x,axis.y)*Mathf.Rad2Deg;
                 if (Footprint.Overlap(east.Position,Yaw(east.Facing),2.6f,8.4f,
                     west.Position,Yaw(west.Facing),2.6f,8.4f,.05f))

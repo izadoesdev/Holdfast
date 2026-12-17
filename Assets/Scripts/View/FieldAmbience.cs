@@ -5,9 +5,9 @@ namespace Siltline
     // Reusable field mix, independent of the UI radio and simulation RNG.
     internal sealed class FieldAmbience
     {
-        internal enum Sound { Wind, River, Clearing, Song, Feed, Iris, Rain }
+        internal enum Sound { Wind, Clearing, Song, Feed, Iris, Rain }
         const float TrillStart=.49f;
-        readonly FieldVoice wind, river, clearing, song, feed, rain;
+        readonly FieldVoice wind, clearing, song, feed, rain;
         internal readonly AudioClip Iris;
         public readonly FieldAcoustics Ear=new();
         public readonly FieldFoley Foley;
@@ -31,7 +31,6 @@ namespace Siltline
                 return voice;
             }
             wind=Source(Sound.Wind,9);
-            river=Source(Sound.River,7);
             rain=Source(Sound.Rain,6);
             clearing=Source(Sound.Clearing,1);
             song=Source(Sound.Song,1);
@@ -40,7 +39,7 @@ namespace Siltline
             Foley=new FieldFoley(owner,Ear);
         }
 
-        static bool Loop(Sound kind) => kind is Sound.Wind or Sound.River or Sound.Feed or Sound.Rain;
+        static bool Loop(Sound kind) => kind is Sound.Wind or Sound.Feed or Sound.Rain;
 
         internal static AudioClip Synthesize(Sound kind,float seconds)
         {
@@ -104,10 +103,8 @@ namespace Siltline
                         .19f*Mathf.Sin(461*snap)*Mathf.Exp(-snap*19);
                     sound*=Mathf.Clamp01((1-t)*15);
                 }
-                else if (kind==Sound.Wind)
-                    sound=(bass*.84f+mid*.13f+(high-mid)*.038f)*(.81f+flutter*5);
                 else
-                    sound=(mid-bass)*.33f+(high-mid)*(.13f+flutter*1.4f);
+                    sound=(bass*.84f+mid*.13f+(high-mid)*.038f)*(.81f+flutter*5);
                 // Crossfade the continuation into the start to avoid loop clicks.
                 int j=i%samples.Length;
                 samples[j]=i<samples.Length ? sound : Mathf.Lerp(sound,samples[j],(float)j/blend);
@@ -142,7 +139,6 @@ namespace Siltline
         void Stop()
         {
             wind.Source.Stop();
-            river.Source.Stop();
             rain.Source.Stop();
             clearing.Source.Stop();
             song.Source.Stop();
@@ -181,7 +177,7 @@ namespace Siltline
             voice.Set(level,pan,cutoff);
             var source=voice.Source;
             if (source.isPlaying) return;
-            // Re-enter a shower or river where the running loop would be.
+            // Re-enter a shower where the running loop would be.
             var clip=source.clip;
             source.volume=0;
             source.timeSamples=(int)(AudioSettings.dspTime*clip.frequency%clip.samples);
@@ -228,7 +224,6 @@ namespace Siltline
             else if (Ear.Silent)
             {
                 wind.Release();
-                river.Release();
                 rain.Release();
                 clearing.Release();
                 song.Release();
@@ -269,15 +264,6 @@ namespace Siltline
                 Sustain(feed,level*(.88f+.22f*gust),air.Pan*.13f,1550+2700*near);
             }
             else feed.Release();
-            float water=.37f*near*Mathf.InverseLerp(18,0,map.Shore(at));
-            if (water>0)
-            {
-                int i=Mathf.Clamp((int)at.y,0,map.Height-1);
-                float x=Mathf.Lerp(map.Layout.middle[i],map.Layout.middle[i+1],at.y-i);
-                var flow=Ear.Trace(new Vector3(x,0,at.y));
-                Sustain(river,water*flow.Gain*volume,flow.Pan*.72f,flow.Cutoff);
-            }
-            else river.Release();
             bool sing=false;
             if (phase>=nextSong)
             {
@@ -304,7 +290,6 @@ namespace Siltline
         {
             Foley.Dispose();
             Object.Destroy(wind.Source.clip);
-            Object.Destroy(river.Source.clip);
             Object.Destroy(rain.Source.clip);
             Object.Destroy(clearing.Source.clip);
             Object.Destroy(song.Source.clip);

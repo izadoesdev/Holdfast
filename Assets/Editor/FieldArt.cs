@@ -19,7 +19,13 @@ namespace Siltline.Editor
             foreach (var name in new[] { "Icons", "Chart", "SnowChart", "Portraits" })
                 if (Resources.LoadAll<Texture2D>("Field/" + name).Length != 0)
                     throw new InvalidOperationException($"Loose HUD source in player resources: {name}");
-            foreach (string image in new[] { "HollowGround", "HollowCanopy", "RedSaltGround", "RedSaltCanopy", "Print", "Print_Free" })
+            // Older art bakes can put entire retired surveys back in Resources.
+            foreach (var file in new[] { "Vale.json", "Frostmill.json", "DryHollow.json", "WhiteBasin.json",
+                "Ground.png", "Cover.png", "Canopy.png", "HollowGround.png", "HollowCover.png", "HollowCanopy.png",
+                "BasinCover.png", "SnowCover.png" })
+                if (System.IO.File.Exists(Folder + file))
+                    throw new InvalidOperationException($"Remove retired survey asset before building: {Folder}{file}");
+            foreach (string image in new[] { "Print", "Print_Free" })
                 PrepareTexture(image);
             PrepareGround();
             var wear = PrepareTexture("Wear");
@@ -149,8 +155,8 @@ namespace Siltline.Editor
             int size = Mathf.NextPowerOfTwo(Mathf.Max(width, height));
             bool npot = !Mathf.IsPowerOfTwo(width) || !Mathf.IsPowerOfTwo(height);
             bool normal = image == "Wear" || image.EndsWith("_Normal", StringComparison.Ordinal);
-            bool ground = image is "Ground" or "HollowGround" or "RedSaltGround";
-            bool alpha = !normal && !ground && image is not ("Canopy" or "HollowCanopy" or "RedSaltCanopy" or "Grit");
+            bool ground = image == "RedSaltGround";
+            bool alpha = !normal && !ground && image is not ("RedSaltCanopy" or "Grit");
             bool cutout = atlas && !normal;
             var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
             bool hud = image is "Print" or "Print_Free";
@@ -231,8 +237,8 @@ namespace Siltline.Editor
             // detail tiles keep their own colour space and compression settings.
             var maps = new[]
             {
-                ("_BaseMap", PrepareTexture("Ground")), ("_Grit", PrepareTexture("Grit")),
-                ("_Canopy", PrepareTexture("Canopy")), ("_Cover", Load<Texture2D>(Folder + "Cover.png")),
+                ("_BaseMap", PrepareTexture("RedSaltGround")), ("_Grit", PrepareTexture("Grit")),
+                ("_Canopy", PrepareTexture("RedSaltCanopy")), ("_Cover", Load<Texture2D>(Folder + "RedSaltCover.png")),
                 ("_Pasture", Load<Texture2D>(Folder + "Pasture.png")), ("_Straw", Load<Texture2D>(Folder + "Straw.png")),
                 ("_Loam", Load<Texture2D>(Folder + "Loam.png")), ("_Shingle", Load<Texture2D>(Folder + "Shingle.png"))
             };
