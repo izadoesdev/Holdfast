@@ -39,7 +39,7 @@ namespace Siltline
         internal readonly Vigil Vigil;
         internal readonly bool CrossingDoor;
 
-        internal Motion(Person actor, float fraction, int tick)
+        internal Motion(Person actor, float fraction, int tick, bool forView=false)
         {
             Alert = actor.Seen.HasValue && tick-actor.Seen.Value.At < 40;
             Low = actor.Inside && actor.Building != null && (actor.Building.Model == "Bunker" || actor.Building.Model == "MGNest");
@@ -83,7 +83,7 @@ namespace Siltline
             Diving = mobile && tick < actor.DiveUntil;
             bool armed=mobile && !Diving && (!Indoors || actor.AtPost);
             Throwing = actor.ThrowingAt(tick);
-            Firing = armed && !Throwing && tick < actor.FireUntil;
+            Firing = armed && !Throwing && tick < actor.FireUntil && (!forView || actor.FireUntil!=actor.EjectedFireUntil);
             // Keep the knee planted through the first turn out of the gesture.
             // A longer crawl, dive or explicit order still takes its own pose.
             if (mobile && Stance==Stance.Prone && Pose==Duty.SeekingShelter && !Diving &&
@@ -667,7 +667,7 @@ namespace Siltline
         {
             if (group.ReportedAt < 0 || group.Side!=Viewer || !Registered(group))
                 throw new System.ArgumentException("An active friendly report is required.");
-            return new Motion(Team(group).People[index], Mathf.Clamp01(fraction), Ticks);
+            return new Motion(Team(group).People[index], Mathf.Clamp01(fraction), Ticks,forView:true);
         }
 
         // A pair is a link between two drawable samples, not a property of a

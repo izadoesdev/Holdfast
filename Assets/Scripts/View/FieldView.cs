@@ -1629,12 +1629,16 @@ namespace Siltline
         // A storey can change without a change of horizontal position or terrain.
         Vector3 Sample(Figure f,in Motion pose,Vector2 offset=default)
         {
-            // Ejection can change floors before or after the casualty has landed.
-            if (!pose.Indoors && f is { LastRoom:>=0 } && Fallen(pose) && pose.Pose!=Duty.Evacuated)
+            // A direct jump from a post to the ground cannot reuse the old aim or fall.
+            if (!pose.Indoors && f is { LastRoom:>=0 } && pose.Pose!=Duty.Evacuated &&
+                (f.LastPost>=0 || Fallen(pose)))
             {
                 f.Placed=false;
                 f.Distant=default;
-                f.Hit=default;
+                f.PosedPhase=float.NegativeInfinity;
+                f.Pulse=0;
+                f.ActionUntil=0;
+                if (Fallen(pose)) f.Hit=default;
             }
             var point=pose.Position+offset;
             if (pose.Building>=0)

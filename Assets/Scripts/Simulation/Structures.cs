@@ -1569,10 +1569,14 @@ namespace Siltline
             }
         }
 
+        // Retire only the old firing gesture. The round and its timing survive ejection.
+        internal int EjectedFireUntil { get; private set; }
+
         // Only the original event inflicts injury. Losing a room is not a
         // second, blanket health penalty for everybody who occupied it.
         public void Eject(Battlefield map,int tick=0)
         {
+            EjectedFireUntil=FireUntil;
             var door = Building != null ? Building.Door : Position;
             var edge=AtPost && Building.HasPort(Post) ? Building.Window(Post)+Building.Facing(Post)*1.8f : Position;
             hall.Clear();

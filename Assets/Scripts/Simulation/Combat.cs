@@ -197,7 +197,8 @@ namespace Siltline
 
         internal VisibleEnemy(Person p,float fraction,int tick)
         {
-            Key=p.Key; Role=p.Team.Role; orderId=p.Team.Stats.Member(p.Slot).OrderId; Motion=new Motion(p,fraction,tick);
+            Key=p.Key; Role=p.Team.Role; orderId=p.Team.Stats.Member(p.Slot).OrderId;
+            Motion=new Motion(p,fraction,tick,forView:true);
         }
     }
 

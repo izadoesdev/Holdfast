@@ -1540,7 +1540,8 @@ namespace Siltline.Editor
                         Check(guard.AtPost && guard.Post==0 && room.Holders[0]==guard,"missing lookout");
                         guard.Previous=guard.Position;
                         guard.Facing=room.Facing(guard.Post);
-                        var contact=launcher ? game.StageCheck(-1,Role.IFV,room.Center+guard.Facing*20).Leader : target;
+                        var contact=launcher || model=="Outpost" ?
+                            game.StageCheck(-1,launcher ? Role.IFV : Role.Line,room.Center+guard.Facing*20).Leader : target;
                         contact.Position=guard.Aperture+guard.Facing*20;
                         if (model=="Outpost")
                         {
@@ -1665,10 +1666,53 @@ namespace Siltline.Editor
                             Frame(room.Center);
                             Check(guard.Health==Condition.Unable && room.Holders[0]==guard,"wound released an occupied post");
                         }
-                        guard.Eject(game.Map);
                         if (role==Role.Drone)
                         {
-                            Frame(guard.Position);
+                            // One tick into the indoor shot, before its aiming gesture has faded.
+                            guard.Acquire(contact,game.Ticks);
+                            guard.FireUntil=game.Ticks+Person.FireGestureTicks-1;
+                            Frame(room.Center,.24f);
+                            Equipped(true);
+                        }
+                        guard.Eject(game.Map,game.Ticks);
+                        if (role==Role.Drone)
+                        {
+                            var dropSpot=guard.Position;
+                            Frame(dropSpot,0);
+                            Equipped(false);
+                            Check(new Motion(guard,1,game.Ticks).Firing && !game.FriendlyMotion(reports,0,1).Aiming &&
+                                !new VisibleEnemy(guard,1,game.Ticks).Motion.Aiming,
+                                "ejection changed the physical shot or replayed its pose outside");
+
+                            lens.orthographicSize=50;
+                            Frame(dropSpot,0);
+                            var round=game.StageShot(guard,contact.Team.People[1]);
+                            lens.orthographicSize=8;
+                            Frame(dropSpot,.05f);
+                            Equipped(true);
+                            float kick=rifle.forward.y;
+                            Check(round.Weapon==Weapon.Rifle && game.FriendlyMotion(reports,0,1).Firing &&
+                                new VisibleEnemy(guard,1,game.Ticks).Motion.Firing,"new outdoor shot lost the operator rifle");
+                            Frame(dropSpot,.25f);
+                            Check(Mathf.Abs(rifle.forward.y-kick)>.02f,"new outdoor shot lost its recoil");
+
+                            guard.Accept(game.Map,dropSpot,2);
+                            var partner=unit.People[1];
+                            partner.Health=Condition.Injured;
+                            partner.Position=partner.Previous=dropSpot+guard.Facing*.45f;
+                            guard.Assist(game.Map,partner,tick:game.Ticks);
+                            Check(guard.Duty==Duty.Assisting && !guard.Helping,"field aid skipped the approach");
+                            Frame(dropSpot,.05f);
+                            guard.Step(game.Map,game.Ticks+1);
+                            Frame(dropSpot,.05f);
+                            Equipped(false);
+                            for (int frame=1;frame<16;frame++) Frame(dropSpot,.05f);
+                            lens.orthographicSize=50;
+                            Frame(dropSpot,0);
+                            lens.orthographicSize=8;
+                            Frame(dropSpot,0);
+                            Check(guard.Helping && lookout.GetComponentInChildren<Animation>()["Help"].weight>.99f,
+                                "operator kept aiming while tending a casualty");
                             Equipped(false);
                         }
                         Frame(farm.Center);
