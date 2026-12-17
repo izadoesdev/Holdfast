@@ -118,20 +118,8 @@ namespace Siltline
                     for (int s=-1;s<=1;s+=2)
                         Beacon(v.Lamp(v.Rig.RoofLight,s),right,up,.205f,offset*1.28f+s*.25f,tint);
                 }
-                else if (v.Work>0 && v.Role is Role.Workshop or Role.Mole)
-                {
-                    bool digging=v.Role==Role.Mole;
-                    var lamp=digging ? v.Rig.CabLight : v.Lamp(v.Rig.RoofLight);
-                    Beacon(lamp,right,up,.188f*v.Work,offset*(digging ? .87f : 1.17f),new Color(3.4f,1.42f,.26f));
-                    if (digging)
-                    {
-                        var teeth=v.Rig.BucketEdge;
-                        Surface(teeth,right,up,offset,v.Work);
-                        if (v.Rig.Spill>0 && size<22) Spoil(teeth,v.Rig.Spill,offset,right,up);
-                    }
-                }
                 bool loading=v.Work>0 && v.Role is Role.Hauler or Role.IFV;
-                if (v.Role!=Role.Mole && (v.Rig.Brake>.04f || loading))
+                if (v.Rig.Brake>.04f || loading)
                     TailLights(v,offset,right,up,loading);
             }
             fleet.Clear();
@@ -302,45 +290,6 @@ namespace Siltline
             }
         }
 
-        void Spoil(Vector3 lip,float amount,float clock,Vector3 right,Vector3 up)
-        {
-            float drop=lip.y-map.Elevation(lip.Ground());
-            if (drop<=.12f || map.Bridge(lip.Ground())) return;
-            for (int i=0;i<Particles;i++)
-            {
-                float t=Mathf.Repeat(clock*1.95f+i*.381f,1);
-                var p=lip+new Vector3((i%5-2)*(.11f+.09f*t),-drop*t*t,(i%3-1)*.19f);
-                float scale=(.039f+.014f*(i%4))*amount;
-                var soil=new Color(.23f,.14f,.073f,Mathf.Clamp01((1-t)*6));
-                Quad(p-right*scale,p+up*scale,p+right*scale,p-up*scale*1.6f,soil,soil);
-            }
-        }
-
-        // Only the part of the scoop stroke close to the ground disturbs it.
-        void Surface(Vector3 source,Vector3 right,Vector3 up,float clock,float strength)
-        {
-            var at=source.Ground();
-            if (map.Bridge(at)) return;
-            float soil=map.Elevation(at);
-            bool spray=soil<0 && map.Shore(at)<1.28f;
-            float height=spray ? .04f : soil;
-            strength*=1-Mathf.SmoothStep(0,1,(source.y-height-.12f)/.55f);
-            if (strength<=0) return;
-            source.y=height;
-            var tint=spray ? new Color(.67f,.82f,.89f) : new Color(.58f,.45f,.31f);
-            for (int i=0;i<Particles/2;i++)
-            {
-                float t=Mathf.Repeat(clock*1.38f+i*.371f,1);
-                float a=i*2.4f+clock*.25f;
-                float radius=.14f+.75f*t;
-                float r=(.45f+t)*.53f;
-                var point=source+new Vector3(Mathf.Cos(a)*radius,.13f+r*.32f,Mathf.Sin(a)*radius);
-                tint.a=strength*t*(1-t)*1.62f;
-                if (spray) Puff(point,right*r,up*(r*.62f),tint);
-                else Volume(point,r*.82f,tint,tint,i,t/1.38f);
-            }
-        }
-
         void Beacon(Vector3 point,Vector3 right,Vector3 up,float radius,float clock,Color tint)
         {
             float t=Mathf.Repeat(clock,1);
@@ -360,11 +309,9 @@ namespace Siltline
         {
             Role.Tank => (Scrap.Plate,1.22f),
             Role.IFV => (Scrap.Plate,1.04f),
-            Role.Mole => (Scrap.Plate,.94f),
             Role.Warden => (Scrap.Tread,1.06f),
             Role.AFV => (Scrap.Tread,.74f),
             Role.Hauler => (Scrap.Sheet,.98f),
-            Role.Workshop => (Scrap.Sheet,.9f),
             Role.Ambulance => (Scrap.Sheet,.82f),
             _ => (Scrap.Sheet,1f)
         };
@@ -461,16 +408,21 @@ namespace Siltline
             Burn(source,right,up,v,scale,wind,fire,detail,zoom<42);
             if (age<.96f) Fireball(source,right,up,v,burst,wind,detail);
             if (age<.45f) Rupture(source,right,up,age,v.Seed,burst*1.75f,zoom);
-            if (age<.26f)
+            if (age<FlashLife)
             {
-                float t=age/.26f;
+                if (v.Rig.ContactTick!=v.Rig.WreckTick) Illuminate(camera,source,BlastEnergy(scale,age));
+                float t=age/FlashLife;
                 float radius=burst*(1.1f+1.8f*t);
                 Puff(source+Vector3.up*(t*burst),right*radius,up*(radius*.85f),
                     new Color(5,3.1f,.85f,.84f*(1-t)*(1-t)));
             }
             // A second vent through the torn deck after the heavy hull drops.
             if (material==Scrap.Plate && vent>=0 && vent<.45f)
-                Rupture(source+Vector3.up*(.42f*scale),right,up,vent,1-v.Seed,scale,zoom);
+            {
+                var deck=source+Vector3.up*(.42f*scale);
+                Illuminate(camera,deck,BlastEnergy(scale*.55f,vent));
+                Rupture(deck,right,up,vent,1-v.Seed,scale,zoom);
+            }
         }
 
         // A fast outward push stalls and rolls upward. The cooler cap lingers
@@ -586,7 +538,6 @@ namespace Siltline
             {
                 Role.Ambulance => new Color(.67f,.61f,.46f),
                 Role.Hauler => new Color(.39f,.25f,.13f),
-                Role.Mole => new Color(.58f,.32f,.07f),
                 _ => new Color(.29f,.32f,.33f)
             };
             for (int i=0;i<detail;i++)
@@ -628,13 +579,7 @@ namespace Siltline
                     Puff(contact,dir*(length*1.6f),across*length,new Color(.012f,.009f,.007f,
                         .72f*alpha*(1-clearance/1.3f)));
                 }
-                if (after>=0 && after<.36f && i%2==0)
-                {
-                    float r=scale*(.21f+after*1.4f);
-                    float kick=(map.Bridge(path.Contact.Ground()) ? .12f : .46f)*(1-after/.36f);
-                    var dust=Soil(kick);
-                    Volume(path.Contact+Vector3.up*(r*.25f),r*.82f,dust,dust,i+7,after);
-                }
+                if (i%2==0) ContactDust(path,after,scale,i+7);
                 float spin=(t-1)*(heavy ? 6+4*n : 13+8*n)+Mathf.Sin(hop*Mathf.PI)*(rubber ? 2.5f : .81f);
                 float tilt=Mathf.Cos(spin);
                 float rise=Mathf.Sin(spin)*length;
@@ -728,7 +673,7 @@ namespace Siltline
                 float alpha=opacity*(1-t*t)*Mathf.Clamp01(t*13);
                 var low=new Color(light*.43f+glow*.73f,light*.4f+glow*.11f,light*.39f,alpha);
                 var high=new Color(light*1.53f,light*1.47f,light*1.41f,alpha*.74f);
-                Volume(p+Wind*(wind*t*radius*.27f),radius,low,high,id,t*life);
+                Volume(p+Wind*(wind*t*radius*.27f),radius,low,high,id,t*life,impact:v.Lost);
                 if (count<8 || (id&1)!=0) continue;
                 // Smaller eddies turn out of the sunlit rim, breaking up the
                 // silhouette without a second material or emitter.
@@ -736,7 +681,7 @@ namespace Siltline
                 float size=radius*(.43f+.29f*n);
                 high.a*=.56f;
                 var roll=new Vector3(Mathf.Cos(curl),.45f,Mathf.Sin(curl));
-                Volume(p+roll*(radius*.63f),size,high,high,turn+7,t*life);
+                Volume(p+roll*(radius*.63f),size,high,high,turn+7,t*life,impact:v.Lost);
             }
         }
     }

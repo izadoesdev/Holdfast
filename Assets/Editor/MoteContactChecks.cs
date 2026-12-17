@@ -173,11 +173,12 @@ namespace Siltline.Editor
             var at=new Vector3(28,2,144);
             var earth=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Soil);
             var road=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Hard);
-            var snow=new FieldEffects.Wave(at,500,1.4f,FieldEffects.BurstMedium.Powder);
-            var roof=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Elevated);
+            var bomb=new FieldEffects.Wave(at,500,BlastCharge.Mortar.Scale,FieldEffects.BurstMedium.Soil);
+            var tank=new FieldEffects.Wave(at,500,BlastCharge.Tank.Scale,FieldEffects.BurstMedium.Hard);
+            var wall=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Elevated,Vector3.right);
             var wake=new FieldEffects.Wave(at,500,1);
-            Check(earth.Loose && snow.Loose && !road.Loose && !roof.Loose &&
-                !roof.Sample(503,out _,out _) && roof.ColumnLife>0 &&
+            Check(earth.Loose && bomb.Loose && !road.Loose && !wall.Loose &&
+                !wall.Sample(503,out _,out _) && wall.ColumnLife>0 &&
                 wake.Sample(503,out _,out _) && wake.ColumnLife==0,
                 "an elevated burst displaced the ground or a vehicle wake doubled its smoke");
 
@@ -185,8 +186,21 @@ namespace Siltline.Editor
             var next=earth.Fan(1);
             Check(fan.y!=next.y && fan.Ground().sqrMagnitude!=next.Ground().sqrMagnitude,
                 "all the earth reached the same height or radius");
-            Check(!snow.Sample(564,out _,out _) && snow.ColumnLife>64*Skirmish.Step,
+            Check(!bomb.Sample(564,out _,out _) && bomb.ColumnLife>64*Skirmish.Step,
                 "the pressure front should settle while its smoke still drifts");
+            tank.Column(5*Skirmish.Step,out float roadRise,out _);
+            Check(tank.Sample(505,out _,out float front),"hard road lost the leading dust front");
+            for (int i=0;i<8;i++)
+            {
+                var head=tank.Head(tank.Fan(i),5*Skirmish.Step,roadRise);
+                Check((head-at).Ground().magnitude<front && wall.Fan(i).x>=0,
+                    "road smoke overtook the dust front or a facade vented inwards");
+            }
+            tank.Column(3.2f,out _,out float crown);
+            Check(tank.GroundDust(3.2f)<.1f && crown>.5f &&
+                FieldEffects.BlastEnergy(tank.Scale,0)>FieldEffects.BlastEnergy(bomb.Scale,0) &&
+                FieldEffects.BlastEnergy(tank.Scale,3.2f)==0,
+                "road impact hid its scar, lost its crown or kept lighting the street");
             Vector3 Head(int tick,out float fade)
             {
                 float seconds=(tick-earth.Born)*Skirmish.Step;
@@ -208,11 +222,11 @@ namespace Siltline.Editor
             float age=9*Skirmish.Step;
             earth.Column(age,out float lift,out _);
             float radius=earth.FlashRadius(lift);
-            Check(snow.FlashRadius(lift)>radius && snow.FlashRadius(lift)<radius*snow.Scale &&
+            Check(bomb.FlashRadius(lift)>radius && bomb.FlashRadius(lift)<radius*bomb.Scale &&
                 earth.GroundDust(age)>earth.GroundDust(2) && earth.GroundDust(2)>0 &&
                 earth.GroundDust(3)==0 && earth.ColumnLife>3,
                 "oversized flash or low dust persisted with the rising column");
-            Check(road.Head(fan,age,lift).y<high.y && snow.Head(fan,age,lift).y>high.y &&
+            Check(road.Head(fan,age,lift).y<high.y && bomb.Head(fan,age,lift).y>high.y &&
                 Head(509,out float replay)==high && replay==dense,
                 "material, scale or replay changed the motion unexpectedly");
         }
@@ -235,13 +249,6 @@ namespace Siltline.Editor
             float stroke=Footing.SeatTyre(map,hub,Vector3.back,Vector3.up,up,.6f,out var sole,out _);
             Check(stroke>0 && Mathf.Abs(sole.y-map.Natural(sole.Ground()))<.001f &&
                 Mathf.Abs((hub+up*stroke-sole).magnitude-.6f)<.001f,"suspension lost the tyre tangent on a grade");
-            var bridge=new Vector2(map.Layout.middle[108],108);
-            float Seat(Vector2 p,float height) => Footing.SeatTyre(map,p.World(Battlefield.DeckHeight+.6f+height),
-                Vector3.back,Vector3.up,Vector3.up,.6f,out _,out _);
-            var board=bridge+Vector2.up*AxleLayout.Truck.HalfTrack;
-            Check(Seat(board,0)>.08f && Seat(board,.5f) is <0 and >-.5f && Mathf.Abs(Seat(bridge,0))<.001f,
-                "tyre missed the wheel boards, overstretched or kept the raised deck height between them");
-
             // Only the sidecar climbs the bank. Its wheel is aft of centre,
             // so a symmetric fit would pitch both bike wheels off the flat.
             var edge=new Vector2(33,144);
@@ -270,9 +277,9 @@ namespace Siltline.Editor
                 "a lifting boot kept a full shadow or failed to release");
         }
 
-        static void VehicleContact(Battlefield map)
+        static void VehicleContact()
         {
-            var model=Profile.Roster[(int)Role.Mole];
+            var model=Profile.Roster[(int)Role.Hauler];
             var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.FreeModel));
             try
             {
@@ -283,53 +290,7 @@ namespace Siltline.Editor
                 Check(rig.Rolling && (corner.Ground()+rig.PatchStep(corner.x,corner.z)-(turn*corner).Ground()).sqrMagnitude<.000001f,
                     "a pivot left the contact at the previous corner");
                 rig.FacingStep=Vector2.zero;
-                Check(!rig.Rolling && rig.PatchStep(corner.x,corner.z)==Vector2.zero,"a stopped track still swept the ground");
-
-                var at=new Vector2(26,144);
-                var unit=new Section(0,1,model,"Rig",at,-1,map,0).Leader;
-                unit.Position=unit.Previous=at;
-                unit.Duty=Duty.Working;
-                rig.Body.position=at.World(map.Natural(at));
-                rig.Deploy(Role.Mole,new Motion(unit,1,0),0,0,false,map);
-                var pad=rig.Cab.localRotation;
-                float slew=rig.Spec.Slew*Skirmish.Step;
-                Check(slew>0,"excavator has no cab slew rate");
-                unit.Team.Work=new Assignment { Type=Works.Trench, Start=at+Vector2.right*6 };
-                var cut=new Motion(unit,1,1);
-                rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
-                var first=rig.Cab.localRotation;
-                rig.Deploy(Role.Mole,cut,0,0,true,map);
-                float turnStep=Quaternion.Angle(pad,first);
-                Check(turnStep>0 && turnStep<=slew+.001f && first==rig.Cab.localRotation,
-                    "cab snapped to a new cut or kept turning on pause");
-                // Sample the wrist as soon as the cab finishes its quarter turn, before the spoil swing.
-                for (int i=1;i<Mathf.CeilToInt(90/slew) && rig.Work<1;i++)
-                    rig.Deploy(Role.Mole,cut,Skirmish.Step,0,true,map);
-                Check(rig.Work==1 && (rig.Bucket.position.Ground()-unit.Team.Work.Start).magnitude<.1f,
-                    "excavator did not reach the new cut after leaving the pad");
-                var right=rig.Cab.localRotation;
-                unit.Team.Work=new Assignment { Type=Works.Trench, Start=at+Vector2.left*6 };
-                var opposite=new Motion(unit,1,2);
-                rig.Deploy(Role.Mole,opposite,Skirmish.Step,0,true,map);
-                turnStep=Quaternion.Angle(right,rig.Cab.localRotation);
-                Check(turnStep>0 && turnStep<=slew+.001f,
-                    "changing trench sides spun the cab in one sample");
-                for (int i=1;i<Mathf.CeilToInt(180/slew);i++) rig.Deploy(Role.Mole,opposite,Skirmish.Step,0,true,map);
-                Check(rig.Bucket.position.x<at.x,"cab never reached the opposite side");
-
-                // Cancel the return to the pad after just one sample. Work
-                // has almost faded, but the cab is still facing the trench.
-                unit.Team.Work=null;
-                rig.Deploy(Role.Mole,new Motion(unit,1,3),Skirmish.Step,0,true,map);
-                var sideways=rig.Cab.localRotation;
-                unit.Duty=Duty.Moving;
-                var move=new Motion(unit,1,4);
-                rig.Deploy(Role.Mole,move,Skirmish.Step,0,true,map);
-                Check(Quaternion.Angle(sideways,rig.Cab.localRotation) is >0 and <10,
-                    "cancelling a new job snapped the extended cab to transit");
-                for (int i=0;i<8;i++) rig.Deploy(Role.Mole,move,Skirmish.Step,0,true,map);
-                Check(rig.Cab.localRotation==Quaternion.identity && rig.Spill==0,
-                    "interrupted excavator did not finish stowing");
+                Check(!rig.Rolling && rig.PatchStep(corner.x,corner.z)==Vector2.zero,"a stopped wheel still swept the ground");
             }
             finally { UnityEngine.Object.DestroyImmediate(copy); }
         }
@@ -344,7 +305,7 @@ namespace Siltline.Editor
             split.Pose=Return(1);
             Check(!split.Coupled,"a stowed skid kept the truck attached to the lift");
 
-            var game=new Skirmish(Vale.Load());
+            var game=new Skirmish(Vale.Load(District.RedSalt));
             game.Sites[0].Ammo=720;
             var site=game.Prebuild(Works.ForwardBase);
             Check(site!=null,"no yard pickup for the paused road");
@@ -398,17 +359,24 @@ namespace Siltline.Editor
             Check(Landscape.Deflection(near,.13f,5).x>0 && Landscape.Deflection(near*4,.13f,5)==Vector2.zero &&
                 Landscape.Deflection(near,.44f,5).x<0 && Landscape.Deflection(near,.7f,5)==Vector2.zero,
                 "foliage must bend outwards, travel, spring back and settle");
-            var layout=Vale.Load();
+            var layout=Vale.Load(District.RedSalt);
             layout.props=Array.Empty<Vale.Prop>();
-            layout.bridges=new[]{108};
-            layout.roads=null;
+            // Keep the apron loose and give falling scrap a hard road and
+            // a depression below sea level, both on the dry survey.
+            int stride=layout.Size.Width+1;
+            var roads=new byte[layout.Size.Width*layout.Size.Height/8];
+            int roadCell=144*layout.Size.Width+29;
+            roads[roadCell/8]=(byte)(1<<(roadCell%8));
+            layout.roads=Convert.ToBase64String(roads);
             // A flat apron, an uphill grade and a second flat for a fresh cut.
             for (int z=137;z<=151;z++)
             for (int x=20;x<=53;x++)
-                layout.levels[z*(FieldSize.Standard.Width+1)+x]=150+25*Mathf.Clamp(x-33,0,8);
+                layout.levels[z*stride+x]=150+25*Mathf.Clamp(x-33,0,8);
+            for (int z=142;z<=146;z++)
+            for (int x=58;x<=62;x++) layout.levels[z*stride+x]=-50;
             var map=new Battlefield(layout);
             ContactShade(map);
-            VehicleContact(map);
+            VehicleContact();
             InterruptedFreight();
             var surface=new LandingSurface();
             const float g=9.8f,r=.05f;
@@ -454,15 +422,15 @@ namespace Siltline.Editor
             var uphill=Drop(start,Vector3.right*6);
             Check(uphill.Hit<Mathf.Sqrt(1.2f/g)-.016f,"carried the launch floor through rising ground");
 
-            var deck=new Vector3(layout.middle[108],Battlefield.DeckHeight+2+r,108);
-            var bridge=Drop(deck,Vector3.zero);
-            Check(!bridge.Wet && bridge.Stop-bridge.Hit>dry.Stop-dry.Hit &&
-                  Mathf.Abs(bridge.Where(deck,Vector3.zero,g,4).y-Battlefield.DeckHeight-r)<.002f,
-                "bridge failed to support the chip above the river");
-            var river=new Vector3(layout.middle[80],1,80);
-            var splash=Drop(river,Vector3.zero);
-            Check(splash.Wet && splash.Stop==splash.Hit && Mathf.Abs(splash.Where(river,Vector3.zero,g,1).y-r)<.001f,
-                "chip bounced on water or sank through the free surface");
+            var road=new Vector3(29.5f,3.55f,144.5f);
+            var hard=Drop(road,Vector3.zero);
+            Check(!hard.Wet && hard.Stop-hard.Hit>dry.Stop-dry.Hit &&
+                Mathf.Abs(hard.Where(road,Vector3.zero,g,4).y-1.55f)<.002f,
+                "road failed to return a harder bounce than loose soil");
+            var low=new Vector3(60,1,144);
+            var basin=Drop(low,Vector3.zero);
+            Check(!basin.Wet && basin.Stop>basin.Hit && Mathf.Abs(basin.Contact.y+.5f-r)<.001f,
+                "a dry depression swallowed debris at the waterline");
 
             var over=new Vector3(46,4,144);
             var before=Drop(over,Vector3.zero);
