@@ -41,7 +41,7 @@ namespace Siltline
         const int Bearings=16;
         static readonly float[] rings={30,50,70,90,105};
         readonly List<Threat> threats=new(16);
-        int surveyTurn, nextSiteSweep;
+        int surveyTurn, outpostRevision;
 
         Threat Find(int key)
         {
@@ -84,17 +84,26 @@ namespace Siltline
                 bool heavy=Profile.Armored(c.Shape);
                 if (heavy || c.Shape==Role.Guard) Note(c.Key,c.Position,c.At,heavy,false);
             }
-            if (now>=nextSiteSweep)
+            if (outpostRevision!=reports.OutpostRevision)
             {
-                nextSiteSweep=now+200;
-                foreach (var b in buildings)
-                    if (b.BuiltBy==-own.Side && !b.Collapsed && b.CrewWork &&
-                        b.Service!=null && b.Service.Seen && !b.Service.Lost)
-                        Note(-1-b.Id,b.Center,now,false,true);
+                outpostRevision=reports.OutpostRevision;
+                for (int i=0;i<buildings.Count;i++)
+                {
+                    var b=buildings[i];
+                    if (b.BuiltBy!=-own.Side || b.Collapsed || b.Model!="Outpost") continue;
+                    int observed=reports.OccupiedAt(b.Center);
+                    if (observed>=0) Note(-1-i,b.Center,observed,false,true);
+                }
             }
             for (int i=threats.Count-1;i>=0;i--)
             {
                 var t=threats[i];
+                // Scouts report a fixed site again only when its ownership changes.
+                if (t.Site)
+                {
+                    if (buildings[-1-t.Key].Collapsed || reports.OccupiedAt(t.At)<0) threats.RemoveAt(i);
+                    continue;
+                }
                 // Our own people stood near where it was and reported nothing there since.
                 foreach (var g in reports.Units)
                     if (g.Stats.Human && g.ReportedAt>t.Seen+300 && g.Present>0 && (g.Position-t.At).sqrMagnitude<30*30)
@@ -104,8 +113,7 @@ namespace Siltline
                     }
                 // A weapon that sat still is taken to be there until reported
                 // gone or moved; one on the move soon could be anywhere.
-                bool gone=t.Site ? t.Seen<now-400 : now-t.Seen>(t.Still ? 6000 : 900);
-                if (gone) threats.RemoveAt(i);
+                if (now-t.Seen>(t.Still ? 6000 : 900)) threats.RemoveAt(i);
             }
             Survey(16);
         }
@@ -209,7 +217,7 @@ namespace Siltline
             return false;
         }
 
-        bool GunNear(Vector2 p)
+        internal bool GunNear(Vector2 p)
         {
             foreach (var t in threats)
                 if (!t.Armour && (t.At-p).sqrMagnitude<20*20) return true;

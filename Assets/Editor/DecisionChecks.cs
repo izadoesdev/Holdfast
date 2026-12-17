@@ -85,6 +85,7 @@ namespace Siltline.Editor
             BlockedPost(vale,field);
             CheckpointReports(vale,field,false);
             CheckpointReports(vale,field,true);
+            OutpostReports(vale);
             TownReports(vale,field);
             TownArrival(vale,field);
             TownPosts(vale,field);
@@ -339,6 +340,36 @@ namespace Siltline.Editor
             int before=ai.Operations.Count;
             Review(1501);
             Require(ai.Operations.Count>before,"Planned wait put the next objective on failure cooldown");
+        }
+
+        static void OutpostReports(Vale vale)
+        {
+            var desk=new CommandPost();
+            var at=vale.home+Vector2.right*60;
+            var post=new Structure(0,"Outpost","Test",at,0,4,new Routes(),vale.home) { BuiltBy=1 };
+            post.Service=new Site { Side=1,Type=Works.Outpost,Host=post,Position=at,Seen=true };
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,new[]{post});
+            void Check(int tick,int observed)
+            {
+                ai.Think(desk,tick,false);
+                Require(desk.OccupiedAt(at)==observed && ai.GunNear(at)==(observed>=0),
+                    "Outpost threat disagreed with the last delivered report at "+tick);
+            }
+            Check(1,-1);
+            desk.SiteReport(7,Works.Outpost,at,true,10);
+            Check(30,10);
+            post.Service.Lost=true;
+            Check(501,10);
+            desk.SiteReport(7,Works.Outpost,at,false,510);
+            Check(511,-1);
+            post.Service.Lost=false;
+            desk.SiteReport(7,Works.Outpost,at,true,509);
+            Check(1011,-1);
+            desk.SiteReport(7,Works.Outpost,at,true,1012);
+            Check(1021,1012);
+            post.Integrity=0;
+            ai.Think(desk,1022,false);
+            Require(!ai.GunNear(at),"Public collapse left a reported outpost covering the approach");
         }
 
         static void ReportPost(Group guard,Structure house,int tick,int post=0)

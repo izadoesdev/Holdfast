@@ -315,7 +315,7 @@ namespace Siltline
             {
                 Add(desk.Fatalities); Add(desk.ReviewPending); Add(desk.Units.Count); Add(desk.PendingDroneReports.Count);
                 // Fold entries independently so dictionary iteration order is immaterial.
-                uint contacts=0, bases=0;
+                uint contacts=0, bases=0, sites=0;
                 foreach (var pair in desk.Contacts)
                 {
                     var entry=Start;
@@ -328,7 +328,15 @@ namespace Siltline
                     entry.Add(pair.Key); entry.Add(pair.Value);
                     bases=unchecked(bases+entry.Value);
                 }
+                // Economy hashes the fixed site centres. The last report can still differ.
+                foreach (var pair in desk.SiteUpdates)
+                {
+                    var entry=Start;
+                    entry.Add(pair.Key); entry.Add(pair.Value.observed); entry.Add(pair.Value.taken);
+                    sites=unchecked(sites+entry.Value);
+                }
                 Add(desk.Contacts.Count); Add(contacts); Add(desk.KnownBases.Count); Add(bases);
+                Add(desk.OutpostRevision); Add(desk.SiteUpdates.Count); Add(sites);
             }
 
             internal void Order(in OrderDetails order)

@@ -661,8 +661,32 @@ namespace Siltline.Editor
                 "missed a pending retry with both people still in place");
         }
 
+        static void OutpostReports()
+        {
+            var a=new CommandPost();
+            var b=new CommandPost();
+            uint Digest(CommandPost desk)
+            {
+                var hash=Skirmish.LanHash.Start;
+                hash.Reports(desk);
+                return hash.Value;
+            }
+            var at=new Vector2(30,70);
+            a.SiteReport(2,Works.Outpost,at,true,12);
+            b.SiteReport(2,Works.Outpost,at,true,10);
+            Require(Digest(a)!=Digest(b),"outpost report age missing");
+            a.SiteReport(2,Works.Outpost,at,false,20);
+            b.SiteReport(2,Works.Outpost,at,true,20);
+            Require(Digest(a)!=Digest(b),"outpost capture missing");
+            a.SiteReport(2,Works.Outpost,at,true,25);
+            b.SiteReport(2,Works.Outpost,at,true,25);
+            Require(!b.SiteReport(2,Works.Outpost,at,false,21) && Digest(a)==Digest(b),
+                "a late capture changed the recaptured outpost");
+        }
+
         internal static string Run(Vale vale)
         {
+            OutpostReports();
             var rules=new MatchRules(BattleMode.TownControl);
             var a=new Skirmish(vale,rules,17);
             var b=new Skirmish(vale,rules,17);

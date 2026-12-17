@@ -35,13 +35,23 @@ namespace Siltline
         public const int Expiry = 740;
         public readonly List<Group> Units = new List<Group>();
         internal readonly Dictionary<int,Vector2> KnownBases=new();
-        readonly Dictionary<int,(int observed,bool taken)> siteUpdates=new();
+        internal readonly Dictionary<int,(int observed,bool taken)> SiteUpdates=new();
+        readonly Dictionary<Vector2,int> siteByPosition=new();
+        internal int OutpostRevision { get; private set; }
         internal bool ReviewPending;
         // Only players need a voice channel.
         internal Action<string> Notice;
         internal RadioNet Net;
 
-        internal bool SiteTaken(int index) => siteUpdates.TryGetValue(index,out var report) && report.taken;
+        internal bool SiteTaken(int index) => SiteUpdates.TryGetValue(index,out var report) && report.taken;
+
+        // The scout and capture reports use the fixed site centre, not the door.
+        internal int OccupiedAt(Vector2 location)
+        {
+            if (!siteByPosition.TryGetValue(location,out int index)) return -1;
+            var report=SiteUpdates[index];
+            return report.taken ? -1 : report.observed;
+        }
 
         internal void BaseReport(int index,Vector2 location,bool occupied,int observed) =>
             SiteReport(index,Works.ForwardBase,location,occupied,observed);
@@ -50,8 +60,14 @@ namespace Siltline
         // Only FOBs belong in the commander's objectives and supply route planning.
         internal bool SiteReport(int index,Works type,Vector2 location,bool occupied,int observed)
         {
-            if (siteUpdates.TryGetValue(index,out var previous) && previous.observed>=observed) return false;
-            siteUpdates[index]=(observed,!occupied);
+            if (SiteUpdates.TryGetValue(index,out var previous) && previous.observed>=observed) return false;
+            SiteUpdates[index]=(observed,!occupied);
+            siteByPosition[location]=index;
+            if (type==Works.Outpost)
+            {
+                ++OutpostRevision;
+                ReviewPending=true;
+            }
             if (type!=Works.ForwardBase) return true;
             if (!occupied) ReviewPending |= KnownBases.Remove(index);
             else if (!KnownBases.TryGetValue(index,out var old) || old!=location)

@@ -1826,12 +1826,12 @@ namespace Siltline
                             Consider(c.Position,-1);
                     foreach (var site in reports.KnownBases)
                         if (site.Key!=0 && !Cooling(site.Key+1)) Consider(site.Value,-1);
-                    foreach (var b in buildings)
+                    for (int i=0;i<buildings.Count;i++)
                     {
-                        if (b.Collapsed || visitedStructures.Contains(b.Id) ||
-                            (b.BuiltBy!=-own.Side && !(b.Service!=null && b.Service.Side==-own.Side && b.Service.Seen && !b.Service.Lost))) continue;
-                        if ((g.Position-b.Center).sqrMagnitude<reach*reach &&
-                            (map==null || map.ClearView(g.Position,g.Stats.Eye,b.Center,3.5f,null,b)))
+                        var b=buildings[i];
+                        if (b.Collapsed || (g.Position-b.Center).sqrMagnitude>=reach*reach || visitedStructures.Contains(b.Id) ||
+                            (b.BuiltBy!=-own.Side || b.Model=="Outpost") && reports.OccupiedAt(b.Center)<0) continue;
+                        if (map==null || map.ClearView(g.Position,g.Stats.Eye,b.Center,3.5f,null,b))
                             Consider(b.Door,b.Id);
                     }
                 }
