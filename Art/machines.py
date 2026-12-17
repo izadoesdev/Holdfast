@@ -13,6 +13,7 @@ SIDES = (-1, 1)
 # Keep every livery on the axle centres and half-track in WheelSteer.cs.
 AMBULANCE_AXLES = ((-1.505,1.468),.924)
 WORKSHOP_AXLES = ((-1.99,1.85),.987)
+BOGIE_RADIUS = .4011  # Local X is the axle in RunningGear.blend.
 # Enamel in sun, shade and road dust, then identification paint and canvas.
 LIVERIES = {
     "": ("bca481", "8e7c60", "78644c", "286eb1", "938364"),
@@ -971,7 +972,7 @@ def cab_detail(m):
             (-.28,2.966,-2.0)],.021,"alloy",7)
 
 
-def running_gear(m, pivots, edge, segments, pitch, height, *, wheel_face=None):
+def running_gear(m, pivots, edge, segments, pitch, height, *, wheel_face=None, pressing=None):
     """The static tyre silhouette survives at any zoom. Only the close-up hubs
     and the two runs of shoes need movable meshes, not one object per pad."""
     if wheel_face is None:
@@ -984,10 +985,13 @@ def running_gear(m, pivots, edge, segments, pitch, height, *, wheel_face=None):
     for i,(y,z,r) in enumerate(pivots):
         hub = m.joint(f"Roll{i}_Detail",(0,y,z))
         for s in SIDES:
-            hub.pipe((s*back,y,z),(s*face,y,z),r,rim,tip=taper*r,cap="hub",n=14)
-            for a,b in circle(6):
-                v,w = y+r*a*bolt_circle,z+r*b*bolt_circle
-                hub.pipe((s*(face-.003),v,w),(s*stud,v,w),.028,"steel",n=5)
+            if pressing:
+                hub.fit(pressing,(s*edge,y,z),(s,r/BOGIE_RADIUS,r/BOGIE_RADIUS))
+            else:
+                hub.pipe((s*back,y,z),(s*face,y,z),r,rim,tip=taper*r,cap="hub",n=14)
+                for a,b in circle(6):
+                    v,w = y+r*a*bolt_circle,z+r*b*bolt_circle
+                    hub.pipe((s*(face-.003),v,w),(s*stud,v,w),.028,"steel",n=5)
             if wheel_face is None:
                 hub.block((s*(edge+.034),y+.32*r,z),(.026,.4*r,.046),"cream")
             else:
@@ -1590,8 +1594,11 @@ def tracks(m,rival=False,*,free=False):
     skirted=not short and not rival
     wheel_face=tyre_edge+(.010 if skirted else .045)
     axle_cap=tyre_edge+(.040 if skirted else .080)
+    pressing = authored("RunningGear","Bogie") if short and not (rival or free) else None
+    if pressing and any(x>.052 or x<-.035 or y*y+z*z>BOGIE_RADIUS**2 for x,y,z in pressing.verts):
+        raise ValueError("Bogie: hub outside the tyre and axle clearances")
     running_gear(m,pivots,tyre_edge+.081,segments,pitch,.108,
-                 wheel_face=None if short else wheel_face)
+                 wheel_face=None if short else wheel_face,pressing=pressing)
     for s in SIDES:
         x=gauge*s
         edge=tyre_edge*s
