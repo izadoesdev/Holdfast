@@ -7983,6 +7983,30 @@ namespace Siltline
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
         }
 
+        static void PressRight(UnityEngine.InputSystem.Mouse mouse,Vector2 at)
+        {
+            var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+        }
+
+        internal static IEnumerator RefocusRight(FieldGame field,UnityEngine.InputSystem.Mouse mouse,Vector2 at)
+        {
+            var focus=FieldGame.FocusOverride;
+            try
+            {
+                FieldGame.FocusOverride=false;
+                yield return null;
+                // The mouse reports the held button before the window reports focus.
+                PressRight(mouse,at);
+                yield return null;
+            }
+            finally { FieldGame.FocusOverride=focus; }
+            yield return null;
+            Canvas.ForceUpdateCanvases();
+            Require(field.Pointer==at && !field.Aiming && mouse.rightButton.isPressed ?
+                null : "Focus lost the held secondary button or its pointer");
+        }
+
         static IEnumerator SiteOrders(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,
             UnityEngine.InputSystem.Mouse mouse)
         {
@@ -8009,15 +8033,10 @@ namespace Siltline
                     null : "Station orders did not block the expected edge");
                 Require(hud.HasPanelControl(Action.Fleet,truck)==(site==home) ? null : "Convoy offered at the wrong base");
             }
-            void PressRight(Vector2 at)
-            {
-                var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
-                UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
-            }
             IEnumerator CancelRow(Action row,int id=truck)
             {
                 var at=hud.ControlCenter(row,id);
-                PressRight(at);
+                PressRight(mouse,at);
                 yield return null;
                 Point(mouse,at);
                 yield return null;
@@ -8258,7 +8277,7 @@ namespace Siltline
                 yield return null;
                 yield return posed;
                 Require(!hud.Exposed(VehiclePixel()) ? null : "Vehicle missed station edge "+side);
-                PressRight(hud.ControlCenter(Action.Back));
+                PressRight(mouse,hud.ControlCenter(Action.Back));
                 yield return null;
                 yield return Escape();
                 yield return ReleaseOverVehicle();
@@ -8270,7 +8289,7 @@ namespace Siltline
             var grass=patch+axis*3+field.Rig.North*4;
             IEnumerator Aim()
             {
-                PressRight(lens.WorldToScreenPoint(grass.World(game.Map.Elevation(grass))));
+                PressRight(mouse,lens.WorldToScreenPoint(grass.World(game.Map.Elevation(grass))));
                 yield return null;
                 Require(field.Aiming ? null : "Fresh ground press did not start a gesture");
             }
@@ -8316,6 +8335,31 @@ namespace Siltline
                 scale.Choose(previous);
                 yield return null;
                 yield return posed;
+                foreach (var panel in new[]{Action.Build,Action.Recruit,Action.Traffic,Action.MapLayer,Action.Menu})
+                {
+                    var steady=SteadyField(field);
+                    Vector2 at=VehiclePixel();
+                    yield return Aim();
+                    if (panel==Action.MapLayer) field.Act(panel,(int)MapLayer.Supply);
+                    else field.Act(panel);
+                    yield return null;
+                    yield return posed;
+                    yield return RefocusRight(field,mouse,panel==Action.Menu ? hud.ControlCenter(Action.Options) : at+Vector2.right);
+                    bool open=panel switch
+                    {
+                        Action.Menu => field.Menu==Panel.Pause && hud.ShowsPauseHighlights(Action.Options),
+                        Action.MapLayer => hud.SupplyOpen,
+                        _ => hud.OpenPanel==panel
+                    };
+                    Require(open ? null : $"Refocus closed or activated {panel}");
+                    yield return Escape();
+                    PressRight(mouse,at);
+                    yield return null;
+                    Require(!field.Aiming && hud.EnemyUnderPointer(out _)?.Key==vehicle.Key ?
+                        null : $"Lost vehicle hover or started an order after {panel}");
+                    yield return ReleaseOverVehicle();
+                    steady($"Secondary button across {panel}");
+                }
                 foreach (bool resize in new[]{false,true})
                 {
                     yield return Aim();
@@ -8334,6 +8378,13 @@ namespace Siltline
                 Point(mouse,field.Pointer);
                 yield return null;
                 Require(!field.Aiming && team.Issued==beforeRelease.Issued+1 ? null : "Fresh move failed after the menu");
+                PressRight(mouse,VehiclePixel());
+                yield return null;
+                Point(mouse,field.Pointer);
+                yield return null;
+                Require(!field.Aiming && team.Issued==beforeRelease.Issued+1 &&
+                    game.Sections(game.Viewer)[team.Id].ForcedTarget?.Key==vehicle.Key ?
+                    null : "Fresh secondary click after refocus missed the IFV or changed the route");
             }
             finally
             {

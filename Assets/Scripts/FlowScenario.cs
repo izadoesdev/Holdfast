@@ -404,6 +404,11 @@ namespace Siltline
             {
                 yield return FieldClick(Action.Aid);
                 steady("Aid");
+                var booking=hud.ControlCenter(Action.BookAid);
+                yield return PlayerCheck.RefocusRight(field,mouse,booking);
+                Check(hud.OpenPanel==Action.Aid && hud.Hit(booking,out _)==(Action.BookAid,0) && game.Company.BookedAid==null,
+                    "refocus activated or covered the aid booking");
+                steady("Aid refocus");
                 yield return FieldClick(Action.BookAid);
                 Check(game.Company.BookedAid==DistrictAid.Bus,"district bus booking ignored");
                 yield return FieldClick(Action.AidSelect,DistrictAid.Logger.Id);

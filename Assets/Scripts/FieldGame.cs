@@ -720,11 +720,14 @@ namespace Siltline
             if (Keyboard.current != null) InputSystem.ResetDevice(Keyboard.current);
             var mouse=Mouse.current;
             if (mouse==null) return;
-            if (focused) Pointer=mouse.position.ReadValue();
-            // Input is blocked this frame. Resetting a fresh down report on return
-            // would turn the next motion with the same button held into a second click.
-            if (!focused || !mouse.wasUpdatedThisFrame || !(mouse.leftButton.isPressed || mouse.rightButton.isPressed))
-                InputSystem.ResetDevice(mouse);
+            if (focused)
+            {
+                Pointer=mouse.position.ReadValue();
+                // Away means we already reset on blur. A down report since then can
+                // precede focus by a frame. Resetting it turns held motion into a click.
+                if ((Away || mouse.wasUpdatedThisFrame) && (mouse.leftButton.isPressed || mouse.rightButton.isPressed)) return;
+            }
+            InputSystem.ResetDevice(mouse);
         }
 
         static bool CommandHeld => Keyboard.current is Keyboard k &&
