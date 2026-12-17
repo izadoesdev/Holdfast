@@ -246,8 +246,32 @@ namespace Siltline
             if (!b.RoofRemains) return;
             float roof=b.Floor+b.Overhead;
             float eaves=b.Plan?.top ?? (b.TwoStorey ? 5.75f : b.Model=="Barn" ? 3.4285f : 3.83f);
-            Box(b,-h.x,eaves,-h.y,h.x,roof,h.y);
-            if (!b.HasTerrace) return;
+            if (!b.HasTerrace)
+            {
+                Box(b,-h.x,eaves,-h.y,h.x,roof,h.y);
+                return;
+            }
+
+            // Both terrace kits repeat the upper storey's stairwell. The
+            // generated residential slab projects nine centimetres beyond it.
+            var well=shell.Stairwell;
+            var deck=b.Plan==null ? h+Vector2.one*.09f : h;
+            float baseY=b.Plan==null ? roof-.3f : eaves;
+            Box(b,-deck.x,baseY,-deck.y,well.xMin,roof,deck.y);
+            Box(b,well.xMax,baseY,-deck.y,deck.x,roof,deck.y);
+            Box(b,well.xMin,baseY,-deck.y,well.xMax,roof,well.yMin);
+            Box(b,well.xMin,baseY,well.yMax,well.xMax,roof,deck.y);
+            // DistrictArchitecture.Flight leaves the underside open.
+            if (Intersects(well.xMin,roof-Structure.Upstairs,well.yMin,well.xMax,roof+.025f,well.yMax,out _,out _))
+            {
+                const int steps=11;
+                float run=well.height/steps;
+                for (int i=0;i<steps;i++)
+                {
+                    float front=well.yMin+i*run, y=roof-i*(Structure.Upstairs/steps);
+                    Box(b,well.xMin,y-.132f,front,well.xMax,y+.025f,front+run);
+                }
+            }
             for (int side=-1;side<=1;side+=2)
             {
                 float loss=b.Damaged && side<0 ? (b.Plan!=null ? 1.46f : 1.34f) : 0;

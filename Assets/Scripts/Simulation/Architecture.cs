@@ -24,6 +24,9 @@ namespace Siltline
     {
         public string name = null;
         public float[] intact = null, damaged = null, floors = null, rooms = null, bags = null, boards = null;
+
+        // Shell.lay_upper emits left, right, front and rear slabs after the foundation.
+        internal Rect Stairwell => Rect.MinMaxRect(floors[9],floors[23],floors[12],floors[26]);
     }
 
     [Serializable]

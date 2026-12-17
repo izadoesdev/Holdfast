@@ -29,6 +29,7 @@ namespace Siltline.Editor
             InfantryBursts(flat,start);
             TeamRoles(flat,start);
             ShotContacts(flat,start);
+            RoofOpening(flat);
             BunkerContact(flat,start);
             LowCover(flat,start);
             ObstructedFire(flat,start);
@@ -936,6 +937,29 @@ namespace Siltline.Editor
             foreach (var plan in Architecture.Plans.buildings) Apertures(plan.name);
             foreach (var model in new[]{"Farm","Mill","Barn","Hangar","Bunker","MGNest","Ruin","Outpost"})
                 Apertures(model);
+        }
+
+        static void RoofOpening(Vale flat)
+        {
+            foreach (var model in new[]{"PostOffice","Farm"})
+            {
+                var map=new Battlefield(flat);
+                var room=new Structure(3,model,model,new Vector2(45,48),113,4,map.Routes);
+                Check(room.HasTerrace,"expected a residential or commercial terrace");
+                float deck=room.Floor+Structure.RoofLevel;
+                Vector3 P(float x,float y) => room.ToWorld(new Vector2(x,.85f)).World(deck+y);
+                var above=P(-.26f,1);
+                var below=P(-.26f,-.55f);
+                foreach (float integrity in new[]{1f,.42f,.18f})
+                {
+                    room.Integrity=integrity;
+                    Check(!ShotPath.Crosses(map,room,above,below) && !ShotPath.Crosses(map,room,below,above) &&
+                        ShotPath.Crosses(map,room,P(.26f,1),P(.26f,-.55f)),"stairwell sealed or mirrored on "+model);
+                    var stairs=ShotPath.Toss(map,above,P(-.26f,-2),Vector3.up*14,new(){room});
+                    Check(stairs.Wall==room && stairs.Normal==Vector3.up && stairs.Point.y<below.y,
+                        "throw stopped on an empty hatch or passed the stairs on "+model);
+                }
+            }
         }
 
         static void BunkerContact(Vale flat,Vector2 at)
