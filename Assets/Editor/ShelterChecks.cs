@@ -212,6 +212,8 @@ namespace Siltline.Editor
             var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
             var map=game.Map;
             var scout=game.StageCheck(1,Role.Scout,new Vector2(150.5f,165.5f)).Leader;
+            for (int i=0;i<8;i++) game.Tick();
+            Require(map.Cuts.Count==0 && scout.Vigil==Vigil.None,"Watch on undug ground");
             var at=scout.Position;
             map.Excavate(at-Vector2.up,at+Vector2.up);
             for (int i=0;i<8;i++) game.Tick();

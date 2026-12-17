@@ -583,9 +583,11 @@ namespace Siltline
                         (p-center).sqrMagnitude<(prior-center).sqrMagnitude) trenchLine[key]=p;
                     if (key==last) continue;
                     last=key;
+                    // This cut stays the root until the next cut is indexed.
                     for (int y=-1;y<=1;y++)
                     for (int x=-1;x<=1;x++)
-                        if (lineRun.TryGetValue(key+new Vector2Int(x,y),out int other)) runs[Run(other)]=Run(run);
+                        if (lineRun.TryGetValue(key+new Vector2Int(x,y),out int other) && other!=run)
+                            runs[Run(other)]=run;
                     lineRun[key]=run;
                 }
             }
@@ -619,7 +621,7 @@ namespace Siltline
 
         void KeepTrenchWatch()
         {
-            if (Ticks%WatchInterval!=0) return;
+            if (Ticks%WatchInterval!=0 || Map.Cuts.Count==0) return;
             watchRoll.Clear();
             int surveys=-1;
             foreach (var team in Map.Residents)
