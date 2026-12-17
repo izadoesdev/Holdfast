@@ -1299,7 +1299,7 @@ namespace Siltline.Editor
             // Keep the starting yard out of sight. Six closer witnesses are
             // screened from the outset, then the scouts lose their view too.
             var screened=new Skirmish(vale);
-            var center=new Vector2(55,270);
+            var center=new Vector2(55,264); // The formation straddles a sector row boundary.
             var opponents=screened.StageCheck(-1,Role.Line,center);
             screened.StageCheck(1,Role.Line,center+Vector2.left*30);
             screened.Map.BlockSite(center+Vector2.left*15,6,8);
@@ -1315,10 +1315,22 @@ namespace Siltline.Editor
                 Require(subject.Witness==first && subject.LiveWitness==null,
                     "the preview reordered ground witnesses or retained a new contact");
             }
+            screened.Tick();
+            Require(Array.TrueForAll(opponents.People,p=>p.LiveWitness?.Team==observers),
+                "the first live sample lost the scouts' clear view");
             screened.Map.BlockSite(center+Vector2.up*22,6,8);
             screened.Tick();
             screened.VisibleEnemies(1,samples);
-            Require(samples.Count==0,"lost witness kept contacts visible through a new obstacle");
+            Require(samples.Count==0 && Array.TrueForAll(opponents.People,p=>p.LiveWitness==null),
+                "lost witness kept contacts visible through a new obstacle");
+            // The far squad's last row cuts across the formation. It gets first look before closer scouts.
+            var flank=screened.StageCheck(1,Role.Line,new Vector2(30,151));
+            screened.StageCheck(1,Role.Scout,center+Vector2.down*35);
+            screened.Tick();
+            screened.VisibleEnemies(1,samples);
+            Require(samples.Count==opponents.People.Length && Array.TrueForAll(opponents.People,
+                p=>p.LiveWitness?.Team==flank && p.Witness==p.LiveWitness),
+                "the new sight line failed to restore contacts in witness order");
             // Use fresh encounters so a remembered sighting cannot extend the next one's range.
             void CheckReach(Role role,float gap,bool visible,bool selected)
             {
