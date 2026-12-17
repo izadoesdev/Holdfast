@@ -5620,8 +5620,9 @@ namespace Siltline
             var keys=UnityEngine.InputSystem.Keyboard.current;
             var scale=field.Prefs.HudScale;
             int previousScale=scale.Selected;
-            scale.Choose(previousScale==0 ? scale.Labels.Length-1 : 0);
             Point(mouse,lens.pixelRect.center,middle:true);
+            yield return null;
+            scale.Choose(previousScale==0 ? scale.Labels.Length-1 : 0);
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(
                 UnityEngine.InputSystem.Key.D,UnityEngine.InputSystem.Key.Escape));
             yield return null;
@@ -5630,7 +5631,7 @@ namespace Siltline
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.D));
             yield return null;
             fieldView("Held pan and drag after Air");
-            Require(!rig.Grabbing && !rig.Steered ? null : "Air exit handed the gesture to the field");
+            Require(!rig.Grabbing && !rig.Steered && !field.OverHud ? null : "Air drag survived on exposed ground");
             Point(mouse,lens.pixelRect.center);
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             scale.Choose(previousScale);

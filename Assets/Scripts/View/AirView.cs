@@ -73,12 +73,13 @@ namespace Siltline
         {
             airRequest=null;
             if (!InAir) return;
+            // End the active drag while the Air controls still own it.
+            HaltInput();
             airTicket=0;
             AirSelection=-1;
             Infrared=false;
             video.AirLook(false,false);
             Rig.EndSurveyShot();
-            HaltInput();
         }
 
         void SendAir(Request kind,Vector2 station=default)
