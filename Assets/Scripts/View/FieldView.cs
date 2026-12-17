@@ -386,6 +386,7 @@ namespace Siltline
             public float Transfer;
             public bool InTransfer => Shouldered || Transfer>0;
             public Vector3? CarryMarker => InTransfer && Placed && !CarryHidden ? Load.Marker(this) : null;
+            public Vector3 Marker => CarryMarker ?? DisplayPoint;
             public string ClipName;
             public int ActiveIndex=-1, SampleCuts=-1;
             public Vector2 SamplePoint;
@@ -883,13 +884,7 @@ namespace Siltline
             return pos + Vector3.up*1.05f;
         }
 
-        public Vector3 Member(Group group,int member)
-        {
-            var f=groups[group.Id][member];
-            // Labels, selection and follow use the displayed person. The
-            // trailing simulation anchor stays available to the ground solve.
-            return f.CarryMarker ?? f.DisplayPoint;
-        }
+        public Vector3 Member(Group group,int member) => groups[group.Id][member].Marker;
 
         internal Vector2 LocateMember(Group group,int member)
         {
@@ -1660,7 +1655,7 @@ namespace Siltline
             {
                 f.Helping=!fallen && pose.Pose is Duty.Assisting or Duty.Carrying;
                 if (pose.Shouldered || f.InTransfer)
-                    f.Load.Sample(f,pose.Shouldered,phase,dt,returning);
+                    f.Load.Sample(f,pose,phase,dt,returning);
                 var style=BearingStyle.For(role,f.Person,pose.Temper);
                 ObserveFall(f,pose,fallen,dt,returning);
                 React(f,role,pose,fallen,phase,dt);
@@ -1754,7 +1749,7 @@ namespace Siltline
         {
             into.Clear();
             foreach (var f in activeContacts)
-                if (f.Shown && f.Placed && !f.Down) into.Add((f.DisplayPoint,f.Opacity));
+                if (f.Shown && f.Placed && !f.Down) into.Add((f.Marker,f.Opacity));
         }
 
         // The rig is authoritative for presentation only. Never follow a
@@ -2067,7 +2062,10 @@ namespace Siltline
                 if (wrecked && f.Vehicle.WreckTick<0)
                     f.Vehicle.DiscoveredWreck=!game.WitnessedLoss(enemy.Key,enemy.Motion.DamageTick);
                 Show(f,true);
-                if (changed) f.RejoinOffset=Vector2.zero;
+                // A held shoulder is only a snapshot. The patient may have been set down out of sight.
+                if ((f.InTransfer || enemy.Motion.Shouldered) && f.SeenPass!=wearPass-1 &&
+                    (f.Point!=point || phase>f.PosedPhase+dt)) f.Placed=false;
+                if (changed || !f.Placed) f.RejoinOffset=Vector2.zero;
                 else if (f.Missing>0 && f.Animation)
                 {
                     if (enemy.Motion.Dead || enemy.Motion.Health==Condition.Unable) f.Placed=false;

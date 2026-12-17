@@ -165,11 +165,13 @@ namespace Siltline
                 return Travel(f,markerStart,centre.Ground().World(carrierFloor),f.DisplayPoint);
             }
 
-            public void Sample(Figure f,bool lift,float phase,float dt,bool returning)
+            public void Sample(Figure f,in Motion pose,float phase,float dt,bool returning)
             {
                 // A paused camera cut keeps the pose. After unseen travel
                 // the old shoulder can be metres from the current landing.
-                bool continuous=returning || (f.Placed && !f.CarryHidden) || (phase==f.PosedPhase && f.InTransfer);
+                bool lift=pose.Shouldered;
+                bool continuous=returning || f.Placed && !f.CarryHidden ||
+                    f.InTransfer && phase==f.PosedPhase && f.Point==pose.Position;
                 if (!continuous) this=default;
                 else if (lift!=f.Shouldered)
                 {

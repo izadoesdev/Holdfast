@@ -990,12 +990,33 @@ namespace Siltline.Editor
                 var loweringAt=pelvis.position;
                 Check(view.InSight.Contains(patient.Key) && loweringAt.y<raised.y && loweringAt.y>grounded.y,
                     "the patient was not visibly partway through set-down");
+                var rings=new List<(Vector3 at,float alpha)>();
+                view.ShownContacts(rings);
+                var ring=rings.Find(r=>(r.at.Ground()-loweringAt.Ground()).sqrMagnitude<.09f);
+                Check(ring.alpha>0 && ring.at.Ground()!=landing,"the contact ring reached the landing before the patient");
+                var other=squad[3];
+                Check(view.DisplayedAlpha(other.Key,out var otherSeat)>0,"missing second carried patient");
+                var second=BodyAt(otherSeat);
+                Check(second && Drawn(second),"second patient hidden with the helper in sight");
+                var otherHips=Array.Find(second.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                Check(otherHips && otherHips.position.y>otherSeat.y+1,"second patient was not on the shoulder");
                 patient.Team.Isolated=true;
                 game.AdvancePoseClock();
                 HoldPose(loweringAt,"lost sight mid-release and the patient jumped to the get-up pose");
-                Check(!view.InSight.Contains(patient.Key),"the patient remained visible during the interrupted release");
+                view.ShownContacts(rings);
+                Check(rings.Exists(r=>r.at==ring.at),"lost sight and the contact ring left the held pose");
+                Check(!view.InSight.Contains(patient.Key) && !view.InSight.Contains(other.Key),
+                    "a patient remained visible during the interrupted release");
+                // Only the second patient moved during the break in sight.
+                other.Position=other.Previous=center+Vector2.left*5;
+                squad[0].Position=squad[0].Previous=other.Position+Vector2.down;
+                other.ReceiveAid(1);
                 patient.Team.Isolated=false;
                 view.RevealEnemies=true;
+                HoldPose(loweringAt,"returning to the same paused sample finished the set-down");
+                Check(view.InSight.Contains(other.Key) && Drawn(second) &&
+                    (otherHips.position.Ground()-other.Position).sqrMagnitude<.25f,
+                    "reacquired patient returned to the old shoulder after a hidden set-down");
                 Frame(center,.24f);
                 var recovered=pelvis.position.Ground();
                 Check(view.InSight.Contains(patient.Key) && Drawn(carried) &&
