@@ -652,8 +652,9 @@ and can restock like any other unit.
   burst can correct the aim. A spotted hit within 20 m starts the volley.
   A wider miss can require another ranging round.
 - If nobody sees the burst, the crew proceeds with your order after the
-  first round. Six more shots follow about 2.5 to 3 seconds apart. The
-  spread grows with distance, especially along the line of fire.
+  first round. Six more shots follow about 2.5 to 3 seconds apart. They
+  cover a wider area around your mark without an observer. The spread
+  grows with distance, especially along the line of fire.
 - Without a direct order, crews choose recent reports of enemy groups.
   They skip targets within 45 m of friendly troops and cancel after two
   ranging rounds with neither the target nor the burst in sight.

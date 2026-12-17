@@ -260,8 +260,9 @@ namespace Siltline
                     network.Report(s,Supported(s));
                     return;
                 }
-                // A reported contact is less precise than a point picked on the map.
-                float uncertainty=3+.006f*range+(ordered ? 0 : 4);
+                // A map pin is a known location. Only contact reports carry
+                // a large error shared by the whole volley.
+                float uncertainty=ordered ? 1+.001f*range : 7+.006f*range;
                 float angle=Roll()*Mathf.PI*2;
                 s.Mission=new FireMission { Target=at, Ordered=ordered, Serial=serial,
                     Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*uncertainty*(.7f+Roll()*.8f) };
@@ -431,8 +432,10 @@ namespace Siltline
                 return;
             }
             bearer.Ammo-=RoundCost;
-            // Twice as much dispersion along the line of fire as across it.
+            // Without a spotter, spread individual shots around the pin
+            // instead of moving the whole group to the next street.
             float spread=2+.004f*range;
+            if (mission.Ordered && mission.Adjusted==0) spread*=1.5f;
             float along=spread*Gauss(), across=.5f*spread*Gauss();
             var landing=Map.Size.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
             int flight=Mathf.RoundToInt(seconds/Step);

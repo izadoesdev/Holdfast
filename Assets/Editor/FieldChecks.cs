@@ -3895,7 +3895,7 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
-            (int adjusting,int effect,float worst,float mean,int first,float impact,float volley,int close) Mission(
+            (int adjusting,int effect,float worst,float mean,int first,float impact,float volley,int close,float drift,float nearest) Mission(
                 Vale layout,Vector2 from,Vector2 to,bool observed=false,Faction faction=Faction.Union,bool deployed=false)
             {
                 var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
@@ -3915,7 +3915,8 @@ namespace Siltline.Editor
                 Require(game.FireMission(team,target)==null,"fire mission refused");
                 int start=game.Ticks, firstRound=-1, adjust=0, ffe=0, close=0;
                 float impact=0,volley=0;
-                float worst=0,total=0;
+                float worst=0,total=0,nearest=float.PositiveInfinity;
+                Vector2 offset=default;
                 var counted=new HashSet<int>();
                 for (int t=0;t<20*240 && ffe<Skirmish.EffectRounds;t++)
                 {
@@ -3930,13 +3931,17 @@ namespace Siltline.Editor
                         if (round.Adjusting) { ++adjust; continue; }
                         if (ffe==0) volley=elapsed;
                         ++ffe;
-                        float miss=Vector2.Distance(round.Landing.Ground(),target);
+                        var delta=round.Landing.Ground()-target;
+                        offset+=delta;
+                        float miss=delta.magnitude;
+                        nearest=Mathf.Min(nearest,miss);
                         if (miss<=12) ++close;
                         total+=miss;
                         worst=Mathf.Max(worst,miss);
                     }
                 }
-                return (adjust,ffe,worst,total/Skirmish.EffectRounds,firstRound-start,impact,volley,close);
+                return (adjust,ffe,worst,total/Skirmish.EffectRounds,firstRound-start,impact,volley,close,
+                    offset.magnitude/Skirmish.EffectRounds,nearest);
             }
             var startPoint=new Vector2(80.5f,50.5f);
             var endPoint=new Vector2(80.5f,264.5f);
@@ -3960,8 +3965,11 @@ namespace Siltline.Editor
             {
                 var run=Mission(vale,origin,market,faction:faction,deployed:true);
                 string report=$"{faction} {Vector2.Distance(origin,market):F0} m: first {run.impact:F1}s, volley {run.volley:F1}s, "+
-                    $"mean/worst {run.mean:F1}/{run.worst:F1} m, {run.close}/{run.effect} within 12 m";
+                    $"mean/worst {run.mean:F1}/{run.worst:F1} m, {run.close}/{run.effect} within 12 m, "+
+                    $"centre {run.drift:F1} m, nearest {run.nearest:F1} m";
+                // Six hits inside a broad circle can all miss the same street.
                 Require(run.adjusting==1 && run.effect==Skirmish.EffectRounds && run.close>run.effect/2 &&
+                    run.drift<=BlastCharge.Mortar.Core && run.nearest<=BlastCharge.Mortar.Core &&
                     run.worst<=Skirmish.MortarAccuracy && run.impact<=25 && run.volley-run.impact<=20,report);
                 return report;
             }
