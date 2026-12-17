@@ -1194,6 +1194,11 @@ namespace Siltline.Editor
             desk.ConfirmSurrender(new(){501},house.Center,42,42);
             ai.Think(desk,42,reviewField:false);
             Require(ai.Fortifying==town,"Confirmed surrender kept the flag under pressure");
+            desk.Receive(Seen(503,43,house.Post(0)),43);
+            ai.Think(desk,642,reviewField:false);
+            Require(ai.Fortifying==null,"Dropping an expired approach also erased the remaining pressure");
+            ai.Think(desk,643,reviewField:false);
+            Require(ai.Fortifying==town,"Last decision's pressure stayed on the flag after expiry");
         }
 
         static void TownEngineering(Vale vale,Battlefield field)
@@ -1428,6 +1433,7 @@ namespace Siltline.Editor
             Register(desk,field,Role.Line,near.Center+Vector2.right*8,1);
             desk.Units[0].Garrison=0;
             var report=near.Center+Vector2.up*(Town.Radius+5);
+            desk.Receive(new Sighting(502,1,"Test",near.Center-Vector2.up*(Town.Radius+5),Vector2.left,Role.Line),1);
             desk.Receive(new Sighting(501,1,"Test",report,Vector2.left,Role.Line),1);
             ai.Think(desk,1,false);
             Require(ai.Orders.Count==0,"A lone guard chased a contact off the flag");

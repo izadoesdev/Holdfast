@@ -367,17 +367,20 @@ namespace Siltline
         }
 
         // Sum integer ticks so arrival order cannot sway ties.
+        static int PressureTicks(int age,float distanceSquared) =>
+            age is >=0 and <PressureMemory && distanceSquared<30*30 ? PressureMemory-age : 0;
+
+        static float PressureScore(int weight) => weight>=4*PressureMemory ? 64 : weight*(16f/PressureMemory);
+
         float LocalPressure(CommandPost reports,Vector2 point)
         {
             int weight=0;
-            foreach (var c in (towns.Count==0 ? reports.Contacts : reportedContacts).Values)
+            foreach (var c in reports.Contacts.Values)
             {
-                int age=now-c.At;
-                if (age<0 || age>=PressureMemory || (c.Position-point).sqrMagnitude>=30*30) continue;
-                weight+=PressureMemory-age;
-                if (weight>=4*PressureMemory) return 64;
+                weight+=PressureTicks(now-c.At,(c.Position-point).sqrMagnitude);
+                if (weight>=4*PressureMemory) break;
             }
-            return weight*(16f/PressureMemory);
+            return PressureScore(weight);
         }
 
         Vector2 NextStop(CommandPost reports)
@@ -489,6 +492,7 @@ namespace Siltline
             program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
+            townPressure=new float[this.towns.Count];
             townGuards=new Group[this.towns.Count];
             townEntries=new (Group,int,Vector2)[this.towns.Count];
             townBuildings=new List<Structure>[this.towns.Count];
@@ -1169,7 +1173,7 @@ namespace Siltline
             {
                 var town=towns[i];
                 if (now<fortifyAfter[i] || !town.SecureFor(own.Side) || townReports[i].approach.HasValue ||
-                    LocalPressure(desk,town.Center)>0 || ArmourCovers(town.Center) || Fortified(i)) continue;
+                    townPressure[i]>0 || ArmourCovers(town.Center) || Fortified(i)) continue;
                 float exposure=(town.Center-enemy).sqrMagnitude;
                 if (exposure>=best) continue;
                 foreach (var g in desk.Units)
@@ -1753,36 +1757,39 @@ namespace Siltline
             }
         }
 
-        static bool Nearby(Sighting contact,Vector2 center,int tick) =>
-            tick-contact.At is >=0 and <Skirmish.ContactWindow && (contact.Position-center).sqrMagnitude<30*30;
+        static bool Nearby(int age,float distanceSquared) =>
+            age is >=0 and <Skirmish.ContactWindow && distanceSquared<30*30;
 
         static int Recent(CommandPost reports,Vector2 center,int tick)
         {
             int n=0;
             foreach (var contact in reports.Contacts.Values)
-                if (Nearby(contact,center,tick)) ++n;
+                if (Nearby(tick-contact.At,(contact.Position-center).sqrMagnitude)) ++n;
             return n;
         }
 
-        bool OnApproach(Sighting contact,Vector2 center) =>
-            contact.Stats.Human && contact.At<=now &&
-            (Nearby(contact,center,now) || contact.CloseTo(center) && desk.IsContact(contact,now)) &&
-            !ArmourCovers(contact.Position);
-
-        Vector2? ReportedApproach(Vector2 center)
+        Vector2? ReportedApproach(Vector2 center,int town=-1)
         {
             Sighting? nearest=null;
             float best=float.PositiveInfinity;
-            foreach (var contact in (towns.Count==0 ? desk.Contacts : reportedContacts).Values)
+            int weight=0;
+            if (town>=0) townApproaches.Clear();
+            foreach (var contact in (town<0 ? desk.Contacts : reportedContacts).Values)
             {
+                int age=now-contact.At;
+                float d=(contact.Position-center).sqrMagnitude;
+                if (town>=0) weight+=PressureTicks(age,d);
                 // A fresh observation on the approach can be farther out than
                 // the reports that keep the flag contested after contact fades.
-                if (!OnApproach(contact,center)) continue;
-                float d=(contact.Position-center).sqrMagnitude;
+                if (age<0 || !contact.Stats.Human ||
+                    !Nearby(age,d) && !(contact.CloseTo(center) && desk.IsContact(contact,now)) ||
+                    ArmourCovers(contact.Position)) continue;
+                if (town>=0) townApproaches.Add(contact);
                 if (d>best || d==best && nearest is Sighting other && contact.Key>=other.Key) continue;
                 nearest=contact;
                 best=d;
             }
+            if (town>=0) townPressure[town]=PressureScore(weight);
             // Keep the responder on the objective even for a report beyond it.
             return nearest is Sighting seen ? Vector2.MoveTowards(center,seen.Position,CheckpointRadius) : null;
         }
@@ -2165,7 +2172,7 @@ namespace Siltline
             if (coverage.TryGetValue(g.Id,out var post) && now<post.until) return true;
             var anchor=first && secured>0 ? Frontier : own.Depot.Position;
             if (towns.Count>0)
-                anchor=towns[TownChoice(g,reports,true,ReportedTown())].Center;
+                anchor=towns[TownChoice(g,true)].Center;
             if (first && g.Role==Role.AntiArmor)
             {
                 float best=65*65;

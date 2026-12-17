@@ -15,6 +15,9 @@ namespace Siltline
     {
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townSupport;
+        readonly float[] townPressure;
+        readonly List<Sighting> townApproaches=new();
+        int reportedTown;
         readonly Group[] townGuards;
         readonly List<Structure>[] townBuildings;
         int indexedBuildings;
@@ -174,6 +177,7 @@ namespace Siltline
 
         void ReadTownReports()
         {
+            reportedTown=ReportedTown();
             // Structure IDs are append-only. Keep survey order and check
             // damage, ownership and reported claims at decision time.
             while (indexedBuildings<buildings.Count)
@@ -186,7 +190,7 @@ namespace Siltline
             for (int i=0;i<towns.Count;i++)
             {
                 var center=towns[i].Center;
-                var approach=ReportedApproach(center);
+                var approach=ReportedApproach(center,i);
                 townReports[i]=(approach,null,-1,false);
                 if (!approach.HasValue) continue;
                 var best=(int.MaxValue,int.MaxValue,int.MaxValue);
@@ -196,9 +200,9 @@ namespace Siltline
                 foreach (var b in townBuildings[i])
                 {
                     if (b.BuiltBy!=0 || b.Collapsed) continue;
-                    foreach (var seen in reportedContacts.Values)
+                    foreach (var seen in townApproaches)
                     {
-                        if (!b.Contains(seen.Position) || !OnApproach(seen,center)) continue;
+                        if (!b.Contains(seen.Position)) continue;
                         // A later packet from a lost window cannot displace a live contact upstairs.
                         int post=ReportedWindow(b,seen);
                         bool current=post>=0 && desk.IsContact(seen,now) && CurrentPost(b,post,seen.At);
@@ -560,7 +564,7 @@ namespace Siltline
         {
             System.Array.Clear(townPosts,0,townPosts.Length);
             System.Array.Clear(townSupport,0,townSupport.Length);
-            int reported=ReportedTown();
+            int reported=reportedTown;
             bool responding=false;
             void Post(Group g,int i)
             {
@@ -694,7 +698,7 @@ namespace Siltline
                 bool retry=failed>=0;
                 if (retry!=(pass==1)) continue;
                 bool response=reported>=0 && reported!=failed && !responding && LauncherReady(g);
-                int index=response ? reported : TownChoice(g,reports,false,reported,failed);
+                int index=response ? reported : TownChoice(g,false,failed);
                 Vector2? station=null;
                 // After a second blocked entry, prefer another unstaffed
                 // objective. If none is open, give the route time to clear.
@@ -718,7 +722,7 @@ namespace Siltline
             foreach (var g in armour)
             {
                 if (g.Pending || Engaged(g,now) || !CanTask(g,now,500,false)) continue;
-                int index=TownChoice(g,reports,true,reported);
+                int index=TownChoice(g,true);
                 ++townSupport[index];
                 var town=towns[index];
                 var point=town.Center+(home-town.Center).normalized*13;
@@ -755,7 +759,7 @@ namespace Siltline
 
         internal int ForecastWinner;
 
-        int TownChoice(Group g,CommandPost reports,bool support,int reported,int failed=-1)
+        int TownChoice(Group g,bool support,int failed=-1)
         {
             int choice=-1;
             float best=float.PositiveInfinity;
@@ -773,11 +777,11 @@ namespace Siltline
                 else if (town.Owner!=0) cost-=35;
                 if (support)
                 {
-                    if (i==reported) cost-=350;
+                    if (i==reportedTown) cost-=350;
                     else if (townPosts[i]==0 && !danger) cost+=400;
                     if (danger) cost-=180;
                     cost+=townSupport[i]*450;
-                    cost-=LocalPressure(reports,town.Center)*2;
+                    cost-=townPressure[i]*2;
                 }
                 else
                 {
@@ -796,7 +800,7 @@ namespace Siltline
                     cost+=townPosts[i]*500;
                     if (townPosts[i]==1 && danger) cost-=ours ? 410 : 260;
                     if (townPosts[i]==1 && ours && !danger && lightDuty.Contains(g.Id)) cost-=500;
-                    if (townPosts[i]>0 && ours) cost-=LocalPressure(reports,town.Center);
+                    if (townPosts[i]>0 && ours) cost-=townPressure[i];
                 }
                 if (cost>=best) continue;
                 best=cost;
