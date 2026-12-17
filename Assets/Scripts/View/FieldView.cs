@@ -1222,6 +1222,61 @@ namespace Siltline
             if (r && r.enabled != on) r.enabled = on;
         }
 
+        Transform PlaceRuin(Building b)
+        {
+            var s=b.Data;
+            if ((s.Plan?.lot ?? s.Model)!="Hangar" || !b.Rubble)
+            {
+                var ruin=Place("Ruin",s.Center,1,s.Yaw);
+                if (!Structure.Enterable(s.Model)) ruin.localScale=new Vector3(1,.5f,1)*Mathf.Clamp(s.Radius/3.2f,.4f,1);
+                return ruin;
+            }
+
+            // The hall's rubble renderer already follows its footing. Share one settled mesh per shell.
+            var filter=b.Rubble.GetComponent<MeshFilter>();
+            var key=(filter.sharedMesh,0);
+            if (!districtMeshes.TryGetValue(key,out var mesh))
+            {
+                var h=s.Half;
+                var wall=WallFinish(s);
+                var random=new System.Random(61);
+                float Range(float a,float z) => Mathf.Lerp(a,z,(float)random.NextDouble());
+                kit.StartDistrict();
+                kit.Box(Finish.Crete,0,-.2f,0,2*h.x,.8f,2*h.y);
+                // Three broken courses above the slab reach the 1.1 m cover in ShotPath.Trace.
+                for (int x=-1;x<=1;x+=2)
+                for (int z=-1;z<=1;z+=2)
+                {
+                    float width=h.x*Range(.26f,.94f), depth=(h.y-.36f)*Range(.26f,.94f);
+                    int courses=x==z ? 3 : x<0 ? 1 : 2;
+                    for (int row=0;row<courses;row++)
+                    {
+                        float y=.35f+.3f*row;
+                        if (width>.3f) kit.Box(wall,x*(h.x-width*.5f),y,z*(h.y-.18f),width,.3f,.36f);
+                        if (depth>.3f) kit.Box(wall,x*(h.x-.18f),y,z*(h.y-.36f-depth*.5f),.36f,.3f,depth);
+                        width-=Range(.42f,1.6f);
+                        depth-=Range(.42f,1.6f);
+                    }
+                }
+                for (int i=0;i<12*h.x*h.y;i++)
+                {
+                    bool beam=i%15==0;
+                    float w=beam ? Range(1.6f,3.6f) : Range(.2f,1.02f);
+                    var tile=beam ? (i%2==0 ? Finish.Plank : Finish.Bark) :
+                        w<.47f ? Finish.Clay : i%3==0 ? wall : Finish.Crete;
+                    float height=beam ? .17f : w*Range(.2f,.59f), d=beam ? .2f : w*Range(.49f,1.05f);
+                    float margin=.5f*Mathf.Sqrt(w*w+height*height+d*d);
+                    kit.Box(tile,Range(margin-h.x,h.x-margin),beam ? .2f+w*.09f : .2f+height*.3f,
+                        Range(margin-h.y,h.y-margin),w,height,d,Quaternion.Euler(Range(-25,25),Range(0,360),beam ? 10 : Range(-22,22)));
+                }
+                mesh=kit.EndDistrict("Fallen hall");
+                districtMeshes.Add(key,mesh);
+            }
+            filter.sharedMesh=mesh;
+            b.Rubble.enabled=true;
+            return b.Rubble.transform;
+        }
+
         // Physical state is public: anyone can see sandbags or a broken roof.
         // Roofs fade for the buildings the player is looking into.
         void Buildings(Camera camera,float dt,HashSet<int> open,bool survey,bool near)
@@ -1266,8 +1321,7 @@ namespace Siltline
                     if (s.Collapsed && !b.Ruin)
                     {
                         effects.Collapse(s,game.Ticks);
-                        b.Ruin = Place("Ruin",s.Center,1,s.Yaw);
-                        if (!Structure.Enterable(s.Model)) b.Ruin.localScale = new Vector3(1,.5f,1)*Mathf.Clamp(s.Radius/3.2f,.4f,1);
+                        b.Ruin=PlaceRuin(b);
                     }
                 }
                 bool opened=!s.Collapsed && open.Contains(s.Id);
