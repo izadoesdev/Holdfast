@@ -812,11 +812,18 @@ namespace Siltline
 
             // Pick an uncovered roof near the objective through the native mouse path.
             float supplies=game.Supplies;
+            Structure roof=null;
             foreach (var b in game.Structures)
             {
                 var p=lens.WorldToScreenPoint(b.Center.World(game.Map.Natural(b.Center)+.3f));
                 if (b.Collapsed || p.z<=0 || !lens.pixelRect.Contains(p) || hud.Hit(p,out _).action!=Action.Ground) continue;
                 if (b.Service!=null || field.StructureUnder(p)!=b) continue;
+                // Release the Auto button before starting a new click on the roof.
+                InputSystem.QueueStateEvent(mouse,new MouseState{position=p});
+                yield return null;
+                if (field.Hovered!=null && field.Hovered.Garrison!=b.Id) continue;
+                Check(!mouse.leftButton.isPressed && field.HoveredStructure==b,"roof missed on hover");
+                roof=b;
                 InputSystem.QueueStateEvent(mouse,new MouseState{position=p}.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left));
                 yield return null;
                 InputSystem.QueueStateEvent(mouse,new MouseState{position=p});
@@ -824,7 +831,7 @@ namespace Siltline
             }
             yield return null;
             Frame(Panel.Field);
-            Check(field.House!=null && hud.HasPanelControl(Action.Reinforce,0) && !squad.Pending,
+            Check(roof!=null && field.House==roof && hud.HasPanelControl(Action.Reinforce,0) && !squad.Pending,
                 "left-click missed house options or issued an order");
             Input();
             yield return null;
