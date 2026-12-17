@@ -2792,10 +2792,11 @@ namespace Siltline
         {
             float now = Time.unscaledTime;
             bool twice = !shift && g == lastClicked && now-lastClickAt < Prefs.DoubleClick.Value*.001f;
-            lastClicked = twice ? null : g;
-            lastClickAt = now;
             if (twice) SelectKind(g);
             else Choose(g, shift);
+            // Ending Follow releases the old gesture during Choose. Only a fresh plain tap starts a pair.
+            lastClicked = !shift && !twice && First==g ? g : null;
+            lastClickAt = now;
         }
 
         void SelectKind(Group picked)

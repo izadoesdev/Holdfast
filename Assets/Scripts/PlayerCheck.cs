@@ -7101,8 +7101,10 @@ namespace Siltline
             Require(field.Selection.Count==1 && !field.Selection.Contains(second) ? null : "Shift-click did not take a unit away");
             yield return Click(mouse,At(second),shift:true,sameFrame:true);
             Require(!field.Dragging && field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Fast Shift-click did not add a unit");
+            yield return Click(mouse,At(first),shift:true,sameFrame:true);
+            Require(field.Selection.Count==1 && field.First==second ? null : "Shift-click did not remove the first squad");
             yield return Click(mouse,At(first),sameFrame:true);
-            Require(!field.Dragging && field.Selection.Count==1 && field.First==first ? null : "Fast counter tap did not pick one unit");
+            Require(!field.Dragging && field.Selection.Count==1 && field.First==first ? null : "Shift-toggle counted as a first tap");
             // Switching squads cancels the held press and breaks the previous click pair.
             var heldCounter=At(first);
             Point(mouse,heldCounter,left:true);
@@ -7116,6 +7118,15 @@ namespace Siltline
             Require(field.Selection.Count==1 && field.First==first ? null : "First tap after a shortcut selected the whole role");
             yield return Click(mouse,At(first),sameFrame:true);
             Require(field.Selection.Count>1 && field.Selection.All(g=>g.Role==first.Role) ? null : "Two fast taps missed the double-click");
+            // End Follow before the camera leaves the wide view, then complete the pair on the counter.
+            yield return Click(mouse,At(first),sameFrame:true);
+            Require(field.Selection.Count==1 && field.First==first ? null : "Completed double-click leaked into the next tap");
+            field.Act(Action.Inspect,first.FollowSlot());
+            Require(field.Following ? null : "Could not follow the first squad member");
+            field.Act(Action.Unit,first.Id);
+            Require(!field.Following && field.First==first && field.Selection.Count==1 ? null : "First tap did not leave Follow");
+            yield return Click(mouse,At(first),sameFrame:true);
+            Require(field.Selection.Count>1 && field.Selection.All(g=>g.Role==first.Role) ? null : "Leaving Follow lost the first tap");
             for (int i=0;i<30;i++) yield return null;
             yield return Click(mouse,At(first));
             yield return Click(mouse,At(first));
