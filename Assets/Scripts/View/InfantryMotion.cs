@@ -616,8 +616,9 @@ namespace Siltline
                 if (steps.Along!=Vector2.zero) floor=steps.Height;
             }
             float travel=VerticalTravel(continuous,dt,pose.Speed);
-            var surface=f.Fall?.Surface ?? contactPlane;
-            if (room==null && !fallen && f.SampleWeight>0)
+            // A close-up landing owns its saved contact patch through a zoom change.
+            var surface=fallen ? contactPlane : (f.Fall?.Surface ?? contactPlane);
+            if (room==null && f.SampleWeight>0)
                 floor=surface.WalkHeight(game.Map,point.World(floor),f.SampleWeight,f.DisplayPoint.y,travel,land.Trenches);
             else floor=Mathf.MoveTowards(f.DisplayPoint.y,floor,travel);
             f.DisplayPoint=point.World(floor);
@@ -680,8 +681,7 @@ namespace Siltline
             var bearing=f.Bearing;
             float down=Mathf.InverseLerp(KneeDepth,1,last.Level);
             float stature=Mathf.Lerp(Mathf.Lerp(1,crouch,last.Level/KneeDepth),prone,down);
-            float flat=fallen ? 0 : down;
-            if (flat>0 && room==null)
+            if (down>0 && room==null)
             {
                 // Use the sampled bearing plane on the handoff, then follow
                 // the same board-capped triangles as the detailed contacts.
@@ -692,7 +692,7 @@ namespace Siltline
                     tilt=Quaternion.RotateTowards(Quaternion.identity,
                         Quaternion.FromToRotation(Vector3.up,surface.Normal(f.DisplayPoint,.64f)),23);
                 }
-                bearing=Quaternion.Slerp(Quaternion.identity,tilt,flat)*bearing;
+                bearing=Quaternion.Slerp(Quaternion.identity,tilt,down)*bearing;
             }
             if (last.Sway>0)
             {
@@ -703,14 +703,17 @@ namespace Siltline
             }
             Debug.Assert(stature>0 && float.IsFinite(stature) && float.IsFinite(f.DisplayPoint.y));
             var matrix=Matrix4x4.TRS(f.DisplayPoint,bearing,new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
-            if (flat>0)
+            if (down>0)
             {
-                // Lay the overview mesh along the ground. Map its .94 m hip
-                // (Art/people.py) onto the .23 m setback of the prone rig.
-                Vector4 back=bearing*Vector3.forward*(f.Stature*flat);
-                matrix.SetColumn(1,matrix.GetColumn(1)-back*(1-prone));
-                matrix.SetColumn(3,matrix.GetColumn(3)+back*(.23f+.94f*(1-prone)));
+                // Pivot at the mesh's .94 m hip. The two landing clips in Art/rig.py face opposite ways.
+                bool onBack=fallen && f.Hit.Fallen && !f.Hit.FaceDown;
+                Vector4 back=bearing*Vector3.forward*(f.Stature*down);
+                float reach=onBack ? 1-prone : prone-1;
+                matrix.SetColumn(1,matrix.GetColumn(1)+back*reach);
+                matrix.SetColumn(3,matrix.GetColumn(3)+back*((onBack ? -.15f : .23f)-.94f*reach));
             }
+            // At full contact the spine must extend farther along the ground than it rises.
+            Debug.Assert(down<1 || matrix.MultiplyVector(Vector3.up).Ground().sqrMagnitude>matrix.m11*matrix.m11);
             return matrix;
         }
 

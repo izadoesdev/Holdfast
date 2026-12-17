@@ -1144,6 +1144,21 @@ namespace Siltline.Editor
                 Frame(prone.Position,0);
                 Check((bank-marker).sqrMagnitude<1e-6f && (figure.position-bank).sqrMagnitude<1e-6f,
                     "a stationary figure changed floors at the edge of the boards");
+
+                // Keep the same rendered bank through a fall, a pause and aid in overview.
+                lens.orthographicSize=50;
+                Frame(prone.Position,0);
+                prone.Health=Condition.Unable;
+                Frame(prone.Position,.42f);
+                Frame(prone.Position,0);
+                Check(!Drawn(figure) && (view.Member(game.Groups[prone.Team.Id],prone.Slot)-bank).sqrMagnitude<1e-6f,
+                    "a downed figure missed the overview floor at the edge of the boards");
+                prone.ReceiveAid(1);
+                Frame(prone.Position,.48f);
+                lens.orthographicSize=8;
+                Frame(prone.Position,0);
+                Check(prone.Health==Condition.Injured && Drawn(figure) && (figure.position-bank).sqrMagnitude<1e-6f,
+                    "recovery changed floors on the return from overview");
             }
             finally
             {
