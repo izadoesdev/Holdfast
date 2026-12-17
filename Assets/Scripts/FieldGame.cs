@@ -1044,14 +1044,18 @@ namespace Siltline
                 trenchSelection.Clear();
             }
             // Escape and Y can interrupt steering without changing the field clock or menu.
-            bool fixedButton=!InAir && !Modal && hit.action is Action.Pause or Action.Speed or Action.Menu;
+            bool fixedPress=!InAir && !Modal && hit.action is (Action.Pause or Action.Speed or Action.Menu) &&
+                mouse!=null && mouse.leftButton.wasPressedThisFrame && !mouse.rightButton.wasPressedThisFrame;
             bool sameControls=!interrupt && (!overPanel || drawnSelection==selectionRevision) &&
                 (!unitCard || inspection==(SelectedPerson,Following)) &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,Linking,House,First);
             if (acceptInput && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
-                display==(InAir,Minimal) && (sameControls || fixedButton && mouse.leftButton.wasPressedThisFrame &&
-                    !mouse.rightButton.wasPressedThisFrame))
+                display==(InAir,Minimal) && (sameControls || fixedPress))
+            {
+                // AimMove would consume this press just to cancel the aim.
+                if (Aiming && fixedPress) ReleasePointer();
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
+            }
             else draggedMixer=null;
             // Let Back cancel before claiming a helper that became ready this frame.
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);

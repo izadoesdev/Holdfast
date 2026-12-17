@@ -5813,6 +5813,19 @@ namespace Siltline
             yield return TapWithKeys(hud.ControlCenter(Action.Speed,priorSpeed),UnityEngine.InputSystem.Key.Escape);
             Require(hud.OpenPanel==Action.Ground && FieldGame.SpeedChoice(field.SpeedStep)==priorSpeed && field.Paused ?
                 null : "Closing Support with Escape swallowed the speed change");
+            var ground=(Vector2)lens.WorldToScreenPoint(station.World(game.Map.Elevation(station)));
+            PressRight(mouse,ground);
+            yield return null;
+            Require(field.Aiming ? null : "Missing ground aim during Reaper transit");
+            int issued=field.First.Issued;
+            Point(mouse,hud.ControlCenter(Action.Speed,changedSpeed),left:true,right:true);
+            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            Require(!field.Aiming && !field.InAir && field.SpeedStep==changedSpeed ? null : "Held aim consumed the speed click");
+            Point(mouse,ground);
+            yield return null;
+            yield return Click(mouse,hud.ControlCenter(Action.Speed,priorSpeed));
+            Require(field.First.Issued==issued && FieldGame.SpeedChoice(field.SpeedStep)==priorSpeed && field.Paused ?
+                null : "Releasing the cancelled aim issued a move or blocked the next speed click");
             for (int i=0;i<Sortie.Travel;i++) game.Tick();
             var truck=game.StageCheck(-1,Role.Hauler,station).Leader;
             var wreck=game.StageCheck(-1,Role.Hauler,station-rig.Right*9).Leader;
@@ -8231,19 +8244,16 @@ namespace Siltline
             Debug.Log($"CAMERA all {passed} break attempts held; watchdog lines: {alarms.Count} (expected: the ignored key under Command)");
         }
 
-        static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false,bool middle = false)
+        static void Point(UnityEngine.InputSystem.Mouse mouse,Vector2 at,float wheel = 0,bool left = false,bool middle = false,bool right = false)
         {
             var state=new UnityEngine.InputSystem.LowLevel.MouseState{ position=at, scroll=new Vector2(0,wheel) };
             if (left) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left);
             if (middle) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Middle);
+            if (right) state=state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right);
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state);
         }
 
-        static void PressRight(UnityEngine.InputSystem.Mouse mouse,Vector2 at)
-        {
-            var state=new UnityEngine.InputSystem.LowLevel.MouseState { position=at };
-            UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,state.WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
-        }
+        static void PressRight(UnityEngine.InputSystem.Mouse mouse,Vector2 at) => Point(mouse,at,right:true);
 
         internal static IEnumerator RefocusRight(FieldGame field,UnityEngine.InputSystem.Mouse mouse,Vector2 at)
         {
