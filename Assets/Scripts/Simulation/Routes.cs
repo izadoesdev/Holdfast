@@ -1325,15 +1325,14 @@ namespace Siltline
             internal void Refresh(bool relabel=true)
             {
                 if (dirty.Count == 0) return;
-                // A local edit often changes the open cells and crossing
-                // costs but leaves every piece index and connection intact.
-                // In that case the existing island labels are still exact.
-                bool changed=false;
+                // Only compare labels if the graph still has the same nodes.
+                // Temporary reservations never use or update permanent labels.
+                bool keepLabels=relabel;
                 foreach (int b in dirty)
                 {
                     int before=parts[b];
                     Split(b);
-                    changed |= before!=parts[b];
+                    keepLabels &= before==parts[b];
                 }
                 foreach (int b in dirty)
                 {
@@ -1342,7 +1341,7 @@ namespace Siltline
                     for (int dir = 0; dir < 4; ++dir)
                     {
                         int other=grid.Beside(b,dir);
-                        if (other>=0 && !marked[other]) changed |= Join(b,dir,other);
+                        if (other>=0 && !marked[other]) Join(b,dir,other,ref keepLabels);
                     }
                     // A changed block can be the start, middle or end of
                     // a diagonal, including while a truck reserves ground.
@@ -1353,7 +1352,7 @@ namespace Siltline
                     marked[b] = false;
                 }
                 dirty.Clear();
-                if (relabel && changed) Label();
+                if (relabel && !keepLabels) Label();
             }
 
             void Split(int b)
@@ -1401,7 +1400,7 @@ namespace Siltline
                 for (int k = 0; k < parts[b]; ++k) weight[b*Parts+k] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
 
-            bool Join(int b, int dir,int other)
+            void Join(int b,int dir,int other,ref bool keepLabels)
             {
                 int back = (dir+2)%4;
                 int outgoing=b*Parts*4+dir, incoming=other*Parts*4+back;
@@ -1426,13 +1425,32 @@ namespace Siltline
                     touch[incoming+(part[there]-1)*4] |= (ushort)(1 << (part[here]-1));
                     if (single) break;
                 }
-                bool changed=false;
                 for (int k = 0; k < parts[b]; ++k)
                 {
-                    changed |= touch[outgoing+k*4]!=stack[k];
-                    touch[outgoing+k*4]=(ushort)stack[k];
+                    ref ushort links=ref touch[outgoing+k*4];
+                    if (keepLabels && links!=stack[k])
+                        keepLabels=SameAreas(b*Parts+k,dir,other,links,stack[k]);
+                    links=(ushort)stack[k];
                 }
-                return changed;
+            }
+
+            // Prove each edge edit in sequence. A bypass can use a later edge:
+            // removing that edge must itself preserve connectivity or force Label.
+            bool SameAreas(int node,int dir,int other,int before,int after)
+            {
+                int left=(dir+1)&3, right=(dir+3)&3;
+                for (int j=0,bits=before^after;bits!=0;++j,bits>>=1)
+                {
+                    if ((bits&1)==0) continue;
+                    int next=other*Parts+j;
+                    if (area[node]!=area[next]) return false;
+                    if ((after & (1<<j))!=0) continue;
+                    // A lost link needs a path around either side of this block
+                    // edge, meeting in the same piece of the opposite corner.
+                    if ((Through(node,left,dir) & touch[next*4+left])==0 &&
+                        (Through(node,right,dir) & touch[next*4+right])==0) return false;
+                }
+                return true;
             }
 
             int Through(int node,int first,int second)

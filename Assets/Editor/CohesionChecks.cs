@@ -661,6 +661,30 @@ namespace Siltline.Editor
             start=new Vector2(52.5f,20.5f);
             goal=new Vector2(6.5f,27.5f);
             Compare(fresh,clear,Travel.Wheel);
+
+            // Two exits from the corner, one per block. Each can bypass the
+            // other, but shutting both in one edit must isolate the corner.
+            start=new Vector2(3.5f,3.5f);
+            goal=new Vector2(11.5f,3.5f);
+            var low=new Vector2(7.5f,3.5f);
+            var high=low+Vector2.up*8;
+            for (int x=0;x<8;x++) clear.Block(new Vector2(x+.5f,15.5f),0,Travel.Foot|Travel.Wheel);
+            for (int y=0;y<15;y++)
+                if (y!=3 && y!=11) clear.Block(new Vector2(7.5f,y+.5f),0,Travel.Foot|Travel.Wheel);
+            foreach (var mode in new[]{Travel.Foot,Travel.Wheel})
+            {
+                Check(clear.Reachable(start,goal,mode),"corner exits blocked");
+                clear.Scenery(low,0,mode,false);
+                Check(!clear.OpenSegment(start,goal,mode) && clear.Reachable(start,goal,mode),"lost the second exit");
+                clear.Scenery(low,0,mode,true);
+                Check(clear.Reachable(start,goal,mode),"lost access after opening the first exit");
+                clear.Scenery(low,0,mode,false);
+                clear.Scenery(high,0,mode,false);
+                Check(!clear.Reachable(start,goal,mode) && !clear.NearestReachable(start,goal,mode,out _,1),
+                    "two closed exits kept each other reachable");
+                clear.Scenery(high,0,mode,true);
+                Check(clear.Reachable(start,goal,mode) && clear.Plan(start,goal,mode,path),"reopened exit stayed cut off");
+            }
         }
 
         static void ResidentOrders(Vale flat)
