@@ -299,11 +299,26 @@ namespace Siltline
         internal bool TryWitness(Battlefield map,Person enemy,Person prior,Vector2 point,ref float? exposure)
         {
             if (observer==prior) return false;
-            exposure??=Conspicuous(enemy);
-            if (!Spot(map,enemy,point,exposure,false,out _)) return false;
+            if (!exposure.HasValue)
+            {
+                exposure=Conspicuous(enemy);
+                Debug.Assert(overall && exposure.Value<=1); // Observer bounds exclude the prior witness's margin.
+            }
+            // FindWitness already tested hiding and the only witness with a release margin.
+            if (window==null && !enemy.Inside)
+            {
+                float reach=observer.Target==enemy ? Radius : Radius*exposure.Value;
+                if (observer.Ducked || !InReach((point-Eye).sqrMagnitude,reach) ||
+                    !GroundSight(map,enemy,point)) return false;
+            }
+            else if (!Spot(map,enemy,point,exposure,false,out _)) return false;
             enemy.Witness=observer;
             return true;
         }
+
+        bool GroundSight(Battlefield map,Person subject,Vector2 point) =>
+            map.ClearGroundSight(Eye,observer.Team.Stats.Eye,observer.SightGround(map,Eye),
+                point,subject.Team.Stats.Eye+subject.Lift,subject.SightGround(map,point));
 
         public bool Sees(Battlefield map,Person p,bool retainWitness=true) =>
             Spot(map,p,p.Aperture,null,retainWitness,out bool blocked) && !blocked;
@@ -329,10 +344,13 @@ namespace Siltline
                 (last.Position-p.Position).sqrMagnitude<64;
             float share=engaged ? 1 : exposure ?? Conspicuous(p);
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
+            var into=p.Inside ? p.Building : null;
+            if (!InView(point,into,share,tracking,p.Post)) return false;
+            if (window==null && into==null) return GroundSight(map,p,point);
             var launch=!overall && window!=null ? LaunchAt(observer,p.Team.Stats,p.Facing) : null;
             float height=window!=null && !p.Inside ?
                 Skirmish.BodyHeight(map,p,tick) : p.Team.Stats.Eye+p.Lift;
-            return Spot(map,point,height,p.Inside ? p.Building : null,share,tracking,p.Post,launch,out blocked);
+            return TracePoint(map,point,height,into,p.Post,launch,out blocked);
         }
 
         internal static (Role role,Vector2 facing)? LaunchAt(Person watcher,Profile stats,Vector2 facing) =>
@@ -363,12 +381,10 @@ namespace Siltline
 
         public bool Sees(Battlefield map,Vector2 point,float height,Structure into=null,float share=1,bool tracking=false,int post=-1,
             Battlefield.SurveyMask survey=null) =>
-            Spot(map,point,height,into,share,tracking,post,null,out _,survey);
+            InView(point,into,share,tracking,post) && TracePoint(map,point,height,into,post,null,out _,survey);
 
-        bool Spot(Battlefield map,Vector2 point,float height,Structure into,float share,bool tracking,
-            int post,(Role role,Vector2 facing)? launch,out bool blocked,Battlefield.SurveyMask survey=null)
+        bool InView(Vector2 point,Structure into,float share,bool tracking,int post)
         {
-            blocked=false;
             if (window!=null && !observer.WatchingPost) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
             var delta=point-Eye;
@@ -380,6 +396,13 @@ namespace Siltline
                 Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
                 (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
+            return true;
+        }
+
+        bool TracePoint(Battlefield map,Vector2 point,float height,Structure into,int post,
+            (Role role,Vector2 facing)? launch,out bool blocked,Battlefield.SurveyMask survey=null)
+        {
+            blocked=false;
             if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked,
                 !overall && observer.MountedNest!=null,survey);
             if (into!=null && post>=0)
@@ -509,6 +532,24 @@ namespace Siltline
         public bool Dragging;
         public bool Pinned => Strain>=.7f && Mobile;
         public Vector2 Aperture => AtPost ? Building.Window(Post) : Position;
+        Battlefield sightMap;
+        Vector2 sightPoint;
+        int sightCuts;
+        float sightGround;
+
+        // Ground elevations change only with excavation. Smoke and obstructions stay live per ray.
+        internal float SightGround(Battlefield map,Vector2 point)
+        {
+            if (sightMap!=map || sightCuts!=map.Cuts.Count || !sightPoint.Equals(point))
+            {
+                sightMap=map;
+                sightCuts=map.Cuts.Count;
+                sightPoint=point;
+                sightGround=map.Elevation(point);
+            }
+            return sightGround;
+        }
+
         internal float FloorHeight => Inside ? Building.Floor+Lift : 0;
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
@@ -1423,8 +1464,7 @@ namespace Siltline
                         for (int i=first;i<end;i++)
                         {
                             ref readonly var look=ref observers[i];
-                            if (DistanceSquared(look.Eye,point)<=look.Radius*look.Radius &&
-                                look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
+                            if (look.TryWitness(Map,enemy,prior,point,ref exposure)) return true;
                         }
                 }
             }
