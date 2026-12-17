@@ -182,7 +182,9 @@ namespace Siltline.Editor
                 game.AudioCheckShot(upper,upper,Weapon.Machinegun);
                 game.AudioCheckShot(source,source,Weapon.Machinegun);
                 game.AudioCheckShot(source,source,Weapon.Rifle);
-                game.AdvancePoseClock();
+                game.AudioCheckShot(upper,upper,Weapon.Autocannon);
+                game.AudioCheckShot(source,source,Weapon.Autocannon);
+                while (game.Ticks<game.Shots[^1].LandingTick) game.AdvancePoseClock();
                 Move(outside,mix:false);
                 Move(inside);
                 var report=audio.PlayingSounds.Single(v=>v.Sound.Clip.name.StartsWith("Rifle",StringComparison.Ordinal));
@@ -190,6 +192,9 @@ namespace Siltline.Editor
                 var pair=audio.PlayingSounds.Where(v=>v.Sound.Clip.name.StartsWith("Machinegun",StringComparison.Ordinal)).ToArray();
                 Check(pair.Length==2 && pair.Max(v=>v.Cutoff)==open && pair.Min(v=>v.Cutoff)<open,
                     "pending layers lost a voice or shared a path across floors");
+                var blasts=audio.PlayingSounds.Where(v=>v.Sound.Clip.name.StartsWith("Burst",StringComparison.Ordinal)).ToArray();
+                Check(blasts.Length==2 && blasts.Max(v=>v.Cutoff)==open && blasts.Min(v=>v.Cutoff)<open,
+                    "moving the listener put both shell bursts on the ground floor");
                 double cursor=report.Cursor;
                 scheduled=audio.Scheduled;
                 Move(outside);

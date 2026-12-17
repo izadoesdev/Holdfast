@@ -1858,7 +1858,7 @@ namespace Siltline
         // and on armour a piercing hit that leaves the vehicle smoking.
         void Shell(Camera camera,FieldView field,in Shot shot,Vector3 point,Vector3 along,float born,FieldView.VehicleRig hull,Vector3 face)
         {
-            float size=shot.Charge?.Scale ?? (shot.Weapon==Weapon.Cannon ? .7f : shot.Weapon==Weapon.Launcher ? .5f : .3f);
+            float size=shot.Charge?.Scale ?? (shot.Weapon==Weapon.Cannon ? .7f : .5f);
             float reach=shot.Charge?.PressureRadius ?? 0;
             switch (shot.Strike)
             {
@@ -1885,7 +1885,7 @@ namespace Siltline
         void HullStrike(Camera camera,in Shot shot,FieldView.VehicleRig hull,Vector3 normal,Vector3 along,float born)
         {
             bool burst=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
-            float size=shot.Charge?.Scale ?? (burst ? .48f : rocket ? 1.12f : 1);
+            float size=burst ? .48f : shot.Charge?.Scale ?? (rocket ? 1.12f : 1);
             var point=shot.Impact;
             var up=Vector3.ProjectOnPlane(Vector3.up,normal).normalized;
             if (up==Vector3.zero) up=Vector3.forward;

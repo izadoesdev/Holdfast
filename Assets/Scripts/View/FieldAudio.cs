@@ -364,13 +364,13 @@ namespace Siltline
                 var contact=shot.Impact;
                 if (armor && view!=null && Visible(shot,view))
                     view.HullContact(shot,view.LaunchPoint(shot),out contact,out _);
-                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,armor ? contact.y : null),rig.SoundSpan,heard,view);
+                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,contact.y),rig.SoundSpan,heard,view);
                 if (!wall) return;
             }
 
             // Small details recede sooner than reports. Hard surfaces may
             // throw a short after-ring; its side is independent of the shooter.
-            var cue=Locate(rig,end,Landing,null);
+            var cue=Locate(rig,end,Landing,heavy ? shot.Impact.y : null);
             float detail=RangeGain(cue.Ground);
             cue.Sound=armor ? "Plate" : wall ? "Chip" : "Thud";
             cue.Gain=cue.ListenerGain*(detail*(armor ? .47f : wall ? .38f : .29f));
@@ -466,7 +466,8 @@ namespace Siltline
             for (int i=0;now>heardTo && i<grenades.Count;++i)
             {
                 var round=grenades[i];
-                if (round.Explosion > heardTo && round.Explosion <= now) Hear(rig,round.Landing.Ground(),"Grenade",1,Grenade);
+                if (round.Explosion > heardTo && round.Explosion <= now)
+                    Hear(rig,round.Landing.Ground(),"Grenade",1,Grenade,elevation:round.Landing.y);
             }
             for (;bursts<game.UnseenBursts;bursts++) Anonymous("Grenade",1,Grenade);
             for (;losses<game.UnseenLosses;losses++)
@@ -700,7 +701,8 @@ namespace Siltline
             {
                 Sound=incoming ? "MortarIncoming" : "MortarBlast",
                 Lane=incoming ? Incoming : Blast,
-                Path=hit && !hidden ? Trace(at,reflect:true) : default,
+                Elevation=hit && !hidden ? round.Landing.y : null,
+                Path=hit && !hidden ? Trace(at,round.Landing.y,reflect:true) : default,
                 At=at, Distant=hidden, Explosion=round.Explosion, Gain=gain, Ground=ground, Distance=distance,
                 Pan=pan, EndPan=pan, CenterPan=pan, ListenerGain=listenerGain, Delay=delay,
                 Offset=incoming ? Mathf.Min(IncomingSeconds-.01f,(now-warn+fraction)*Skirmish.Step/speed) : 0
@@ -717,7 +719,7 @@ namespace Siltline
                 body.Delay+=.055f;
                 body.PitchShift=-.32f;
                 heard.Add(body);
-                Hear(rig,at,"Chip",.34f,Landing,.23f);
+                Hear(rig,at,"Chip",.34f,Landing,.23f,elevation:round.Landing.y);
             }
         }
 
