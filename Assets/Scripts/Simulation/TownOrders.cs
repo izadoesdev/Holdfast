@@ -216,29 +216,35 @@ namespace Siltline
                 var approach=ReportedApproach(center);
                 townReports[i]=(approach,null,-1,false);
                 if (!approach.HasValue) continue;
-                Sighting? latest=null;
+                var best=(int.MaxValue,int.MaxValue,int.MaxValue);
                 Structure house=null;
+                int window=-1;
+                bool live=false;
                 foreach (var b in townBuildings[i])
                 {
                     if (b.BuiltBy!=0 || b.Collapsed) continue;
                     foreach (var seen in townContacts.Values)
                     {
-                        if (!b.Contains(seen.Position) || !OnApproach(seen,center) ||
-                            latest is Sighting old && (seen.At<old.At || seen.At==old.At && seen.Key>=old.Key)) continue;
-                        latest=seen;
+                        if (!b.Contains(seen.Position) || !OnApproach(seen,center)) continue;
+                        // A later packet from a lost window cannot displace a live contact upstairs.
+                        int post=ReportedWindow(b,seen);
+                        bool current=post>=0 && desk.IsContact(seen,now) && CurrentPost(b,post,seen.At);
+                        var rank=(current ? 0 : 1,-seen.At,seen.Key);
+                        if (rank.CompareTo(best)>=0) continue;
+                        best=rank;
                         house=b;
+                        window=post;
+                        live=current;
                     }
                 }
                 if (house==null) continue;
-                int window=ReportedWindow(house,latest.Value);
                 if (window<0)
                 {
                     townReports[i]=(null,null,-1,false);
                     continue;
                 }
                 var outside=house.Port(window)+house.Facing(window)*9;
-                townReports[i]=(Vector2.MoveTowards(center,outside,CheckpointRadius),house,window,
-                    desk.IsContact(latest.Value,now) && CurrentPost(house,window,latest.Value.At));
+                townReports[i]=(Vector2.MoveTowards(center,outside,CheckpointRadius),house,window,live);
             }
         }
 
@@ -354,6 +360,7 @@ namespace Siltline
             {
                 ref readonly var p=ref crew.Reports[slot];
                 if (!p.CanReport || p.Pinned || p.EnRoute || p.Building>=0 && p.Building!=room.Id) continue;
+                if (crew.EnRoute && (p.Post<0 || p.At<crew.OrderedAt)) continue;
                 if (p.Post<0 && slot==crew.LeaderSlot)
                 {
                     if (crew.Garrison==room.Id && crew.Position==point && tick-crew.ReportedAt is >=0 and <CommandPost.Expiry &&
@@ -382,8 +389,10 @@ namespace Siltline
 
         bool CoveringHouse(Group g,int index)
         {
-            if (g.Pending || g.EnRoute || g.PinnedDown || g.LowAmmo || OnDuty(g) || g.Entry.Active ||
+            if (g.Pending || g.PinnedDown || g.LowAmmo || OnDuty(g) || g.Entry.Active ||
                 lastTask.TryGetValue(g.Id,out var sent) && sent.tick==now) return false;
+            // EnRoute includes any straggler. A sentry can already be covering the assigned house.
+            if (g.EnRoute && (g.Garrison<0 || g.Order!=Intent.Garrison || g.Target!=g.Garrison)) return false;
             if (g.Garrison>=0) return g.Garrison<buildings.Count && Watches(index,buildings[g.Garrison],g);
             return (g.Position-townReports[index].house.Center).sqrMagnitude<45*45 &&
                 Watches(index,g.Position,g);

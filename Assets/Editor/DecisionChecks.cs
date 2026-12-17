@@ -95,6 +95,7 @@ namespace Siltline.Editor
             OccupiedHouse(vale,field);
             BlindPost(vale,field);
             ReportedFloor(field);
+            SharedWatch(field);
             HouseCover(vale,field);
             TownRegroup(vale,field);
             VacatedHouse(vale,field);
@@ -644,15 +645,34 @@ namespace Siltline.Editor
                 "A guard with no angle ignored a live window or charged the enemy door");
         }
 
+        static int Upstairs(Structure house)
+        {
+            int upper=1;
+            while (upper<house.Holders.Length && house.Post(upper)!=house.Post(0)) ++upper;
+            Require(upper<house.Holders.Length && house.Storey(upper)>house.Storey(0),"No stacked windows in the fixture");
+            return upper;
+        }
+
+        static RollCall ReachWindow(Battlefield field,Structure house,Person member,int post,ref int tick)
+        {
+            int limit=tick+400;
+            while (member.Inside && tick<limit) member.Step(field,++tick);
+            Require(!member.Inside,"Lookout never left the previous post");
+            house.Holders[post]=member;
+            Require(member.Hold(field,house,member.LastOrder+1),"Lookout could not reach the door");
+            while (!member.AtPost && tick<limit) member.Step(field,++tick);
+            Require(member.AtPost && member.Post==post && member.Position==house.Post(post),"Lookout missed the assigned window");
+            member.Team.LocalReports[member.Slot]=new PersonReport(member,tick);
+            return new RollCall(member.Team,tick);
+        }
+
         static void ReportedFloor(Battlefield field)
         {
             var town=new Town(field,2);
             var roads=new Routes();
             var center=town.Center+Vector2.up*5.2f;
             var house=new Structure(0,"PostOffice","Street",center,0,4,roads,town.Center);
-            int upper=1;
-            while (upper<house.Holders.Length && house.Post(upper)!=house.Post(0)) ++upper;
-            Require(upper<house.Holders.Length && house.Storey(upper)>house.Storey(0),"No stacked windows in the fixture");
+            int upper=Upstairs(house);
             Sighting Report(int post) => new(501,1,"Window",house.Post(0),Vector2.down,Profile.Roster[(int)Role.Line],post);
             var witnessed=Report(upper);
             Require(Commander.ReportedWindow(house,witnessed)==upper && Commander.ReportedWindow(house,Report(-1))==0 &&
@@ -661,13 +681,9 @@ namespace Siltline.Editor
             var team=Register(desk,field,Role.Line,house.Door,1);
             var crew=desk.Units[team.Id];
             var member=team.Leader;
-            house.Holders[upper]=member;
-            Require(member.Hold(field,house,1),"Friendly lookout could not reach the door");
             int tick=1;
-            while (!member.AtPost && tick<401) member.Step(field,++tick);
-            Require(member.AtPost && member.Post==upper && !Commander.ReportedWatch(crew,house,upper,tick),
-                "An unreported lookout supplied covering fire");
-            var upstairs=new RollCall(team,tick);
+            var upstairs=ReachWindow(field,house,member,upper,ref tick);
+            Require(!Commander.ReportedWatch(crew,house,upper,tick),"An unreported lookout supplied covering fire");
             desk.Receive(upstairs,tick);
             Require(Commander.ReportedWatch(crew,house,upper,tick) && !Commander.ReportedWatch(crew,house,0,tick) &&
                 !Commander.ReportedWatch(crew,house,upper,tick+CommandPost.Expiry),
@@ -677,20 +693,8 @@ namespace Siltline.Editor
             desk.Receive(new RollCall(team,tick),tick);
             Require(!desk.ReviewPending,"An unchanged post triggered another review");
 
-            RollCall Downstairs(int order)
-            {
-                int limit=tick+400;
-                while (member.Inside && tick<limit) member.Step(field,++tick);
-                Require(!member.Inside,"Lookout never left the previous post");
-                house.Holders[0]=member;
-                Require(member.Hold(field,house,order),"Lookout could not return downstairs");
-                while (!member.AtPost && tick<limit) member.Step(field,++tick);
-                Require(member.AtPost && member.Post==0 && member.Position==upstairs.AtPoint,
-                    "Lookout did not reach the matching ground floor window");
-                return new RollCall(team,tick);
-            }
             member.LeaveRoom(field);
-            var downstairs=Downstairs(2);
+            var downstairs=ReachWindow(field,house,member,0,ref tick);
 
             var target=new Structure(1,"Farm","South",town.Center-Vector2.up*11,180,3.7f,roads,town.Center);
             var ai=new Commander(new Force(-1,field.Yard,"Test",0),field.Layout.relays,new[]{house,target},towns:new[]{town});
@@ -726,7 +730,7 @@ namespace Siltline.Editor
             int retry=tick+303;
             tick+=3;
             house.Integrity=1;
-            var returned=Downstairs(3);
+            var returned=ReachWindow(field,house,member,0,ref tick);
             Require(!Commander.ReportedWatch(crew,house,0,tick),"Repair revived the evicted guard's old report");
             desk.Receive(returned,tick+1);
             retry=Mathf.Max(retry,tick+1);
@@ -747,6 +751,81 @@ namespace Siltline.Editor
             house.Integrity=.25f;
             Require(!house.Available(upper) && Commander.ReportedWindow(house,witnessed)==upper,
                 "Damage relocated a remembered contact downstairs");
+        }
+
+        static void SharedWatch(Battlefield field)
+        {
+            var town=new Town(field,2);
+            var roads=new Routes();
+            var house=new Structure(0,"PostOffice","North",town.Center+Vector2.up*5.2f,0,4,roads,town.Center);
+            var target=new Structure(1,"PostOffice","South",town.Center-Vector2.up*11,180,4,roads,town.Center);
+            var ai=new Commander(new Force(-1,field.Yard,"Test",0),field.Layout.relays,new[]{house,target},towns:new[]{town});
+            var desk=new CommandPost();
+            int tick=1, upper=Upstairs(house);
+            var first=Register(desk,field,Role.Line,house.Door,tick);
+            var second=Register(desk,field,Role.Line,house.Door,tick);
+            var lookout=second.People[1];
+            lookout.Position=house.Door;
+            second.Accepted=new OrderDetails { Kind=Intent.Garrison,Building=house.Id,OrderedAt=tick };
+            desk.Receive(ReachWindow(field,house,first.Leader,0,ref tick),tick);
+            desk.Receive(ReachWindow(field,house,lookout,upper,ref tick),tick);
+            var spare=Register(desk,field,Role.Line,town.Center,tick);
+            var entry=desk.Units[spare.Id];
+            Sighting Seen(int post,int at) => new(600+post,at,"South",target.Post(post),Vector2.up,
+                Profile.Roster[(int)Role.Line],post);
+            desk.Receive(Seen(upper,tick),tick);
+            ai.Think(desk,tick,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==target.Id),"No entry with two covering squads");
+            entry.Acknowledged=++entry.Issued;
+            entry.ApplyOrder(new OrderDetails { Kind=Intent.Garrison,OrderedAt=tick,Building=target.Id },target.Door);
+            entry.EnRoute=true;
+
+            void DamageAndRepair(Structure b,Vector2 origin)
+            {
+                b.BreakOrigin=origin;
+                b.Integrity=.7f;
+                Commander.TownDamage(b,++tick,ai,null);
+                b.Integrity=1;
+            }
+            void StillCovered(string failure)
+            {
+                ai.Think(desk,tick,false);
+                Require(!ai.Orders.Exists(d=>d.Group==entry.Id),failure);
+            }
+
+            var late=Seen(0,++tick);
+            DamageAndRepair(target,target.ToWorld(new Vector2(-.8f,-.6f)));
+            desk.Receive(late,tick);
+            StillCovered("A newer sighting from a lost window displaced a live upstairs contact");
+            DamageAndRepair(house,house.ToWorld(new Vector2(-.8f,-.6f)));
+            first.Leader.LosePost(field,tick);
+            second.Leader.Duty=Duty.Moving;
+            desk.Receive(new RollCall(second,tick),tick);
+            Require(!Commander.ReportedWatch(desk.Units[first.Id],house,0,tick) && desk.Units[second.Id].EnRoute &&
+                Commander.ReportedWatch(desk.Units[second.Id],house,upper,tick),"The upper sentry was not the sole lookout");
+            StillCovered("A straggler disqualified the other squad's posted lookout");
+
+            // The first squad returns to the other bay before the upper post is hit.
+            int other=1;
+            while (other<upper && house.Facing(other)!=house.Facing(0)) ++other;
+            Require(other<upper,"No second ground floor window facing the target");
+            var back=ReachWindow(field,house,first.Leader,other,ref tick);
+            desk.Receive(back,tick);
+            desk.Receive(Seen(upper,tick),tick);
+            DamageAndRepair(house,house.Post(upper));
+            lookout.LosePost(field,tick);
+            desk.Receive(new RollCall(second,tick),tick);
+            Require(!Commander.ReportedWatch(desk.Units[second.Id],house,upper,tick),
+                "A fresh roll call renewed a member's pre-damage report");
+            StillCovered("The surviving lower lookout could not take over the entry");
+
+            var delayed=new RollCall(first,++tick);
+            DamageAndRepair(house,house.Post(other));
+            desk.Receive(delayed,tick);
+            desk.Receive(back,tick);
+            ai.Think(desk,tick,false);
+            Require(ai.Orders.Exists(d=>d.Group==entry.Id && d.Kind==Directive.Move && town.Contains(d.Point)),
+                "Late reports from two repaired floors sustained an uncovered entry");
         }
 
         static void HouseCover(Vale vale,Battlefield field)
