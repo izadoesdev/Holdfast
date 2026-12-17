@@ -32,6 +32,7 @@ namespace Siltline.Editor
             RoofOpening(flat);
             BunkerContact(flat,start);
             NestContact(flat,start);
+            RuinContact(flat,start);
             SlopedWorks();
             LowCover(flat,start);
             ObstructedFire(flat,start);
@@ -1150,6 +1151,36 @@ namespace Siltline.Editor
             truck.Wound(false,game.Ticks);
             truck.Scrapped=true;
             Check(game.StageShot(gun,target).Muzzle==tip,"clearing a plate did not restore the fixed barrel");
+        }
+
+        static void RuinContact(Vale flat,Vector2 at)
+        {
+            var map=new Battlefield(flat);
+            var ruin=new Structure(map.Structures.Count,"Ruin","Rubble",at,113,4,map.Routes);
+            map.Structures.Add(ruin);
+            map.Silhouette(ruin);
+            Vector3 P(float x,float z,float y) => ruin.ToWorld(new Vector2(x,z)).World(y);
+            var high=P(-2.78f,4,3.04f);
+            var inside=P(-2.78f,1,3.04f);
+            var seat=SameShot(map,high,inside);
+            Check(seat.Wall==ruin && Mathf.Abs(ruin.ToLocal(seat.Point.Ground()).y-2.6305f)<.001f &&
+                !map.ClearSight(inside.Ground(),inside.y,high.Ground(),high.y),"lost the top brick of a rotated ruin");
+            var a=P(-4,-3.65f,.22f);
+            var b=P(-2,-3.65f,.22f);
+            Check(SameShot(map,a,b).Wall==ruin && !map.ClearSight(a.Ground(),a.y,b.Ground(),b.y) &&
+                SameShot(map,a+Vector3.up,b+Vector3.up).Passed,"the stepped return ended at the old footprint");
+            var open=P(2,4,1.3f);
+            var rear=P(2,-4,1.3f);
+            Check(SameShot(map,open,rear).Passed && map.ClearSight(rear.Ground(),rear.y,open.Ground(),open.y),
+                "ruin filled the missing side");
+            var timber=ShotPath.Toss(map,P(-.08f,.38f,5),P(-.08f,.38f,1),Vector3.up*14);
+            Check(timber.Wall==ruin && timber.Point.y is >1.62f and <1.9f && timber.Normal.y>0,
+                "descending arc missed the middle of the leaning rafter");
+            ruin.Integrity=0;
+            Check(SameShot(map,high,inside).Passed && SameShot(map,P(0,-4,1),P(0,0,1)).Wall==ruin,
+                "collapse kept the broken corner or lost low rubble");
+            ruin.Integrity=1;
+            Check(SameShot(map,high,inside).Point==seat.Point,"repair lost the upper brick");
         }
 
         static void SlopedWorks()

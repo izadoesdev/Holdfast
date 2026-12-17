@@ -58,8 +58,8 @@ namespace Siltline
 
         internal static float PoseRadiusSquared(Structure b) => (b.Half+Vector2.one*2).sqrMagnitude;
 
-        // Reserve the intact overhang through damage and repair, including the inn's gallery.
-        internal static float ShellMargin(Structure b) => b.CanAdapt && !b.HasTerrace ? 1.12f : .1f;
+        // Include the inn's gallery and the ruin's long return even during repairs.
+        internal static float ShellMargin(Structure b) => b.Model=="Ruin" || b.CanAdapt && !b.HasTerrace ? 1.12f : .1f;
 
         internal static bool CrossesBag(Battlefield map,int index,Vector3 from,Vector3 to)
         {
@@ -239,8 +239,9 @@ namespace Siltline
             var h=b.Half;
             if (b.Collapsed || !b.CanAdapt)
             {
-                float top=b.Collapsed ? 1.1f : b.Model=="Ruin" ? 2 : 1.3f;
-                if (!b.Collapsed && b.Model=="MGNest")
+                float top=b.Collapsed ? 1.1f : 1.3f;
+                if (!b.Collapsed && b.Model=="Ruin") Ruin(b);
+                else if (!b.Collapsed && b.Model=="MGNest")
                 {
                     const float rim=4*.271f;
                     if (!Intersects(-h.x,0,-h.y,h.x,rim,h.y,out _,out _)) return;
@@ -478,7 +479,47 @@ namespace Siltline
             }
         }
 
-        // Intersect a convex roof face in model space. A rising shot can miss
+        // The last timber rests diagonally on the broken corner (Art/district.py ruin).
+        static readonly Vector3[] rafter=Rafter();
+
+        static Vector3[] Rafter()
+        {
+            var a=new Vector3(-2.81f,3.198f,2.37f);
+            var span=new Vector3(2.65f,.05f,-1.61f)-a;
+            var rotation=Quaternion.FromToRotation(Vector3.up,span);
+            var w=rotation*Vector3.right*.125f;
+            var d=rotation*Vector3.forward*.105f;
+            return new[]{a-w-d,a+w-d,a+w+d,a-w+d,span};
+        }
+
+        void Ruin(Structure b)
+        {
+            if (!Intersects(-3.1f,-.15f,-3.9f,2.9f,3.4f,2.7f,out _,out _)) return;
+            // The two brick returns step back by one header each course.
+            // Loose ground dressing does not fill the open footprint.
+            for (int i=0;i<13;i++)
+            {
+                float k=4.05f-.253f*i, y=.17f+.223f*i;
+                Box(b,-3,y-.117f,2.224f,k-3,y+.117f,2.658f);
+                Box(b,-3.058f,y-.115f,2.51f-k*1.56f,-2.722f,y+.115f,2.51f);
+                if ((i&1)==0) continue;
+                Box(b,k-3.015f,y-.0975f,2.2485f,k-2.827f,y+.0975f,2.6195f);
+                Box(b,-3.0615f,y-.0975f,2.3595f-k*1.56f,-2.7385f,y+.0975f,2.5205f-k*1.56f);
+            }
+            Box(b,-3.0315f,2.9f,2.2215f,-2.5285f,3.128f,2.6305f);
+            var r=rafter;
+            var span=r[4];
+            Panel(b,r[0],r[1],r[2],r[3]);
+            Panel(b,r[0]+span,r[1]+span,r[2]+span,r[3]+span);
+            for (int i=0;i<4;i++)
+            {
+                var a=r[i];
+                var c=r[(i+1)%4];
+                Panel(b,a,c,c+span,a+span);
+            }
+        }
+
+        // Intersect a convex face in model space. A rising shot can miss
         // the near end of a slope and still strike it on the way down.
         void Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e)
         {
