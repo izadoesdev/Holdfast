@@ -1043,12 +1043,12 @@ namespace Siltline
                 TrenchPlaces.Clear();
                 trenchSelection.Clear();
             }
-            // The field clock and menu stay in place across squad and drawer changes.
+            // Escape and Y can interrupt steering without changing the field clock or menu.
             bool fixedButton=!InAir && !Modal && hit.action is Action.Pause or Action.Speed or Action.Menu;
-            bool sameControls=(!overPanel || drawnSelection==selectionRevision) &&
+            bool sameControls=!interrupt && (!overPanel || drawnSelection==selectionRevision) &&
                 (!unitCard || inspection==(SelectedPerson,Following)) &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,Linking,House,First);
-            if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
+            if (acceptInput && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
                 display==(InAir,Minimal) && (sameControls || fixedButton && mouse.leftButton.wasPressedThisFrame &&
                     !mouse.rightButton.wasPressedThisFrame))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);

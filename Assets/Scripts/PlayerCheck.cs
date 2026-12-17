@@ -4606,6 +4606,14 @@ namespace Siltline
             yield return null;
         }
 
+        static IEnumerator TapWithKeys(Vector2 at,params UnityEngine.InputSystem.Key[] chord)
+        {
+            var mouse=UnityEngine.InputSystem.Mouse.current;
+            Point(mouse,at,left:true);
+            Point(mouse,at);
+            yield return PressKey(chord);
+        }
+
         static IEnumerator TrenchWatch(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             var game=field.Game;
@@ -5794,10 +5802,17 @@ namespace Siltline
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             Save(lens,target,"SupportEnRoute");
             yield return CompactStation(lens,"ReaperEnRoute",Action.RecallAir,game.Own.Air.Ticket,585,338);
-            yield return PressKey(UnityEngine.InputSystem.Key.Y);
-            Require(!field.InAir ? null : "Shortcut bypassed transit");
+            int priorSpeed=FieldGame.SpeedChoice(field.SpeedStep);
+            int changedSpeed=priorSpeed==1 ? 2 : 1;
+            yield return TapWithKeys(hud.ControlCenter(Action.Speed,changedSpeed),UnityEngine.InputSystem.Key.Y);
+            Require(!field.InAir && field.SpeedStep==changedSpeed && hud.OpenPanel==Action.Support ?
+                null : "Flight shortcut bypassed transit or swallowed the speed change");
             yield return Click(mouse,hud.ControlCenter(Action.Support));
             Require(hud.OpenPanel==Action.Ground && game.Own.Air.Active ? null : "Closing Support recalled the flight");
+            yield return Click(mouse,hud.ControlCenter(Action.Support));
+            yield return TapWithKeys(hud.ControlCenter(Action.Speed,priorSpeed),UnityEngine.InputSystem.Key.Escape);
+            Require(hud.OpenPanel==Action.Ground && FieldGame.SpeedChoice(field.SpeedStep)==priorSpeed && field.Paused ?
+                null : "Closing Support with Escape swallowed the speed change");
             for (int i=0;i<Sortie.Travel;i++) game.Tick();
             var truck=game.StageCheck(-1,Role.Hauler,station).Leader;
             var wreck=game.StageCheck(-1,Role.Hauler,station-rig.Right*9).Leader;
@@ -5937,7 +5952,8 @@ namespace Siltline
             Require(!post.renderPostProcessing ? null : "Field post-processing preference lost");
             Save(lens,target,"AirReturn");
             field.Act(Action.SetPreference,setting+1);
-            yield return PressKey(UnityEngine.InputSystem.Key.Y);
+            yield return TapWithKeys(hud.ControlCenter(Action.Pause),UnityEngine.InputSystem.Key.Y);
+            Require(field.InAir && field.Paused ? null : "Entering Air replayed a field clock press");
             yield return PressKey(UnityEngine.InputSystem.Key.F1);
             Require(field.Menu==Panel.Guide ? null : "Reaper Drone guide unavailable");
             yield return PressKey(UnityEngine.InputSystem.Key.F1);
@@ -7302,12 +7318,6 @@ namespace Siltline
             yield return null;
             Require(field.SelectedPerson<0 && !hud.UnitDetails && field.First==first ? null : "Hover changed the squad view");
             // A shortcut and a tap can arrive together, before the selection card redraws.
-            IEnumerator TapWithKeys(Vector2 at,params UnityEngine.InputSystem.Key[] chord)
-            {
-                Point(mouse,at,left:true);
-                Point(mouse,at);
-                yield return PressKey(chord);
-            }
             field.Rig.Center(field.Rig.Focus);
             yield return TapWithKeys(member,UnityEngine.InputSystem.Key.LeftShift,NumberKey(second));
             Require(field.Selection.Count==2 && field.First==first && field.Selection[1]==second &&
