@@ -289,6 +289,21 @@ namespace Siltline
                                 Rect.MinMaxRect(0,.24f,half.x-.71f,half.y-.47f),eaves+.43f);
                         }
                         break;
+                    case "Smithy":
+                        float stop=b.Damaged ? .73f : h.x+.18f;
+                        Sheet(b,h.x+.18f,stop,-h.y-.45f,eaves+.07f,-1.77f,eaves+.44f);
+                        Sheet(b,h.x+.18f,stop,-1.77f,eaves+.44f,.74f,eaves+1.69f);
+                        Sheet(b,h.x+.18f,h.x+.18f,.74f,eaves+1.69f,h.y+.27f,eaves+.07f);
+                        break;
+                    case "LoomWorks":
+                        float pitch=(h.y+.12f)*2/3;
+                        for (int i=0;i<3;i++)
+                        {
+                            float z=-h.y-.12f+i*pitch;
+                            Sheet(b,h.x+.16f,b.Damaged && i==0 ? 0 : h.x+.16f,z,eaves+1.502f,z+pitch,eaves+.104f);
+                        }
+                        break;
+                    case "GoodsHall": Barrel(b,eaves); break;
                     default: Box(b,-h.x,eaves,-h.y,h.x,roof,h.y); break;
                 }
                 return;
@@ -373,6 +388,40 @@ namespace Siltline
             }
             Vector3 Low(float x,float z) => new(edge.x+x*edge.width,bottom,edge.y+z*edge.height);
             Vector3 High(float x,float z) => new(crown.x+x*crown.width,top,crown.y+z*crown.height);
+        }
+
+        // Art/industry.py spans the forge and the three sawtooth bays with
+        // sheets across X. Only the standing ends have a triangular return.
+        void Sheet(Structure b,float left,float right,float z,float y,float z1,float y1)
+        {
+            Panel(b,new(-left,y,z),new(right,y,z),new(right,y1,z1),new(-left,y1,z1));
+            float bottom=b.Plan.top;
+            for (int side=-1;side<=1;side+=2)
+            {
+                float x=side*b.Half.x;
+                if (x<=right) Panel(b,new(x,bottom,z),new(x,y,z),new(x,y1,z1),new(x,bottom,z1));
+            }
+        }
+
+        void Barrel(Structure b,float eaves)
+        {
+            float width=b.Half.x+.15f, end=b.Half.y+.135f;
+            float x=-width,y=eaves+.054f;
+            for (int i=0;i<16;i++)
+            {
+                float angle=(i-7)*(Mathf.PI/16);
+                float x1=width*Mathf.Sin(angle), y1=eaves+1.99f*Mathf.Cos(angle)+.054f;
+                float front=b.Damaged && i>=9 ? -2.73f+i%3*.66f : -end;
+                Panel(b,new(x,y,front),new(x1,y1,front),new(x1,y1,end),new(x,y,end));
+                for (int side=-1;side<=1;side+=2)
+                {
+                    float z=side*b.Half.y;
+                    float scale=b.Damaged && side<0 && i>=8 ? .19f : 1;
+                    Panel(b,new(x*scale,eaves,z),new(x*scale,y,z),new(x1*scale,y1,z),new(x1*scale,eaves,z));
+                }
+                x=x1;
+                y=y1;
+            }
         }
 
         // Intersect a convex roof face in model space. A rising shot can miss

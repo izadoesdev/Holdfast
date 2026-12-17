@@ -957,7 +957,8 @@ namespace Siltline.Editor
             var map=new Battlefield(flat);
             foreach (var (model,x,z) in new[]{
                 ("Inn",3.48f,-3.81f),("Chapel",2.5f,-2.5f),("Lodge",2.1f,-2.2f),("Bakery",2.05f,-1.95f),
-                ("Drapers",3f,-2.68f),("TownHall",3.2f,-2.86f),("Schoolhouse",2.5f,-2.75f),("Creamery",1.7f,-1.65f)})
+                ("Drapers",3f,-2.68f),("TownHall",3.2f,-2.86f),("Schoolhouse",2.5f,-2.75f),("Creamery",1.7f,-1.65f),
+                ("LoomWorks",2.86f,-4.8f),("GoodsHall",2.34f,-4.35f),("Smithy",2.7f,-2.3f)})
             {
                 int id=map.Structures.Count;
                 var b=new Structure(id,model,model,new Vector2(45+id*16,48),113,4,map.Routes);
