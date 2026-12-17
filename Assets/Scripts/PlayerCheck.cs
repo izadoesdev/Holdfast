@@ -7485,6 +7485,20 @@ namespace Siltline
             for (int i=0;i<10;i++) { Mouse(b+new Vector2(i*9,0),0,false,true); yield return null; }
             FieldGame.FocusOverride=true;
             yield return null;
+            var heldView=SteadyField(field);
+            Mouse(a,middleButton:true);
+            yield return null;
+            Mouse(b,middleButton:true);
+            yield return null;
+            Need(!field.Rig.Grabbing,"held middle button restarted a drag after refocus");
+            heldView("Held middle button on refocus");
+            Mouse(a);
+            yield return null;
+            Mouse(a,middleButton:true);
+            yield return null;
+            Need(field.Rig.Grabbing,"fresh middle press after refocus did not grab");
+            // This time the button is released elsewhere without another mouse report.
+            yield return Away(2);
             Need(!field.Rig.Grabbing && !mouse.middleButton.isPressed,"a drag survived a window switch");
             yield return Calm("focus lost mid-drag");
             Keys(UnityEngine.InputSystem.Key.LeftAlt);

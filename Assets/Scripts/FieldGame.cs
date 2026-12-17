@@ -725,7 +725,8 @@ namespace Siltline
                 Pointer=mouse.position.ReadValue();
                 // Away means we already reset on blur. A down report since then can
                 // precede focus by a frame. Resetting it turns held motion into a click.
-                if ((Away || mouse.wasUpdatedThisFrame) && (mouse.leftButton.isPressed || mouse.rightButton.isPressed)) return;
+                if ((Away || mouse.wasUpdatedThisFrame) &&
+                    (mouse.leftButton.isPressed || mouse.rightButton.isPressed || mouse.middleButton.isPressed)) return;
             }
             InputSystem.ResetDevice(mouse);
         }
