@@ -2219,7 +2219,8 @@ namespace Siltline.Editor
             var flank=line[1];
             var behind=line[2];
             open.Previous=open.Position=P(2.82f,-4.2f).Ground();
-            flank.Previous=flank.Position=P(4,-2.45f).Ground();
+            // Clear the surviving lintel on the second shot while staying behind the intact timber.
+            flank.Previous=flank.Position=P(4.5f,-2.45f).Ground();
             behind.Previous=behind.Position=P(-3.9f,-1.2f).Ground();
             open.Stance=flank.Stance=behind.Stance=Stance.Stand;
 
@@ -2227,6 +2228,9 @@ namespace Siltline.Editor
             {
                 var path=ShotPath.First(map,from,to);
                 Check(path.Wall==house && (path.Point-expected).magnitude<.001f,"missing floor timber contact");
+                var reverse=ShotPath.First(map,flank.Position.World(.8f),path.Point);
+                bool clear=(reverse.Point-path.Point).magnitude<.001f;
+                Check(clear==house.Damaged,"only the breach should give the flank a clear line to the burst");
                 var shot=new Shot(from,path.Point,1,game.Ticks,false,true,Weapon.Cannon,Strike.Wall,
                     wallId:house.Id,blastRound:true,path:path);
                 game.Impact(shot,flank,house,false);
