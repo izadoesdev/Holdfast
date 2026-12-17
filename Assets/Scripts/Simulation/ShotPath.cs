@@ -19,13 +19,15 @@ namespace Siltline
         float after;
         Vector3 start, delta;
 
+        const float Acceleration=.36f;
+
         internal static Vector3 Arc(Vector3 travel) =>
-            Vector3.up*(4*Mathf.Min(1.65f,travel.magnitude*.06f))-.36f*travel;
+            Vector3.up*(4*Mathf.Min(1.65f,travel.magnitude*.06f))-Acceleration*travel;
 
         internal static Vector3 At(Vector3 from,Vector3 to,Vector3 bend,float t) =>
             Vector3.LerpUnclamped(from,to,t)+bend*(t*(1-t));
 
-        internal static float Clock(float u,float acceleration=.36f)
+        internal static float Clock(float u,float acceleration=Acceleration)
         {
             float initial=1-acceleration;
             return 2*u/(initial+Mathf.Sqrt(initial*initial+4*acceleration*u));
@@ -106,7 +108,9 @@ namespace Siltline
                 var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
                 // A posed barrel or moving hull can shift a clear line into a corner.
                 if (near.sqrMagnitude<PoseRadiusSquared(b)) Anchored=true;
-                if (near.sqrMagnitude>(b.Half+Vector2.one*.1f).sqrMagnitude) continue;
+                // The inn's front gable extends over the full gallery.
+                float reach=b.CanAdapt && b.RoofRemains && !b.HasTerrace ? 1.12f : .1f;
+                if (near.sqrMagnitude>(b.Half+Vector2.one*reach).sqrMagnitude) continue;
                 Trace(map,b,from,to);
             }
             foreach (var bag in map.Sandbags)
@@ -248,7 +252,15 @@ namespace Siltline
             float eaves=b.Plan?.top ?? (b.TwoStorey ? 5.75f : b.Model=="Barn" ? 3.4285f : 3.83f);
             if (!b.HasTerrace)
             {
-                Box(b,-h.x,eaves,-h.y,h.x,roof,h.y);
+                if (!Intersects(-h.x-1.12f,eaves-.7f,-h.y-1.12f,h.x+1.12f,eaves+3.4f,h.y+1.12f,out _,out _)) return;
+                switch (b.Model)
+                {
+                    // Principal skins and torn corners from Art/district.py.
+                    case "Farm": case "Mill": Gable(b,false,eaves,7.135f,3.13f,5.74f,h.x+.31f,.95f); break;
+                    case "Barn": Gable(b,false,eaves,5.085f,3.61f,3.4f,4.175f,1.6f); break;
+                    case "Hangar": Gable(b,true,eaves,5.54f,4.4f,3.78f,6.635f,1.9f); break;
+                    default: Box(b,-h.x,eaves,-h.y,h.x,roof,h.y); break;
+                }
                 return;
             }
 
@@ -280,6 +292,66 @@ namespace Siltline
             }
         }
 
+        void Gable(Structure b,bool acrossX,float eaves,float ridge,float run,float lip,float span,float torn)
+        {
+            var h=b.Half;
+            float end=acrossX ? h.y : h.x, wall=acrossX ? h.x : h.y;
+            Vector3 P(float across,float y,float along) =>
+                acrossX ? new Vector3(across,y,along) : new Vector3(along,y,across);
+            for (int side=-1;side<=1;side+=2)
+            {
+                float limit=b.Damaged && side==(acrossX ? 1 : -1) ? torn : span;
+                Panel(b,P(0,ridge,-span),P(side*run,lip,-span),P(side*run,lip,limit),P(0,ridge,limit));
+                for (int sign=-1;sign<=1;sign+=2)
+                {
+                    float z=sign*end;
+                    if (z>limit) continue;
+                    float head=Mathf.Max(eaves,Mathf.Lerp(ridge,lip,wall/run));
+                    Panel(b,P(0,eaves,z),P(0,ridge,z),P(side*wall,head,z),P(side*wall,eaves,z));
+                }
+            }
+        }
+
+        // Intersect a convex roof face in model space. A rising shot can miss
+        // the near end of a slope and still strike it on the way down.
+        void Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e)
+        {
+            var n=Vector3.Cross(c-a,d-a).normalized;
+            float k=Bend.x!=0 || Bend.z!=0 ? -Acceleration : 0;
+            var bend=new Vector3(delta.x*k,Bend.y,delta.z*k);
+            float gap=Vector3.Dot(a-start,n), rise=Vector3.Dot(delta+bend,n), curve=Vector3.Dot(bend,n);
+            float first,second;
+            if (curve==0)
+            {
+                if (rise==0) return;
+                first=second=gap/rise;
+            }
+            else
+            {
+                float disc=rise*rise-4*curve*gap;
+                if (disc<0) return;
+                float root=(rise+Mathf.Sign(rise)*Mathf.Sqrt(disc))*.5f;
+                if (root==0) return;
+                first=gap/root;
+                second=root/curve;
+                if (first>second) (first,second)=(second,first);
+            }
+            for (int i=0;i<(first==second ? 1 : 2);i++)
+            {
+                float t=i==0 ? first : second;
+                if (t<after) continue;
+                if (t>Time || t==Time && Wall!=null && Wall.Id<=b.Id) return;
+                var p=start+(delta+bend*(1-t))*t;
+                bool Outside(Vector3 u,Vector3 v) => Vector3.Dot(Vector3.Cross(v-u,p-u),n)<-.0001f;
+                if (Outside(a,c) || Outside(c,d) || Outside(d,e) || Outside(e,a)) continue;
+                Time=t;
+                Contact=null;
+                Wall=b;
+                Normal=(b.ToWorld(n.Ground())-b.Center).World(n.y).normalized*-Mathf.Sign(rise-2*t*curve);
+                return;
+            }
+        }
+
         void Blocks(Structure b,float[] blocks)
         {
             for (int i=0;i<blocks.Length;i+=6)
@@ -303,8 +375,8 @@ namespace Siltline
             bool rocket=Bend.x!=0 || Bend.z!=0;
             if (rocket)
             {
-                enter*=.64f+.36f*enter;
-                leave*=.64f+.36f*leave;
+                enter*=1-Acceleration+Acceleration*enter;
+                leave*=1-Acceleration+Acceleration*leave;
             }
             face=-1;
             if (!Clip(start.x,delta.x,x0,x1,0,ref enter,ref leave,ref face) ||

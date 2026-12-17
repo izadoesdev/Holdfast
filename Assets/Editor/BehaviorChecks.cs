@@ -838,6 +838,15 @@ namespace Siltline.Editor
             var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(-14,-.8f)),37,5,map.Routes);
             map.Structures.Add(barn);
             bool Stops(Vector3 a,Vector3 b) => ShotPath.Crosses(map,house,a,b);
+            Check(!Stops(P(-5,-2.65f,6.45f),P(5,-2.65f,6.45f)) &&
+                Stops(P(-5,0,6.45f),P(5,0,6.45f)),"a gable lost its peak or blocked beside the roof");
+            var incline=SameShot(map,P(1,-5,6.4f),P(1,0,6.4f));
+            Check(incline.Wall==house && incline.Normal.y>.85f && incline.Normal.y<.95f &&
+                house.ToLocal(incline.Point.Ground()).y is >-1.8f and <-1.5f,"shot missed the inclined front roof");
+            var descending=SameShot(map,P(2.3f,-2,9),P(2.3f,-2,5),true);
+            Check(descending.Wall==house && descending.Point.y is >6.1f and <6.4f &&
+                (ShotPath.At(P(2.3f,-2,9),P(2.3f,-2,5),ShotPath.Arc(Vector3.down*4),descending.Time)-
+                    descending.Point).magnitude<.001f,"rocket crossed a slope on its chord");
             Check(Stops(P(1,-10),P(1,-2)) && !Stops(P(1,-10),P(1,-3)),"wall missed or extended past the endpoint");
             Check(!Stops(P(1.947f,-10),P(1.947f,-2.5f)) && !Stops(P(1.947f,-2.5f),P(1.947f,-10)) &&
                 Stops(P(1.947f,-10,.99f),P(1.947f,-2.5f,.99f)),"window or sill blocked the wrong ray");
@@ -872,6 +881,8 @@ namespace Siltline.Editor
             house.BreakOrigin=house.Doorway;
             Check(!Stops(P(0,-8),P(0,-2.5f)),"lost door still stopped a shot");
             house.Integrity=.49f;
+            Check(!Stops(P(2.3f,-2,9),P(2.3f,-2,5)) && Stops(P(2.3f,2,9),P(2.3f,2,5)),
+                "torn front roof blocked an opening or lost the rear pitch");
             Check(!Stops(P(2.3f,-8,4.5f),P(2.3f,-2.5f,4.5f)) && Stops(P(1,-8),P(1,-2.5f)),
                 "broken corner or surviving jamb disagreed with damaged shell");
             Check(Stops(P(1,0,9),P(1,0,5)),"damage dropped the roof early");
