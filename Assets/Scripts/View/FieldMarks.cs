@@ -12,13 +12,13 @@ namespace Siltline
         List<Vector3> points=new(6000), previous=new(6000);
         readonly List<Color> colors = new List<Color>(6000);
         readonly List<int> indices = new List<int>(9000);
-        readonly List<((Vector2,float,float,int,int,int) shape,int start,int end)> rings=new(64);
+        readonly List<((Vector2,float,float,int,int) shape,int start,int end)> rings=new(64);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
         readonly List<((Vector2,Vector2,Vector2,Vector2,float,bool,int) shape,Vector2 edge,int start)> trenchLegs=new(64);
         (int start,int end) footprint, previousFootprint;
         (Blueprint,Vector2,float,int) sampledPlot;
         Vector3[] corners=new Vector3[128];
-        int ringCount, previousRings;
+        int ringCount, previousRings, ringCuts, previousCuts;
         int lineCount, previousLines;
         int legCount, previousLegs;
         int retained;
@@ -161,12 +161,27 @@ namespace Siltline
             return directions;
         }
 
+        internal static bool RingGroundUnchanged(Battlefield field,int cuts,Vector2 center,float radius,float width)
+        {
+            int count=field.Cuts.Count;
+            if (cuts>=count) return cuts==count;
+            // Band samples both sides of each chord. Include the outer edge and the terrain interpolation halo.
+            float reach=radius+width*.5f+Landscape.CutReach;
+            for (int i=cuts;i<count;i++)
+            {
+                var (a,b)=field.Cuts[i];
+                if ((center-Battlefield.NearestOnLine(center,a,b)).sqrMagnitude<=reach*reach) return false;
+            }
+            return true;
+        }
+
         void Ring(Vector2 center, float radius, float width, Color color, int gap = 0)
         {
             var directions=radius > 12 ? wideRing : play.Rig.Span < 18 ? nearRing : farRing;
-            var shape=(center,radius,width,gap,directions.Length,field.Cuts.Count);
+            var shape=(center,radius,width,gap,directions.Length);
             int start=VertexCount;
-            if (ringCount<previousRings && rings[ringCount].shape.Equals(shape))
+            if (ringCount<previousRings && rings[ringCount].shape.Equals(shape) &&
+                RingGroundUnchanged(field,previousCuts,center,radius,width))
             {
                 var saved=rings[ringCount];
                 Replay(saved.start,saved.end,color);
@@ -526,6 +541,9 @@ namespace Siltline
             previousFootprint=footprint;
             footprint=default;
             previousRings=ringCount;
+            // All rings share the frame's stamp, including rings replayed without a mesh upload.
+            previousCuts=ringCuts;
+            ringCuts=field.Cuts.Count;
             previousLines=lineCount;
             previousLegs=legCount;
             ringCount=lineCount=legCount=retained=0;

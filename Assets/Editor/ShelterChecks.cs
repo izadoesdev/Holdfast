@@ -238,8 +238,15 @@ namespace Siltline.Editor
 
             // Lower the far end of the view while the same watch is on duty.
             int revision=map.Routes.Revision;
+            int cuts=map.Cuts.Count;
             map.Excavate(far-Vector2.up,far+Vector2.up);
             Require(map.Routes.Revision==revision && !Clear(far),"Cut did not change just the view");
+            Require(FieldMarks.RingGroundUnchanged(map,cuts,at,1,.2f) &&
+                !FieldMarks.RingGroundUnchanged(map,0,at,1,.2f) &&
+                !FieldMarks.RingGroundUnchanged(map,cuts,far,1,.2f),"Ring missed a new cut or revisited an old one");
+            var grazing=far+Vector2.right*(Landscape.CutReach+1.2f);
+            Require(FieldMarks.RingGroundUnchanged(map,cuts,grazing,1,.2f) &&
+                !FieldMarks.RingGroundUnchanged(map,cuts,grazing,1,.5f),"Wide ring missed the middle of a grazing cut");
             for (int i=0;i<8;i++) game.Tick();
             var pose=game.FriendlyMotion(game.Groups[scout.Team.Id],scout.Slot,1);
             Require(pose.Vigil==Vigil.Watching && pose.DisplayFacing==scout.Outlook &&
