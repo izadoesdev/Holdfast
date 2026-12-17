@@ -1984,6 +1984,14 @@ namespace Siltline
             Training.Start();
         }
 
+        void ShowRequirement(ResearchNode study)
+        {
+            // Keep the originating cards underneath research. Other tools must exit first.
+            if (hud.OpenPanel is Action.Recruit or Action.Support) hud.ShowPanel(Action.Research);
+            else if (!hud.ResearchOpen) Act(Action.Research);
+            hud.SelectResearch(study,true);
+        }
+
         internal void Act(Action action, int id = 0)
         {
             if (action==Action.Training) { Train(id); return; }
@@ -2611,8 +2619,7 @@ namespace Siltline
                     if (!Game.Own.Offers(request)) break;
                     if (!Game.Own.CanRecruit(request))
                     {
-                        Act(Action.Research);
-                        hud.SelectResearch(ResearchNode.RequiredFor(request),true);
+                        ShowRequirement(ResearchNode.RequiredFor(request));
                         break;
                     }
                     bool enable=!hud.DisplayedWatch.Has(request);
@@ -2625,9 +2632,7 @@ namespace Siltline
                     if (!Game.Own.Offers(model)) break;
                     if (!Game.Own.CanRecruit(role))
                     {
-                        if (hud.OpenPanel is Action.Recruit or Action.Support) hud.ShowPanel(Action.Research);
-                        else if (!hud.ResearchOpen) Act(Action.Research);
-                        hud.SelectResearch(ResearchNode.RequiredFor(role),true);
+                        ShowRequirement(ResearchNode.RequiredFor(role));
                         break;
                     }
                     var buy=BattleOrder.Recruit(model,hud.Station);

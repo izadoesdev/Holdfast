@@ -228,9 +228,9 @@ clear it. [Buildings and queues](README.md#building-and-recruiting).
 
 ## Research
 
-A locked recruit opens its branch in **Research**. **Esc** returns to the same
-recruit cards. Choose a study to
-queue it with its prerequisites. **Auto** picks studies when your queue
+Click a locked card in **Recruit** or **Support** to see its research branch.
+**Esc** returns to those cards. Choose a study to queue its prerequisites
+and the study itself. **Auto** picks studies when your queue
 is empty. One study runs at a time. It needs research points (RP) and a
 working lab. Unlocking a unit makes it available in **Recruit**.
 

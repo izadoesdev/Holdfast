@@ -39,8 +39,7 @@ namespace Siltline
             Minimal=false;
             if (!f.Learned(Tech.Reaper))
             {
-                if (!hud.ResearchOpen) Act(Action.Research);
-                hud.SelectResearch(ResearchNode.For(Tech.Reaper),true);
+                ShowRequirement(ResearchNode.For(Tech.Reaper));
                 return;
             }
             if (f.Air.OnStation(Game.Ticks)) { EnterAir(); return; }

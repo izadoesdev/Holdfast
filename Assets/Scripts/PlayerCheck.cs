@@ -5706,6 +5706,9 @@ namespace Siltline
             Require(hud.ResearchOpen && hud.ResearchFocus==Tech.Reaper && game.Own.Supplies==balance &&
                 !game.Own.Air.Active ? null : "Locked support card missed research or spent supplies");
             yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+            Require(hud.OpenPanel==Action.Support && hud.HasPanelControl(Action.AirView,0) && hud.Keys
+                ? null : "Closing flight research lost the Support cards");
+            yield return Click(mouse,hud.ControlCenter(Action.Support));
             field.Rig.CancelNavigation();
             IEnumerator AirKey(Vector2 at,float wheel=0,bool middle=false)
             {
