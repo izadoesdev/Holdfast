@@ -153,6 +153,13 @@ namespace Siltline.Editor
 
         static void BurstMotion()
         {
+            float grenade=BlastCharge.Grenade.PressureRadius, mortar=BlastCharge.Mortar.PressureRadius;
+            float close=FieldEffects.ShakeStrength(.25f,grenade,1,grenade);
+            Check(close>0 && close<FieldEffects.ShakeStrength(.25f,grenade,1,mortar) &&
+                FieldEffects.ShakeStrength(.25f,grenade*2,1,grenade)==0 &&
+                FieldEffects.ShakeStrength(.25f,mortar*2,1,mortar)==0 &&
+                FieldEffects.ShakeStrength(0,mortar*2,1,grenade)==1,
+                "camera shake escaped the pressure front or lost its centre kick at map zoom");
             var at=new Vector3(28,2,144);
             var earth=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Soil);
             var road=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Hard);

@@ -1434,15 +1434,20 @@ namespace Siltline
             var v=camera.WorldToViewportPoint(at);
             if (v.z<=0 || v.x<0 || v.x>1 || v.y<0 || v.y>1) return;
             float off=new Vector2((v.x-.5f)*camera.aspect,v.y-.5f).magnitude;
+            Jolt=Mathf.Max(Jolt,ShakeStrength(off,camera.orthographicSize,strength,reach));
+        }
+
+        internal static float ShakeStrength(float off,float zoom,float strength,float reach)
+        {
             float falloff=1-Mathf.SmoothStep(0,1,off/.95f);
             // A shell at the same screen offset is farther from the camera's
             // focus when zoomed out. Keep the centre kick local to the burst.
             if (reach>0)
             {
                 strength=Mathf.Min(1,strength);
-                falloff*=1-Mathf.SmoothStep(0,1,off*2*camera.orthographicSize/reach);
+                falloff*=1-Mathf.SmoothStep(0,1,off*2*zoom/reach);
             }
-            Jolt=Mathf.Max(Jolt,Mathf.Min(1,strength*falloff));
+            return Mathf.Min(1,strength*falloff);
         }
 
         // A tracked shot can land at fraction 1. A burst may first become
@@ -1507,7 +1512,7 @@ namespace Siltline
             var rounds=view.GrenadePoses;
             for (int i=0; i<rounds.Count; ++i)
                 if (events.Published(rounds[i].Explosion))
-                    Blast(camera,rounds[i].Landing,rounds[i].Explosion,BlastCharge.Grenade.Scale);
+                    Blast(camera,rounds[i].Landing,rounds[i].Explosion,BlastCharge.Grenade.Scale,BlastCharge.Grenade.PressureRadius);
             var shells=view.RevealEnemies ? game.AllShells : game.Shells;
             for (int i=0; i<shells.Count; ++i)
             {
@@ -1515,7 +1520,7 @@ namespace Siltline
                 if (round.Flight>0 && (round.Launch || view.RevealEnemies) && events.Launch(round.Tick) &&
                     (!view.AirFeed || game.AirSeesPoint(round.Muzzle))) Thump(camera,round);
                 if (events.Burst(round,view.RevealEnemies))
-                    Blast(camera,round.Landing,round.Explosion,BlastCharge.Mortar.Scale);
+                    Blast(camera,round.Landing,round.Explosion,BlastCharge.Mortar.Scale,BlastCharge.Mortar.PressureRadius);
             }
         }
 
@@ -2297,7 +2302,7 @@ namespace Siltline
             }
         }
 
-        void Blast(Camera camera,Vector3 center,float born,float size,float reach=0)
+        void Blast(Camera camera,Vector3 center,float born,float size,float reach)
         {
             bool water=InRiver(center);
             var spot=center.Ground();
