@@ -1498,6 +1498,7 @@ namespace Siltline
                     if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
                     if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
                 }
+                if (!shift && !fortify && !OverHud && !hud.SupplyOpen && FocusVehicle()) return;
                 if (hit.action == Action.Map) Issue(hud.ToMap(Pointer),shift);
                 else if (hit.action is Action.Town or Action.TownLabel) Issue(Game.Towns[hit.value].Center,shift,flag:true);
                 else if (hit.action == Action.Enemy) Issue(Game.Foe.Sites[hit.value].Position,shift);
@@ -2674,6 +2675,33 @@ namespace Siltline
                 if (hud.Exposed(p)) Selection.Add(g);
             }
             SelectSound();
+        }
+
+        bool FocusVehicle()
+        {
+            if (!Selection.Exists(g=>g.Role==Role.AntiArmor)) return false;
+            var lens=Rig.Lens;
+            if (View.VehicleUnder(lens.ScreenPointToRay(Pointer),9*hud.Scale*Rig.Span/lens.pixelHeight)
+                is not VisibleEnemy vehicle) return false;
+
+            int sent=0;
+            bool inReach=false, loaded=false;
+            string error=null;
+            foreach (var g in Selection)
+            {
+                if (g.Role!=Role.AntiArmor) continue;
+                var order=Order(new(Request.FocusVehicle,g,vehicle.Key));
+                if (!order.Ok) { error=order.Error; continue; }
+                ++sent;
+                if (g.EmptyAmmo) continue;
+                loaded=true;
+                inReach|=!g.HasReports ||
+                    (g.Reports[0].Position-vehicle.Motion.Position).sqrMagnitude<=Person.AntiArmorRange*Person.AntiArmorRange;
+            }
+            if (sent>0) Mark(vehicle.Motion.Position);
+            string reach=!loaded ? " / Out of rockets" : inReach ? "" : $" / Beyond {Person.AntiArmorRange:0} m reach";
+            Result(sent>0 ? null : error,"AT priority / "+vehicle.Stats.NameFor(Game.Foe.Faction)+reach);
+            return true;
         }
 
         Group Pick(Vector2 point)

@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, Study, RemoveStudy, ClearStudies,
-        Auto, Resume, CancelStudy, PrioritizeStudy, CallAir, RecallAir, Strike, RingBell, BookAid
+        Auto, Resume, CancelStudy, PrioritizeStudy, CallAir, RecallAir, Strike, RingBell, BookAid, FocusVehicle
     }
 
     internal struct Receipt
@@ -109,6 +109,7 @@ namespace Siltline
                 case Request.Strike: result.Error=game.OrderStrike(force,Ticket,Value); break;
                 case Request.Move: accepted=game.Move(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
+                case Request.FocusVehicle: result.Error=game.FocusVehicle(Unit,Value); break;
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
                 case Request.Suppress: result.Suppressing=game.ToggleSuppression(Teams); accepted=result.Suppressing!=null; break;
                 case Request.Mission: result.Error=game.FireMission(Unit,Point); break;
@@ -299,6 +300,7 @@ namespace Siltline
             {
                 case Request.Move: case Request.Hold: case Request.Mission:
                 case Request.Detach: return Unit!=null;
+                case Request.FocusVehicle: return Unit?.Role==Role.AntiArmor && Value>=0;
                 case Request.Posture: return Unit!=null && Value>=-1 && Value<=(int)Stance.Prone;
                 case Request.Garrison: case Request.Fortify: return House!=null && Unit!=null;
                 case Request.Man: return House!=null;

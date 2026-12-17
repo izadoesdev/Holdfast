@@ -72,6 +72,23 @@ namespace Siltline
             return true;
         }
 
+        // Like suppression, this changes target preference without replacing a route or post.
+        internal string FocusVehicle(Group g,int key)
+        {
+            if (!Orderable(g) || g.Role!=Role.AntiArmor) return "Select an active AT team";
+            foreach (var vehicle in GroundContacts(g.Side))
+            {
+                if (vehicle.Key!=key || vehicle.Team.Stats.Human || !vehicle.Mobile || vehicle.Team.Isolated) continue;
+                var team=Team(g);
+                var launcher=team.People[0];
+                if (!launcher.Mobile) return "Launcher unavailable";
+                team.VehiclePriority=new Sighting(key,Ticks,g.Call,vehicle.Position,vehicle.Facing,vehicle.Team.Stats);
+                launcher.NextCheck=Ticks+1;
+                return null;
+            }
+            return "Vehicle no longer in sight";
+        }
+
         bool CanSuppress(Group g) => Orderable(g) && Team(g).CanSuppress;
 
         // No eligible squads means no control. A mixed selection switches on together.
@@ -149,6 +166,7 @@ namespace Siltline
             // An earlier request could already be in effect while its reply travels back.
             if (record.Pending && record.TrenchPosts!=null && record.OrderedAt<Ticks)
                 (record.SupersededPosts??=new()).Enqueue((record.Issued,Ticks,record.TrenchPosts));
+            s.VehiclePriority=null;
             int serial=++record.Issued;
             record.ApplyOrder(new OrderDetails
             {

@@ -1871,6 +1871,27 @@ namespace Siltline
             return hull.center+d;
         }
 
+        // Pick the displayed chassis. Fading contacts and remembered wrecks are scenery.
+        internal VisibleEnemy? VehicleUnder(Ray ray,float minimum)
+        {
+            VisibleEnemy? pick=null;
+            float best=float.PositiveInfinity;
+            foreach (var e in visible)
+            {
+                if (e.Stats.Human || e.Motion.Health is Condition.Dead or Condition.Unable ||
+                    !InSight.Contains(e.Key) || !sightings.TryGetValue(e.Key,out var f) ||
+                    !f.Shown || f.Opacity<=0 || f.Vehicle==null) continue;
+                var body=f.Body;
+                var local=new Ray(body.InverseTransformPoint(ray.origin),body.InverseTransformDirection(ray.direction));
+                var hull=f.Vehicle.Hull;
+                hull.extents=Vector3.Max(hull.extents,Vector3.one*minimum);
+                if (!hull.IntersectRay(local,out float distance) || distance>=best) continue;
+                pick=e;
+                best=distance;
+            }
+            return pick;
+        }
+
         internal float DisplayedAlpha(int key,out Vector3 point)
         {
             point=default;

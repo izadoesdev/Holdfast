@@ -595,6 +595,7 @@ namespace Siltline
         internal float TargetScore(Person p,float distanceSquared,int tick,float rangeSquared)
         {
             if (!CanEngage(p,distanceSquared,tick,rangeSquared)) return float.MaxValue;
+            if (Launcher && Team.VehiclePriority?.Key==p.Key) return -1;
             float distance=distanceSquared*(p==Target ? .68f : 1);
             if (Profile.Armored(Team.Role))
             {
@@ -840,7 +841,10 @@ namespace Siltline
             bool alert=tick<alarmUntil || Strain>=.3f;
             // Like a window lookout, turn toward the last report. Only a
             // personal observation can confirm someone is still there.
-            if (!alert && Target==null && Duty==Duty.Waiting && !Walking && CanSetPosture &&
+            if (Launcher && Team.VehiclePriority is Sighting priority && !Walking && CanSetPosture &&
+                Target?.Key!=priority.Key && tick>=DiveUntil && tick>=FireUntil)
+                face=(priority.Position-Position).normalized;
+            else if (!alert && Target==null && Duty==Duty.Waiting && !Walking && CanSetPosture &&
                 !Serving && Team.Work==null && Team.ArrivalOrder!=LastOrder && tick>=DiveUntil &&
                 RecentReport(tick) is Sighting report)
                 face=(report.Position-Position).normalized;
@@ -1154,16 +1158,21 @@ namespace Siltline
             picture.SampledAt=Ticks;
         }
 
+        List<Person> GroundContacts(int side)
+        {
+            var picture=Picture(side);
+            if (picture.SampledAt!=Ticks) SampleContacts(picture,side,record:false);
+            return picture.Contacts;
+        }
+
         public void VisibleEnemies(float fraction,List<VisibleEnemy> samples)
         {
-            var picture=Picture(Viewer);
-            if (picture.SampledAt!=Ticks) SampleContacts(picture,Viewer,record:false);
             // VisibleHelper resolves a pair against the exact list just sampled.
             visibleAt=Ticks;
             visibleSide=Viewer;
             samples.Clear();
             fraction=Mathf.Clamp01(fraction);
-            foreach (var p in picture.Contacts)
+            foreach (var p in GroundContacts(Viewer))
                 samples.Add(new VisibleEnemy(p,p.NextLook==Ticks ? 1 : fraction,Ticks));
         }
 

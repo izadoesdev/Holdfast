@@ -1286,12 +1286,13 @@ namespace Siltline.Editor
         static void Priorities(Vale flat,Vector2 at)
         {
             var map=new Battlefield(flat);
-            Person Unit(Role role) => new Section(0,1,role,"Sample",at,-1,map,0).Leader;
+            Person Unit(Role role,int side=1) => new Section(0,side,role,"Sample",at,-1,map,0).Leader;
             var rifle=Unit(Role.Line);
-            var tank=Unit(Role.Tank);
+            var tank=Unit(Role.Tank,-1);
             var anti=Unit(Role.AntiArmor);
             var sniper=Unit(Role.Sniper);
             var guard=Unit(Role.Guard);
+            Check(anti.TargetScore(Unit(Role.IFV),25,100)==float.MaxValue,"launcher accepted a friendly IFV");
             Check(anti.TargetScore(tank,70*70,100)<anti.TargetScore(rifle,5*5,100),"ignored armor");
             Check(sniper.TargetScore(guard,40*40,100)<sniper.TargetScore(rifle,35*35,100),"ignored gunner");
             sniper.Velocity=Vector2.right*2;

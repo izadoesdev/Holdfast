@@ -1626,8 +1626,9 @@ namespace Siltline
                 state=Join(issue ?? AmmoReadout(g) ?? g.Stats.NameFor(Game.Own.Faction),
                     issue==null ? Join("  /  ",Metres(team.People[0].Range)," reach") : "",
                     report.HasValue ? "  /  Last reported target" : "  /  No reported target");
-                detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
-                    g.Role==Role.Sniper ? PairRoles(g.Stats) : "The launcher targets armor. The others cover the team.";
+                detail=team.VehiclePriority is Sighting priority ? Join("AT priority  /  ",priority.Stats.NameFor(Game.Foe.Faction)) :
+                    report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
+                    g.Role==Role.Sniper ? PairRoles(g.Stats) : "Right-click a visible vehicle to prioritize it.";
                 action=locate ? Action.FindReport : issue==null ? Action.MapLayer : Action.Frame;
                 label=locate ? "Find report" : issue==null ? "Show range" : "Find team";
                 tip=locate ? "Go to the last reported target position" : issue==null ? "Show range on the map" : "Center on the team";

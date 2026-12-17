@@ -1060,6 +1060,28 @@ namespace Siltline
             Check(excavator.Issued>issued && excavator.Pending && excavator.Destination==game.Towns[0].Center &&
                 field.PriorityMessage && field.Message.Contains("infantry"),"vehicle flag order or guidance missing");
             PlayerCheck.Save(lens,lens.targetTexture,"TownVehicle");
+
+            phase="AT vehicle priority";
+            var axis=field.Rig.Right;
+            var clear=game.OpenField(axis);
+            var atTeam=game.StageCheck(1,Role.AntiArmor,clear-axis*10);
+            var ifv=game.StageCheck(-1,Role.IFV,clear+axis*10).Leader;
+            game.Tick();
+            field.Selection.Clear();
+            field.Selection.Add(game.Groups[atTeam.Id]);
+            field.Rig.Frame(ifv.Position,32);
+            Input();
+            yield return null;
+            Check(field.View.DisplayedAlpha(ifv.Key,out var hull)>0,"IFV is missing from the field");
+            Vector2 aim=lens.WorldToScreenPoint(hull+Vector3.up);
+            int before=field.First.Issued;
+            Point(aim,true);
+            yield return null;
+            Point(aim);
+            yield return null;
+            Check(atTeam.VehiclePriority?.Key==ifv.Key && !field.Aiming && field.First.Issued==before,
+                "right-clicking an IFV issued a move or missed the live hull");
+            PlayerCheck.Save(lens,lens.targetTexture,"AtVehiclePriority");
         }
     }
 }

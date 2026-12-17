@@ -41,6 +41,7 @@ namespace Siltline
             if (g.Role is Role.Sniper or Role.AntiArmor && g.HasReports)
                 foreach (ref readonly var member in g.Reports)
                 {
+                    if (g.Role==Role.AntiArmor && member.Key!=g.Reports[0].Key) continue;
                     if (!member.CanReport || !member.Focused || member.Direct is not Sighting seen ||
                         !Sighting.Recent(seen.At,-1,Game.Ticks) || !play.Picture.ContainsKey(seen.Key)) continue;
                     if (!latest.HasValue || seen.At>latest.Value.At) latest=seen;
@@ -281,11 +282,8 @@ namespace Siltline
             {
                 float reach=team.People[0].Range;
                 var arc=SupportRing(bounds,map,g.Reports[0].Position,reach,ice,true);
-                if (g.Role==Role.Sniper)
-                {
-                    string distance=Metres(reach);
-                    RangeCaption(bounds,map,arc,"Range ",distance,distance,ice);
-                }
+                string distance=Metres(reach);
+                RangeCaption(bounds,map,arc,"Range ",distance,distance,ice);
             }
 
             bool mission=g.Role==Role.Mortar;

@@ -8,6 +8,7 @@ namespace Siltline
         internal Force Company;
         internal bool CanSuppress => Party<0 && Role is Role.Line or Role.Guard;
         internal bool SuppressionOrdered;
+        internal Sighting? VehiclePriority;
         internal int Bonus(Tech tech) => Company?.Bonus(tech) ?? 0;
     }
 
@@ -346,6 +347,8 @@ namespace Siltline
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
             if (s.Side<0 && residentActive && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
+            if (s.VehiclePriority is Sighting priority && !Sighting.Recent(priority.At,-1,Ticks))
+                s.VehiclePriority=null;
             if (s.InboundOrder) FinishArrival(s);
             if (!s.Stats.Human && !s.Leader.Mobile)
             {
@@ -906,6 +909,12 @@ namespace Siltline
                     if (s.Surrendered) Mix(-2);
                     if (s.BreakingSince>=0) Mix(s.BreakingSince);
                     if (s.SuppressionOrdered) Mix(-3);
+                    if (s.VehiclePriority is Sighting priority)
+                    {
+                        var hash=LanHash.Start;
+                        hash.Contact(priority);
+                        Mix(unchecked((int)hash.Value));
+                    }
                     if (s.Role!=Role.Mortar) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
                     if (s.PendingAssignment is Vector2 job) { Real(job.x); Real(job.y); }

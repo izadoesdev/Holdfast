@@ -21,6 +21,46 @@ namespace Siltline.Editor
             return BattleOrder.Read(reader,to);
         }
 
+        static void VehiclePriority()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var rules=new MatchRules(BattleMode.Conquest,versus:true);
+            var a=new Skirmish(flat,rules,17) { Viewer=-1 };
+            var b=new Skirmish(flat,rules,17);
+            var at=new Vector2(100,158);
+            foreach (var game in new[]{a,b})
+            {
+                game.StageCheck(-1,Role.AntiArmor,at);
+                game.StageCheck(1,Role.Tank,at-new Vector2(32,12)).Leader.NextRound=int.MaxValue;
+                game.StageCheck(1,Role.IFV,at-Vector2.right*53).Leader.NextRound=int.MaxValue;
+            }
+            var squad=a.Sections(-1)[^1];
+            var unit=a.ResidentDesk.Units[squad.Id];
+            var ifv=a.Sections(1)[^1].Leader;
+            var order=new BattleOrder(Request.FocusVehicle,unit,ifv.Key) { Side=-1 };
+            int issued=unit.Issued;
+            a.VisibleEnemies(1,new List<VisibleEnemy>());
+            Require(order.Apply(a).Ok && a.LanFingerprint()!=b.LanFingerprint(),"vehicle priority absent from fingerprint");
+            Require(Transfer(a,b,order).Apply(b).Ok && unit.Issued==issued && squad.Leader.Target==null,
+                "vehicle priority moved the squad or bypassed observation");
+            a.Tick();
+            b.Tick();
+            Require(squad.Leader.Target==ifv && a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash(),
+                "nearer tank displaced the designated IFV or peer replay disagreed");
+            var last=ifv.Position;
+            ifv.Team.Isolated=true;
+            ifv.Position+=Vector2.up*20;
+            a.Tick();
+            Require(!order.Apply(a).Ok && squad.Leader.Target!=ifv && squad.VehiclePriority?.Position==last,
+                "lost IFV remained a firing target or disclosed its movement");
+            order.Value=squad.Leader.Key;
+            Require(!order.Apply(a).Ok,"accepted a friendly priority");
+            a.Stop(unit);
+            Require(squad.VehiclePriority==null,"new order retained an old vehicle priority");
+        }
+
         static void AirSupport()
         {
             var flat=Vale.Load();
@@ -720,6 +760,7 @@ namespace Siltline.Editor
             for (int i=0;i<32;i++) Require(a.LanFingerprint()==expected,"sampling changed the world");
             long allocations=counter.Stop();
             Require(allocations==0,$"{allocations} GC.Alloc events across 32 samples");
+            VehiclePriority();
             AirSupport();
             DelayedMuster(vale);
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));

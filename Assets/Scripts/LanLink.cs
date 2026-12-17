@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Earlier Holdfast builds resolve shell bursts and town defences differently.
-        internal const uint Protocol = 0x534C0021;
+        // Vehicle priorities and in-flight contacts must replay identically on both peers.
+        internal const uint Protocol = 0x534C0022;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

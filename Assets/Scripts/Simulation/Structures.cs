@@ -1318,6 +1318,8 @@ namespace Siltline
 
         (Vector2 point,Profile stats,Vector2 facing)? WatchReport(int tick)
         {
+            if (Launcher && Team.VehiclePriority is Sighting priority)
+                return (priority.Position,priority.Stats,priority.Facing);
             if (Seen is Sighting direct && tick-direct.At<ContactMemory)
                 return (direct.Position,direct.Stats,direct.Facing);
             if (tick<pressureUntil && !Building.Contains(danger)) return (danger,null,default);
