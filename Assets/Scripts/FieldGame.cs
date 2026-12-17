@@ -44,6 +44,7 @@ namespace Siltline
         public FieldView View { get; private set; }
         public FieldCamera Rig { get; private set; }
         public readonly List<Group> Selection = new List<Group>();
+        int selectionRevision;
         public readonly Dictionary<int,Sighting> Picture = new Dictionary<int,Sighting>();
         public Tool Mode { get; private set; }
         // Local menus can cover a running battle. Its result replaces the whole stack.
@@ -1022,6 +1023,7 @@ namespace Siltline
                     if (job.Building == HoveredStructure) { HoveredWork = job; break; }
             }
             var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First);
+            int drawnSelection=selectionRevision;
             bool pauseRequested=false;
             if (readKeys) KeyboardOrders(keyboard,drawers,ref pauseRequested);
             Settle();
@@ -1037,8 +1039,9 @@ namespace Siltline
                 TrenchPlaces.Clear();
                 trenchSelection.Clear();
             }
-            // Ignore clicks meant for the previous panel or a discarded trench start.
+            // Shift+numbers can replace a squad without changing the first unit or the count.
             if (acceptInput && !interrupt && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
+                (!overPanel || drawnSelection==selectionRevision) &&
                 controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,InAir,Mode,Linking,Minimal,House,First))
                 MouseOrders(mouse,hit,fieldLabel,ref pauseRequested);
             else draggedMixer=null;
@@ -2687,6 +2690,7 @@ namespace Siltline
                     break;
                 case Action.All:
                     Cancel();
+                    ++selectionRevision;
                     Selection.Clear();
                     SelectedPerson = -1;
                     foreach (var g in Game.OwnGroups)
@@ -2770,6 +2774,7 @@ namespace Siltline
 
         void Choose(Group g, bool additive)
         {
+            ++selectionRevision;
             if (Aiming) ReleasePointer();
             House=null;
             if (following) BeginNavigation(keepMap:true);

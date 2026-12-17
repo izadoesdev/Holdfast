@@ -4591,12 +4591,12 @@ namespace Siltline
                 null : "Training affected the next battle setup");
         }
 
-        static IEnumerator PressKey(UnityEngine.InputSystem.Key key)
+        static IEnumerator PressKey(params UnityEngine.InputSystem.Key[] chord)
         {
             var keys=UnityEngine.InputSystem.Keyboard.current ??
                 UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,
-                new UnityEngine.InputSystem.LowLevel.KeyboardState(key));
+                new UnityEngine.InputSystem.LowLevel.KeyboardState(chord));
             yield return null;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keys,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             yield return null;
@@ -7254,6 +7254,29 @@ namespace Siltline
             Point(mouse,member);
             yield return null;
             Require(field.SelectedPerson<0 && !hud.UnitDetails && field.First==first ? null : "Hover changed the squad view");
+            // A shortcut and a tap can arrive together, before the selection card redraws.
+            static UnityEngine.InputSystem.Key NumberKey(Group g) => UnityEngine.InputSystem.Key.Digit1+(int.Parse(g.Number)-1);
+            IEnumerator TapWithKeys(Vector2 at,params UnityEngine.InputSystem.Key[] chord)
+            {
+                Point(mouse,at,left:true);
+                Point(mouse,at);
+                yield return PressKey(chord);
+            }
+            field.Rig.Center(field.Rig.Focus);
+            yield return TapWithKeys(member,UnityEngine.InputSystem.Key.LeftShift,NumberKey(second));
+            Require(field.Selection.Count==2 && field.First==first && field.Selection[1]==second &&
+                field.SelectedPerson<0 && !field.Rig.Gliding ? null : "Adding a squad activated a hidden portrait");
+            int medicOrder=hovered.Issued;
+            yield return TapWithKeys(hud.ControlCenter(Action.Halt),UnityEngine.InputSystem.Key.LeftShift,NumberKey(second),NumberKey(hovered));
+            Require(field.Selection.Count==2 && field.First==first && field.Selection[1]==hovered &&
+                first.Issued==issued && hovered.Issued==medicOrder ? null : "Old Hold stopped a different pair of squads");
+            field.Act(Action.ToggleUnit);
+            yield return null;
+            yield return TapWithKeys(hud.ControlCenter(Action.Group,hovered.Id),NumberKey(first));
+            Require(field.Selection.Count==1 && field.First==first && !field.Rig.Gliding
+                ? null : "A hidden squad row overrode the number key");
+            field.Act(Action.ToggleUnit);
+            yield return null;
             yield return Click(mouse,hud.ControlCenter(Action.Person,0),sameFrame:true);
             Require(field.SelectedPerson==0 && hud.ControlCenter(Action.Person,2)==member ? null : "Inspection moved the roster");
             yield return Click(mouse,member);
