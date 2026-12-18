@@ -1304,7 +1304,8 @@ namespace Siltline
                 foreach (var w in own.Works)
                     if (w.Type==PostType && (w.Start-objective).sqrMagnitude<25*25) { needsPost=false; break; }
             bool holdForBase=townMatch && !Ready(Works.ForwardBase) && reportedContacts.Count==0;
-            bool needSlots=full || townMatch && own.Count+own.Reserved+Town.FrontBlocks>=own.Slots;
+            // Fill open posts before spending a patrol's supplies on extra beds.
+            bool needSlots=full || townMatch && posts>=required && own.Count+own.Reserved+Town.FrontBlocks>=own.Slots;
             bool room=own.Works.Count<2, retry=tick>=retryConstruction && room && (!own.OpenCountry || !saveForUnit);
             bool due=NextBuild(minutes,out var next,out var at,out int flag);
             int budget=due ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;
@@ -2273,6 +2274,17 @@ namespace Siltline
             hunters.Clear();
             if (towns.Count>0) System.Array.Clear(awaitingRelief,0,awaitingRelief.Length);
             bool hunting=launched>=0 && objectiveKey!=0 && !checkpoint && StillArmourNear(objective,150);
+            // A building of its own being overrun counts as a threat even unseen.
+            Site pressed = null;
+            bool lost=false;
+            foreach (var site in own.Sites)
+            {
+                if (site.Lost) lost=true;
+                else if (site.Capture > 0 && (pressed == null || site.Type == Works.ForwardBase)) pressed = site;
+            }
+            if (own.Sites[0].Lost || own.Sites[0].Capture>0) pressed=own.Sites[0];
+            Vector2? danger=pressed?.Position ?? threat?.Position;
+
             Group defender = null, holder = null;
             int pendingDefenders=0, pendingMembers=0;
             foreach (var g in reports.Units)
@@ -2380,6 +2392,14 @@ namespace Siltline
                     if (TownSection(g.Role)) available.Add(g);
                     continue;
                 }
+                // Acknowledging a defence order must not free its place while the squad is still marching.
+                if (danger is Vector2 target && g.Purpose==MovePurpose.DefendBase && g.EnRoute &&
+                    SentTo(g,target) && !FailedMove(g).HasValue)
+                {
+                    ++pendingDefenders;
+                    pendingMembers+=g.Present;
+                    continue;
+                }
                 if (defender == null && !assault.Contains(g.Id)) { defender = g; continue; }
                 if (holder == null && !assault.Contains(g.Id)) { holder = g; continue; }
                 available.Add(g);
@@ -2403,17 +2423,6 @@ namespace Siltline
                 if (defender!=null && !lightDuty.Contains(defender.Id)) { available[i]=defender; defender=g; }
                 else if (holder!=null && !lightDuty.Contains(holder.Id)) { available[i]=holder; holder=g; }
             }
-
-            // A building of its own being overrun counts as a threat even unseen.
-            Site pressed = null;
-            bool lost=false;
-            foreach (var site in own.Sites)
-            {
-                if (site.Lost) lost=true;
-                else if (site.Capture > 0 && (pressed == null || site.Type == Works.ForwardBase)) pressed = site;
-            }
-            if (own.Sites[0].Lost || own.Sites[0].Capture>0) pressed=own.Sites[0];
-            Vector2? danger=pressed?.Position ?? threat?.Position;
 
             // A transient contact must not suspend the rest of the decision
             // cycle. Keep existing commitments unless a site is being lost.
