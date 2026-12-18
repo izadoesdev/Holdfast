@@ -1,0 +1,274 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    public sealed partial class FieldView
+    {
+        internal sealed class BatteryRig
+        {
+            internal readonly VehicleSpec Spec;
+            internal readonly MeshFilter Deck;
+            internal readonly Transform Yoke, Tube;
+            internal const int RackCount=4;
+            readonly MeshFilter[] racks=new MeshFilter[RackCount];
+            readonly Mesh[] loads;
+            readonly Role role;
+            readonly float rest, elevation;
+            int rounds=-1;
+
+            internal BatteryRig(Transform body,Profile unit,Faction faction,ConstructionKit kit,ref Renderer[] parts)
+            {
+                role=unit.Family;
+                Spec=VehicleLibrary.For(unit,faction);
+                var paint=parts[0].sharedMaterial;
+                // Keep the original sibling indices for axle and hit-plate binding.
+                foreach (var part in parts)
+                {
+                    string name=part.name;
+                    if (name.Contains("_Turret") || name.EndsWith("_Cradle") || name.EndsWith("_Emitter") ||
+                        name.Contains("_Canopy") || name.Contains("_Freight") || name.EndsWith("_Bow_Detail"))
+                        part.gameObject.SetActive(false);
+                }
+                var model=kit.Armament(unit);
+                var (aft,height,_,raise)=Skirmish.BatteryMount(role);
+                rest=role==Role.Sokol ? 11 : 3;
+                elevation=raise;
+                Deck=Fit(model.Deck,body,Vector3.zero);
+                Yoke=Fit(model.Yoke,body,new Vector3(0,height,aft)).transform;
+                Tube=Fit(model.Tube,Yoke,Vector3.zero).transform;
+                Tube.localRotation=Quaternion.Euler(rest,0,0);
+                loads=model.Loads;
+                for (int i=0;i<racks.Length;i++)
+                {
+                    bool rail=role==Role.Branik;
+                    racks[i]=Fit(loads[0],rail ? Tube : body,Rack(role,i));
+                    if (!rail) racks[i].transform.localRotation=Quaternion.Euler(90,0,0);
+                }
+                parts=body.GetComponentsInChildren<Renderer>();
+
+                MeshFilter Fit(Mesh mesh,Transform parent,Vector3 at)
+                {
+                    var obj=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+                    obj.transform.SetParent(parent,false);
+                    obj.transform.localPosition=at;
+                    obj.GetComponent<MeshRenderer>().sharedMaterial=paint;
+                    var filter=obj.GetComponent<MeshFilter>();
+                    filter.sharedMesh=mesh;
+                    return filter;
+                }
+            }
+
+            internal static Vector3 Rack(Role role,int i) => role switch
+            {
+                Role.Badger=>new(i<2 ? -1.13f : 1.13f,3.13f,.07f+.74f*(i%2)),
+                Role.Sokol=>new(i<2 ? -.47f : .47f,1.74f,3.12f+.49f*(i%2)),
+                _=>new((i-1.5f)*.46f,0,0)
+            };
+
+            internal void Pose(Person p,float now,bool own,float impact)
+            {
+                // A closed rack gives away no reserve count on a contact or preview.
+                int count=p==null ? 0 : own ? p.Ammo : -1;
+                if (count!=rounds)
+                {
+                    rounds=count;
+                    int capacity=loads.Length-1;
+                    for (int i=0;i<racks.Length;i++)
+                    {
+                        int left=Mathf.Min(capacity,count-i*capacity);
+                        racks[i].sharedMesh=count<0 ? loads[0] : left>0 ? loads[left] : null;
+                    }
+                }
+
+                var team=p?.Team;
+                float set=team==null ? 0 : team.LaidAt>=0 ? 1-(team.LaidAt-now)/team.Stats.SetTicks :
+                    team.PackUntil>now ? (team.PackUntil-now)/team.Stats.PackTicks : 0;
+                float swing=Mathf.SmoothStep(0,1,(set-.18f)/.82f);
+                var home=Yoke.parent.rotation;
+                Yoke.rotation=swing>0 && team.Lay.sqrMagnitude>.5f ?
+                    Quaternion.Slerp(home,Quaternion.LookRotation(-team.Lay.World(0)),swing) : home;
+                float kick=p!=null && p.MortarFireUntil>now ?
+                    Stroke((now-p.MortarFireUntil+Person.FireGestureTicks)*Skirmish.Step,0,.055f,.08f,.49f) : 0;
+                float pitch=Mathf.SmoothStep(rest,elevation,set)-9*impact;
+                if (role==Role.Branik) pitch+=kick*2;
+                var turn=Quaternion.Euler(pitch,0,0);
+                float slide=role==Role.Sokol ? .34f : role==Role.Badger ? .1f : 0;
+                Tube.SetLocalPositionAndRotation(turn*Vector3.forward*(kick*slide),turn);
+            }
+        }
+
+        internal sealed partial class ConstructionKit
+        {
+            readonly Dictionary<Role,(Mesh Deck,Mesh Yoke,Mesh Tube,Mesh[] Loads)> armaments=new();
+
+            internal void ClearArmaments()
+            {
+                foreach (var (deck,yoke,tube,loads) in armaments.Values)
+                {
+                    Clear(deck); Clear(yoke); Clear(tube);
+                    foreach (var mesh in loads) Clear(mesh);
+                }
+                armaments.Clear();
+
+                static void Clear(Mesh mesh)
+                {
+                    if (Application.isPlaying) Object.Destroy(mesh);
+                    else Object.DestroyImmediate(mesh);
+                }
+            }
+
+            // VehicleWorks reserves these weathered finishes for the fleet.
+            const Tile Enamel=(Tile)53, Armor=(Tile)54, Panel=(Tile)58, Black=(Tile)10;
+
+            internal (Mesh Deck,Mesh Yoke,Mesh Tube,Mesh[] Loads) Armament(Profile unit)
+            {
+                var role=unit.Family;
+                if (armaments.TryGetValue(role,out var cached)) return cached;
+                var (aft,height,length,_)=Skirmish.BatteryMount(role);
+                bool mortar=role==Role.Badger, rockets=role==Role.Branik;
+                float floor=mortar ? 2.93f : 1.36f;
+                float baseY=height-(mortar ? .32f : .8f);
+                float width=mortar ? .38f : rockets ? 1.01f : .51f;
+
+                ResetParts();
+                Block(0,Armor,0,floor+.08f,aft,mortar ? 1.93f : 2.14f,.2f,mortar ? 1.73f : 2.38f);
+                if (!mortar)
+                {
+                    for (int s=-1;s<=1;s+=2)
+                    for (int e=-1;e<=1;e+=2)
+                        Beam(0,Enamel,new(s*.86f,floor+.13f,aft+e*1.04f),new(s*.44f,baseY,aft+e*.32f),.17f,.22f);
+                    Block(0,Tile.Alloy,0,baseY-.09f,aft,1.43f,.18f,1.18f);
+                }
+                if (!rockets)
+                    for (int i=0;i<BatteryRig.RackCount;i++)
+                    {
+                        var rack=BatteryRig.Rack(role,i);
+                        float w=mortar ? .49f : .87f, d=mortar ? .68f : .43f;
+                        Block(0,Tile.Crate,rack.x,(rack.y+floor)*.5f,rack.z,w,rack.y-floor,d);
+                        Block(0,Black,rack.x,rack.y,rack.z,w-.054f,.015f,d-.054f);
+                    }
+                var deck=EndDistrict("Weapon bed");
+
+                ResetParts();
+                Block(0,Tile.Alloy,0,baseY-height+.05f,0,width*2+.15f,.13f,mortar ? .78f : 1.14f);
+                Block(0,Tile.Steel,0,0,0,width*2,.15f,.15f);
+                for (int s=-1;s<=1;s+=2)
+                {
+                    float h=height-baseY;
+                    Block(0,Panel,s*width,.08f-h*.5f,0,.14f,h+.14f,.56f);
+                    Block(0,Tile.Steel,s*(width+.08f),0,0,.075f,.24f,.24f);
+                    if (mortar)
+                    {
+                        // Open armoured roof leaves flank the elevated mortar.
+                        Block(0,Tile.Alloy,s*.53f,-.205f,0,.3f,.1f,1.1f);
+                        Block(0,Armor,new(s*.68f,.01f,0),new(.1f,.72f,1.34f),Quaternion.Euler(0,0,-s*21),101);
+                        Block(0,Tile.Team,new(s*.74f,.17f,0),new(.115f,.14f,1.36f),Quaternion.Euler(0,0,-s*21),101);
+                    }
+                    else if (!rockets)
+                    {
+                        // Split shield leaves the recuperators free to rise between its wings.
+                        var rake=Quaternion.Euler(0,-s*18,0);
+                        Block(0,Armor,s*.51f,-.2f,-.39f,.13f,.29f,.62f);
+                        Block(0,Enamel,new(s*.72f,.16f,-.56f),new(.78f,1.09f,.11f),rake,101);
+                        Block(0,Tile.Team,new(s*.72f,.44f,-.56f),new(.8f,.12f,.13f),rake,101);
+                    }
+                }
+                var yoke=EndDistrict("Trunnions");
+
+                ResetParts();
+                if (rockets)
+                {
+                    for (int i=0;i<BatteryRig.RackCount;i++)
+                    {
+                        float x=BatteryRig.Rack(role,i).x;
+                        Block(0,Tile.Steel,x,-.17f,-1.06f,.32f,.09f,3.12f);
+                        for (int s=-1;s<=1;s+=2)
+                            Block(0,Tile.Alloy,x+s*.17f,-.09f,-1.06f,.044f,.19f,3.12f);
+                    }
+                    for (int i=0;i<3;i++)
+                    {
+                        float z=.12f-i*1.18f;
+                        Block(0,Enamel,0,-.27f,z,1.96f,.13f,.15f);
+                        Block(0,Tile.Hazard,0,.205f,z,1.94f,.066f,.12f);
+                        for (int s=-1;s<=1;s+=2) Block(0,Armor,s*.92f,-.04f,z,.09f,.54f,.14f);
+                    }
+                }
+                else
+                {
+                    float r=mortar ? .115f : .14f;
+                    float sleeve=mortar ? -.57f : -1.84f;
+                    Block(0,Armor,0,0,.08f,mortar ? .32f : .51f,mortar ? .33f : .48f,mortar ? .33f : .78f);
+                    Barrel(0,0,Tile.Alloy,-length+.17f,r,sleeve,r);
+                    Barrel(0,0,Enamel,sleeve,r+.055f,0,r+.055f);
+                    Barrel(0,0,Tile.Steel,sleeve,r,sleeve,r+.055f);
+                    Barrel(0,0,Tile.Alloy,-length+.17f,r+.025f,-length+.17f,r);
+                    Barrel(0,0,Tile.Steel,-length,r+.025f,-length+.17f,r+.025f);
+                    Barrel(0,0,Tile.Steel,-length,r*.62f,-length,r+.025f);
+                    Barrel(0,0,Black,-length+.14f,0,-length,r*.62f);
+                    if (!mortar)
+                    {
+                        for (int s=-1;s<=1;s+=2)
+                        {
+                            Barrel(.14f*s,.2f,Panel,-1.65f,.092f,.06f,.092f);
+                            Barrel(.14f*s,.2f,Tile.Steel,-1.65f,0,-1.65f,.092f);
+                            Block(0,Armor,.19f*s,0,-length+.27f,.105f,.34f,.48f);
+                            for (int i=0;i<2;i++)
+                                Block(0,Black,.245f*s,0,-length+.15f+.2f*i,.012f,.19f,.105f);
+                        }
+                    }
+                }
+                var tube=EndDistrict(rockets ? "Launch rails" : mortar ? "Mortar" : "Howitzer");
+
+                var loads=new Mesh[1+unit.PersonalStores/BatteryRig.RackCount];
+                ResetParts();
+                Block(0,Tile.Tarp,0,0,rockets ? -1.08f : -.06f,rockets ? .29f : mortar ? .49f : .87f,
+                    rockets ? .29f : mortar ? .68f : .43f,rockets ? 2.95f : .14f);
+                loads[0]=EndDistrict("Covered rack");
+                ResetParts();
+                for (int i=0;i<loads.Length-1;i++)
+                {
+                    float x=rockets ? 0 : mortar ? (i%2-.5f)*.197f : (i-1)*.27f;
+                    float y=mortar ? (i/2-1)*.2f : 0;
+                    float tip=rockets ? -length : mortar ? -.32f : -.66f;
+                    float radius=rockets ? .142f : mortar ? .076f : .109f;
+                    float shoulder=tip*.78f;
+                    Barrel(x,y,Tile.Steel,tip,0,shoulder,radius);
+                    Barrel(x,y,Tile.Hazard,shoulder,radius,shoulder+.046f,radius);
+                    Barrel(x,y,Enamel,shoulder+.046f,radius,rockets ? .35f : 0,radius);
+                    if (rockets) Barrel(x,y,Black,.35f,radius,.35f,0);
+                    loads[i+1]=EndDistrict(rockets ? "Rocket" : "Ready rounds");
+                }
+                return armaments[role]=(deck,yoke,tube,loads);
+            }
+
+            // A tapered band, lip or recessed bore along local -Z. Duplicate
+            // the seam per face, just like Solid, to stay within one swatch.
+            void Barrel(float x,float y,Tile tile,float front,float r,float back,float radius)
+            {
+                const int sides=12;
+                int id=(int)tile;
+                var corner=new Vector2((id%8+.068f)/8,1-(id/8+.932f)/8);
+                var a=Vector3.right;
+                for (int i=1;i<=sides;i++)
+                {
+                    float angle=i*(2*Mathf.PI/sides);
+                    var b=new Vector3(Mathf.Cos(angle),Mathf.Sin(angle),0);
+                    var start=new Vector3(x,y,front);
+                    var end=new Vector3(x,y,back);
+                    var along=(b-a).normalized;
+                    var normal=Vector3.Cross(along,end-start+a*(radius-r)).normalized;
+                    points.Add(start+a*r); points.Add(start+b*r);
+                    points.Add(end+b*radius); points.Add(end+a*radius);
+                    for (int j=0;j<4;j++)
+                    {
+                        normals.Add(normal);
+                        tangents.Add(new Vector4(along.x,along.y,0,1));
+                        uv.Add(corner+new Vector2(j is 1 or 2 ? .108f : 0,j>=2 ? .108f : 0));
+                    }
+                    a=b;
+                }
+            }
+        }
+    }
+}

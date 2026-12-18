@@ -518,7 +518,11 @@ namespace Siltline
                 foreach (var force in game.Armies)
                 {
                     if (!force.Offers(profile)) continue;
-                    if (!profile.Human) Chassis(profile.ModelFor(force.Faction));
+                    if (!profile.Human)
+                    {
+                        Chassis(profile.ModelFor(force.Faction));
+                        if (Profile.Battery(profile.Family)) kit.Armament(profile);
+                    }
                     else
                     {
                         foreach (var skin in Prefab(profile.ModelFor(force.Faction)).GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -894,8 +898,10 @@ namespace Siltline
             }
             else
             {
-                f.Vehicle = new VehicleRig(body,unit.Model,model,Chassis(model),side);
-                f.Panels = Panels(model,f);
+                var battery=Profile.Battery(unit.Family) ? new BatteryRig(body,unit,faction,kit,ref f.Renderers) : null;
+                f.Vehicle = new VehicleRig(body,unit.Model,model,Chassis(model),side,battery);
+                // The gun and its donor chassis have different renderer lists.
+                f.Panels = Panels(battery==null ? model : unit.Name,f);
             }
         }
 
@@ -1508,8 +1514,8 @@ namespace Siltline
             var p=camera.WorldToViewportPoint(at);
             if (Profile.Roster[(int)role].Human)
                 return p.x>-.16f && p.x<1.16f && p.y>-.4f && p.y<1.25f;
-            // The boom can still fill the view after its anchor leaves the screen.
-            float extent=(role==Role.Mole ? 7.4f : 5.5f)/(2*camera.orthographicSize);
+            // A boom or raised barrel can remain in frame after its hull leaves.
+            float extent=(role==Role.Sokol ? 8 : role is Role.Mole or Role.Branik ? 7.4f : 5.5f)/(2*camera.orthographicSize);
             float x=Mathf.Max(.16f,extent/camera.aspect);
             return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent) && p.y<1+Mathf.Max(.25f,extent);
         }
@@ -1635,7 +1641,7 @@ namespace Siltline
                         continue;
                     }
                     Show(f,true);
-                    Animate(f,pose,coordinate.y,phase,dt,!pose.Dead && g.Pending && i==g.LeaderSlot);
+                    Animate(f,pose,coordinate.y,phase,dt,!pose.Dead && g.Pending && i==g.LeaderSlot,report.Key);
                     if (NeedsHelp(f,pose))
                     {
                         bool paired=game.FriendlyHelper(g,i,out int teamId,out int slot);
@@ -1842,7 +1848,7 @@ namespace Siltline
             return -1;
         }
 
-        void Animate(Figure f,in Motion pose,float height,float phase,float dt,bool signal)
+        void Animate(Figure f,in Motion pose,float height,float phase,float dt,bool signal,int key=-1)
         {
             var role=f.ModelRole;
             bool human=Profile.Roster[(int)role].Human;
@@ -1994,7 +2000,10 @@ namespace Siltline
             }
             else
             {
-                Drive(f,role,pose,phase,dt);
+                // Only this frame's drawable sample can move the mount. Wreck
+                // memory and fading contacts must never follow a hidden crew.
+                var gunner=f.Vehicle.Battery!=null && !pose.Dead ? game.People[key] : null;
+                Drive(f,role,pose,phase,dt,gunner);
                 DrawTracks(f.Vehicle);
             }
             f.Point=pose.Position;
@@ -2343,6 +2352,11 @@ namespace Siltline
             }
             Part(rig.Cradle);
             Part(rig.Emitter);
+            if (rig.Battery!=null)
+            {
+                Part(rig.Battery.Yoke);
+                Part(rig.Battery.Tube);
+            }
             Part(rig.Canopy);
             Part(rig.Gate);
             Part(rig.LeftDoor);
@@ -2829,7 +2843,7 @@ namespace Siltline
                 f.Missing=0;
                 f.SeenAt=Time.frameCount;
                 f.SeenPass=wearPass;
-                Animate(f,enemy.Motion,coordinate.y,phase,dt,false);
+                Animate(f,enemy.Motion,coordinate.y,phase,dt,false,enemy.Key);
             }
             for (int i=activeContacts.Count-1;i>=0;--i)
             {
@@ -3420,9 +3434,11 @@ namespace Siltline
             if (preview.Fill) preview.Fill.SetPropertyBlock(ghostTint);
         }
 
-        Preview Translucent(string model)
+        Preview Translucent(string model,Profile unit=null)
         {
             var t=Make(model,1,out var parts);
+            if (unit!=null && Profile.Battery(unit.Family))
+                _=new BatteryRig(t,unit,game.Own.Faction,kit,ref parts);
             if (model=="Outpost")
             {
                 var station=kit.Station(t,game.Own.Faction);
@@ -4779,6 +4795,7 @@ namespace Siltline
             foreach (var project in construction.Values) project.Clear();
             construction.Clear();
             if (postPreview) Object.Destroy(postPreview);
+            kit.ClearArmaments();
             foreach (var roof in commandRoofs.Values) Object.Destroy(roof);
             foreach (var mesh in foundations.Values) Object.Destroy(mesh);
             footing.Dispose();

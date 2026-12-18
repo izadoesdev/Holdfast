@@ -34,12 +34,16 @@ namespace Siltline.Editor
             FreightLoss();
         }
 
+        static Faction Owner(Profile model) => Profile.Battery(model.Family) ?
+            Enum.GetValues(typeof(Faction)).Cast<Faction>().Single(f=>Profile.FireSupport(f)==model.Family) :
+            model==Profile.FieldBus ? Faction.FreeTowns : Faction.Union;
+
         static void FleetOrders()
         {
             foreach (var model in Profile.Orders)
             {
                 if (Profile.Retired(model.Family) || model.Human) continue;
-                var faction=model==Profile.FieldBus ? Faction.FreeTowns : Faction.Union;
+                var faction=Owner(model);
                 var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:faction));
                 var f=game.Company;
                 f.Personnel=40;
@@ -245,7 +249,11 @@ namespace Siltline.Editor
         {
             static IEnumerable<string> Models(Profile model)
             {
-                if (model==Profile.FieldBus) { yield return model.FreeModel; yield break; }
+                if (model==Profile.FieldBus || Profile.Battery(model.Family))
+                {
+                    yield return model.ModelFor(Owner(model));
+                    yield break;
+                }
                 yield return model.Model;
                 yield return model.RivalModel;
                 if (Profile.HasDistrictModel(model.Family)) yield return model.FreeModel;
@@ -257,9 +265,13 @@ namespace Siltline.Editor
                 if (Profile.Retired(model.Family) || model.Travel!=Travel.Wheel) continue;
                 var role=model.Family;
                 var copy=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+asset));
+                var kit=Profile.Battery(role) ? new FieldView.ConstructionKit() : null;
                 try
                 {
-                    var v=new FieldView.VehicleRig(copy.transform,model.Model,asset);
+                    var layout=new FieldView.VehicleLayout(copy.transform,asset);
+                    var parts=copy.GetComponentsInChildren<Renderer>();
+                    var mount=kit==null ? null : new FieldView.BatteryRig(copy.transform,model,Owner(model),kit,ref parts);
+                    var v=new FieldView.VehicleRig(copy.transform,model.Model,asset,layout,battery:mount);
                     // The simulation envelope must contain the actual fixed mesh,
                     // including an off-centre origin on either side's model.
                     var half=Routes.WreckSize(role);
@@ -271,9 +283,10 @@ namespace Siltline.Editor
                         Require(v.LeftDoor && v.RightDoor,asset+" missing paired hinges");
                     if (role is Role.Mole or Role.Hauler or Role.Ambulance or Role.IFV)
                         Deployment(map,model,v,copy.transform,asset);
-                    Departures(v,role,asset);
+                    if (mount!=null) Mounted(map,model,v,kit,parts);
+                    else Departures(v,role,asset);
                     if (role==Role.Tank && asset==model.RivalModel) PlateMarks(v,asset);
-                    int zones=role==Role.Mole ? 8 : v.Turret || v.Cargo ? 5 : 4;
+                    int zones=role==Role.Mole ? 8 : v.Turret || v.Cargo || mount!=null ? 5 : 4;
                     if (v.Wheels.Length>0)
                     {
                         zones+=v.Wheels.Length-2;
@@ -344,8 +357,66 @@ namespace Siltline.Editor
                             $"{role}: wheel {i} does not share the turn centre");
                     }
                 }
-                finally { UnityEngine.Object.DestroyImmediate(copy); }
+                finally { UnityEngine.Object.DestroyImmediate(copy); kit?.ClearArmaments(); }
             }
+        }
+
+        static void Mounted(Battlefield map,Profile model,FieldView.VehicleRig rig,FieldView.ConstructionKit kit,Renderer[] parts)
+        {
+            var mount=rig.Battery;
+            var meshes=kit.Armament(model);
+            var racks=parts.Select(r=>r.GetComponent<MeshFilter>()).Where(m=>m && m.sharedMesh==meshes.Loads[0]).ToArray();
+            int Rounds() => racks.Sum(r=>r.sharedMesh ? r.sharedMesh.vertexCount : 0)/meshes.Loads[1].vertexCount;
+            Require(racks.Length==4 && rig.Spec.Gun==null && !rig.Turret && !rig.Cargo && !rig.Canopy &&
+                rig.Plates.All(plate=>plate.Part.gameObject.activeSelf) && parts.All(r=>!r.name.Contains("_Turret") &&
+                    !r.name.Contains("_Emitter") && !r.name.Contains("_Canopy") && !r.name.Contains("_Freight")),
+                model.Name+" retained stock geometry or lost a rack");
+            var team=new Section(0,1,model,"Battery",map.Yard,-1,map,0,faction:Owner(model));
+            var p=team.Leader;
+            p.Facing=new Vector2(.6f,.8f);
+            rig.Body.SetPositionAndRotation(p.Position.World(map.Natural(p.Position)+FieldView.VehicleLift),
+                Quaternion.LookRotation(-p.Facing.World(0)));
+            team.Lay=Vector2.Perpendicular(p.Facing);
+            int ready=team.LaidAt=model.SetTicks;
+            var rest=mount.Tube.rotation;
+            mount.Pose(p,ready*.5f,true,0);
+            var raising=mount.Tube.rotation;
+            mount.Pose(p,ready,true,0);
+            Require(Quaternion.Angle(rest,raising)>5 && Quaternion.Angle(raising,mount.Tube.rotation)>5 &&
+                Rounds()==model.PersonalStores,model.Name+" failed to set up with a full rack");
+            using var counter=new AllocationCheck();
+            while (p.Ammo>0)
+            {
+                var muzzle=model.Family==Role.Branik ? racks[p.Ammo-1] : mount.Tube.GetComponent<MeshFilter>();
+                var tip=muzzle.transform.TransformPoint(Vector3.forward*muzzle.sharedMesh.bounds.min.z);
+                --p.Ammo;
+                var launched=Skirmish.BatteryMuzzle(p,map,team.Lay);
+                Require((tip-launched).magnitude<.002f,model.Name+" muzzle missed its round");
+                p.MortarFireUntil=ready+Person.FireGestureTicks;
+                var before=mount.Tube.TransformPoint(Vector3.back);
+                mount.Pose(p,ready+1,true,0);
+                Require(Rounds()==p.Ammo && (mount.Tube.TransformPoint(Vector3.back)-before).magnitude>.01f,
+                    model.Name+" failed to recoil or clear the spent round");
+                ready+=Person.FireGestureTicks;
+                mount.Pose(p,ready,true,0);
+            }
+            counter.Start();
+            mount.Pose(p,ready,true,0);
+            long allocations=counter.Stop();
+            Require(allocations==0,$"{model.Name} mount redraw caused {allocations} GC.Alloc events");
+            team.LaidAt=-1;
+            team.PackUntil=ready+model.PackTicks;
+            mount.Pose(p,ready+model.PackTicks*.5f,false,0);
+            Require(Quaternion.Angle(raising,mount.Tube.rotation)<.1f && racks.All(r=>r.sharedMesh==meshes.Loads[0]),
+                model.Name+" snapped during packing or exposed an empty enemy rack");
+            p.Ammo=model.PersonalStores;
+            mount.Pose(p,team.PackUntil,false,0);
+            Require(Quaternion.Angle(rest,mount.Tube.rotation)<.1f && racks.All(r=>r.sharedMesh==meshes.Loads[0]),
+                model.Name+" missed the travel lock or exposed an enemy reload");
+            mount.Pose(p,team.PackUntil,true,0);
+            Require(Rounds()==p.Ammo,model.Name+" lost its refill");
+            mount.Pose(null,team.PackUntil,true,1);
+            Require(Rounds()==0,model.Name+" left ammunition on the wreck");
         }
 
         static void TrackTravel(FieldView.VehicleRig v,string asset,int stations,Battlefield map)
@@ -678,7 +749,7 @@ namespace Siltline.Editor
             var hull=game.StageCheck(-1,Role.IFV,at+Vector2.right*32).Leader;
             foreach (var model in Profile.Orders)
             {
-                if (Profile.Retired(model.Family) || !Profile.Armored(model.Family)) continue;
+                if (Profile.Retired(model.Family) || !Profile.Armored(model.Family) && !Profile.Battery(model.Family)) continue;
                 var unit=game.StageCheck(1,model,at);
                 var card=game.Groups[unit.Id];
                 var p=unit.Leader;

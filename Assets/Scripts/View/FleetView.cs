@@ -5,7 +5,7 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
-        const float VehicleLift=.026f;
+        internal const float VehicleLift=.026f;
         readonly List<(Profile model,Preview ghost)> arrivals=new();
         internal int ArrivalCount { get; private set; }
         internal Transform ArrivalBody(int index) => arrivals[index].ghost.Body;
@@ -27,7 +27,7 @@ namespace Siltline
             while (slot<arrivals.Count && arrivals[slot].model!=model) ++slot;
             if (slot==arrivals.Count)
             {
-                var ghost=Translucent(model.ModelFor(game.Own.Faction));
+                var ghost=Translucent(model.ModelFor(game.Own.Faction),model);
                 foreach (var r in ghost.Parts)
                     if (!EmptyChassisPart(r.name)) r.enabled=false;
                 arrivals.Add((model,ghost));
@@ -212,19 +212,23 @@ namespace Siltline
             public Color Tint=Color.white;
 
             public readonly VehicleSpec Spec;
+            public readonly BatteryRig Battery;
 
-            public VehicleRig(Transform body,string model,string asset,VehicleLayout layout=null,int livery=1)
+            public VehicleRig(Transform body,string model,string asset,VehicleLayout layout=null,int livery=1,BatteryRig battery=null)
             {
                 Body=body;
                 Livery=livery;
+                Battery=battery;
                 layout??=new VehicleLayout(body,asset);
                 Hull=layout.Hull;
-                Spec=VehicleLibrary.For(asset);
+                Spec=battery?.Spec ?? VehicleLibrary.For(asset);
                 Plates=new (Bounds,Transform)[layout.Plates.Length];
                 for (int i=0;i<Plates.Length;i++)
                 {
                     var (box,joint)=layout.Plates[i];
-                    Plates[i]=(box,joint<0 ? body : body.GetChild(joint));
+                    var part=joint<0 ? body : body.GetChild(joint);
+                    Plates[i]=battery!=null && !part.gameObject.activeSelf ?
+                        (battery.Deck.sharedMesh.bounds,battery.Deck.transform) : (box,part);
                 }
                 tip=layout.Tip;
                 // Resolve sibling indices on the clone before reparenting.
@@ -309,7 +313,14 @@ namespace Siltline
                     return joint;
                 }
 
-                Turret=Part("Turret");
+                if (battery==null)
+                {
+                    Turret=Part("Turret");
+                    Cargo=Part("Freight");
+                    Canopy=Part("Canopy");
+                    bow=Part("Bow_Detail");
+                    if (bow) bowTravel=bow.localPosition-Canopy.localPosition;
+                }
                 if (Turret)
                 {
                     Cradle=Part("Cradle",Turret);
@@ -333,10 +344,6 @@ namespace Siltline
                 }
                 Ram Hydraulic(string name,Transform baseLink,Transform movingLink) =>
                     new(Part(name+"Ram_Detail",baseLink),Part(name+"Rod_Detail",movingLink));
-                Cargo=Part("Freight");
-                Canopy=Part("Canopy");
-                bow=Part("Bow_Detail");
-                if (bow) bowTravel=bow.localPosition-Canopy.localPosition;
                 Gate=Part("Gate");
                 mast=Part("Mast");
                 LeftDoor=Part("DoorL");
@@ -623,7 +630,7 @@ namespace Siltline
                 Mathf.SmoothStep(0,1,(travel-.036f)/.84f)+.023f*Stroke(travel,.77f,.869f,.87f,1);
         }
 
-        void Drive(Figure f,Role role,in Motion pose,float phase,float dt)
+        void Drive(Figure f,Role role,in Motion pose,float phase,float dt,Person gunner)
         {
             var rig=f.Vehicle;
             if (rig.WreckTick>=0 && (!pose.Dead || pose.DamageTick>=0 && pose.DamageTick!=rig.WreckTick))
@@ -686,12 +693,14 @@ namespace Siltline
             bool rolling=GroundRide(f,pose,heading,last,dt,age,hit,ref height);
             // The suspension loads quickly, then rebounds once before settling.
             float recoil=0;
-            if (pose.Firing && !pose.Dead && Profile.Armored(role))
+            bool firing=gunner!=null && gunner.MortarFireUntil>game.Ticks;
+            if (firing || pose.Firing && !pose.Dead && rig.Spec.Gun!=null)
             {
-                float since=(game.Ticks+tickFraction-(pose.ActionUntil-Person.FireGestureTicks))*Skirmish.Step;
+                int until=firing ? gunner.MortarFireUntil : pose.ActionUntil;
+                float since=(game.Ticks+tickFraction-(until-Person.FireGestureTicks))*Skirmish.Step;
                 if (since>=0)
                 {
-                    bool heavy=role==Role.Tank;
+                    bool heavy=role is Role.Tank or Role.Sokol;
                     float t=since/(heavy ? .55f : .31f);
                     float weight=heavy ? 4.6f : role==Role.IFV ? 2.1f : .85f;
                     // The chassis follows the first sharp impulse, then rocks back more slowly.
@@ -700,7 +709,8 @@ namespace Siltline
                 }
             }
             // A broadside rocks the suspension sideways, not along the road.
-            var kick=recoil==0 ? Vector3.zero : Quaternion.Inverse(heading)*pose.ActionFacing.World(0)*recoil;
+            var bearing=firing ? gunner.Team.Lay : pose.ActionFacing;
+            var kick=recoil==0 ? Vector3.zero : Quaternion.Inverse(heading)*bearing.World(0)*recoil;
             float pitch=rig.Pitching+shock*3-2*impact-kick.z;
             float bank=rig.Sway+sign*(4.2f*impact+shock*5)+kick.x;
             if (pose.Dead && age>=.68f) { pitch=-2; bank=sign*4.2f; }
@@ -714,7 +724,8 @@ namespace Siltline
             if (rig.LeftRun!=null)
                 rig.RockTracks(road,new Vector3(pitch,bank,height-f.GroundHeight),hit && !pose.Dead);
             footing.Add(game.Map,rig,f.Opacity);
-            if (rig.Turret) Traverse(f,role,pose,rotation,phase,dt,impact);
+            if (rig.Battery!=null) rig.Battery.Pose(gunner,game.Ticks+tickFraction,gunner?.Team.Side==game.Viewer,impact);
+            else if (rig.Turret && rig.Spec.Gun!=null) Traverse(f,role,pose,rotation,phase,dt,impact);
             float cargo=rig.CargoBlend;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
             if (pose.Dead)
