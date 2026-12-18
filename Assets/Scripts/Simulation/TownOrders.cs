@@ -370,7 +370,8 @@ namespace Siltline
         }
 
         bool Defended(Group g,int index,int block) => townReports[index].approach.HasValue ||
-            !LauncherReady(g) && Exposure(towns[index].BlockCenter(block))>0;
+            // A launcher still has to get within range of the reported gun.
+            (LauncherReady(g) ? map!=null && index==reportedTown : Exposure(towns[index].BlockCenter(block))>0);
 
         // One wide leg, then a screened position inside scoring range. Use the
         // same terrain and fire estimates as a flank without changing the attack plan.
@@ -419,7 +420,8 @@ namespace Siltline
             string reason=town.Owner==own.Side ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
             var from=Departure(g);
             var goal=station ?? (Defended(g,index,block) ?
-                TownFlank(g,index,block,from) ?? from : Around(g,town.BlockCenter(block)));
+                TownFlank(g,index,block,from) ?? (LauncherReady(g) ? town.BlockCenter(block) : from) :
+                Around(g,town.BlockCenter(block)));
             if (!town.Contains(goal)) reason="Approach town from cover";
             if (CrossesFire(from,goal,out var danger))
             {
