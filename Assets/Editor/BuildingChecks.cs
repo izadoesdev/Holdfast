@@ -127,9 +127,9 @@ namespace Siltline.Editor
             map.AddService(council,Faction.FreeTowns,main:true);
             Vector3 Local(Site s,float x,float y,float z) => s.Position.World(map.Natural(s.Position))+
                 Quaternion.Euler(0,s.Yaw,0)*new Vector3(-x*s.Plan.Scale,y,z*s.Plan.Scale);
-            var start=Local(baseCamp,0,2.2f,-5);
-            var end=Local(baseCamp,0,2.2f,5);
-            Lane(start,end,CoverMaterial.Fabric,"command tent");
+            var tentFront=Local(baseCamp,0,2.2f,-5);
+            var tentBack=Local(baseCamp,0,2.2f,5);
+            Lane(tentFront,tentBack,CoverMaterial.Fabric,"command tent");
             Lane(Local(baseCamp,2.5f,1.65f,-5),Local(baseCamp,2.5f,1.65f,5),CoverMaterial.None,"office gap");
             Lane(Local(council,0,2.2f,-5),Local(council,0,2.2f,5),CoverMaterial.None,"open council awning");
             Lane(Local(council,4.1f,2.2f,-5),Local(council,4.1f,2.2f,5),CoverMaterial.Metal,"council bus");
@@ -138,13 +138,13 @@ namespace Siltline.Editor
                 roof.Point.y>map.Natural(baseCamp.Position)+3.7f,"round passed through the upper canopy");
             baseCamp.Lost=true;
             map.RefreshService(baseCamp,Faction.Union);
-            Lane(start,end,CoverMaterial.None,"fallen tent");
-            Require(ShotPath.Pick(map,start,end).Passed &&
-                ShotPath.Crosses(map.ReportedService(baseCamp,Faction.Union,false),start,end),
+            Lane(tentFront,tentBack,CoverMaterial.None,"fallen tent");
+            Require(ShotPath.Pick(map,tentFront,tentBack).Passed &&
+                ShotPath.Crosses(map.ReportedService(baseCamp,Faction.Union,false),tentFront,tentBack),
                 "the real ruin gave away the fall of an unreported base");
             baseCamp.Lost=false;
             map.RefreshService(baseCamp,Faction.Union);
-            Lane(start,end,CoverMaterial.Fabric,"recaptured tent");
+            Lane(tentFront,tentBack,CoverMaterial.Fabric,"recaptured tent");
         }
 
         static void Openings()
