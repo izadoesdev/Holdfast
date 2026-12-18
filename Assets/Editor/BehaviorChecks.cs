@@ -4209,8 +4209,10 @@ namespace Siltline.Editor
                 }
                 // A long detour occupies the search queue. The medic needs only
                 // the short trip around the end of the same wall.
-                nav.Wall(at+new Vector2(5,-240),at+new Vector2(5,1));
-                var walker=game.StageCheck(1,Role.Line,at-Vector2.up*120).Leader;
+                nav.Wall(at+new Vector2(5,-1),at+new Vector2(5,240));
+                var detour=at+Vector2.up*120;
+                var walker=game.StageCheck(1,Role.Line,detour).Leader;
+                Check(walker.Position==detour,$"detour start moved from {detour} to {walker.Position}");
                 Check(walker.Accept(game.Map,walker.Position+Vector2.right*10,walker.LastOrder),"detour refused");
 
                 var team=game.StageCheck(1,Role.Medic,at);
@@ -4282,7 +4284,8 @@ namespace Siltline.Editor
                 else Check(game.Move(group,move),"move refused during carry");
                 while (team.LastOrder==0 && game.Ticks<60) game.Tick();
                 Check(team.LastOrder>0 && medic.LastOrder==group.Issued && nav.FootSpent==nav.WalkSlice,
-                    "order missed the queued carry");
+                    $"{change} missed the queued carry at tick {game.Ticks}, team {team.LastOrder}, " +
+                    $"medic {medic.LastOrder}/{group.Issued}, foot search {nav.FootSpent}/{nav.WalkSlice}");
                 if (change==CarryChange.Hold)
                 {
                     Check(patient.Helper==null && patient.Duty==Duty.Recovering &&
