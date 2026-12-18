@@ -3895,7 +3895,13 @@ namespace Siltline
             foreach (var f in gesturing)
             {
                 if (!f.Body || !f.Shown) continue;
-                if (f.Contact.Detail>0) f.Contact.FindBags(f,this);
+                if (f.Contact.Detail>0)
+                {
+                    f.Contact.FindBags(f,this);
+                    if (f.SampleWeight>.13f && f.SampleWeight<Battlefield.TrenchFloor && f.LastRoom<0 &&
+                        f.Speed>.12f && FreeStride(f.ClipName) && !HeldContact(f) && f.Left.Valid && f.Right.Valid)
+                        f.Feet.Shift.y-=Mathf.Max(f.Left.Descent(f),f.Right.Descent(f))*f.Contact.Detail;
+                }
                 f.Upper.Apply(f);
                 if (f.Hit.Fallen || f.Hit.Contact>0 || f.Shouldered) continue;
                 // Constrain the complete visible bend after terrain and
@@ -3926,9 +3932,9 @@ namespace Siltline
                 else
                 {
                     bool terrain=f.LastRoom<0 && f.SampleWeight<.1f;
-                    f.Left.Fit(f,game.Map,terrain,groundBlend);
+                    f.Left.Fit(f,game.Map,terrain,groundBlend,held);
                     if (f.Contact.Knee>.5f && !f.Feet.Steering) f.Right.Support(f,groundBlend);
-                    else f.Right.Fit(f,game.Map,terrain,groundBlend);
+                    else f.Right.Fit(f,game.Map,terrain,groundBlend,held);
                 }
                 if (f.Contact.Detail>0)
                 {
@@ -4077,6 +4083,24 @@ namespace Siltline
                     boot.rotation=rotation;
             }
 
+            // Leave a little bend at full extension. The shift is applied once
+            // to the hips and removed again from both world-space foot goals.
+            float ReachLimit() => (hip.position-knee.position).magnitude+(knee.position-boot.position).magnitude-.009f;
+
+            public float Descent(Figure f)
+            {
+                var at=boot.position;
+                float floor=f.Fall.Surface.WalkFloor(at,out _);
+                float drop=f.Body.position.y-floor;
+                if (drop<=0) return 0;
+                var delta=hip.position+f.Feet.Shift-at;
+                float length=ReachLimit();
+                float vertical=Mathf.Sqrt(Mathf.Max(0,length*length-delta.Ground().sqrMagnitude));
+                float air=at.y-f.Body.position.y-.095f*f.Stature;
+                return Mathf.Clamp(delta.y+drop-vertical,0,.16f*f.Stature)*
+                    Mathf.SmoothStep(1,0,Mathf.InverseLerp(.018f,.105f,air));
+            }
+
             // Match the heel and toe arcs in Art/rig.py step. A side step
             // lands flatter; a back step loads the toe before the heel.
             static float RockHeight(float angle)
@@ -4090,23 +4114,37 @@ namespace Siltline
             void Roll(Figure f,Vector3 ankle,ref Vector3 goal,ref Quaternion rotation)
             {
                 float factor=f.Feet.SoleRoll(f);
-                if (factor>.99f) return;
+                float push=0;
+                if (f.ClipName is "Walk" or "CrouchWalk")
+                {
+                    float phase=Mathf.Repeat(f.Clip.normalizedTime+(right ? .5f : 0),1)/StanceTime(f.ClipName,right);
+                    float forward=Vector3.Dot(f.Feet.Course,f.Bearing*Vector3.back);
+                    push=.094f*Stroke(phase,.61f,.95f,1,1.25f)*Mathf.InverseLerp(.78f,1,forward)*
+                        f.Clip.weight*f.Contact.Detail;
+                }
+                if (factor>.99f && push==0) return;
                 var span=toe.position-ankle;
                 var across=Vector3.Cross(span,Vector3.up);
                 float angle=Mathf.Atan2(span.y,across.magnitude)+Mathf.Atan2(.059f,.112f);
-                if (Mathf.Abs(angle)<.002f || across.sqrMagnitude<.000001f) return;
-                float next=angle*factor;
+                if (Mathf.Abs(angle)<.002f && push==0 || across.sqrMagnitude<.000001f) return;
+                float next=angle*factor-push;
                 goal.y+=(RockHeight(next)-RockHeight(angle))*f.Stature;
                 var local=Quaternion.Inverse(boot.rotation)*across.normalized;
                 rotation*=Quaternion.AngleAxis((next-angle)*Mathf.Rad2Deg,local);
                 float flex=.64f*(Mathf.Min(0,angle)-Mathf.Min(0,next));
                 if (flex==0) return;
+                Save();
                 rolled=true;
                 toePose=toe.localRotation;
                 toe.localRotation=Quaternion.AngleAxis(flex*Mathf.Rad2Deg,local)*toePose;
             }
 
-            public void Fit(Figure f,Battlefield map,bool terrain,float blend)
+            // A fading contact must not follow new boards laid out of sight.
+            float swingFloor;
+            Vector3 landing;
+            bool tread;
+
+            public void Fit(Figure f,Battlefield map,bool terrain,float blend,bool held)
             {
                 if (corrected) return;
                 var ankle=boot.position;
@@ -4117,7 +4155,7 @@ namespace Siltline
                 // tied to the named boot even if the model axes are mirrored.
                 float side=Mathf.Sign(Vector3.Dot(hip.position-hip.parent.position,f.Bearing*Vector3.right));
                 bool stepping=f.Feet.Place(f,right,side,ref goal,ref rotation);
-                if (toe && f.Feet.Steering) Roll(f,ankle,ref goal,ref rotation);
+                if (toe && (f.Feet.Steering || f.ClipName is "Walk" or "CrouchWalk")) Roll(f,ankle,ref goal,ref rotation);
                 // Remember the outgoing boot in world space, before slope
                 // correction. The next pass fits the slope exactly once.
                 bool gather=f.Feet.Stop.Active && (sampledAt==Time.frameCount-1 || f.Feet.Frozen && sampledAt>=0);
@@ -4153,11 +4191,12 @@ namespace Siltline
                 bool bank=f.Contact.Detail>0 && f.LastRoom<0 && f.SampleWeight>.13f;
                 // A boot in mid-swing can already be below the next patch
                 // of rising ground. Compare against the bank before culling it.
-                float air=bank ? Mathf.Min(clearance,goal.y-sole-ground.WalkFloor(goal)) : clearance;
+                if (bank && !held) swingFloor=ground.WalkFloor(goal,out _);
+                float air=bank ? Mathf.Min(clearance,goal.y-sole-swingFloor) : clearance;
                 if (blend<=0 || air>.105f || clearance<-.12f)
                 {
                     plantedAt=-2;
-                    if (stepping) Solve(ankle,goal,rotation,Vector3.up,origin.y,0);
+                    if (stepping || rolled) Solve(ankle,goal,rotation,Vector3.up,origin.y,0);
                     return;
                 }
                 var at=goal.Ground();
@@ -4223,9 +4262,15 @@ namespace Siltline
                 var target=sample.World(floor+sole+Mathf.Max(0,clearance));
                 if (f.Contact.Detail>0)
                 {
-                    var inside=ground.Inside(target,.105f*f.Stature);
-                    floor=Mathf.Lerp(floor,ground.WalkFloor(inside),f.Contact.Detail);
-                    target=Vector3.Lerp(target,inside,f.Contact.Detail);
+                    if (!held)
+                    {
+                        landing=ground.Inside(target,.105f*f.Stature);
+                        landing.y=ground.WalkFloor(landing,out tread);
+                        if (bank && landing.y<origin.y && Vector3.Dot(landing-hip.position,f.Feet.Course)>0)
+                            ShortenLanding(f,ground,sole+Mathf.Max(0,air));
+                    }
+                    floor=Mathf.Lerp(floor,landing.y,f.Contact.Detail);
+                    target=Vector3.Lerp(target,landing,f.Contact.Detail);
                     target.y=floor+sole+Mathf.Max(0,air);
                 }
                 if (bank) reach=Mathf.Max(reach,.32f*f.Contact.Detail);
@@ -4233,7 +4278,7 @@ namespace Siltline
 
                 if (f.Contact.Detail>0)
                 {
-                    var slope=Quaternion.FromToRotation(Vector3.up,ground.Normal(target,.14f));
+                    var slope=tread ? Quaternion.identity : Quaternion.FromToRotation(Vector3.up,ground.Normal(target,.14f));
                     rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
                 }
                 else if (terrain)
@@ -4244,6 +4289,20 @@ namespace Siltline
                     rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
                 }
                 Solve(ankle,target,rotation,Vector3.up,floor+.105f*f.Stature,contact);
+            }
+
+            // Shorten only the downhill lead step, leaving the rear boot planted.
+            void ShortenLanding(Figure f,LandingSurface ground,float clearance)
+            {
+                var over=hip.position.Ground();
+                float height=hip.position.y-landing.y-clearance;
+                float length=ReachLimit();
+                float span=Mathf.Sqrt(Mathf.Max(0,length*length-height*height));
+                var step=landing.Ground()-over;
+                if (step.sqrMagnitude<=span*span) return;
+                landing=(over+step.normalized*span).World(landing.y);
+                landing.y=ground.WalkFloor(landing,out tread);
+                if (!f.Feet.Frozen) plant=landing.Ground();
             }
 
             void Solve(Vector3 ankle,Vector3 target,Quaternion rotation,Vector3 up,float pad,float contact)

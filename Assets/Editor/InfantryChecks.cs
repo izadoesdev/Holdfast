@@ -2303,6 +2303,40 @@ namespace Siltline.Editor
                 for (int i=0;i<5;i++) { game.AdvancePoseClock(); Frame(pit,Skirmish.Step); }
                 Check(stock.position.y>readyHeight+.04f && view.LaunchPoint(early)==departing,
                     "first round snapped to full height or the rising stock moved a fired round");
+
+                // Cross the bank in both directions, including the moment the
+                // leading leg reaches down while the rear boot still has load.
+                var climber=pair[3];
+                var lip=blastLane+Vector2.right*17;
+                game.Map.Excavate(lip-Vector2.up*4,lip+Vector2.up*4);
+                climber.Previous=climber.Position=lip-Vector2.right*2.8f;
+                climber.Duty=Duty.Moving;
+                climber.Stance=Stance.Stand;
+                Frame(lip);
+                var legs=BodyAt(view.Member(game.Groups[climber.Team.Id],climber.Slot)).GetComponentsInChildren<Transform>();
+                var boots=Array.FindAll(legs,t=>t.name is "FootL" or "FootR");
+                Check(boots.Length==2,"missing bank traversal boots");
+                foreach (int sign in new[]{1,-1})
+                {
+                    climber.Facing=climber.PreviousFacing=Vector2.right*sign;
+                    int flexed=0;
+                    for (int i=0;i<80;i++)
+                    {
+                        game.AdvancePoseClock();
+                        climber.Previous=climber.Position;
+                        climber.Position+=climber.Facing*.07f;
+                        Frame(lip,Skirmish.Step);
+                        float weight=game.Map.CutWeight(climber.Position);
+                        if (weight is <.945f or >Battlefield.TrenchFloor) continue;
+                        foreach (var boot in boots)
+                        {
+                            var shin=boot.parent;
+                            if (Vector2.Dot(boot.position.Ground()-climber.Position,climber.Facing)>0 &&
+                                Vector3.Angle(shin.position-shin.parent.position,boot.position-shin.position)>6) flexed++;
+                        }
+                    }
+                    Check(flexed>=2,"leading knee stayed locked across the trench lip");
+                }
             }
             finally
             {
