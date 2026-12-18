@@ -901,7 +901,7 @@ namespace Siltline
             ulong h = 14695981039346656037;
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211; }
             void Real(float v) => Mix(System.BitConverter.SingleToInt32Bits(v));
-            Mix(Ticks); Mix(Winner); Mix((int)seed);
+            Mix(Ticks); Mix(Winner); Mix((int)seed); Mix(Map.Routes.ImpactHash);
             var objectives=LanHash.Start;
             ObjectiveState(ref objectives);
             Mix(unchecked((int)objectives.Value));

@@ -114,6 +114,21 @@ namespace Siltline.Editor
             var second=a.Groups[id+2];
             var driver=teams[id].Leader;
             bool Synced() => a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash();
+            var pit=park+Vector2.right*40;
+            a.Map.Routes.MarkImpact(pit);
+            Require(a.LanFingerprint()!=b.LanFingerprint() && a.StateHash()!=b.StateHash(),
+                "one-sided blast pit missing from replay");
+            b.Map.Routes.MarkImpact(pit);
+            Require(Synced(),"identical blast pits diverged");
+            var lane=WheelSteer.DockSweep(park,park+Vector2.right*8);
+            a.Map.Routes.HoldBay(truck,park,lane);
+            b.Map.Routes.HoldBay(b.Groups[id],park,lane);
+            Order(new BattleOrder(Request.Board,first){Target=truck},false);
+            Require(a.SeatsReserved(truck)==0 && b.SeatsReserved(b.Groups[id])==0,
+                "blocked boarding held seats");
+            a.Map.Routes.LeaveBay(truck);
+            b.Map.Routes.LeaveBay(b.Groups[id]);
+
             void Order(BattleOrder order,bool expected=true)
             {
                 var copy=Transfer(a,b,order);
