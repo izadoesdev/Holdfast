@@ -826,6 +826,38 @@ namespace Siltline
             return false;
         }
 
+        // Let a line across a landing sample each horizontal tread without joining the risers.
+        internal bool TreadCrossings(Vector2 a,Vector2 b,List<float> splits)
+        {
+            bool nearby=false;
+            foreach (var pair in treads)
+            {
+                var (step,tops)=pair.Value;
+                float length2=step.sqrMagnitude;
+                float u=Vector2.Dot(a-pair.Key,step)/length2, v=Vector2.Dot(b-pair.Key,step)/length2;
+                if (Mathf.Max(u,v)<0 || Mathf.Min(u,v)>tops.Length) continue;
+                var side=Vector2.Perpendicular(step);
+                float x=Vector2.Dot(a-pair.Key,side), y=Vector2.Dot(b-pair.Key,side);
+                float edge=LandingHalfWidth*step.magnitude;
+                if (Mathf.Max(x,y)<-edge || Mathf.Min(x,y)>edge) continue;
+                nearby=true;
+                if (x!=y)
+                {
+                    Add((-edge-x)/(y-x));
+                    Add((edge-x)/(y-x));
+                }
+                if (u!=v)
+                    for (int i=Mathf.Max(0,Mathf.CeilToInt(Mathf.Min(u,v)));i<=tops.Length && i<Mathf.Max(u,v);i++)
+                        Add((i-u)/(v-u));
+            }
+            return nearby;
+
+            void Add(float t)
+            {
+                if (t>0 && t<1) splits.Add(t);
+            }
+        }
+
         // Follow the deformed ground out of the trough, over the lip and
         // down to the foundation. Close the risers on the steeper steps.
         void Landing(Vector2 foot,Vector2 sill,bool station)

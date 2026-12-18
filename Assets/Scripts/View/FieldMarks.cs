@@ -4,6 +4,11 @@ using UnityEngine.Rendering;
 
 namespace Siltline
 {
+    public sealed partial class FieldView
+    {
+        internal Trenchworks Trenches => land.Trenches;
+    }
+
     // Draw orders from the headquarters record, never from a hidden agent's path.
     public sealed class FieldMarks
     {
@@ -12,8 +17,10 @@ namespace Siltline
         List<Vector3> points=new(6000), previous=new(6000);
         readonly List<Color> colors = new List<Color>(6000);
         readonly List<int> indices = new List<int>(9000);
-        readonly List<((Vector2,float,float,int,int) shape,int start,int end)> rings=new(64);
-        readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
+        readonly List<((Vector2,float,float,int,int) shape,int start,int end)> rings=new(128);
+        readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start,int end)> lines=new(128);
+        readonly List<float> splits=new(32);
+        int treadRevision;
         readonly List<((Vector2,Vector2,Vector2,Vector2,int,int,bool) shape,int start,int end)> strips=new(128);
         readonly List<float> distances=new(128);
         readonly List<Vector2> banks=new(128);
@@ -42,7 +49,7 @@ namespace Siltline
         static readonly Color planned=GroundTint(new(62,211,245,255)), clear=GroundTint(new(91,233,184,255));
         static readonly Color sage=GroundTint(new(181,203,144,255)), quiet=GroundTint(new(159,153,140,255));
         readonly List<(Vector3 at,float alpha)> contacts = new List<(Vector3,float)>(64);
-        float stroke, pixel, pen, fade = 1;
+        float stroke, pixel, groundPixel, pen, fade = 1;
 
         // Only player commands use the shared mark shader above the weather.
         internal static Material CommandMaterial() => new Material(Resources.Load<Shader>("Field/Orders"))
@@ -70,47 +77,118 @@ namespace Siltline
             retained=0;
         }
 
-        // One dark edge against salt, one light edge against soil.
-        static Color Edge(Color tint,bool fill)
-        {
-            var edge=fill ? tint : ink;
-            edge.a=tint.a;
-            return edge;
-        }
-
-        void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color, bool fill=false)
+        void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
         {
             if (points.Count==0) BeginWriting();
             color.a *= fade;
-            var edge=Edge(color,fill);
             points.Add(a); points.Add(b); points.Add(c); points.Add(d);
-            colors.Add(edge); colors.Add(color); colors.Add(color); colors.Add(edge);
+            for (int i=0;i<4;i++) colors.Add(color);
         }
 
         // Match the triangles the camera sees, including the half-metre cut grid.
         Vector3 Drape(Vector2 point)
         {
-            float y=field.NearExcavation(point,1) ? field.DugHeight(point)+field.BoardLift(point) : field.RootHeight(point);
+            // A boundary triangle can already be higher than the duckboards.
+            float y=field.NearExcavation(point,1)
+                ? Mathf.Max(field.DugHeight(point),field.RootHeight(point,Battlefield.BoardLevel))
+                : field.RootHeight(point);
             return point.World(y+.065f);
         }
 
-        void Band(Vector2 a, Vector2 b, float width, Color color, bool fill=false, bool ring=false)
+        // As in TrenchWalk.OnFloor, the brush along a line is quadratic within
+        // each half-metre cell. Both ends can be clear with a wall in between.
+        void Crossings(Vector2 a,Vector2 b,bool floor)
         {
-            Vector2 edge = Vector2.Perpendicular(b-a).normalized * (width*.5f);
-            Vector3 Lift(Vector2 point)
+            static float Boundary(float at,float delta) => delta==0 ? float.PositiveInfinity :
+                ((delta>0 ? Mathf.Floor(at)+1 : Mathf.Ceil(at)-1)-at)/delta;
+            var span=(b-a)*2;
+            float x=Boundary(a.x*2,span.x), y=Boundary(a.y*2,span.y);
+            float start=0, low=field.CutWeight(a);
+            while (true)
             {
-                if (fill) return Drape(point);
-                float height=field.Elevation(point)+.112f;
-                // The cut brush can fall below the inner bank triangles. Keep the existing lift over the crest.
-                if (ring && field.CutWeight(point)>0) height=Mathf.Max(height,Drape(point).y);
-                return point.World(height);
+                float end=Mathf.Min(1,Mathf.Min(x,y));
+                float high=field.CutWeight(Vector2.Lerp(a,b,end));
+                float mid=field.CutWeight(Vector2.Lerp(a,b,(start+end)*.5f));
+                float curve=2*(low+high-2*mid), slope=high-low-curve;
+                if (low>0 || mid>0 || high>0)
+                {
+                    Roots(Battlefield.TrenchBank);
+                    if (floor) Roots(Battlefield.TrenchFloor);
+                    // The cut mesh changes face on the descending diagonal of the same cell.
+                    Add(Boundary((a.x+a.y)*2+(span.x+span.y)*start,(span.x+span.y)*(end-start)));
+                }
+                if (end>=1) break;
+                if (high>0) splits.Add(end);
+                if (x==end) x+=1/Mathf.Abs(span.x);
+                if (y==end) y+=1/Mathf.Abs(span.y);
+                start=end;
+                low=high;
+
+                void Roots(float limit)
+                {
+                    float c=low-limit;
+                    if (Mathf.Abs(curve)<.00001f)
+                    {
+                        if (high!=low) Add(-c/(high-low));
+                        return;
+                    }
+                    float disc=slope*slope-4*curve*c;
+                    if (disc<0) return;
+                    if (disc==0) { Add(-slope/(2*curve)); return; }
+                    float q=-.5f*(slope+Mathf.Sign(slope)*Mathf.Sqrt(disc));
+                    Add(q/curve);
+                    Add(c/q);
+                }
+                void Add(float t)
+                {
+                    if (t>0 && t<1) splits.Add(Mathf.Lerp(start,end,t));
+                }
             }
-            Quad(Lift(a-edge), Lift(a+edge), Lift(b+edge), Lift(b-edge), color, fill);
+        }
+
+        // Survey the two edges independently. Orders end at the bank, while
+        // selection and connection marks resume on boards beyond the wall.
+        void SurfaceBand(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color color,bool floor)
+        {
+            if (field.Cuts.Count==0 || !field.NearExcavation((a+d)*.5f,
+                Mathf.CeilToInt(((c-a).magnitude+(b-a).magnitude)*.5f)+1))
+            {
+                Quad(Drape(a),Drape(b),Drape(d),Drape(c),color);
+                return;
+            }
+            splits.Clear();
+            Crossings(a,c,floor);
+            Crossings(b,d,floor);
+            var from=(a+b)*.5f;
+            var to=(c+d)*.5f;
+            var stairs=play.View.Trenches;
+            bool treads=floor && stairs.TreadCrossings(from,to,splits);
+            if (splits.Count>1) splits.Sort();
+            float start=0;
+            for (int i=0;i<=splits.Count;i++)
+            {
+                float end=i==splits.Count ? 1 : splits[i];
+                if (end<=start) continue;
+                float mid=(start+end)*.5f;
+                float left=field.CutWeight(Vector2.Lerp(a,c,mid));
+                float right=field.CutWeight(Vector2.Lerp(b,d,mid));
+                if (treads && stairs.TryTread(Vector2.Lerp(from,to,mid),out float top))
+                {
+                    float y=top+.025f;
+                    Quad(Vector2.Lerp(a,c,start).World(y),Vector2.Lerp(b,d,start).World(y),
+                        Vector2.Lerp(b,d,end).World(y),Vector2.Lerp(a,c,end).World(y),color);
+                }
+                else if (Mathf.Max(left,right)<=Battlefield.TrenchBank ||
+                    floor && Mathf.Min(left,right)>=Battlefield.TrenchFloor)
+                    Quad(Drape(Vector2.Lerp(a,c,start)),Drape(Vector2.Lerp(b,d,start)),
+                        Drape(Vector2.Lerp(b,d,end)),Drape(Vector2.Lerp(a,c,end)),color);
+                start=end;
+            }
         }
 
         // Like FieldView.Sample, reuse terrain only at identical points
         // between excavations. Colour and contact fade are always current.
-        void Replay(int start,int end,Color color,bool fill=false)
+        void Replay(int start,int end,Color color)
         {
             var tint=color;
             tint.a*=fade;
@@ -119,20 +197,15 @@ namespace Siltline
                 // A fade or a new verdict can change only the tint of a stationary mark.
                 if (!colors[start+1].Equals(tint))
                 {
-                    var edge=Edge(tint,fill);
-                    for (int i=start;i<end;i+=4)
-                    {
-                        colors[i]=colors[i+3]=edge;
-                        colors[i+1]=colors[i+2]=tint;
-                    }
-                    Debug.Assert(colors[end-1].Equals(edge) && colors[end-2].Equals(tint));
+                    for (int i=start;i<end;i++) colors[i]=tint;
+                    Debug.Assert(colors[end-1].Equals(tint));
                     recolored=true;
                 }
                 retained=end;
                 return;
             }
             for (int i=start;i<end;i+=4)
-                Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color,fill);
+                Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color);
         }
 
         void Dashes(Vector2 a, Vector2 b, float width, Color color)
@@ -141,27 +214,35 @@ namespace Siltline
             if (n>0) Line(a,b,width,color,n);
         }
 
-        void Line(Vector2 a,Vector2 b,float width,Color color,int dashes=0,bool fill=false)
+        void Line(Vector2 a,Vector2 b,float width,Color color,int dashes=0,bool floor=true)
         {
-            // A solid edge and a single short dash have different endpoints.
-            var shape=(a,b,width,dashes,field.Cuts.Count,fill);
-            int vertices=4*Mathf.Max(1,dashes);
-            int start=VertexCount;
-            if (lineCount<previousLines && lines[lineCount].shape.Equals(shape))
+            width=Mathf.Max(width,groundPixel*2);
+            Layer(Mathf.Max(width+groundPixel*2,width*1.85f),ink);
+            Layer(width,color);
+
+            void Layer(float size,Color tint)
             {
-                int first=lines[lineCount].start;
-                Replay(first,first+vertices,color,fill);
+                var shape=(a,b,size,dashes,field.Cuts.Count,floor);
+                int start=VertexCount;
+                if (lineCount<previousLines && lines[lineCount].shape.Equals(shape))
+                {
+                    var saved=lines[lineCount];
+                    Replay(saved.start,saved.end,tint);
+                }
+                else
+                {
+                    var delta=b-a;
+                    var edge=Vector2.Perpendicular(delta).normalized*(size*.5f);
+                    for (int i=0;i<Mathf.Max(1,dashes);i++)
+                    {
+                        var from=dashes==0 ? a : a+delta*(i/(float)dashes);
+                        var to=dashes==0 ? b : a+delta*((i+.63f)/dashes);
+                        SurfaceBand(from-edge,from+edge,to-edge,to+edge,tint,floor);
+                    }
+                }
+                if (lineCount==lines.Count) lines.Add(default);
+                lines[lineCount++]=(shape,start,VertexCount);
             }
-            else if (dashes==0) Band(a,b,width,color,fill);
-            else
-            {
-                var d=b-a;
-                for (int i=0;i<dashes;i++)
-                    Band(a+d*(i/(float)dashes),a+d*((i+.63f)/dashes),width,color,fill);
-            }
-            Debug.Assert(VertexCount-start==vertices);
-            if (lineCount==lines.Count) lines.Add(default);
-            lines[lineCount++]=(shape,start);
         }
 
         static readonly Vector2[] nearRing=Circle(32), farRing=Circle(20), wideRing=Circle(72);
@@ -181,7 +262,7 @@ namespace Siltline
         {
             int count=field.Cuts.Count;
             if (cuts>=count) return cuts==count;
-            // Band samples both sides of each chord. Include the outer edge and the terrain interpolation halo.
+            // Each layer passes its full width, including the ink on the outer pass.
             float reach=radius+width*.5f+Landscape.CutReach;
             for (int i=cuts;i<count;i++)
             {
@@ -191,9 +272,40 @@ namespace Siltline
             return true;
         }
 
-        void Ring(Vector2 center, float radius, float width, Color color, int gap = 0)
+        Vector2[] SmallRing => play.Rig.Span<18 ? nearRing : farRing;
+
+        // A round end or a half-cell corner can be narrower than a straight cut.
+        float FloorLimit(Vector2 center)
         {
-            var directions=radius > 12 ? wideRing : play.Rig.Span < 18 ? nearRing : farRing;
+            if (field.CutWeight(center)<Battlefield.TrenchFloor) return float.PositiveInfinity;
+            var directions=SmallRing;
+            float limit=Battlefield.TrenchFloorRadius-.01f;
+            while (limit>.001f && !Fits()) limit*=.85f;
+            return limit;
+
+            bool Fits()
+            {
+                for (int i=1;i<directions.Length;i++)
+                    if (!TrenchWalk.OnFloor(field,center+directions[i-1]*limit,center+directions[i]*limit)) return false;
+                return true;
+            }
+        }
+
+        void Ring(Vector2 center,float radius,float width,Color color,int gap=0,float limit=float.PositiveInfinity)
+        {
+            var directions=radius>12 ? wideRing : SmallRing;
+            radius=Mathf.Min(radius,limit);
+            if (radius<=0) return;
+            width=Mathf.Min(radius*.5f,Mathf.Max(width,2*groundPixel));
+            float halo=Mathf.Min(radius*.75f,Mathf.Max(width+2*groundPixel,width*1.4f));
+            radius=Mathf.Min(radius,limit-halo*.5f);
+            Debug.Assert(radius>halo*.5f && radius+halo*.5f<=limit+.0001f);
+            RingLayer(center,radius,halo,ink,gap,directions);
+            RingLayer(center,radius,width,color,gap,directions);
+        }
+
+        void RingLayer(Vector2 center,float radius,float width,Color color,int gap,Vector2[] directions)
+        {
             var shape=(center,radius,width,gap,directions.Length);
             int start=VertexCount;
             if (ringCount<previousRings && rings[ringCount].shape.Equals(shape) &&
@@ -204,12 +316,13 @@ namespace Siltline
             }
             else
             {
-                Vector2 last = center + directions[0]*radius;
-                for (int i = 1; i < directions.Length; ++i)
+                float outer=radius+width*.5f, inner=radius-width*.5f;
+                for (int i=1;i<directions.Length;i++)
                 {
-                    Vector2 next = center + directions[i]*radius;
-                    if (gap == 0 || i % gap != 0) Band(last, next, width, color, ring:true);
-                    last = next;
+                    if (gap!=0 && i%gap==0) continue;
+                    var a=directions[i-1];
+                    var b=directions[i];
+                    SurfaceBand(center+a*outer,center+a*inner,center+b*outer,center+b*inner,color,true);
                 }
             }
             if (ringCount==rings.Count) rings.Add(default);
@@ -217,15 +330,14 @@ namespace Siltline
         }
 
         // A solid keyline stays readable across both the salt and dark courtyards.
-        void Trace(Vector2 a,Vector2 b,Color color,float width)
+        void Trace(Vector2 a,Vector2 b,Color color,float width,bool floor=true)
         {
             int steps=Mathf.CeilToInt((b-a).magnitude/.7f);
             var last=a;
             for (int i=1;i<=steps;i++)
             {
                 var p=Vector2.Lerp(a,b,i/(float)steps);
-                Line(last,p,width*1.85f,ink,fill:true);
-                Line(last,p,width,color,fill:true);
+                Line(last,p,width,color,floor:floor);
                 last=p;
             }
         }
@@ -300,7 +412,7 @@ namespace Siltline
             // Only the samples survive a frame where other marks took the mesh.
             bool same=sampledPlot.Equals(shape);
             if (same && previousFootprint.end>previousFootprint.start)
-                Replay(previousFootprint.start,previousFootprint.end,wash,fill:true);
+                Replay(previousFootprint.start,previousFootprint.end,wash);
             else FillGround(plan,wash,!same);
             sampledPlot=shape;
             footprint=(start,VertexCount);
@@ -343,7 +455,7 @@ namespace Siltline
             for (int x=0;x<nx;x++)
             {
                 int i=z*stride+x;
-                Quad(corners[i],corners[i+1],corners[i+stride+1],corners[i+stride],wash,fill:true);
+                Quad(corners[i],corners[i+1],corners[i+stride+1],corners[i+stride],wash);
             }
         }
 
@@ -403,37 +515,24 @@ namespace Siltline
             if (stripCount<previousStrips && strips[stripCount].shape.Equals(shape))
             {
                 var saved=strips[stripCount];
-                Replay(saved.start,saved.end,tint,fill:true);
+                Replay(saved.start,saved.end,tint);
             }
             else
             {
-                // Each rail meets the old bank at a different point on an oblique join.
-                const float bank=Battlefield.TrenchBank;
-                float Cut(Vector3 x,Vector3 y) => trench ? Mathf.Max(field.CutWeight(x.Ground()),field.CutWeight(y.Ground())) : 0;
                 int steps=Mathf.Max(1,Mathf.CeilToInt(Mathf.Max((r-p).magnitude,(s-q).magnitude)/.6f));
                 for (int j=0;j<across;j++)
                 {
                     float u=j/(float)across, v=(j+1f)/across;
-                    var x=Drape(Vector2.Lerp(p,q,u));
-                    var y=Drape(Vector2.Lerp(p,q,v));
-                    float cut=Cut(x,y);
+                    var x=Vector2.Lerp(p,q,u);
+                    var y=Vector2.Lerp(p,q,v);
                     for (int i=1;i<=steps;i++)
                     {
                         var l=Vector2.Lerp(p,r,i/(float)steps);
                         var h=Vector2.Lerp(q,s,i/(float)steps);
-                        var nx=Drape(Vector2.Lerp(l,h,u));
-                        var ny=Drape(Vector2.Lerp(l,h,v));
-                        float next=Cut(nx,ny);
-                        if (cut<=bank && next<=bank) Quad(x,y,ny,nx,tint,fill:true);
-                        else if (cut<=bank || next<=bank)
-                        {
-                            float t=Mathf.InverseLerp(cut,next,bank);
-                            var cx=Drape(Vector2.Lerp(x.Ground(),nx.Ground(),t));
-                            var cy=Drape(Vector2.Lerp(y.Ground(),ny.Ground(),t));
-                            if (cut<=bank) Quad(x,y,cy,cx,tint,fill:true);
-                            else Quad(cx,cy,ny,nx,tint,fill:true);
-                        }
-                        cut=next;
+                        var nx=Vector2.Lerp(l,h,u);
+                        var ny=Vector2.Lerp(l,h,v);
+                        if (trench) SurfaceBand(x,y,nx,ny,tint,false);
+                        else Quad(Drape(x),Drape(y),Drape(ny),Drape(nx),tint);
                         x=nx;
                         y=ny;
                     }
@@ -472,7 +571,7 @@ namespace Siltline
                 if (distant)
                 {
                     // A gap narrower than the keylines shimmers at map scale.
-                    Trace(a,b,tint,pen);
+                    Trace(a,b,tint,pen,floor:!trench);
                     continue;
                 }
                 var edge=banks[i];
@@ -529,7 +628,10 @@ namespace Siltline
             if (play.PreviewLength>0)
             {
                 Ribbon(play.PreviewRoute,play.Plan,color);
-                if (play.From.Attached) Landing(play.From,PreviewColor(1));
+                if (play.From.Attached)
+                {
+                    if (!play.To.Attached || play.From.Point!=play.To.Point) Landing(play.From,PreviewColor(1));
+                }
                 else Ring(play.From.Point,Mathf.Max(.6f,stroke*4),stroke*2,amber);
                 color=PreviewColor(play.PreviewRoute.Count-1);
             }
@@ -548,11 +650,11 @@ namespace Siltline
         void Landing(TrenchEnd end,Color color)
         {
             if (!end.Attached) return;
-            float radius=Mathf.Max(.72f,pen*3.5f);
-            for (int i=1;i<farRing.Length;i++)
-                if (!end.Planned || i%4!=0)
-                    Trace(end.Point+farRing[i-1]*radius,end.Point+farRing[i]*radius,color,pen);
             if (end.Point!=end.Sill) Trace(end.Point,end.Sill,color,pen*1.45f);
+            float limit=FloorLimit(end.Point);
+            if (play.From.Attached && play.To.Attached && play.From.Point!=play.To.Point)
+                limit=Mathf.Min(limit,Vector2.Distance(play.From.Point,play.To.Point)*.48f);
+            Ring(end.Point,Mathf.Max(.72f,pen*3.5f),pen,color,end.Planned ? 4 : 0,limit);
         }
 
         void Sockets(TrenchHub hub,Color color)
@@ -563,8 +665,8 @@ namespace Siltline
                 var p=hub.Port(i);
                 if (play.From.Attached && p==play.From.Point || play.To.Attached && p==play.To.Point ||
                     !play.Game.PortOpen(hub,i)) continue;
-                Ring(p,Mathf.Max(.44f,stroke*3),stroke,color);
                 Line(hub.Sill(i),p,stroke,color);
+                Ring(p,Mathf.Max(.44f,stroke*3),stroke,color,limit:FloorLimit(p));
             }
         }
 
@@ -693,6 +795,11 @@ namespace Siltline
             previousCuts=ringCuts;
             ringCuts=field.Cuts.Count;
             previousLines=lineCount;
+            if (treadRevision!=play.View.Trenches.TreadRevision)
+            {
+                treadRevision=play.View.Trenches.TreadRevision;
+                previousLines=previousRings=0;
+            }
             previousStrips=stripCount;
             ringCount=lineCount=stripCount=retained=0;
             recolored=false;
@@ -705,6 +812,8 @@ namespace Siltline
             if (play.Display.SupplyOpen) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
             pixel=play.Rig.Span/Mathf.Max(1,play.Rig.Lens.pixelHeight);
+            // A ground-space pixel along the view direction is foreshortened by the camera pitch.
+            groundPixel=pixel/Mathf.Max(.5f,Mathf.Abs(play.Rig.Lens.transform.forward.y));
             pen=Mathf.Max(.095f,Mathf.Max(stroke*1.65f,pixel*1.8f));
             routeSelection.Clear();
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
