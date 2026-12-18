@@ -2921,7 +2921,12 @@ namespace Siltline.Editor
             // Both throws hit the end of the wall at release, well short of the intended target.
             game.Map.Fence(Works.Sandbags,at,at+Vector2.right*4);
             game.Viewer=-1;
-            Check(game.TryThrow(first,guard) && game.TryThrow(second,guard) && game.Grenades.Count==2 &&
+            Check(!game.TryThrow(first,guard) && game.AllGrenades.Count==0,
+                "sandbags bounced a live grenade back onto its own squad");
+            // Exercise replay identity with two coincident events the safety check now rejects.
+            game.LaunchGrenade(first,guard,guard.Aperture);
+            game.LaunchGrenade(second,guard,guard.Aperture);
+            Check(game.Grenades.Count==2 &&
                 game.Grenades[0].From==game.Grenades[1].From && game.Grenades[0].Landing==game.Grenades[1].Landing,
                 "missing simultaneous throws against the same face");
             var seen=game.Grenades;

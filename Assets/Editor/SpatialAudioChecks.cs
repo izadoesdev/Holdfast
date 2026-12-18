@@ -338,7 +338,8 @@ namespace Siltline.Editor
                 Move(middle+rig.SoundRight*18);
                 Check(audio.Requested==requested,"moving ahead of a passing rocket repeated its trail");
 
-                var radio=host.GetComponentsInChildren<AudioSource>().Single(s=>!s.GetComponent<BattleBus>());
+                var radio=host.GetComponentsInChildren<AudioSource>()
+                    .Single(s=>!s.ignoreListenerPause && !s.GetComponent<BattleBus>());
                 AudioClip Dispatch()
                 {
                     radio.Stop();
