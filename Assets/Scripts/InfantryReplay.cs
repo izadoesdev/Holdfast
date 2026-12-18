@@ -1792,6 +1792,8 @@ namespace Siltline
             actor.PreviousFacing=actor.Facing=axis;
             field.Rig.Center(center);
             var focus=center.World(game.Map.Elevation(center)+.75f);
+            float crest=game.Map.Natural(bags)+Battlefield.BagHeight;
+            float furthest=float.NegativeInfinity;
             StillPose settled=null;
             for (int t=0;t<200;t++)
             {
@@ -1807,6 +1809,8 @@ namespace Siltline
                     Display((float)i/samples);
                     yield return null;
                     pressure?.Frame(focus,1.65f);
+                    var tip=FieldView.PropTip(actor.MemberRole,prop);
+                    if (tip.y<crest) furthest=Mathf.Max(furthest,Vector2.Dot(tip.Ground()-bags,axis));
                     if (t<60 || t>=140) continue;
                     settled??=new StillPose(new[]{body,joints[0]});
                     settled.Sample();
@@ -1815,6 +1819,9 @@ namespace Siltline
                 }
             }
             settled.Check("under fire",.18f,20);
+            Debug.Log($"Sandbag muzzle clearance {Battlefield.BagHalfWidth-furthest:F3} m");
+            Require(furthest>float.NegativeInfinity && furthest<Battlefield.BagHalfWidth
+                ? null : $"Rifle through sandbags at {furthest:F3} m from centre");
             Require(!actor.Pinned && actor.Stance==Stance.Crouch && joints[0].position.y-body.position.y>.65f
                 ? null : "Did not rise behind cover after fire stopped");
 

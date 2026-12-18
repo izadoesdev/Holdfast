@@ -66,7 +66,7 @@ namespace Siltline
             // Called after sampling and upper-body work, before either leg.
             public void Fit(Figure f,FieldView view)
             {
-                if (Low) Brace(f);
+                if (Low) Brace(f,view);
                 else if (stepWeight>0) Climb(f);
                 else if (vault>0) Vault(f,view);
             }
@@ -151,7 +151,7 @@ namespace Siltline
             }
 
             // Fit only the residual error left by the whole-body slope tilt.
-            void Brace(Figure f)
+            void Brace(Figure f,FieldView view)
             {
                 var bones=f.Upper.Bones;
                 var ground=f.Fall.Surface;
@@ -168,9 +168,30 @@ namespace Siltline
                 }
                 var rest=f.Upper.ArmRest;
                 if (rest.Weight>0) SupportArms(f,bones,rest.Pivot,rest.Weight);
+                if (Palm>0 && LevelTake(f.ClipName) && f.LastRoom<0) TuckBarrel(f,view);
                 if (Palm>0) Plant(f,bones,ground);
                 else Elbow(f,bones,ground,5);
                 Elbow(f,bones,ground,9);
+            }
+
+            // The left hand is on the ground. Swing the barrel along the bags
+            // around the trigger grip, releasing it with the same palm stroke.
+            void TuckBarrel(Figure f,FieldView view)
+            {
+                var at=f.DisplayPoint.Ground();
+                if (f.Missing==0) rail=view.contactScenery.Near(at,true,1);
+                if (rail.Radius<Battlefield.BagHalfWidth) return;
+                var prop=f.Upper.Bones[^1];
+                var face=rail.Closest(at);
+                var toward=(face-at).normalized;
+                var tip=PropTip(f.ModelRole,prop);
+                var barrel=(tip-prop.position).Ground();
+                float depth=Vector2.Dot(tip.Ground()-face,toward)+rail.Radius;
+                float overlap=Mathf.Min(Mathf.Min(depth,rail.Top-tip.y),Vector2.Dot(barrel,toward));
+                if (overlap<=0) return;
+                float load=Mathf.SmoothStep(0,1,overlap/(2*rail.Radius));
+                float turn=Vector2.SignedAngle(-Vector2.Perpendicular(toward),barrel);
+                prop.rotation=Quaternion.AngleAxis(turn*Palm*Detail*load,Vector3.up)*prop.rotation;
             }
 
             void Plant(Figure f,Transform[] bones,LandingSurface ground)

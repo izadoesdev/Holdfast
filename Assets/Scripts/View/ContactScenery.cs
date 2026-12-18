@@ -98,7 +98,7 @@ namespace Siltline
                     {
                         var at=line.a+span*((i+.5f)/count);
                         Add(at,-1,new ContactShape { At=at, Along=span.normalized, Half=span.magnitude/(2*count),
-                            Radius=.228f, Top=map.Natural(at)+5*.234f });
+                            Radius=Battlefield.BagHalfWidth, Top=map.Natural(at)+5*.234f });
                     }
                 }
             }
