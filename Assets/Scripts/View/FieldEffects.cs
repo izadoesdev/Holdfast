@@ -95,7 +95,7 @@ namespace Siltline
         // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
         public readonly List<Vector3> Burning = new List<Vector3>(6);
 
-        enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Flame, Clump, Column, Settled }
+        enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Flame, Clump, Splinter, Column, Settled }
 
         // Born is a game tick, so the field's effects pause and speed up with
         // the battle; the rest are seconds, metres and metres per second.
@@ -106,6 +106,7 @@ namespace Siltline
             public float Born, Life, Size, Grow, Fall, Drag, Land, Trail;
             public Debris Bounce;
             public Kind Kind;
+            public float Length => Kind==Kind.Splinter ? 3*Size : Size;
             public byte Turn;
             public BurstMedium Medium;
         }
@@ -1637,10 +1638,10 @@ namespace Siltline
         const float ClodRadius=.56f;
         // Resolve only visible loose particles. The floor at the source is a
         // launch constraint, never a horizontal plane across the whole field.
-        void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f,bool tumble=false)
+        void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f,Kind kind=Kind.Chip)
         {
             const float lifetime=8;
-            ref var m=ref Add(tumble ? Kind.Clump : Kind.Chip,at,velocity,born,rest,size,tint);
+            ref var m=ref Add(kind,at,velocity,born,rest,size,tint);
             if (m.Life<=0) return;
             m.Fall=9.8f;
             Land(ref m,floor,size*ClodRadius,lifetime);
@@ -1652,7 +1653,13 @@ namespace Siltline
         {
             ref var m=ref Add(Kind.Spark,at,velocity,born,life,0,tint);
             m.Fall=fall; m.Trail=trail;
-            if (fall<=0 || m.Life<=0) return;
+            if (m.Life<=0) return;
+            if (fall==0)
+            {
+                // A reflected streak stops at the next solid. Its tail can still catch up.
+                m.Land=RicochetFlight(map,at,velocity,life);
+                return;
+            }
             Land(ref m,floor,.008f,life);
             if (m.Bounce.Wet) m.Life=m.Land;
         }
@@ -1789,11 +1796,14 @@ namespace Siltline
             }
         }
 
+        internal static float RicochetFlight(Battlefield field,Vector3 at,Vector3 velocity,float life) =>
+            life*ShotPath.First(field,at,at+velocity*life).Time;
+
         // A glancing round goes on as a short bright streak.
         void Ricochet(Vector3 at,Vector3 along,Vector3 normal,float born,int side)
         {
-            var off=(Vector3.Reflect(along,normal)+Scatter()*.45f+Vector3.up*.25f).normalized;
-            Ember(at,off*(45+Noise()*25),born,.12f+Noise()*.06f,0,float.MinValue,.05f,Tracer(side));
+            var off=Outward(Vector3.Reflect(along,normal)+Scatter()*.45f+Vector3.up*.25f,normal).normalized;
+            Ember(at+normal*.01f,off*(45+Noise()*25),born,.12f+Noise()*.06f,0,0,.05f,Tracer(side));
         }
 
         void Fired(Camera camera,in Shot shot,FieldView.VehicleRig rig)
@@ -1976,7 +1986,10 @@ namespace Siltline
                     Cloud(at+normal*.12f,normal*.9f+Vector3.up*.12f,born,1.5f+Noise()*.5f,.16f,.6f,2.4f,new Color(.72f,.68f,.6f,.6f));
                     if (Noise()<.3f)
                         for (int k=0; k<2; ++k)
-                            Ember(at,(Vector3.Reflect(along,normal)+Scatter()*.6f).normalized*(3+Noise()*4),born,.15f+Noise()*.12f,9.8f,floor,.03f,Spark);
+                        {
+                            var exit=Outward(Vector3.Reflect(along,normal)+Scatter()*.6f,normal);
+                            Ember(at+normal*.025f,exit.normalized*(3+Noise()*4),born,.15f+Noise()*.12f,9.8f,floor,.03f,Spark);
+                        }
                     if (Noise()<.2f) Ricochet(at,along,normal,born,shot.Side);
                     return;
                 }
@@ -2093,7 +2106,7 @@ namespace Siltline
                 var chip=at+normal*.1f+Vector3.ProjectOnPlane(Scatter(),normal)*.2f;
                 var velocity=normal*(1.5f+Noise()*3.5f)+Vector3.up*(1+Noise()*3)+Scatter()*1.2f;
                 Clod(chip,Outward(velocity,normal),born,floor,
-                    .06f+Noise()*.08f*(.5f+size),brick ? new Color(.52f,.26f,.18f,1) : new Color(.74f,.7f,.62f,1),.8f,tumble:true);
+                    .06f+Noise()*.08f*(.5f+size),brick ? new Color(.52f,.26f,.18f,1) : new Color(.74f,.7f,.62f,1),.8f,Kind.Clump);
             }
             for (int k=0; k<3; ++k)
                 Cloud(at+normal*(.3f+k*.2f),normal*(1.2f+Noise())+Vector3.up*.3f+Scatter()*.3f,born,2.2f+Noise(),.3f+.3f*size,.9f,2,
@@ -2125,14 +2138,18 @@ namespace Siltline
                         new Color(.68f,.60f,.47f,.44f));
                     return;
                 }
-                bool stone=material==CoverMaterial.Stone;
-                var chip=stone ? new Color(.47f,.41f,.34f) : new Color(.28f,.19f,.11f);
+                bool stone=material==CoverMaterial.Stone, wood=material==CoverMaterial.Timber;
+                var chip=stone ? new Color(.47f,.41f,.34f) : wood ? new Color(.49f,.29f,.12f) : new Color(.28f,.19f,.11f);
                 if (face!=Vector3.zero)
                 {
                     point+=face*.025f;
                     for (int k=0;k<3;k++)
-                        Clod(point,Outward(face*(1.6f+Noise()*1.8f)+Scatter()+Vector3.up,face),born,floor,
-                            .022f+Noise()*.035f,chip,tumble:true);
+                    {
+                        var velocity=Outward(face*(1.6f+Noise()*1.8f)+Scatter()+Vector3.up,face);
+                        float radius=.022f+Noise()*.035f;
+                        if (wood) Clod(point,velocity*1.35f,born,floor,radius*.5f,chip,kind:Kind.Splinter);
+                        else Clod(point,velocity,born,floor,radius,chip,kind:Kind.Clump);
+                    }
                 }
                 Cloud(point,Vector3.up+(face==Vector3.zero ? -along : face),born,stone ? .92f : .46f,.2f,.82f,2.6f,
                     stone ? new Color(.74f,.69f,.59f,.66f) : new Color(.63f,.57f,.44f,.56f));
@@ -2609,7 +2626,7 @@ namespace Siltline
                 var tint=ice ? new Color(.75f,.83f,.92f) : wave.Loose ?
                     Color.Lerp(new Color(.012f,.007f,.004f),new Color(.11f,.068f,.032f),Noise()) :
                     Color.Lerp(new Color(.013f,.009f,.006f),new Color(.12f,.096f,.078f),Variation(wave.Seed,k));
-                Clod(source,Outward(velocity+Scatter()*speed,face),born,floor,(.063f+Noise()*.103f)*speed,tint,.55f,true);
+                Clod(source,Outward(velocity+Scatter()*speed,face),born,floor,(.063f+Noise()*.103f)*speed,tint,.55f,Kind.Clump);
             }
             for (int k=0;k<16*size;k++)
             {
@@ -2713,7 +2730,7 @@ namespace Siltline
                 at=Vector3.Lerp(at,Where(m,m.Land-remaining),set);
                 turn=Quaternion.Slerp(Quaternion.LookRotation(smokeForward,edge),turn,set);
             }
-            var u=turn*Vector3.right*Mathf.Lerp(across.magnitude,m.Size,set);
+            var u=turn*Vector3.right*Mathf.Lerp(across.magnitude,m.Length,set);
             var v=turn*Vector3.up*Mathf.Lerp(edge.magnitude,.7f*m.Size,set);
             var height=turn*Vector3.back*(m.Size*set);
             float phase=Turn(m.Turn+(m.Land-remaining)*(8+m.Turn)).y;
@@ -2925,7 +2942,7 @@ namespace Siltline
                 }
                 // At birth every clump coincides inside the core and a
                 // streak has zero length. Keep their flights in the pool.
-                if (age==0 && (m.Kind is Kind.Clump or Kind.Spark)) continue;
+                if (age==0 && (m.Kind is Kind.Clump or Kind.Splinter or Kind.Spark)) continue;
                 float k=age/m.Life;
                 var p=Where(m,age);
                 var c=m.Tint;
@@ -2970,6 +2987,7 @@ namespace Siltline
                     }
                     case Kind.Settled:
                     case Kind.Clump:
+                    case Kind.Splinter:
                     case Kind.Chip:
                     {
                         float s=Mathf.Max(m.Size,speck);
@@ -2980,7 +2998,7 @@ namespace Siltline
                         Vector3 u,w;
                         if (age>=m.Land)
                         {
-                            if (m.Kind==Kind.Clump)
+                            if (m.Kind!=Kind.Chip)
                             {
                                 SettleClod(m,p,c,false);
                                 break;
@@ -3009,10 +3027,11 @@ namespace Siltline
                                 w=puffUp[m.Turn]*(s*.7f);
                             }
                         }
-                        if (m.Kind==Kind.Clump)
+                        if (m.Kind!=Kind.Chip)
                         {
                             var spin=Turn(m.Turn+age*(8+m.Turn));
                             var across=u*spin.x+w*(1.32f*spin.y);
+                            if (m.Length>s) across+=across.normalized*(m.Length-s);
                             var edge=ClodEdge(toward,across,s,spin.x);
                             var lit=c*(1+.57f*spin.x);
                             lit.a=c.a;
@@ -3024,7 +3043,7 @@ namespace Siltline
                             // the same fall, with a little lateral separation
                             // before the first contact. Only the solid lands.
                             float until=Mathf.Min(m.Bounce.Hit,.68f);
-                            if (age<until && m.Size>pixel*.75f)
+                            if (m.Kind==Kind.Clump && age<until && m.Size>pixel*.75f)
                             {
                                 var spread=turns[(m.Turn*7)&(TurnSteps-1)];
                                 var split=new Vector3(spread.x,.35f+.4f*spread.y,spread.y);

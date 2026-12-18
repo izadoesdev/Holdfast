@@ -440,6 +440,12 @@ namespace Siltline.Editor
             for (int z=142;z<=146;z++)
             for (int x=58;x<=62;x++) layout.levels[z*stride+x]=-50;
             var map=new Battlefield(layout);
+            var graze=new Vector3(31,2.5f,144);
+            var acrossBank=Vector3.right*60;
+            float blocked=FieldEffects.RicochetFlight(map,graze,acrossBank,.15f);
+            Check(Mathf.Abs((graze+acrossBank*blocked).x-37)<.01f &&
+                FieldEffects.RicochetFlight(map,graze+Vector3.up*2,acrossBank,.15f)==.15f,
+                "a ricochet passed through the rising bank or stopped over open ground");
             ContactShade(map);
             VehicleContact();
             InterruptedFreight();
@@ -572,9 +578,12 @@ namespace Siltline.Editor
                 "an empty wall segment became scenery");
             var face=(at-Vector2.right*Battlefield.BagHalfWidth).World(map.Natural(at)+.12f);
             var dust=new FieldEffects.Wave(face,500,1);
+            float Skim() => FieldEffects.RicochetFlight(map,face-Vector3.right,Vector3.right*50,.04f);
+            Check(Skim()==.04f,"an empty wall shortened a reflected streak");
             Check(dust.DustReaches(map,face+Vector3.right),"empty sandbags stopped the ground wave");
             map.Fence(Works.Sandbags,at-Vector2.up,at+Vector2.up);
             scene.Sync(map);
+            Check(Mathf.Abs(Skim()*50-1)<.002f,"a reflected streak missed the near face of completed sandbags");
             Check(scene.Near(at,true,1).Radius>0 && scene.Near(at,false,1).Radius==0,
                 "a real wall after an empty segment should support a vault without making people duck");
             Check(dust.DustReaches(map,face-Vector3.right) && !dust.DustReaches(map,face+Vector3.right) &&
