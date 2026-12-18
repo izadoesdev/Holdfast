@@ -3009,6 +3009,16 @@ namespace Siltline.Editor
                 var ground=hull.Position.World(game.Map.Elevation(hull.Position));
                 var face=hull.Position+Vector2.up*hull.Team.Vehicle.Plates.Hull.max.z;
                 var point=face.World(game.Map.Elevation(face)+1.4f);
+                var exposed=moved ? ground.Ground()-Vector2.right : face+Vector2.up+Vector2.right;
+                float prone=ground.y+Skirmish.TorsoHeight(true,Stance.Prone);
+                if (role==Role.Tank)
+                {
+                    // The track screens a high hull burst. Strike its outer face for the exposed case.
+                    var fragment=ShotPath.Remaining(game.Map,point+Vector3.forward*.01f,exposed.World(prone),
+                        false,0,0,target:hull,checkTarget:true);
+                    Check(fragment.Contact==hull && fragment.Normal==Vector3.up,"a high side burst cleared the projecting track");
+                    point.y=ground.y+1;
+                }
                 // Closing by a quarter metre crosses the duration rounding boundary.
                 var muzzle=point+Vector3.forward*20.1f;
                 if (moved)
@@ -3033,8 +3043,15 @@ namespace Siltline.Editor
                 if (moved) hull.Position+=Vector2.right*(half.y+1);
                 var near=squad[0];
                 var behind=squad[1];
-                near.Previous=near.Position=moved ? ground.Ground()-Vector2.right : face+Vector2.up+Vector2.right;
+                near.Previous=near.Position=exposed;
                 behind.Previous=behind.Position=hull.Position+(moved ? Vector2.right : Vector2.down)*(half.y+1);
+                if (moved)
+                {
+                    // A ground burst passes between the axles until the rear tyre crosses the ray.
+                    Check(!ShotPath.Crosses(game.Map,hull,ground,behind.Position.World(prone),out _),
+                        "the empty space between the Warden's axles stopped a low fragment");
+                    hull.Position+=hull.Facing*hull.Team.Vehicle.Axles.Rear;
+                }
                 for (int i=0;i<Shot.MaxFlight && game.Ticks<game.Shots[index].LandingTick;i++) game.Tick();
                 var landed=game.Shots[index];
                 Check(game.Ticks==landed.LandingTick && hull.PendingArmorDamage==0,role+" failed to settle the arriving round");
@@ -3049,9 +3066,10 @@ namespace Siltline.Editor
                 else Check(hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
                     hull.ImpactWeapon==Weapon.Cannon,role+" repeated the hull damage or lost the direct hit");
                 Check(near.InjuryTick==landed.LandingTick &&
-                    Vector2.Dot(near.ImpactDirection,(near.Position-landed.Impact.Ground()).normalized)>.999f &&
-                    behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
-                    behind.Strain>0 && behind.Strain<near.Strain,role+" exposed the wrong side of an arriving hit");
+                    Vector2.Dot(near.ImpactDirection,(near.Position-landed.Impact.Ground()).normalized)>.999f,
+                    role+" screened the exposed soldier or pushed them toward the burst");
+                Check(behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
+                    behind.Strain>0 && behind.Strain<near.Strain,role+" failed to screen fragments while transmitting pressure");
             }
         }
 
