@@ -1118,7 +1118,8 @@ namespace Siltline
                 foreach (var g in desk.Units)
                 {
                     var rank=(g.Present,exposure);
-                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Pending || !CanRelieve(g,now) ||
+                    // A full rifle squad will keep its house rather than leave half its people outside a three-person pit.
+                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Present>3 || g.Pending || !CanRelieve(g,now) ||
                         NeedsRest(g) || g.Posted && !ReportedTask(g,out _)) continue;
                     int post=OnPost(g,town,now);
                     if (post<0) continue;
@@ -1225,6 +1226,8 @@ namespace Siltline
                 Need(Role.Guard);
                 if (townMatch)
                 {
+                    // On a quiet front a light team can leave a delivery earlier.
+                    if (reportedContacts.Count==0 && posts<towns.Count) Need(Role.AntiArmor,2);
                     if (posts<=towns.Count) Need(Role.Line,line+1);
                     // On a quiet map get the last pair walking before spending a delivery on the relay.
                     if (sawArmor>0 || reportedContacts.Count>0) Need(Role.AFV);
@@ -1279,9 +1282,9 @@ namespace Siltline
                 placingPost=true;
                 Orders.Add(BuildOrder(PostType,objective+side*7));
             }
-            // The forward base gives the next units a shorter march. Don't send
-            // the only excavator back to a refit while the centre is opening.
-            else if (room && !build && !needsPost && (!townMatch || full || own.Bases>1 || casualties>0) &&
+            // One early bunkhouse makes room while the excavator moves forward.
+            else if (room && !build && !needsPost && (!townMatch || own.Bases>1 || casualties>0 ||
+                !Ready(Works.Bunkhouse) && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots) &&
                 Refit(reserve,casualties,full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots)) { }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
@@ -1290,7 +1293,8 @@ namespace Siltline
                 Orders.Add(Direction.Build(Works.Clinic,home+side*16,facing));
             }
             else if (retry && !own.OpenCountry && Rebuild()) { }
-            else if (retry && !needsPost && (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
+            else if (retry && !needsPost && (!townMatch || own.Bases>1 || !Ready(Works.Bunkhouse)) &&
+                (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
             // A gun pit costs no recruits. Keep the next unit's full price
             // aside even when its personnel are still on the next truck.

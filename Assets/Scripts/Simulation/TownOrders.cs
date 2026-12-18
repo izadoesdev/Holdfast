@@ -1020,6 +1020,25 @@ namespace Siltline
                 else if (!SendToTown(g,index,block,station)) continue;
                 Post(g,index,block);
             }
+            // Stage the excavator behind the first pair approaching the centre.
+            // Construction itself still needs a secure town and a real crew.
+            if (map!=null && own.Works.Count==0 && Ready(Works.Bunkhouse) && !Ready(Works.ForwardBase) &&
+                reportedContacts.Count==0 && !Orders.Exists(d=>d.Kind is Directive.Refit or Directive.Build or Directive.Line))
+                for (int i=0;i<towns.Count;i++)
+                {
+                    var town=towns[i];
+                    if (townPosts[i]<Town.RequiredBlocks || !town.Contains(own.Size.Center) || town.Owner!=0 ||
+                        Challenged(town) || townReports[i].approach.HasValue) continue;
+                    var rear=Vector2.MoveTowards(town.Center,home,Town.SearchRadius);
+                    foreach (var g in reports.Units)
+                        if (g.Role==Role.Mole && g.Ready && !g.ActiveOrder && !PlayerOrder(g) &&
+                            (g.Position-rear).sqrMagnitude>25*25 && CanTask(g,now,600,false) &&
+                            map.Routes.NearestReachable(g.Position,rear,Travel.Wheel,out var at,12))
+                        {
+                            Task(g,new Direction(g.Id,at,"Follow town patrol"),now,600);
+                            break;
+                        }
+                }
             foreach (var g in armour)
             {
                 if (g.Pending || Engaged(g,now) || !CanTask(g,now,500,false)) continue;
