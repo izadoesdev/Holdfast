@@ -247,7 +247,7 @@ namespace Siltline
             internal float Canopy { get=>canopy; set { canopy=value; Update(); } }
             internal readonly float Obstacle => Mathf.Max(canopy,silhouette);
             internal readonly bool Blocks(Battlefield map,double low,Vector3 a,Vector3 b,Structure from,Structure into,ref (Structure room,int prop) tested,
-                SurveyMask survey=null)
+                SurveyMask survey=null,int slot=-1)
             {
                 foreach (var wall in Walls)
                 {
@@ -278,7 +278,8 @@ namespace Siltline
                     if (room==from || room==into || room==tested.room) continue;
                     // Test the entire ray once, even when a breach spans several grid cells.
                     tested.room=room;
-                    if (ShotPath.Crosses(map,room,a,b)) return true;
+                    if (slot<0 ? ShotPath.Crosses(map,room,a,b) :
+                        ShotPath.Crosses(map,room,a,b,ref map.sightLines[slot].Blocker.Panel)) return true;
                 }
                 return false;
             }
@@ -789,7 +790,8 @@ namespace Siltline
         {
             if (b.Model=="Outpost" || b.SightMap==this) return;
             b.SightMap=this;
-            if (b.CanAdapt && Architecture.Shell(b.Model) is { } shell)
+            b.Foundation=Natural(b.Center);
+            if (b.CanAdapt && b.Shell is { } shell)
             {
                 IndexCourses(shell.intact);
                 IndexCourses(shell.damaged);
@@ -797,7 +799,7 @@ namespace Siltline
                 IndexCourses(shell.bags);
                 IndexCourses(shell.boards);
             }
-            var wall=new[]{(building:b,top:Natural(b.Center)+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
+            var wall=new[]{(building:b,top:b.Foundation+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
             foreach (var point in b.FootprintCells(ShotPath.ShellMargin(b)))
             {
                 if (!Size.Inside(point)) continue;
@@ -1248,9 +1250,14 @@ namespace Siltline
         // Reuse only the terrain trace. Facing, range and posture are always
         // tested anew by the caller. Keep two exact views per bucket so
         // observers in the same cells needn't evict each other on every pass.
+        internal struct SightHint
+        {
+            public int Cell,Panel;
+        }
         struct SightLine
         {
-            public int Revision,Blocker;
+            public int Revision;
+            public SightHint Blocker;
             public Vector2 A, B;
             public float HeightA, HeightB;
             public Structure From, Into;
@@ -1280,22 +1287,22 @@ namespace Siltline
         // already sampled for their current positions. Smoke is always live.
         internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase)
         {
-            int blocker=0;
+            SightHint blocker=default;
             return ClearGroundSight(a,aHeight,aBase,b,bHeight,bBase,ref blocker);
         }
 
-        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref int blocker) =>
+        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref SightHint blocker) =>
             CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker) &&
             (Smoke.Count==0 || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
 
         public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
         {
-            int blocker=0;
+            SightHint blocker=default;
             return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker);
         }
 
         bool CachedView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from,Structure into,
-            bool sampled,float aBase,float bBase,ref int blocker)
+            bool sampled,float aBase,float bBase,ref SightHint blocker)
         {
             // Opposite views share the solid trace, including the room at each end.
             if (ReverseSight(a,aHeight,b,bHeight))
@@ -1413,9 +1420,9 @@ namespace Siltline
             (Structure room,int prop) tested=default;
             if (slot>=0)
             {
-                int hint=sightLines[slot].Blocker;
+                int hint=sightLines[slot].Blocker.Cell;
                 if (hint>0 && hint<=sight.Length && StillBlocked(hint-1)) return false;
-                sightLines[slot].Blocker=0;
+                sightLines[slot].Blocker=default;
             }
             return Walk(cellX&~(TileSize-1),cellZ&~(TileSize-1),TileSize,0,1);
 
@@ -1475,7 +1482,7 @@ namespace Siltline
                                      cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room);
                                 if (!skip && !ClearCell(in cell,x,z,low,enter,leave))
                                 {
-                                    if (slot>=0) sightLines[slot].Blocker=z*width+x+1;
+                                    if (slot>=0) sightLines[slot].Blocker.Cell=z*width+x+1;
                                     return false;
                                 }
                             }
@@ -1510,7 +1517,7 @@ namespace Siltline
                 float top=layer==SightLayer.All ? cell.Obstacle : float.NegativeInfinity;
                 if (top>low && from==null && into==null) return false;
                 if (layer!=SightLayer.Terrain && cell.Walls!=null &&
-                    cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey)) return false;
+                    cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey,slot)) return false;
                 if (layer==SightLayer.Walls) return true;
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);

@@ -99,8 +99,8 @@ namespace Siltline.Editor
             for (int z=76;z<=156;z++)
             for (int x=98;x<=118;x++)
                 layout.levels[z*(FieldSize.Standard.Width+1)+x]=10*(40-Math.Abs(z-116));
-            // Only the eastern end of the trench has a rise between it and the flag.
-            layout.levels[136*(FieldSize.Standard.Width+1)+111]+=120;
+            // The eastern ray from x=116 to x=110 crosses x=113 halfway to the flag.
+            layout.levels[136*(FieldSize.Standard.Width+1)+113]+=120;
             // The diagonal between the two low corners crests at two metres.
             layout.levels[220*(FieldSize.Standard.Width+1)+61]=400;
             layout.levels[221*(FieldSize.Standard.Width+1)+60]=400;
@@ -108,7 +108,8 @@ namespace Siltline.Editor
             var map=game.Map;
             var town=new Vector2(110,156);
             var crest=town-Vector2.up*40;
-            map.Excavate(crest-Vector2.right*8,crest+Vector2.right*8);
+            // Keep an upper-course bag over the centre line before the cut opens it.
+            map.Excavate(crest-Vector2.right*8.75f,crest+Vector2.right*8.75f);
             float eye=Profile.Roster[(int)Role.Line].Eye;
             // The stacked bank blocks the watch until the firing bays open.
             CheckSight(map,crest,town,eye,false);
@@ -194,9 +195,10 @@ namespace Siltline.Editor
         static void CheckSight(Battlefield map,Vector2 a,Vector2 b,float height,bool clear)
         {
             // Also walk the reverse line without the shared terrain cache.
-            if (map.ClearSight(a,height,b,height)!=clear || map.ClearSight(b,height,a,height)!=clear ||
-                map.ClearViewAt(b,map.Elevation(b)+height,a,map.Elevation(a)+height)!=clear)
-                throw new InvalidOperationException($"Wrong visibility between {a} and {b}, expected clear={clear}");
+            bool forward=map.ClearSight(a,height,b,height), reverse=map.ClearSight(b,height,a,height);
+            bool uncached=map.ClearViewAt(b,map.Elevation(b)+height,a,map.Elevation(a)+height);
+            if (forward!=clear || reverse!=clear || uncached!=clear)
+                throw new InvalidOperationException($"Sight {a} to {b} at {height} m expected {clear}, forward {forward}, reverse {reverse}, uncached {uncached}");
         }
 
         static void SightCells(Battlefield map)
@@ -395,7 +397,8 @@ namespace Siltline.Editor
         static void ConversionRace(int first)
         {
             var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,versus:true));
-            var house=game.Structures[0];
+            // The hall has two working faces outside the opposing machine's standoff.
+            var house=game.Map.Structures.Find(b=>b.Model=="GoodsHall");
             var winner=game.Of(first);
             var loser=game.Of(-first);
             var desk=game.Desk(loser.Side);
@@ -404,7 +407,7 @@ namespace Siltline.Editor
             {
                 f.Personnel=1;
                 var type=f==winner ? Works.Relay : Works.Clinic;
-                game.StageCheck(f.Side,Role.Hauler,house.Center+Vector2.right*(20*f.Side));
+                game.StageCheck(f.Side,Role.Mole,house.Center+Vector2.up*(13*f.Side));
                 if (game.Adapt(house,type,side:f.Side) is string error)
                     throw new InvalidOperationException(error);
             }
@@ -412,8 +415,12 @@ namespace Siltline.Editor
             game.Tick();
             var opening=winner.Works[0];
             var cancelled=loser.Works[0];
-            if (house.Side!=0 || opening.Done<=0 || cancelled.Done<=0)
-                throw new InvalidOperationException("Both sides must have a claim on the neutral house");
+            if (opening.Done!=0 || cancelled.Done!=0)
+                throw new InvalidOperationException("A conversion advanced before its excavator arrived");
+            while ((!opening.Excavating || !cancelled.Excavating) && game.Ticks<20*Production.TicksPerSecond)
+                game.Tick();
+            if (house.Side!=0 || !opening.Excavating || !cancelled.Excavating || opening.Done<=0 || cancelled.Done<=0)
+                throw new InvalidOperationException($"Expected two machines on neutral {house.Name}, side {house.Side}, work {opening.Done}/{cancelled.Done}");
 
             opening.Done=opening.Total-Skirmish.Step*.5f;
             cancelled.Done=cancelled.Total*.5f;

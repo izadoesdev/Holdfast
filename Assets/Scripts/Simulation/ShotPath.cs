@@ -24,6 +24,7 @@ namespace Siltline
         // Crosses only needs proof of contact. Box and Panel return true to
         // end that search. Travelling rounds keep comparing every solid.
         bool anyHit;
+        int panelEnd;
         Vector3 start, delta;
 
         const float Acceleration=.36f;
@@ -50,8 +51,15 @@ namespace Siltline
 
         internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end,bool rocket=false)
         {
-            var path=new ShotPath { Time=1, anyHit=true, Bend=rocket ? Arc(end-start) : default };
+            int panel=0;
+            return Crosses(map,building,start,end,ref panel,rocket);
+        }
+
+        internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end,ref int panel,bool rocket=false)
+        {
+            var path=new ShotPath { Time=1, anyHit=true, panelEnd=panel, Bend=rocket ? Arc(end-start) : default };
             path.Trace(map,building,start,end);
+            panel=path.panelEnd;
             return path.Wall!=null;
         }
 
@@ -213,7 +221,10 @@ namespace Siltline
             // Bound the curve about its chord in all three local axes. A
             // pitched obstacle sees some of the vertical lift along its length.
             var margin=Vector3.one*.0002f+Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
-            bool hit=Faces(shape.Mesh,margin);
+            // A command canopy shares the shell below it. Keep the nearer face across both.
+            var mesh=shape.Mesh;
+            bool hit=mesh.Shell!=null && Faces(mesh.Shell,margin);
+            if (!hit || !anyHit) hit|=Faces(mesh,margin);
             Bend=curve;
             if (hit && !anyHit)
             {
@@ -223,25 +234,60 @@ namespace Siltline
             return hit;
         }
 
+        // A sight ray crosses many internal nodes in a single model frame.
+        // Reuse reciprocals there, allowing for rounding in [0,1]. Leaves
+        // still use the same exact interval as bullets, including edge ties.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool MayCross(Vector3 lo,Vector3 hi,Vector3 inverse)
+        {
+            var a=Vector3.Scale(lo-start,inverse);
+            var b=Vector3.Scale(hi-start,inverse);
+            var near=Vector3.Min(a,b);
+            var far=Vector3.Max(a,b);
+            float enter=Mathf.Max(0,Mathf.Max(near.x,Mathf.Max(near.y,near.z)));
+            float leave=Mathf.Min(1,Mathf.Min(far.x,Mathf.Min(far.y,far.z)));
+            return enter<=leave+.000001f;
+        }
+
         bool Faces(CoverMesh mesh,Vector3 margin)
         {
-            var lo=mesh.Low-margin;
-            var hi=mesh.High+margin;
-            if (!StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)) return false;
-            if (mesh.Left!=null)
-            {
-                bool left=Faces(mesh.Left,margin);
-                if (left && anyHit) return true;
-                return Faces(mesh.Right,margin) || left;
-            }
-            var f=mesh.Triangles;
             bool hit=false;
-            for (int i=0;i<f.Length;i+=3)
+            var nodes=mesh.Nodes;
+            var faces=mesh.Triangles;
+            bool sight=anyHit && Bend.Equals(Vector3.zero);
+            bool oblique=sight && Mathf.Abs(delta.x)>=Parallel && Mathf.Abs(delta.y)>=Parallel && Mathf.Abs(delta.z)>=Parallel;
+            var inverse=oblique ? new Vector3(1/delta.x,1/delta.y,1/delta.z) : default;
+            for (int index=0;index<nodes.Length;)
             {
-                if (!Panel(null,f[i],f[i+1],f[i+2],f[i+2])) continue;
-                if (anyHit) return true;
-                Material=mesh.Material(i/3);
-                hit=true;
+                ref readonly var node=ref nodes[index++];
+                var lo=node.low-margin;
+                var hi=node.high+margin;
+                if (oblique && node.end==0 ? !MayCross(lo,hi,inverse) : !StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z))
+                {
+                    index=node.next;
+                    continue;
+                }
+                for (int i=node.first;i<node.end;i++)
+                {
+                    ref readonly var face=ref faces[i];
+                    if (sight)
+                    {
+                        // Visibility needs just one crossing, with the same plane and edge tests as a shot.
+                        float rise=Vector3.Dot(delta,face.normal);
+                        if (rise==0) continue;
+                        float t=Vector3.Dot(face.a-start,face.normal)/rise;
+                        if (t<after || t>Time) continue;
+                        var p=start+delta*t;
+                        if (!BeyondEdge(face.a,face.b,p,face.normal) && !BeyondEdge(face.b,face.c,p,face.normal) &&
+                            !BeyondEdge(face.c,face.a,p,face.normal)) return true;
+                    }
+                    else if (Panel(null,face.a,face.b,face.c,face.c,normal:face.normal))
+                    {
+                        if (anyHit) return true;
+                        Material=mesh.Material(i);
+                        hit=true;
+                    }
+                }
             }
             return hit;
         }
@@ -369,10 +415,15 @@ namespace Siltline
             else Normal=(face==0 ? axis : Vector2.Perpendicular(axis)).World(0)*-Mathf.Sign(delta[face]);
         }
 
+        // Keep the IL2CPP class-initialization check out of every ray clip.
+        static class Fixtures
+        {
+            internal static readonly (Vector2 at,Vector2 axis,float half)[] Rim=NestRim();
+            internal static readonly Vector3[] Timber=Rafter();
+        }
+
         // Art/works.py nest: four courses along eight chords. Join only the
         // shared ends of the bags so the two rear ends stay open.
-        static readonly (Vector2 at,Vector2 axis,float half)[] nestRim=NestRim();
-
         static (Vector2,Vector2,float)[] NestRim()
         {
             var runs=new (Vector2,Vector2,float)[8];
@@ -393,10 +444,25 @@ namespace Siltline
 
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
         {
-            if (b.Model=="Outpost") return; // Open trench ring.
-            float ground=map.Natural(b.Center);
+            var shell=b.Shell;
+            if (shell==null && b.Model=="Outpost") return; // Open trench ring.
+            float ground=b.SightMap==map ? b.Foundation : map.Natural(b.Center);
             start=b.ToLocal(from.Ground()).World(from.y-ground);
             delta=b.ToLocal(to.Ground()).World(to.y-ground)-start;
+            if (shell==null || b.Collapsed)
+            {
+                TraceEmplacement(b,from,to,ground);
+                return;
+            }
+            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact) ||
+                Blocks(map,b,shell.floors) || Blocks(map,b,shell.rooms) ||
+                b.Fortification>0 && Blocks(map,b,shell.bags) ||
+                b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards)) return;
+            DoorAndRoof(b,shell);
+        }
+
+        void TraceEmplacement(Structure b,Vector3 from,Vector3 to,float ground)
+        {
             var h=b.Half;
             if (b.Collapsed || !b.CanAdapt)
             {
@@ -407,7 +473,7 @@ namespace Siltline
                     const float rim=4*.271f;
                     if (!Intersects(-h.x,0,-h.y,h.x,rim,h.y,out _,out _)) return;
                     float width=Battlefield.BagHalfWidth*Blueprint.Of(Works.MGNest).Scale;
-                    foreach (var run in nestRim)
+                    foreach (var run in Fixtures.Rim)
                     {
                         var axis=(b.ToWorld(run.axis)-b.Center).normalized;
                         if (!OrientedBox(from,to,b.ToWorld(run.at),axis,ground,run.half,width,rim,b)) continue;
@@ -436,16 +502,12 @@ namespace Siltline
                 return;
             }
 
-            var shell=Architecture.Shell(b.Model);
-            if (shell==null)
-            {
-                Box(b,-h.x,-1,-h.y,h.x,b.WallHeight,h.y);
-                return;
-            }
-            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact) ||
-                Blocks(map,b,shell.floors) || Blocks(map,b,shell.rooms) ||
-                b.Fortification>0 && Blocks(map,b,shell.bags) ||
-                b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards)) return;
+            Box(b,-h.x,-1,-h.y,h.x,b.WallHeight,h.y);
+        }
+
+        void DoorAndRoof(Structure b,Masonry shell)
+        {
+            var h=b.Half;
             if (b.DoorRemains)
             {
                 // EntryDoor: the sliding leaves have a firing sash in each half.
@@ -647,8 +709,6 @@ namespace Siltline
         }
 
         // The last timber rests diagonally on the broken corner (Art/district.py ruin).
-        static readonly Vector3[] rafter=Rafter();
-
         static Vector3[] Rafter()
         {
             var a=new Vector3(-2.81f,3.198f,2.37f);
@@ -674,7 +734,7 @@ namespace Siltline
                 if (Box(b,-3.0615f,y-.0975f,2.3595f-k*1.56f,-2.7385f,y+.0975f,2.5205f-k*1.56f)) return;
             }
             if (Box(b,-3.0315f,2.9f,2.2215f,-2.5285f,3.128f,2.6305f)) return;
-            var r=rafter;
+            var r=Fixtures.Timber;
             var span=r[4];
             if (Panel(b,r[0],r[1],r[2],r[3])) return;
             if (Panel(b,r[0]+span,r[1]+span,r[2]+span,r[3]+span)) return;
@@ -686,13 +746,22 @@ namespace Siltline
             }
         }
 
+        const float PanelMargin=.0001f; // 0.1 mm for world-to-local rounding at distant roofs.
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool BeyondEdge(Vector3 u,Vector3 v,Vector3 p,Vector3 normal)
+        {
+            // Signed area grows with edge length. Keep the same margin on short edges.
+            var edge=v-u;
+            float area=Vector3.Dot(Vector3.Cross(edge,p-u),normal);
+            return area < -PanelMargin && area*area > PanelMargin*PanelMargin*edge.sqrMagnitude;
+        }
+
         // Intersect a convex face in model space. A rising shot can miss
         // the near end of a slope and still strike it on the way down.
-        bool Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e,Vector2 ridgeSpan=default)
+        bool Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e,Vector2 ridgeSpan=default,Vector3 normal=default)
         {
-            // Allow 0.1 mm for the world-to-local round trip at distant roofs.
-            const float margin=.0001f;
-            var n=Vector3.Cross(c-a,d-a).normalized;
+            var n=b==null ? normal : Vector3.Cross(c-a,d-a).normalized;
             float k=Bend.x!=0 || Bend.z!=0 ? -Acceleration : 0;
             var bend=b==null ? Bend : new Vector3(delta.x*k,Bend.y,delta.z*k);
             float gap=Vector3.Dot(a-start,n), rise=Vector3.Dot(delta+bend,n), curve=Vector3.Dot(bend,n);
@@ -718,21 +787,14 @@ namespace Siltline
                 if (t<after) continue;
                 if (t>Time || t==Time && Wall!=null && (b==null || Wall.Id<=b.Id)) return false;
                 var p=start+(delta+bend*(1-t))*t;
-                bool Outside(Vector3 u,Vector3 v)
-                {
-                    // Signed area grows with edge length. Keep the old margin on short edges.
-                    var edge=v-u;
-                    float area=Vector3.Dot(Vector3.Cross(edge,p-u),n);
-                    return area < -margin && area*area > margin*margin*edge.sqrMagnitude;
-                }
-                if (Outside(a,c) || Outside(c,d) || Outside(d,e) || Outside(e,a)) continue;
+                if (BeyondEdge(a,c,p,n) || BeyondEdge(c,d,p,n) || b!=null && BeyondEdge(d,e,p,n) || BeyondEdge(e,a,p,n)) continue;
                 float incidence=rise-2*t*curve;
                 if (ridgeSpan.x<ridgeSpan.y)
                 {
                     int across=a.z==e.z ? 2 : 0;
                     float along=p[2-across];
                     // Both pitches still own their common endpoint within the edge tolerance.
-                    bool shared=along>=ridgeSpan.x-margin && along<=ridgeSpan.y+margin;
+                    bool shared=along>=ridgeSpan.x-PanelMargin && along<=ridgeSpan.y+PanelMargin;
                     // Neither slope extends past the joint. A parallel shot has
                     // no crossing-time error, even one float off the seam.
                     bool tie=Mathf.Abs(p[across])<=Mathf.Abs(delta[across])*.000001f;
@@ -793,6 +855,10 @@ namespace Siltline
             // enclosing course. Keep both roots of every curved shot untouched.
             if (blocks.Length==0) return false;
             bool straight=Bend.Equals(Vector3.zero);
+            // Moving observers often hit the same jamb again. Retest only against the
+            // live set of boxes, so a breach or an aliased hint cannot hide an opening.
+            if (anyHit && straight && panelEnd>0 && panelEnd<=blocks.Length &&
+                BlockRange(b,blocks,panelEnd-6,panelEnd,true)) return true;
             if (straight && map.Courses.TryGetValue(blocks,out var courses) && courses!=null)
             {
                 int first=0;
@@ -816,6 +882,7 @@ namespace Siltline
                 if (ray)
                 {
                     if (!StraightBox(blocks[i],blocks[i+1],blocks[i+2],blocks[i+3],blocks[i+4],blocks[i+5])) continue;
+                    panelEnd=i+6;
                     Wall=b;
                     return true;
                 }
@@ -823,6 +890,8 @@ namespace Siltline
             }
             return false;
         }
+
+        const float Parallel=.000001f;
 
         // Course rejection and sight need only a non-empty interval, never a face.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -838,11 +907,11 @@ namespace Siltline
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool Clip(float a,float d,float low,float high,int axis,ref float enter,ref float leave,ref int face)
         {
-            if (Mathf.Abs(d)<.000001f) return a>=low && a<=high;
+            if (d>-Parallel && d<Parallel) return a>=low && a<=high;
             float near=(low-a)/d, far=(high-a)/d;
             if (near>far) (near,far)=(far,near);
             if (near>=enter) { enter=near; face=axis; }
-            leave=Mathf.Min(leave,far);
+            if (far<leave) leave=far;
             return enter<=leave;
         }
 

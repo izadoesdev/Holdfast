@@ -34,46 +34,58 @@ namespace Siltline
     // a model share this tree, independent of the renderer and camera LOD.
     internal sealed class CoverMesh
     {
+        internal readonly (Vector3 low,Vector3 high,int next,int first,int end)[] Nodes;
+        internal readonly (Vector3 a,Vector3 b,Vector3 c,Vector3 normal)[] Triangles;
         internal readonly Vector3 Low,High;
-        internal readonly CoverMesh Left,Right;
-        internal readonly Vector3[] Triangles;
+        internal readonly CoverMesh Shell;
         readonly int[] impact;
-        readonly int firstFace;
-        internal CoverMaterial Material(int face) => impact==null ? CoverMaterial.None : (CoverMaterial)impact[firstFace+face];
+        internal CoverMaterial Material(int face) => impact==null ? CoverMaterial.None : (CoverMaterial)impact[face];
 
-        internal CoverMesh(CoverMesh shell,CoverMesh canopy)
+        internal CoverMesh(Masonry model,CoverMesh shell=null)
         {
-            Left=shell;
-            Right=canopy;
-            Low=Vector3.Min(shell.Low,canopy.Low);
-            High=Vector3.Max(shell.High,canopy.High);
-        }
-
-        internal CoverMesh(Masonry model,int first,int count)
-        {
-            if (count>8)
-            {
-                int half=count/2;
-                Left=new CoverMesh(model,first,half);
-                Right=new CoverMesh(model,first+half,count-half);
-                Low=Vector3.Min(Left.Low,Right.Low);
-                High=Vector3.Max(Left.High,Right.High);
-                return;
-            }
-            Low=Vector3.positiveInfinity;
-            High=Vector3.negativeInfinity;
-            if (model.impact is {Length:>0}) impact=model.impact;
-            firstFace=first;
             var v=model.vertices;
-            Triangles=new Vector3[count*3];
-            for (int i=0;i<Triangles.Length;i++)
+            Vector3 Vertex(int i)
             {
-                int j=model.faces[first*3+i]*3;
-                var p=new Vector3(v[j],v[j+1],v[j+2])*.001f;
-                Triangles[i]=p;
-                Low=Vector3.Min(Low,p);
-                High=Vector3.Max(High,p);
+                int j=model.faces[i]*3;
+                return new Vector3(v[j],v[j+1],v[j+2])*.001f;
             }
+            Triangles=new (Vector3,Vector3,Vector3,Vector3)[model.faces.Length/3];
+            // Preorder keeps the authored hit order. A missed box skips its entire subtree.
+            var nodes=new List<(Vector3 low,Vector3 high,int next,int first,int end)>();
+            int Build(int first,int end)
+            {
+                int here=nodes.Count;
+                nodes.Add(default);
+                if (end-first>8)
+                {
+                    int middle=(first+end)/2;
+                    var left=nodes[Build(first,middle)];
+                    var right=nodes[Build(middle,end)];
+                    nodes[here]=(Vector3.Min(left.low,right.low),Vector3.Max(left.high,right.high),nodes.Count,0,0);
+                }
+                else
+                {
+                    var low=Vector3.positiveInfinity;
+                    var high=Vector3.negativeInfinity;
+                    for (int i=first;i<end;i++)
+                    {
+                        var a=Vertex(i*3);
+                        var b=Vertex(i*3+1);
+                        var c=Vertex(i*3+2);
+                        Triangles[i]=(a,b,c,Vector3.Cross(b-a,c-a).normalized);
+                        low=Vector3.Min(low,Vector3.Min(a,Vector3.Min(b,c)));
+                        high=Vector3.Max(high,Vector3.Max(a,Vector3.Max(b,c)));
+                    }
+                    nodes[here]=(low,high,nodes.Count,first,end);
+                }
+                return here;
+            }
+            Build(0,Triangles.Length);
+            Nodes=nodes.ToArray();
+            if (model.impact is {Length:>0}) impact=model.impact;
+            Shell=shell;
+            Low=shell==null ? Nodes[0].low : Vector3.Min(shell.Low,Nodes[0].low);
+            High=shell==null ? Nodes[0].high : Vector3.Max(shell.High,Nodes[0].high);
         }
     }
 
@@ -108,7 +120,7 @@ namespace Siltline
             var survey=Resources.Load<TextAsset>("Field/Masonry");
             if (survey)
                 foreach (var shell in Read<Survey>(survey).models)
-                    if (shell.faces is {Length:>0}) scenery.Add(shell.name,new CoverMesh(shell,0,shell.faces.Length/3));
+                    if (shell.faces is {Length:>0}) scenery.Add(shell.name,new CoverMesh(shell));
                     else shells.Add(shell.name,shell);
             else Debug.LogWarning("Masonry survey missing. Shots will use building bounds.");
             foreach (var plan in Plans.buildings)
@@ -138,7 +150,7 @@ namespace Siltline
             string key=faction==Faction.Union ? "UnionCommand" : "FrontierCommand";
             if (scenery.TryGetValue(key,out var cover)) return cover;
             var roof=FieldView.ConstructionKit.CommandSurvey(faction);
-            return scenery[key]=new CoverMesh(Cover(model),new CoverMesh(roof,0,roof.faces.Length/3));
+            return scenery[key]=new CoverMesh(roof,Cover(model));
         }
 
         internal static void Populate(Vale map)
