@@ -23,7 +23,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll, Delivery
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll, Delivery, RadioRange
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -2271,9 +2271,16 @@ namespace Siltline
                 case Action.CarePage:
                     hud.CarePage=id;
                     break;
+                case Action.RadioRange:
+                    hud.RadioRange=!hud.RadioRange;
+                    break;
                 case Action.SendToCare:
-                    if (hud.Clinic is Site hospital)
-                        Result(Order(new(Request.Care,Game.OwnGroups[id]){Site=hospital}).Error,Game.OwnGroups[id].Call+" ordered to "+hospital.Name);
+                    var hospital=hud.Clinic ?? hud.DisplayedCare;
+                    if (hospital==null || (uint)id>=Game.OwnGroups.Count) break;
+                    var patient=Game.OwnGroups[id];
+                    if (hud.Clinic==null && (patient!=First || Selection.Count!=1 || SelectedPerson>=0 || patient.Wounded==0))
+                    { Notify(BattleOrder.Stale); break; }
+                    Result(Order(new(Request.Care,patient){Site=hospital}).Error,patient.Call+" ordered to "+hospital.Name);
                     break;
                 case Action.LocateTeam:
                     var team=Game.OwnGroups[id];

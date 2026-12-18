@@ -598,6 +598,7 @@ namespace Siltline
             if (!ExpandedMap && play.Mode is Tool.Select or Tool.AimMission or Tool.ForceTarget)
             {
                 ReserveFieldPanels(convert);
+                RadioRings(false);
                 if (play.Mode==Tool.Select) FieldLabels();
                 else SupportOverlay(false);
                 if (play.Mode==Tool.ForceTarget) aimHint=play.TargetPending ? WaitingForHost : TargetPreview();

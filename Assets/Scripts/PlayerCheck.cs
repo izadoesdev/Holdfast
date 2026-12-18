@@ -1271,6 +1271,16 @@ namespace Siltline
                 yield return Click(input,hud.ControlCenter(Action.SendToCare,outside.Id));
                 Require(game.Groups[outside.Id].Pending && Vector2.Distance(game.Groups[outside.Id].Destination,clinic.Position)<game.Company.CareReach(clinic)?
                     null:"Send here missed the medbay");
+                var woundedSquad=game.Groups[outside.Id];
+                int sentFromWard=woundedSquad.Issued;
+                field.Act(Action.Back);
+                field.Act(Action.Group,outside.Id);
+                yield return null;
+                Require(hud.Clinic==null && hud.DisplayedCare==clinic ? null : "Wounded squad did not offer the nearest medbay");
+                yield return Click(input,hud.ControlCenter(Action.SendToCare,outside.Id));
+                Require(hud.Clinic==null && field.First==woundedSquad && woundedSquad.Issued==sentFromWard+1 &&
+                    Skirmish.InCareRange(game.Company,clinic,woundedSquad.Destination,out _) ? null : "Squad care shortcut missed the medbay");
+                field.Act(Action.Care,game.Sites.IndexOf(clinic));
                 for (int i=0;i<1200 && ward.Team==null;i++) game.Tick();
                 Require(ward.Recovered>0 && ward.Team!=null?null:"Medbay did not recover patient and muster team");
                 for (int i=0;i<8;i++) yield return null;
@@ -7465,6 +7475,10 @@ namespace Siltline
             yield return null;
             yield return Click(mouse,hud.ControlCenter(Action.Person,0),sameFrame:true);
             Require(field.SelectedPerson==0 && hud.ControlCenter(Action.Person,2)==member ? null : "Inspection moved the roster");
+            Require(hud.HasPanelControl(Action.Inspect,0) && hud.HasPanelControl(Action.Frame,0) &&
+                !hud.HasPanelControl(Action.Halt,0) && !hud.HasPanelControl(Action.Posture,-1) &&
+                !hud.HasPanelControl(Action.ForceTarget,0) && !hud.HasPanelControl(Action.SupplyGroup,first.Id)
+                ? null : "Inspection left squad orders on the soldier card");
             yield return Click(mouse,member);
             for (int i=0;i<40;i++) yield return null;
             Require(!field.Following && field.SelectedPerson==2 && field.First==first && first.Issued==issued
@@ -7513,7 +7527,9 @@ namespace Siltline
                 null : "The portrait did not resume following the inspected soldier");
             Debug.Log($"ZOOM following: a name looks once, I rides along, the wheel zooms on the person ({off:F1} m off), panning ends it; started at {rider}");
             yield return Click(mouse,hud.ControlCenter(Action.Frame));
-            Require(!field.Following && field.SelectedPerson<0 && field.First==first ? null : "Unit did not return to the squad");
+            Require(!field.Following && field.SelectedPerson<0 && field.First==first && first.Issued==issued &&
+                hud.HasPanelControl(Action.Halt,0) && hud.HasPanelControl(Action.Posture,-1)
+                ? null : "Back to squad changed the order or failed to restore the commands");
 
             // A key held across a change of window focus must not keep the view
             // moving: its release may have gone to another app.
@@ -9016,6 +9032,21 @@ namespace Siltline
                 Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) && hud.HasPanelControl(Action.Map,0)
                     ? null : "Hidden unit controls over the field");
                 Save(lens,small,"CompactField");
+                var pointer=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                var radioSquad=field.First;
+                int radioOrder=radioSquad.Issued;
+                bool originalRange=hud.RadioRange;
+                CheckButton(Action.RadioRange,0);
+                yield return Click(pointer,hud.ControlCenter(Action.RadioRange));
+                field.Act(Action.MapLayer,(int)MapLayer.Field);
+                yield return null;
+                Require(hud.ExpandedMap && hud.RadioRange!=originalRange ? null : "Map lost the squad radio overlay");
+                CheckButton(Action.RadioRange,0);
+                yield return Click(pointer,hud.ControlCenter(Action.RadioRange));
+                field.Act(Action.Chart);
+                yield return null;
+                Require(!hud.ExpandedMap && hud.RadioRange==originalRange && field.First==radioSquad && radioSquad.Issued==radioOrder
+                    ? null : "Radio toggle changed orders or did not return to the field");
                 var portraitView=SteadyField(field);
                 field.Act(Action.ToggleUnit);
                 yield return null;
@@ -9102,7 +9133,6 @@ namespace Siltline
                 int copy=desk.Log[0].Serial;
                 desk.LogAt(game.Ticks-120,"Contact",true,game.Company.Yard+Vector2.right);
                 int alert=desk.Log[0].Serial;
-                var pointer=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 yield return Click(pointer,hud.ControlCenter(Action.ReportFilter,2));
                 CheckButton(Action.VisitReport,loss);
                 Require(!hud.HasPanelControl(Action.VisitReport,copy) && !hud.HasPanelControl(Action.VisitReport,alert)

@@ -48,6 +48,84 @@ namespace Siltline
             }
         }
 
+        static readonly Color32 radioBlue=new(168,199,255,255);
+
+        // The tower network carries orders. Stock telemetry uses a separate,
+        // much longer fixed link and can also travel by runner.
+        bool InStockRange(Vector2 point)
+        {
+            foreach (var site in Game.Sites)
+                if (!site.Lost && site.Type is Works.ForwardBase or Works.Relay &&
+                    (site.Position-point).sqrMagnitude<Skirmish.RadioReach*Skirmish.RadioReach) return true;
+            return false;
+        }
+
+        int VehicleRange(Group group,out bool active)
+        {
+            active=false;
+            if (!group.Ready || group.ReportedAt<0) return 0;
+            if (group.FieldStation) { active=true; return Game.Own.TruckReach; }
+            int range=group.Stats.RelayRange;
+            if (range==0) return 0;
+            var vehicle=Game.Sections(Game.Viewer)[group.Id].Leader;
+            active=vehicle.Mobile && !vehicle.Team.Safe && !vehicle.Team.Isolated &&
+                (group.Stats!=Profile.FieldBus || vehicle.BusDeployed);
+            return range;
+        }
+
+        bool CoveredByRadio(Vector2 point)
+        {
+            foreach (var site in Game.Sites)
+            {
+                int range=Game.Own.RadioReach(site);
+                if (!site.Lost && range>0 && (site.Position-point).sqrMagnitude<range*range) return true;
+            }
+            foreach (var g in Units)
+            {
+                int range=VehicleRange(g,out bool active);
+                if (active && (g.Position-point).sqrMagnitude<range*range) return true;
+            }
+            return false;
+        }
+
+        void RadioRings(bool map)
+        {
+            if (!RadioRange || play.Mode!=Tool.Select) return;
+            var bounds=map?chart:new Rect(0,HeaderBottom,w-Side,h-HeaderBottom);
+            void Ring(Vector2 point,int radius,bool active)
+            {
+                float limit=radius+play.Rig.Span*w/h*1.5f;
+                if (!map && (point-play.Rig.Focus).sqrMagnitude>limit*limit) return;
+                SupportRing(bounds,map,point,radius,radioBlue,!active);
+                if (!active) return;
+                for (int i=0;i<4;i++)
+                {
+                    Vector2 axis=i==0?Vector2.right:i==1?Vector2.up:i==2?Vector2.left:Vector2.down;
+                    var anchor=point+axis*radius;
+                    if (!Game.Map.Size.Inside(anchor)) continue;
+                    var p=SupportScreen(anchor,map);
+                    var tick=(p-SupportScreen(point,map)).normalized*(map?3:5);
+                    if (SpanIn(bounds,p-tick,p+tick,out var a,out var b)) Trace(a,b,radioBlue,2);
+                }
+            }
+            // Force.RadioReach returns zero until a forward base is linked.
+            const int linkedBase=52;
+            foreach (var site in Game.Sites)
+            {
+                if (site.Lost || site.Type is not (Works.Relay or Works.ForwardBase)) continue;
+                int reach=Game.Own.RadioReach(site);
+                Ring(site.Position,reach>0?reach:linkedBase,reach>0);
+            }
+            foreach (var job in Game.WorksInProgress)
+                if (job.Type is Works.ForwardBase or Works.Relay)
+                    Ring(job.Start,job.Type==Works.Relay?Game.Own.RelayReach:linkedBase,false);
+            foreach (var g in Units)
+            {
+                int reach=VehicleRange(g,out bool active);
+                if (reach>0) Ring(g.Position,reach,active);
+            }
+        }
+
         void ConstructionAreas()
         {
             foreach (var site in Game.Sites)
@@ -166,6 +244,7 @@ namespace Siltline
             if (ExpandedMap ? layer==MapLayer.Control : FieldLayer==MapLayer.Control || TerritoryOpacity>0)
                 ControlOverlay();
             if (ExpandedMap) ChartGrid();
+            if (ExpandedMap && layer==MapLayer.Field) RadioRings(true);
             if (FieldLayer==MapLayer.Supply)
                 foreach (var group in Units)
                     if (Game.SupplyFor(group) is SupplyLine line)
@@ -1965,7 +2044,9 @@ namespace Siltline
                 if (play.AccessLength>0) eta=Join(eta,Phrase("  ·  Trench ~{0} s",Game.DirectBuildSeconds(Works.Trench,play.AccessLength)));
                 price=Join(price,"  ·  ",eta);
             }
-            string reason=PlacementBlocked ? PlacementReason(play.Invalid) : null;
+            string reason=PlacementBlocked ? PlacementReason(play.Invalid) : plan.Type==Works.ForwardBase ?
+                Game.Own.NetworkTier==0?"All squads gain radios. Share sightings beyond 20 m." :
+                Game.Own.NetworkTier==1?"Faster orders and reports across the company.":null : null;
             float width=Mathf.Max(Length(title,16,Type.Heavy),Length(price,15));
             if (reason!=null) width=Mathf.Max(width,Length(reason,15,Type.Heavy));
             width=Mathf.Clamp(width+26,174,430);
@@ -1998,7 +2079,7 @@ namespace Siltline
             Block(pill.x,pill.y,3,pill.height,color);
             Text(title,pill.x+12,pill.y+16,16,white,Type.Heavy,max:width-20);
             Text(price,pill.x+12,pill.y+37,15,ice,max:width-20);
-            if (reason!=null) Text(reason,pill.x+12,pill.y+58,15,accent,Type.Heavy,max:width-20);
+            if (reason!=null) Text(reason,pill.x+12,pill.y+58,15,PlacementBlocked?accent:calm,Type.Heavy,max:width-20);
             return null;
         }
 

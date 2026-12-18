@@ -23,7 +23,7 @@ namespace Siltline
         {
             Text(title,r.x+4,r.y+17,20,white,Type.Heavy,max:134);
             Text(state,r.xMax-77,r.y+17,14,tint,Type.Heavy,Align.Right,max:93);
-            StationButton(new Rect(r.xMax-70,r.y+1,70,31),"Back",Action.Back,0,paper,"Back to orders   Esc");
+            if (!PlanningWatch) StationButton(new Rect(r.xMax-70,r.y+1,70,31),"×   Esc",Action.Back,0,paper,"Back to orders   Esc");
         }
 
         // Only plans use the drawer. A completed station keeps the selected groups for orders.
@@ -56,7 +56,7 @@ namespace Siltline
                 stationLeft=at.x+gap>w-margin-width;
             }
             // Leave room for training on the left, pinned controls and the stats line on the right.
-            float top=stationLeft ? BarHeight+152 : DrawerTop+44;
+            float top=stationLeft ? Mathf.Max(HeaderBottom+12,ShowsTraining && play.Training.Active?TrainingBounds.yMax+6:0) : DrawerTop+44;
             float available=h-top-(stationLeft?margin:36);
             float height=Mathf.Min(available,StationTop+StationFoot+StationRows*(Outpost==null?64:46));
             stationPanel=new Rect(stationLeft?margin:w-margin-width,top,width,height);
@@ -65,7 +65,7 @@ namespace Siltline
         void StationPanel()
         {
             var r=stationPanel;
-            PanelPlate(r,Fade(ink,.92f));
+            PanelPlate(r,ink);
             float x=r.x+20, right=r.xMax-20;
             float nameWidth=Outpost==null?158:100;
             Text(Outpost==null?Upper(Station.Name):Station.Name,x,r.y+26,18,white,Type.Heavy,
@@ -119,9 +119,13 @@ namespace Siltline
                     StationPending?WaitingForHost:PriorityHelp(stop));
                 var supply=TruckAction(Station,null);
                 bool paused=stop.Paused || StationPending;
-                TextLink(new Rect(foot.x+99,foot.y,94,38),supply.label,paused?Action.Block:Action.SupplyPost,
-                    stop.Id,paused?quiet:paper,StationPending?WaitingForHost:supply.help);
-                foot.xMin+=193;
+                var truck=new Rect(foot.x+99,foot.y,116,38);
+                bool hover=Hitbox(truck,paused?Action.Block:Action.SupplyPost,StationPending?WaitingForHost:supply.help,stop.Id);
+                ControlFace(truck,hover);
+                Text(supply.label,truck.center.x,supply.state==null?truck.center.y:truck.y+11,14,paused?quiet:paper,
+                    Type.Heavy,Align.Center,max:truck.width-6);
+                if (supply.state!=null) Text(supply.state,truck.center.x,truck.y+27,13,quiet,align:Align.Center,max:truck.width-6);
+                foot.xMin=truck.xMax;
             }
             float half=foot.width*.5f;
             TextLink(new Rect(foot.x,foot.y,half,38),"Control",Action.MapLayer,(int)MapLayer.Control,paper);
@@ -137,7 +141,6 @@ namespace Siltline
             if (stop.Interrupted || stop.Service?.Blocked==true) return ("Blocked",accent);
             if (Station==Game.Sites[0]) return DeliveryTiming.hold is string hold ? (hold,accent) :
                 (Game.Inbound.State==Freight.Unloading?"Unloading":"Scheduled",calm);
-            if (Game.RadioCut(Station)) return ("Radio cut",amber);
             if (Station.Parent==null) return ("No link",amber);
             // Opening the dock hides the field label. Keep its live staffing reason here.
             if (Outpost!=null && Game.CrewStatus(Station.Host) is string crew) return (crew,amber);
@@ -161,6 +164,7 @@ namespace Siltline
                 error ?? BuildTime(Works.Fortify,0,b.Center));
         }
 
+        readonly Dictionary<Site,int> waitingOnStock=new();
         void StationReport(SupplyPoint stop,float x,float right,float y)
         {
             void Line(string label,string value,float offset)
@@ -172,9 +176,22 @@ namespace Siltline
 
             bool home=Station==Game.Sites[0];
             string stock=home && stop.Stock>=0 ? Number(stop.Stock) : StockText(stop);
-            if (!home && stop.Stock>=0 && Game.Ticks-Station.ReportedAt>=Production.TicksPerSecond)
-                stock=Join(ReportLabel(Station.ReportedAt),"    ",stock);
-            Line("STORES",stock,58);
+            if (Outpost!=null)
+            {
+                bool cut=Game.RadioCut(Station);
+                bool restored=!cut && waitingOnStock.ContainsKey(Station);
+                string status=cut?"Cut":restored?"Restored · awaiting stock report":"Connected";
+                string age=Station.ReportedAt<0?"":Phrase(" · {0}s ago",ReportAge(Station.ReportedAt));
+                Line(Join("STORES",age),stock,48);
+                Text("STOCK RADIO",x,y+67,13,quiet,Type.Heavy);
+                Text(status,right,y+67,14,cut?accent:restored?focusGold:calm,Type.Heavy,Align.Right,max:right-x-102);
+            }
+            else
+            {
+                if (!home && stop.Stock>=0 && Game.Ticks-Station.ReportedAt>=Production.TicksPerSecond)
+                    stock=Join(ReportLabel(Station.ReportedAt),"    ",stock);
+                Line("STORES",stock,58);
+            }
             var bar=new Rect(x,y+98,right-x,3);
             var inbound=Game.Inbound;
             if (home)
@@ -192,7 +209,7 @@ namespace Siltline
                     incoming=Join(Phrase("+{0} · unloading  ",stop.Inbound),Minutes(Mathf.CeilToInt(road.HandlingLeft)));
                 else if (stop.Inbound>0 && (stop.Service!=null || stop.Road?.State==Freight.Loading))
                     incoming=Join(Phrase("+{0} · ",stop.Inbound),incoming);
-                Line("DELIVERY",incoming,83);
+                Line("DELIVERY",incoming,Outpost!=null?86:83);
                 StockBar(bar,stop);
             }
             if (Outpost!=null)
@@ -354,7 +371,19 @@ namespace Siltline
             DisplayedWatch=watch;
             int free=PostRoster.Capacity-watch.Seats;
             string seats=free==1 ? "1 seat free" : Phrase("{0} seats free",free);
-            StationHeader(r,PlanningWatch?"Outpost plan":"Outpost build",seats,free==0?amber:ice);
+            StationHeader(r,PlanningWatch?"Outpost":"Outpost build",seats,free==0?amber:ice);
+            float begin=PlanningWatch?145:80;
+            if (PlanningWatch)
+            {
+                var plan=play.Plan;
+                string action=watch.Slots==0?"Click ground to build · Unstaffed":"Click ground to build · Teams requested";
+                Text(action,r.x+4,r.y+85,17,white,Type.Heavy,max:r.width-8);
+                Text(Join("Build · ",OrderCost(plan.Cost,plan.Staff)),r.x+4,r.y+106,15,focusGold,max:r.width-8);
+                bool covered=InStockRange(play.BuildPoint);
+                string link=play.OverHud?"Hover over ground to check stock radio":covered?
+                    "Stock reports within range":"Outside fixed radio range · Plan for a runner";
+                Text(link,r.x+4,r.y+127,15,covered || play.OverHud?quiet:focusGold,max:r.width-8);
+            }
             StationButton(new Rect(r.x,r.y+40,104,31),"Clear teams",Action.WatchPreset,0,paper);
             if (PlanningWatch)
                 StationButton(new Rect(r.x+108,r.y+40,r.width-108,31),"Find open ground",Action.FindGround,0,ice);
@@ -365,12 +394,12 @@ namespace Siltline
             }
 
             var roles=Skirmish.WatchRoles;
-            float pitch=Mathf.Min(60,(r.height-80-54)/roles.Length);
+            float pitch=Mathf.Min(60,(r.height-begin-54)/roles.Length);
             for (int i=0;i<roles.Length;i++)
             {
                 var role=roles[i];
                 var unit=Profile.Roster[(int)role];
-                var row=new Rect(r.x,r.y+80+i*pitch,r.width,pitch);
+                var row=new Rect(r.x,r.y+begin+i*pitch,r.width,pitch);
                 bool requested=watch.Has(role);
                 string name=Game.Own.UnitName(unit);
                 string cost=OrderCost(unit.Cost,unit.Personnel);
@@ -391,12 +420,12 @@ namespace Siltline
                     Action.PostTeam,(int)role,error!=null?quiet:requested?calm:ice,help);
                 Block(row.x,row.yMax-1,row.width,1,steel);
             }
-            float end=r.y+80+roles.Length*pitch;
-            string bill=watch.Slots==0 ? "No teams requested" :
+            float end=r.y+begin+roles.Length*pitch;
+            string bill=watch.Slots==0 ? "Optional staffing · 1 unit slot per team" :
                 Join("Teams · ",OrderCost(watch.Cost,watch.Personnel),
                     watch.Slots==1?" · 1 slot":Phrase(" · {0} slots",watch.Slots));
             Text(bill,r.x+4,end+15,15,paper,Type.Heavy,max:r.width-8);
-            Text(watch.Slots==0?"Send your own teams or request them later.":"You pay when each team enters the queue.",
+            Text(watch.Slots==0?"Add teams now or after construction.":"Pay when queued. Replacements cost full price.",
                 r.x+4,end+35,14,quiet,max:r.width-8);
         }
 
@@ -501,7 +530,6 @@ namespace Siltline
                 if (CarePage+1<pages) StationButton(new Rect(r.xMax-32,y+293,32,30),">",Action.CarePage,CarePage+1,ice);
             }
             else Text(wounded.Count==1?"1 group":Phrase("{0} groups",wounded.Count),r.xMax-6,y+308,14,quiet,align:Align.Right);
-            if (wounded.Count==0) Text("No wounded reported outside the ring",x+5,y+340,15,quiet);
             for (int i=0;i<rows && CarePage*rows+i<wounded.Count;i++)
             {
                 var (group,hurt,distance)=wounded[CarePage*rows+i];
