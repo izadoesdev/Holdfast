@@ -733,7 +733,8 @@ namespace Siltline
             voice.Cutoff=Tone(item.Distance,perspective,item.Path.Cutoff);
             voice.Gain=p.Level*CombatVolume;
             float send=!item.Distant && Reflects(item.Lane) ? Mathf.Lerp(1,.48f,perspective) : 0;
-            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective,item.Path,send,emitted);
+            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective,item.Path,send,emitted,
+                duck:!warning && item.Lane!=Pass);
             playing.Add(p);
             ++Scheduled;
         }

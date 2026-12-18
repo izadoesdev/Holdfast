@@ -84,6 +84,7 @@ namespace Siltline.Editor
             Arcs();
             Library();
             FightTiming();
+            SpeechMix();
 
             var previous=SquadVoices.Chatter;
             try
@@ -285,14 +286,24 @@ namespace Siltline.Editor
             other.Leader.Strain=.5f;
             desk.Receive(new RollCall(other,200),200);
             var host=new GameObject("Overlapping reports");
-            var early=new SquadVoices(game,host.transform);
-            var together=new SquadVoices(game,host.transform);
+            var early=new SquadVoices(game,host.transform,threaded:true);
+            var transmission=host.GetComponentInChildren<AudioSource>().clip;
+            var together=new SquadVoices(game,host.transform,threaded:false);
+            void Pump()
+            {
+                for (int i=0;i<30;i++)
+                {
+                    early.Update(false,0);
+                    if (early.Filtering)
+                        Check(System.Threading.SpinWait.SpinUntil(()=>!early.Filtering,5000),"radio worker stalled");
+                }
+                Listen(together,30,0);
+            }
             try
             {
                 // Keep the optional Command reply out of this exchange.
                 desk.Net.Order(game.Groups[other.Id],300,Tasking.Hold);
-                Listen(early,30,0);
-                Listen(together,30,0);
+                Pump();
                 early.Update(false,7);
                 together.Update(false,7);
 
@@ -305,16 +316,22 @@ namespace Siltline.Editor
                 StartFiltering(early);
                 desk.Incoming(other,401);
                 float[] samples=null;
-                early.Heard=(_,_,pcm,n)=>samples=pcm.AsSpan(0,n).ToArray();
+                var uploaded=new float[transmission.samples];
+                early.Heard=(_,_,pcm,n)=>
+                {
+                    samples=pcm.AsSpan(0,n).ToArray();
+                    Check(transmission.GetData(uploaded,0) && uploaded.AsSpan(0,n).SequenceEqual(samples),
+                        "worker samples changed on upload");
+                    for (int i=n;i<uploaded.Length;i++)
+                        if (uploaded[i]!=0) throw new InvalidOperationException("Radio worker left a previous tail");
+                };
                 together.Heard=(_,_,pcm,n)=>Check(pcm.AsSpan(0,n).SequenceEqual(samples),"interrupted filtering changed the mix");
-                Listen(early,30,0);
-                Listen(together,30,0);
+                Pump();
                 Check(early.Spoken==2 && together.Spoken==2 && early.Transmission.call.Say==Say.Incoming &&
                     early.Speaker==other.Call && early.Caption==together.Caption,"a one-step escalation lost to an unplayed report");
                 early.Update(false,7);
                 together.Update(false,7);
-                Listen(early,30,0);
-                Listen(together,30,0);
+                Pump();
                 Check(early.Spoken==3 && together.Spoken==3 && early.Transmission.call.Serial==report &&
                     early.Transmission.call.Say==Say.TakingFire && early.Caption==together.Caption,"interrupted report lost its place");
             }
@@ -776,6 +793,50 @@ namespace Siltline.Editor
             desk.ConfirmSurrender(new(){fresh.Key},fresh.Position,194,193);
             Check(!group.Contact && held[0].Shared?.Key==fresh.Key && calls.Count==1,
                 "late confirmation left contact active or rewrote the report");
+        }
+
+        static void SpeechMix()
+        {
+            const int rate=48000;
+            var host=new GameObject("Speech mix");
+            var clip=AudioClip.Create("Signal",rate,1,rate,false);
+            try
+            {
+                var bus=host.AddComponent<BattleBus>();
+                bus.Configure(rate,480);
+                var signal=new float[rate];
+                Array.Fill(signal,.1f);
+                Check(clip.SetData(signal,0),"speech fixture");
+                var sound=new BattleBus.Sound(clip);
+                var combat=bus.Create();
+                var warning=bus.Create();
+                combat.Pan=-1;
+                warning.Pan=1;
+                combat.Gain=warning.Gain=.25f;
+                bus.StartVoice(combat,sound,0,0,false,duck:true);
+                bus.StartVoice(warning,sound,0,0,false);
+                var block=new float[960];
+                bus.Mix(block,2);
+                float reference=block[^1];
+                Check(reference>0 && block[^2]==reference,"unbalanced speech fixture");
+                float Ratio(int blocks)
+                {
+                    for (int i=0;i<blocks;i++) bus.Mix(block,2);
+                    Check(block[^1]==reference,"speech masked an incoming warning");
+                    return block[^2]/reference;
+                }
+                bus.Speaking=true;
+                float attack=Ratio(4), held=Ratio(20);
+                bus.Speaking=false;
+                float release=Ratio(20), recovered=Ratio(50);
+                Check(attack>.88f && attack<.93f && held>.79f && held<.86f &&
+                    release>.92f && release<.97f && recovered>.99f,"combat speech fade or recovery");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(clip);
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         static void FightTiming()

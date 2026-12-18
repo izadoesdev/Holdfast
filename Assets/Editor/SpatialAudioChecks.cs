@@ -143,6 +143,16 @@ namespace Siltline.Editor
                 bus.Retime(pending,.01f);
                 bus.Mix(actual,2);
                 Check(!pending.Playing,"a pending warning played after the public blast");
+
+                // Grow across a non-zero read head without dropping or replaying a start.
+                int before=bus.Rendered;
+                for (int i=0;i<80;i++)
+                {
+                    var burst=bus.Create();
+                    bus.StartVoice(burst,take,0,0,false);
+                }
+                bus.Mix(actual,2);
+                Check(bus.Rendered==before+80,"lost or duplicated a voice across a mixer queue resize");
             }
             finally { UnityEngine.Object.DestroyImmediate(host); }
         }

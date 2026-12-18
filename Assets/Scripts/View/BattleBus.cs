@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 
 namespace Siltline
@@ -140,7 +141,7 @@ namespace Siltline
             internal Sound Sound;
             internal volatile float Gain, Pan, Pitch=1, Cutoff=22000;
             internal volatile bool Playing, Started;
-            internal bool Loop;
+            internal bool Loop, Duck;
             internal int Delay;
             internal long Arrival;
             // An intermediate perspective shares one onset, pan, pitch and
@@ -172,7 +173,7 @@ namespace Siltline
 
             internal float FilterHz;
 
-            internal bool RenderBlock(float[] data,int channels,int rate,Reverb room)
+            internal bool RenderBlock(float[] data,int channels,int rate,Reverb room,float combatGain=1)
             {
 #if UNITY_WEBGL && !UNITY_EDITOR
                 if (Sound.Samples==null) Sound.Read();
@@ -185,7 +186,7 @@ namespace Siltline
                 Delay=0;
                 bool first=!Started;
                 Started=true;
-                float pan=Pan, gain=Gain, pitch=Pitch;
+                float pan=Pan, gain=Duck ? Gain*combatGain : Gain, pitch=Pitch;
                 float left=gain*Mathf.Sqrt(1-pan),right=gain*Mathf.Sqrt(1+pan);
                 float smooth=1f-Mathf.Exp(-1f/(.004f*rate));
                 float target=Cutoff;
@@ -277,14 +278,15 @@ namespace Siltline
 
         static readonly Dictionary<AudioClip,Sound> library=new();
         enum Op { Create, Start, Stop, Retime, Cut, ResetMix }
-        readonly object gate=new();
-        List<(Op op,Channel channel,Voice voice,float remaining)> pending=new(128), batch=new(128);
+        (Op op,Channel channel,Voice voice,float remaining)[] commands=new (Op,Channel,Voice,float)[128];
+        int written,consumed;
         Channel firstChannel, lastChannel;
         int rate;
         long nextFrame;
-        internal long SampleClock => System.Threading.Volatile.Read(ref nextFrame);
+        internal long SampleClock => Volatile.Read(ref nextFrame);
         Reverb room;
-        internal volatile bool MuteReturns;
+        internal volatile bool MuteReturns, Speaking;
+        float combatGain=1;
         float limiter=1;
         internal volatile bool Suspended;
         internal volatile int Rendered, Finished;
@@ -315,10 +317,27 @@ namespace Siltline
 #endif
         }
 
+        // One game-thread producer, one DSP reader. A growing ring keeps
+        // the old indices valid for an audio block already reading its snapshot.
+        void Post(Op op,Channel channel=null,Voice voice=null,float remaining=0)
+        {
+            var ring=commands;
+            if (unchecked(written-Volatile.Read(ref consumed))==ring.Length)
+            {
+                var larger=new (Op,Channel,Voice,float)[ring.Length*2];
+                ring.CopyTo(larger,0);
+                ring.CopyTo(larger,ring.Length);
+                Volatile.Write(ref commands,larger);
+                ring=larger;
+            }
+            ring[written&(ring.Length-1)]=(op,channel,voice,remaining);
+            Volatile.Write(ref written,unchecked(written+1));
+        }
+
         internal Channel Create()
         {
             var channel=new Channel();
-            lock (gate) pending.Add((Op.Create,channel,null,0));
+            Post(Op.Create,channel);
             return channel;
         }
 
@@ -326,7 +345,7 @@ namespace Siltline
             StartVoice(channel,Decode(clip),delay,seek,loop);
 
         internal void StartVoice(Channel channel,Sound sound,float delay,float seek,bool loop,
-            Sound distant=null,float perspective=0,FieldAcoustics.Path path=default,float send=0,long emitted=-1)
+            Sound distant=null,float perspective=0,FieldAcoustics.Path path=default,float send=0,long emitted=-1,bool duck=false)
         {
             var v=channel.Prepare();
             v.Sound=sound;
@@ -334,44 +353,45 @@ namespace Siltline
             v.Perspective=distant!=null ? perspective : 0;
             if (send>0) v.Return=new Send(path,send,rate);
             v.Loop=loop;
+            v.Duck=duck;
             v.Seek=seek;
             v.Arrival=(emitted<0 ? SampleClock : emitted)+Mathf.RoundToInt(delay*rate);
             v.Playing=true;
-            lock (gate) pending.Add((Op.Start,channel,v,0));
+            Post(Op.Start,channel,v);
         }
 
         internal void StopVoice(Channel channel)
         {
             channel.Prepare();
-            lock (gate) pending.Add((Op.Stop,channel,null,0));
+            Post(Op.Stop,channel);
         }
 
         internal void Retime(Channel channel,float remaining)
         {
-            lock (gate) pending.Add((Op.Retime,channel,null,remaining));
+            Post(Op.Retime,channel,remaining:remaining);
         }
 
         internal void ListenerCut()
         {
-            lock (gate) pending.Add((Op.Cut,null,null,0));
+            Post(Op.Cut);
         }
 
         internal void ResetMix()
         {
             // Drop the old tail after the queued stops, before any new sounds.
-            lock (gate) pending.Add((Op.ResetMix,null,null,0));
+            Post(Op.ResetMix);
 #if UNITY_WEBGL && !UNITY_EDITOR
             FieldClose(stream);
 #endif
         }
 
-        // Only swap buffers under the lock. Growth is on the producer,
-        // and no game thread waits for cursor updates or sample rendering.
         void Drain()
         {
-            lock (gate) (pending,batch)=(batch,pending);
-            foreach (var (op,channel,voice,remaining) in batch)
+            int end=Volatile.Read(ref written);
+            var ring=Volatile.Read(ref commands);
+            for (int i=consumed;i!=end;i=unchecked(i+1))
             {
+                var (op,channel,voice,remaining)=ring[i&(ring.Length-1)];
                 if (op==Op.Create)
                 {
                     if (lastChannel==null) firstChannel=channel;
@@ -415,7 +435,7 @@ namespace Siltline
                 v.Seek=timing.cursor;
                 v.Cursor=timing.cursor*v.Sound.Rate;
             }
-            batch.Clear();
+            Volatile.Write(ref consumed,end);
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -446,7 +466,12 @@ namespace Siltline
             if (Suspended || rate<=0) return;
             Drain();
             // One clock for all layers. Paused blocks consume no propagation time.
-            System.Threading.Volatile.Write(ref nextFrame,nextFrame+data.Length/channels);
+            Volatile.Write(ref nextFrame,nextFrame+data.Length/channels);
+            // Make room for speech by at most 1.5 dB. Warnings and passes keep their full attacks.
+            bool speaking=Speaking;
+            float target=speaking ? .84139514f : 1;
+            float seconds=(float)(data.Length/channels)/rate;
+            combatGain=Mathf.Lerp(combatGain,target,1-Mathf.Exp(-seconds/(speaking ? .04f : .2f)));
             var returns=MuteReturns ? null : room;
             if (returns==null) room.Clear();
             for (var channel=firstChannel;channel!=null;channel=channel.Next)
@@ -454,7 +479,7 @@ namespace Siltline
                 var v=channel.Active;
                 if (v==null) continue;
                 bool first=!v.Started && !v.Loop;
-                bool live=v.RenderBlock(data,channels,rate,returns);
+                bool live=v.RenderBlock(data,channels,rate,returns,combatGain);
                 if (first && v.Started) ++Rendered;
                 if (!live)
                 {
