@@ -341,7 +341,8 @@ At a staffed outpost, choose **By hand**. An excavator digs faster.
 
 **Build defences.** Open **Defence** for a three-person **MG nest** or
 five-person **Bunker**. Snap its rear entrance to a trench or an outpost
-to give the crew a covered way in. The fan previews the firing arc.
+to give the crew a covered way in. The fan follows the ground and shows
+where terrain or buildings cut off the shot.
 When drawing sandbags, wire or tank traps, press **C** to pin a corner.
 Hold **V** to bypass snapping. **Backspace** removes the last corner.
 
@@ -741,6 +742,11 @@ and can switch windows for an angle. Each shooter still needs ammunition,
 range and a clear shot. An AT launcher can engage an IFV or truck within
 75 m. Ordinary infantry need grenades to attack armour, at 8–24 m.
 
+Against a full-strength tank, AT teams need three rocket hits from the
+front or two from the side or rear. The hull's facing at impact counts.
+Launchers duck behind window sills to reload, then come back up to
+find their target. A rooftop offers no such protection.
+
 If contact breaks, the mark stays at the last sighting for about four seconds
 of battle time. Nobody fires at the marker. Units resume automatic fire when
 the sighting expires or the target is visibly down. A new move clears the mark.
@@ -1008,6 +1014,7 @@ Wrecks appear on the feed but cannot be selected.
 Drag with the middle mouse button or use **WASD** to pan. Scroll over
 the part of the scene you want to inspect. The wheel follows your
 zoom preference, and the **+ / −** buttons zoom around the center.
+Zoom all the way out to center the full patrol circle.
 **Home** or **Center** restores the original framing. Field sounds follow
 the aerial view. **Effects volume** controls the soft hum and **Unit selection**
 controls the lens click.
