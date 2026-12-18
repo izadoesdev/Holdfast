@@ -1783,6 +1783,41 @@ namespace Siltline
             field.Rig.Center(actor.Position);
             yield return Bend(-axis,"Return");
 
+            // Alternate two firing positions at the edge of pinning. Let the
+            // soldier choose the posture and sample the fitted rig after each step.
+            using var pressure=DetailFilm.Open(lens,target,"UnderFire");
+            var bags=center+axis;
+            game.Map.Fence(Works.Sandbags,bags-field.Rig.North*3,bags+field.Rig.North*3);
+            actor.Previous=actor.Position=actor.Goal=center;
+            actor.PreviousFacing=actor.Facing=axis;
+            field.Rig.Center(center);
+            var focus=center.World(game.Map.Elevation(center)+.75f);
+            StillPose settled=null;
+            for (int t=0;t<200;t++)
+            {
+                game.AdvancePoseClock();
+                actor.Previous=actor.Position;
+                actor.PreviousFacing=actor.Facing;
+                if (t==20) actor.Strain=.68f;
+                if (t>=20 && t<140 && (t-20)%6==0)
+                    actor.Suppress(center+axis*26+field.Rig.North*(t%12==8 ? 3 : -3),.14f,game.Ticks);
+                actor.Step(game.Map,game.Ticks);
+                for (int i=1;i<=samples;i++)
+                {
+                    Display((float)i/samples);
+                    yield return null;
+                    pressure?.Frame(focus,1.65f);
+                    if (t<60 || t>=140) continue;
+                    settled??=new StillPose(new[]{body,joints[0]});
+                    settled.Sample();
+                    Require(actor.Pinned && joints[0].position.y-body.position.y<.65f ? null :
+                        $"Raised under sustained fire at {t}: {field.View.WatchPose(actor)}, strain {actor.Strain:F3}");
+                }
+            }
+            settled.Check("under fire",.18f,20);
+            Require(!actor.Pinned && actor.Stance==Stance.Crouch && joints[0].position.y-body.position.y>.65f
+                ? null : "Did not rise behind cover after fire stopped");
+
             IEnumerator Bend(Vector2 along,string name)
             {
                 using var corner=DetailFilm.Open(lens,target,name);

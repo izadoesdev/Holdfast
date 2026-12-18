@@ -753,6 +753,13 @@ namespace Siltline.Editor
             ++enemy.Ammo;
             Require(Synced(),"restoring ammunition did not restore agreement");
 
+            var counterpart=a.Sections(-1)[0].Leader;
+            enemy.Strain=.8f;
+            enemy.Strain=counterpart.Strain=.65f;
+            Require(!Synced() && a.StateHash()!=b.StateHash(),"equal strain hid different pin states");
+            enemy.Strain=counterpart.Strain=0;
+            Require(Synced() && a.StateHash()==b.StateHash(),"recovery left a stale pin");
+
             var guard=a.Groups[0];
             guard.PinnedDown=true;
             Require(!Synced() && a.StateHash()!=b.StateHash(),"missed a pin on the command net");

@@ -215,69 +215,58 @@ namespace Siltline.Editor
             for (int t=2;t<=12;t++) shaken.Step(map,t);
             Require(shaken.Duty==Duty.SeekingShelter && map.Sheltered(shaken.Destination,out floor) && floor,
                 "Kept walking to a cleared tree instead of the new floor");
-            // Watch an exposed soldier through an extended burst and then a real change of flank.
-            for (int sample=0;sample<7;sample++)
+            // Adjacent guns and crossfire must not turn a short dash into a shuttle run.
+            var crossing=new Vector2(120,160);
+            foreach (int sign in new[]{-1,1})
             {
-                var at=new Vector2(120,120+sample*40);
-                var p=Walker(14+sample,at);
-                var onRight=at+Vector2.right*26;
-                var onLeft=at-Vector2.right*26;
-                p.Facing=Vector2.right;
-                if (sample<3)
-                    foreach (int sign in new[]{-1,1})
-                    {
-                        var wall=at+Vector2.right*(sign*5);
-                        map.Fence(Works.Sandbags,wall-Vector2.up*5,wall+Vector2.up*5);
-                    }
-                if (sample==4) p.Strain=.72f;
-                if (sample==5 || sample==6) Require(p.Accept(map,at+Vector2.up*30,1),"Opening march failed");
-                int changes=0,poses=0,starts=0,flips=0;
-                float turn=0,walked=0;
-                string trace="";
-                for (int t=1;t<=240;t++)
-                {
-                    p.Previous=p.Position;
-                    var old=p.Destination;
-                    var facing=p.Facing;
-                    var pose=p.Stance;
-                    bool pinned=p.Pinned, moving=p.Velocity.sqrMagnitude>.01f;
-                    if ((t-1)%3==0)
-                    {
-                        var from=sample switch {
-                            0 or 4 => onRight,
-                            2 or 5 => onRight+Vector2.up*((t%2==1 ? 1 : -1)*3),
-                            _ => t%2==1 || t>180 ? onRight : onLeft
-                        };
-                        p.Suppress(from,sample==4 ? .0365f : .15f,t);
-                    }
-                    p.Step(map,t);
-                    if (p.Destination!=old) changes++;
-                    if (pose!=p.Stance) poses++;
-                    if (moving!=(p.Velocity.sqrMagnitude>.01f)) starts++;
-                    if (pinned!=p.Pinned) flips++;
-                    turn+=Vector2.Angle(facing,p.Facing);
-                    walked+=Vector2.Distance(p.Previous,p.Position);
-                    if (t%60==0) trace+=$" [{t} at {p.Position-at} to {p.Destination-at} {p.Duty} shelter {p.Sheltered} angle {turn:F1}°]";
-                }
-                Debug.Log($"INCOMING {sample}: destinations {changes}, stances {poses}, stop/start {starts}, pin changes {flips}, total turn {turn:F1}, distance {walked:F1} m{trace}");
+                var wall=crossing+Vector2.right*(sign*5);
+                map.Fence(Works.Sandbags,wall-Vector2.up*5,wall+Vector2.up*5);
             }
-            var sentry=Walker(21,new Vector2(160,120));
-            var post=sentry.Position;
+            var rifle=Walker(15,crossing);
+            rifle.Facing=Vector2.right;
+            var right=crossing+Vector2.right*26;
+            var left=crossing-Vector2.right*26;
+            float turn=0;
+            rifle.Suppress(right,.15f,1);
+            rifle.Step(map,1);
+            var refuge=rifle.Destination;
+            for (int t=2;t<=180;t++)
+            {
+                if (t%3==1) rifle.Suppress(t%6==1 ? right+Vector2.up*(t%12==1 ? 3 : -3) : left,.15f,t);
+                var before=rifle.Facing;
+                rifle.Step(map,t);
+                turn+=Vector2.Angle(before,rifle.Facing);
+                Require(rifle.Destination==refuge,$"Abandoned cover at tick {t} under crossfire");
+            }
+            Require(rifle.Sheltered && rifle.Pinned && rifle.Position==refuge && refuge.x>crossing.x && turn<45,
+                $"Unsettled at the bags: {rifle.Position}, {rifle.Duty}, {turn:F1} degrees of travel");
+            for (int t=181;t<=210;t++)
+            {
+                if (t%3==1) rifle.Suppress(left,.15f,t);
+                rifle.Step(map,t);
+            }
+            Require(rifle.Duty==Duty.SeekingShelter && rifle.Destination.x<crossing.x,
+                "Held the old bearing after fire shifted to the opposite flank");
+
+            // A near miss every six ticks almost balances recovery on the trench floor.
+            var post=new Vector2(160,120);
+            var sentry=Walker(21,post);
             map.Excavate(post-Vector2.up*4,post+Vector2.up*4);
             sentry.Step(map,1);
             sentry.Strain=.68f;
-            int rises=0,postures=0,startsLow=0;
             for (int t=2;t<=241;t++)
             {
-                bool pinned=sentry.Pinned;
-                var stance=sentry.Stance;
                 if ((t-2)%6==0) sentry.Suppress(post+Vector2.right*20,.14f,t);
                 sentry.Step(map,t);
-                if (pinned!=sentry.Pinned) rises++;
-                if (stance!=sentry.Stance) postures++;
-                if (sentry.FlinchTick==t) startsLow++;
+                Require(sentry.Pinned && sentry.Stance==Stance.Prone && sentry.FlinchTick==2,
+                    $"Repeated reaction at {t}: strain {sentry.Strain:F3}, {sentry.Stance}, flinch {sentry.FlinchTick}");
             }
-            Debug.Log($"BANK STRAIN {sentry.Strain} {sentry.Duty} in trench {sentry.InTrench}, pin changes {rises} postures {postures} flinches {startsLow}");
+            for (int t=242;t<=280;t++) sentry.Step(map,t);
+            Require(!sentry.Pinned && sentry.Stance==Stance.Crouch && sentry.Position==post,
+                "Failed to recover in place after the barrage");
+            sentry.Suppress(post+Vector2.right*20,.15f,281);
+            Require(sentry.FlinchTick==281,"Missed a fresh burst after the lull");
+
             WatchGround(vale);
             Debug.Log("Shelter checks passed");
         }
