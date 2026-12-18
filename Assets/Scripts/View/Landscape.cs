@@ -124,6 +124,8 @@ namespace Siltline
         int renderedCuts, renderedClearings;
         Texture2D clearedCrowns;
         bool crownsChanged;
+        static readonly int SceneryShadow=Shader.PropertyToID("_SceneryShadow");
+        readonly MaterialPropertyBlock shadowFade=new();
         internal const int BatchSize=511;
         readonly Matrix4x4[] windBatch = new Matrix4x4[BatchSize];
         float plantDetail;
@@ -158,8 +160,7 @@ namespace Siltline
             public bool InFrame;
         }
 
-        // Every visible patch of one plant or prop goes out in a single
-        // instanced draw per frame, instead of one draw per patch.
+        // Merge visible patches by species before splitting them into instanced draws.
         internal sealed class Kind
         {
             public readonly Mesh Mesh, Far, Crown;
@@ -899,6 +900,9 @@ namespace Siltline
             pose.m11*=up;
         }
 
+        internal static float ShadowCoverage(float size) =>
+            1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(30,38,size));
+
         public void Render(Camera camera,float phase,float tick,Skirmish game)
         {
             for (int i=gusts.Count-1;i>=0;--i)
@@ -920,6 +924,15 @@ namespace Siltline
             UpdateVisibility(camera,size,detail);
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };
+            float coverage=ShadowCoverage(size);
+            if (coverage>0 && coverage<1)
+            {
+                // Scale the world grid to the shadow map once per draw group, independent of zoom.
+                var pipeline=UniversalRenderPipeline.asset;
+                float cells=pipeline.mainLightShadowmapResolution/Mathf.Max(1,2*pipeline.shadowDistance);
+                shadowFade.SetVector(SceneryShadow,new Vector4(coverage,cells,0,0));
+                settings.matProps=shadowFade;
+            }
             // Terrain chunks include a generous tree-shadow margin. At close
             // zoom most ground cover in those chunks is outside the lens.
             var eye=plantView.eye;
@@ -940,7 +953,7 @@ namespace Siltline
                     kind.Falling=0;
                 }
                 settings.worldBounds = bounds;
-                settings.shadowCastingMode = kind.Grass || size > 38 ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                settings.shadowCastingMode = kind.Grass || coverage<=0 ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 if (kind.Tree)
                 {
                     DrawTrees(settings,kind,total,treeLevel,phase);

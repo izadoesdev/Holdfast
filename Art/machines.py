@@ -605,6 +605,7 @@ class Vehicle(FieldModel):
     """Append protected metre-scale artwork. Export the flattened bind pose."""
     def __init__(self, name, atlas=FLEET):
         super().__init__(name,atlas)
+        self.editor_only = name in AID
         if name=="RivalTank":
             # The original Grom predates the damage meshes in the other masters.
             debris(self,1.91,3.19)

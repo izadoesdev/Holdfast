@@ -632,12 +632,23 @@ namespace Siltline
                 Require(field.Menu==Panel.Main && check.NewsPending ? null : "Background launch consumed the notes");
                 FieldGame.FocusOverride=null;
                 yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(field.Menu==Panel.Main && check.NewsPending && hud.HasPanelControl(Action.WhatsNew,0)
+                    && hud.HasPanelControl(Action.Deploy,0) ? null : "Unread notes interrupted Play");
+                var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                var unread=hud.ControlCenter(Action.WhatsNew);
+                Point(mouse,unread);
+                yield return null;
+                Point(mouse,unread,left:true);
+                yield return null;
                 Require(field.Menu==Panel.WhatsNew && check.NewsPending ? null : "Notes acknowledged before first layout");
+                Point(mouse,unread);
                 Canvas.ForceUpdateCanvases();
                 yield return null;
                 Require(field.Menu==Panel.WhatsNew && !check.NewsPending ? null : "Displayed notes still pending");
                 Save(lens,target,"UpdateNews");
-                field.Act(Action.Back);
+                yield return Click(mouse,hud.ControlCenter(Action.Back));
+                Require(field.Menu==Panel.Main && !check.NewsPending ? null : "Notes did not return to Play");
                 while (check.State==DesktopUpdate.Phase.Checking) yield return null;
                 Require(check.State==DesktopUpdate.Phase.Ready ? null : "Desktop release "+check.State+" / "+check.Error);
                 yield return null;

@@ -23,7 +23,7 @@ namespace Siltline
         }
 
         void Wash(Rect box,byte left,byte right) =>
-            Shade(box,Fade(ground,left/255f),Fade(ground,right/255f));
+            Shade(box,Fade(ink,left/255f),Fade(ink,right/255f));
 
         void Modal()
         {
@@ -61,7 +61,7 @@ namespace Siltline
             }
             const float width=1056;
             var r=new Rect((w-width)/2,(h-572)/2,width,572);
-            PanelPlate(new Rect(r.x-30,r.y-34,r.width+60,r.height+64),ink);
+            PanelPlate(new Rect(r.x-30,r.y-26,r.width+60,r.height+52),ink);
             bool settings=play.Menu==Panel.Options;
             string help=play.ControlSettings?"Shortcuts   F1":"Field guide   F1";
             Button(new Rect(r.xMax-166,r.y,166,46),settings?help:"Back    [Esc]",settings?Action.Guide:Action.Back,!settings);
@@ -99,6 +99,7 @@ namespace Siltline
         void HoldfastMark(float x,float cy,float size)
         {
             var box=new Rect(x-size*.07f,cy-size*.5f,size,size);
+            Paint(box,ground);
             Paint(box,white,new Rect(1860,132,56,56));
             Paint(box,amber,new Rect(1924,132,56,56));
             Paint(box,calm,new Rect(1988,132,56,56));
@@ -183,9 +184,9 @@ namespace Siltline
             }
         }
 
-        static readonly Action[] titleLinks=System.Array.FindAll(new[]{Action.Setup,Action.Lan,Action.Training,Action.Guide,
+        static readonly Action[] titleLinks=System.Array.FindAll(new[]{Action.Deploy,Action.Setup,Action.Lan,Action.Training,Action.Guide,
             Action.Options,Action.WhatsNew,Action.Updates,Action.Quit},action=>action!=Action.Lan || LanLink.Supported);
-        static readonly Action[] browserLinks={Action.Setup,Action.Training,Action.Options,Action.Guide,Action.WhatsNew};
+        static readonly Action[] browserLinks={Action.Deploy,Action.Setup,Action.Training,Action.Options,Action.Guide,Action.WhatsNew};
         static readonly Action[] pauseLinks={Action.Back,Action.Options,Action.Guide,Action.Restart,Action.Leave};
         static readonly Action[] lanLinks={Action.Back,Action.Options,Action.Guide,Action.Leave};
         Action[] MenuLinks => play.Menu==Panel.Main
@@ -194,7 +195,7 @@ namespace Siltline
         int MenuCount => MenuLinks.Length;
         internal void NavigatePlayMode()
         {
-            if (MenuLinks[1]==Action.Lan) MenuFocus=MenuFocus==0 ? 1 : 0;
+            if (MenuLinks[2]==Action.Lan) MenuFocus=MenuFocus==2 ? 0 : 2;
         }
         internal int MenuFocus;
         internal Action FocusedMenuAction => MenuLinks[MenuFocus];
@@ -219,38 +220,42 @@ namespace Siltline
             var training=play.Training;
             string label=action switch
             {
-                Action.Setup=>"Single player", Action.Lan=>"Local multiplayer", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
+                Action.Deploy=>"Play", Action.Setup=>"Change battle", Action.Lan=>"Local multiplayer", Action.Updates=>"Updates", Action.Back=>play.Paused || play.Lan.Active?"Back to field":"Resume",
                 Action.Training=>id==1?"Replay training":training.Completed>0?"Resume training":"Learn to play",
                 Action.Options=>"Settings", Action.Guide=>"Field guide", Action.WhatsNew=>"What's new", Action.Quit=>"Quit game",
                 Action.Restart=>"Restart battle", _=>"Leave battle"
             };
             bool focused=MenuFocus==index;
             bool main=play.Menu==Panel.Main;
-            bool mode=action is Action.Setup or Action.Lan;
-            var box=new Rect(x,y,main ? 462 : 392,mode ? 80 : index==0 ? 62 : 46);
-            // Pause links never overlap. Highlight the new bounds on the first draw after a menu change.
+            bool start=action==Action.Deploy;
+            var box=new Rect(x,y,main ? 462 : 392,start ? 82 : index==0 ? 62 : main ? 44 : 46);
             if (!main && box.Contains(mouse)) hover=(action,id);
             bool hot=Hitbox(box,action,id:id);
             if (focused) ActionBand(box,hot);
-            else if (mode || hot) ControlFace(box,hot);
-            var color=focused?ground:hot?white:paper;
-            if (mode)
+            else if (start || hot) ControlFace(box,hot);
+            else Block(x,y+box.height,box.width,1,steel);
+            var color=focused?ink:hot?white:paper;
+            if (start)
             {
-                bool solo=action==Action.Setup;
-                Icon(solo?10:27,x+16,y+22,36,focused?ground:amber);
-                Text(label,x+69,y+27,26,color,Type.Heavy);
-                Text(solo?"Choose your faction and face the AI":"Host or join a LAN game for 2–4 players",
-                    x+69,y+55,17,focused?ink:ice,max:box.width-112);
-                if (focused) Code("ENTER",box.xMax-57,y+27,ground,13,Align.Right);
+                var rules=play.Setup;
+                string goal=rules.Towns ? Phrase("{0} pts",rules.TownTarget) :
+                    rules.Deadline>0 ? Phrase("{0} min",rules.Minutes) : "Last army standing";
+                Text(label,x+16,y+24,30,color,Type.Heavy);
+                Text(Join(FactionName(rules.AlderFaction),"  ·  ",difficulties[(int)rules.Rival]),x+95,y+25,20,color,Type.Heavy,max:235);
+                Text(Join(MatchRules.Title(rules.Mode),"  ·  ",goal,Phrase("  ·  {0} supplies",rules.Supplies)),
+                    x+16,y+57,19,color,max:box.width-54);
+                if (focused) Code("ENTER",box.xMax-50,y+24,ink,14,Align.Right);
                 return;
             }
             Text(label,x+16,box.center.y,index==0?27:21,color,Type.Heavy);
-            if (focused && action is Action.Training or Action.Updates)
-                Code("ENTER",x+32+Length(label,21,Type.Heavy),box.center.y,ground,13);
-            if (action==Action.Training)
+            if (action==Action.WhatsNew && play.Updates.NewsPending)
+                Text("Unread",box.xMax-50,box.center.y,18,focused?ink:amber,Type.Heavy,Align.Right);
+            else if (action==Action.Lan)
+                Text("LAN  ·  2–4 players",box.xMax-50,box.center.y,17,focused?ink:quiet,align:Align.Right);
+            else if (action==Action.Training)
             {
                 bool fresh=training.Completed==0;
-                string key=fresh?"GUIDED BATTLE":Join(Number(training.Completed)," / ",Number(training.Count));
+                string key=fresh?"Guided battle":Join(Number(training.Completed)," / ",Number(training.Count));
                 Code(key,box.xMax-52,box.center.y,focused?ground:fresh?amber:quiet,15,Align.Right);
             }
             else if (action==Action.Updates)
@@ -299,7 +304,7 @@ namespace Siltline
         void LoadingPage()
         {
             Hitbox(new Rect(0,0,w,h),Action.Block);
-            Paint(new Rect(0,0,w,h),ground);
+            Paint(new Rect(0,0,w,h),ink);
             float x=w*.065f,mid=h*.5f;
             float size=Mathf.Min(w*.46f,h*.91f);
             var map=new Rect(w-x-size,mid-size*.4f,size,size*.8f);
@@ -372,38 +377,33 @@ namespace Siltline
         void TitlePage()
         {
             var layout=Game.Map.Layout;
-            const float masthead=120,divider=12,statsSpace=32,linkHeight=40;
-            static float Row(Action item) => item is Action.Setup or Action.Lan ? 88 : 46;
-            static bool Divided(Action item) => item is Action.Training or Action.Quit;
+            const float masthead=104,divider=10;
+            static float Row(Action item) => item==Action.Deploy ? 90 : 48;
+            static bool Divided(Action item) => item is Action.Guide or Action.Quit;
             float height=masthead;
             foreach (var item in MenuLinks) height+=Row(item)+(Divided(item)?divider:0);
-            float x=w*.065f,top=(h-height)*.5f,right=w-x;
-            // Keep the bottom wash behind the last actions, and the sharing link above the stats line.
-            var link=new Rect(right-392,h-statsSpace-linkHeight,392,linkHeight);
-            float floor=link.y-36;
-            Shade(new Rect(0,floor-114,w,h-floor+114),Fade(ground,0),Fade(ground,.86f),true);
-            Wordmark(x,top+44,81);
+            float x=w*.06f,top=(h-height)*.5f,right=w-x;
+            var link=new Rect(right-392,h-78,392,44);
+            PanelPlate(new Rect(x-24,top-20,510,height+40),ink);
+            Block(x-24,top-20,510,3,amber);
+            Wordmark(x,top+40,74);
             float y=top+masthead;
             for (int i=0;i<MenuCount;i++)
             {
                 var item=MenuLinks[i];
-                if (Divided(item))
-                {
-                    Block(x,y+2,462,1,steel);
-                    y+=divider;
-                }
+                if (Divided(item)) y+=divider;
                 MenuLink(x,y,i);
                 y+=Row(item);
             }
-            // The landscape, position and weather belong to the live title camera.
-            Icon(28,right-Mathf.Min(220,Length(layout.Name,32,Type.Heavy))-44,floor-34,32,calm);
-            Text(layout.Name,right,floor-18,32,white,Type.Heavy,Align.Right,max:220);
-            Code(Season,right,floor+15,amber,16,Align.Right);
+            PanelPlate(new Rect(link.x,link.y-56,link.width,56),ink);
+            Icon(28,link.x+14,link.y-42,28,calm);
+            Text(layout.Name,link.x+52,link.y-28,25,white,Type.Heavy,max:185);
+            Code(Season,right-14,link.y-28,quiet,14,Align.Right);
             var prefs=play.Prefs;
             if (prefs.ShareMatches && play.Recording)
             {
                 bool hot=Hitbox(link,Action.SettingsPage,id:prefs.DiagnosticsPage);
-                if (hot) ControlFace(link,true);
+                ControlFace(link,hot);
                 Text("Databuddy match summaries on",link.x+10,link.center.y,16,hot?white:paper,max:278);
                 Text("Sharing settings",right-8,link.center.y,17,amber,Type.Heavy,Align.Right);
             }
@@ -415,13 +415,15 @@ namespace Siltline
             if (play.Menu==Panel.Main) { TitlePage(); return; }
             var layout=Game.Map.Layout;
             float x=w*.072f,y=(h-526)*.5f;
+            float contentWidth=Mathf.Min(w*.51f,w-2*x-464);
+            PanelPlate(new Rect(x-26,y-20,contentWidth+52,572),ink);
             HoldfastMark(x,y+17,48);
             Text(Upper(MatchRules.Title(Game.Rules.Mode)),x+65,y+17,18,amber,Type.Heavy,spacing:4);
-            if (play.Lan.Active) Text(YourArmy(Game.Rules),x+310,y+17,20,paper,Type.Heavy,max:w*.48f-310);
-            Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:w*.48f);
+            if (play.Lan.Active) Text(YourArmy(Game.Rules),x+310,y+17,20,paper,Type.Heavy,max:contentWidth-310);
+            Text(play.Lan.Active?(play.Lan.Versus?"LAN VERSUS":"LAN CO-OP"):"PAUSED",x-5,y+100,126,white,Type.Heavy,spacing:2,max:contentWidth);
             string notice=play.Lan.VoteId!=0 ? Join(VoteQuestion,play.Lan.MyVote==0 ? "   Return to the field to vote." : "   Vote recorded") :
                 play.Paused?"Paused for every player.":"The battle continues while this menu is open.";
-            Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:w*.51f);
+            Text(play.Lan.Active?notice:Objective(Game.Rules,layout),x,y+180,22,paper,max:contentWidth);
             float top=y+222;
             for (int i=0;i<MenuCount;i++)
             {
@@ -973,14 +975,14 @@ namespace Siltline
             var field=new Rect(right,y+316,r.xMax-right,50);
             bool empty=lan.Address.Length==0,editing=lanChoice==-1;
             bool over=Hitbox(field,Action.LanAddress);
-            Paint(field,ground);
-            Border(field,editing || over?amber:steel);
+            Paint(field,ink);
+            Border(field,editing || over?focusGold:keyline);
             Text(empty?"Type host IPv4":lan.Address,right+14,field.center.y,20,empty?quiet:white,Type.Mono);
             float caret=right+9+(empty?0:Length(lan.Address,20,Type.Mono)+8);
             if (editing && (!play.MenuMotion || Mathf.Repeat(Time.unscaledTime,1)<.65f))
                 Block(caret,field.y+13,2,24,amber);
             Button(new Rect(field.xMax-88,field.y+4,84,42),empty?"Paste":"Clear",empty?Action.LanPaste:Action.LanClear);
-            if (!empty) LanChoice(new Rect(right,y+382,field.width,50),"Join",Action.LanJoin,editing);
+            if (!empty) LanChoice(new Rect(right,y+382,field.width,50),lan.CanRejoin(lan.Address)?"Rejoin":"Join",Action.LanJoin,editing);
             else Text("The host can copy it from the lobby.",right,y+407,18,quiet,max:field.width);
             Text(lan.Status,r.xMax,r.yMax-24,19,quiet,align:Align.Right,max:r.width-176);
         }
@@ -1089,7 +1091,7 @@ namespace Siltline
             Text("First orders",map.x,y+474,21,white,Type.Heavy);
             Text(FirstOrder(rules),map.x,y+505,18,paper,max:map.width);
             Text(ModeTip(rules),map.x,y+532,18,paper,max:map.width);
-            Text("M opens the map. Home returns to your base.",map.x,y+567,17,quiet,max:map.width);
+            Text("Map   [M]      Return to base   [Home]",map.x,y+567,17,quiet,max:map.width);
             for (int i=0;i<setupModes.Length;i++)
             {
                 var mode=setupModes[i];
@@ -1241,8 +1243,8 @@ namespace Siltline
             Shade(new Rect(x,y+460,r.xMax-x,40),slate,ink);
             Text(help,x+12,y+480,18,paper,max:r.xMax-x-24);
             Block(r.x,y+505,r.width,1,steel);
-            Button(new Rect(r.x,y+520,rail,50),"Back    [Esc]",Action.Back,true);
-            Button(new Rect(r.xMax-210,y+520,210,50),Join("Reset ",category),Action.Defaults);
+            Button(new Rect(r.x,y+516,rail,48),"Back    [Esc]",Action.Back,true);
+            Button(new Rect(r.xMax-210,y+516,210,48),Join("Reset ",category),Action.Defaults);
         }
 
         void AfterAction()
@@ -1385,7 +1387,7 @@ namespace Siltline
                 ("Z","Build / cycle Base and Defence"),
                 ("Z then 3",$"Bunkhouse for {Blueprint.Of(Works.Bunkhouse).Slots} more slots"),
                 ("R","Recruit / cycle tabs / close"),
-                ("1-9 / 0","Choose a card by its number"),
+                ("1-9","Choose a numbered card"),
                 ("Right-click","Cancel matching recruit order"),
                 ("T","Drag a trench or click both ends"),
                 ("B / H","Forward base / medbay"),

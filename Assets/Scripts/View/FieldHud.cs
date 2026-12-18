@@ -66,19 +66,21 @@ namespace Siltline
         // whole group of marks can fade in or out together.
         float opacity = 1;
         readonly Color32 ground = new(8,27,33,255);
-        internal static readonly Color32 ink = new(13,37,45,246);
-        readonly Color32 paper = new(248,235,211,255);
+        internal static readonly Color32 ink = new(24,22,19,255);
+        readonly Color32 paper = new(247,243,231,255);
         internal static readonly Color32 white = new(255,248,233,255);
         internal static readonly Color32 friendlyMark = new(253,233,193,255);
-        readonly Color32 quiet = new(174,197,198,255);
-        readonly Color32 slate = new(23,53,64,255);
-        readonly Color32 raised = new(36,66,76,255);
-        readonly Color32 steel = new(145,203,205,62);
+        readonly Color32 quiet = new(190,181,164,255);
+        readonly Color32 slate = new(48,43,37,255);
+        readonly Color32 raised = new(74,66,54,255);
+        readonly Color32 keyline = new(137,121,100,255);
+        readonly Color32 focusGold = new(255,190,88,255);
+        readonly Color32 steel = new(94,85,73,255);
         internal static readonly Color32 amber = new(255,146,63,255);
         readonly Color32 ice = new(198,228,223,255);
         internal static readonly Color32 accent = new(255,131,136,255);
         readonly Color32 calm = new(98,225,205,255);
-        readonly Color32 shadow = new(1,10,13,122);
+        readonly Color32 shadow = new(10,8,6,128);
 
         public static FieldHud Create(FieldGame game)
         {
@@ -316,8 +318,11 @@ namespace Siltline
             Text(label,r.center.x,r.center.y,15,hot?white:tint,Type.Book,Align.Center,max:r.width-9);
         }
 
-        void ControlFace(Rect r,bool hot,bool selected=false) =>
+        void ControlFace(Rect r,bool hot,bool selected=false)
+        {
             Paint(r,selected ? hot?white:amber : hot?raised:slate);
+            if (!selected) Block(r.x,r.yMax-1,r.width,1,hot?focusGold:keyline);
+        }
 
         void PanelPlate(Rect r,Color32 tint,bool block = true)
         {
@@ -687,8 +692,8 @@ namespace Siltline
                 if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
             }
             else if (play.Message!=null && play.PriorityMessage) Toast(play.Message);
-            else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Message != null) Toast(play.Message);
+            else if (hint != null && play.Prefs.Hints.Enabled) Tooltip(hint);
             else if (play.Paused) Toast(play.Lan.Guest ? Join("Paused for everyone   /   ",PauseHint) :
                 play.Lan.Active ? "Paused for everyone   /   Space to resume" : "Paused   /   Space to resume");
             else if (play.Lan.GuestBehind) Toast("A player is catching up");

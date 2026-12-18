@@ -130,7 +130,7 @@ namespace Siltline
             // Role strip in Art/marks.py order.
             Role.Line=>80, Role.Guard=>82, Role.Warden=>83, Role.Ambulance=>84,
             Role.AntiArmor=>86, Role.Tank=>87, Role.IFV=>88, Role.AFV=>89, Role.Sniper=>90, Role.Specialist=>91,
-            Role.Mortar=>92, Role.Drone=>93, Role.Medic=>94, Role.Hauler=>96, _=>(int)role
+            Role.Mortar=>92, Role.Drone=>93, Role.Medic=>94, Role.Mole=>95, Role.Hauler=>96, _=>(int)role
         };
         static int InfantryIndex(Role role) => role switch
         {
@@ -374,7 +374,7 @@ namespace Siltline
         // Clip the corners without layering translucent fills over each other.
         void TopPlate(Rect r,bool hot=false)
         {
-            var tint=hot ? raised : Fade(ink,.90f);
+            var tint=hot ? raised : ink;
             const float cut=3;
             float left=r.x, right=r.xMax, top=r.y, bottom=r.yMax;
             Quad(new(left+cut,top),new(right-cut,top),new(right,top+cut),new(left,top+cut),tint,default);
@@ -543,7 +543,7 @@ namespace Siltline
             var panel=Drawer;
             float x=panel.x;
             Shade(new Rect(x-10,panel.y,10,panel.height),Fade(ink,0),shadow);
-            PanelPlate(panel,ground);
+            PanelPlate(panel,ink);
             var body=new Rect(x+12,panel.y+6,DockWidth-24,panel.height-16);
             if (ExpandedMap && layer!=MapLayer.Field)
             {
@@ -1006,10 +1006,10 @@ namespace Siltline
                 right=suppliesX-38;
             }
             Text(note,statusX,statusY,team?14:15,blocked?accent:active||conversion.HasValue?amber:paper,max:right-statusX);
-            if (Keys && index<10)
+            if (Keys && index<9)
             {
                 Block(face.x,face.y,17,17,ink);
-                Code(Number((index+1)%10),face.x+8,face.y+8,amber,13,Align.Center);
+                Code(Number(index+1),face.x+8,face.y+8,amber,13,Align.Center);
             }
             if (active) Block(face.x,face.y,3,face.height,amber);
             if (over) Border(face,amber);

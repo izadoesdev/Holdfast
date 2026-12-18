@@ -132,7 +132,52 @@ Shader "Siltline/Grove"
             }
             ENDHLSL
         }
-        UsePass "Universal Render Pipeline/Lit/ShadowCaster"
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode"="ShadowCaster" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Cull [_Cull]
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex SceneryShadowVertex
+            #pragma fragment SceneryShadowFragment
+            #pragma shader_feature_local _ALPHATEST_ON
+            #pragma shader_feature_local_fragment _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+
+            // Only fading landscape draws supply coverage and cells per metre.
+            float4 _SceneryShadow;
+
+            Varyings SceneryShadowVertex(Attributes input, out float3 world : TEXCOORD1)
+            {
+                Varyings output=ShadowPassVertex(input);
+                world=GetAbsolutePositionWS(TransformObjectToWorld(input.positionOS.xyz));
+                return output;
+            }
+
+            half4 SceneryShadowFragment(Varyings input, float3 world : TEXCOORD1) : SV_TARGET
+            {
+                half4 result=ShadowPassFragment(input);
+                if (_SceneryShadow.y>0)
+                {
+                    // Offset each height slice so vertical walls dither too, even as the sun turns.
+                    float3 cell=floor(world*_SceneryShadow.y);
+                    float2 tile=cell.xz+float2(cell.y,-cell.y);
+                    clip(_SceneryShadow.x-InterleavedGradientNoise(tile,0));
+                }
+                return result;
+            }
+            ENDHLSL
+        }
         UsePass "Universal Render Pipeline/Lit/DepthOnly"
         UsePass "Universal Render Pipeline/Lit/DepthNormals"
     }

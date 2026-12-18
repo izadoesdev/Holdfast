@@ -226,15 +226,14 @@ namespace Siltline
             Video=Application.platform==RuntimePlatform.WebGLPlayer ?
                 new[]{Frames,Scale,Stats} : new[]{Window,Size,Refresh,Frames,Scale,Stats};
             Graphics=new[]{Textures,ShadowMap,Distance,Scenery,Foliage,Particles};
-            Controls=new[]{DoubleClick,Drag,Modifier};
+            Controls=new[]{Pan,Zoom,Turn,Boost,Invert,Anchor,DoubleClick,Drag,Modifier};
             Pages=new[]
             {
                 ("Video",Video),
                 ("Graphics",Graphics),
                 ("Effects",new[]{Lighting,Post,Bloom,Exposure,Contrast}),
                 ("Audio",new[]{Mute,Volume,Combat,Effects,Voices,Chatter,Selection,Orders,Errors,Results}),
-                ("Camera",new[]{Pan,Zoom,Turn,Boost,Invert,Anchor}),
-                ("Controls",Controls),
+                ("Camera & controls",Controls),
                 ("Interface",new[]{HudScale,Motion,Tips,Hints,Roster,Radio,Notices,Clock}),
                 ("Gameplay",new[]{StartPaused,FocusPause,Fast,FogOfWar,Diagnostics})
             };

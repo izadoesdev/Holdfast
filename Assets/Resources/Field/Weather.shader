@@ -179,7 +179,9 @@ Shader "Siltline/Wind"
                     half coverage=smoothstep(-.17h,.22h,depth)*saturate(2.4h*cloud);
                     half lip=saturate(side+4*grain.g)*saturate(1-2.8h*depth);
                     half3 rim=half3(.61,.45,.28)*saturate(_MainLightColor.r*.36h)+half3(3.5,1.82,.63)*i.flash.r;
-                    return half4(i.tint.rgb*(SkyFill()+i.flash)+lip*rim,coverage*i.tint.a);
+                    // Backlight fine grains until the rising earth thickens.
+                    half3 spill=i.flash*(1-i.tint.a)*saturate(1-2*depth);
+                    return half4(i.tint.rgb*(SkyFill()+i.flash)+spill+lip*rim,coverage*i.tint.a);
                 }
                 // Fade the hot core where it meets a body or wall. Keep the
                 // depth test so the flash never bleeds through solid cover.

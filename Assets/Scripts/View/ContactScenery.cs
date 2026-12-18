@@ -7,6 +7,10 @@ namespace Siltline
     {
         readonly ContactScenery contactScenery=new();
 
+        // Follow the displayed wall through a floor change, including the fade.
+        internal bool LowerWallIntact(Structure house) =>
+            !house.Damaged && (uint)house.Id<(uint)buildings.Count && !buildings[house.Id].Lowered;
+
         // The rail mask that starts Vault is half-metre cells. A glove needs
         // the much narrower crest of the particular piece being drawn.
         internal struct ContactShape

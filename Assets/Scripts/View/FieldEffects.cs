@@ -298,7 +298,7 @@ namespace Siltline
                 if (map.Layout.Winter) Snow(air,AirCenter(camera,7,pixel),time,right,up,wildlife);
                 else
                 {
-                    if (air.Height<20) Washing(camera,time);
+                    if (air.Height<20) Washing(camera,time,field);
                     if (air.Height<14) Seeds(air,AirCenter(camera,0,pixel),time,right,up);
                 }
             }
@@ -474,12 +474,12 @@ namespace Siltline
 
         // Washing is strung between two wall brackets. The pins stay on the
         // sagging line; the loose hems move with the same gust as nearby grass.
-        void Washing(Camera camera,float time)
+        void Washing(Camera camera,float time,FieldView field)
         {
             float opacity=1-Mathf.InverseLerp(13,20,camera.orthographicSize);
             foreach (var house in map.Structures)
             {
-                if (house.Model!="Farm" || house.Damaged || house.Fortification>0 || house.Id%4==3) continue;
+                if (house.Model!="Farm" || house.Fortification>0 || house.Id%4==3 || !field.LowerWallIntact(house)) continue;
                 var origin=house.Center.World(map.Natural(house.Center)+2.68f);
                 var rotation=Quaternion.Euler(0,house.Yaw,0);
                 var outward=rotation*Vector3.left*(house.Id%3==1 ? -1 : 1);
@@ -1282,11 +1282,16 @@ namespace Siltline
             smokeOrder[index]=new Depth(Vector3.Dot(b.Center,smokeForward),index);
         }
 
+        internal static float FlashDepth(Vector3 across,Vector3 rise,float minimum)
+        {
+            float extent=Mathf.Max(across.sqrMagnitude,rise.sqrMagnitude);
+            return extent<minimum*minimum ? 0 : Mathf.Clamp(.38f*Mathf.Sqrt(extent),.045f,.8f);
+        }
+
         void FlashPuff(Vector3 at,Vector3 across,Vector3 rise,Color low,Color? high=null)
         {
             // A negative phase on a flat puff is its soft intersection depth.
-            float r=rise.magnitude;
-            float depth=r<minRadius ? 0 : Mathf.Min(.6f,.38f*r);
+            float depth=FlashDepth(across,rise,minRadius);
             QueueBillow(new Billow { Center=at, Across=across, Rise=rise, Low=low, High=high ?? low, Phase=-depth });
         }
 
@@ -2257,7 +2262,15 @@ namespace Siltline
                 return velocity;
             }
 
-            internal static float Spray(float seconds) => 1-Mathf.SmoothStep(0,1,(seconds-.095f)/.29f);
+            internal static (float stem,float root,float tip) Spray(float seconds,int roots)
+            {
+                float stem=1-Mathf.SmoothStep(0,1,(seconds-.095f)/.29f);
+                if (stem<=0) return default;
+                // Soil takes time to break through the flash. Split the optical
+                // depth at the shared foot so adding jets doesn't black it out.
+                float tip=stem*Mathf.SmoothStep(0,1,(seconds-.025f)/.155f);
+                return (stem,1-Mathf.Exp(-4*tip/roots),tip);
+            }
 
             internal static Vector3 CurlOffset(Vector3 fan,float seconds,float variation)
             {
@@ -2376,16 +2389,15 @@ namespace Siltline
                 return;
             }
 
-            // A centred billboard puts half the flash below the field.
-            // Spread the rim along the contact triangle and fold the core
-            // up from its near edge. The texture fades out before contact.
+            // The rim follows the bank. The hot gas above it stays round
+            // even when the impact triangle is an almost vertical trench lip.
+            normal=Vector3.RotateTowards(Vector3.up,normal,22*Mathf.Deg2Rad,0);
             var tilt=Quaternion.FromToRotation(Vector3.up,normal);
             var axis=tilt*wave.Fan(0).Ground().normalized.World(0);
+            rim.a*=Mathf.Clamp01(-Vector3.Dot(smokeForward,normal)*2);
             FlashPuff(foot,axis*(1.85f*r),Vector3.Cross(axis,normal)*r,rim);
-            var side=tilt*right;
-            var near=foot-Vector3.Cross(side,normal)*r;
-            var tip=foot+tilt*Vector3.Cross(smokeForward,right)*r;
-            FlashPuff((near+tip)*.5f,side*r,(tip-near)*.5f,core);
+            var rise=Vector3.Cross(smokeForward,right)*(.82f*r);
+            FlashPuff(foot+Vector3.up*(.45f*rise.y),right*r,rise,core);
         }
 
         // A jet pointing at the lens presents its round end, never a wide
@@ -2441,7 +2453,9 @@ namespace Siltline
             if (seconds==0) return;
 
             float curl=Mathf.SmoothStep(0,1,(seconds-.055f)/.38f);
-            float spray=Wave.Spray(seconds);
+            int count=3+Particles/3;
+            bool splitJets=Particles>=8 && size>pixel*6;
+            var spray=Wave.Spray(seconds,splitJets ? 2*count : count);
             float lowDust=wave.Medium==BurstMedium.Elevated ? 0 : curl*wave.GroundDust(seconds);
             var dark=wave.Loose ? new Color(.028f,.016f,.009f) : new Color(.046f,.036f,.028f);
             var dust=wave.Loose ? new Color(.46f,.324f,.194f) : new Color(.49f,.453f,.39f);
@@ -2449,7 +2463,7 @@ namespace Siltline
             var sand=powder ? haze : new Color(.66f,.51f,.34f);
             var shadow=Color.Lerp(dark,haze,(1-fade)*(1-fade));
             var root=dark;
-            root.a=spray;
+            root.a=spray.root;
             var shear=Wind*(seconds*rise);
             float thickness=Mathf.SmoothStep(0,1,(seconds-.018f)/.15f);
             int turnOffset=(int)(wave.Seed*PuffCount);
@@ -2463,11 +2477,10 @@ namespace Siltline
                 baseTint.a=soot;
                 var crown=Color.Lerp(shadow,dust,.34f*curl);
                 crown.a=soot;
-                float radius=size*(.28f+1.46f*rise+.27f*curl+.4f*spray);
+                float radius=size*(.28f+1.46f*rise+.27f*curl+.4f*spray.stem);
                 PlumeShade(core,radius*1.16f,wave.Center.y,.38f*soot,seconds*.38f+wave.Seed,right);
                 Volume(core,radius,baseTint,crown,turnOffset+13,seconds,impact:true);
             }
-            int count=3+Particles/3;
             for (int i=0;i<count;i++)
             {
                 float n=Variation(wave.Seed,i+34);
@@ -2483,16 +2496,16 @@ namespace Siltline
                 top=Color.Lerp(dark,top,.14f+.86f*curl);
                 shade.a=thickness*opacity;
                 top.a=shade.a*(.94f-.17f*rise);
-                if (spray>HalfAlphaStep)
+                if (spray.tip>HalfAlphaStep)
                 {
                     var tip=Color.Lerp(dark,dust,n*.14f);
-                    tip.a=spray;
+                    tip.a=spray.tip;
                     float spread=Mathf.Max(pixel*1.65f,size*(.115f+rise*(.34f+.68f*n)));
                     float phase=n+seconds*.38f;
                     var crest=wave.Jet(fan,rise,false);
                     Ejecta(foot,crest,spread,root,tip,phase);
                     // The low clump breaks off the same rising mass.
-                    if (Particles>=8 && size>pixel*6)
+                    if (splitJets)
                     {
                         Ejecta(Vector3.Lerp(foot,crest,.12f+.15f*n),wave.Jet(fan,rise,true),
                             spread*.78f,root,tip,phase+.41f);
@@ -3023,8 +3036,8 @@ namespace Siltline
                         var face=to+normal*.23f;
                         float radius=(light ? .58f : 1.23f)*Mathf.Sqrt(scale);
                         float heat=after*after;
-                        Puff(face,right*radius*1.9f,up*radius,new Color(5,1.35f,.29f,heat));
-                        Puff(face,right*radius*.74f,up*radius*.84f,new Color(5,4,2.8f,after));
+                        FlashPuff(face,right*radius*1.9f,up*radius,new Color(5,1.35f,.29f,heat));
+                        FlashPuff(face,right*radius*.74f,up*radius*.84f,new Color(5,4,2.8f,after));
                         Illuminate(camera,face+normal*.65f+Vector3.up*.6f,(light ? 49 : 145)*heat);
                     }
                     else if (shot.StruckVehicle<0)
@@ -3114,17 +3127,17 @@ namespace Siltline
             float light=fade*fade;
             var core=tip+axis*(size*.38f);
             var front=core+axis*(size*(1.85f-fade));
-            Puff(front,right*size*2.6f,up*size*2.1f,new Color(4.7f,.55f,.035f,.6f*fade));
+            FlashPuff(front,right*size*2.6f,up*size*2.1f,new Color(4.7f,.55f,.035f,.6f*fade));
             for (int i=0;i<Particles/2;i++)
             {
                 int k=(i*5+seed)%PuffCount;
                 float radius=size*(.47f+.17f*(i%3));
                 var at=front+axis*(size*.39f*(i%3))+puffRight[k]*(size*(1.22f-.53f*fade));
-                Puff(at,puffRight[k]*radius,puffUp[k]*radius,new Color(4.3f,.46f,.04f,.86f*light));
+                FlashPuff(at,puffRight[k]*radius,puffUp[k]*radius,new Color(4.3f,.46f,.04f,.86f*light));
             }
-            Puff(front,right*size,up*size,new Color(5,1.24f,.25f,fade));
-            Puff(core,right*size*.79f,up*size*.79f,new Color(5,3.1f,1.45f,fade));
-            Puff(tip+axis*size*.14f,right*size*.36f,up*size*.36f,new Color(5,4,2.1f,fade));
+            FlashPuff(front,right*size,up*size,new Color(5,1.24f,.25f,fade));
+            FlashPuff(core,right*size*.79f,up*size*.79f,new Color(5,3.1f,1.45f,fade));
+            FlashPuff(tip+axis*size*.14f,right*size*.36f,up*size*.36f,new Color(5,4,2.1f,fade));
         }
 
         // A rocket in flight: a dark body ahead of its motor's flame and glow.
@@ -3171,12 +3184,12 @@ namespace Siltline
             var core=from+along*(size*.58f);
             var front=core+along*(size*(2.9f-1.35f*fade));
             var side=Vector3.Cross(along,toward).normalized;
-            Puff(core,right*size*3.4f,up*size*2.8f,new Color(4.1f,.48f,.04f,.4f*heat));
+            FlashPuff(core,right*size*3.4f,up*size*2.8f,new Color(4.1f,.48f,.04f,.4f*heat));
             Vapour(from-along*size*.5f,side*size*.42f,front+along*size*1.9f,side*size*1.3f,
                 new Color(6,3.5f,.92f,fade),new Color(3.8f,.46f,.04f,.28f*fade));
             var fringe=front+puffRight[k]*size*.42f;
-            Puff(fringe,puffRight[k]*size,puffUp[k]*size*.73f,new Color(4,.51f,.04f,.67f*fade));
-            Puff(core,right*size*1.12f,up*size*.94f,new Color(7,4.4f,1.83f,fade));
+            FlashPuff(fringe,puffRight[k]*size,puffUp[k]*size*.73f,new Color(4,.51f,.04f,.67f*fade));
+            FlashPuff(core,right*size*1.12f,up*size*.94f,new Color(7,4.4f,1.83f,fade));
         }
 
         internal static float ThrowPhase(float tick,int until) =>

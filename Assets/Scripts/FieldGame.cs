@@ -1080,11 +1080,7 @@ namespace Siltline
             else draggedMixer=null;
             // Let Back cancel before claiming a helper that became ready this frame.
             Installer.Tick(Updates,Menu==Panel.Main || Menu==Panel.Updates);
-            if (focused && Menu==Panel.Main)
-            {
-                if (Installer.Error!=null) Act(Action.Updates);
-                else if (Updates.NewsPending) Act(Action.WhatsNew);
-            }
+            if (focused && Menu==Panel.Main && Installer.Error!=null) Act(Action.Updates);
             // Space and a click on the same displayed button mean one toggle.
             if (pauseRequested && wasPaused==Paused) Act(Action.Pause);
             // Recorded before the loading screen returns early, so a long frame
@@ -1527,7 +1523,6 @@ namespace Siltline
                 if (hud.Keys) hud.Press(i);
                 else SelectNumber(i);
             }
-            if (hud.Keys && k[Key.Digit0].wasPressedThisFrame) hud.Press(9);
             ClockKeys(k,ref pauseRequested);
             if (k.nKey.wasPressedThisFrame && !k.altKey.isPressed && CanVisit)
             {

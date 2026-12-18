@@ -115,7 +115,7 @@ namespace Siltline
                     "settings not restored across processes");
 
             phase="settings";
-            Check(hud.FocusedMenuAction==Action.Setup,"title did not start on single player");
+            Check(hud.FocusedMenuAction==Action.Deploy,"title did not start on Play");
             while (hud.FocusedMenuAction!=Action.Options)
             {
                 int before=hud.MenuFocus;
@@ -190,6 +190,12 @@ namespace Siltline
             yield return null;
             Frame(Panel.Main);
             phase="setup";
+            Input(Key.DownArrow);
+            yield return null;
+            Frame(Panel.Main);
+            Check(hud.FocusedMenuAction==Action.Setup,"Change battle is not directly after Play");
+            Input();
+            yield return null;
             // Simultaneous input must not route the old title hit to the new panel.
             Input(Key.Enter,Action.Options);
             yield return null;
@@ -349,13 +355,8 @@ namespace Siltline
                     while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }
                     Frame(Panel.Main);
                     Check(field.Game.Ticks==0,"stale match on return");
-                    Input(Key.Enter);
-                    yield return null;
-                    Frame(Panel.Setup);
-                    Input();
-                    yield return null;
-                    Frame(Panel.Setup);
                     phase="second";
+                    Check(hud.FocusedMenuAction==Action.Deploy,"Play not focused after leaving a match");
                     Input(Key.Enter);
                     yield return null;
                     while (field.Menu==Panel.Loading) { Frame(Panel.Loading); yield return null; }

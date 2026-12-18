@@ -17,7 +17,7 @@ This guide covers **Mac 1.3.1**. Windows and mixed-platform LAN use earlier rule
 
 ## Your first minute
 
-Choose **Learn to play** for a guided Town Control battle. For a custom battle, choose **Single player**, set the rules and select **Deploy**.
+Choose **Learn to play** for a guided Town Control battle. For a custom battle, choose **Single player** on Mac 1.3.1 or **Change battle** in development, set the rules and select **Deploy**.
 
 1. Two squads, a supply truck and an excavator occupy four of your 12 slots. Select both squads. Left-click **West Wells** beside the score to look there. Right-click to send the squads to separate streets.
 2. Hold two of the four blocks with a lead. Each neutral block needs two fit soldiers from the same squad on foot for 20 seconds.

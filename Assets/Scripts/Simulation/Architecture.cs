@@ -4,8 +4,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // Art/streets.py cuts the windows from this same survey. Coordinates are
-    // pairs of x,z on the existing lots, independent of scenery list order.
+    // Art/streets.py cuts each model's windows from these same dimensions.
     [Serializable]
     internal sealed class BuildingPlan
     {
@@ -13,7 +12,6 @@ namespace Siltline
         public float x = 0, z = 0, top = 0, height = 0, display = 0;
         public bool upper = false, terrace = false, sliding = false;
         public Vector2 flue = default;
-        public int[] alder = null, frost = null;
         public float[] SideWindows => lot=="Hangar" ? Architecture.Plans.longSides : Architecture.Plans.shortSides;
         public float Front => x*Architecture.Plans.front;
     }
@@ -118,7 +116,6 @@ namespace Siltline
         static readonly Dictionary<string,BuildingPlan> models=new();
         static readonly Dictionary<string,Masonry> shells=new();
         static readonly Dictionary<string,CoverMesh> scenery=new();
-        static readonly Dictionary<Vector2Int,BuildingPlan> alder=new(), frost=new();
 
         static Architecture()
         {
@@ -136,17 +133,7 @@ namespace Siltline
                     else shells.Add(shell.name,shell);
             }
             else Debug.LogWarning("Masonry survey missing. Shots will use building bounds.");
-            foreach (var plan in Plans.buildings)
-            {
-                models.Add(plan.name,plan);
-                Place(alder,plan.alder,plan);
-                Place(frost,plan.frost,plan);
-            }
-        }
-
-        static void Place(Dictionary<Vector2Int,BuildingPlan> street,int[] plots,BuildingPlan plan)
-        {
-            for (int i=0;i<plots.Length;i+=2) street.Add(new Vector2Int(plots[i],plots[i+1]),plan);
+            foreach (var plan in Plans.buildings) models.Add(plan.name,plan);
         }
 
         internal static BuildingPlan Find(string model) =>
@@ -164,17 +151,6 @@ namespace Siltline
             if (scenery.TryGetValue(key,out var cover)) return cover;
             var roof=FieldView.ConstructionKit.CommandSurvey(faction);
             return scenery[key]=new CoverMesh(roof,Cover(model));
-        }
-
-        internal static void Populate(Vale map)
-        {
-            var plots=map.Winter ? frost : alder;
-            foreach (ref var p in map.props.AsSpan())
-            {
-                if (p.model is not ("Farm" or "Mill" or "Barn" or "Hangar")) continue;
-                if (plots.TryGetValue(Vector2Int.RoundToInt(p.Point),out var plan) && plan.lot==p.model)
-                    p.model=plan.name;
-            }
         }
     }
 }
