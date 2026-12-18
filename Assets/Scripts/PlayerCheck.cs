@@ -1313,6 +1313,7 @@ namespace Siltline
                     Point(mouse,pointer);
                     yield return null;
                 }
+                yield return Click(mouse,hud.ControlCenter(Action.Build));
                 var chartCenter=hud.ControlCenter(Action.Map);
                 yield return Click(mouse,hud.ControlCenter(Action.Recruit));
                 Require(hud.Keys && hud.Tab==2 && !hud.HasPanelControl(Action.Tab,0) && !hud.HasPanelControl(Action.Tab,4)
@@ -1352,7 +1353,7 @@ namespace Siltline
                 var narrowRecruit=hud.ControlCenter(Action.Recruit);
                 foreach (var (tab,vehicles) in new[] {
                     (4,new[]{Role.Hauler,Role.Ambulance}),
-                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden}) })
+                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}) })
                 {
                     if (tab==4) yield return Click(mouse,hud.ControlCenter(Action.Support));
                     else
@@ -4876,13 +4877,17 @@ namespace Siltline
             Require(works.Count==pending+1 && works[pending].Type==Works.Trench ? null : "Joined stroke refused");
             var spur=works[pending];
             Point(mouse,new Vector2(8,24));
-            for (int i=0;i<60*12 && spur.Dug<3;i++)
+            // The excavator has to travel back from the far end of the previous cut.
+            field.Act(Action.Speed,FieldGame.MaxSpeed);
+            for (int i=0;i<60*30 && spur.Dug<3;i++)
             {
                 yield return null;
                 if (stroke!=null) yield return stroke.Record();
             }
+            field.Act(Action.Speed,speed);
             int partial=spur.Dug;
-            Require(partial>=3 && partial<spur.Length ? null : "No intermediate cut to cancel");
+            Require(partial>=3 && partial<spur.Length ? null :
+                $"No intermediate cut to cancel at {partial}/{spur.Length} m, {game.ExcavatorStatus(spur)}");
             game.Cancel(spur);
             for (int i=0;i<40;i++) game.Tick();
             yield return null;
@@ -8442,7 +8447,8 @@ namespace Siltline
             var hidden=game.Groups[game.StageCheck(1,Role.Hauler,patch).Id];
             IEnumerator Dock(int side)
             {
-                field.Rig.Frame(home.Position-axis*(side<0 ? 28*lens.aspect*.31f : 0),28);
+                // Put the base on the opposite side of each dock, including narrow captures.
+                field.Rig.Frame(home.Position+axis*(side*28*lens.aspect*.31f),28);
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 yield return posed;
@@ -8457,7 +8463,8 @@ namespace Siltline
                 yield return null;
                 yield return posed;
                 var at=lens.WorldToScreenPoint(field.View.Anchor(hidden));
-                Require(hud.Station==home && !hud.Exposed(at) ? null : "Truck missed station edge "+side);
+                Require(hud.Station==home && !hud.Exposed(at) ? null :
+                    $"Truck at {at} missed station edge {side}, station {hud.Station?.Name}, lens {lens.pixelRect}");
                 var edge=new Vector2(side<0 ? 4 : lens.pixelWidth-4,at.y-48);
                 var inside=new Vector2(lens.pixelWidth*.5f,at.y+48);
                 yield return Drag(mouse,edge,inside);
