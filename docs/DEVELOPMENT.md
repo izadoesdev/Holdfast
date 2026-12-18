@@ -185,9 +185,9 @@ for a full copy. A local installation error leaves the verified download
 ready to try again.
 **Install and restart** checks the package again, backs up the current game
 and starts the new version. Back cancels preparation.
-Every computer in a LAN game needs the same build. Mac 1.3.1 rejects the
-redirect from the former repository address. Mac versions through 1.3.1
-and copies without the Updates menu need one manual upgrade from the
+Every computer in a LAN game needs the same desktop version. Mac 1.3.1 and
+Windows 1.2.0 reject the redirect from the former repository address.
+Those versions and earlier ones need one manual upgrade from the
 [releases page](https://github.com/izadoesdev/Holdfast/releases/latest).
 
 ## Platform releases

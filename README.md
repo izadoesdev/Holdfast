@@ -8,11 +8,12 @@ Take streets, dig trenches and keep squads supplied in solo RTS battles or LAN w
 
 ## Play
 
-This guide covers **Mac 1.4.0**. Windows and mixed-platform LAN use earlier rules.
+**Holdfast 1.4.0** is available for Mac, Windows and desktop browsers. Use 1.4.0 on every Mac and Windows computer in a LAN match.
 
 - **Mac** — [Download Holdfast 1.4.0 for Mac](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization.
-- **Mac updates through 1.3.1** — Check the [releases page](https://github.com/izadoesdev/Holdfast/releases/latest) for a newer version. Quit Holdfast and use the new disk image to replace your copy. These versions cannot find updates in the game.
-- **Windows or mixed Mac and Windows LAN** — [Download 1.2.0](https://github.com/izadoesdev/Holdfast/releases/tag/v1.2.0) on every computer. [Installation and update help](MANUAL.md#desktop-updates) lists the older executable names.
+- **Windows x64** — Run the [installer](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Windows.exe) in a new folder or extract the [portable ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-windows.zip) and open **Siltline.exe**.
+- **Web** — Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and [start its local server](Tools/Web-README.md). Solo play requires WebGL 2 and WebAssembly.
+- **Upgrading from an older desktop release** — [Install 1.4.0 manually once](MANUAL.md#desktop-updates). Older versions cannot follow the move to the new GitHub address.
 - **From source** — Open the project in Unity **6000.7.0f1**, load [the game scene](Assets/Scenes/LowWater.unity) and press Play. Imported art is included. On a configured development Mac, **Play Holdfast** opens `Builds/Local/Holdfast.app`.
 
 ## Your first minute

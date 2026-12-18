@@ -2,7 +2,7 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers [Holdfast 1.4.0 for Mac](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
+This manual covers [Holdfast 1.4.0 for Mac, Windows and Web](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
 
 | I want to… | Start here |
 | --- | --- |
@@ -27,9 +27,11 @@ four desktop players on the same build.
 
 **Mac 1.4.0** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy. Use **Updates** for future versions.
 
-**Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Holdfast/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac.
+**Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. Install 1.4.0 manually if you have 1.2.0 or earlier.
 
-For browser play, follow the [web instructions](Tools/Web-README.md).
+**LAN** — Use 1.4.0 on every Mac and Windows computer in the match.
+
+**Web** — Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and follow the [web instructions](Tools/Web-README.md). The browser build supports solo play. Download a new ZIP for each release.
 
 **Updates** — When a new version is available, the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready.
 You can leave the menu while the download continues, or pause and resume it
