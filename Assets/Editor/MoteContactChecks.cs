@@ -221,6 +221,10 @@ namespace Siltline.Editor
             Check(end.magnitude<.0001f && tilt.magnitude>end.magnitude && tilt.magnitude<.03f &&
                 broad.magnitude>.17f && Mathf.Abs(Vector3.Dot(plume,broad))<.0001f,
                 "a foreshortened jet drew a wide sliver or lost its side profile");
+            Check(FieldEffects.SprayDensity(plume,tilt)<FieldEffects.SprayDensity(plume,broad) &&
+                FieldEffects.SprayDensity(plume,broad*.4f)<FieldEffects.SprayDensity(plume,broad) &&
+                FieldEffects.SprayDensity(plume,across*plume.magnitude*.2f)==1,
+                "a narrow jet stayed opaque or a broad clump lost density");
             for (int i=0;i<16;i++)
             {
                 var spin=Quaternion.AngleAxis(i*22.5f,Vector3.forward)*Vector3.right;
@@ -318,6 +322,12 @@ namespace Siltline.Editor
                     "a pivot left the contact at the previous corner");
                 rig.FacingStep=Vector2.zero;
                 Check(!rig.Rolling && rig.PatchStep(corner.x,corner.z)==Vector2.zero,"a stopped wheel still swept the ground");
+                float street=FieldEffects.TrackDust(1,6,true,Color.clear);
+                Check(street>FieldEffects.TrackDust(1,1,true,Color.clear) &&
+                    street==FieldEffects.TrackDust(1,-6,true,Color.clear) &&
+                    street<FieldEffects.TrackDust(1,6,false,Color.clear) &&
+                    FieldEffects.TrackDust(1,6,true,Color.green)==0 && FieldEffects.TrackDust(0,6,false,Color.clear)==0,
+                    "dust ignored the road, wet ground, reversing or a stopped wheel");
             }
             finally { UnityEngine.Object.DestroyImmediate(copy); }
         }
@@ -434,8 +444,11 @@ namespace Siltline.Editor
                   Mathf.Abs(settled.y-1.55f)<.001f,"bounce lost lift, friction, or radius");
             Check(Dry(dry.Stop+1)==settled && Dry((dry.Hit+dry.Stop)*.5f)==midpoint &&
                   Dry(.1f)==start+speed*.1f-Vector3.up*(.005f*g),"settled chip moved or rewinding changed the arc");
+            Check(!dry.Settled(dry.Hit,out _) && dry.Settled(dry.Stop,out var markAt) && markAt==settled &&
+                  dry.Settled(dry.Stop+1,out var skipped) && skipped==markAt,
+                  "fragment left a mark before its last bounce or away from its landing");
             var shortFlight=Drop(start,speed,.08f);
-            Check(float.IsPositiveInfinity(shortFlight.Hit) && shortFlight.Normal==Vector3.up,
+            Check(float.IsPositiveInfinity(shortFlight.Hit) && shortFlight.Normal==Vector3.up && !shortFlight.Settled(1,out _),
                 "a short spark hit or tilted toward a surface after expiry");
 
             var metal=new FieldEffects.TumblingPiece(map,surface,start,speed,.64f);

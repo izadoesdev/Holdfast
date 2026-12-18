@@ -24,7 +24,7 @@ namespace Siltline
     {
         public string name = null;
         public float[] intact = null, damaged = null, floors = null, rooms = null, bags = null, boards = null;
-        public int[] vertices = null, faces = null;
+        public int[] vertices = null, faces = null, impact = null;
 
         // Shell.lay_upper emits left, right, front and rear slabs after the foundation.
         internal Rect Stairwell => Rect.MinMaxRect(floors[9],floors[23],floors[12],floors[26]);
@@ -36,10 +36,12 @@ namespace Siltline
     {
         internal readonly (Vector3 low,Vector3 high,int next,int first,int end)[] Nodes;
         internal readonly (Vector3 a,Vector3 b,Vector3 c,Vector3 normal)[] Triangles;
-        internal Vector3 Low => Nodes[0].low;
-        internal Vector3 High => Nodes[0].high;
+        internal readonly Vector3 Low,High;
+        internal readonly CoverMesh Shell;
+        readonly int[] impact;
+        internal CoverMaterial Material(int face) => impact==null ? CoverMaterial.None : (CoverMaterial)impact[face];
 
-        internal CoverMesh(Masonry model)
+        internal CoverMesh(Masonry model,CoverMesh shell=null)
         {
             var v=model.vertices;
             Vector3 Vertex(int i)
@@ -80,6 +82,10 @@ namespace Siltline
             }
             Build(0,Triangles.Length);
             Nodes=nodes.ToArray();
+            if (model.impact is {Length:>0}) impact=model.impact;
+            Shell=shell;
+            Low=shell==null ? Nodes[0].low : Vector3.Min(shell.Low,Nodes[0].low);
+            High=shell==null ? Nodes[0].high : Vector3.Max(shell.High,Nodes[0].high);
         }
     }
 
@@ -136,6 +142,16 @@ namespace Siltline
         internal static Masonry Shell(string model) => shells.TryGetValue(model,out var shell) ? shell : null;
         internal static CoverMesh Cover(string model) => scenery.TryGetValue(model,out var mesh) ? mesh : null;
         internal static CoverMesh Cover(Vale.Prop prop) => Cover(string.IsNullOrEmpty(prop.variety) ? prop.model : prop.variety);
+
+        internal static CoverMesh ServiceCover(string model,Faction faction)
+        {
+            if (model!="Command") return Cover(model);
+            // Two armies share the tent but build different roofs above it.
+            string key=faction==Faction.Union ? "UnionCommand" : "FrontierCommand";
+            if (scenery.TryGetValue(key,out var cover)) return cover;
+            var roof=FieldView.ConstructionKit.CommandSurvey(faction);
+            return scenery[key]=new CoverMesh(roof,Cover(model));
+        }
 
         internal static void Populate(Vale map)
         {

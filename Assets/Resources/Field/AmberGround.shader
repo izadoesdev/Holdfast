@@ -220,6 +220,7 @@ Shader "Siltline/Amber ground"
                     }
                 }
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
+                sun.shadowAttenuation = lerp(sun.shadowAttenuation,1,GetMainLightShadowFade(i.world));
                 sun.color *= SampleMainLightCookie(i.world);
                 half diffuse = saturate(dot(sun.direction, n)) * sun.shadowAttenuation;
                 // Past real-time shadow range, sample the lower and upper

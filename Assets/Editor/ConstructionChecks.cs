@@ -51,6 +51,19 @@ namespace Siltline.Editor
                 flags.Count==3 && flags[0] && !flags[1] && flags[2] &&
                 game.Commission(Works.Trench,start,invalid,0)==error && force.Works.Count==0,
                 "a blocked middle segment hid the rest of the preview or left work behind");
+            var hits=new List<(int leg,Vector2 point)>();
+            var approach=new List<Vector2> { bend+Vector2.up*8,bend,start };
+            var blocker=new Assignment { Type=Works.MGNest,Side=force.Side,Start=bend,End=bend };
+            force.AddWork(blocker);
+            // The 3.05 m clearance excludes the 3.2 m sample and catches the next one at 2.4 m.
+            Require(game.InspectLine(Works.Trench,approach,flags,hits)!=null && hits.Count==2 &&
+                hits[0].leg==1 && hits[0].point==bend+Vector2.up*2.4f && hits[1].leg==2 && hits[1].point==bend,
+                "trench preview missed the first obstruction on the approach or at the turn");
+            game.Cancel(blocker);
+            Require(game.InspectLine(Works.Trench,approach,flags,hits)==null && hits.Count==0,
+                "cancelling a planned nest left an obstruction on the same stroke");
+            Require(game.InspectLine(Works.Trench,new List<Vector2> { start,start+Vector2.right },flags,hits)!=null &&
+                hits.Count==0,"short trench draft invented a ground obstruction");
             foreach (var shape in new[]{TrenchShape.Straight,TrenchShape.Zigzag,TrenchShape.Drawn})
             {
                 Require(game.PlanLine(force,Works.Trench,stroke,out trace,out _,out _,shape:shape)==null &&

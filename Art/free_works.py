@@ -14,6 +14,7 @@ def yard(name,w,d,material="wood"):
 
 def pennant(m,x,y,z,w):
     m.pipe((x,0,z),(x,y+.08,z),.049,"steel",.029,n=7)
+    first=len(m.faces)
     # Cut the three stripes into the cloth so both faces follow the same folds.
     for s in SIDES:
         for i in range(11):
@@ -26,6 +27,7 @@ def pennant(m,x,y,z,w):
                 for j in range(7):
                     k=a+j
                     m.face((k-8,k,k+1,k-7)[::s],"white" if j%2 else "amber")
+    m.banner=range(first,len(m.faces))
 
 
 def table(m,x,z):

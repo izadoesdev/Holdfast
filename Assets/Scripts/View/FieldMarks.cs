@@ -94,10 +94,17 @@ namespace Siltline
             return point.World(y+.065f);
         }
 
-        void Band(Vector2 a, Vector2 b, float width, Color color, bool fill=false)
+        void Band(Vector2 a, Vector2 b, float width, Color color, bool fill=false, bool ring=false)
         {
             Vector2 edge = Vector2.Perpendicular(b-a).normalized * (width*.5f);
-            Vector3 Lift(Vector2 point) => fill ? Drape(point) : point.World(field.Elevation(point)+.112f);
+            Vector3 Lift(Vector2 point)
+            {
+                if (fill) return Drape(point);
+                float height=field.Elevation(point)+.112f;
+                // The cut brush can fall below the inner bank triangles. Keep the existing lift over the crest.
+                if (ring && field.CutWeight(point)>0) height=Mathf.Max(height,Drape(point).y);
+                return point.World(height);
+            }
             Quad(Lift(a-edge), Lift(a+edge), Lift(b+edge), Lift(b-edge), color, fill);
         }
 
@@ -201,7 +208,7 @@ namespace Siltline
                 for (int i = 1; i < directions.Length; ++i)
                 {
                     Vector2 next = center + directions[i]*radius;
-                    if (gap == 0 || i % gap != 0) Band(last, next, width, color);
+                    if (gap == 0 || i % gap != 0) Band(last, next, width, color, ring:true);
                     last = next;
                 }
             }
@@ -429,6 +436,7 @@ namespace Siltline
         void Ribbon(List<Vector2> path,Blueprint plan,Color color,Assignment job=null)
         {
             bool preview=job==null;
+            bool inspected=preview && path==play.PreviewRoute;
             bool trench=plan.Type==Works.Trench;
             float finished=preview ? 0 : trench ? job.Dug : job.VisibleMetres;
             float advancing=trench && !preview && !job.Stalled ? job.Metres-finished : 0;
@@ -446,7 +454,7 @@ namespace Siltline
                 float clip=finished/length;
                 a=Vector2.Lerp(a,b,clip);
                 finished=0;
-                var tint=preview && path==play.PreviewRoute ? PreviewColor(i) : color;
+                var tint=inspected ? PreviewColor(i) : color;
                 if (distant)
                 {
                     // A gap narrower than the keylines shimmers at map scale.
@@ -460,7 +468,6 @@ namespace Siltline
                     var wash=tint;
                     wash.a=trench ? .58f : .32f;
                     Strip(a,b,start,edge,-1,1,wash,4);
-                    if (tint==risk && (i==1 || PreviewColor(i-1)!=risk)) Blocked((a+b)*.5f);
                 }
                 // Keep the same two rails right up to the excavated metre.
                 // The pale lead advances with work between cuts.
@@ -476,6 +483,16 @@ namespace Siltline
                     start=side;
                 }
                 Rails(a,b,start,edge,tint);
+            }
+            if (inspected && !distant)
+            {
+                int previousLeg=-1;
+                foreach (var (leg,point) in play.View.LineObstructions)
+                {
+                    // Adjacent legs sample the shared vertex twice. Mark each entry into blocked ground once.
+                    if (leg!=previousLeg+1 || point!=path[leg-1]) Blocked(point);
+                    previousLeg=leg;
+                }
             }
 
             void Rails(Vector2 a,Vector2 b,Vector2 start,Vector2 edge,Color tint)

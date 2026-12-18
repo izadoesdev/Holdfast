@@ -365,18 +365,18 @@ namespace Siltline
                     // The freight road passes the hall. Infantry approach through the south gate.
                     var truck=battle.StageCheck(1,Role.Hauler,crossing+new Vector2(-22,-1));
                     var foot=battle.StageCheck(1,Role.Line,crossing+new Vector2(2,-11));
-                    // Let the arriving squads light their street before the camera rolls.
                     int staged=battle.Ticks;
                     for (int i=0;i<60 && battle.Ticks==staged;i++) yield return null;
                     Require(battle.Ticks>staged ? null : "Salt Market clock did not start");
-                    field.Act(Action.Pause);
-                    yield return SettleSurvey(field);
-                    field.Act(Action.Pause);
                     var start=truck.Position;
                     Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) ? null : "Freight road blocked");
                     // Start the tracking shot on actual movement, after the driver's radio delay.
                     for (int i=0;i<360 && truck.Position.x<start.x+.5f;i++) yield return null;
                     Require(truck.Position.x>=start.x+.5f ? null : $"Market truck never departed {start}");
+                    // The driver's first report can arrive after the opening survey.
+                    field.Act(Action.Pause);
+                    yield return SettleSurvey(field);
+                    field.Act(Action.Pause);
                     Require(battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ? null : "South gate blocked");
                     Time.captureFramerate=30;
                     market.StartSound();
@@ -4792,6 +4792,7 @@ namespace Siltline
             var anchor=field.WorldMouse;
             var along=new System.Collections.Generic.List<float>();
             var banks=new System.Collections.Generic.List<Vector2>();
+            bool shortDraft=false;
             void CheckBanks(System.Collections.Generic.List<Vector2> path)
             {
                 float half=Blueprint.Of(Works.Trench).Radius;
@@ -4813,14 +4814,16 @@ namespace Siltline
                 {
                     Point(mouse,Vector2.Lerp(from,to,i/(float)frames),left:held);
                     yield return null;
+                    if (!held && field.PreviewLength==3 && field.PreviewMetres<3 && field.Invalid!=null)
+                        shortDraft=true;
                     if (held && field.PreviewRoute is { Count: >1 } route) CheckBanks(route);
                     if (stroke!=null) yield return stroke.Record();
                 }
             }
             yield return Draw(start,corner,false);
-            Require(field.Linking && group.Issued==order && field.PreviewLength>0 && field.Invalid==null &&
+            Require(shortDraft && field.Linking && group.Issued==order && field.PreviewMetres>=3 && field.Invalid==null &&
                 field.From.Point==anchor && !field.From.Attached && game.Map.CutWeight(anchor)==0 ?
-                null : $"Trench anchor lost at {anchor}: {field.Invalid}");
+                null : $"Trench anchor {anchor}, short draft rejected={shortDraft}, {field.PreviewMetres:F2} m: {field.Invalid}");
             Save(lens,target,"TrenchAnchor");
             Point(mouse,corner,left:true);
             yield return null;
@@ -4878,6 +4881,8 @@ namespace Siltline
                 if (halfway || trench.Progress<.5f) continue;
                 Require(trench.Dug>0 && trench.Dug<trench.Length && game.Map.Cuts.Skip(cuts).Any(c=>
                     (c.b-trench.Along(trench.Dug)).sqrMagnitude<.0001f) ? null : "Cut and order frontier diverged");
+                var badge=hud.ControlCenter(Action.WorkSite,trench.Ticket);
+                Require(hud.Hit(badge,out _)==(Action.WorkSite,trench.Ticket) ? null : "Trench progress badge is covered");
                 Save(lens,target,"TrenchBendHalf");
                 halfway=true;
             }
@@ -5791,6 +5796,31 @@ namespace Siltline
             }
             yield return Recording("SteelCover",156,0,lens,target,Incoming,film);
             Require(!pending.Hit && tank.Injuries==injuries+1 ? null : "Missing shot through steel");
+
+            // Look through the lane beside the tent, then hit canvas and the metal office.
+            using var baseFilm=DetailFilm.Open(lens,target,"BaseCover");
+            var camp=game.Company.Sites[0];
+            var turn=Quaternion.Euler(0,camp.Yaw,0);
+            Vector3 Yard(float x,float z) => camp.Position.World(game.Map.Natural(camp.Position)+2.2f)+
+                turn*new Vector3(-x,0,z)*camp.Plan.Scale;
+            field.SetPhase(200);
+            field.Rig.Frame(camp.Position,10);
+            yield return SettleSurvey(field);
+            Require(ShotPath.First(game.Map,Yard(2.5f,-5),Yard(2.5f,5)).Passed ? null : "Blocked office gap");
+            frame=0;
+            void YardFire()
+            {
+                int i=frame++;
+                if (i is not (12 or 18 or 60 or 66)) return;
+                bool metal=i>=60 || game.Company.Faction==Faction.FreeTowns;
+                float x=metal ? 4.1f : 0;
+                var from=Yard(x,-11);
+                var hit=ShotPath.First(game.Map,from,Yard(x,5));
+                Require(hit.Ground && hit.Material==(metal ? CoverMaterial.Metal : CoverMaterial.Fabric) ?
+                    null : $"Yard shot hit {hit.Material} at {hit.Point} from {from}");
+                game.AudioCheckShot(from,hit.Point,Weapon.Rifle,hit);
+            }
+            yield return Recording("BaseCover",108,0,lens,target,YardFire,baseFilm);
         }
 
         static IEnumerator Armor(FieldGame field,Camera lens,RenderTexture target,bool film,bool distant=false)
@@ -9274,9 +9304,9 @@ namespace Siltline
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
 
-        internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound)
+        internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound,ShotPath? path=null)
         {
-            var shot=new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground);
+            var shot=new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground,path:path);
             shots.Add(shot);
             AllShots?.Add(shot);
         }

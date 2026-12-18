@@ -4,10 +4,10 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
-        // One independent run. Work in the longitudinal (Z, Y) plane of the hull.
+        // One independent run in the longitudinal (Z, Y) plane of the running gear.
         internal sealed class TrackRun
         {
-            readonly Transform drive,idler;
+            readonly Transform frame,drive,idler;
             readonly Transform[] arms,wheels,shoes;
             readonly Vector3[] pins;
             readonly float[] spans;
@@ -17,14 +17,22 @@ namespace Siltline
                 public float Angle,Radius,Line;
             }
             readonly Guide[] path;
-            readonly float x,pitch,stroke;
-            public readonly float Radius,Length;
+            readonly float x,pitch;
+            public readonly float Radius,Length,Stroke;
+            public Transform Belt => shoes[0];
 
-            public TrackRun(Transform body,string asset,string side,int count,int links,float pitch,float stroke)
+            public TrackRun(Transform frame,string asset,string side,int count,int links,float pitch,float stroke)
             {
-                Transform Part(string name) => body.Find(asset+"_"+name+"_Detail");
+                this.frame=frame;
+                var body=frame.parent;
+                Transform Part(string name)
+                {
+                    var part=body.Find(asset+"_"+name+"_Detail");
+                    part.SetParent(frame,false);
+                    return part;
+                }
                 this.pitch=pitch;
-                this.stroke=stroke;
+                Stroke=stroke;
                 drive=Part("Drive"+side);
                 idler=Part("Idler"+side);
                 x=drive.localPosition.x;
@@ -50,18 +58,18 @@ namespace Siltline
 
             internal void Suspend(int i,float lift)
             {
-                lift=Mathf.Clamp(lift,-stroke,stroke);
+                lift=Mathf.Clamp(lift,-Stroke,Stroke);
                 float reach=Mathf.Sqrt(spans[i]*spans[i]-lift*lift);
                 arms[i].localRotation=Quaternion.Euler(-Mathf.Atan2(lift,reach)*Mathf.Rad2Deg,0,0);
                 wheels[i].localPosition=pins[i]+new Vector3(0,lift,reach);
             }
 
-            public void Seat(Battlefield map,Transform body)
+            public void Seat(Battlefield map)
             {
-                var up=body.up;
+                var up=frame.up;
                 for (int i=0;i<wheels.Length;i++)
                 {
-                    var patch=body.TransformPoint(x,0,pins[i].z+spans[i]);
+                    var patch=frame.TransformPoint(x,0,pins[i].z+spans[i]);
                     Suspend(i,(Footing.Surface(map,patch.Ground())-patch.y)/up.y);
                 }
             }

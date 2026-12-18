@@ -1021,11 +1021,17 @@ namespace Siltline.Editor
                 lens.orthographicSize=8;
                 Frame(farm.Center);
                 var survivorRig=BodyAt(view.Member(group,survivor.Slot));
+                Check(Mathf.Abs(survivorRig.position.y-floor)<.15f,
+                    $"relief stayed at {survivorRig.position.y} after climbing to the roof at {floor}");
                 var hipsAfterFall=Array.Find(survivorRig.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                var beforeFall=hipsAfterFall.position;
                 survivor.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
                 Frame(farm.Center);
-                Check(survivor.Health==Condition.Unable && survivor.Inside && hipsAfterFall.position.y>=floor-.15f,
-                    "injury ejected a living casualty");
+                Check(survivor.Health==Condition.Unable && survivor.Inside,
+                    $"injury ejected casualty {survivor.Key}, {survivor.Health}, inside {survivor.Inside}");
+                Check(hipsAfterFall.position.y>=floor-.15f,
+                    $"casualty {survivor.Key} hips {beforeFall} to {hipsAfterFall.position} below roof {floor}, "+
+                    $"lift {survivor.Lift}, rig {survivorRig.position}, anchor {view.Member(group,survivor.Slot)}");
                 survivor.Eject(game.Map,entryTick);
                 outside=survivor.Position.World(game.Map.Elevation(survivor.Position));
                 Frame(survivor.Position,0);
@@ -2139,6 +2145,65 @@ namespace Siltline.Editor
                         view.LaunchPoint(reverse,null,out var flash)==frozen && Vector2.Dot(flash.Ground()-spot,lane)>.4f,
                         $"rifle, grips or flash missed the reversed shot at frame {i}");
                 }
+                var barrel=FieldView.PropTip(Role.Line,gun);
+                var lowLine=barrel-Vector3.up*.2f-lane.World(0)*.3f;
+                Shot AnchoredRifle(float distance) => new Shot(lowLine,lowLine+lane.World(0)*distance,
+                    reverse.Side,reverse.Tick,false,true,Weapon.Rifle,Strike.Wall,reverse.Shooter,
+                    slot:reverse.Slot,path:new ShotPath { Anchored=true });
+                var anchored=AnchoredRifle(12);
+                Check(view.LaunchPoint(anchored,null,out var anchoredFlash)==view.LaunchPoint(anchored) &&
+                    anchoredFlash==barrel && view.LaunchPoint(anchored)!=barrel,
+                    "distant cover pulled a clear flash off the recoiling rifle or moved its tracer");
+                view.LaunchPoint(AnchoredRifle(.1f),null,out var earlyWall);
+                Check(earlyWall==lowLine,"a flash reached beyond a point-blank obstruction");
+
+                // Two crews in the same view exchange which tube is laid during a paused zoom.
+                var battery=center+Vector2.down*40;
+                var crews=new[]{game.StageCheck(1,Role.Mortar,battery+Vector2.left*4),
+                    game.StageCheck(-1,Role.Mortar,battery+Vector2.right*4)};
+                view.RevealEnemies=true;
+                void CheckPacks(Section laid)
+                {
+                    game.AllEmplacements.Clear();
+                    foreach (var crew in crews)
+                    {
+                        crew.Baseplate=crew.Leader.Position+Vector2.up;
+                        crew.Lay=Vector2.up;
+                        game.AllEmplacements.Add(new Emplacement(crew,0,crew==laid));
+                    }
+                    Frame(battery,0);
+                    foreach (var crew in crews)
+                    foreach (var p in crew.People)
+                    {
+                        Vector3 at;
+                        if (crew.Side==game.Viewer) at=view.Member(game.Groups[crew.Id],p.Slot);
+                        else Check(view.DisplayedAlpha(p.Key,out at)>0,"missing mortar contact");
+                        var issued=new FieldView.Individual(p.Key,p.Kit);
+                        var skins=BodyAt(at).GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                        Check(skins.Length==2,"missing mortar skin");
+                        foreach (var skin in skins)
+                        {
+                            float Weight(string name) => skin.GetBlendShapeWeight(FieldView.Individual.Shape(skin.sharedMesh,name));
+                            int pack=0;
+                            for (int i=1;i<=5;i++)
+                            {
+                                float weight=Weight("Pack"+i);
+                                if (weight==0) continue;
+                                Check(pack==0 && weight==100,"overlapping or partial mortar packs");
+                                pack=i;
+                            }
+                            Check(crew==laid && p.Slot<2 ? pack is 2 or 5 : pack==issued.Pack,
+                                $"{skin.name} wrong mortar pack {pack} on slot {p.Slot}");
+                            Check(issued.Item==Special.None || Weight("Special"+(int)issued.Item)==100,"lost personal kit");
+                        }
+                    }
+                }
+                CheckPacks(crews[0]);
+                lens.orthographicSize=50;
+                Frame(battery,0);
+                lens.orthographicSize=8;
+                CheckPacks(crews[1]);
+                CheckPacks(null);
             }
             finally
             {

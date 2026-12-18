@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum CoverMaterial : byte { None, Timber, Stone, Metal }
+    internal enum CoverMaterial : byte { None, Timber, Stone, Metal, Fabric }
 
     // One segment in the building's mirrored model frame. The closest solid
     // wins even when the map lists a farther house or the far wall first.
@@ -15,7 +15,7 @@ namespace Siltline
         internal Vector3 Normal, Point, Bend;
         internal const float BunkerBack=1.68f, BunkerFace=1.795f;
         internal Person Contact;
-        internal bool Anchored, Ground, Outside;
+        internal bool Anchored, Ground, Outside, SkipServices;
         internal bool Hull => Contact!=null && !Contact.Team.Stats.Human;
         internal bool Blocked => Wall!=null || Ground;
         internal bool Passed => !Blocked && Contact==null;
@@ -104,9 +104,9 @@ namespace Siltline
         }
 
         internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,
-            List<Structure> candidates=null,List<Person> hulls=null)
+            List<Structure> candidates=null,List<Person> hulls=null,bool skipServices=false)
         {
-            var path=new ShotPath { Time=1, Point=to, Bend=bend };
+            var path=new ShotPath { Time=1, Point=to, Bend=bend, SkipServices=skipServices };
             if (hulls!=null)
                 foreach (var vehicle in hulls) path.CheckHull(map,vehicle,from,to);
             path.Find(map,from,to,candidates ?? map.ShotCandidates(from.Ground(),to.Ground()),from,to);
@@ -115,6 +115,10 @@ namespace Siltline
 
         internal static ShotPath First(Battlefield map,Vector3 from,Vector3 to,bool rocket=false,List<Structure> candidates=null) =>
             Toss(map,from,to,rocket ? Arc(to-from) : default,candidates);
+
+        // The view tests services against the last report, even if the real site has fallen.
+        internal static ShotPath Pick(Battlefield map,Vector3 from,Vector3 to) =>
+            Toss(map,from,to,default,skipServices:true);
 
         // Keep the launch curve. Only the part ahead of the round can hit a
         // rebuilt wall. A vacated aim point can be passed on that same curve.
@@ -217,12 +221,15 @@ namespace Siltline
             // Bound the curve about its chord in all three local axes. A
             // pitched obstacle sees some of the vertical lift along its length.
             var margin=Vector3.one*.0002f+Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
-            bool hit=Faces(shape.Mesh,margin);
+            // A command canopy shares the shell below it. Keep the nearer face across both.
+            var mesh=shape.Mesh;
+            bool hit=mesh.Shell!=null && Faces(mesh.Shell,margin);
+            if (!hit || !anyHit) hit|=Faces(mesh,margin);
             Bend=curve;
             if (hit && !anyHit)
             {
                 Normal=shape.Normal(Normal);
-                Material=shape.Material;
+                if (Material==CoverMaterial.None) Material=shape.Material;
             }
             return hit;
         }
@@ -277,6 +284,7 @@ namespace Siltline
                     else if (Panel(null,face.a,face.b,face.c,face.c,normal:face.normal))
                     {
                         if (anyHit) return true;
+                        Material=mesh.Material(i);
                         hit=true;
                     }
                 }

@@ -381,7 +381,8 @@ namespace Siltline.Editor
             var rival=new Force(-1,map.Opposite,"Rival",0);
             rival.Sites.Add(site);
             var forces=new[]{rival};
-            map.BlockRect(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth);
+            map.BlockRect(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,footprint:true);
+            map.AddService(site,rival.Faction);
             int traces=map.SightTraces,revision=map.SightRevision;
             hidden.Refresh(forces,1);
             Check(look.Sees(map,point,subject.Team.Stats.Eye,survey:hidden),"unreported base cast a sight shadow");

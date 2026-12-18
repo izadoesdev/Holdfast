@@ -104,8 +104,28 @@ def generator(m, x, z, turn=0):
     d.tube([at(-.72,.3,0),at(-1.0,.05,.2),at(-1.5,.03,.5)],.02,"coal",5)
 
 
+class SiteModel(FieldModel):
+    def __init__(self,name):
+        super().__init__(name,ATLAS)
+        self.impact=[]
+
+    def face(self,ids,tile,uv=None):
+        super().face(ids,tile,uv)
+        # CoverMaterial. The same swatch paints tent markings and the council bus.
+        if tile in ("crete","gravel","earth","sod"):
+            kind=2
+        elif tile in ("canvas","rope","web","bag","tarp","flap","canvasroll","rubber","tire") or (
+                tile in ("cream","aid","team") and self.name in ("Command","Clinic")):
+            kind=4
+        elif tile in ("plank","wood","log","crate"):
+            kind=1
+        else:
+            kind=3
+        self.impact.append(kind)
+
+
 def site(name,w,d,material="wood"):
-    m = FieldModel(name,ATLAS)
+    m = SiteModel(name)
     pad = m.joint("Site",(0,0,0))
     frame = m.joint("Frame",(0,0,0))
     pad.block((0,.013,0),(w,.026,d),"earth",min(w,d)*.056,top="gravel")
@@ -139,6 +159,7 @@ def site(name,w,d,material="wood"):
 def flag(m, x, y, z, width):
     m.pipe((x,0,z),(x,y+.11,z),.053,"alloy",.032,n=8)
     m.bulb((x,y+.118,z),(.075,.075,.075),"silver",6,3)
+    first=len(m.faces)
     for side in SIDES:
         start = len(m.verts)
         for i in range(13):
@@ -151,6 +172,7 @@ def flag(m, x, y, z, width):
                 face = (a-2,a,a+1,a-1)
                 uv = [((i-1)/12,0),(t,0),(t,1),((i-1)/12,1)]
                 m.face(face[::side],"flag",uv[::side])
+    m.banner=range(first,len(m.faces))
 
 
 def skeleton(p,x,z,w,d,h,tile="alloy",bays=3):

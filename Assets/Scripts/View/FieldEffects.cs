@@ -108,6 +108,7 @@ namespace Siltline
             public Kind Kind;
             public byte Turn;
             public BurstMedium Medium;
+            public bool LeaveChip;
         }
 
         readonly LandingSurface impactSurface=new();
@@ -1281,8 +1282,13 @@ namespace Siltline
             smokeOrder[index]=new Depth(Vector3.Dot(b.Center,smokeForward),index);
         }
 
-        void SortedPuff(Vector3 at,Vector3 across,Vector3 rise,Color tint) =>
-            QueueBillow(new Billow { Center=at, Across=across, Rise=rise, Low=tint, High=tint });
+        void FlashPuff(Vector3 at,Vector3 across,Vector3 rise,Color low,Color? high=null)
+        {
+            // A negative phase on a flat puff is its soft intersection depth.
+            float r=rise.magnitude;
+            float depth=r<minRadius ? 0 : Mathf.Min(.6f,.38f*r);
+            QueueBillow(new Billow { Center=at, Across=across, Rise=rise, Low=low, High=high ?? low, Phase=-depth });
+        }
 
         void Volume(Vector3 center,float radius,Color low,Color high,int seed,float age,bool impact=false)
         {
@@ -1298,6 +1304,7 @@ namespace Siltline
                     var contrast=(high-low)*(.5f*puffUp[turn].y);
                     QueueBillow(new Billow { Center=center, Across=across, Rise=rise, Low=tint-contrast, High=tint+contrast });
                 }
+                else if (radius>=minRadius) FlashPuff(center,across,rise,tint);
                 else Puff(center,across,rise,tint);
                 return;
             }
@@ -1638,6 +1645,8 @@ namespace Siltline
             m.Fall=9.8f;
             Land(ref m,floor,size*.56f,lifetime);
             m.Life=Mathf.Min(lifetime,m.Land+(m.Bounce.Wet ? 0 : rest));
+            // Keep a scattering of the heavier pieces in the existing decal ring.
+            m.LeaveChip=tumble && size>=.12f && (m.Turn&1)==0;
         }
 
         // A spark or fragment, drawn as the streak it leaves in `trail` seconds.
@@ -1712,6 +1721,12 @@ namespace Siltline
             {
                 if (age>=Stop) return rest;
                 return age<Hit ? Arc(at,velocity,fall,age) : Arc(Contact,rebound,fall,age-Hit);
+            }
+
+            internal bool Settled(float age,out Vector3 point)
+            {
+                point=rest;
+                return !Wet && age>=Stop;
             }
 
             static Vector3 Arc(Vector3 at,Vector3 velocity,float fall,float t)
@@ -2091,6 +2106,12 @@ namespace Siltline
             if (material!=CoverMaterial.None || point.y>floor+.15f)
             {
                 if (!shown) return;
+                if (material==CoverMaterial.Fabric)
+                {
+                    Cloud(point+face*.025f,face*.55f+Vector3.up*.4f,born,.34f,.09f,.43f,1.8f,
+                        new Color(.68f,.60f,.47f,.44f));
+                    return;
+                }
                 bool stone=material==CoverMaterial.Stone;
                 var chip=stone ? new Color(.47f,.41f,.34f) : new Color(.28f,.19f,.11f);
                 if (face!=Vector3.zero)
@@ -2350,8 +2371,8 @@ namespace Siltline
             var rim=new Color(4.2f,.79f,.13f,flash*flash*.76f);
             if (wave.Medium==BurstMedium.Elevated)
             {
-                SortedPuff(foot,puffRight[0]*r,puffUp[0]*r,core);
-                SortedPuff(foot,puffRight[1]*(r*1.6f),puffUp[1]*r,rim);
+                FlashPuff(foot,puffRight[0]*r,puffUp[0]*r,core);
+                FlashPuff(foot,puffRight[1]*(r*1.6f),puffUp[1]*r,rim);
                 return;
             }
 
@@ -2360,11 +2381,11 @@ namespace Siltline
             // up from its near edge. The texture fades out before contact.
             var tilt=Quaternion.FromToRotation(Vector3.up,normal);
             var axis=tilt*wave.Fan(0).Ground().normalized.World(0);
-            SortedPuff(foot,axis*(1.85f*r),Vector3.Cross(axis,normal)*r,rim);
+            FlashPuff(foot,axis*(1.85f*r),Vector3.Cross(axis,normal)*r,rim);
             var side=tilt*right;
             var near=foot-Vector3.Cross(side,normal)*r;
             var tip=foot+tilt*Vector3.Cross(smokeForward,right)*r;
-            SortedPuff((near+tip)*.5f,side*r,(tip-near)*.5f,core);
+            FlashPuff((near+tip)*.5f,side*r,(tip-near)*.5f,core);
         }
 
         // A jet pointing at the lens presents its round end, never a wide
@@ -2375,10 +2396,17 @@ namespace Siltline
             return edge*(width/Mathf.Sqrt(edge.sqrMagnitude+4*width*width));
         }
 
+        // A long strand contains less earth along the line of sight than a broad clump.
+        internal static float SprayDensity(Vector3 jet,Vector3 edge) =>
+            Mathf.Lerp(.32f,1,64*edge.sqrMagnitude/Mathf.Max(.0001f,jet.sqrMagnitude));
+
         void Ejecta(Vector3 foot,Vector3 tip,float width,Color root,Color cap,float phase)
         {
             var edge=SprayEdge(tip-foot,smokeForward,width);
             if (Vector3.Dot(edge,Landscape.LightRay)>0) edge=-edge;
+            float density=SprayDensity(tip-foot,edge);
+            root.a*=density;
+            cap.a*=density;
             QueueBillow(new Billow { Center=(foot+tip)*.5f, Rise=(tip-foot)*.5f, Across=edge,
                 Low=root, High=cap, Phase=1+phase });
         }
@@ -2581,8 +2609,7 @@ namespace Siltline
             for (int i=1;i<=sectors;i++)
             {
                 var next=Edge(i%sectors);
-                // Two sectors share a centre vertex. Use the freed quad for
-                // a broken ridge of stone thrown beyond the scorched lip.
+                // Two sectors share a centre vertex.
                 if ((i&1)==0)
                 {
                     int inner=NextScar(default,centre,pair.soil,previous.soil,next.soil);
@@ -2600,16 +2627,6 @@ namespace Siltline
                 scarTint[lip+1]=scarTint[outer]=previous.tint;
                 scarTint[lip+2]=scarTint[outer+3]=next.tint;
                 scarTint[outer+1]=scarTint[outer+2]=new Color32(Soot.r,Soot.g,Soot.b,0);
-                if ((i&1)==0)
-                {
-                    var drop=Vector2.Lerp(previous.lip.Ground(),previous.tip.Ground(),.22f+.76f*Variation(angle,i+9));
-                    var radial=(drop-spot).normalized*(radius*(.025f+.064f*Variation(angle,i+4)));
-                    var side=new Vector2(-radial.y,radial.x)*(.23f+.54f*Variation(angle,i+24));
-                    int chip=NextScar(default,GroundPoint(map,drop-radial),GroundPoint(map,drop+side),
-                        GroundPoint(map,drop+radial*.67f),GroundPoint(map,drop-side*.6f));
-                    scarTint[chip]=scarTint[chip+1]=Soot;
-                    scarTint[chip+2]=scarTint[chip+3]=previous.tint;
-                }
                 previous=next;
             }
             return powder;
@@ -2636,6 +2653,18 @@ namespace Siltline
 
         internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => GroundPoint(map,at,map.CutWeight(at));
         static Vector3 GroundPoint(Battlefield map,Vector2 at,float cut) => at.World(map.ImpactFloor(at,cut)+.05f);
+
+        void SettledChip(in Mote m,Vector2 at)
+        {
+            var along=m.Velocity.Ground().normalized*m.Size;
+            var side=Vector2.Perpendicular(along);
+            if (Vector2.Dot(side,Landscape.LightRay.Ground())>0) side=-side;
+            float split=Variation(m.Turn,3);
+            int chip=NextScar(default,GroundPoint(map,at-along-side*.19f),GroundPoint(map,at+along*.52f-side*.58f),
+                GroundPoint(map,at+along*.8f+side*.34f),GroundPoint(map,at-along*split+side*(.38f+.35f*split)));
+            scarTint[chip]=scarTint[chip+1]=Soot;
+            scarTint[chip+2]=scarTint[chip+3]=Color32.Lerp(m.Tint,new Color32(77,54,34,178),Landscape.DaylightFactor*.55f);
+        }
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
         // rim (up to 1.25 times the nominal radius) on the same piece of wall.
@@ -2797,6 +2826,12 @@ namespace Siltline
                 ref var m=ref motes[i<0 ? i+MoteCount : i];
                 if (m.Life<=0) continue;
                 float age=(tick-m.Born)*Skirmish.Step;
+                // Settle once, even when a fast-forward skips the final bounce.
+                if (m.LeaveChip && m.Bounce.Settled(age,out var rest))
+                {
+                    SettledChip(m,rest.Ground());
+                    m.LeaveChip=false;
+                }
                 if (m.Kind==Kind.Drop && age>=m.Land)
                 {
                     if (!m.Bounce.Wet)
@@ -2835,7 +2870,7 @@ namespace Siltline
                             var rise=puffUp[m.Turn]*(r*1.25f);
                             var heart=new Color(4.6f,.13f+.62f*heat*heat,.04f,heat);
                             var edge=new Color(1.86f,.07f,.006f,.84f*heat);
-                            Vapour(p-rise,axis,p+rise,axis,heart,edge);
+                            FlashPuff(p,axis,rise,heart,edge);
                         }
                         c.a*=(1-heat)*(1-k)*(1-k);
                         if (c.a>.012f) Volume(p,radius,c,c,m.Turn,age,impact:true);

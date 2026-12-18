@@ -181,6 +181,13 @@ Shader "Siltline/Wind"
                     half3 rim=half3(.61,.45,.28)*saturate(_MainLightColor.r*.36h)+half3(3.5,1.82,.63)*i.flash.r;
                     return half4(i.tint.rgb*(SkyFill()+i.flash)+lip*rim,coverage*i.tint.a);
                 }
+                // Fade the hot core where it meets a body or wall. Keep the
+                // depth test so the flash never bleeds through solid cover.
+                UNITY_BRANCH if (i.uv.w<0)
+                {
+                    float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
+                    cloud*=smoothstep(0,-i.uv.w,scene-i.eye);
+                }
                 half alpha=i.tint.a*cloud;
                 if (alpha==0) discard;
                 // Keep sparks and hot flashes emissive as the air darkens.

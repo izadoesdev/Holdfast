@@ -93,6 +93,7 @@ namespace Siltline
         List<Preview> ghostLine;
         Preview ghost;
         readonly List<bool> validSegments=new(64);
+        internal readonly List<(int leg,Vector2 point)> LineObstructions=new(64);
         Mesh postPreview;
         int activePieces;
         int fences;
@@ -490,10 +491,8 @@ namespace Siltline
                 yield return step;
             }
             yield return "Raising buildings";
-            var home = game.Map.Layout.home;
-            Finished("Stores",home+new Vector2(3,-7.6f),-19,PaintSide(1));
-            Finished("Stores",home+new Vector2(-8,2),71,PaintSide(1));
-            Finished("Relay",game.Map.Layout.relays[1],0,0);
+            foreach (var (model,at,yaw,side) in game.Map.FixedWorks)
+                Finished(model,at,yaw,PaintSide(side));
             var clock=System.Diagnostics.Stopwatch.StartNew();
             foreach (var structure in game.Structures)
             {
@@ -689,8 +688,7 @@ namespace Siltline
                 return new Build(this,body,null);
             }
 
-            // Finished works aren't CPU-readable. Reuse the last courses of their
-            // construction model, leaving out the temporary frame and store piles.
+            // The station and conversion signs use their final construction courses.
             readonly Dictionary<(Works,Faction,bool),Bounds[]> surfaces=new();
 
             void CacheSurfaces((Works,Faction,bool) key,int step)
@@ -758,7 +756,7 @@ namespace Siltline
             }
             var faction=PaintFaction(side);
             bool free=side!=0 && faction==Faction.FreeTowns;
-            var model=free && name is ("Command" or "Clinic" or "Depot" or "Bunkhouse" or "Relay") ? "Free"+name : name;
+            var model=side==0 ? name : Blueprint.ModelFor(name,faction);
             var t=Object.Instantiate(Prefab(model),root,false).transform;
             t.name=name;
             if (name=="Command" && side!=0 && !free) CoverCommand(t,faction);
@@ -1543,6 +1541,7 @@ namespace Siltline
             Sites(camera,fraction,dt,phase);
             if (lampsChanged || stovesChanged) RefreshFixtures();
             t=Timings.Lap(Timings.Part.Buildings,t);
+            Mortars(fraction);
             bool prepared=false;
             int distantCount=0,packed=0;
             for (int id = 0; id < groups.Count; ++id)
@@ -1628,7 +1627,6 @@ namespace Siltline
             MoveDoors(game.Ticks+fraction);
             footing.End();
             MatchRescues();
-            Mortars(fraction);
             Timings.Lap(Timings.Part.Contacts,t);
             // In the player the Animation component still has to sample the
             // bones. Standalone display probes have no such late pass.
@@ -1648,14 +1646,18 @@ namespace Siltline
         // the company's always, the enemy's while their crew is in sight. The
         // tube settles a few centimetres into the ground as each round leaves.
         readonly List<Transform>[] tubes={ new(), new() };
+        readonly HashSet<int> deployedCarriers=new();
         void Mortars(float fraction)
         {
+            deployedCarriers.Clear();
             int ours=0, theirs=0;
             var emplacements=RevealEnemies ? game.AllEmplacements : game.Emplacements;
             for (int i=0;i<emplacements.Count;i++)
             {
                 var e=emplacements[i];
                 if (!e.Laid || AirFeed && e.Side!=game.Viewer) continue;
+                deployedCarriers.Add(e.TubeCarrier);
+                deployedCarriers.Add(e.PlateCarrier);
                 var pool=tubes[e.Side==game.Viewer ? 0 : 1];
                 int index=e.Side==game.Viewer ? ours++ : theirs++;
                 if (index==pool.Count) pool.Add(Make("MortarTube",game.Relative(e.Side)));
@@ -1722,8 +1724,10 @@ namespace Siltline
             // A frame can skip the entire exit and approach. Keep ordinary walks into the hall continuous.
             bool skippedExit=f is { LastPost:>=0 } &&
                 (f.LastRoom!=pose.Building || pose.Post>=0 && f.LastPost!=pose.Post);
+            // A new report can skip the stairs without moving a step across the map.
+            float rise=f!=null ? pose.Storey-f.LastFloor : 0;
             bool ejectedCasualty=!pose.Indoors && f is { LastRoom:>=0 } && Fallen(pose);
-            if (pose.Pose!=Duty.Evacuated && (skippedExit || ejectedCasualty))
+            if (pose.Pose!=Duty.Evacuated && (skippedExit || ejectedCasualty || rise*rise>=MaxStepSquared))
             {
                 ResetPlacement(f);
                 if (ejectedCasualty) f.Hit=default;
@@ -1811,7 +1815,11 @@ namespace Siltline
             bool human=Profile.Roster[(int)role].Human;
             if (human)
             {
-                if (!f.Person.Wearing(pose.Kit)) Dress(f,f.Person.Key,pose.Kit);
+                var kit=pose.Kit;
+                // All three carry rounds. Use the case pack while the tube and plate stand on the ground.
+                if (role==Role.Mortar && deployedCarriers.Contains(f.Person.Key))
+                    kit=new PersonalKit(kit.Load,kit.Issued,kit.Spent,crewPackGroup:2);
+                if (!f.Person.Wearing(kit)) Dress(f,f.Person.Key,kit);
                 SetHeat(f,pose);
                 if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
             }
@@ -2039,10 +2047,18 @@ namespace Siltline
             if (f==null || slot<0) return tip;
             var samples=f.Departures ??= new (int,Vector3)[Shot.RetentionTicks+1];
             ref var saved=ref samples[shot.Tick%samples.Length];
-            if (!sampleTip && saved.Stamp==shot.Tick+1) tip=saved.Point;
-            else if (!FiringPoint(f,out tip)) tip=saved.Stamp==shot.Tick+1 ? saved.Point : shot.Muzzle;
-            if (saved.Stamp!=shot.Tick+1) saved=(shot.Tick+1,tip);
-            return Departure(shot,saved.Point,ref tip);
+            bool recorded=saved.Stamp==shot.Tick+1;
+            bool posed=(sampleTip || !recorded) && FiringPoint(f,out tip);
+            if (!posed) tip=recorded ? saved.Point : shot.Muzzle;
+            if (!recorded) saved=(shot.Tick+1,tip);
+            var barrel=tip;
+            var launch=Departure(shot,saved.Point,ref tip);
+            // Cover near the target can anchor the tracer even with a clear rifle.
+            // The flash may follow recoil on this side of cover, never through it.
+            if (sampleTip && posed && shot.Anchored && !shot.Travelling && f.Shown && f.LastRoom<0 &&
+                barrel!=tip && Vector3.Dot(shot.Impact-barrel,shot.Impact-shot.Muzzle)>0 &&
+                ShotPath.First(game.Map,tip,barrel).Passed) tip=barrel;
+            return launch;
         }
 
         // A witnessed launch survives loss of sight. Never sample the hidden pose.
@@ -2134,9 +2150,9 @@ namespace Siltline
 
         // Bounds are authored in bind space. Resolve each moving joint before
         // the clone builds its turret or loader hierarchy.
-        static (Bounds Box,int Joint)[] BindPlates(Transform body,string asset)
+        static (Bounds Box,int Joint)[] BindPlates(Transform body,string asset,int[] wheels)
         {
-            var plates=new List<(Bounds,int)>(8);
+            var plates=new List<(Bounds,int)>(8+wheels.Length);
             string prefix=asset+"_Hit";
             foreach (Transform min in body)
             {
@@ -2144,6 +2160,8 @@ namespace Siltline
                 if (!marker.StartsWith(prefix,System.StringComparison.Ordinal) ||
                     !marker.EndsWith("Min",System.StringComparison.Ordinal)) continue;
                 string name=marker.Substring(prefix.Length,marker.Length-prefix.Length-3);
+                bool track=name is "TrackL" or "TrackR";
+                if (track && wheels.Length>0) continue;
                 var max=body.Find(prefix+name+"Max");
                 var box=new Bounds(min.localPosition,Vector3.zero);
                 box.Encapsulate(max.localPosition);
@@ -2151,12 +2169,17 @@ namespace Siltline
                 {
                     "Cargo"=>body.Find(asset+"_Freight"),
                     "Engine"=>body.Find(asset+"_Cab"),
+                    _ when track=>body.Find(asset+"_TrackSpec"),
                     "Turret" or "Cab" or "Boom" or "Stick" or "Bucket"=>body.Find(asset+"_"+name),
                     _=>null
                 };
-                if (joint) box.center-=joint.localPosition;
+                // TrackSpec stores dimensions until the rig makes it the running gear origin.
+                if (joint && !track) box.center-=joint.localPosition;
                 plates.Add((box,joint ? joint.GetSiblingIndex() : -1));
             }
+            // A scar and a click must agree on the same wheel, including the gaps between axles.
+            foreach (int index in wheels)
+                plates.Add((body.GetChild(index).GetComponent<MeshFilter>().sharedMesh.bounds,index));
             return plates.ToArray();
         }
 
@@ -2283,11 +2306,8 @@ namespace Siltline
             foreach (var (box,frame) in rig.Plates)
             {
                 if (frame==rig.Cargo && !frame.gameObject.activeSelf) continue;
-                // The two outboard track plates span the gaps between tyres.
-                if (rig.Wheels.Length>0 && frame==rig.Body && Mathf.Abs(box.center.x)>box.extents.x) continue;
                 Face(frame,box);
             }
-            foreach (var wheel in rig.Wheels) Part(wheel);
             Part(rig.Cradle);
             Part(rig.Emitter);
             Part(rig.Canopy);
@@ -2376,7 +2396,7 @@ namespace Siltline
                     depth=float.PositiveInfinity;
                     if (top>end.y)
                     {
-                        var lower=ShotPath.First(map,ray.GetPoint(start),end);
+                        var lower=ShotPath.Pick(map,ray.GetPoint(start),end);
                         if (lower.Blocked) depth=Vector3.Dot(lower.Point-ray.origin,ray.direction);
                     }
                 }
@@ -2393,8 +2413,22 @@ namespace Siltline
                 {
                     var s=owner.Sites[j];
                     bool station=s.Type==Works.Outpost;
-                    if (station ? s.Host.Collapsed : !bodies[j] || ruined.Contains(s) || !ShowsSite(s)) continue;
+                    if (station ? s.Host.Collapsed : !bodies[j] || !ShowsSite(s)) continue;
                     if (GapSquared(ray,s.Position.World(map.Natural(s.Position)))>14*14) continue;
+                    if (s.Host==null)
+                    {
+                        bool lost=ruined.Contains(s);
+                        var shape=map.ReportedService(s,owner.Faction,lost);
+                        var surface=new ShotPath { Time=1 };
+                        if (surface.Trace(shape,ray.origin,end) && surface.Time*limit<depth)
+                        {
+                            depth=surface.Time*limit;
+                            house=null;
+                            site=owner==game.Own && !lost ? s : null;
+                        }
+                        continue;
+                    }
+                    if (ruined.Contains(s)) continue;
                     var body=station ? buildings[s.Host.Id].Body : bodies[j];
                     var local=LocalRay(ray,body,out float scale);
                     foreach (var box in kit.Surfaces(s,owner.Faction))
@@ -2885,7 +2919,7 @@ namespace Siltline
                 {
                     Object.Destroy(bodies[i].gameObject);
                     bodies[i] = Place("Ruin",site.Position,0,site.Yaw);
-                    bodies[i].localScale = new Vector3(site.Plan.Width/5.8f,.55f,site.Plan.Depth/5.8f);
+                    bodies[i].localScale = site.RuinScale;
                 }
             }
         }
@@ -3189,8 +3223,9 @@ namespace Siltline
         public void Ghost(Blueprint plan,Vector2 at,List<Vector2> path,float yaw,bool valid)
         {
             validSegments.Clear();
+            LineObstructions.Clear();
             if (!valid && plan is { Line:true } && path is { Count:>1 } && game.BuildError(plan.Type)==null &&
-                game.InspectLine(plan.Type,path,validSegments)==null)
+                game.InspectLine(plan.Type,path,validSegments,LineObstructions)==null)
                 validSegments.Clear(); // An order-wide refusal still blocks the entire line.
 
             void PlacePreview(Preview preview,Vector3 position,Quaternion turn,bool activate,bool allowed,float stretch=0)
