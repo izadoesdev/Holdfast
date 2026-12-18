@@ -15,7 +15,7 @@ half GroundObservation(float2 uv)
     half observed=smoothstep(.045-edge,.88+edge,light);
     if (_SightState.w!=1) return observed;
     // Only the friendly side of both frontiers clears fog. A contest still needs eyes.
-    float2 front=ControlFront(uv);
+    float2 front=ControlFront(ControlPresence(uv));
     return max(observed,smoothstep(0,.65,min(front.x,-front.y)));
 }
 
