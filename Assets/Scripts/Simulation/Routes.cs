@@ -1077,6 +1077,10 @@ namespace Siltline
             {
                 if (body!=null && body.Contains(goal)) return false;
                 float margin=mode==Travel.Wheel ? 4.65f : .55f;
+                // In a tight yard a smaller chassis needs its own swept
+                // corner clearance rather than a full truck's turning room.
+                if (mode==Travel.Wheel && driver is { Still:>=40 })
+                    margin=Mathf.Min(margin,WreckSize(driver.Chassis).magnitude+.25f);
                 // On a straight approach the wheels can run alongside a
                 // hull. The full overhang is only needed at either end.
                 bool wreck=body is { Wreck:true };

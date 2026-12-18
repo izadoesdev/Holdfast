@@ -2609,14 +2609,17 @@ namespace Siltline
             bool docking=Docking;
             if (docking && cursor+1>=steps.Count) return;
             int rejoin=steps.Count-(docking ? 2 : 1);
-            if (Tracked && !pedestrian && !Backing && Driver is { Still:>=40, Behind:not { Parked:false } } &&
+            if (!pedestrian && !Backing && Driver is { Still:>=40, Behind:not { Parked:false } } &&
                 Velocity.sqrMagnitude<.0025f && Vector2.Dot(center-Position,Facing)>0)
             {
-                // A stopped tank may have no room to swing its nose. Plan
-                // from a clear reverse stroke and rejoin beyond the blockage.
-                var back=Driver.DetourStart(nav,center,false,Driver.HalfLength);
-                if (back!=Position && nav.WreckClear(Driver,back,Facing) && nav.ParkedClear(Position,back,Travel.Wheel,Driver))
-                    approach=back;
+                if (Tracked)
+                {
+                    var back=Driver.DetourStart(nav,center,false,Driver.HalfLength);
+                    if (back!=Position && nav.WreckClear(Driver,back,Facing) && nav.ParkedClear(Position,back,Travel.Wheel,Driver))
+                        approach=back;
+                }
+                // Rejoin the known route beyond the queue. A local bypass
+                // shouldn't spend its search budget crossing the whole map.
                 for (int i=cursor;i<rejoin;i++)
                 {
                     if (Vector2.Dot(steps[i]-center,Facing)<10) continue;
