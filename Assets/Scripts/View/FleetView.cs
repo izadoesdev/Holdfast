@@ -134,7 +134,7 @@ namespace Siltline
                     }
                 }
                 Hull=found ? hull : extent;
-                Plates=BindPlates(body,asset);
+                Plates=BindPlates(body,asset,Wheels);
             }
         }
 

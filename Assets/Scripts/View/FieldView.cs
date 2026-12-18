@@ -2140,9 +2140,9 @@ namespace Siltline
 
         // Bounds are authored in bind space. Resolve each moving joint before
         // the clone builds its turret or loader hierarchy.
-        static (Bounds Box,int Joint)[] BindPlates(Transform body,string asset)
+        static (Bounds Box,int Joint)[] BindPlates(Transform body,string asset,int[] wheels)
         {
-            var plates=new List<(Bounds,int)>(8);
+            var plates=new List<(Bounds,int)>(8+wheels.Length);
             string prefix=asset+"_Hit";
             foreach (Transform min in body)
             {
@@ -2150,6 +2150,8 @@ namespace Siltline
                 if (!marker.StartsWith(prefix,System.StringComparison.Ordinal) ||
                     !marker.EndsWith("Min",System.StringComparison.Ordinal)) continue;
                 string name=marker.Substring(prefix.Length,marker.Length-prefix.Length-3);
+                bool track=name is "TrackL" or "TrackR";
+                if (track && wheels.Length>0) continue;
                 var max=body.Find(prefix+name+"Max");
                 var box=new Bounds(min.localPosition,Vector3.zero);
                 box.Encapsulate(max.localPosition);
@@ -2157,12 +2159,17 @@ namespace Siltline
                 {
                     "Cargo"=>body.Find(asset+"_Freight"),
                     "Engine"=>body.Find(asset+"_Cab"),
+                    _ when track=>body.Find(asset+"_TrackSpec"),
                     "Turret" or "Cab" or "Boom" or "Stick" or "Bucket"=>body.Find(asset+"_"+name),
                     _=>null
                 };
-                if (joint) box.center-=joint.localPosition;
+                // TrackSpec stores dimensions until the rig makes it the running gear origin.
+                if (joint && !track) box.center-=joint.localPosition;
                 plates.Add((box,joint ? joint.GetSiblingIndex() : -1));
             }
+            // A scar and a click must agree on the same wheel, including the gaps between axles.
+            foreach (int index in wheels)
+                plates.Add((body.GetChild(index).GetComponent<MeshFilter>().sharedMesh.bounds,index));
             return plates.ToArray();
         }
 
@@ -2289,11 +2296,8 @@ namespace Siltline
             foreach (var (box,frame) in rig.Plates)
             {
                 if (frame==rig.Cargo && !frame.gameObject.activeSelf) continue;
-                // The two outboard track plates span the gaps between tyres.
-                if (rig.Wheels.Length>0 && frame==rig.Body && Mathf.Abs(box.center.x)>box.extents.x) continue;
                 Face(frame,box);
             }
-            foreach (var wheel in rig.Wheels) Part(wheel);
             Part(rig.Cradle);
             Part(rig.Emitter);
             Part(rig.Canopy);

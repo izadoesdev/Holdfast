@@ -273,6 +273,18 @@ namespace Siltline.Editor
                     Departures(v,role,asset);
                     if (role==Role.Tank && asset==model.RivalModel) PlateMarks(v,asset);
                     int zones=role==Role.Mole ? 8 : v.Turret || v.Cargo ? 5 : 4;
+                    if (v.Wheels.Length>0)
+                    {
+                        zones+=v.Wheels.Length-2;
+                        foreach (var tyre in v.Wheels)
+                        {
+                            var at=tyre.position-v.Body.up*(v.Radius*.65f);
+                            var incoming=at+v.Body.right*(Mathf.Sign(tyre.localPosition.x)*10);
+                            Vector3 normal=default;
+                            Require(FieldView.PlateContact(v,incoming,ref at,ref normal)==tyre,
+                                asset+" low strike missed "+tyre.name);
+                        }
+                    }
                     Require(v.Plates.Length==zones && v.Plates.All(p=>p.Box.size.sqrMagnitude>0 && p.Part),
                         asset+" missing impact volumes");
                     Require(v.Spec.Tracked==(v.LeftRun!=null) && Mathf.Abs(v.Spec.HalfTrack-v.Track)<.002f,
@@ -488,7 +500,8 @@ namespace Siltline.Editor
             mark=rig.ContactPoint;
             turret.Rotate(0,90,0);
             Require(Mathf.Abs((point-aim).magnitude-Mathf.Abs(max.x-min.x)*.5f)<.001f &&
-                (mark-point).magnitude<.05f && mark==rig.ContactPoint,asset+" scar left the outer track face");
+                rig.ContactPart==rig.TrackFrame && (mark-point).magnitude<.05f && mark==rig.ContactPoint,
+                asset+" scar left the outer track face");
         }
 
         // Exercise the imported hierarchy through work, a pause, and stowing
