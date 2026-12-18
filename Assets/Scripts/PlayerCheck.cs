@@ -73,6 +73,7 @@ namespace Siltline
     {
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
         internal bool CounterGround(Vector2 screen) => OnField(ToHud(screen));
+        internal Vector2 StationCenter => new Vector2(stationPanel.center.x,h-stationPanel.center.y)*Scale;
 
         internal bool ShowsPauseHighlights(Action pointed)
         {
@@ -1561,13 +1562,15 @@ namespace Siltline
                 foreach (var role in new[]{Role.Sniper,Role.Hauler})
                 {
                     int before=f.Count;
+                    var arrival=f.Queue[0];
                     for (int i=0;i<1200 && f.Count==before;i++) game.Tick();
                     Require(f.Count==before+1 ? null : "No arrival for "+role);
                     var team=game.Sections(1)[before];
                     var start=team.Position;
-                    Require(team.Role==role && start.x<8 && team.Leader.Walking ? null : "Missed edge for "+role);
+                    Require(team.Role==role && arrival.Main && start==arrival.Start(0) && team.Leader.Walking ? null :
+                        $"{team.Role} at {start}, expected {role} entering at {arrival.Start(0)}, walking {team.Leader.Walking}");
                     for (int i=0;i<70;i++) game.Tick();
-                    Require(team.Position.x>start.x+2 ? null : "No entry movement for "+role);
+                    Require(Vector2.Dot(team.Position-start,arrival.Front)>2 ? null : "No entry movement for "+role);
                     field.Rig.Inspect(team.Position,false);
                     for (int i=0;i<45;i++) yield return null;
                     Save(lens,target,role==Role.Sniper?"MarchIn":"DriveIn");
@@ -8462,7 +8465,7 @@ namespace Siltline
             var axis=field.Rig.Right;
             var patch=game.OpenField(axis,p=>p.x>95 && p.y>95,district:true);
             var hidden=game.Groups[game.StageCheck(1,Role.Hauler,patch).Id];
-            IEnumerator Dock(int side)
+            IEnumerator Dock(int side,Vector2 point,float span)
             {
                 // Put the base on the opposite side of each dock, including narrow captures.
                 field.Rig.Frame(home.Position+axis*(side*28*lens.aspect*.31f),28);
@@ -8472,13 +8475,17 @@ namespace Siltline
                 field.Act(Action.Base,0);
                 yield return null;
                 yield return posed;
+                // Each side has a different vertical inset. Project the actual panel onto the ground.
+                var center=hud.StationCenter;
+                Require(hud.Station==home && (center.x-lens.pixelWidth*.5f)*side>0 ? null : "Station opened on the wrong side");
+                field.Rig.Frame(point,span);
+                field.Rig.Frame(point+(point-field.Rig.Intersect(center)),span);
+                yield return null;
+                yield return posed;
             }
             foreach (int side in new[]{-1,1})
             {
-                yield return Dock(side);
-                field.Rig.Frame(field.View.Anchor(hidden).Ground()-axis*(side*80*lens.aspect*.35f),80);
-                yield return null;
-                yield return posed;
+                yield return Dock(side,field.View.Anchor(hidden).Ground(),80);
                 var at=lens.WorldToScreenPoint(field.View.Anchor(hidden));
                 Require(hud.Station==home && !hud.Exposed(at) ? null :
                     $"Truck at {at} missed station edge {side}, station {hud.Station?.Name}, lens {lens.pixelRect}");
@@ -8528,10 +8535,7 @@ namespace Siltline
             }
             foreach (int side in new[]{-1,1})
             {
-                yield return Dock(side);
-                field.Rig.Frame(vehicle.Position-axis*(side*18*lens.aspect*.35f),18);
-                yield return null;
-                yield return posed;
+                yield return Dock(side,vehicle.Position,18);
                 Require(!hud.Exposed(VehiclePixel()) ? null : "Vehicle missed station edge "+side);
                 PressRight(mouse,hud.ControlCenter(Action.Back));
                 yield return null;
