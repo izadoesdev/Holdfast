@@ -63,6 +63,7 @@ Shader "Siltline/Earthworks"
                 half3 albedo = i.color.rgb*(1+streak*resolved);
                 half3 n = normalize(i.normal);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.world));
+                sun.shadowAttenuation = lerp(sun.shadowAttenuation,1,GetMainLightShadowFade(i.world));
                 sun.color *= SampleMainLightCookie(i.world);
                 half diffuse = saturate(dot(sun.direction,n))*sun.shadowAttenuation;
                 half3 indirect = SkyFill()*half3(.33,.401,.48)*(.78h+.22h*n.y);

@@ -221,6 +221,10 @@ namespace Siltline.Editor
             Check(end.magnitude<.0001f && tilt.magnitude>end.magnitude && tilt.magnitude<.03f &&
                 broad.magnitude>.17f && Mathf.Abs(Vector3.Dot(plume,broad))<.0001f,
                 "a foreshortened jet drew a wide sliver or lost its side profile");
+            Check(FieldEffects.SprayDensity(plume,tilt)<FieldEffects.SprayDensity(plume,broad) &&
+                FieldEffects.SprayDensity(plume,broad*.4f)<FieldEffects.SprayDensity(plume,broad) &&
+                FieldEffects.SprayDensity(plume,across*plume.magnitude*.2f)==1,
+                "a narrow jet stayed opaque or a broad clump lost density");
             for (int i=0;i<16;i++)
             {
                 var spin=Quaternion.AngleAxis(i*22.5f,Vector3.forward)*Vector3.right;

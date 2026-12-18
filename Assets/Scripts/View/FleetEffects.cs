@@ -34,31 +34,37 @@ namespace Siltline
         {
             public const float Life=3.5f;
             const int Rate=8, Count=(int)(Life*Rate)+2;
-            readonly Vector3[] samples=new Vector3[Count];
-            Vector3 current;
-            float last=-1;
+            // Each parcel keeps the engine position and wear at emission.
+            readonly Vector4[] samples=new Vector4[Count];
+            Vector4 current;
+            float last=-1, first;
+            public float Age => last<0 ? 0 : (last-first)/Rate;
 
             public void Clear() => last=-1;
 
-            public void Record(Vector3 position,float time,float elapsed)
+            public void Record(Vector3 position,float time,float elapsed,float wear,float hitAge)
             {
+                var sample=new Vector4(position.x,position.y,position.z,wear);
                 float now=time*Rate;
                 if (last<0 || now<last || now-last>(elapsed+.01f)*Rate || now-last>=Count)
-                    System.Array.Fill(samples,position);
+                {
+                    first=now-hitAge*Rate;
+                    System.Array.Fill(samples,sample);
+                }
                 else
                     for (int i=(int)last+1;i<=now;i++)
-                        samples[i%Count]=Vector3.LerpUnclamped(current,position,(i-last)/(now-last));
-                current=position;
+                        samples[i%Count]=Vector4.LerpUnclamped(current,sample,(i-last)/(now-last));
+                current=sample;
                 last=now;
             }
 
-            public Vector3 Origin(float age)
+            public Vector4 Sample(float age)
             {
                 float t=Mathf.Max(0,last-age*Rate);
                 int i=(int)t;
                 var start=samples[i%Count];
-                if (i==(int)last) return last==i ? current : Vector3.Lerp(start,current,(t-i)/(last-i));
-                return Vector3.LerpUnclamped(start,samples[(i+1)%Count],t-i);
+                if (i==(int)last) return last==i ? current : Vector4.Lerp(start,current,(t-i)/(last-i));
+                return Vector4.LerpUnclamped(start,samples[(i+1)%Count],t-i);
             }
         }
 
@@ -76,6 +82,7 @@ namespace Siltline
             float scrub=Mathf.Abs(rig.YawRate)*rig.Track;
             float dust=Mathf.Clamp01((rig.Speed-.22f)*.19f+scrub*(rig.Hubs.Length>0 ? .47f : .16f)+rig.Brake*.31f);
             if (!rig.Rolling) dust=0;
+            if (pose.Wear==0) rig.Exhaust.Clear();
             if (pose.Dead ? age>=SmokeSeconds : pose.Wear==0 && pose.Speed<=.25f && work==0 &&
                 dust==0 && rig.DustUntil<=rig.LastPhase && rig.Brake<=.04f && role!=Role.Ambulance) return;
             // Motor runs before Render advances the event clocks. Capture the
@@ -385,8 +392,8 @@ namespace Siltline
             var breach=rig.Breach;
             bool direct=rig.ContactTick>=0 && rig.ContactTick==rig.ImpactTick;
             var source=direct ? rig.ContactPoint : breach.position;
-            float wear=Breakup(v.Role).scale*(.35f+.67f*v.Wear);
-            float scale=direct ? rig.ContactSize : wear;
+            float hull=Breakup(v.Role).scale;
+            float scale=direct ? rig.ContactSize : hull*(.35f+.67f*v.Wear);
             float heat=Mathf.Clamp01(1-v.Age/1.35f);
             if (zoom<42)
             {
@@ -395,11 +402,11 @@ namespace Siltline
                 var along=direct ? rig.ContactPart.TransformDirection(vertical)*scale : breach.forward*scale;
                 Puff(source,across*.93f,along*.68f,new Color(.023f,.017f,.012f,.84f));
                 var lip=Color.Lerp(new Color(.055f,.035f,.021f,.86f),new Color(3.4f,.72f,.11f,1),heat*heat);
-                Quad(source-across*.53f,source+along*.12f,source+across*.4f-along*.09f,
-                    source-along*.16f,lip,lip);
+                var split=across+along*(.52f*Variation(v.Seed,rig.ContactTick&63)-.26f);
+                Vapour(source-split*.55f,along*.11f,source+split*.44f,along*.24f,lip,lip);
             }
-            rig.Exhaust.Record(breach.position,rig.LastPhase,rig.SampleStep);
-            Plume(breach.position,v,wear,wind,Detail(zoom),v.Wear);
+            rig.Exhaust.Record(breach.position,rig.LastPhase,rig.SampleStep,v.Wear,v.Age);
+            Plume(breach.position,v,hull,wind,Detail(zoom),0);
             if (v.Age<.45f) Rupture(source,right,up,v.Age,v.Seed,scale,zoom);
         }
 
@@ -445,7 +452,7 @@ namespace Siltline
 
             float fire=Heat(age);
             float soot=material switch { Scrap.Sheet=>.63f, Scrap.Tread=>1, _=>.91f };
-            Plume(source,v,scale*1.25f,wind,detail,soot);
+            Plume(source,v,scale,wind,detail,soot);
             if (fire<=0) return;
             Burning.Add(source);
             Burn(source,right,up,v,scale,wind,fire,detail,zoom<42);
@@ -513,9 +520,9 @@ namespace Siltline
                 var tint=Color.Lerp(new Color(.085f,.058f,.04f),new Color(3.5f,1.05f,.1f),
                     Mathf.Clamp01(1-t*(1.28f+.81f*offset.y)));
                 tint.a=.86f*(1-t*t);
-                Puff(p,puffRight[i]*r,puffUp[i]*r,tint);
+                FlashPuff(p,puffRight[i]*r,puffUp[i]*r,tint);
             }
-            if (flash>0) Puff(source,right*radius,up*radius,new Color(5,3.8f,1.84f,flash));
+            if (flash>0) FlashPuff(source,right*radius,up*radius,new Color(5,3.8f,1.84f,flash));
             if (zoom>=42) return;
             var toward=Vector3.Cross(right,up);
             for (int i=0;i<Particles;i++)
@@ -688,13 +695,15 @@ namespace Siltline
             Puff(root,right*(radius*pulse),up*(radius*.63f),new Color(4.2f,1.65f,.24f,.94f*fire));
         }
 
-        void Plume(Vector3 source,in Wake v,float scale,float wind,int count,float soot)
+        void Plume(Vector3 source,in Wake v,float hull,float wind,int count,float soot)
         {
             // Sample a train of emissions oldest first. Heat belongs to the
             // instant each parcel left the opening, not the entire column.
             const float life=ExhaustPath.Life;
-            float clock=v.Age/life;
-            float opacity=v.Lost ? 1-Mathf.SmoothStep(0,1,(v.Age-9)/(SmokeSeconds-9)) : .28f+.72f*v.Wear;
+            var path=v.Rig.Exhaust;
+            float wreckAge=v.Lost ? v.Age : 0;
+            float clock=(path.Age+wreckAge)/life;
+            float fade=1-Mathf.SmoothStep(0,1,(wreckAge-9)/(SmokeSeconds-9));
             float phase=(clock+v.Seed)*count;
             int newest=Mathf.FloorToInt(phase);
             for (int i=count-1;i>=0;i--)
@@ -703,13 +712,18 @@ namespace Siltline
                 float t=(phase-id)/count;
                 if (t>clock) continue;
                 float n=Variation(v.Seed,id&63);
-                float heat=v.Lost ? Heat(v.Age-life*t) : 0;
-                float density=v.Lost ? soot*heat : soot;
+                float since=t*life-wreckAge;
+                bool burning=v.Lost && (since<=0 || path.Age==0);
+                var sample=burning ? default : path.Sample(since);
+                float heat=burning ? Heat(-since) : 0;
+                float density=burning ? soot*heat : sample.w;
+                float scale=hull*(burning ? 1.25f : .35f+.67f*density);
+                float opacity=burning ? fade : .28f+.72f*density;
                 float curl=n*6.28f+t*6.4f;
                 float spread=t*(.46f+1.14f*t);
                 var drift=Wind*(t*t*wind*6.6f)+new Vector3(Mathf.Sin(curl)*spread,
                     t*(5.4f+.94f*n+heat),Mathf.Cos(curl)*spread);
-                var origin=v.Lost ? source : v.Rig.Exhaust.Origin(t*life);
+                var origin=burning ? source : (Vector3)sample;
                 var p=origin+drift*scale;
                 float radius=(.43f+t*(2.08f+1.13f*n))*scale;
                 float light=.017f+.081f*t+.16f*(1-density);
@@ -717,7 +731,7 @@ namespace Siltline
                 float alpha=opacity*(1-t*t)*Mathf.Clamp01(t*13);
                 var low=new Color(light*.43f+glow*.73f,light*.4f+glow*.11f,light*.39f,alpha);
                 var high=new Color(light*1.53f,light*1.47f,light*1.41f,alpha*.74f);
-                Volume(p+Wind*(wind*t*radius*.27f),radius,low,high,id,t*life,impact:v.Lost);
+                Volume(p+Wind*(wind*t*radius*.27f),radius,low,high,id,t*life,impact:burning);
                 if (count<8 || (id&1)!=0) continue;
                 // Smaller eddies turn out of the sunlit rim, breaking up the
                 // silhouette without a second material or emitter.
@@ -725,7 +739,7 @@ namespace Siltline
                 float size=radius*(.43f+.29f*n);
                 high.a*=.56f;
                 var roll=new Vector3(Mathf.Cos(curl),.45f,Mathf.Sin(curl));
-                Volume(p+roll*(radius*.63f),size,high,high,turn+7,t*life,impact:v.Lost);
+                Volume(p+roll*(radius*.63f),size,high,high,turn+7,t*life,impact:burning);
             }
         }
     }

@@ -219,16 +219,22 @@ namespace Siltline.Editor
             foreach (int hz in new[]{5,60})
             {
                 track.Clear();
-                for (int i=0;i<=hz*6;i++) track.Record(Road((float)i/hz),(float)i/hz,1f/hz);
+                for (int i=0;i<=hz*6;i++)
+                {
+                    float t=(float)i/hz;
+                    track.Record(Road(t),t,1f/hz,t<5 ? .25f : .75f,t<5 ? t : t-5);
+                }
                 // The oldest sample preceded the turn. The newest spans just
                 // part of a sample interval, even at the lower view rate.
                 foreach (float age in new[]{FieldEffects.ExhaustPath.Life,2,.87f,.04f,0})
-                    Require((track.Origin(age)-Road(6-age)).sqrMagnitude<.00001f,"exhaust followed a turn after release");
-                var before=track.Origin(2.4f);
-                track.Record(Road(6),6,0);
-                Require(track.Origin(2.4f)==before,"exhaust moved on pause");
-                track.Record(Road(10),10,.1f);
-                Require(track.Origin(1)==Road(10),"exhaust traced an unseen route");
+                    Require(((Vector3)track.Sample(age)-Road(6-age)).sqrMagnitude<.00001f,"exhaust followed a turn after release");
+                var before=track.Sample(2.4f);
+                Require(track.Age==6 && before.w==.25f && track.Sample(.4f).w==.75f,
+                    "a second hit reset or darkened the smoke already in flight");
+                track.Record(Road(6),6,0,.75f,1);
+                Require(track.Sample(2.4f)==before,"exhaust moved on pause");
+                track.Record(Road(10),10,.1f,.5f,.25f);
+                Require((Vector3)track.Sample(1)==Road(10) && track.Age==.25f,"exhaust traced an unseen route");
             }
         }
 

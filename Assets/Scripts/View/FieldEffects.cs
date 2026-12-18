@@ -1281,8 +1281,13 @@ namespace Siltline
             smokeOrder[index]=new Depth(Vector3.Dot(b.Center,smokeForward),index);
         }
 
-        void SortedPuff(Vector3 at,Vector3 across,Vector3 rise,Color tint) =>
-            QueueBillow(new Billow { Center=at, Across=across, Rise=rise, Low=tint, High=tint });
+        void FlashPuff(Vector3 at,Vector3 across,Vector3 rise,Color low,Color? high=null)
+        {
+            // A negative phase on a flat puff is its soft intersection depth.
+            float r=rise.magnitude;
+            float depth=r<minRadius ? 0 : Mathf.Min(.6f,.38f*r);
+            QueueBillow(new Billow { Center=at, Across=across, Rise=rise, Low=low, High=high ?? low, Phase=-depth });
+        }
 
         void Volume(Vector3 center,float radius,Color low,Color high,int seed,float age,bool impact=false)
         {
@@ -1298,6 +1303,7 @@ namespace Siltline
                     var contrast=(high-low)*(.5f*puffUp[turn].y);
                     QueueBillow(new Billow { Center=center, Across=across, Rise=rise, Low=tint-contrast, High=tint+contrast });
                 }
+                else if (radius>=minRadius) FlashPuff(center,across,rise,tint);
                 else Puff(center,across,rise,tint);
                 return;
             }
@@ -2356,8 +2362,8 @@ namespace Siltline
             var rim=new Color(4.2f,.79f,.13f,flash*flash*.76f);
             if (wave.Medium==BurstMedium.Elevated)
             {
-                SortedPuff(foot,puffRight[0]*r,puffUp[0]*r,core);
-                SortedPuff(foot,puffRight[1]*(r*1.6f),puffUp[1]*r,rim);
+                FlashPuff(foot,puffRight[0]*r,puffUp[0]*r,core);
+                FlashPuff(foot,puffRight[1]*(r*1.6f),puffUp[1]*r,rim);
                 return;
             }
 
@@ -2366,11 +2372,11 @@ namespace Siltline
             // up from its near edge. The texture fades out before contact.
             var tilt=Quaternion.FromToRotation(Vector3.up,normal);
             var axis=tilt*wave.Fan(0).Ground().normalized.World(0);
-            SortedPuff(foot,axis*(1.85f*r),Vector3.Cross(axis,normal)*r,rim);
+            FlashPuff(foot,axis*(1.85f*r),Vector3.Cross(axis,normal)*r,rim);
             var side=tilt*right;
             var near=foot-Vector3.Cross(side,normal)*r;
             var tip=foot+tilt*Vector3.Cross(smokeForward,right)*r;
-            SortedPuff((near+tip)*.5f,side*r,(tip-near)*.5f,core);
+            FlashPuff((near+tip)*.5f,side*r,(tip-near)*.5f,core);
         }
 
         // A jet pointing at the lens presents its round end, never a wide
@@ -2381,10 +2387,17 @@ namespace Siltline
             return edge*(width/Mathf.Sqrt(edge.sqrMagnitude+4*width*width));
         }
 
+        // A long strand contains less earth along the line of sight than a broad clump.
+        internal static float SprayDensity(Vector3 jet,Vector3 edge) =>
+            Mathf.Lerp(.32f,1,64*edge.sqrMagnitude/Mathf.Max(.0001f,jet.sqrMagnitude));
+
         void Ejecta(Vector3 foot,Vector3 tip,float width,Color root,Color cap,float phase)
         {
             var edge=SprayEdge(tip-foot,smokeForward,width);
             if (Vector3.Dot(edge,Landscape.LightRay)>0) edge=-edge;
+            float density=SprayDensity(tip-foot,edge);
+            root.a*=density;
+            cap.a*=density;
             QueueBillow(new Billow { Center=(foot+tip)*.5f, Rise=(tip-foot)*.5f, Across=edge,
                 Low=root, High=cap, Phase=1+phase });
         }
@@ -2841,7 +2854,7 @@ namespace Siltline
                             var rise=puffUp[m.Turn]*(r*1.25f);
                             var heart=new Color(4.6f,.13f+.62f*heat*heat,.04f,heat);
                             var edge=new Color(1.86f,.07f,.006f,.84f*heat);
-                            Vapour(p-rise,axis,p+rise,axis,heart,edge);
+                            FlashPuff(p,axis,rise,heart,edge);
                         }
                         c.a*=(1-heat)*(1-k)*(1-k);
                         if (c.a>.012f) Volume(p,radius,c,c,m.Turn,age,impact:true);
