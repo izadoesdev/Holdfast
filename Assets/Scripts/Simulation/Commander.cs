@@ -651,7 +651,7 @@ namespace Siltline
                     responders.Add(g);
                 if (g.ReportedAt<0 || tick-g.ReportedAt>=240) continue;
                 if (g.Stats.Human) Needs(g,ref casualties);
-                if (g.Ready && (g.Stats.Human || Profile.Armored(g.Role))) SupplyNeeds(g,ref shortages);
+                if (g.Ready && g.Stats.PersonalStores>0) SupplyNeeds(g,ref shortages);
             }
             // Reports append in tick order. Keep the newest 24 within three minutes.
             int drop=Mathf.Max(0,scars.Count-24);
@@ -789,7 +789,7 @@ namespace Siltline
                     bool stalled=distance>10 && (now-run.Progress>=900 || run.Issued>=0 && g.OrderedAt==run.Issued &&
                         g.ReportedAt>=g.OrderedAt && FailedMove(g).HasValue);
                     if (run.Job.Kind==Service.Freight && distance<=10 && !g.EnRoute &&
-                        desk.Units[run.Job.Team] is Group target && Profile.Armored(target.Role))
+                        desk.Units[run.Job.Team] is Group target && !target.Stats.Human)
                     {
                         // Arrival buys time to meet. Only closing the gap or receiving rounds buys more.
                         float gap=Vector2.Distance(target.Position,g.Position);
@@ -911,7 +911,7 @@ namespace Siltline
             if (same && run.Issued>=0 && !g.EnRoute && now-run.Issued<600 &&
                 (g.Destination-request.At).sqrMagnitude<12*12) return;
             bool park=request.Immobile && g.Role==Role.Ambulance ||
-                request.Kind==Service.Freight && !standoff && Profile.Armored(desk.Units[request.Team].Role);
+                request.Kind==Service.Freight && !standoff && !desk.Units[request.Team].Stats.Human;
             float gap=(g.Destination-request.At).sqrMagnitude;
             if (same && g.EnRoute && gap<10*10 && (!park || gap>=6*6)) return;
             var goal=request.At;
@@ -1437,7 +1437,7 @@ namespace Siltline
         Vector2? RecoveryPoint(Group g,bool stock,bool lastGuard)
         {
             Vector2 start=default;
-            bool checkRoute=map!=null && (lastGuard || stock && Profile.Armored(g.Role));
+            bool checkRoute=map!=null && (lastGuard || stock && !g.Stats.Human);
             var mode=g.Stats.Human ? Travel.Foot : Travel.Wheel;
             if (checkRoute && !map.Routes.Nearest(Departure(g),mode,out start,4)) return null;
             Vector2? chosen=null;
@@ -2308,7 +2308,7 @@ namespace Siltline
                 }
                 if (g.Pending)
                 {
-                    if (Profile.Armored(g.Role))
+                    if (g.Stats.DirectArmor)
                     {
                         // Keep the same escort slot until the radio replies.
                         // Support already skips issuing a second order.
@@ -2355,7 +2355,7 @@ namespace Siltline
                     // Stay at the reported rendezvous while the delivery is active.
                     if (!casualties && delivery)
                     {
-                        if (!Profile.Armored(g.Role) || runs[driver.Id].TransferAt<0 || driver.Pending || driver.EnRoute)
+                        if (g.Stats.Human || runs[driver.Id].TransferAt<0 || driver.Pending || driver.EnRoute)
                         {
                             if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
                             continue;
@@ -2384,7 +2384,7 @@ namespace Siltline
                     if (tick<until || g.EnRoute && tick<until+900) continue;
                     recovering.Remove(g.Id);
                 }
-                if (Profile.Armored(g.Role))
+                if (g.Stats.DirectArmor)
                 {
                     if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
                     continue;

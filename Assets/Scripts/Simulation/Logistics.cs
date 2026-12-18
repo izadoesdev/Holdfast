@@ -980,7 +980,7 @@ namespace Siltline
             foreach (var g in reports.Units)
             {
                 if (g.Party>=0 || !g.Ready || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry ||
-                    g.Riding!=null || g.Boarding!=null || !TownSection(g.Role) && !Profile.Armored(g.Role)) continue;
+                    g.Riding!=null || g.Boarding!=null || !TownSection(g.Role) && !g.Stats.DirectArmor) continue;
                 if (g.Stats.Human && (g.Position-wells.Center).sqrMagnitude<140*140) escortNear=true;
                 if (g.Busy || g.Reserved || PlayerOrder(g)) continue;
                 assault.Add(g.Id);

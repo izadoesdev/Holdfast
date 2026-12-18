@@ -553,7 +553,7 @@ namespace Siltline
             if (!p.CanReport || p.Ammo<=0 || p.Pinned || p.EnRoute || p.At<0 ||
                 tick-p.At is <0 or >=CommandPost.Expiry || p.Duty is Duty.Working or Duty.Carrying or Duty.Assisting or Duty.Evacuated)
                 return false;
-            if (!crew.Stats.Human) return Profile.Armored(crew.Role);
+            if (!crew.Stats.Human) return crew.Stats.DirectArmor;
             float reach=Person.RangeAgainstInfantry(crew.Stats.Member(slot).Family,gunner);
             return reach>0 && distanceSquared<=reach*reach;
         }
@@ -805,7 +805,7 @@ namespace Siltline
                 {
                     if (TownSection(g.Role) && (assigned>=0 ? assigned==i : towns[i].Contains(g.Destination)) &&
                         g!=ApproachingHouse(i)) Post(g,i,assigned>=0 ? lastTask[g.Id].block : towns[i].BlockAt(g.Destination));
-                    if (Profile.Armored(g.Role) && towns[i].Contains(g.Destination)) ++townSupport[i];
+                    if (g.Stats.DirectArmor && towns[i].Contains(g.Destination)) ++townSupport[i];
                 }
             }
             // A patrol resting partway through another town still has a destination.

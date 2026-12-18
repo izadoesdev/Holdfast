@@ -117,6 +117,7 @@ namespace Siltline
         };
 
         public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV or Role.Badger;
+        internal bool DirectArmor => Armored(Family) && !Battery(Family);
         public static int Durability(Role role) => VehicleLibrary.Durability(role);
         public float Eye => Human ? 1.59f : 2.24f;
 

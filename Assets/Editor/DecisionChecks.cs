@@ -87,6 +87,7 @@ namespace Siltline.Editor
             CheckpointReports(vale,field,true);
             OutpostReports(vale);
             MortarReports(field);
+            ArtilleryPosts(vale,field);
             MortarApproach(vale,field);
             MortarDetour();
             ScreenedApproach(vale,field);
@@ -445,6 +446,27 @@ namespace Siltline.Editor
             desk.Receive(first,8);
             Require(desk.ReviewPending && !g.OnMission && g.MissionTarget==default && g.MissionAim==default,
                 "A late mission report renewed a completed bombardment");
+        }
+
+        static void ArtilleryPosts(Vale vale,Battlefield field)
+        {
+            var town=new Town(field,2);
+            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            {
+                var desk=new CommandPost();
+                var own=new Force(-1,vale.home,"Test",0,faction:faction);
+                var ai=new Commander(own,vale.relays,map:field,towns:new[]{town});
+                var team=Register(desk,field,Profile.FireSupport(faction),vale.home,1);
+                ai.Think(desk,1,false);
+                var move=ai.Orders.Find(d=>d.Group==team.Id && d.Kind==Directive.Move);
+                float distance=Vector2.Distance(town.Center,move.Point);
+                Require(distance>=team.Stats.MinRange && distance<=team.Stats.MaxRange &&
+                    field.Routes.Free(move.Point,Travel.Wheel),$"{faction} sent artillery to {move.Point}, {distance:F0} m from the flag");
+                team.Mission=new FireMission { Target=town.Center };
+                desk.Receive(new RollCall(team,702),702);
+                ai.Think(desk,702,false);
+                Require(!ai.Orders.Exists(d=>d.Group==team.Id),faction+" redirected an active gun as an escort");
+            }
         }
 
         static void MortarApproach(Vale vale,Battlefield field)
