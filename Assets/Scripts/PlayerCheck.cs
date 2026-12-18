@@ -4788,6 +4788,7 @@ namespace Siltline
             var anchor=field.WorldMouse;
             var along=new System.Collections.Generic.List<float>();
             var banks=new System.Collections.Generic.List<Vector2>();
+            bool shortDraft=false;
             void CheckBanks(System.Collections.Generic.List<Vector2> path)
             {
                 float half=Blueprint.Of(Works.Trench).Radius;
@@ -4809,14 +4810,16 @@ namespace Siltline
                 {
                     Point(mouse,Vector2.Lerp(from,to,i/(float)frames),left:held);
                     yield return null;
+                    if (!held && field.PreviewLength==3 && field.PreviewMetres<3 && field.Invalid!=null)
+                        shortDraft=true;
                     if (held && field.PreviewRoute is { Count: >1 } route) CheckBanks(route);
                     if (stroke!=null) yield return stroke.Record();
                 }
             }
             yield return Draw(start,corner,false);
-            Require(field.Linking && group.Issued==order && field.PreviewLength>0 && field.Invalid==null &&
+            Require(shortDraft && field.Linking && group.Issued==order && field.PreviewMetres>=3 && field.Invalid==null &&
                 field.From.Point==anchor && !field.From.Attached && game.Map.CutWeight(anchor)==0 ?
-                null : $"Trench anchor lost at {anchor}: {field.Invalid}");
+                null : $"Trench anchor {anchor}, short draft rejected={shortDraft}, {field.PreviewMetres:F2} m: {field.Invalid}");
             Save(lens,target,"TrenchAnchor");
             Point(mouse,corner,left:true);
             yield return null;
@@ -4874,6 +4877,8 @@ namespace Siltline
                 if (halfway || trench.Progress<.5f) continue;
                 Require(trench.Dug>0 && trench.Dug<trench.Length && game.Map.Cuts.Skip(cuts).Any(c=>
                     (c.b-trench.Along(trench.Dug)).sqrMagnitude<.0001f) ? null : "Cut and order frontier diverged");
+                var badge=hud.ControlCenter(Action.WorkSite,trench.Ticket);
+                Require(hud.Hit(badge,out _)==(Action.WorkSite,trench.Ticket) ? null : "Trench progress badge is covered");
                 Save(lens,target,"TrenchBendHalf");
                 halfway=true;
             }

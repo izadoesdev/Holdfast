@@ -1108,6 +1108,8 @@ namespace Siltline
                 fieldPanels.Add(houseBox);
             }
             reserved.AddRange(fieldPanels);
+            if (play.Mode==Tool.Select && play.Message!=null && play.House==null)
+                reserved.Add(TagBox(play.Message,ToastAt,16,FeedbackArea));
         }
 
         void FieldLabels()
@@ -1613,13 +1615,20 @@ namespace Siltline
 
         Rect FeedbackArea => Station!=null ? BesideStation : Dispatches ? new Rect(0,0,ticker.x,h) : FieldArea;
 
+        Rect TagBox(string text,Vector2 position,int size,Rect area)
+        {
+            float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
+            float x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
+            return new Rect(x-width*.5f,position.y-size*.82f,width,size*1.66f);
+        }
+
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
         {
             bool fieldTip=hover && !ExpandedMap && play.Mode==Tool.Select;
             var area=bounds ?? (fieldTip ? FeedbackArea : FieldArea);
-            float width=Mathf.Min(area.width-12,Length(text,size,Type.Heavy)+18);
-            position.x=Mathf.Clamp(position.x,area.xMin+width*.5f+6,area.xMax-width*.5f-6);
-            var r=new Rect(position.x-width*.5f,position.y-size*.82f,width,size*1.66f);
+            var r=TagBox(text,position,size,area);
+            float width=r.width;
+            position.x=r.center.x;
             float ceiling=6, floor=h-6;
             if (fieldTip)
             {
@@ -1670,8 +1679,8 @@ namespace Siltline
         }
 
         // Messages sit centred over the field, above the unit card.
-        void Toast(string text,int size=16) => Tag(text,new Vector2((w-Side)*.5f,card.width>0?card.y-26:h-40),
-            paper,size,bounds:FeedbackArea);
+        Vector2 ToastAt => new((w-Side)*.5f,card.width>0?card.y-26:h-40);
+        void Toast(string text,int size=16) => Tag(text,ToastAt,paper,size,bounds:FeedbackArea);
 
         internal string PlacementReason(string error)
         {
@@ -1763,7 +1772,8 @@ namespace Siltline
                     return (play.Dragging ? "Release to build" : "Drag to draw a line","Hold Shift to draw another line");
                 string action=play.DiggingIn ? "Click to dig in or drag a trench" : play.Linking ? "Click to finish or drag from here" :
                     "Drag a trench or click both ends";
-                if (length>0 && play.Dragging) action="Release to dig";
+                if (play.Dragging)
+                    return (length>0 ? "Release to dig" : action,play.DiggingIn ? "Hold Shift to dig again" : "Hold Shift to continue from this end");
                 string lineHelp=play.Shape==TrenchShape.Drawn && !play.DiggingIn ?
                     (play.Linking ? "V pins another point  ·  Backspace undoes one" : "V pins a point  ·  Shift chains ends") :
                     "Join a trench, outpost or forward base";
@@ -1883,7 +1893,12 @@ namespace Siltline
             }
             float radius=plan.Radius*h/play.Rig.Span+6;
             float gap=Mathf.Max(28,radius+8);
-            // Keep the same side while the pointer moves or the quote gains an error row.
+            // Keep the full slot across frames. When it becomes blocked, move
+            // to the nearest clear slot rather than flipping across the cut.
+            box=default;
+            Vector2 anchor=default;
+            float best=float.PositiveInfinity;
+            int chosen=-1;
             for (int attempt=-1;attempt<labelSides.Length*4;attempt++)
             {
                 if (attempt==preferred) continue;
@@ -1893,18 +1908,23 @@ namespace Siltline
                 float distance=gap+row*(height+12);
                 float x=point.x+side.x*(distance+width*.5f)-width*.5f;
                 float y=point.y+side.y*(distance+height*.5f)-height*.5f;
-                box=Snap(new Rect(Mathf.Clamp(x,bounds.x,bounds.xMax-width),
+                var candidate=Snap(new Rect(Mathf.Clamp(x,bounds.x,bounds.xMax-width),
                     Mathf.Clamp(y,bounds.y,bounds.yMax-height),width,height));
-                if (Grow(box,22).Contains(point) || !Clear(Grow(box,3))) continue;
-                var margin=Grow(box,radius);
+                if (attempt<0) anchor=candidate.center;
+                float travel=(candidate.center-anchor).sqrMagnitude;
+                if (travel>=best || Grow(candidate,22).Contains(point) || !Clear(Grow(candidate,3))) continue;
+                var margin=Grow(candidate,radius);
                 int i=screenLine.Count-1;
                 while (i>0 && !SpanIn(margin,screenLine[i-1],screenLine[i],out _,out _)) i--;
                 if (i>0) continue;
-                preferred=direction;
-                return true;
+                chosen=index;
+                best=travel;
+                box=candidate;
+                if (travel==0) break;
             }
-            box=default;
-            return false;
+            if (chosen<0) return false;
+            preferred=chosen;
+            return true;
         }
 
         string BuildCursor(float bottom,int length,Color32 color)
@@ -1926,12 +1946,18 @@ namespace Siltline
                 if (play.From.Attached || play.AccessLength>0) title=Join(title,"  ·  Linked");
                 else if (plan.Type is Works.ForwardBase or Works.Outpost) title=Join(title,"  ·  No link");
             }
-            if (length>0) title=Join(title,Phrase("  ·  {0} m",length));
+            // The bill rounds up by metre. A 2.8 m draft must still look shorter than 3 m.
+            if (length>0 && length<=10)
+            {
+                int tenths=Mathf.FloorToInt(play.PreviewMetres*10);
+                title=Join(title,Phrase("  ·  {0}.",tenths/10),Phrase("{0} m",tenths%10));
+            }
+            else if (length>0) title=Join(title,Phrase("  ·  {0} m",length));
             string price=PlacementPrice(length);
             if (!plan.Line || length>0)
             {
                 var at=play.PreviewRoute is { Count:>0 } route ? route[0] : play.Conversion?.Center ?? play.BuildPoint;
-                string eta=BuildTime(plan.Type,length,at,play.Conversion);
+                string eta=BuildTime(plan.Type,play.PreviewMetres,at,play.Conversion);
                 if (play.AccessLength>0) eta=Join(eta,Phrase("  ·  Trench ~{0} s",Game.DirectBuildSeconds(Works.Trench,play.AccessLength)));
                 price=Join(price,"  ·  ",eta);
             }

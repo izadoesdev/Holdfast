@@ -147,7 +147,8 @@ namespace Siltline
         internal bool Fitted => Mode==Tool.Build && !Plan.Line && Conversion==null &&
             (BuildPoint-(Dragging ? DigFrom : WorldMouse)).sqrMagnitude>.01f;
         internal List<Vector2> PreviewRoute { get; private set; }
-        internal int PreviewLength { get; private set; }
+        internal float PreviewMetres { get; private set; }
+        internal int PreviewLength => Mathf.CeilToInt(PreviewMetres);
         public Assignment HoveredWork { get; private set; }
         internal readonly List<Vector2> TrenchPlaces=new();
         readonly List<Group> trenchSelection=new();
@@ -1092,7 +1093,7 @@ namespace Siltline
             if (loading!=null) return;
 
             PreviewRoute=null;
-            PreviewLength=0;
+            PreviewMetres=0;
             AccessLength=0;
             if (Mode==Tool.Rally) Invalid=Game.Map.PassableGoal(WorldMouse,Travel.Foot)?null:"Choose land for the rally point";
             else if (Mode==Tool.AirStation) Invalid=OverHud ? null : Game.AirStationError(Game.Own,WorldMouse);
@@ -2018,7 +2019,7 @@ namespace Siltline
                 return;
             }
             PreviewRoute=route;
-            PreviewLength=Mathf.CeilToInt(Assignment.PathLength(route));
+            PreviewMetres=Assignment.PathLength(route);
             Invalid=Linking && PreviewLength==0 ? null : Game.BuildError(Construction) ?? problem;
         }
 
