@@ -1390,7 +1390,7 @@ namespace Siltline
                 ("Ctrl+Click","Right-click if enabled"),
                 ("Cmd+Click","Order on Mac if enabled"),
                 ("Shift+Right-click","Run to a destination"),
-                ("Alt+Right-click","Fortify / mortar mission"),
+                ("Alt+Right-click","Fortify / fire · Shift for smoke"),
                 ("X","Hold position"),
                 ("G","Set or clear a rally point"),
             }),

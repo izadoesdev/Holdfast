@@ -9,16 +9,19 @@ namespace Siltline
     {
         readonly List<(int key,Vector2 position)> droneContacts=new(16);
         string Metres(float distance) => Phrase("{0} m",Mathf.RoundToInt(distance));
-        static readonly string missionReach=$"{Skirmish.MortarMinimum:0}–{Skirmish.MortarMaximum:0} m";
-        static readonly string mortarOuter=$"{Skirmish.MortarMaximum:0} m";
+        string MissionReach(Profile unit) => Join(Number(Mathf.RoundToInt(unit.MinRange)),"–",Metres(unit.MaxRange));
+        Color32 MissionTint(string error) => error!=null ? accent : play.MissionSmoke ? ice : amber;
+        static string MissionLabel(Group g,Section team,bool ordered) =>
+            team.Mission is { Smoke:true } shot && shot.Serial==g.Issued ? "Smoke  " : ordered ? "Your target  " : "Auto target  ";
         static readonly string droneView=$"{VehicleLibrary.DroneRadius:0} m";
         static readonly string DroneReach=$"{droneView} radius";
         const string DistrictReach="In range outside the red ring";
 
-        bool CoversDistrict(Vector2 center)
+        bool CoversDistrict(Group g)
         {
+            var center=g.Position;
             var corner=new Vector2(Mathf.Max(center.x,Game.Map.Width-center.x),Mathf.Max(center.y,Game.Map.Height-center.y));
-            return corner.sqrMagnitude<=Skirmish.MortarMaximum*Skirmish.MortarMaximum;
+            return corner.sqrMagnitude<=g.Stats.MaxRange*g.Stats.MaxRange;
         }
 
         // Glide clamps the span. Fit the circle on both axes around the field's centre.
@@ -53,7 +56,7 @@ namespace Siltline
             return latest;
         }
 
-        internal Vector2? SupportPoint(Group g) => g.Role==Role.Mortar ? Game.MissionPoint(g) : SupportReport(g)?.Position;
+        internal Vector2? SupportPoint(Group g) => Profile.Indirect(g.Role) ? Game.MissionPoint(g) : SupportReport(g)?.Position;
 
         void ReadSupport()
         {
@@ -178,22 +181,22 @@ namespace Siltline
 
         void SupportLegend(Rect slot,Group g)
         {
-            bool mortar=g.Role==Role.Mortar,drone=g.Role==Role.Drone;
+            bool indirect=Profile.Indirect(g.Role),drone=g.Role==Role.Drone;
             var team=Game.Sections(Game.Viewer)[g.Id];
-            string issue=mortar || drone ? null : SpecialistStatus(g);
-            string title=mortar ? Join("Mortars  /  ",missionReach) :
+            string issue=indirect || drone ? null : SpecialistStatus(g);
+            string title=indirect ? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",MissionReach(g.Stats)) :
                 drone ? Join("Drone  /  ",DroneReach,g.Scouting ? Phrase("  /  {0} in view",droneContacts.Count) : null) :
                 issue ?? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",Metres(team.People[0].Range));
-            string first=mortar ? "Red dashes   Too close" : !drone ? "Dashed ring   Range" :
+            string first=indirect ? "Red dashes   Too close" : !drone ? "Dashed ring   Range" :
                 g.Scouting ? "White dashes   Patrol" : Activity(g);
-            string second=mortar ? Game.MissionPoint(g)==null && CoversDistrict(g.Position) ? DistrictReach : "Gold line   Target" :
+            string second=indirect ? Game.MissionPoint(g)==null && CoversDistrict(g) ? DistrictReach : "Gold line   Target" :
                 drone ? "Small rings   In view" : "White ring   Last report";
             float step=Mathf.Min(23,slot.height/4);
             void Line(string text,float row,Color32 tint) =>
                 Text(text,slot.center.x,slot.center.y+row*step,15,tint,Type.Heavy,Align.Center,max:slot.width-8);
             Line(title,-1.5f,white);
-            if (issue==null) Line(first,-.5f,mortar?accent:drone?paper:ice);
-            Line(second,.5f,mortar?amber:drone?ice:paper);
+            if (issue==null) Line(first,-.5f,indirect?accent:drone?paper:ice);
+            Line(second,.5f,indirect?amber:drone?ice:paper);
             Line("M to close",1.5f,quiet);
         }
 
@@ -353,11 +356,30 @@ namespace Siltline
             TargetMark(point,seen ? amber : quiet,map && !ExpandedMap ? 16 : 32);
         }
 
+        void RocketArea(Rect bounds,bool map,Vector2 from,Vector2 target,Color32 tint)
+        {
+            var bearing=(target-from).normalized;
+            var across=Vector2.Perpendicular(bearing)*(Skirmish.RocketWidth*.5f);
+            var along=bearing*(Skirmish.RocketDepth*.5f);
+            var district=new Rect(0,0,Game.Map.Width,Game.Map.Height);
+            Vector2 Corner(int i) => target+(i is 1 or 2 ? across : -across)+(i<2 ? along : -along);
+            var last=Corner(3);
+            for (int i=0;i<4;i++)
+            {
+                var next=Corner(i);
+                if (SpanIn(district,last,next,out var u,out var v) &&
+                    SpanIn(bounds,SupportScreen(u,map),SupportScreen(v,map),out var a,out var b))
+                    Trace(a,b,tint,1.6f);
+                last=next;
+            }
+        }
+
         void SupportOverlay(bool map)
         {
             var g=play.First;
             if (g==null || !ShowSupport(g) || play.Mode is not (Tool.Select or Tool.AimMission or Tool.ForceTarget)) return;
             var team=Game.Sections(Game.Viewer)[g.Id];
+            bool mission=Profile.Indirect(g.Role);
             var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
             var origin=SupportScreen(g.Position,map);
             // Keep the unit label and both targeting lines clear of the laid tube and its crew.
@@ -394,19 +416,23 @@ namespace Siltline
             {
                 if (Game.DronePose(g,1,out var aircraft)) FlightOverlay(g,team,bounds,map,aircraft);
             }
-            else if (g.Role==Role.Mortar)
+            else if (mission)
             {
-                SupportRing(bounds,map,g.Position,Skirmish.MortarMinimum,accent,true);
-                bool district=CoversDistrict(g.Position);
-                var arc=district ? null : SupportRing(bounds,map,g.Position,Skirmish.MortarMaximum,amber);
-                RangeCaption(bounds,map,arc,"Range ",missionReach,mortarOuter,amber,district);
+                SupportRing(bounds,map,g.Position,g.Stats.MinRange,accent,true);
+                bool district=CoversDistrict(g);
+                var arc=district ? null : SupportRing(bounds,map,g.Position,g.Stats.MaxRange,amber);
+                RangeCaption(bounds,map,arc,"Range ",MissionReach(g.Stats),Metres(g.Stats.MaxRange),amber,district);
                 if (play.Mode==Tool.AimMission)
                 {
                     if (!play.OverHud || chart.Contains(mouse))
                     {
-                        var preview=SupportScreen(play.MissionPoint,map);
-                        var tint=Game.MissionError(g,play.MissionPoint)==null ? amber : accent;
+                        var point=play.MissionPoint;
+                        var preview=SupportScreen(point,map);
+                        string error=play.MissionError(point);
+                        var tint=MissionTint(error);
                         MissionLine(preview,tint,2);
+                        if (g.Role==Role.Branik && error==null && (!map || ExpandedMap))
+                            RocketArea(bounds,map,g.Position,point,tint);
                         if (map && !chart.Contains(mouse) && bounds.Contains(preview)) TargetMark(preview,tint,14);
                     }
                     if (!map && bounds.Contains(origin))
@@ -425,7 +451,6 @@ namespace Siltline
             }
 
             if (team.ForcedTarget.HasValue || play.Mode==Tool.ForceTarget) return;
-            bool mission=g.Role==Role.Mortar;
             var report=SupportReport(g);
             var fire=Game.MissionDisplay(g);
             if ((mission ? fire.point : report?.Position) is not Vector2 location) return;
@@ -443,7 +468,7 @@ namespace Siltline
                 if (!live) TargetMark(spot,color,size);
                 if (!mini)
                 {
-                    string caption=mission ? Join(fire.ordered ? "Your target  " : "Auto target  ",GridName(location)) :
+                    string caption=mission ? Join(MissionLabel(g,team,fire.ordered),GridName(location)) :
                         live ? "In view" : Phrase("Report  /  {0}s ago",ReportAge(report.Value.At));
                     SupportCaption(bounds,spot,caption,live?ice:color,mission && !map ? origin : null);
                 }

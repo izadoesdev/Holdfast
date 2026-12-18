@@ -369,7 +369,7 @@ namespace Siltline
                     }
                     if (!ExpandedMap && g.Course.Count>0) Dot(last,9,white,true);
                 }
-                if (picked && !ShowSupport(g) && g.Role==Role.Mortar && Game.MissionPoint(g) is Vector2 target)
+                if (picked && !ShowSupport(g) && Profile.Indirect(g.Role) && Game.MissionPoint(g) is Vector2 target)
                 {
                     var mark=MapPoint(target);
                     Stroke(p,mark,3,shadow);
@@ -1221,7 +1221,7 @@ namespace Siltline
                     Dot(air,22,team.Scouting ? ice : amber,true);
                     reserved.Add(new Rect(air.x-13,air.y-13,26,26));
                 }
-                if (team.Role!=Role.Mortar || !(Game.MissionPoint(team) is Vector2 target)) continue;
+                if (!Profile.Indirect(team.Role) || !(Game.MissionPoint(team) is Vector2 target)) continue;
                 if (!Project(target.World(Game.Map.Natural(target)+.2f),out var spot) || !bounds.Contains(spot)) continue;
                 TargetMark(spot,amber,24);
                 reserved.Add(new Rect(spot.x-14,spot.y-14,28,28));
@@ -2203,11 +2203,20 @@ namespace Siltline
                 bool onMap=chart.Contains(mouse);
                 if (onMap) hint=null;
                 bool hit=onMap || !ExpandedMap && !play.OverHud;
-                string error=hit ? Game.MissionError(play.First,play.MissionPoint) : null;
-                var tint=error==null ? amber : accent;
-                if (hit) TargetMark(mouse,tint,24);
-                string reach=hit ? Join(Phrase("{0} m  /  ",Mathf.RoundToInt(Vector2.Distance(play.First.Position,play.MissionPoint))),
-                    error??"Click to assign", "  /  ", missionReach) : "Pick on the field or map  /  Esc cancels";
+                var tint=amber;
+                string reach="Pick on the field or map  /  Esc cancels";
+                if (hit)
+                {
+                    var g=play.First;
+                    var point=play.MissionPoint;
+                    string error=play.MissionError(point);
+                    tint=MissionTint(error);
+                    TargetMark(SupportScreen(point,onMap),tint,g.Role==Role.Branik && (!onMap || ExpandedMap) ? 10 : 24);
+                    string order=error ?? (play.MissionSmoke ? "Click for smoke" :
+                        Game.MissionDanger(g,point) ? "Friendlies nearby  /  Click to fire" :
+                        g.Stats.CanScreen ? "Click to fire  /  Shift for smoke" : "Click to fire");
+                    reach=Join(Metres(Vector2.Distance(g.Position,point)),"  /  ",order,Join("  /  ",MissionReach(g.Stats)));
+                }
                 Tag(reach,new Vector2((w-Side)*.5f,ExpandedMap?h-22:card.width>0?card.y-26:h-40),tint,16);
                 return;
             }

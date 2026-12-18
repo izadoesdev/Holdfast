@@ -161,7 +161,11 @@ namespace Siltline
         internal int TrenchNeeded { get; private set; }
         internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
         internal bool ShowTrench => TrenchNeeded>0 && (Mode==Tool.Occupy || aimTrench || Pulse<=0);
-        internal Vector2 MissionPoint => hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse;
+        internal Vector2 MissionPoint => Game.Map.Size.Clamp(hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse);
+        internal bool MissionSmoke => Keyboard.current?.shiftKey.isPressed==true;
+        const string NoSmoke="No smoke rounds  /  Release Shift to fire";
+        internal string MissionError(Vector2 point) => MissionSmoke && !First.Stats.CanScreen ? NoSmoke : Game.MissionError(First,point);
+        bool CanPickTarget => Selection.Count==1 && SelectedPerson<0 && Game.CanOrder(First) && Profile.Indirect(First.Role);
         public Group First => Selection.Count > 0 ? Selection[0] : null;
         internal bool CanHelp => Selection.Exists(g=>(g.Stats.Human || g.Role==Role.Mole) && Game.CanOrder(g));
         List<Group> SelectedExcavator => First?.Role==Role.Mole ? new List<Group>{First} : null;
@@ -1710,17 +1714,7 @@ namespace Siltline
                 if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.Tab or Action.Blueprint or Action.Extend or Action.SapPost or Action.Delivery) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
-                if (fortify && (hit.action is Action.Map or Action.Enemy or Action.Structure || !OverHud))
-                {
-                    var aim=hit.action switch
-                    {
-                        Action.Map=>hud.ToMap(Pointer),
-                        Action.Enemy=>hud.EnemySite(hit.value).Position,
-                        Action.Structure=>Game.Structures[hit.value].Center,
-                        _=>WorldMouse
-                    };
-                    if (FireMission(aim)) return;
-                }
+                if (fortify && MissionShortcut(hit) is Vector2 aim && FireMission(aim)) return;
                 if (!shift && !fortify && Selection.Count==1 && Game.CanHaul(First))
                 {
                     var group=hit.action is Action.Group or Action.Unit ? Game.OwnGroups[hit.value] : Hovered;
@@ -2155,7 +2149,7 @@ namespace Siltline
         void ValidateOrderTool()
         {
             if (Mode==Tool.Occupy && First==null || Mode==Tool.ForceTarget && !CanAim() ||
-                Mode==Tool.AimMission && (Selection.Count!=1 || First.Role!=Role.Mortar || !Game.CanOrder(First) || SelectedPerson>=0))
+                Mode==Tool.AimMission && !CanPickTarget)
                 Cancel();
         }
 
@@ -2537,7 +2531,7 @@ namespace Siltline
                     }
                     break;
                 case Action.AimMission:
-                    if (Selection.Count==1 && Game.CanOrder(First) && First.Role==Role.Mortar) BeginTool(Tool.AimMission);
+                    if (CanPickTarget) BeginTool(Tool.AimMission);
                     break;
                 case Action.FindReport:
                     if (First!=null && hud.SupportPoint(First) is Vector2 reportPoint)
@@ -3240,28 +3234,50 @@ namespace Siltline
                 (people > b.Capacity ? $"  /  {b.Capacity} posts, the rest in cover outside" : ""));
         }
 
-        // Alt/Option + right-click: every selected mortar team fires on the
-        // point. False when none is selected, so the click means what it did.
+        Vector2? MissionShortcut((Action action,int value) hit) => hit.action switch
+        {
+            Action.Enemy=>hud.EnemySite(hit.value).Position,
+            Action.Structure=>Game.Structures[hit.value].Center,
+            Action.TownLabel=>Game.Towns[hit.value].Center,
+            Action.Ground or Action.Map=>MissionPoint,
+            _=>null
+        };
+
+        internal bool WarnMission((Action action,int value) hit)
+        {
+            if (Mode!=Tool.Select || Keyboard.current?.altKey.isPressed!=true || MissionSmoke || House!=null ||
+                Rig.Grabbing || Dragging || draggingMap || Aiming || hud.SupplyOpen || MissionShortcut(hit) is not Vector2 at)
+                return false;
+            foreach (var g in Selection)
+                if (Profile.Indirect(g.Role) && Game.MissionError(g,at)==null && Game.MissionDanger(g,at)) return true;
+            return false;
+        }
+
+        // Alt + right-click still fortifies when no indirect weapon is selected.
         bool FireMission(Vector2 at)
         {
-            int mortars=0, sent=0;
+            bool smoke=MissionSmoke,danger=false;
+            int selected=0, sent=0;
             string error=null, unit=null;
             foreach (var g in Selection)
             {
-                if (g.Role!=Role.Mortar) continue;
-                ++mortars;
-                string refused=Order(new(Request.Mission,g){Point=at}).Error;
+                if (!Profile.Indirect(g.Role)) continue;
+                ++selected;
+                // A mixed selection must never substitute explosives for smoke.
+                if (smoke && !g.Stats.CanScreen) { error??=NoSmoke; continue; }
+                string refused=Order(new(Request.Mission,g,flag:smoke){Point=at}).Error;
                 if (refused!=null) { error=refused; continue; }
+                if (!smoke && !danger) danger=Game.MissionDanger(g,at);
                 ++sent;
                 unit??=g.Call;
             }
-            if (mortars==0) return false;
-            if (sent>0)
-            {
-                Mark(at);
-                if (Mode==Tool.AimMission) Cancel();
-            }
-            Result(sent>0 ? null : error,(sent==1 ? unit : sent+" mortars")+" / Fire mission / "+Game.Location(at));
+            if (selected==0) return false;
+            if (sent==0) { Result(error,null); return true; }
+            Mark(at);
+            if (Mode==Tool.AimMission) Cancel();
+            string who=sent<selected ? $"{sent} of {selected} units" : sent==1 ? unit : sent+" units";
+            Result(null,who+(smoke ? " / Smoke / " : " / Fire mission / ")+Game.Location(at)+
+                (danger ? " / Friendlies nearby" : ""),priority:danger);
             return true;
         }
 

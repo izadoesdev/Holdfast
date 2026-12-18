@@ -83,7 +83,8 @@ namespace Siltline
                 new(Role.Line),new(Role.Medic),new(Role.Guard),
                 new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
             ("Vehicles","Ground vehicles",new Choice[] {
-                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole) }),
+                new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
+                new(Role.Badger),new(Role.Sokol),new(Role.Branik) }),
             ("Support","Order supply trucks, ambulances, convoy upgrades and the Reaper Drone",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Hauler,Action.Fleet),new(Profile.FieldBus) })
         };
@@ -134,16 +135,19 @@ namespace Siltline
             // Role strip in Art/marks.py order.
             Role.Line=>80, Role.Guard=>82, Role.Warden=>83, Role.Ambulance=>84,
             Role.AntiArmor=>86, Role.Tank=>87, Role.IFV=>88, Role.AFV=>89, Role.Sniper=>90, Role.Specialist=>91,
-            Role.Mortar=>92, Role.Drone=>93, Role.Medic=>94, Role.Mole=>95, Role.Hauler=>96, _=>(int)role
+            _ when Profile.Indirect(role)=>92, Role.Drone=>93, Role.Medic=>94, Role.Mole=>95, Role.Hauler=>96, _=>(int)role
         };
         static int Insignia(Group group) => group.Stats==Profile.FieldBus ? Glyph(Works.Relay) : Insignia(group.Role);
         static int InfantryIndex(Role role) => role switch
         {
             Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Drone=>(int)Role.Scout, Role.Mortar=>8, _=>(int)role
         };
-        // The mortar team came after the building portraits filled their rows,
-        // so its team portrait and bust sit after them.
-        static int Picture(Role role) => role==Role.Drone ? 42 : role==Role.Mortar ? 40 : (int)role;
+        // Mounted guns share their chassis portraits in the packed atlas.
+        static int Picture(Role role) => role switch
+        {
+            Role.Drone=>42, Role.Mortar=>40, Role.Badger=>(int)Role.IFV,
+            Role.Sokol or Role.Branik=>(int)Role.Hauler, _=>(int)role
+        };
         internal static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
             unit==Profile.FieldBus ? 29 : Picture(unit.Family);
         static int Bust(Role role) => role==Role.Drone ? 43 : role==Role.Mortar ? 41 : 16+InfantryIndex(role);
@@ -856,6 +860,9 @@ namespace Siltline
                 Role.IFV => "Park to resupply nearby infantry",
                 Role.Warden => "Fast vehicle that crosses trenches",
                 Role.Tank => "Heavy armor · cannot claim a base alone",
+                Role.Badger => Join("Mortar · smoke or shells · ",MissionReach(unit)),
+                Role.Sokol => Join("Howitzer · ",MissionReach(unit)),
+                Role.Branik => Join("Rocket salvo · ",MissionReach(unit)),
                 _ => null
             };
 
@@ -919,6 +926,12 @@ namespace Siltline
             Card(c,unit.Human?Picture(role):Picture(unit),name,complete?"Max":Number(reserved?last.Cost:price),
                 reserved?last.Staff:staff,check.Missing,over,last!=null,index,note,blocked,
                 annex:fleet?Picture(role):-1,insignia:unit.Human?Insignia(role):-1,purpose:complete?null:purpose);
+            if (Profile.Battery(role))
+            {
+                var badge=new Vector2(c.x+14,c.yMax-14);
+                Dot(badge,21,ink);
+                Icon(Insignia(role),badge.x-9,badge.y-9,18,white);
+            }
         }
 
         WrappedLine orderDescription;
@@ -1287,7 +1300,7 @@ namespace Siltline
             if (g.ReportedAt>=0 && g.ReceivedAt-g.ReportedAt>=20)
                 age=Join(age,Phrase(" ({0}s in transit)",(g.ReceivedAt-g.ReportedAt)/20));
             string title=RoleLabel(g) is string name ? Join(g.Call,"  /  ",name) : g.Call;
-            if (g.Role==Role.Mortar) title=Join(title,"  /  ",missionReach);
+            if (Profile.Indirect(g.Role)) title=Join(title,"  /  ",MissionReach(g.Stats));
             else if (g.Role==Role.Drone) title=Join(title,"  /  ",DroneReach);
             else if (g.Role==Role.Sniper && SpecialistStatus(g)==null)
                 title=Join(title,"  /  ",Metres(Game.Sections(Game.Viewer)[g.Id].People[0].Range));
@@ -1628,7 +1641,7 @@ namespace Siltline
 
         const float SupportHeight=48;
         bool ShowSupport(Group g) => play.Selection.Count==1 && play.SelectedPerson<0 &&
-            Game.CanOrder(g) && g.Role is Role.Drone or Role.Mortar or Role.Sniper or Role.AntiArmor;
+            Game.CanOrder(g) && (Profile.Indirect(g.Role) || g.Role is Role.Drone or Role.Sniper or Role.AntiArmor);
 
         string EntryLine(EntryReport entry) => entry.Progress==0 ? entry.Status :
             Join(entry.Status,Phrase(" / {0}%",Mathf.Abs(entry.Progress)));
@@ -1654,16 +1667,18 @@ namespace Siltline
                     return Join(count,settled?place:" at posts",Phrase(" / {0} on watch",watch));
                 return Join(count,place,settled?" / Resting":null);
             }
-            if (g.Role!=Role.Mortar || g.Pending || !g.Ready || g.Busy || g.Safe || g.Garrison>=0) return label;
+            if (!Profile.Indirect(g.Role) || g.Pending || !g.Ready || g.Busy || g.Safe || g.Garrison>=0) return label;
             var team=Game.Sections(Game.Viewer)[g.Id];
+            if (team.PackUntil>Game.Ticks) return "Packing up";
             // The crew moving to its individual stations can leave a stale
             // travel report on the desk while the team is already set up.
             if (team.LaidAt<0 || detail!=Group.ActivityDetail.Idle && !g.EnRoute) return label;
             if (Game.Ticks<team.LaidAt) return "Setting up";
             if (team.HoldFire) return "Holding fire";
             if (team.ForcedTarget.HasValue) return "Rifles";
-            if (team.Mission!=null) return team.Mission.Ordered ? "Fire mission" : "Auto fire";
+            if (team.Mission!=null) return team.Mission.Smoke ? "Laying smoke" : team.Mission.Ordered ? "Fire mission" : "Auto fire";
             if (Game.MissionDisplay(g).lastImpact>0) return "In flight";
+            if (Profile.Battery(g.Role) && team.NextMortar>Game.Ticks) return "Reloading";
             return team.AvailableRounds>0 ? "Ready" : "Out of rounds";
         }
 
@@ -1674,7 +1689,8 @@ namespace Siltline
             Action action;
             var report=SupportReport(g);
             var fire=Game.MissionDisplay(g);
-            bool locate=g.Role==Role.Mortar ? fire.point.HasValue : report.HasValue;
+            bool indirect=Profile.Indirect(g.Role);
+            bool locate=indirect ? fire.point.HasValue : report.HasValue;
             if (g.Role==Role.Drone)
             {
                 state=g.FlightState switch
@@ -1722,51 +1738,61 @@ namespace Siltline
             else
             {
                 bool picking=play.Mode==Tool.AimMission;
+                bool battery=Profile.Battery(g.Role);
                 var mission=team.Mission;
                 int rounds=team.AvailableRounds;
                 bool sending=team.SendingMission(g) && mission?.Serial!=g.Issued;
+                bool packing=team.PackUntil>Game.Ticks;
                 state=sending ? "Sending order" :
+                    packing ? Phrase("Packing up  /  {0}s",SecondsUntil(team.PackUntil)) :
                     team.Garrison!=null && team.LaidAt<0 ? "Inside  /  Move the team outdoors" :
                     team.Work!=null ? "Team working" :
-                    team.LaidAt<0 ? "Sets up when the team stops" :
                     team.LaidAt>Game.Ticks ? Phrase("Setting up  /  {0}s",SecondsUntil(team.LaidAt)) :
                     mission?.Spotting>=0 ? Phrase("Waiting for impact  /  {0}s",SecondsUntil(mission.Spotting)) :
                     fire.lastImpact>0 ? Phrase("Last impact in {0}s",SecondsUntil(fire.lastImpact)) :
+                    !battery && team.LaidAt<0 ? "Sets up when the team stops" :
                     team.HoldFire ? "Holding fire" :
                     team.ForcedTarget.HasValue ? "Crew targeting with rifles" :
                     rounds==0 ? "Out of rounds" :
-                    g.Holding ? "Automatic orders paused" :
+                    !battery && g.Holding ? "Automatic orders paused" :
                     mission?.Effect==true ? Phrase("Firing  /  {0} left in mission",mission.Rounds) :
                     mission!=null ? "Aiming" :
+                    battery ? team.NextMortar>Game.Ticks ? Phrase("Reloading  /  {0}s",SecondsUntil(team.NextMortar)) :
+                        "Sets up on order" :
                     team.NextMortar>Game.Ticks ? Phrase("Ready  /  Next report check in {0}s",SecondsUntil(team.NextMortar)) :
                     "Ready  /  Checking reports";
-                state=Join(state,rounds==1 ? "  /  1 round" : Phrase("  /  {0} rounds",rounds),"  /  ",missionReach);
+                string reach=MissionReach(g.Stats);
+                state=Join(state,rounds==1 ? "  /  1 round" : Phrase("  /  {0} rounds",rounds),"  /  ",reach);
                 detail=fire.point is Vector2 at ?
-                    Join(fire.ordered ? "Your target  " : "Auto target  ",GridName(at),
-                        Phrase("  /  {0} m",Mathf.RoundToInt(Vector2.Distance(at,g.Position))),fire.lastImpact>0 ? "" : "  /  X to hold") :
+                    Join(MissionLabel(g,team,fire.ordered),GridName(at),
+                        Phrase("  /  {0} m",Mathf.RoundToInt(Vector2.Distance(at,g.Position))),
+                        fire.lastImpact>0 ? packing ? Phrase("  /  Impact in {0}s",SecondsUntil(fire.lastImpact)) : null : "  /  X to hold") :
                     rounds==0 ? "Resupply at a depot or supply truck." :
+                    battery ? Join(Phrase("Set up {0}s",Mathf.CeilToInt(g.Stats.SetTicks*Skirmish.Step)),
+                        Phrase("  /  Pack {0}s",Mathf.CeilToInt(g.Stats.PackTicks*Skirmish.Step)),
+                        g.Role==Role.Branik ? "  /  Two rocket pairs" : Phrase("  /  {0} per salvo",g.Stats.MissionRounds)) :
                     g.Holding ? "Move or pick a target to resume." :
-                    CoversDistrict(g.Position) ? "All ground outside the red ring is in range." :
+                    CoversDistrict(g) ? "All ground outside the red ring is in range." :
                     "Red dashes mark the inner limit. Gold marks the outer limit.";
                 action=Action.AimMission;
                 label=picking ? "Cancel" : "Pick target";
-                tip=picking ? "Cancel targeting   Esc" : Join("Click the field or map to stop here and pick a target  /  ",missionReach,"  /  Alt + right-click");
+                tip=picking ? "Cancel targeting   Esc" : Join("Pick on the field or map  /  ",reach,
+                    "  /  Alt + right-click",g.Stats.CanScreen ? "  /  Hold Shift for smoke" : null);
             }
             Paint(r,slate);
             var key=new Rect(r.xMax-116,r.y+5,110,r.height-10);
-            bool empty=g.Role==Role.Mortar && team.AvailableRounds==0 && play.Mode!=Tool.AimMission;
+            bool empty=indirect && team.AvailableRounds==0 && play.Mode!=Tool.AimMission;
             bool hot=!empty && Hitbox(key,action,tip);
             Paint(key,empty?quiet:hot?white:amber);
             Text(label,key.center.x,key.center.y,15,ink,Type.Heavy,Align.Center,max:key.width-6);
-            if (g.Role==Role.Mortar || g.Role==Role.Drone && (locate || g.Scouting))
+            if (indirect || g.Role==Role.Drone && (locate || g.Scouting))
             {
                 key.x-=100;
                 key.width=94;
-                bool target=g.Role==Role.Mortar;
-                string help=!locate ? "Open the field map" : target ? "Center on this order" : "Center on the latest drone report";
-                bool over=Hitbox(key,locate ? Action.FindReport : Action.MapLayer,Join(help,"  /  ",target ? missionReach : DroneReach));
+                string help=!locate ? "Open the field map" : indirect ? "Center on this order" : "Center on the latest drone report";
+                bool over=Hitbox(key,locate ? Action.FindReport : Action.MapLayer,Join(help,"  /  ",indirect ? MissionReach(g.Stats) : DroneReach));
                 Paint(key,over?white:ice);
-                string link=target ? (locate?"Find target":"Show range") : (locate?"Find report":"Patrol map");
+                string link=indirect ? (locate?"Find target":"Show range") : (locate?"Find report":"Patrol map");
                 Text(link,key.center.x,key.center.y,15,ink,Type.Heavy,Align.Center);
             }
             float width=key.x-r.x-16;
