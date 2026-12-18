@@ -83,11 +83,13 @@ namespace Siltline.Editor
                 Require(guard.Hold(map,gun,1),"guard could not enter the gun passage");
                 for (int tick=1;tick<600 && !guard.AtPost;tick++)
                 {
+                    // Match PrepareMotion so KeepsTrench checks one stride around the ring.
+                    guard.Previous=guard.Position;
                     guard.Step(map,tick);
-                    Require(guard.Inside || map.CutWeight(guard.Position)>=Battlefield.TrenchFloor,
+                    Require(guard.Inside || TrenchWalk.OnFloor(map,guard.Previous,guard.Position),
                         "guard climbed onto open ground between ring and gun");
                 }
-                Require(guard.AtPost,"guard never reached the attached gun");
+                Require(guard.AtPost,$"guard never reached the attached gun ({type}, gunFirst={gunFirst}) {guard.Trace(map.Routes)}");
             }
 
             var baseGame=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));

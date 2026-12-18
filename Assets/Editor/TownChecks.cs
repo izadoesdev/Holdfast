@@ -1220,7 +1220,17 @@ namespace Siltline.Editor
             Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
                 $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s, {atDeadline}, deployments{arrivals}");
             Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
-            Require(dugIn>=0,"no manned gun pit at a town the rival holds");
+            if (dugIn<0)
+            {
+                string detail=$"score {game.RivalScore} at {game.Seconds:F0}s";
+                foreach (var pit in game.Structures)
+                    if (pit.BuiltBy<0 && pit.Model=="MGNest")
+                        detail+=$"; pit {pit.Id} at {pit.Center}, door {pit.Door}, gun {pit.Post(0)}, faces {pit.Faces(0,game.Company.Yard)}, occupied {pit.Inside}";
+                foreach (var g in game.ResidentDesk.Units)
+                    if (g.Stats.Human || g.Role==Role.Mole)
+                        detail+=$"; {g.Role} {g.Id} {g.Position} to {g.Destination} {g.Activity} in {g.Garrison}";
+                Require(false,"no manned gun pit at a town the rival holds: "+detail);
+            }
             Require(earlyPosts>=game.Towns.Count && peakLines<=game.Towns.Count,
                 $"staffing five flags: {earlyPosts} sections by minute ten, peak rifles={peakLines}");
             Require(deployed.Contains(Role.AntiArmor) && deployed.Contains(Role.Guard) &&

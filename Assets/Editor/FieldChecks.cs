@@ -3575,7 +3575,17 @@ namespace Siltline.Editor
                             }
                         }
                         if (game.Ticks-since[i]==560)
-                            Debug.Log($"Congestion: {p.ReportName} at {game.Seconds:F1}s: {p.Trace(game.Map.Routes)}");
+                        {
+                            string near="";
+                            if (travel==Travel.Foot)
+                            {
+                                near=$", {p.Team.Accepted.Kind} order {p.LastOrder}/{p.Team.LastOrder} to {p.Goal}, building {p.Building?.Model} {p.Building?.Door}, trench {p.InTrench}, dive {p.DiveUntil}, {p.Health} {p.Stance}";
+                                foreach (var q in people)
+                                    if (q!=p && (q.Position-p.Position).sqrMagnitude<16)
+                                        near+=$"; {q.ReportName} at {q.Position} {q.Health} {q.Duty}";
+                            }
+                            Debug.Log($"Congestion: {p.ReportName} at {game.Seconds:F1}s: {p.Trace(game.Map.Routes)}{near}");
+                        }
                         if (game.Ticks-since[i]>1200) Require(false,$"{p.ReportName} ({p.Team.Role}) made no progress for 60 s, at {game.Seconds:F0} s of battle {battles}: {p.Trace(game.Map.Routes)}");
                     }
                     if (game.Ticks%100!=0) continue;
