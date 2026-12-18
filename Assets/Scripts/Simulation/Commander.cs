@@ -322,7 +322,7 @@ namespace Siltline
                     Task(g,new Direction(g.Id,Around(g,point),"Fall back"),tick,0,true);
         }
 
-        void Finish(bool failed)
+        void Finish(bool failed,bool redirect=false)
         {
             if (failed && checkpoint) ++stopRetries;
             Close(ref met,false);
@@ -348,7 +348,7 @@ namespace Siltline
             axis.Clear();
             sent.Clear();
             launched=attacking=-1;
-            regroupUntil=now+(failed?900:200);
+            regroupUntil=now+(failed && !redirect ? 900 : 200);
         }
 
         // A roll call can overtake a map marker. Keep the newest observation
@@ -637,7 +637,7 @@ namespace Siltline
                     if (losses*2<g.Reports.Length) lightDuty.Remove(g.Id);
                     hurt[g.Id]=losses;
                 }
-                if (!review || g.Party>=0 || g.Safe) continue;
+                if (!review || g.Party>=0 || g.Safe || g.Stats==Profile.Runner) continue;
                 // A lone survivor can no longer take a block.
                 if (planEconomy && (g.ReportedAt<0 || g.Dead<g.Reports.Length &&
                     (towns.Count>0 ? !TownSection(g.Role) || g.Reports.Length-g.Dead>=2 : !lightDuty.Contains(g.Id))))
@@ -1212,8 +1212,9 @@ namespace Siltline
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder)
             {
-                if (own.Serials[(int)Role.Mole]>0) Need(Role.Mole);
+                // Replace exposed crews only once the reported armour has an answer.
                 if (sawArmor>0) Need(Role.AntiArmor);
+                if (own.Serials[(int)Role.Mole]>0) Need(Role.Mole);
                 // The first truck staffs a full squad. Preserve the next loads
                 // for three pairs of sections on a five-town map before buying vehicles.
                 Need(Role.Line,2);
@@ -2722,7 +2723,13 @@ namespace Siltline
 
         void HoldCheckpoint(Group guard,CommandPost reports,int tick)
         {
-            if (arrived>=0 && tick-arrived>=3000) { Finish(true); return; }
+            if (arrived>=0 && tick-arrived>=3000)
+            {
+                // The pair is still forward and together. Change approaches without
+                // waiting out a retreat reserved for losses and broken marches.
+                Finish(true,redirect:guard!=null);
+                return;
+            }
             var approach=guard!=null ? ReportedApproach(objective) : null;
             bool regroup=false;
             int waiting=assault.Count;

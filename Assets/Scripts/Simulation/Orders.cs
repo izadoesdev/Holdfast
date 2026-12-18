@@ -1287,6 +1287,8 @@ namespace Siltline
                 float radius=job.Line ? 0 : job.Building?.Radius ?? job.Plan.Radius;
                 var point=target+axis*(radius+4.35f);
                 if (!Map.Routes.NearestReachable(from,point,Travel.Wheel,out pad,3)) continue;
+                // Tracks can cross a trench, but a parked machine would block its guards.
+                if (Map.Routes.InTrench(pad)) continue;
                 float reach=FaceDistance(job,pad);
                 if (reach<2.8f || reach>ExcavatorReach-.4f || job.Line && job.Away(pad)<2.6f ||
                     WreckInWay(Role.Mole,pad,pad,-axis)) continue;
