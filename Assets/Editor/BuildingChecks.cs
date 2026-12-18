@@ -82,6 +82,7 @@ namespace Siltline.Editor
             Lane(a+Vector3.up,b+Vector3.up,CoverMaterial.None,"open trading window");
             // Sweep through the frame, shelf and opening from both sides. Sight can stop early,
             // but it must agree with the shot that finds the closest surface.
+            int leaf=0;
             foreach (var prop in new[]{stall,Array.Find(vale.props,p=>p.variety=="SpiceStall")})
             {
                 var booth=new Battlefield.Scenery(Architecture.Cover(prop),At(prop,0,0,0),
@@ -94,7 +95,8 @@ namespace Siltline.Editor
                     var end=At(prop,i*.1f+.17f,j*.1f+.25f*rise,.4f);
                     if (i<0) (start,end)=(end,start);
                     var shot=new ShotPath { Time=1 };
-                    Require(ShotPath.Crosses(booth,start,end)==shot.Trace(booth,start,end),
+                    bool hit=shot.Trace(booth,start,end);
+                    Require(ShotPath.Crosses(booth,start,end)==hit && ShotPath.Crosses(booth,start,end,ref leaf)==hit,
                         $"Sight and impact disagree through {prop.variety} at {i}, {j}, rise {rise}");
                 }
             }

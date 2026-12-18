@@ -277,7 +277,8 @@ namespace Siltline
                             tested.prop=wall.bag;
                             var obstacle=map.scenery[~wall.bag];
                             if (obstacle.Site!=null && survey!=null && survey.Unpublished(obstacle.Site)) continue;
-                            if (ShotPath.Crosses(obstacle,a,b)) return true;
+                            if (slot<0 ? ShotPath.Crosses(obstacle,a,b) :
+                                ShotPath.Crosses(obstacle,a,b,ref map.sightLines[slot].Blocker.Panel)) return true;
                             continue;
                         }
                         if (survey!=null && survey.Unpublished(wall.bag)) continue;

@@ -208,8 +208,16 @@ namespace Siltline
 
         internal static bool Crosses(in Battlefield.Scenery shape,Vector3 a,Vector3 b)
         {
-            var path=new ShotPath {Time=1,anyHit=true};
-            return path.Trace(shape,a,b);
+            int panel=0;
+            return Crosses(shape,a,b,ref panel);
+        }
+
+        internal static bool Crosses(in Battlefield.Scenery shape,Vector3 a,Vector3 b,ref int panel)
+        {
+            var path=new ShotPath {Time=1,anyHit=true,panelEnd=panel};
+            if (!path.Trace(shape,a,b)) return false;
+            panel=path.panelEnd;
+            return true;
         }
 
         internal bool Trace(in Battlefield.Scenery shape,Vector3 a,Vector3 b)
@@ -240,12 +248,14 @@ namespace Siltline
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool MayCross(Vector3 lo,Vector3 hi,Vector3 inverse)
         {
-            var a=Vector3.Scale(lo-start,inverse);
-            var b=Vector3.Scale(hi-start,inverse);
-            var near=Vector3.Min(a,b);
-            var far=Vector3.Max(a,b);
-            float enter=Mathf.Max(0,Mathf.Max(near.x,Mathf.Max(near.y,near.z)));
-            float leave=Mathf.Min(1,Mathf.Min(far.x,Mathf.Min(far.y,far.z)));
+            float x0=(lo.x-start.x)*inverse.x, x1=(hi.x-start.x)*inverse.x;
+            float z0=(lo.z-start.z)*inverse.z, z1=(hi.z-start.z)*inverse.z;
+            float enter=Mathf.Max(0,Mathf.Max(Mathf.Min(x0,x1),Mathf.Min(z0,z1)));
+            float leave=Mathf.Min(1,Mathf.Min(Mathf.Max(x0,x1),Mathf.Max(z0,z1)));
+            if (enter>leave+.000001f) return false;
+            float y0=(lo.y-start.y)*inverse.y, y1=(hi.y-start.y)*inverse.y;
+            enter=Mathf.Max(enter,Mathf.Min(y0,y1));
+            leave=Mathf.Min(leave,Mathf.Max(y0,y1));
             return enter<=leave+.000001f;
         }
 
@@ -257,19 +267,35 @@ namespace Siltline
             var nodes=sight ? mesh.SightNodes : mesh.Nodes;
             bool oblique=sight && Mathf.Abs(delta.x)>=Parallel && Mathf.Abs(delta.y)>=Parallel && Mathf.Abs(delta.z)>=Parallel;
             var inverse=oblique ? new Vector3(1/delta.x,1/delta.y,1/delta.z) : default;
-            for (int index=0;index<nodes.Length;)
+            float bottom=Mathf.Min(start.y,start.y+delta.y)-margin.y-.0001f;
+            float top=Mathf.Max(start.y,start.y+delta.y)+margin.y+.0001f;
+            // Negative hints identify scenery leaves. A stale hint is just
+            // another live box to test before starting at the root.
+            int hint=~panelEnd;
+            int index=sight && (uint)hint<(uint)nodes.Length && nodes[hint].end!=0 ? hint : 0;
+            bool retry=index!=0;
+            while (index<nodes.Length)
             {
-                ref readonly var node=ref nodes[index++];
+                int current=index;
+                ref readonly var node=ref nodes[current];
+                int skip=retry ? 0 : node.next;
+                index=retry ? 0 : current+1;
+                retry=false;
+                if (sight && (node.low.y>top || node.high.y<bottom))
+                {
+                    index=skip;
+                    continue;
+                }
                 var lo=node.low-margin;
                 var hi=node.high+margin;
                 if (oblique && node.end==0 ? !MayCross(lo,hi,inverse) : !StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z))
                 {
-                    index=node.next;
+                    index=skip;
                     continue;
                 }
                 for (int i=node.first;i<node.end;i++)
                 {
-                    ref readonly var face=ref faces[sight ? mesh.SightFaces[i] : i];
+                    ref readonly var face=ref faces[i];
                     if (sight)
                     {
                         // Visibility needs just one crossing, with the same plane and edge tests as a shot.
@@ -279,7 +305,11 @@ namespace Siltline
                         if (t<after || t>Time) continue;
                         var p=start+delta*t;
                         if (!BeyondEdge(face.a,face.b,p,face.normal) && !BeyondEdge(face.b,face.c,p,face.normal) &&
-                            !BeyondEdge(face.c,face.a,p,face.normal)) return true;
+                            !BeyondEdge(face.c,face.a,p,face.normal))
+                        {
+                            panelEnd=~current;
+                            return true;
+                        }
                     }
                     else if (Panel(null,face.a,face.b,face.c,face.c,normal:face.normal))
                     {
