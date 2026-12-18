@@ -923,9 +923,11 @@ namespace Siltline.Editor
             if (!game.Move(game.Groups[unit.Id],bay+cab.Direction*24))
                 throw new InvalidOperationException("Spur order refused");
             bool held=false;
+            string stops="";
             for (int i=0;i<30*Production.TicksPerSecond;i++)
             {
                 game.Tick();
+                if (i%40==0) stops+=$" [{i} {cab.Position.x:F2}/{cab.Blocked} {driver.Position} face {driver.Facing} to {driver.RoadTarget} back {driver.Backing}]";
                 if (cab.Blocked && !held)
                 {
                     held=true;
@@ -937,7 +939,7 @@ namespace Siltline.Editor
                     throw new InvalidOperationException("IFV crossed the reversing delivery");
                 if (held && !cab.Visible && Vector2.Dot(driver.Position-bay,cab.Direction)>5) return;
             }
-            throw new InvalidOperationException($"Delivery blocked {held}, now {cab.Position}, IFV {driver.Trace(game.Map.Routes)}");
+            throw new InvalidOperationException($"Delivery held {held}, now {cab.Position}, IFV {driver.Trace(game.Map.Routes)}{stops}");
         }
 
         static void BlockedParking()

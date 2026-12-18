@@ -115,9 +115,9 @@ namespace Siltline
                 visible ? Vector2.Lerp(terminus,bay,TravelProgress(TravelTicks+UnloadTicks-left)) : terminus;
             // Hold the schedule as well as the cab. No credit while blocked,
             // and no jump ahead to catch up when the spur opens again.
-            // Brake clear of a pivoting bumper. After a stop leave a half-cab
-            // of room instead of following every centimetre of a reverse turn.
-            var clearTo=Vector2.MoveTowards(next,leaving ? terminus : bay,Blocked ? Routes.WreckSize(Role.Hauler).x : .6f);
+            // Brake clear of a pivoting bumper. After a stop let a full
+            // vehicle swing across the lane before resuming the fixed trip.
+            var clearTo=Vector2.MoveTowards(next,leaving ? terminus : bay,Blocked ? 2*Routes.WreckSize(Role.Hauler).x : .6f);
             Blocked=offline || visible && game!=null && game.HullBlocked(Role.Hauler,Position,clearTo,approach,delivery:this);
             if (Blocked) return false;
 
