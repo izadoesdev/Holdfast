@@ -397,6 +397,7 @@ def bake():
                 paint_uniform()
                 mat(UNIFORM)
             group = export_character(m,mat) if getattr(m,"articulated",False) else m.export(mat)
+            district.scenery_survey(m)
             # Export the common material slot for Unity. Show the faction's own
             # paint in the editable Blender collection.
             if m.name.startswith(("Rival","Free")) and m.atlas.name in ("Uniform","VehicleWorks"):

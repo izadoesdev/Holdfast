@@ -102,6 +102,7 @@ namespace Siltline
         public bool Boxing => Dragging && Mode == Tool.Select && (Pointer-DragStart).sqrMagnitude > Prefs.Drag.Value*Prefs.Drag.Value;
         public Group Hovered { get; private set; }
         internal int HoveredMember { get; private set; } = -1;
+        Site hoveredSite;
         public Structure HoveredStructure { get; private set; }
         // Buildings whose roofs are lifted: the one under the cursor and those
         // the selected units hold or are heading for.
@@ -962,6 +963,7 @@ namespace Siltline
             if (toastTime > 0 && (toastTime -= dt) <= 0) Message = null;
             Pulse = Mathf.Max(0, Pulse - dt);
             var mouse = Mouse.current;
+            var previousPointer=Pointer;
             if (acceptInput && mouse != null) Pointer = mouse.position.ReadValue();
             if (Boxing) boxStarted=true;
             // A release and another press can arrive together, even when a shortcut consumes this frame.
@@ -1019,18 +1021,23 @@ namespace Siltline
                 if (Live && interrupt) Rig.ReadWheel(mouse,dt,overPanel:true);
                 if (Root==Panel.Field && !InAir && !hud.SupplyOpen) Rig.RefitField();
             }
-            WorldMouse = currentLayout ? Rig.Intersect(Pointer) : Rig.Focus;
+            var ground=currentLayout ? Rig.Intersect(Pointer) : Rig.Focus;
+            bool panning=Rig.Grabbing || Pointer==previousPointer && ground!=WorldMouse;
+            WorldMouse=ground;
             bool selecting = !wasModal && !InAir && Mode == Tool.Select;
-            HoveredMember=-1;
+            bool inspectBuilding=!wasModal && !InAir && Mode is Tool.Select or Tool.ForceTarget;
+            var pick=inspectBuilding && !OverHud ? View.Pick(this,Pointer) : default;
+            hoveredSite=pick.site;
+            HoveredMember=selecting && !Rig.Wide && pick.group?.Stats.Human==true ? pick.member : -1;
             Hovered = !selecting ? null :
-                fieldLabel && hit.action == Action.Unit ? Game.OwnGroups[hit.value] : OverHud ? null : Pick(Pointer);
+                fieldLabel && hit.action == Action.Unit ? Game.OwnGroups[hit.value] : pick.group;
             Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
             if (Conversion!=null && !Conversion.CanAdapt) Conversion=null;
-            HoveredWork = selecting && !OverHud ? Game.WorkAt(WorldMouse) : null;
-            bool inspectBuilding=!wasModal && !InAir && Mode is Tool.Select or Tool.ForceTarget;
+            HoveredWork = selecting && !OverHud && pick.group==null && pick.enemy==null && hoveredSite==null ?
+                Game.WorkAt(WorldMouse) : null;
             HoveredStructure = !inspectBuilding ? null :
                 hit.action == Action.Structure ? Game.Structures[hit.value] :
-                OverHud ? null : StructureUnder(Pointer) ?? HoveredWork?.Building;
+                OverHud ? null : pick.house ?? HoveredWork?.Building;
             // A roof or label may project outside the job's ground footprint.
             if (selecting && HoveredStructure != null && HoveredWork?.Building != HoveredStructure)
             {
@@ -1170,9 +1177,13 @@ namespace Siltline
             }
             Rig.Watch(Time.unscaledDeltaTime, Live && !InAir, overPanel);
             Rig.Settle(Time.deltaTime);
+            // Keep a cutaway open over the person it revealed. Don't lift new
+            // roofs as the street passes under a stationary cursor during a pan.
+            var roof=HoveredStructure ?? pick.cutaway;
+            bool lift=roof!=null && (!panning && HoveredStructure!=null || OpenRoofs.Contains(roof.Id));
             OpenRoofs.Clear();
             if (House!=null) OpenRoofs.Add(House.Id);
-            if (HoveredStructure != null) OpenRoofs.Add(HoveredStructure.Id);
+            if (lift) OpenRoofs.Add(roof.Id);
             foreach (var g in Selection)
             {
                 if (g.Garrison >= 0) OpenRoofs.Add(g.Garrison);
@@ -1677,7 +1688,7 @@ namespace Siltline
                 {
                     var group=hit.action is Action.Group or Action.Unit ? Game.OwnGroups[hit.value] : Hovered;
                     var site=hit.action is Action.Base or Action.Outpost or Action.Route ?
-                        Game.Sites[hit.value] : HoveredStructure?.Service;
+                        Game.Sites[hit.value] : HoveredStructure?.Service ?? hoveredSite;
                     if (Game.CanSupplyGroup(group)) { OrderSupply(null,group,First); return; }
                     if (Game.CanSupplyTo(site) && site!=Game.Sites[0]) { OrderSupply(site,null,First); return; }
                 }
@@ -1848,8 +1859,8 @@ namespace Siltline
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id)) OpenHouse(HoveredStructure);
                 else if (Hovered != null) Click(Hovered, shift);
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
-                else if (!shift && !Minimal && HoveredStructure==null && BaseUnder(WorldMouse) is int siteId)
-                    Act(Action.Base,siteId);
+                else if (!shift && !Minimal && hoveredSite is { Lost:false, Type:Works.ForwardBase or Works.Clinic })
+                    Act(hoveredSite.Type==Works.Clinic ? Action.Care : Action.Base,Game.Sites.IndexOf(hoveredSite));
                 else if (!shift) Selection.Clear();
             }
             else if (Mode==Tool.Occupy) TakeTrench(k!=null && k.shiftKey.isPressed);
@@ -2949,33 +2960,6 @@ namespace Siltline
             Result(order.Error,(order.HoldingFire ? "Holding fire" : "Fire at will")+order.Detail);
         }
 
-        Group Pick(Vector2 point)
-        {
-            float best = float.PositiveInfinity;
-            float minimum = hud.Scale * 17;
-            int height = Rig.Lens.pixelHeight;
-            Group nearest = null;
-            for (int i = 0; i < View.VisibleGroups; ++i)
-            {
-                var g = Game.OwnGroups[i];
-                if (!hud.CanMark(g)) continue;
-                float size = g.Stats.Human ? 1.46f : FieldView.Radius(g)*.92f;
-                float reach = Mathf.Max(minimum, height * size / Rig.Span);
-                for (int m = 0; m < g.Reports.Length; ++m)
-                {
-                    if (!g.Reports[m].OnField) continue;
-                    Vector3 basePos = View.Member(g, m);
-                    var pos = Rig.Lens.WorldToScreenPoint(basePos + Vector3.up*1.14f);
-                    float dist = (point-(Vector2)pos).sqrMagnitude;
-                    if (dist >= best || dist > reach*reach || !hud.Exposed(pos)) continue;
-                    nearest = g;
-                    HoveredMember=!Rig.Wide && g.Stats.Human ? m : -1;
-                    best = dist;
-                }
-            }
-            return nearest;
-        }
-
         void SelectBox(bool additive)
         {
             SelectedPerson = -1;
@@ -2993,9 +2977,7 @@ namespace Siltline
                 }
                 for (int m = 0; m < g.Reports.Length; ++m)
                 {
-                    if (!g.Reports[m].OnField) continue;
-                    var pos = Rig.Lens.WorldToScreenPoint(View.Member(g, m)+Vector3.up);
-                    if (!rect.Contains(pos) || !hud.Exposed(pos)) continue;
+                    if (!g.Reports[m].OnField || !View.InBox(this,g,m,rect)) continue;
                     Selection.Add(g);
                     break;
                 }
@@ -3009,44 +2991,13 @@ namespace Siltline
             Pulse = .84f;
         }
 
-        // FOBs have foundations but no enterable Structure. Give units and
-        // garrisons first pick, then accept the same footprint used for building.
-        int? BaseUnder(Vector2 point)
-        {
-            for (int i=0;i<Game.Sites.Count;i++)
-            {
-                var site=Game.Sites[i];
-                if (site.Type!=Works.ForwardBase || site.Lost) continue;
-                if (new TrenchHub(site.Plan,site.Position,site.Yaw,site.Side).Contains(point,0)) return i;
-            }
-            return null;
-        }
+        internal Structure StructureUnder(Vector2 screen) => View.Pick(this,screen,actors:false).house;
 
-        // The building whose walls are under the cursor: the ray is tested at
-        // several heights, so pointing at a roof picks the building, not the
-        // ground behind it.
-        internal Structure StructureUnder(Vector2 screen) => StructureUnder(Game.Map,Rig.Lens.ScreenPointToRay(screen));
-
-        internal static Structure StructureUnder(Battlefield map,Ray ray)
+        internal static Structure StructureUnder(Battlefield map,Ray ray,Vector3 end,out float depth)
         {
-            const float margin=.15f;
-            var origin=ray.origin.Ground();
-            var normal=Vector2.Perpendicular(ray.direction.Ground()).normalized;
-            float vertical=Mathf.Min(-1e-4f,ray.direction.y);
-            foreach (var b in map.Structures)
-            {
-                if (b.Collapsed) continue;
-                // Every roof sample lies on the same ground line. Both half
-                // extents together bound the padded footprint at any yaw.
-                if (Mathf.Abs(Vector2.Dot(b.Center-origin,normal))>b.Half.x+b.Half.y+2*margin) continue;
-                float floor=map.Natural(b.Center), height=b.Height;
-                for (float h=.3f; h<=height; h+=1.3f)
-                {
-                    float t=(floor+h-ray.origin.y)/vertical;
-                    if (b.Contains(ray.GetPoint(t).Ground(),margin)) return b;
-                }
-            }
-            return null;
+            var hit=ShotPath.First(map,ray.origin,end);
+            depth=hit.Blocked ? Vector3.Dot(hit.Point-ray.origin,ray.direction) : float.PositiveInfinity;
+            return hit.Wall is { Collapsed:false } ? hit.Wall : null;
         }
 
         bool SelectGarrison(Structure b, bool additive)

@@ -806,7 +806,8 @@ namespace Siltline.Editor
             Check(actor.Position.y>paused.y+1 && actor.Goal==actor.MarchGoal,"firing lost the route");
 
             game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
-            team=game.StageCheck(1,Role.AntiArmor,at);
+            // StartLeg moves only the launcher. Keep the stationary escorts out of its braking lane.
+            team=game.StageCheck(1,Role.AntiArmor,at-Vector2.up*5);
             actor=team.People[0];
             StartLeg(game.Map,actor,at);
             actor.Facing=Vector2.up;
@@ -814,13 +815,14 @@ namespace Siltline.Editor
             var ifv=game.StageCheck(-1,Role.IFV,at+Vector2.up*55).Leader;
             ifv.NextRound=int.MaxValue;
             for (int i=0;i<16;i++) game.Tick();
-            Check(actor.Target==ifv && actor.FireUntil==0 && actor.Duty==Duty.Moving && actor.Position.y>at.y+1,
+            Check(actor.Target==ifv && actor.FireUntil==0 && actor.Duty==Duty.Moving && actor.Running && actor.Position.y>at.y+1,
                 "seeing an IFV interrupted a sprint or fired on the run");
             team.RunOrder=-1;
             actor.NextRound=game.Ticks+12;
             for (int i=0;i<12;i++) game.Tick();
             Check(actor.Walking && actor.Velocity.sqrMagnitude<.04f && actor.Stance==Stance.Crouch && actor.FireUntil==0,
-                "launcher missed the kneeling interval or fired before settling");
+                $"launcher missed the kneeling interval or fired before settling ({actor.Duty}, {actor.Stance}, " +
+                $"{actor.Velocity.magnitude:F2} m/s, firing until {actor.FireUntil})");
             for (int i=0;i<24 && actor.FireUntil==0;i++) game.Tick();
             Check(actor.FireUntil>game.Ticks && actor.Target==ifv && actor.Walking && actor.Goal==actor.MarchGoal,
                 "launcher failed to stop for an IFV or lost its route");
@@ -1253,7 +1255,7 @@ namespace Siltline.Editor
             var plate=(port+tip.Ground())*.5f;
             var truck=game.StageCheck(-1,Role.Hauler,at+Vector2.up*8).Leader;
             truck.Facing=(tip.Ground()-port).normalized;
-            truck.Position=plate+truck.Facing*Routes.WreckSize(truck.Team.Role).x;
+            truck.Position=plate-truck.Facing*truck.Team.Vehicle.Plates.Hull.min.x;
             var blocked=game.StageShot(gun,target);
             Check(blocked.Muzzle.Ground()==port && blocked.Strike==Strike.Armor &&
                 (blocked.Impact.Ground()-plate).sqrMagnitude<.000001f,"fixed barrel skipped a plate between the aperture and tip");
@@ -1340,9 +1342,9 @@ namespace Siltline.Editor
 
             // Only the diagonal from seat 1 to the barrel crosses this corner.
             var truck=game.StageCheck(-1,Role.Hauler,nest.Door).Leader;
-            var half=Routes.WreckSize(truck.Team.Role);
+            var bed=truck.Team.Vehicle.Plates.Hull;
             truck.Facing=(nest.ToWorld(Vector2.left)-nest.Center).normalized;
-            var corner=nest.ToWorld(new Vector2(-.5f-half.x,1+half.y));
+            var corner=nest.ToWorld(new Vector2(-.5f+bed.min.x,1+bed.max.z));
             truck.Position=corner+truck.Facing;
             visitor.Position=nest.ToWorld(new Vector2(0,4));
             flank.Acquire(visitor,tick);
@@ -1691,6 +1693,7 @@ namespace Siltline.Editor
             TurningHull(flat,at);
             CommittedFire(flat,at);
             DivingTarget(flat,at);
+            ActorContacts(flat,at);
             NearbyVehicles(flat,at);
             InterveningHull(flat,at);
             HiddenPlate(flat,at);
@@ -1731,12 +1734,66 @@ namespace Siltline.Editor
                 tank.Injuries==0 && truck.PendingArmorDamage==0,"masking changed damage or the defender's cue");
         }
 
+        static void ActorContacts(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,teamCount:3));
+            var map=game.Map;
+            var forward=new Vector2(.8f,.6f);
+            var left=Vector2.Perpendicular(forward);
+            Vector3 P(float x,float y,float z) => (at+forward*x+left*z).World(y);
+            ShotPath Fire(Person p,Vector3 a,Vector3 b,float after=0) =>
+                ShotPath.Remaining(map,a,b,false,after,0,target:p,checkTarget:true);
+            bool Across(Person p,float x,float y) => Fire(p,P(x,y,-4),P(x,y,4)).Contact==p;
+            var rifle=game.StageCheck(1,Role.Line,at).Leader;
+            rifle.Position=at;
+            rifle.Facing=forward;
+            bool Front(float y,float z) => Fire(rifle,P(2,y,z),P(-2,y,z)).Contact==rifle;
+            Check(Front(1.62f,0) && !Front(1.62f,.26f) && Front(1.38f,.26f) && !Front(.3f,0) && Front(.3f,.14f),
+                "a shot beside the helmet or between boots hit flesh, or missed the shoulder or shin");
+            rifle.Stance=Stance.Crouch;
+            Check(!Front(1.45f,0) && Front(1.25f,0) && Across(rifle,-.36f,.15f),
+                "kneeling left a standing head or lost the folded leg");
+            rifle.Stance=Stance.Prone;
+            Check(Across(rifle,.4f,.49f) && !Across(rifle,-.8f,.45f) && Across(rifle,-.8f,.17f),
+                "prone head and boots presented the same height");
+
+            foreach (var army in game.Armies)
+            foreach (var profile in Profile.Orders)
+            {
+                if (profile.Human || !army.Offers(profile)) continue;
+                var p=game.StageCheck(army.Side,profile,at).Leader;
+                p.Position=at;
+                p.Facing=forward;
+                var from=P(12,2.1f,6);
+                var aim=Skirmish.HullPoint(map,p,from,at.World(2.1f));
+                Check(p.Team.Vehicle.Plates!=null && Fire(p,from,aim).Contact==p &&
+                    ShotPath.Crosses(map,p,from,aim,out _,true),p.Team.Vehicle.Model+" lost an oblique direct hit");
+                if (profile.Family==Role.Hauler && profile!=Profile.FieldBus)
+                {
+                    Check(Across(p,2.736f,.3f) && !Across(p,0,.3f) && Across(p,-2,2.35f),
+                        "wheels filled the axle gap or the loaded bed was empty");
+                    p.Team.Reserve=0;
+                    Check(!Across(p,-2,2.35f) && Across(p,-2,1.3f),"an empty bed retained cargo or lost its side");
+                    p.Team.Reserve=1;
+                    Check(Across(p,-2,2.35f),"reloading left a hole in the freight");
+                    p.Wound(false,game.Ticks);
+                    Check(!Across(p,-2,2.35f) && Across(p,-2,1.3f),"a wreck retained freight or lost its chassis");
+                }
+                if (p.Team.Vehicle.Model!="Tank") continue;
+                var hit=Fire(p,P(4,2.5f,-1),P(-4,2.5f,1));
+                Check(hit.Contact==p && hit.Normal==forward.World(0) && Across(p,2.06f,2.5f) &&
+                    Fire(p,P(4,2.5f,-1),P(-4,2.5f,1),.85f).Passed,"turret missed the oblique entry or hit behind the shell");
+                p.TurretFacing=left;
+                Check(!Across(p,2.06f,2.5f) && Across(p,0,2.5f),"turning the turret left its front plate behind");
+            }
+        }
+
         static void NearbyVehicles(Vale flat,Vector2 at)
         {
             var game=new Skirmish(flat);
             var edge=game.StageCheck(-1,Role.Hauler,at+Vector2.right*22).Leader;
             var far=game.StageCheck(1,Role.Tank,at+Vector2.right*60).Leader;
-            var axis=Routes.WreckSize(edge.Team.Role);
+            var axis=-edge.Team.Vehicle.Plates.Hull.min.Ground();
             edge.Facing=new Vector2(axis.x,-axis.y).normalized;
             edge.Position=at+new Vector2(24.5f,10);
             var corner=edge.Position-Vector2.right*(axis.magnitude-.02f);
@@ -1756,20 +1813,21 @@ namespace Siltline.Editor
         static void InterveningHull(Vale flat,Vector2 at)
         {
             at-=Vector2.right*14;
-            foreach (bool wreck in new[]{false,true})
-            foreach (bool clear in new[]{false,true})
+            foreach (var (wreck,clear,unload) in new[]{(false,false,false),(true,false,false),
+                (false,true,false),(true,true,false),(false,true,true)})
             {
                 var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
                 game.StageEncounter(0);
                 var gun=game.StageCheck(1,Role.Tank,at).Leader;
-                var tank=game.StageCheck(-1,Role.Tank,at+Vector2.right*42).Leader;
+                var tank=game.StageCheck(-1,unload ? Role.AFV : Role.Tank,at+Vector2.right*42).Leader;
                 var truck=game.StageCheck(1,Role.Hauler,at+Vector2.right*20).Leader;
                 gun.NextRound=tank.NextRound=truck.NextRound=int.MaxValue;
                 gun.Previous=gun.Position=at;
-                truck.Previous=truck.Position=at+Vector2.right*20;
+                truck.Previous=truck.Position=at+Vector2.right*20+(unload ? Vector2.up*2 : default);
+                if (unload) truck.Facing=truck.PreviousFacing=Vector2.up;
                 tank.Previous=tank.Position=at+Vector2.right*42;
                 var from=(at+Vector2.right*2).World(2.1f);
-                var aim=Skirmish.HullPoint(tank,from,tank.Position.World(2.1f));
+                var aim=Skirmish.HullPoint(game.Map,tank,from,tank.Position.World(2.1f));
                 if (wreck) truck.Wound(false,game.Ticks);
                 var rocket=ShotPath.Remaining(game.Map,from,aim,true,0,0,game,gun,tank);
                 Check(!rocket.Hull,"a rocket clearing the intervening truck hit its chassis");
@@ -1786,7 +1844,8 @@ namespace Siltline.Editor
                 Check(game.Shots[0].StruckVehicle==truck.Key,"defender mistook the intervening truck for a friendly unit");
                 if (clear)
                 {
-                    if (wreck) truck.Scrapped=true;
+                    if (unload) truck.Team.Reserve=0;
+                    else if (wreck) truck.Scrapped=true;
                     else truck.Position+=Vector2.up*8;
                     game.Tick();
                     var reopened=game.Shots[0];
@@ -1796,7 +1855,7 @@ namespace Siltline.Editor
                         reopened.LandingTick==shot.LandingTick && reopened.StruckVehicle==tank.Team.Id &&
                         reopened.Strike==Strike.Armor && reopened.StruckSide==tank.Team.Side &&
                         reopened.Restart==1 && Mathf.Abs(resumed-flown)<.001f,
-                        $"departing truck did not reopen the original line (wreck={wreck}, tank={tank.Position}, " +
+                        $"clearing a plate did not reopen the original line (wreck={wreck}, unload={unload}, tank={tank.Position}, " +
                         $"{reopened.Strike} side={reopened.StruckSide} vehicle={reopened.StruckVehicle}/{tank.Team.Id}, " +
                         $"restart={reopened.Restart} flown={resumed:F4}/{flown:F4}m landing={reopened.LandingTick}/{shot.LandingTick}, " +
                         $"pending truck={truck.PendingArmorDamage} tank={tank.PendingArmorDamage}/{shot.ArmorDamage})");
@@ -1950,9 +2009,9 @@ namespace Siltline.Editor
             game.StageCheck(1,Role.Hauler,Lane(19)+Vector2.right*12).Leader.NextRound=int.MaxValue;
             tank.NextRound=int.MaxValue;
             tank.Position=Lane(19);
-            tank.Facing=new Vector2(.43f,-.903f).normalized;
+            tank.Facing=new Vector2(.37f,-.929f).normalized;
             var muzzle=Lane(-27).World(1.9f);
-            var aim=Skirmish.HullPoint(tank,muzzle,tank.Position.World(1.9f));
+            var aim=Skirmish.HullPoint(map,tank,muzzle,tank.Position.World(1.9f));
             var shot=new Shot(muzzle,aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Armor,struckVehicle:tank.Key);
             game.StageFlight(shot,tank);
             game.Tick();
@@ -1967,8 +2026,8 @@ namespace Siltline.Editor
 
             // Reversing while turning leaves the original ray on the front plate.
             // A new line to the hull centre would enter the side instead.
-            tank.Facing=new Vector2(.46f,-.888f).normalized;
-            tank.Position-=tank.Facing*.22f;
+            tank.Facing=new Vector2(.405f,-.914f).normalized;
+            tank.Position-=tank.Facing*.26f;
             game.Tick();
             var landed=game.Shots[0];
             var offset=landed.Impact.Ground()-tank.Position;
@@ -1977,7 +2036,7 @@ namespace Siltline.Editor
                 "reversing hull delayed, lost or doubled the hit");
             Check(landed.Anchored && landed.WallId<0 && landed.StruckVehicle==tank.Key &&
                 Mathf.Abs(landed.Impact.x-muzzle.x)<.001f && landed.Impact.z>aim.z &&
-                Mathf.Abs(Vector2.Dot(offset,tank.Facing)-Routes.WreckSize(Role.Tank).x)<.001f &&
+                Mathf.Abs(Vector2.Dot(offset,tank.Facing)-tank.Team.Vehicle.Plates.Hull.max.x)<.001f &&
                 landed.ImpactNormal==tank.Facing.World(0),"turning hull steered the shell or changed the struck face");
             game.Viewer=-1;
             var other=game.Shots[0];
@@ -1994,7 +2053,7 @@ namespace Siltline.Editor
             tank.Position=at+Vector2.up*54;
             tank.Facing=Vector2.down;
             var muzzle=at.World(2.1f);
-            var aim=Skirmish.HullPoint(tank,muzzle,tank.Position.World(2.1f));
+            var aim=Skirmish.HullPoint(game.Map,tank,muzzle,tank.Position.World(2.1f));
             var rocket=new Shot(muzzle,aim,1,game.Ticks,true,true,Weapon.Launcher,Strike.Armor,struckVehicle:tank.Key);
             game.StageFlight(rocket,tank);
             game.Tick();
@@ -2574,7 +2633,7 @@ namespace Siltline.Editor
             var hull=game.StageCheck(-1,Role.AFV,aim).Leader;
             hull.Previous=hull.Position=aim+Vector2.up*.4f;
             hull.Facing=Vector2.right;
-            var face=hull.Position+Vector2.up*Routes.WreckSize(hull.Team.Role).y;
+            var face=hull.Position+Vector2.up*hull.Team.Vehicle.Plates.Hull.max.z;
             var live=game.GrenadeFlight(thrower,target,aim,out var room);
             Check(room==null && live.Landing.z>face.y && live.Landing.y<game.Map.Elevation(face)+.2f,
                 "grenade passed through the side of an intervening vehicle or hung on its armor");
@@ -2948,14 +3007,24 @@ namespace Siltline.Editor
                 game.Tick();
                 var half=Routes.WreckSize(role);
                 var ground=hull.Position.World(game.Map.Elevation(hull.Position));
-                var face=hull.Position+Vector2.up*half.y;
+                var face=hull.Position+Vector2.up*hull.Team.Vehicle.Plates.Hull.max.z;
                 var point=face.World(game.Map.Elevation(face)+1.4f);
+                var exposed=moved ? ground.Ground()-Vector2.right : face+Vector2.up+Vector2.right;
+                float prone=ground.y+Skirmish.TorsoHeight(true,Stance.Prone);
+                if (role==Role.Tank)
+                {
+                    // The track screens a high hull burst. Strike its outer face for the exposed case.
+                    var fragment=ShotPath.Remaining(game.Map,point+Vector3.forward*.01f,exposed.World(prone),
+                        false,0,0,target:hull,checkTarget:true);
+                    Check(fragment.Contact==hull && fragment.Normal==Vector3.up,"a high side burst cleared the projecting track");
+                    point.y=ground.y+1;
+                }
                 // Closing by a quarter metre crosses the duration rounding boundary.
                 var muzzle=point+Vector3.forward*20.1f;
                 if (moved)
                 {
                     // Aim through the front plate toward the ground beneath the vehicle.
-                    muzzle=ground+Vector3.forward*18+Vector3.up*2.1f;
+                    muzzle=ground+Vector3.forward*18+Vector3.up*5.4f;
                     point=Vector3.Lerp(ground,muzzle,half.x/18);
                 }
                 int index=game.Shots.Count;
@@ -2974,8 +3043,15 @@ namespace Siltline.Editor
                 if (moved) hull.Position+=Vector2.right*(half.y+1);
                 var near=squad[0];
                 var behind=squad[1];
-                near.Previous=near.Position=moved ? ground.Ground()-Vector2.right : face+Vector2.up+Vector2.right;
+                near.Previous=near.Position=exposed;
                 behind.Previous=behind.Position=hull.Position+(moved ? Vector2.right : Vector2.down)*(half.y+1);
+                if (moved)
+                {
+                    // A ground burst passes between the axles until the rear tyre crosses the ray.
+                    Check(!ShotPath.Crosses(game.Map,hull,ground,behind.Position.World(prone),out _),
+                        "the empty space between the Warden's axles stopped a low fragment");
+                    hull.Position+=hull.Facing*hull.Team.Vehicle.Axles.Rear;
+                }
                 for (int i=0;i<Shot.MaxFlight && game.Ticks<game.Shots[index].LandingTick;i++) game.Tick();
                 var landed=game.Shots[index];
                 Check(game.Ticks==landed.LandingTick && hull.PendingArmorDamage==0,role+" failed to settle the arriving round");
@@ -2990,9 +3066,10 @@ namespace Siltline.Editor
                 else Check(hull.Injuries==(Profile.Armored(role) ? hit.ArmorDamage : 1) && hull.DamageTick==game.Ticks &&
                     hull.ImpactWeapon==Weapon.Cannon,role+" repeated the hull damage or lost the direct hit");
                 Check(near.InjuryTick==landed.LandingTick &&
-                    Vector2.Dot(near.ImpactDirection,(near.Position-landed.Impact.Ground()).normalized)>.999f &&
-                    behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
-                    behind.Strain>0 && behind.Strain<near.Strain,role+" exposed the wrong side of an arriving hit");
+                    Vector2.Dot(near.ImpactDirection,(near.Position-landed.Impact.Ground()).normalized)>.999f,
+                    role+" screened the exposed soldier or pushed them toward the burst");
+                Check(behind.Injuries==0 && behind.DiveUntil<=game.Ticks &&
+                    behind.Strain>0 && behind.Strain<near.Strain,role+" failed to screen fragments while transmitting pressure");
             }
         }
 
@@ -3003,7 +3080,7 @@ namespace Siltline.Editor
             hull.Position=hull.Previous=at;
             hull.Facing=Vector2.right;
             var half=Routes.WreckSize(hull.Team.Role);
-            var edge=at+Vector2.up*(half.y-.001f);
+            var edge=at+Vector2.up*(hull.Team.Vehicle.Plates.Hull.max.z-.001f);
             var forecast=game.ShellLanding(edge,out _,launch:true);
             var squad=game.StageCheck(1,Role.Line,at+Vector2.right*12).People;
             var exposed=squad[0];
@@ -3037,9 +3114,10 @@ namespace Siltline.Editor
                 var crew=game.StageCheck(side,Role.Mortar,at);
                 foreach (var team in game.Teams(side)) team.Isolated=true;
                 foreach (var team in game.Teams(-side)) team.Isolated=true;
-                var hull=game.StageCheck(-side,Role.AFV,point+outside).Leader;
-                hull.Previous=hull.Position=point+outside;
-                hull.Facing=Vector2.Perpendicular(outside);
+                // Park on a free wheel cell past the corner with the front plate under the eave.
+                var along=Vector2.Perpendicular(outside);
+                var hull=game.StageCheck(-side,Role.AFV,point+outside*1.1f-along*1.5f).Leader;
+                hull.Facing=along;
                 hull.NextRound=int.MaxValue;
                 if (witness)
                     foreach (var p in game.StageCheck(side,Role.Line,point+outside*15).People)
@@ -3048,6 +3126,8 @@ namespace Siltline.Editor
                 game.Tick();
                 Check(round.Explosion==game.Ticks+1 && !game.Shells[0].Burst && house.PendingDamage==0,
                     "mortar published a stacked contact before arrival");
+                Check(ShotPath.Crosses(game.Map,hull,round.Landing,point.World(game.Map.Elevation(point)+1.5f),out _),
+                    "the parked vehicle moved clear of the eave before impact");
                 if (breakRoof) house.Integrity=.42f;
                 if (salvage)
                 {
@@ -3114,12 +3194,13 @@ namespace Siltline.Editor
         static void HullScreen(Vale flat,Vector2 at)
         {
             foreach (bool aimAtHull in new[]{true,false})
-            foreach (var (scrap,shift,rise) in new[]{(true,0,0),(false,5,0),(false,0,5)})
+            foreach (var (scrap,shift,rise) in new[]{(true,0,0f),(false,5,0f),(false,0,5.5f)})
             {
                 var game=new Skirmish(flat);
                 var hull=game.StageCheck(aimAtHull ? -1 : 1,Role.AFV,at).Leader;
                 hull.Facing=Vector2.right;
-                hull.Position=at;
+                // Low fragments strike the front tyre. High ones skim the cabin roof.
+                hull.Position=at+hull.Facing*(rise>0 ? .9f : -1.68f);
                 var guard=game.StageCheck(aimAtHull ? 1 : -1,Role.Line,at-Vector2.up*8).Leader;
                 guard.Previous=guard.Position=at-Vector2.up*3.2f;
                 var point=(at+Vector2.up*1.8f).World(game.Map.Elevation(at));
@@ -3155,8 +3236,8 @@ namespace Siltline.Editor
             hull.NextRound=int.MaxValue;
             var squad=game.StageCheck(1,Role.Line,at+Vector2.right*12).People;
             foreach (var p in squad) p.NextRound=int.MaxValue;
-            var half=Routes.WreckSize(hull.Team.Role);
-            var edge=at+hull.Facing*half.x-Vector2.Perpendicular(hull.Facing)*(half.y-.28f);
+            var body=hull.Team.Vehicle.Plates.Hull;
+            var edge=at+hull.Facing*body.max.x+Vector2.Perpendicular(hull.Facing)*(body.min.z+.28f);
             var bags=edge+Vector2.up*3;
             game.Map.Fence(Works.Sandbags,bags-Vector2.right*2,bags+Vector2.right*4);
             var point=edge.World(game.Map.Elevation(edge)+1);

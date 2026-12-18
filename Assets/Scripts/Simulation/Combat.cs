@@ -55,6 +55,7 @@ namespace Siltline
         internal int Vehicle => Slot<0 ? Shooter : -1;
         // The scenery index keeps wall effects on the intended facade.
         internal readonly int WallId;
+        internal readonly CoverMaterial Material;
         internal readonly Vector3 ImpactNormal, Bend;
         internal readonly bool Anchored, DepartureOnly;
         internal readonly int Restart;
@@ -72,6 +73,7 @@ namespace Siltline
             Slot=slot;
             Sniper=sniper; BlastRound=blastRound;
             WallId=wallId;
+            Material=path?.Material ?? default;
             ImpactNormal=path?.Normal ?? default;
             // A simulated chassis contact is already on the incoming face.
             // Pose-only replays can still provide the centre for the rig to resolve.
@@ -112,6 +114,7 @@ namespace Siltline
             StruckVehicle=vehicle;
             StruckSide=path.Contact?.Team.Side ?? 0;
             WallId=path.Wall?.Id ?? -1;
+            Material=path.Material;
             ImpactNormal=path.Normal;
             if (source.Strike==strike && source.Impact.Equals(Impact)) return;
             Restart=elapsed;
@@ -355,7 +358,7 @@ namespace Siltline
             var launch=!overall && window!=null ? LaunchAt(observer,p.Team.Stats,p.Facing) : null;
             float height=window!=null && !p.Inside ?
                 Skirmish.BodyHeight(map,p,tick) : p.Team.Stats.Eye+p.Lift;
-            return TracePoint(map,point,height,into,p.Post,launch,out blocked);
+            return TracePoint(map,point,height,into,p.Post,launch,out blocked,target:p);
         }
 
         internal static (Role role,Vector2 facing)? LaunchAt(Person watcher,Profile stats,Vector2 facing) =>
@@ -405,11 +408,11 @@ namespace Siltline
         }
 
         bool TracePoint(Battlefield map,Vector2 point,float height,Structure into,int post,
-            (Role role,Vector2 facing)? launch,out bool blocked,Battlefield.SurveyMask survey=null)
+            (Role role,Vector2 facing)? launch,out bool blocked,Battlefield.SurveyMask survey=null,Person target=null)
         {
             blocked=false;
             if (window!=null) return Trace(map,window,observer.Post,point,height,into,post,launch,0,out blocked,
-                !overall && observer.MountedNest!=null,survey);
+                !overall && observer.MountedNest!=null,survey,target);
             if (into!=null && post>=0)
                 return Through(map,into,post,Eye,Skirmish.BodyHeight(map,observer,tick));
             return map.ClearSight(Eye,observer.Team.Stats.Eye,point,height+(into?.Floor ?? 0),null,into,survey);
@@ -423,7 +426,7 @@ namespace Siltline
 
         static bool Trace(Battlefield map,Structure room,int post,Vector2 point,float height,
             Structure into,int other,(Role role,Vector2 facing)? launch,float planning,out bool blocked,bool fixedGun=false,
-            Battlefield.SurveyMask survey=null)
+            Battlefield.SurveyMask survey=null,Person target=null)
         {
             blocked=false;
             if (!room.HasPort(post)) return false;
@@ -451,8 +454,11 @@ namespace Siltline
             if (fixedGun && room.Model=="MGNest") blocked=Obstructed(room.NestMuzzle.World(a.y));
             // Sight is to the center. A hit lands on the near hull and can
             // need a much steeper launch over the same parapet.
-            else blocked=launch is { } tank &&
-                ShotPath.Crosses(map,room,a,Skirmish.HullPoint(tank.role,tank.facing,a,b),true);
+            else if (launch is { } tank)
+            {
+                var aim=target!=null ? Skirmish.HullPoint(map,target,a,b) : Skirmish.HullPoint(tank.role,tank.facing,a,b);
+                blocked=ShotPath.Crosses(map,room,a,aim,true);
+            }
             return true;
 
             // The commander's public map has its own wall references. Only
@@ -470,6 +476,8 @@ namespace Siltline
     {
         public Person NextInSector, Target;
         internal Person NextHull;
+        internal float ShotReach => Team.Stats.Human ? Skirmish.ProneRear+Skirmish.BodyGap*.5f :
+            Team.Vehicle.Plates?.Reach ?? Routes.WreckSize(Team.Role).magnitude;
         internal int DamageTick = -1;
         internal int PendingArmorDamage;
         internal bool LethalHitPending => PendingArmorDamage>0 && Injuries+PendingArmorDamage>=Profile.Durability(Team.Role);
@@ -1006,6 +1014,7 @@ namespace Siltline
             uint variant=unchecked((uint)(tick+Key*31)*2654435761u);
             if ((variant >> 29)!=0) return false;
             endpoint.y+=Stance==Stance.Prone || Ducked ? .12f : .24f;
+            if (!Inside && Stance==Stance.Prone) endpoint+=Facing.World(0)*.4f;
             return true;
         }
 
@@ -1268,6 +1277,11 @@ namespace Siltline
         (int side,BattlePicture view)[] pictures;
         void InitExtraPictures()
         {
+            // Cache only the fielded models before the first tick, including headless matches.
+            foreach (var side in sides)
+            foreach (var profile in Profile.Orders)
+                if (!profile.Human && !Profile.Retired(profile.Family))
+                    VehicleLibrary.For(profile,side.Faction).LoadPlates();
             pictures=new (int,BattlePicture)[thornView==null ? 1 : sides.Length];
             for (int i=0;i<pictures.Length;i++)
                 pictures[i]=(sides[i].Side,i==0 ? alderView : i==1 ? thornView : new BattlePicture());
@@ -1331,7 +1345,7 @@ namespace Siltline
                     int cell=SectorAt(p.Position);
                     p.NextHull=hullCells[cell];
                     hullCells[cell]=p;
-                    hullReach=Mathf.Max(hullReach,Routes.WreckSize(p.Team.Role).magnitude);
+                    hullReach=Mathf.Max(hullReach,p.ShotReach);
                 }
                 hullTick=Ticks;
                 hullCount=vehicles.Count;
@@ -1700,7 +1714,7 @@ namespace Siltline
             foreach (var (side,picture) in pictures) SampleContacts(picture,side,record:true);
         }
 
-        static float TorsoHeight(bool human,Stance stance) =>
+        internal static float TorsoHeight(bool human,Stance stance) =>
             !human ? 2.1f : stance==Stance.Prone ? .37f : stance==Stance.Crouch ? 1.02f : 1.38f;
 
         // A report can locate a target without retaining a live person.
@@ -1714,14 +1728,19 @@ namespace Siltline
         {
             bool human=p.Team.Stats.Human;
             if (p.Inside) return p.FloorHeight+(human && p.Ducked ? .62f : TorsoHeight(human,p.Stance));
+            return BodyHeight(map,p.Aperture,human,BodyStance(map,p,tick));
+        }
+
+        internal static Stance BodyStance(Battlefield map,Person p,int tick)
+        {
             var stance=p.Stance;
-            if (human && tick>=0 && stance==Stance.Crouch && map!=null &&
+            if (p.Team.Stats.Human && tick>=0 && stance==Stance.Crouch && map!=null &&
                 (tick<p.FireUntil || tick<p.LookUntil || p.Vigil>=Vigil.Watching) && map.CutWeight(p.Position)>1.09f)
             {
                 var pose=new Motion(p,0,tick);
                 if (Peeking(pose,true,pose.Speed>.22f)) stance=Stance.Stand;
             }
-            return BodyHeight(map,p.Aperture,human,stance);
+            return stance;
         }
 
         void UpdateThrows()
@@ -1845,7 +1864,7 @@ namespace Siltline
             var tip=p.MountedNest!=null ? GunTip(p) : start;
             if (tip!=start && FirstVisible(start,tip) is Person guard) return guard!=target;
             var end=DirectPoint(target);
-            if (p.Launcher) end=HullPoint(target,tip,end);
+            if (p.Launcher && !target.Team.Stats.Human) end=HullPoint(Map,target,tip,end);
             return FirstVisible(tip,end,p.Launcher) is Person plate && plate!=target;
 
             // An unseen hull still catches a committed round. It cannot change the crew's choice.
@@ -1864,9 +1883,20 @@ namespace Siltline
             }
         }
 
-        internal static Vector3 HullPoint(Person enemy,Vector3 from,Vector3 center) =>
-            HullPoint(enemy.Team.Role,enemy.Facing,from,center);
+        internal static Vector3 HullPoint(Battlefield map,Person enemy,Vector3 from,Vector3 center)
+        {
+            var plates=enemy.Team.Vehicle.Plates;
+            if (plates==null) return HullPoint(enemy.Team.Role,enemy.Facing,from,center);
+            // Keep a successful roll on the fixed body even when an empty bed
+            // or a low deck leaves air at the usual aim height.
+            center.y=map.Natural(enemy.Position)+Mathf.Min(TorsoHeight(false,default),plates.Hull.max.y-.08f);
+            from.y=center.y;
+            if (!ShotPath.Crosses(map,enemy,from,center,out float t)) return center;
+            // Aim just inside the face so the launch trace also owns its exact normal.
+            return Vector3.MoveTowards(Vector3.Lerp(from,center,t),center,.01f);
+        }
 
+        // A remembered report has a chassis role and heading, but no live model.
         internal static Vector3 HullPoint(Role role,Vector2 forward,Vector3 from,Vector3 center)
         {
             var half=Routes.WreckSize(role);
@@ -1959,12 +1989,15 @@ namespace Siltline
             // A fixed gun has one barrel for the entire crew. The guarded
             // aperture still owns incoming shots and the clearance to the tip.
             bool fixedGun=p.MountedNest!=null;
+            float barrel=heavy ? 2 : .68f;
             var muzzle=fixedGun ? GunTip(p) :
-                p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,heavy ? 2 : .68f);
+                p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,barrel);
             // A truck across the gun rest still blocks the barrel when the crew aims at that truck.
-            var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,fixedGun ? null : enemy);
+            bool checkTarget=hit && !enemy.Inside;
+            var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,fixedGun ? null : enemy,
+                !fixedGun && checkTarget && span<=barrel+enemy.ShotReach);
             bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
-            if (hit && !enemy.Team.Stats.Human && (heavy || launcher)) impact=HullPoint(enemy,muzzle,impact);
+            if (hit && !enemy.Team.Stats.Human) impact=HullPoint(Map,enemy,muzzle,impact);
             if (!hit)
             {
                 // Misses spread wider the further the shot.
@@ -1977,11 +2010,11 @@ namespace Siltline
             var intended=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
                 atWindow ? Strike.Pass : Strike.Ground;
             var destination=impact;
-            bool obstructed=path.Blocked || path.Hull || path.Outside;
+            bool obstructed=path.Blocked || path.Contact!=null || path.Outside;
             if (obstructed) muzzle=start;
             if (!fixedGun || !obstructed)
-                path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy);
-            bool pass=path.Outside || atWindow && !hit && path.Passed;
+                path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy,checkTarget);
+            bool pass=path.Outside || (checkTarget || atWindow && !hit) && path.Passed;
             impact=path.Point;
             if (path.Blocked || pass) hit=false;
             if (path.Hull && path.Contact!=enemy) hit=heavy || launcher;
@@ -2066,7 +2099,7 @@ namespace Siltline
             // Ignore sub-millimetre jitter in flight, then publish the exact face.
             bool unchanged=recipient==round.recipient && strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
-                    shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal);
+                    shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal && shot.Material==path.Material);
             if (unchanged && strike!=Strike.Armor && (sides.Length==2 || Ticks<shot.LandingTick)) return;
 
             // Sight can break or return even when the same plate stays on the ray.

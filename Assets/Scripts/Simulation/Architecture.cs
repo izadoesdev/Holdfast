@@ -24,9 +24,44 @@ namespace Siltline
     {
         public string name = null;
         public float[] intact = null, damaged = null, floors = null, rooms = null, bags = null, boards = null;
+        public int[] vertices = null, faces = null;
 
         // Shell.lay_upper emits left, right, front and rear slabs after the foundation.
         internal Rect Stairwell => Rect.MinMaxRect(floors[9],floors[23],floors[12],floors[26]);
+    }
+
+    // The art bake puts neighbouring triangles together. All instances of
+    // a model share this tree, independent of the renderer and camera LOD.
+    internal sealed class CoverMesh
+    {
+        internal readonly Vector3 Low,High;
+        internal readonly CoverMesh Left,Right;
+        internal readonly Vector3[] Triangles;
+
+        internal CoverMesh(Masonry model,int first,int count)
+        {
+            if (count>8)
+            {
+                int half=count/2;
+                Left=new CoverMesh(model,first,half);
+                Right=new CoverMesh(model,first+half,count-half);
+                Low=Vector3.Min(Left.Low,Right.Low);
+                High=Vector3.Max(Left.High,Right.High);
+                return;
+            }
+            Low=Vector3.positiveInfinity;
+            High=Vector3.negativeInfinity;
+            var v=model.vertices;
+            Triangles=new Vector3[count*3];
+            for (int i=0;i<Triangles.Length;i++)
+            {
+                int j=model.faces[first*3+i]*3;
+                var p=new Vector3(v[j],v[j+1],v[j+2])*.001f;
+                Triangles[i]=p;
+                Low=Vector3.Min(Low,p);
+                High=Vector3.Max(High,p);
+            }
+        }
     }
 
     [Serializable]
@@ -52,13 +87,16 @@ namespace Siltline
         internal static readonly Architecture Plans=Read<Architecture>(Resources.Load<TextAsset>("Field/Architecture"));
         static readonly Dictionary<string,BuildingPlan> models=new();
         static readonly Dictionary<string,Masonry> shells=new();
+        static readonly Dictionary<string,CoverMesh> scenery=new();
         static readonly Dictionary<Vector2Int,BuildingPlan> alder=new(), frost=new();
 
         static Architecture()
         {
             var survey=Resources.Load<TextAsset>("Field/Masonry");
             if (survey)
-                foreach (var shell in Read<Survey>(survey).models) shells.Add(shell.name,shell);
+                foreach (var shell in Read<Survey>(survey).models)
+                    if (shell.faces is {Length:>0}) scenery.Add(shell.name,new CoverMesh(shell,0,shell.faces.Length/3));
+                    else shells.Add(shell.name,shell);
             else Debug.LogWarning("Masonry survey missing. Shots will use building bounds.");
             foreach (var plan in Plans.buildings)
             {
@@ -77,6 +115,8 @@ namespace Siltline
             model!=null && models.TryGetValue(model,out var plan) ? plan : null;
 
         internal static Masonry Shell(string model) => shells.TryGetValue(model,out var shell) ? shell : null;
+        internal static CoverMesh Cover(string model) => scenery.TryGetValue(model,out var mesh) ? mesh : null;
+        internal static CoverMesh Cover(Vale.Prop prop) => Cover(string.IsNullOrEmpty(prop.variety) ? prop.model : prop.variety);
 
         internal static void Populate(Vale map)
         {

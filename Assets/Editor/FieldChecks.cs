@@ -1618,10 +1618,9 @@ namespace Siltline.Editor
                 for (int i=0;i<g.People.Length;i++)
                     Require(game.Map.Routes.Free(game.FriendlyMotion(g,i,1).Position,Travel.Foot),"someone left inside the walls");
 
-            // The resident commander takes a building near a post. Its garrison
-            // reaches the company's map only once someone sees them at a window;
-            // sustained fire then brings the building down on them.
-            var siege=new Skirmish(vale);
+            // Conquest protects the empty 60 m around the yard until the first
+            // checkpoint. Town Control sends the resident to hold an actual block.
+            var siege=new Skirmish(vale,new MatchRules(BattleMode.TownControl));
             Structure held=null;
             for (int t=0;t<20*360 && held==null;t++)
             {
@@ -1629,7 +1628,8 @@ namespace Siltline.Editor
                 foreach (var b in siege.Structures)
                     if (Structure.Enterable(b.Model) && b.Side<0 && b.Inside>=3) held=b;
             }
-            Require(held!=null,"resident commander occupied no building");
+            if (held==null) Require(false,"resident commander occupied no building: "+
+                string.Join(", ",siege.ResidentDesk.Units.Select(g=>$"{g.Call} {g.Activity} at {g.Position}, held {g.Held}")));
             bool Seen()
             {
                 foreach (var c in siege.Headquarters.Contacts.Values)

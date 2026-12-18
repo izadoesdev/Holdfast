@@ -46,14 +46,35 @@ Shader "Siltline/Wind"
                 // A wall through its middle must leave the near half visible.
                 float3 view=TransformWorldToView(position);
                 o.eye=-view.z;
-                view.z+=uv.z;
+                view.z+=max(0,uv.z);
                 o.clip=mul(UNITY_MATRIX_P,float4(view,1));
+                if (uv.z<0) o.clip.z=UNITY_NEAR_CLIP_VALUE*o.clip.w;
                 o.uv=uv;
                 o.tint=tint;
                 o.planeWS=position;
-                o.flash=uv.z>0 ? 0 : FlashLight(position,half3(0,0,0));
+                o.flash=uv.z!=0 ? 0 : FlashLight(position,half3(0,0,0));
                 o.tint.a*=BorderVisibility(position.xz);
                 return o;
+            }
+
+            // Negative radius bounds a plume's shadow. Trace from the opaque
+            // surface towards the sun so objects above it stay in full light.
+            half4 PlumeShade(Varying i)
+            {
+                if (!MainLightShadowsAvailable() || GetMainLightShadowParams().x<=0) return 0;
+                float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
+                float3 world=i.planeWS+GetViewForwardDir()*(scene-i.eye);
+                float3 p=(world-i.uv.xyw)/-i.uv.z;
+                float travel=-dot(p,_MainLightPosition.xyz);
+                float3 offset=p+travel*_MainLightPosition.xyz;
+                float d2=dot(offset,offset);
+                if (travel<=0 || d2>=1) return 0;
+                float eddy=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,offset*.42+i.tint.r,0).r;
+                half density=smoothstep(0,.76,1-d2)*saturate(.8+2*(eddy-.5));
+                half sun=SampleMainLightRealtimeShadow(TransformWorldToShadowCoord(world,true),true);
+                sun*=saturate(_MainLightColor.r*.42h)*GetMainLightShadowParams().x;
+                half opacity=i.tint.a*density*sun*saturate(travel)*(1-GetMainLightShadowFade(world));
+                return half4(.034h,.03h,.026h,opacity);
             }
 
             // Orthographic rays are parallel. Intersect the unit sphere in
@@ -69,7 +90,7 @@ Shader "Siltline/Wind"
                 float end=min(reach,(scene-i.eye)/i.uv.z);
                 if (end<=-reach) return 0;
                 float stepLength=(reach+end)/_VolumeSteps;
-                float z=reach-.5*stepLength;
+                float z=reach-(.5+.35*(InterleavedGradientNoise(i.clip.xy,0)-.5))*stepLength;
                 float3 p=mul((float3x3)UNITY_MATRIX_I_V,float3(q,z));
                 float3 advance=mul((float3x3)UNITY_MATRIX_I_V,float3(0,0,-1))*stepLength;
                 // DrawColumn packs impact phase as -1-phase. Stretch those
@@ -122,20 +143,24 @@ Shader "Siltline/Wind"
                 // Positive z is towards the eye. Sample at the light-weighted
                 // depth of the visible chord, never on the wall behind it.
                 float3 world=i.planeWS-GetViewForwardDir()*(i.uv.z*lightDepth/max(light,1e-7));
-                if (MainLightShadowsAvailable())
+                if (MainLightShadowsAvailable() && GetMainLightShadowParams().x>0)
                 {
                     float4 coord=TransformWorldToShadowCoord(world,true);
                     half shadow=SampleMainLightRealtimeShadow(coord,true);
                     light*=lerp(shadow,1,GetMainLightShadowFade(world));
                 }
-                float fill=lerp(.48,.15,relief);
-                float beam=lerp(1.02,2.65,relief)*light/max(.0001,alpha);
+                float fill=lerp(.48,.13,relief);
+                float beam=lerp(1.02,3.05,relief)*light/max(.0001,alpha);
+                // Backlit crowns scatter warm light along the thin outer folds.
+                half forward=Pow4(saturate(.5+.5*dot(GetViewForwardDir(),_MainLightPosition.xyz)));
+                half3 rim=half3(.38,.29,.19)*relief*beam*(1-alpha)*(.42+1.7*forward);
                 half3 flash=FlashLight(world,half3(0,0,0));
-                return half4(i.tint.rgb*(SkyFill()*(fill+beam)+flash*3),alpha);
+                return half4(i.tint.rgb*(SkyFill()*(fill+beam)+flash*3)+rim,alpha);
             }
 
             half4 Frag(Varying i):SV_Target
             {
+                UNITY_BRANCH if (i.uv.z<0) return PlumeShade(i);
                 UNITY_BRANCH if (i.uv.z>0)
                 {
                     half4 smoke=Smoke(i);
@@ -149,11 +174,11 @@ Shader "Siltline/Wind"
                 {
                     float3 uvw=float3(i.uv.xy*float2(.82,1.3),i.uv.w);
                     half3 grain=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,uvw,0).rgb-.5h;
-                    half side=2*i.uv.x-1+1.3h*grain.b;
-                    half depth=.68h-.24h*i.uv.y-abs(side)+1.42h*grain.r;
+                    half side=2*i.uv.x-1+.97h*grain.b;
+                    half depth=.72h-.36h*i.uv.y-abs(side)+1.12h*grain.r;
                     half coverage=smoothstep(-.17h,.22h,depth)*saturate(2.4h*cloud);
                     half lip=saturate(side+4*grain.g)*saturate(1-2.8h*depth);
-                    half3 rim=half3(.39,.27,.16)*saturate(_MainLightColor.r*.36h)+half3(1.9,.92,.36)*i.flash.r;
+                    half3 rim=half3(.61,.45,.28)*saturate(_MainLightColor.r*.36h)+half3(3.5,1.82,.63)*i.flash.r;
                     return half4(i.tint.rgb*(SkyFill()+i.flash)+lip*rim,coverage*i.tint.a);
                 }
                 half alpha=i.tint.a*cloud;

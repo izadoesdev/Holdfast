@@ -396,8 +396,8 @@ namespace Siltline
             public PoseBlend Blend;
             public UpperBody Upper;
             public int ActionUntil;
-            public bool UnseenShot;
-            public Vector2 ActionFacing;
+            public bool UnseenShot, Releasing;
+            public Vector2 ActionFacing, RifleFacing;
             public float ReachWeight, Pulse, Kick, Flat, Depth;
             public float SmokeSeconds, SmokePull, SmokeWeight;
             public Reaction Hit;
@@ -427,7 +427,7 @@ namespace Siltline
             public Renderer[] Renderers;
             public bool Shown;
             public Role ModelRole;
-            public Vector3 OverviewMuzzle;
+            public Vector3 OverviewMuzzle, OverviewHip, OverviewAxis;
             public (int Stamp,Vector3 Point)[] Departures;
             public int OverviewFrame=-1;
             // An enemy figure that is dead or down: no ring, and a body fades.
@@ -685,7 +685,38 @@ namespace Siltline
                     for (int s=-1;s<=1;s+=2)
                         Box(step,Tile.Hazard,x,y+.015f,z+s*.23f,strapWidth,.34f,.044f);
                 }
+                CacheSurfaces((Works.Outpost,faction,false),ready);
                 return new Build(this,body,null);
+            }
+
+            // Finished works aren't CPU-readable. Reuse the last courses of their
+            // construction model, leaving out the temporary frame and store piles.
+            readonly Dictionary<(Works,Faction,bool),Bounds[]> surfaces=new();
+
+            void CacheSurfaces((Works,Faction,bool) key,int step)
+            {
+                if (surfaces.ContainsKey(key)) return;
+                var boxes=new List<Bounds>();
+                for (int i=0;i<courses.Count;i++)
+                {
+                    if (courses[i].on>step || courses[i].off<=step) continue;
+                    int start=i*Vertices;
+                    var box=new Bounds(points[start],Vector3.zero);
+                    for (int j=1;j<8;j++) box.Encapsulate(points[start+j]);
+                    boxes.Add(box);
+                }
+                surfaces.Add(key,boxes.ToArray());
+            }
+
+            internal Bounds[] Surfaces(Site site,Faction faction)
+            {
+                bool sign=site.Host!=null && site.Type!=Works.Outpost;
+                var key=(site.Type,faction,sign);
+                if (surfaces.TryGetValue(key,out var boxes)) return boxes;
+                ResetParts();
+                Layout(sign ? site.Plan.Model+"Sign" : site.Plan.Model,faction);
+                CacheSurfaces(key,Clad-1);
+                return surfaces[key];
             }
         }
 
@@ -1162,9 +1193,10 @@ namespace Siltline
             b.Sections.Add((filter,mesh,low,upper));
         }
 
+        const float CutSill=.58f;
         internal static Mesh CutInterior(Mesh mesh,Matrix4x4 local,string model,bool upper,bool room,int[] shell=null)
         {
-            float top=Structure.FloorFor(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : .58f);
+            float top=Structure.FloorFor(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : CutSill);
             var inverse=local.inverse;
             var vertices=mesh.vertices;
             var above=new bool[vertices.Length];
@@ -1567,6 +1599,8 @@ namespace Siltline
                                 slot=packed++;
                             }
                             distantPoses[slot]=DistantPose(f,pose,coordinate.y,phase,dt);
+                            f.OverviewHip=distantPoses[slot].MultiplyPoint3x4(Vector3.up*.94f);
+                            f.OverviewAxis=distantPoses[slot].MultiplyVector(Vector3.up*.71f);
                             MarkDistantMuzzle(f,distantPoses[slot]);
                         }
                         else f.DisplayPoint=coordinate;
@@ -1746,16 +1780,27 @@ namespace Siltline
             return window;
         }
 
-        int SeenLaunch(int key,int until)
+        Figure FriendlyShooter(in Shot shot)
+        {
+            int id=shot.Shooter,slot=shot.Slot;
+            return id>=0 && id<groups.Count && slot>=0 && slot<groups[id].Length ? groups[id][slot] : null;
+        }
+
+        int SeenLaunch(Figure f,int until,out Vector2 rifleFacing)
         {
             // The newest round owns the gesture. A launcher lowers sooner than a rifle.
-            var shots=game.Shots;
+            rifleFacing=default;
+            var shots=ShotPoses;
             for (int i=shots.Count-1;i>=0;i--)
             {
                 var shot=shots[i];
                 if (shot.Tick<until-Person.FireGestureTicks) break;
-                if (shot.Side!=game.Viewer && shot.Shooter==key)
-                    return ShowsLaunch(shot) ? shot.Tick : -1;
+                if (shot.Side==game.Viewer ? FriendlyShooter(shot)!=f :
+                    f.ActiveIndex<0 || shot.Shooter!=f.Person.Key) continue;
+                if (!ShowsLaunch(shot)) return -1;
+                if (!shot.Travelling && shot.Tick==until-Person.FireGestureTicks)
+                    rifleFacing=(shot.Impact-shot.Muzzle).Ground().normalized;
+                return shot.Tick;
             }
             return -1;
         }
@@ -1801,17 +1846,21 @@ namespace Siltline
                 f.ActionUntil=0;
             }
             bool newAction=(pose.Firing || pose.Throwing) && f.ActionUntil!=pose.ActionUntil;
+            bool newShot=human && newAction && pose.Firing;
             float shotAge=0;
-            if (human && newAction && pose.Firing && f.ActiveIndex>=0)
+            if (newShot)
             {
-                int launch=RevealEnemies ? game.Ticks : SeenLaunch(f.Person.Key,pose.ActionUntil);
-                f.UnseenShot=launch<0;
-                if (!f.UnseenShot)
-                {
-                    shotAge=(game.Ticks-launch)*Skirmish.Step;
-                    if (dt==0) f.Placed=false;
-                }
+                int launch=SeenLaunch(f,pose.ActionUntil,out f.RifleFacing);
+                bool needsWitness=f.ActiveIndex>=0 && !RevealEnemies;
+                f.UnseenShot=needsWitness && launch<0;
+                if (needsWitness && launch>=0) shotAge=(game.Ticks-launch)*Skirmish.Step;
             }
+            // Commit through the flash, then return to tracking between rounds.
+            if (!pose.Firing || pose.Ducked || pose.Indoors || fallen ||
+                pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working) f.RifleFacing=default;
+            bool rifle=f.RifleFacing.sqrMagnitude>.5f;
+            f.Releasing=rifle && game.Ticks-(pose.ActionUntil-Person.FireGestureTicks)<Person.BurstInterval;
+            if (newShot && dt==0 && !f.UnseenShot && (f.ActiveIndex>=0 || f.Releasing)) f.Placed=false;
             bool window=PlaceAtPost(f,pose,building,fallen,f.Placed || returning,phase,dt,ref point);
             if (human && pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting))
             {
@@ -1824,9 +1873,10 @@ namespace Siltline
                     f.Kick=role==Role.AntiArmor && pose.Firing ? 5 : 3;
                 }
                 if (pose.Firing && f.UnseenShot) f.ActionFacing=forward;
+                else if (f.Releasing) f.ActionFacing=f.RifleFacing;
                 else if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
                 else if (f.ReachWeight<=0 || !f.Placed) f.ActionFacing=forward;
-                if (pose.Throwing || pose.Speed<.22f)
+                if (f.Releasing || pose.Throwing || pose.Speed<.22f)
                 {
                     forward=f.ActionFacing;
                     // A new shot can overtake the overview turn. Keep the bearing on repeat views.
@@ -1857,8 +1907,10 @@ namespace Siltline
                 if (contact>0) FitGround(f,point,building==null,contact);
                 // Fading hip shift or torso lean with zoom moves the passenger anchor on the chest.
                 f.Feet.Balance(f,carrying ? 1 : groundBlend,dt);
+                // Once both hands have the rifle, finish changing stance without dropping it mid-burst.
+                bool lowering=LevelTake(f.ClipName) && !rifle;
                 bool reach=!fallen && pose.Aiming && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
-                    pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !LevelTake(f.ClipName);
+                    pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !lowering;
                 float release=fallen ? 8 : 5;
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
                 // Brace both hands along the watch bearing before a target appears.
@@ -1867,7 +1919,8 @@ namespace Siltline
                     f.ActionFacing=forward;
                     attention=f.Rise;
                 }
-                f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || LevelTake(f.ClipName) ? 0 :
+                f.ReachWeight=f.Releasing ? 1 :
+                    f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || lowering ? 0 :
                     f.Placed && !returnShot ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 // Throw starts with the outgoing crouch still visible, even on pause.
                 bool leavingLow=pose.Throwing && pose.Post>=0 && f.Low is { enabled:true };
@@ -1980,11 +2033,7 @@ namespace Siltline
             int id=shot.Shooter,slot=shot.Slot;
             if (id<0 || shot.Tick<0 || !ShowsLaunch(shot)) return tip;
             Figure f;
-            if (shot.Side==game.Viewer)
-            {
-                if (slot<0 || id>=groups.Count || slot>=groups[id].Length) return tip;
-                f=groups[id][slot];
-            }
+            if (shot.Side==game.Viewer) f=FriendlyShooter(shot);
             else if (!sightings.TryGetValue(id,out f)) return tip;
             else if (!CurrentPose(f)) return tip=RecordedLaunch(shot,f.Vehicle,f.Departures);
             if (f==null || slot<0) return tip;
@@ -2169,8 +2218,7 @@ namespace Siltline
             return hull.center+d;
         }
 
-        // The pointer and both live reticles use the same local box. The pose
-        // can still be lowering or rising after the simulation changes stance.
+        // Both reticles stay centred even when the pointer touches an extremity.
         internal bool TargetBounds(int key,out Transform body,out Bounds bounds)
         {
             body=null;
@@ -2178,18 +2226,291 @@ namespace Siltline
             if (!InSight.Contains(key) || !sightings.TryGetValue(key,out var f) ||
                 !f.Shown || f.Down || f.Opacity<=0 || f.CarryHidden) return false;
             body=f.Body;
-            if (f.Vehicle!=null) bounds=f.Vehicle.Hull;
-            else
-            {
-                float crouch=f.WindowBlend ? 1-f.Standing :
-                    (LevelTake(f.ClipName) ? f.Depth : Depth(f.ClipName))/KneeDepth;
-                float height=Mathf.Lerp(Mathf.Lerp(1.8f,1.23f,crouch),.55f,f.Flat);
-                // The rig faces -Z. A prone body extends further behind the hip.
-                float front=Mathf.Lerp(.37f,Skirmish.ProneFront,f.Flat);
-                float rear=Mathf.Lerp(.37f,Skirmish.ProneRear,f.Flat);
-                bounds.SetMinMax(new Vector3(-.37f,0,-front),new Vector3(.37f,height,rear));
-            }
+            bounds=TargetBounds(f);
             return true;
+        }
+
+        static Bounds TargetBounds(Figure f)
+        {
+            if (f.Vehicle!=null) return f.Vehicle.Hull;
+            float crouch=f.WindowBlend ? 1-f.Standing :
+                (LevelTake(f.ClipName) ? f.Depth : Depth(f.ClipName))/KneeDepth;
+            float height=Mathf.Lerp(Mathf.Lerp(1.8f,1.23f,crouch),.55f,f.Flat);
+            // The rig faces -Z. A prone body extends further behind the hip.
+            float front=Mathf.Lerp(.37f,Skirmish.ProneFront,f.Flat);
+            float rear=Mathf.Lerp(.37f,Skirmish.ProneRear,f.Flat);
+            var box=new Bounds();
+            box.SetMinMax(new Vector3(-.37f,0,-front),new Vector3(.37f,height,rear));
+            return box;
+        }
+
+        // Compare all faces in metres along the camera ray, including models
+        // that are compressed across the ground but retain their full height.
+        static Ray LocalRay(Ray ray,Transform frame,out float scale)
+        {
+            var local=frame.worldToLocalMatrix;
+            var direction=local.MultiplyVector(ray.direction);
+            scale=direction.magnitude;
+            return new Ray(local.MultiplyPoint3x4(ray.origin),direction);
+        }
+
+        static float GapSquared(Ray ray,Vector3 point) => Vector3.Cross(point-ray.origin,ray.direction).sqrMagnitude;
+
+        static bool NearRay(Figure f,Ray ray,float margin=0)
+        {
+            float reach=(f.Vehicle==null ? 2.6f : 10)+margin;
+            return GapSquared(ray,f.DisplayPoint)<=reach*reach;
+        }
+
+        static float VehicleDepth(VehicleRig rig,Ray ray,out Vector3 nearest)
+        {
+            float depth=float.PositiveInfinity,gap=float.PositiveInfinity;
+            Vector3 near=default;
+            void Face(Transform frame,Bounds box)
+            {
+                var local=LocalRay(ray,frame,out float scale);
+                if (box.IntersectRay(local,out float hit)) depth=Mathf.Min(depth,hit/scale);
+                if (depth<float.PositiveInfinity) return;
+                var point=frame.TransformPoint(box.center);
+                float d=GapSquared(ray,point);
+                if (d<gap) { gap=d; near=point; }
+            }
+            void Part(Transform frame)
+            {
+                if (frame && frame.gameObject.activeSelf && frame.TryGetComponent<MeshFilter>(out var filter))
+                    Face(frame,filter.sharedMesh.bounds);
+            }
+            foreach (var (box,frame) in rig.Plates)
+            {
+                if (frame==rig.Cargo && !frame.gameObject.activeSelf) continue;
+                // The two outboard track plates span the gaps between tyres.
+                if (rig.Wheels.Length>0 && frame==rig.Body && Mathf.Abs(box.center.x)>box.extents.x) continue;
+                Face(frame,box);
+            }
+            foreach (var wheel in rig.Wheels) Part(wheel);
+            Part(rig.Cradle);
+            Part(rig.Emitter);
+            Part(rig.Canopy);
+            Part(rig.Gate);
+            Part(rig.LeftDoor);
+            Part(rig.RightDoor);
+            nearest=near;
+            return depth;
+        }
+
+        // A capsule is a line of spheres. Find the first sphere face along
+        // the ray, clamping its centre to the two joints for rounded ends.
+        static float CapsuleDepth(Ray ray,Vector3 a,Vector3 b,float radius,out Vector3 closest)
+        {
+            var axis=b-a;
+            var offset=a-ray.origin;
+            var side=Vector3.Cross(offset,ray.direction);
+            var span=Vector3.Cross(axis,ray.direction);
+            float along=Vector3.Dot(axis,ray.direction);
+            float t=along<0 ? 1 : 0;
+            closest=t==0 ? a : b;
+            if (span.sqrMagnitude>1e-8f)
+            {
+                float mid=-Vector3.Dot(side,span)/span.sqrMagnitude;
+                closest=Vector3.Lerp(a,b,mid);
+                float chord=radius*radius-(side+span*mid).sqrMagnitude;
+                if (chord<0) return float.PositiveInfinity;
+                t=Mathf.Clamp01(mid-along*Mathf.Sqrt(chord/(span.sqrMagnitude*axis.sqrMagnitude)));
+            }
+            float gap=radius*radius-(side+span*t).sqrMagnitude;
+            return gap<0 ? float.PositiveInfinity : Vector3.Dot(offset,ray.direction)+along*t-Mathf.Sqrt(gap);
+        }
+
+        float FigureDepth(Figure f,Ray ray,out Vector3 nearest)
+        {
+            if (!f.Shown)
+                return CapsuleDepth(ray,f.OverviewHip-f.OverviewAxis,f.OverviewHip+f.OverviewAxis,.21f*f.Stature,out nearest);
+            if (f.Vehicle!=null) return VehicleDepth(f.Vehicle,ray,out nearest);
+            nearest=f.DisplayPoint;
+            if (f.Upper==null) BindJoints(f);
+            if (!f.Upper.Valid || !f.Left.Valid || !f.Right.Valid) return float.PositiveInfinity;
+            var bones=f.Upper.Bones;
+            float depth=float.PositiveInfinity,gap=float.PositiveInfinity;
+            Vector3 near=default;
+            void Segment(Vector3 a,Vector3 b,float radius)
+            {
+                depth=Mathf.Min(depth,CapsuleDepth(ray,a,b,radius*f.Stature,out var point));
+                if (depth<float.PositiveInfinity) return;
+                float d=GapSquared(ray,point);
+                if (d<gap) { gap=d; near=point; }
+            }
+            void Side(Leg leg,int arm)
+            {
+                Segment(leg.hip.position,leg.knee.position,.115f);
+                Segment(leg.knee.position,leg.boot.position,.093f);
+                if (leg.toe) Segment(leg.boot.position,leg.toe.position,.09f);
+                Segment(bones[arm].position,bones[arm+1].position,.09f);
+                Segment(bones[arm+1].position,Palm(bones,arm),.077f);
+            }
+            Segment(bones[0].parent.position,bones[1].position,.215f);
+            Segment(bones[5].position,bones[9].position,.12f);
+            Segment(bones[2].position,bones[3].TransformPoint(Vector3.up*.135f),.145f);
+            if (f.Person.Load!=FieldLoad.NoPack)
+                Segment(bones[1].position,bones[1].TransformPoint(Vector3.forward*.21f),.175f);
+            Side(f.Left,5);
+            Side(f.Right,9);
+            if (InfantryMuzzle(f,out var muzzle)) Segment(bones[^1].position,muzzle,.046f);
+            nearest=near;
+            return depth;
+        }
+
+        (Structure house,Site site,float depth) SceneryAt(Ray ray,Vector3 end)
+        {
+            var map=game.Map;
+            var house=FieldGame.StructureUnder(map,ray,end,out float depth);
+            // Keep the roof's hover area stable while it fades. Only the
+            // remaining wall and floor should hide people in the cutaway.
+            if (house is { CanAdapt:true } && house.Id<buildings.Count && buildings[house.Id] is { Open:>.5f } b)
+            {
+                float top=map.Natural(house.Center)+house.Floor;
+                if (b.Inspecting) top+=CutSill+(b.Lowered ? 0 : Structure.Upstairs);
+                else top+=b.Cut>.5f ? Structure.Upstairs : house.Overhead;
+                float start=(top-ray.origin.y)/ray.direction.y;
+                if (start>depth)
+                {
+                    depth=float.PositiveInfinity;
+                    if (top>end.y)
+                    {
+                        var lower=ShotPath.First(map,ray.GetPoint(start),end);
+                        if (lower.Blocked) depth=Vector3.Dot(lower.Point-ray.origin,ray.direction);
+                    }
+                }
+            }
+
+            Site site=null;
+            float limit=Vector3.Dot(end-ray.origin,ray.direction);
+            for (int i=0;i<game.Armies.Count;i++)
+            {
+                var owner=game.Armies[i];
+                var bodies=siteBodies[i];
+                if (bodies==null) continue;
+                for (int j=0;j<bodies.Count;j++)
+                {
+                    var s=owner.Sites[j];
+                    bool station=s.Type==Works.Outpost;
+                    if (station ? s.Host.Collapsed : !bodies[j] || ruined.Contains(s) || !ShowsSite(s)) continue;
+                    if (GapSquared(ray,s.Position.World(map.Natural(s.Position)))>14*14) continue;
+                    var body=station ? buildings[s.Host.Id].Body : bodies[j];
+                    var local=LocalRay(ray,body,out float scale);
+                    foreach (var box in kit.Surfaces(s,owner.Faction))
+                    {
+                        if (!box.IntersectRay(local,out float hit) || hit/scale>=depth || hit/scale>limit) continue;
+                        depth=hit/scale;
+                        house=s.Host;
+                        site=owner==game.Own && !s.Lost ? s : null;
+                    }
+                }
+            }
+            // The open centre of a nest or trench ring belongs to the post.
+            if (house==null && site==null && float.IsPositiveInfinity(depth))
+                foreach (var s in map.ShotCandidates(end.Ground(),end.Ground()))
+                    if (!s.Collapsed && (s.Model=="Ruin" && s.Contains(end.Ground()) ||
+                        s.Model is ("MGNest" or "Outpost") && (s.Center-end.Ground()).sqrMagnitude<=s.Half.x*s.Half.x))
+                    { house=s; break; }
+            return (house,site,depth);
+        }
+
+        bool Displayed(Figure f) => !f.CarryHidden && f.Opacity>0 &&
+            (f.Shown && f.Placed || f.Distant.NextPass==wearPass+1);
+
+        static Vector3 BodyCenter(Figure f) =>
+            f.Shown ? f.Body.TransformPoint(TargetBounds(f).center) : f.OverviewHip;
+
+        internal (Group group,int member,int? enemy,Structure house,Site site,Structure cutaway) Pick(FieldGame play,Vector2 screen,
+            bool actors=true,bool assist=true)
+        {
+            var lens=play.Rig.Lens;
+            if (!lens.pixelRect.Contains(screen)) return default;
+            var ray=lens.ScreenPointToRay(screen);
+            var ground=play.Rig.Intersect(screen);
+            // Stop just above the surface already found by the camera. Only
+            // an intervening solid should suppress assistance on open ground.
+            var end=ground.World(game.Map.Elevation(ground))-ray.direction*.005f;
+            var (house,site,depth)=SceneryAt(ray,end);
+            if (!actors) return (null,-1,null,house,site,null);
+            float pixel=play.Display.Scale*play.Rig.Span/lens.pixelHeight;
+            float groundDepth=Vector3.Dot(end-ray.origin,ray.direction);
+            float bestGap=float.PositiveInfinity;
+            Vector2 snap=default;
+            Structure room=house;
+            Group unit=null;
+            int member=-1;
+            int? enemy=null;
+            for (int i=0;i<groups.Count;i++)
+            {
+                var g=game.OwnGroups[i];
+                bool selectable=play.Display.CanMark(g);
+                for (int m=0;m<g.Reports.Length;m++)
+                {
+                    var f=groups[i][m];
+                    if (selectable && g.Reports[m].OnField || f.Vehicle is { WreckTick:>=0 }) Test(f,g,m);
+                }
+            }
+            for (int i=0;i<visible.Count;i++)
+            {
+                int key=visible[i].Key;
+                if (sightings.TryGetValue(key,out var f) && (InSight.Contains(key) || f.Down)) Test(f,null,i);
+            }
+            // A near miss never competes with a direct hit. Cast again at the
+            // closest visible joint so cover and foreground units still win.
+            if (float.IsPositiveInfinity(depth) && bestGap<float.PositiveInfinity)
+            {
+                var tap=Pick(play,snap,assist:false);
+                if (tap.group!=null || tap.enemy!=null) return tap;
+            }
+            return (unit,member,enemy,house,site,room);
+
+            void Test(Figure f,Group group,int index)
+            {
+                if (!Displayed(f)) return;
+                float radius=pixel*(group==null ? 9 : 12);
+                if (!NearRay(f,ray,radius)) return;
+                float hit=FigureDepth(f,ray,out var near);
+                bool blocked=f.Down || f.Vehicle is { WreckTick:>=0 };
+                if (hit<depth && hit<groundDepth)
+                {
+                    depth=hit;
+                    house=f.LastRoom==room?.Id ? room : null;
+                    site=null;
+                    unit=blocked ? null : group;
+                    member=unit==null ? -1 : index;
+                    enemy=group==null && !blocked ? index : null;
+                }
+                else if (assist && !blocked && house==null && float.IsPositiveInfinity(depth) && float.IsPositiveInfinity(hit))
+                {
+                    float gap=GapSquared(ray,near);
+                    if (gap>=bestGap || gap>radius*radius) return;
+                    var pos=lens.WorldToScreenPoint(near);
+                    if (!play.Display.Exposed(pos)) return;
+                    bestGap=gap;
+                    snap=pos;
+                }
+            }
+        }
+
+        internal bool InBox(FieldGame play,Group group,int member,Rect rect)
+        {
+            var f=groups[group.Id][member];
+            if (!Displayed(f)) return false;
+            var lens=play.Rig.Lens;
+            var point=BodyCenter(f);
+            for (int i=0;i<2;i++)
+            {
+                var p=lens.WorldToScreenPoint(point);
+                p.x=Mathf.Clamp(p.x,rect.xMin,rect.xMax);
+                p.y=Mathf.Clamp(p.y,rect.yMin,rect.yMax);
+                if (!play.Display.Exposed(p)) return false;
+                var ray=lens.ScreenPointToRay(p);
+                if (!NearRay(f,ray)) return false;
+                float hit=FigureDepth(f,ray,out point);
+                if (hit<float.PositiveInfinity) return hit<SceneryAt(ray,ray.GetPoint(hit)).depth;
+            }
+            return false;
         }
 
         internal float DisplayedAlpha(int key,out Vector3 point)
@@ -2753,27 +3074,13 @@ namespace Siltline
             }
         }
 
-        static float Segment(Works type) => type == Works.Sandbags ? 2 : 4;
-
-        // Fit each model between the same two ground contacts in the ghost,
-        // the growing wall and its permanent replacement.
-        (Vector3 at,Quaternion turn,float stretch) SegmentPose(Vector2 center,Vector2 along,float length,float unit)
-        {
-            var half=along*(length*.5f);
-            var a=center-half;
-            var b=center+half;
-            var start=a.World(game.Map.RootHeight(a));
-            var end=b.World(game.Map.RootHeight(b));
-            return ((start+end)*.5f,Quaternion.LookRotation(end-start),(end-start).magnitude/unit);
-        }
-
         // Keep the start of the live section planted as the head moves. Only
         // the last section and any newly reached ones need placement.
         void LayPath(Assignment work,Project project)
         {
             var path=work.Path;
             var into=project.Segments;
-            float unit=Segment(work.Type), remaining=work.VisibleMetres;
+            float unit=Battlefield.SegmentLength(work.Type), remaining=work.VisibleMetres;
             int index = 0;
             for (int i=1; i<path.Count && remaining>0; ++i)
             {
@@ -2791,7 +3098,7 @@ namespace Siltline
                     if (index+k==into.Count) into.Add(Make(work.Plan.Model,PaintSide(work.Side),out _,scenery:true));
                     var piece=into[index+k];
                     var at=a+along*(k*span+laid*.5f);
-                    var pose=SegmentPose(at,along,laid,unit);
+                    var pose=game.Map.SegmentPose(at,along,laid,unit);
                     piece.SetPositionAndRotation(pose.at,pose.turn);
                     piece.localScale=new Vector3(1,1,pose.stretch);
                 }
@@ -2805,7 +3112,7 @@ namespace Siltline
         {
             var plan = Blueprint.Of(type);
             float length = (b-a).magnitude;
-            int count = Mathf.Max(1,Mathf.RoundToInt(length/Segment(type)));
+            int count = Mathf.Max(1,Mathf.RoundToInt(length/Battlefield.SegmentLength(type)));
             int shown = Mathf.FloorToInt(count*share+.001f);
             if (length<.001f) return;
             var along = (b-a)/length;
@@ -2813,7 +3120,7 @@ namespace Siltline
             {
                 var at = a+along*((i+.5f)*length/count);
                 var piece = Make(plan.Model,side,out _,scenery:true);
-                var pose=SegmentPose(at,along,length/count,Segment(type));
+                var pose=game.Map.SegmentPose(at,along,length/count,Battlefield.SegmentLength(type));
                 piece.SetPositionAndRotation(pose.at,pose.turn);
                 piece.localScale = new Vector3(1,1,pose.stretch);
                 into.Add(piece);
@@ -2924,7 +3231,7 @@ namespace Siltline
                     TrimLine(0);
                     ghostLine=pieces;
                 }
-                float unit=Segment(plan.Type);
+                float unit=Battlefield.SegmentLength(plan.Type);
                 int index = 0;
                 for (int i = 1; i < path.Count; ++i)
                 {
@@ -2940,7 +3247,7 @@ namespace Siltline
                         if (index >= ghostLine.Count) ghostLine.Add(Translucent(plan.Model));
                         var piece = ghostLine[index];
                         var p = a+along*((k+.5f)*leg/count);
-                        var pose=SegmentPose(p,along,leg/count,unit);
+                        var pose=game.Map.SegmentPose(p,along,leg/count,unit);
                         PlacePreview(piece,pose.at,pose.turn,index>=activePieces,allowed,pose.stretch);
                     }
                 }

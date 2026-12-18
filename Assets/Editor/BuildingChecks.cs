@@ -18,6 +18,7 @@ namespace Siltline.Editor
             var report=new List<string>();
             report.Add(Footprints());
             Openings();
+            StreetCover();
             SteepAngles();
             RuinWatch();
             DirectedWatch();
@@ -44,6 +45,65 @@ namespace Siltline.Editor
             report.Add(Services());
             MedbayService();
             return string.Join("; ",report);
+        }
+
+        static void StreetCover()
+        {
+            var vale=Vale.Load();
+            var map=new Battlefield(vale);
+            var stall=Array.Find(vale.props,p=>p.variety=="RugStall");
+            var tower=Array.Find(vale.props,p=>p.model=="Cistern");
+            Require(stall.size>0 && tower.size>0,"missing market and water tower");
+            Vector3 At(Vale.Prop p,float x,float y,float z) => p.Point.World(map.Natural(p.Point))+
+                Quaternion.Euler(0,p.yaw,0)*new Vector3(-x,y,z)*p.size;
+            void Lane(Vector3 from,Vector3 to,CoverMaterial material,string label)
+            {
+                bool blocked=material!=CoverMaterial.None;
+                var hit=ShotPath.First(map,from,to);
+                Require(hit.Material==material,label+" produced the wrong impact");
+                Require(hit.Blocked==blocked && map.ClearWalls(from,to)!=blocked &&
+                    map.ClearViewAt(from.Ground(),from.y,to.Ground(),to.y)!=blocked,label+" sight and shot disagree");
+                if (blocked) Require(hit.Ground && hit.Wall==null && Vector3.Dot(hit.Normal,to-from)<0 &&
+                    hit.Time>0 && hit.Time<1,label+" missed the incoming face");
+            }
+            var a=At(stall,.41f,.6f,-1.8f);
+            var b=At(stall,.41f,.6f,.12f);
+            Lane(a,b,CoverMaterial.Timber,"counter");
+            var point=ShotPath.First(map,a,b);
+            var round=new Shot(a,point.Point,1,1,false,true,Weapon.Rifle,Strike.Ground,path:point);
+            Require(round.Material==CoverMaterial.Timber && new Shot(round,b).Material==CoverMaterial.None,
+                "impact lost the trading counter or disclosed it through fog");
+            Require((point.Point-At(stall,.41f,.6f,-1.155f)).magnitude<.01f &&
+                ShotPath.Remaining(map,a,b,false,.1f,0).Ground,"missed the counter's front plank on recheck");
+            Require(ShotPath.Toss(map,a,b,Vector3.up*3).Passed,"a lob above the trading counter hit its footprint");
+            Lane(a+Vector3.up,b+Vector3.up,CoverMaterial.None,"open trading window");
+            Lane(At(stall,1.58f,1.9f,-1.7f),At(stall,1.58f,1.9f,-1),CoverMaterial.Timber,"canopy post");
+            Lane(At(stall,0,4,0),At(stall,0,1.4f,0),CoverMaterial.None,"cloth awning");
+            Lane(At(tower,-.5f,2,-2.3f),At(tower,-.5f,2,2.3f),CoverMaterial.None,"water tower legs");
+            Lane(At(tower,0,8.5f,-3),At(tower,0,8.5f,3),CoverMaterial.Metal,"elevated tank");
+            var bench=Array.Find(vale.props,p=>p.variety=="SaltBench");
+            Lane(At(bench,0,.6f,-.06f),At(bench,0,.6f,.45f),CoverMaterial.Stone,"masonry bench");
+            var tree=Array.Find(vale.props,p=>p.model=="Aspen0" && map.Size.Inside(p.Point));
+            var trunk=tree.Point.World(map.RootHeight(tree.Point)+tree.size);
+            var left=trunk-Vector3.right*.4f;
+            var right=trunk+Vector3.right*.4f;
+            Lane(left,right,CoverMaterial.Timber,"tree trunk");
+            map.ClearGrowth(new Assignment {Type=Works.Bunkhouse,Start=tree.Point},1);
+            Lane(left,right,CoverMaterial.None,"cleared tree");
+
+            // One stretched pair of steel obstacles on the diagonal through the market.
+            var center=map.Size.Center;
+            var axis=new Vector2(.8f,.6f);
+            var pose=map.SegmentPose(center,axis,5,Battlefield.SegmentLength(Works.TankTraps));
+            var arm=pose.at+pose.turn*new Vector3(0,.754f,pose.stretch);
+            var side=pose.turn*Vector3.right;
+            Lane(arm-side,arm+side,CoverMaterial.None,"open road");
+            map.Fence(Works.TankTraps,center-axis*2.5f,center+axis*2.5f);
+            Lane(arm-side,arm+side,CoverMaterial.Metal,"steel beam");
+            var gap=pose.at+pose.turn*(Vector3.up*.754f);
+            Lane(gap-side,gap+side,CoverMaterial.None,"between the two steel obstacles");
+            Require(ShotPath.Toss(map,arm-side,arm+side,Vector3.up*6).Passed,
+                "an arcing round stopped on air above a tank trap");
         }
 
         static void Openings()
@@ -939,6 +999,15 @@ namespace Siltline.Editor
             var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(0,-6.5f)),house.Yaw,5,map.Routes);
             var pair=new List<Structure>{house,barn};
             float ground=map.Natural(house.Center);
+            map.Structures.Add(barn);
+            var start=house.ToWorld(new Vector2(0,-10)).World(ground+7.4f);
+            var end=house.Center.World(ground+.3f);
+            var throughBoth=new Ray(start,end-start);
+            Require(FieldGame.StructureUnder(map,throughBoth,end,out _)==barn,
+                "a farther house listed first stole the barn roof");
+            var eave=house.ToWorld(new Vector2(.951f,-3));
+            var pointer=new Ray(eave.World(ground+9),Vector3.down);
+            Structure UnderEave() => FieldGame.StructureUnder(map,pointer,eave.World(ground+1),out _);
             ShotPath Drop(float x,float z)
             {
                 var at=house.ToWorld(new Vector2(x,z));
@@ -953,6 +1022,7 @@ namespace Siltline.Editor
             }
 
             house.Integrity=.49f;
+            Require(UnderEave()==barn,"the missing roof still caught the pointer");
             var inside=Drop(.949f,-2);
             var edge=Drop(.95f,-2);
             var gap=Drop(.951f,-2);
@@ -963,6 +1033,7 @@ namespace Siltline.Editor
                 gap.Normal==Vector3.up && Drop(.951f,-3).Wall==barn,"the torn pitch covered the room or adjacent eave");
             house.Fortification=1;
             house.Integrity=1;
+            Require(UnderEave()==house,"the repaired roof did not cover the barn again");
             var repaired=Drop(.951f,-2);
             Require(repaired.Wall==house && Mathf.Abs(repaired.Point.y-edge.Point.y)<.001f &&
                 Vector3.Dot(repaired.Normal,edge.Normal)>.999f && Drop(.951f,-3).Wall==house,
@@ -1288,19 +1359,33 @@ namespace Siltline.Editor
             var first=houses[0];
             var next=houses.Find(b=>b.Model=="GrandBazaar");
             Require(next!=null && game.Map.Routes.Reachable(next.Door,game.Map.Yard,Travel.Foot),"bazaar door cut off");
-            // Graze the padded upper corner of the rotated farmhouse and miss its lower floors.
+            // Pass above the eave, then lower the same ray onto its sloping face.
             var corner=first.ToWorld(first.Half+Vector2.one*.1f);
             var tangent=Vector2.Perpendicular(corner-first.Center).normalized.World(-1);
-            var roof=new Ray(corner.World(game.Map.Natural(first.Center)+6.8f)-tangent*40,tangent);
-            Require(FieldGame.StructureUnder(game.Map,roof)==first,"missed the upper corner of the farmhouse");
+            Structure Corner(float height)
+            {
+                var at=corner.World(game.Map.Natural(first.Center)+height);
+                return FieldGame.StructureUnder(game.Map,new Ray(at-tangent*3,tangent),at+tangent*3,out _);
+            }
+            Require(Corner(6.8f)!=first && Corner(5.82f)==first,"pointer missed the rotated eave or hit the air above it");
             game.Company.Personnel=1;
-            Require(game.Fortify(first)==null && game.Adapt(next,Works.Clinic)==null,
-                "could not shore and convert separate buildings directly");
+            Require(game.FortifyError(first)==Skirmish.OutsideArea && game.AdaptError(next,Works.Clinic)==Skirmish.OutsideArea,
+                "an unoccupied building was in range of a distant base");
+            game.StageCheck(1,Role.Line,first.Door);
+            game.StageCheck(1,Role.Line,next.Door);
+            var repair=game.Fortify(first);
+            var clinic=game.Adapt(next,Works.Clinic);
+            Require(repair==null && clinic==null,$"{first.Name} fortify: {repair}, {next.Name} clinic: {clinic}");
             var conversion=game.WorkAt(next.Center);
             var other=houses.Find(b=>b.Model=="Caravanserai");
             var rival=game.Rival;
             rival.Personnel=1;
-            Require(other!=null && game.Adapt(other,Works.Depot,side:rival.Side)==null,"rival conversion refused");
+            Require(other!=null,"missing caravanserai");
+            // The two doorways face one another within close-contact distance.
+            // Secure the caravanserai from the east road before applying damage.
+            game.StageCheck(rival.Side,Role.Line,game.Towns[2].Center+Vector2.right*47);
+            var depot=game.Adapt(other,Works.Depot,side:rival.Side);
+            Require(depot==null,$"{other.Name} depot: {depot}");
             var partial=rival.Works[0];
             partial.Done=partial.Total*.5f;
             float supplies=game.Supplies, balance=rival.Supplies;
@@ -1322,7 +1407,7 @@ namespace Siltline.Editor
                 game.Fortify(next)==null,"damage blocked repair or allowed conversion");
             first.Integrity=first.PendingDamage=.002f;
             game.Tick();
-            Require(FieldGame.StructureUnder(game.Map,roof)!=first,"collapsed roof still intercepted the pointer");
+            Require(Corner(5.82f)!=first,"collapsed roof still intercepted the pointer");
             Require(game.WorkAt(first.Center)==null && game.WorkAt(next.Center)?.Type==Works.Fortify &&
                 rival.Supplies==balance && game.Personnel==1,"collapse removed the wrong job or refunded twice");
 

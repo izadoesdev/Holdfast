@@ -278,41 +278,14 @@ namespace Siltline
                 !close ? "Out of range" : !ready ? "Pinned" : "Awaiting aim";
         }
 
-        // An exposed piece of a chassis is clickable. A near miss can only
-        // snap to a centre the player can see, never through an adjacent panel.
         internal VisibleEnemy? EnemyUnderPointer(out Vector3 center)
         {
             center=default;
-            var lens=play.Rig.Lens;
-            if (play.OverHud || !lens.pixelRect.Contains(play.Pointer)) return null;
-            var ray=lens.ScreenPointToRay(play.Pointer);
-            float radius=9*Scale*play.Rig.Span/lens.pixelHeight;
-            var enemies=play.View.EnemyPoses;
-            VisibleEnemy? pick=null;
-            float best=float.PositiveInfinity, nearest=radius*radius;
-            for (int i=0;i<enemies.Count;i++)
-            {
-                var enemy=enemies[i];
-                if (!play.View.TargetBounds(enemy.Key,out var body,out var box)) continue;
-                var local=new Ray(body.InverseTransformPoint(ray.origin),body.InverseTransformDirection(ray.direction));
-                var at=body.TransformPoint(box.center);
-                if (box.IntersectRay(local,out float distance))
-                {
-                    distance*=body.localScale.y;
-                    if (distance>=best) continue;
-                    best=distance;
-                }
-                else
-                {
-                    if (best<float.PositiveInfinity) continue;
-                    float gap=Vector3.Cross(at-ray.origin,ray.direction).sqrMagnitude;
-                    if (gap>=nearest || !Project(at,out _)) continue;
-                    nearest=gap;
-                }
-                center=at;
-                pick=enemy;
-            }
-            return pick;
+            if (play.OverHud || play.View.Pick(play,play.Pointer).enemy is not int index) return null;
+            var enemy=play.View.EnemyPoses[index];
+            if (!play.View.TargetBounds(enemy.Key,out var body,out var box)) return null;
+            center=body.TransformPoint(box.center);
+            return enemy;
         }
 
         internal string TargetName(in VisibleEnemy enemy)

@@ -4,11 +4,14 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal enum CoverMaterial : byte { None, Timber, Stone, Metal }
+
     // One segment in the building's mirrored model frame. The closest solid
     // wins even when the map lists a farther house or the far wall first.
     internal struct ShotPath
     {
         internal Structure Wall;
+        internal CoverMaterial Material;
         internal Vector3 Normal, Point, Bend;
         internal const float BunkerBack=1.68f, BunkerFace=1.795f;
         internal Person Contact;
@@ -179,14 +182,63 @@ namespace Siltline
                         Bank(cut,from,to);
                     }
                 }
+            map.TraceScenery(ref this,from,to,a,d,inverse);
             if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
             {
                 Ground=!Outside;
+                Material=default;
                 Wall=null;
                 Contact=null;
                 Normal=Outside ? default : Vector3.up;
             }
             if (Blocked || Outside || Time!=1) Trim(from,Time);
+        }
+
+        internal static bool Crosses(in Battlefield.Scenery shape,Vector3 a,Vector3 b)
+        {
+            var path=new ShotPath {Time=1,anyHit=true};
+            return path.Trace(shape,a,b);
+        }
+
+        internal bool Trace(in Battlefield.Scenery shape,Vector3 a,Vector3 b)
+        {
+            start=shape.Local(a);
+            delta=shape.Local(b)-start;
+            var curve=Bend;
+            Bend=shape.Direction(curve);
+            // Bound the curve about its chord in all three local axes. A
+            // pitched obstacle sees some of the vertical lift along its length.
+            var margin=Vector3.one*.0002f+Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
+            bool hit=Faces(shape.Mesh,margin);
+            Bend=curve;
+            if (hit && !anyHit)
+            {
+                Normal=shape.Normal(Normal);
+                Material=shape.Material;
+            }
+            return hit;
+        }
+
+        bool Faces(CoverMesh mesh,Vector3 margin)
+        {
+            var lo=mesh.Low-margin;
+            var hi=mesh.High+margin;
+            if (!StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)) return false;
+            if (mesh.Left!=null)
+            {
+                bool left=Faces(mesh.Left,margin);
+                if (left && anyHit) return true;
+                return Faces(mesh.Right,margin) || left;
+            }
+            var f=mesh.Triangles;
+            bool hit=false;
+            for (int i=0;i<f.Length;i+=3)
+            {
+                if (!Panel(null,f[i],f[i+1],f[i+2],f[i+2])) continue;
+                if (anyHit) return true;
+                hit=true;
+            }
+            return hit;
         }
 
         // Arcs are above their chords. Skip every clear interval, splitting
@@ -211,33 +263,86 @@ namespace Siltline
 
         void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,int tick)
         {
-            // ResolveBodies uses the same shoulder spacing and prone reach.
-            const float radius=Skirmish.BodyGap*.5f;
-            const float prone=(Skirmish.ProneRear+Skirmish.ProneFront)*.5f;
-            bool low=p.Stance==Stance.Prone;
-            var center=low ? p.Position-p.Facing*(prone-Skirmish.ProneFront) : p.Position;
-            float lift=map.BoardLift(p.Position);
-            float top=Skirmish.BodyHeight(map,p,tick)-lift+(low ? .15f : .32f);
-            if (OrientedBox(from,aim,center,p.Facing,map.Elevation(p.Position)+lift,low ? prone : radius,radius,top))
-                Contact=p;
+            var stance=Skirmish.BodyStance(map,p,tick);
+            LocalRay(from,aim,p.Position,p.Facing,map.Elevation(p.Position)+map.BoardLift(p.Position));
+            var travel=aim-from;
+            // Art/rig.py plants the prone hips 23 cm behind the origin.
+            // Art/people.py puts the sleeves outside the 44 cm chest.
+            if (stance==Stance.Prone)
+            {
+                Part(p,travel,p.Facing,new(-.34f,.08f,-.21f),new(.25f,.41f,.21f));
+                Part(p,travel,p.Facing,new(.04f,.02f,-.31f),new(.28f,.36f,.31f));
+                Part(p,travel,p.Facing,new(.24f,.27f,-.14f),new(Skirmish.ProneFront,.55f,.14f));
+                for (int side=-1;side<=1;side+=2)
+                    Part(p,travel,p.Facing,new(-Skirmish.ProneRear,.01f,.17f*side-.1f),new(-.22f,.29f,.17f*side+.1f));
+                return;
+            }
+            float chest=Skirmish.TorsoHeight(true,stance);
+            float hips=chest-.46f;
+            Part(p,travel,p.Facing,new(-.16f,hips-.08f,-.22f),new(.19f,chest+.08f,.22f));
+            Part(p,travel,p.Facing,new(-.09f,chest-.25f,-.31f),new(.21f,chest+.1f,.31f));
+            Part(p,travel,p.Facing,new(-.09f,chest+.08f,-.14f),new(.21f,chest+.39f,.14f));
+            if (stance==Stance.Crouch)
+            {
+                Part(p,travel,p.Facing,new(-.18f,.07f,-.26f),new(.09f,hips,-.03f));
+                Part(p,travel,p.Facing,new(-.46f,0,-.27f),new(.05f,.24f,-.08f));
+                Part(p,travel,p.Facing,new(-.12f,hips-.16f,.03f),new(.36f,hips+.06f,.27f));
+                Part(p,travel,p.Facing,new(.17f,0,.1f),new(.39f,hips,.3f));
+            }
+            else
+                for (int side=-1;side<=1;side+=2)
+                    Part(p,travel,p.Facing,new(.08f*side-.14f,0,.135f*side-.095f),
+                        new(.08f*side+.14f,hips,.135f*side+.095f));
         }
 
         void CheckHull(Battlefield map,Person vehicle,Vector3 from,Vector3 aim)
         {
-            var half=Routes.WreckSize(vehicle.Team.Role);
-            float top=Mathf.Max(vehicle.Team.Stats.Eye,Skirmish.BodyHeight(map,vehicle));
-            if (OrientedBox(from,aim,vehicle.Position,vehicle.Facing,map.SightBase(vehicle.Position,null),half.x,half.y,top))
-                Contact=vehicle;
+            var spec=vehicle.Team.Vehicle;
+            var plates=spec.Plates;
+            var axis=vehicle.Facing;
+            float ground=map.Natural(vehicle.Position);
+            if (plates==null)
+            {
+                var half=Routes.WreckSize(vehicle.Team.Role);
+                if (OrientedBox(from,aim,vehicle.Position,axis,ground,half.x,half.y,vehicle.Team.Stats.Eye)) Contact=vehicle;
+                return;
+            }
+            LocalRay(from,aim,vehicle.Position,axis,ground);
+            var low=plates.Envelope.min;
+            var high=plates.Envelope.max;
+            if (!Intersects(low.x,low.y,low.z,high.x,high.y,high.z,out _,out _)) return;
+            var travel=aim-from;
+            foreach (var plate in plates.Fixed) Part(vehicle,travel,axis,plate.min,plate.max);
+            if (plates.Cargo.size.y>0 && vehicle.Health!=Condition.Dead && vehicle.Payload>0)
+                Part(vehicle,travel,axis,plates.Cargo.min,plates.Cargo.max);
+            if (spec.Gun==null) return;
+            var pivot=vehicle.Position+axis*plates.Pivot.x+Vector2.Perpendicular(axis)*plates.Pivot.y;
+            var turret=vehicle.TurretFacing==Vector2.zero ? axis : vehicle.TurretFacing;
+            LocalRay(from,aim,pivot,turret,ground);
+            Part(vehicle,travel,turret,plates.Turret.min,plates.Turret.max);
         }
 
-        bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top,
-            Structure wall=null,float grade=0)
+        void Part(Person actor,Vector3 travel,Vector2 axis,Vector3 low,Vector3 high)
+        {
+            if (!Intersects(low.x,low.y,low.z,high.x,high.y,high.z,out float enter,out int face)) return;
+            Contact=actor;
+            Time=enter;
+            if (!anyHit) SetNormal(travel,axis,face);
+        }
+
+        void LocalRay(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground)
         {
             var across=Vector2.Perpendicular(axis);
             Vector3 Local(Vector3 p) => new(Vector2.Dot(p.Ground()-center,axis),p.y-ground,
                 Vector2.Dot(p.Ground()-center,across));
             start=Local(from);
             delta=Local(aim)-start;
+        }
+
+        bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top,
+            Structure wall=null,float grade=0)
+        {
+            LocalRay(from,aim,center,axis,ground);
             // Flatten the bag along its own grade. Rockets also accelerate
             // along that axis, so the vertical curve changes in this frame.
             start.y-=grade*start.x;
@@ -247,12 +352,16 @@ namespace Siltline
             if (!Intersects(-halfLength,0,-halfWidth,halfLength,top,halfWidth,out float enter,out int face,lift)) return false;
             if (wall!=null && enter==Time && Wall!=null && Wall.Id<=wall.Id) return false;
             Time=enter;
-            if (anyHit) return true;
-            if (face<0) Normal=-(aim-from+Bend*(1-2*enter)).normalized;
-            else if (face==1) Normal=grade==0 ? VerticalNormal(enter) :
-                (-grade*axis).World(1).normalized*-Mathf.Sign(delta.y+lift*(1-2*enter));
-            else Normal=(face==0 ? axis : across).World(0)*-Mathf.Sign(delta[face]);
+            if (!anyHit) SetNormal(aim-from,axis,face,grade,lift);
             return true;
+        }
+
+        void SetNormal(Vector3 travel,Vector2 axis,int face,float grade=0,float lift=0)
+        {
+            if (face<0) Normal=-(travel+Bend*(1-2*Time)).normalized;
+            else if (face==1) Normal=grade==0 ? VerticalNormal(Time) :
+                (-grade*axis).World(1).normalized*-Mathf.Sign(delta.y+lift*(1-2*Time));
+            else Normal=(face==0 ? axis : Vector2.Perpendicular(axis)).World(0)*-Mathf.Sign(delta[face]);
         }
 
         // Art/works.py nest: four courses along eight chords. Join only the
@@ -580,7 +689,7 @@ namespace Siltline
             const float margin=.0001f;
             var n=Vector3.Cross(c-a,d-a).normalized;
             float k=Bend.x!=0 || Bend.z!=0 ? -Acceleration : 0;
-            var bend=new Vector3(delta.x*k,Bend.y,delta.z*k);
+            var bend=b==null ? Bend : new Vector3(delta.x*k,Bend.y,delta.z*k);
             float gap=Vector3.Dot(a-start,n), rise=Vector3.Dot(delta+bend,n), curve=Vector3.Dot(bend,n);
             float first,second;
             if (curve==0)
@@ -602,7 +711,7 @@ namespace Siltline
             {
                 float t=i==0 ? first : second;
                 if (t<after) continue;
-                if (t>Time || t==Time && Wall!=null && Wall.Id<=b.Id) return false;
+                if (t>Time || t==Time && Wall!=null && (b==null || Wall.Id<=b.Id)) return false;
                 var p=start+(delta+bend*(1-t))*t;
                 bool Outside(Vector3 u,Vector3 v)
                 {
@@ -633,6 +742,12 @@ namespace Siltline
                 Time=t;
                 Contact=null;
                 Wall=b;
+                if (b==null)
+                {
+                    Ground=true;
+                    Normal=n*-Mathf.Sign(incidence);
+                    return true;
+                }
                 if (anyHit) return true;
                 Normal=(b.ToWorld(n.Ground())-b.Center).World(n.y).normalized*-Mathf.Sign(incidence);
                 return false;

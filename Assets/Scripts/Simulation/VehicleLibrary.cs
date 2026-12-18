@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace Siltline
 {
@@ -18,6 +19,15 @@ namespace Siltline
         public float TargetSize => Gun?.TargetSize ?? .9f;
         public float Sight => Gun==null ? Person.NormalSight : VehicleLibrary.Optics;
         public string RunningGear => Tracked ? "Tracks" : "Tyres";
+        internal VehiclePlates Plates { get; private set; }
+        internal void LoadPlates()
+        {
+            if (Plates!=null) return;
+            var model=Resources.Load<GameObject>("Field/Models/"+Model);
+            if (!model && Slew>0) return;
+            if (!model) throw new InvalidOperationException("Missing vehicle plates for "+Model);
+            Plates=new VehiclePlates(this,model.transform);
+        }
 
         internal VehicleSpec(string model,float speed,AxleLayout axles,VehicleGun gun=null,
             float idle=.72f,float full=1.32f,float gauge=0,float pivot=0,float moving=0,
@@ -48,6 +58,75 @@ namespace Siltline
                 "Mole" or "RivalMole" or "FreeMole"=>(.26f,.23f,1.21f,.394f),
                 _=>(1f,1f,1f,.2185f)
             };
+        }
+    }
+
+    // Art/machines.py exports the impact markers in the flat bind pose. Keep
+    // only metre coordinates (forward, up, left), never a posed or visible rig.
+    internal sealed class VehiclePlates
+    {
+        internal readonly Bounds Hull,Turret,Cargo,Envelope;
+        internal readonly Vector2 Pivot;
+        internal readonly Bounds[] Fixed;
+        internal readonly float Reach;
+
+        internal VehiclePlates(VehicleSpec spec,Transform model)
+        {
+            string prefix=spec.Model+"_";
+            Transform Part(string suffix) => model.Find(prefix+suffix);
+            static Vector3 Local(Transform part)
+            {
+                var p=part.localPosition;
+                return new Vector3(Mathf.Round(-p.z*10000),Mathf.Round(p.y*10000),Mathf.Round(p.x*10000))*.0001f;
+            }
+            Bounds Plate(string name)
+            {
+                var a=Local(Part("Hit"+name+"Min"));
+                var b=Local(Part("Hit"+name+"Max"));
+                return new Bounds((a+b)*.5f,Vector3.Max(a,b)-Vector3.Min(a,b));
+            }
+
+            Hull=Plate("Hull");
+            var parts=new List<Bounds>(10) { Hull,Plate("Engine") };
+            var envelope=Hull;
+            if (spec.Gun!=null)
+            {
+                Pivot=Local(Part("Turret")).Ground();
+                var turret=Plate("Turret");
+                turret.center-=Pivot.World(0);
+                Turret=turret;
+                float radius=Radius(turret);
+                envelope.Encapsulate(new Bounds(Pivot.World(turret.center.y),new Vector3(2*radius,turret.size.y,2*radius)));
+            }
+            if (Part("Freight"))
+            {
+                Cargo=Plate("Cargo");
+                envelope.Encapsulate(Cargo);
+            }
+            if (spec.Tracked)
+            {
+                parts.Add(Plate("TrackL"));
+                parts.Add(Plate("TrackR"));
+                if (Part("Cab")) parts.Add(Plate("Cab"));
+            }
+            else
+            {
+                // The two track markers on wheeled models span every axle.
+                for (int i=0;Part("Wheel0"+i) is Transform part;i++)
+                {
+                    var hub=Local(part);
+                    var size=new Vector3(hub.y,hub.y,spec.Ride.Tread)*2;
+                    parts.Add(new Bounds(hub,size));
+                    hub.z=-hub.z;
+                    parts.Add(new Bounds(hub,size));
+                }
+            }
+            Fixed=parts.ToArray();
+            foreach (var part in Fixed) envelope.Encapsulate(part);
+            Envelope=envelope;
+            Reach=Radius(envelope);
+
+            static float Radius(Bounds box) => Vector2.Max(-box.min.Ground(),box.max.Ground()).magnitude;
         }
     }
 

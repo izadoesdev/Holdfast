@@ -292,21 +292,62 @@ class Building(BuildingMesh):
 
     def save_masonry(self):
         """A partial model bake replaces only its own collision survey."""
-        path = RESOURCES/"Masonry.json"
-        previous = path.read_text() if path.exists() else None
-        models = {p["name"]: p for p in json.loads(previous)["models"]} if previous is not None else {}
         rooms = [box for part in self.parts if part.name.endswith("Rooms0")
                  for box in getattr(part, "partitions", ())]
         model = {"name": self.name}
         for key, boxes in {**self.shell, "rooms": rooms}.items():
             # Opposite corners in model metres, ordered so Unity can clip directly.
             model[key] = [round(end(axis), 5) for box in boxes for end in (min,max) for axis in zip(*box)]
-        models[self.name] = model
-        rows = [json.dumps(models[k], separators=(",",":")) for k in sorted(models)]
-        data = '{"models":[\n'+',\n'.join(rows)+'\n]}\n'
-        if data != previous:
-            with output(path) as ready:
-                ready.write_text(data)
+        write_survey([model])
+
+
+def write_survey(changes):
+    path = RESOURCES/"Masonry.json"
+    previous = path.read_text() if path.exists() else None
+    models = {p["name"]: p for p in json.loads(previous)["models"]} if previous is not None else {}
+    models.update((p["name"],p) for p in changes)
+    rows = [json.dumps(models[k], separators=(",",":")) for k in sorted(models)]
+    data = '{"models":[\n'+',\n'.join(rows)+'\n]}\n'
+    if data != previous:
+        with output(path) as ready:
+            ready.write_text(data)
+
+
+def scenery_survey(model):
+    """Keep the solid faces of the near mesh, in model millimetres. No rig or LOD in the simulation."""
+    if model.name not in ("Landmark","Stone","Stores","Cistern","Aspen0","Aspen1","TankTraps"):
+        return
+    changes = []
+    for part in model.parts:
+        name = part.name.removeprefix(model.name+"_")
+        if name not in ("Stone","Scree","Ledge","Cistern","Stores","ClockHall","Granary",
+                        "RugStall","SpiceStall","SaltBench","Aspen0","Aspen1","Copper","TankTraps"):
+            continue
+        points, faces = {}, []
+        for i,face in enumerate(part.faces[:getattr(part,"trunk_end",None)]):
+            if i in getattr(part,"canopy",()):
+                continue
+            ids = []
+            for v in face:
+                point = tuple(round(1000*t) for t in part.verts[v])
+                ids.append(points.setdefault(point,len(points)))
+            faces.extend((ids[0],b,c) for b,c in zip(ids[1:],ids[2:]) if len({ids[0],b,c})==3)
+        vertices = np.array(list(points))
+        centers = vertices[faces].sum(axis=1)
+
+        # Neighbours in the tree share a bounds test. Split at the median
+        # on the widest axis here, once, independent of machine and faction.
+        def split(order):
+            if len(order)==1:
+                return list(faces[order[0]])
+            c=centers[order]
+            axis=np.ptp(c,axis=0).argmax()
+            order=order[np.argsort(c[:,axis],kind="stable")]
+            half=len(order)//2
+            return split(order[:half])+split(order[half:])
+
+        changes.append(dict(name=name,vertices=vertices.ravel().tolist(),faces=split(np.arange(len(faces)))))
+    write_survey(changes)
 
 
 ORIGIN = (0, 0, 0)

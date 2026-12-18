@@ -93,7 +93,7 @@ namespace Siltline
                     if (line.type!=Works.Sandbags || line.a==line.b) continue;
                     // Match Lay's stretched segments, each on its own pad.
                     var span=line.b-line.a;
-                    int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/Segment(line.type)));
+                    int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/Battlefield.SegmentLength(line.type)));
                     for (int i=0;i<count;i++)
                     {
                         var at=line.a+span*((i+.5f)/count);
