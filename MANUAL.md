@@ -902,17 +902,24 @@ order a shot through a friendly-fire warning. The rounds can hit your own troops
 | Frontier Sokol 122 | 230–450 m | 16 / 8 s | 12 | 3 | 60 | 50 s |
 | Free Towns Branik Four | 215–435 m | 12 / 8 s | 4 | 4 | 120 | 95 s |
 
+With standard deliveries and no other purchases, the first Badger can
+finish setup at **2:32**, the Branik at **3:22** and the Sokol at **3:30**.
+Add travel and radio time. Two AT teams cost 390 supplies and can both
+leave the yard by **2:03**. A foot mortar can finish setup at **1:50**.
+
 - **Badger** can screen a crossing. With **Pick target** active,
   **Shift+click** to lay smoke. Or use **Alt+Shift+right-click** directly.
   Foot mortars fire three smoke rounds and Badgers fire four. Other guns
   skip that order. Each cloud lasts 14 seconds and blocks sight for both sides.
+  The Badger's open roof leaves it vulnerable to blasts until it finishes packing.
 - **Sokol** hits buildings hardest. Keep a spotter watching the impact
-  so the crew can correct later shots. A turn over 25° from the original
-  aim costs another pack and setup cycle, even in small steps.
+  so the crew can correct later shots.
 - **Branik** fires two pairs across the marked 32 × 12 m area. Aim across
   a crossing just ahead of moving troops. Leave a truck nearby for the
   empty rack. A full 360-store truck can replace three complete salvos.
 
+Turning over 25° from the original aim costs the Sokol and Branik another
+pack and setup cycle, even in small steps. The Badger can turn 90° either way.
 **X** breaks off the mission. Rounds already airborne still land.
 Changing targets or reloading keeps the firing interval. Automatic fire
 requires a cluster of reports. The crew checks for friendlies before each
@@ -920,7 +927,7 @@ launch and stops if they enter the danger area.
 
 To retake a block, spread out on the outer streets when you hear the
 incoming warning. Send a team inside the gun's minimum range while it packs.
-Vehicles cannot capture a block. A gun aiming into Salt Market must move
+Vehicles cannot capture a block. Each mobile gun aiming into Salt Market must move
 outside its starting yard's Reaper protection first.
 
 ### Battlefield sound and impacts
