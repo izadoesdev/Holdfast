@@ -67,10 +67,14 @@ namespace Siltline.Editor
                 {
                     Require(!gun.LinkedEntrance,"unconnected gun acquired an entrance cut");
                     var rear=new TrenchHub(plan,center,90,1,host:gun);
-                    var block=rear.Approach(0);
-                    map.Routes.Scenery(block,.55f,Travel.Foot,false);
+                    Require(game.PortOpen(rear,0),"clear rear apron refused a snap");
+                    var approach=rear.Approach(0);
+                    // Scenery samples cell centres. Block just the cell containing the approach.
+                    var block=new Vector2((int)approach.x+.5f,(int)approach.y+.5f);
+                    map.Routes.Scenery(block,0,Travel.Foot,false);
+                    Require(!map.Routes.Free(approach,Travel.Foot),"rear apron obstacle missed its cell");
                     Require(!game.PortOpen(rear,0),"blocked rear apron offered a snap");
-                    map.Routes.Scenery(block,.55f,Travel.Foot,true);
+                    map.Routes.Scenery(block,0,Travel.Foot,true);
                     Require(game.PortOpen(rear,0),"rear apron did not reopen");
                     Raise(Works.Outpost,home,0);
                 }

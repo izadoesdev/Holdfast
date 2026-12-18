@@ -302,13 +302,13 @@ def streets(walk):
         ("CourtWall",21,14,90),("KilnStack",8,9,180),("KilnStack",21,26,90),
         ("KilnStack",14,31,0),("YardWall",20,37,179),("SaltBench",11,40,86),
         ("YardWall",21,-31,0),("SaltBench",19,-19,8),("YardWall",32,-17,91),
-        ("KilnStack",36,-26,171),("KilnStack",40,-14,36),("YardWall",-12,-17,-3),
+        ("KilnStack",36,-26,171),("KilnStack",40,-14,36),("YardWall",-12,-18,-3),
         ("SaltBench",-7,-8,88),("KilnStack",-22,-7,180),("YardWall",-39,-15,128)])
     # Keep the centre open. Give the four trading courts a second approach.
     place(MARKET,[
         ("CourtWall",-18,30,141),("SpiceStall",-25,26,-41),("YardWall",7,39,-135),
         ("SaltBench",19,23,168),("CourtWall",22,35,5),("RugStall",13,46,35),
-        ("KilnStack",33,33,-74),("YardWall",24,-28,-46),("KilnStack",30,-33,39),
+        ("KilnStack",32,33,-74),("YardWall",24,-28,-46),("KilnStack",30,-33,39),
         ("SpiceStall",40,-14,-69),("CourtWall",42,-29,-36),("YardWall",-1,-31,-5),
         ("SaltBench",-5,-38,18),("CourtWall",-24,-28,135),("SpiceStall",-34,-38,35),
         ("YardWall",-55,38,5),("CourtWall",-76,6,90),("KilnStack",-73,20,8),
