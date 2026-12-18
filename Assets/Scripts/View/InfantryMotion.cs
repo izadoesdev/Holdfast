@@ -522,7 +522,11 @@ namespace Siltline
 
         // The drag take walks backwards along the sampled path.
         static Vector2 BodyFacing(in Motion pose) => pose.Dragging ? -pose.Facing : pose.DisplayFacing;
-        static bool Fallen(in Motion pose) => pose.Dead || pose.Health==Condition.Unable || pose.Pose==Duty.Evacuated;
+        static bool Fallen(in Motion pose) => pose.Dead || pose.Health==Condition.Unable ||
+            pose.Pose==Duty.Evacuated || pose.Diving && pose.Blast.Push>0;
+        static bool GuardWound(in Motion pose) => pose.Health==Condition.Injured && !pose.Ducked &&
+            !pose.Helping && !pose.Throwing && !pose.Aiming && !pose.Diving &&
+            pose.Pose is not (Duty.Working or Duty.Carrying or Duty.Assisting or Duty.Evacuated);
         static float VerticalTravel(bool continuous,float dt,float speed) =>
             continuous ? dt*(2.1f+speed*.68f) : float.PositiveInfinity;
 
@@ -678,6 +682,29 @@ namespace Siltline
             last.NextPass=wearPass+1;
             last.Position=pose.Position;
             var bearing=f.Bearing;
+            var draw=f.DisplayPoint;
+            ref var hit=ref f.Hit;
+            if (fallen && hit.Lift>0)
+            {
+                // The instanced mesh has no bones. Use the same flight clock
+                // and cleared lane, without advancing an invisible skeleton.
+                float age=(game.Ticks-hit.FallTick+tickFraction)*Skirmish.Step;
+                hit.Asleep|=!continuous || age>=hit.Duration;
+                if (hit.Asleep)
+                {
+                    last.Level=1;
+                    draw+=hit.Away*hit.Overrun;
+                }
+                else
+                {
+                    float t=Mathf.Clamp01(age/hit.Duration);
+                    float from=hit.PendingFromProne==true ? 1 : hit.Low ? KneeDepth : 0;
+                    last.Level=Mathf.Lerp(from,1,Mathf.SmoothStep(0,1,t));
+                    draw=hit.Start+hit.Drift(t);
+                    draw.y=Mathf.Lerp(hit.Start.y,floor,t)+hit.Lift*hit.Duration*t*(1-t);
+                    bearing*=Quaternion.AngleAxis(hit.Roll(t),Vector3.forward);
+                }
+            }
             float down=Mathf.InverseLerp(KneeDepth,1,last.Level);
             float stature=Mathf.Lerp(Mathf.Lerp(1,crouch,last.Level/KneeDepth),prone,down);
             if (down>0 && room==null)
@@ -708,7 +735,14 @@ namespace Siltline
                 stature+=.021f*(1-2*side*side)*last.Sway;
             }
             Debug.Assert(stature>0 && float.IsFinite(stature) && float.IsFinite(f.DisplayPoint.y));
-            var matrix=Matrix4x4.TRS(f.DisplayPoint,bearing,new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
+            if (GuardWound(pose))
+            {
+                float load=.5f-.5f*Mathf.Cos(last.Cycle*2*Mathf.PI)*last.Sway;
+                bearing*=Quaternion.Euler(-13*(1-down),0,Mathf.Sign(f.Person.Bias)*(7+7*load));
+            }
+            if (pose.Health==Condition.Unable && !pose.BeingDragged)
+                stature+=down*(.085f+.041f*Mathf.Sin(phase*2.4f+f.Phase*6));
+            var matrix=Matrix4x4.TRS(draw,bearing,new Vector3(f.Person.Width,stature,1.13f)*f.Stature);
             if (down>0)
             {
                 // Pivot at the mesh's .94 m hip. The two landing clips in Art/rig.py face opposite ways.

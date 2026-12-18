@@ -1574,8 +1574,16 @@ namespace Siltline
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose);
                     bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
+                    // Keep the mesh that witnessed take-off until contact. A
+                    // newly bound skeleton has no outgoing stride to launch.
+                    bool distant=overview;
+                    if (inFrame && pose.Blast.Push>0 && (game.Ticks-pose.Blast.Tick+fraction)*Skirmish.Step<FallDynamics.Sleep)
+                    {
+                        if (f.Placed) distant=false;
+                        else if (f.Distant.Follows(wearPass,phase,dt,pose.Position)) distant=true;
+                    }
                     // The overview mesh has no passenger joint. Keep both far skins through set-down.
-                    bool draw=inFrame && (!overview || pose.Pose is Duty.Carrying or Duty.Evacuated ||
+                    bool draw=inFrame && (!distant || pose.Pose is Duty.Carrying or Duty.Evacuated ||
                         f.InTransfer || f.Carry!=null);
                     // As with contacts, prepare at most one unseen rig per pass.
                     // Anyone in view gets their full rig before this frame's pose.
@@ -1589,7 +1597,7 @@ namespace Siltline
                     {
                         if (inFrame)
                         {
-                            // One batch for all bodies. Pack wearers occupy the prefix
+                            // One buffer for all bodies. Pack wearers occupy the prefix
                             // so the bag draw can reuse the very same transforms.
                             int slot=distantCount++;
                             if (pose.Kit.Load!=FieldLoad.NoPack)
@@ -1619,8 +1627,14 @@ namespace Siltline
             if (distantCount>0)
             {
                 var batch=new RenderParams(distantPaint) { camera=camera, receiveShadows=false };
-                Graphics.RenderMeshInstanced(batch,distantPerson,0,distantPoses,distantCount);
-                if (packed>0) Graphics.RenderMeshInstanced(batch,distantPack,0,distantPoses,packed);
+                Draw(distantPerson,distantCount);
+                Draw(distantPack,packed);
+
+                void Draw(Mesh mesh,int total)
+                {
+                    for (int start=0;start<total;start+=Landscape.BatchSize)
+                        Graphics.RenderMeshInstanced(batch,mesh,0,distantPoses,Mathf.Min(Landscape.BatchSize,total-start),start);
+                }
             }
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt,picture);
@@ -2785,7 +2799,7 @@ namespace Siltline
                 if (changed || !f.Placed) f.RejoinOffset=Vector2.zero;
                 else if (f.Missing>0 && f.Animation)
                 {
-                    if (enemy.Motion.Dead || enemy.Motion.Health==Condition.Unable) f.Placed=false;
+                    if (Fallen(enemy.Motion)) f.Placed=false;
                     var gap=f.DisplayPoint.Ground()-point;
                     if (f.Placed && !enemy.Motion.Indoors && f.LastRoom<0 && gap.sqrMagnitude<2.25f)
                         f.RejoinOffset=gap;
@@ -3452,7 +3466,31 @@ namespace Siltline
             public LostLimb Loss;
             public Vector2 TerrainPoint;
             public float Age, Duration, Progress, Contact, Side, Surge, Guard, Brace, Breath, Twitch, Shock, Nod, Pull;
+            public bool Knocked, HeadWound, Tended;
+            public Vector3 Start, Away;
+            public float Travel, Overrun, Lift, Spin, GuardSide;
             public bool Active => Fallen || Contact>0 || Guard>0 || Shock!=0 || Nod!=0;
+
+            public void Launch(Figure f,in Motion pose,bool prone)
+            {
+                var blast=pose.Blast;
+                Start=f.DisplayPoint;
+                Away=pose.ImpactDirection.World(0);
+                // A fatal hit can use the full cleared lane. A survivor
+                // settles at the point where aid or the next step begins.
+                Travel=pose.Dead && blast.Travel>0 ? blast.Push : blast.Travel;
+                Overrun=Travel-blast.Travel;
+                float force=Mathf.Clamp01(blast.Push*(.98f+.09f*f.Person.Drive));
+                // Keep a stopped body on its side of the obstacle. A survivor
+                // needs time to make contact before the dive timer releases.
+                Lift=Mathf.Min(Knocked ? 1.86f : 3.56f,force*(blast.Travel>0 ? 4.1f : 2.45f));
+                Spin=(Side<0 ? -1 : 1)*force*(56+22*Mathf.Abs(Side));
+                float drop=prone ? .06f : Low ? .46f : .78f;
+                Duration=(Lift+Mathf.Sqrt(Lift*Lift+19.62f*drop))/9.81f;
+            }
+
+            public Vector3 Drift(float t) => Away*(Travel*t*(1.4f-.4f*t));
+            public float Roll(float t) => Spin*(Envelope(t,.61f,.9f)-.16f*Envelope(t-.84f,.09f,.16f));
         }
 
         static float Envelope(float age,float peak,float end) =>
@@ -3471,7 +3509,8 @@ namespace Siltline
                 h.PendingFromProne=null;
                 if (pose.Health!=Condition.Injured || h.Contact!=0) return;
             }
-            if (!h.Fallen)
+            bool blast=pose.Blast.Push>0;
+            if (!h.Fallen || h.Knocked && (blast ? pose.Blast.Tick!=h.FallTick : pose.InjuryTick>=h.FallTick))
             {
                 if (fallen && !f.Placed && !returning) Heading(f,pose.Facing,dt,true);
                 var push=Quaternion.Inverse(f.Bearing)*pose.ImpactDirection.normalized.World(0);
@@ -3483,13 +3522,21 @@ namespace Siltline
                 bool prone=f.Placed ? f.Flat>.45f || changing && f.Depth>.46f : pose.Stance==Stance.Prone;
                 h.Low=f.Placed ? Depth(f.ClipName)==KneeDepth || changing && f.Depth>.19f :
                     pose.Stance==Stance.Crouch;
+                if (blast && !f.Placed && returning)
+                {
+                    prone=f.Distant.Level>.46f;
+                    h.Low=f.Distant.Level>.19f;
+                }
                 h.FatalHead=pose.Dead && pose.HeadImpact;
                 h.Loss=pose.Dead ? pose.LimbLoss : LostLimb.None;
                 float momentum=f.Placed ? Mathf.Min(.8f,f.Speed*.23f) : 0;
                 h.FaceDown=prone || h.Surge+(f.ClipName=="Drag" ? -momentum : momentum)>.58f;
                 h.Duration=prone ? .24f : (h.FatalHead ? .405f : pose.Dead ? .46f : .53f)
                     * (h.Low ? .81f : 1)*(.96f+.08f*f.Phase);
-                h.FallTick=pose.InjuryTick<0 ? game.Ticks : pose.InjuryTick;
+                h.FallTick=blast ? pose.Blast.Tick : pose.InjuryTick<0 ? game.Ticks : pose.InjuryTick;
+                h.Knocked=blast && pose.Diving;
+                if (blast && (f.Placed || returning)) h.Launch(f,pose,prone);
+                else h.Lift=h.Spin=h.Overrun=0;
                 h.Asleep=false;
                 h.Dressed=false;
                 h.Age=h.Progress=0;
@@ -3514,10 +3561,17 @@ namespace Siltline
                 (game.Ticks-h.FallTick+tickFraction)*Skirmish.Step-h.Age<.06f)
                 f.Placed=true;
             h.Carried=carried;
+            if (carried) h.Lift=h.Spin=h.Overrun=0;
             h.Dead=pose.Dead;
             h.Pull=f.Placed ? Mathf.MoveTowards(h.Pull,pose.BeingDragged ? 1 : 0,dt*3.2f) : pose.BeingDragged ? 1 : 0;
             bool injured=pose.Health==Condition.Injured && !fallen;
             float age=pose.InjuryTick<0 ? 10 : Mathf.Max(0,(game.Ticks-pose.InjuryTick+tickFraction)*Skirmish.Step);
+            if (h.PendingFromProne.HasValue || injured && h.GuardSide==0)
+            {
+                h.GuardSide=Mathf.Sign(pose.ImpactDirection==Vector2.zero ? f.Person.Bias : -h.Side);
+                h.HeadWound=pose.HeadImpact;
+            }
+            else if (!injured && !fallen && h.Guard==0) h.GuardSide=0;
             if (h.PendingFromProne is bool prone)
             {
                 // Capture the outgoing stance before Walk changes the root or
@@ -3534,20 +3588,22 @@ namespace Siltline
                 h.Progress=h.Asleep ? 1 : Mathf.Clamp01(h.Age/h.Duration);
                 h.Contact=Mathf.Max(h.Contact,Mathf.SmoothStep(0,1,h.Progress));
             }
-            float guard=injured ? 1 : 0;
+            float guard=GuardWound(pose) && !h.Tended ? 1 : 0;
             h.Guard=!f.Placed ? guard : Mathf.MoveTowards(h.Guard,guard,dt*(fallen ? 7 : 3.8f));
             bool recent=!carried && (injured || fallen && h.Progress<1 && pose.InjuryTick==h.FallTick);
             h.Shock=recent ? Envelope(age,.065f,.29f)-.22f*Envelope(age-.13f,.13f,.33f) : 0;
             h.Nod=recent ? (pose.HeadImpact ? 16 : 6)*Envelope(age,.048f,.18f) : 0;
             // A prone patient can still support a little weight on one elbow.
             // Ease that support away on expiry without changing the base clip.
-            float brace=fallen && !pose.Dead && !carried ? h.Contact : 0;
+            float brace=fallen && !pose.Dead && !carried && !h.Tended ?
+                h.Lift>0 ? Mathf.SmoothStep(0,1,(h.Progress-.84f)/.16f) : h.Contact : 0;
+            h.Tended=false;
             h.Brace=f.Placed ? Mathf.MoveTowards(h.Brace,brace,dt*3) : brace;
             h.Breath=h.Twitch=0;
-            if (fallen && !pose.Dead && !carried && h.Contact>.75f)
+            if (injured || fallen && !pose.Dead && !carried && h.Contact>.75f)
             {
                 float cycle=phase*(.31f+.09f*f.Phase)+f.Phase;
-                float strength=(h.Contact-.75f)*4;
+                float strength=injured ? h.Guard : (h.Contact-.75f)*4;
                 h.Breath=strength*Envelope(Mathf.Repeat(cycle,1),.33f,.94f);
                 h.Twitch=strength*Envelope(Mathf.Repeat(cycle+f.Phase*3,3),.12f,.48f);
             }
@@ -3760,14 +3816,26 @@ namespace Siltline
                 var inverse=Quaternion.Inverse(frame);
                 // A raised watch supports the weapon even before a target is acquired.
                 float free=1-Mathf.Max(f.ReachWeight,f.WindowBlend ? f.Rise : 0);
-                float guard=h.Guard*(1-f.Flat)*free*(LevelTake(f.ClipName) ? 1-f.Clip.weight : 1);
+                float guard=h.Guard*free*(1-h.Contact)*(LevelTake(f.ClipName) ? 1-f.Clip.weight : 1);
+                if (f.Helping || f.Hit.Fallen || TaskPose(f.ClipName) || f.ClipName is "Throw" or "Carry" or "Drag" or "Dive" or "Crawl")
+                    guard=0;
+                float upright=guard*(1-f.Flat);
+                float load=FreeStride(f.ClipName) ? .5f-.5f*WeightSide(f.ClipName,f.Clip.normalizedTime) : 0;
                 float shock=h.Shock*(1-.85f*f.Flat);
-                float sway=h.Side*(10*shock+6*guard);
-                float fold=guard*9+shock*(4+8*h.Surge);
+                float sway=h.Side*10*shock+h.GuardSide*guard*(9+6*load+4*h.Twitch);
+                float fold=upright*(17+4*h.Breath+7*load)+shock*(4+8*h.Surge);
                 Offset(0,-fold*.6f,0,-sway*.65f);
-                Offset(1,-fold*.4f,h.Side*guard*5,-sway*.35f);
-                Offset(2,-guard*6-shock*4,0,-h.Side*h.Nod*.55f);
-                Offset(3,-h.Nod*(.25f+.95f*h.Surge)-guard*4,h.Side*h.Nod*.6f,-h.Side*h.Nod*.5f);
+                Offset(1,-fold*.4f,h.GuardSide*guard*9,-sway*.35f);
+                Offset(2,-guard*8-shock*4,0,-h.Side*h.Nod*.55f);
+                Offset(3,-h.Nod*(.25f+.95f*h.Surge)-guard*(7+6*h.Twitch),h.Side*h.Nod*.6f,-h.Side*h.Nod*.5f);
+                // Keep the firing hand on the weapon and both elbows available
+                // for crawling. Only the support hand guards an upright wound.
+                if (upright>0 && !f.WindowBlend)
+                {
+                    var target=h.HeadWound ? Bones[3].TransformPoint(.15f,.08f,-.08f) :
+                        Bones[1].TransformPoint(.064f*h.GuardSide,-.08f,-ChestDepth(f.Person.Load)-.042f);
+                    Grip(Bones,5,target,upright);
+                }
 
                 void Offset(int i,float x,float y,float z)
                 {

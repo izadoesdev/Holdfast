@@ -1134,6 +1134,7 @@ namespace Siltline
                 var dir=Rotate(away,i%3==0 ? 0 : i%3==1 ? 48 : -48);
                 var end=Position+dir*(i<3 ? DiveReach : 1.65f);
                 if (!CanLand(map,end,dir,tick,game)) continue;
+                Blast=default;
                 DiveGoal=end;
                 DiveUntil=tick+DiveTicks;
                 face=(end-Position).normalized;
@@ -1204,13 +1205,15 @@ namespace Siltline
             if (Inside || !CanLand(map,end,away,tick,game)) end=Position;
             if (!Mobile)
             {
-                // Fallen people no longer step. Their fall follows this short
-                // displacement from the last interpolated position.
+                // Keep the pickup point independent of the visible tumble.
+                var start=Position;
                 var resting=Vector2.MoveTowards(Position,end,.55f);
                 if (Previous==Position || ClearStep(Previous,resting,map.Routes)) Position=resting;
+                Blast=new BlastImpulse(tick,push,Vector2.Distance(start,Position));
                 return;
             }
             if (Duty==Duty.Carrying) Release();
+            Blast=new BlastImpulse(tick,push,end==Position ? 0 : push);
             DiveGoal=end;
             DiveUntil=Mathf.Max(DiveUntil,tick+DiveTicks);
             NextRound=Mathf.Max(NextRound,DiveUntil+6);
