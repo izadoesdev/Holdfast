@@ -9,7 +9,7 @@ namespace Siltline
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew }
     public enum Action
     {
-        Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Sound, Guide, Recruit, Buy,
+        Ground, Block, Map, Group, Person, Base, CycleBase, Pause, Speed, Speaker, Guide, Recruit, Buy,
         Trench, ForwardBase, Clinic, Rally, Halt, All, Frame, Back, Restart, Confirm, Build, Chart, Traffic,
         Overview, LocateBase, Structure, Tab, Blueprint, Enemy, Unit, Inspect, Fleet, CancelProduction,
         Regroup, LocateStray,
@@ -19,11 +19,11 @@ namespace Siltline
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Outpost, OccupyTrench, AimMission, FindDrone,
-        FindReport, VisitReport, NextAlert, ReturnView, RadioPage, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
+        FindReport, VisitReport, NextAlert, ReturnView, ReportFilter, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -648,34 +648,26 @@ namespace Siltline
         // Resolve by serial, never by list position or a unit's live transform.
         void VisitReport(int serial)
         {
-            Dispatch newest=default, chosen=default;
-            foreach (var item in Game.OwnDesk.Log)
-            {
-                if (!item.Position.HasValue) continue;
-                if (item.Serial==serial) { chosen=item; break; }
-                if (!item.Urgent) continue;
-                if (newest.Serial==0) newest=item;
-                if (serial==0 && (newestAlert!=newest.Serial || item.Serial<lastAlert))
-                {
-                    chosen=item;
-                    break;
-                }
-            }
-            if (serial==0 && chosen.Serial==0) chosen=newest;
+            var chosen=hud.Alert(serial,lastAlert,newestAlert,out int head);
             if (chosen.Position is not Vector2 point)
             {
                 Notify(serial==0 ? "No alerts with a location yet" : "That report has left the log");
                 return;
             }
+            Visit(point,hud.ReportText(chosen),hud.ReportAge(chosen));
+            if (serial==0) { newestAlert=head; lastAlert=chosen.Serial; }
+        }
+
+        void Visit(Vector2 point,string label,string age)
+        {
             var origin=beforeReports ?? (Rig.Focus,Rig.Span);
             BeginNavigation(SelectedPerson);
             beforeReports=origin;
-            if (serial==0) { newestAlert=newest.Serial; lastAlert=chosen.Serial; }
             if (hud.Dispatches) hud.Fold();
             Rig.Frame(point);
             Mark(point);
             Training.VisitedReport();
-            Notify($"{chosen.Text}  /  {hud.ReportAge(chosen)}  /  Shift+N to return",true);
+            Notify($"{label}  ·  {age}  ·  Shift+N to return",true);
         }
 
         // Focus and pause messages only mark a transition. Whether the window has
@@ -1004,13 +996,14 @@ namespace Siltline
                 // Hits still describe the previous draw. Let the camera classify a
                 // covered scroll as panel input without moving the field underneath.
                 bool covered=drawers.Chart ||
-                    (drawers.Recruit || drawers.Build) && hud.OverDrawer(Pointer) ||
-                    drawers.Traffic && hud.OverRadio(Pointer);
+                    (drawers.Recruit || drawers.Build || drawers.Traffic) && hud.OverDrawer(Pointer);
                 if (covered && Rig.Grabbing) Rig.CancelNavigation();
                 bool blockPointer=hud.SupplyOpen ?
                     draggingMap || hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) || !hud.OverChart(Pointer) :
                     overPanel;
                 var navigation=Rig.Update(navigationTime,covered || blockPointer,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
+                if (hud.Dispatches && hud.OverDrawer(Pointer) && Rig.PanelWheel!=0)
+                    hud.ScrollReports(Rig.PanelWheel);
                 if (InAir) SteerAir(navigation,navigationTime,overPanel);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
                 if (Rig.Steered && draggingMap) ReleasePointer();
@@ -2162,7 +2155,7 @@ namespace Siltline
                     action==Action.Fleet && hud.Station!=Game.Sites[0])
                 { Notify(BattleOrder.Stale); return; }
             }
-            if (action is Action.VisitReport or Action.NextAlert or Action.ReturnView && !CanVisit) return;
+            if (action is Action.VisitReport or Action.NextAlert or Action.ReturnView or Action.Speaker && !CanVisit) return;
             if (Aiming && action!=Action.Speed && action!=Action.Pause) ReleasePointer();
             switch (action)
             {
@@ -2333,8 +2326,15 @@ namespace Siltline
                 case Action.QuickSupply:
                     hud.RouteAction(action,id);
                     break;
-                case Action.RadioPage:
-                    if (hud.Dispatches) hud.PageRadio(id);
+                case Action.ReportFilter:
+                    if (hud.Dispatches) hud.FilterReports(id);
+                    break;
+                case Action.ReportScroll:
+                    if (hud.Dispatches) hud.SeekReports(id);
+                    break;
+                case Action.Speaker:
+                    if ((uint)id<Game.OwnGroups.Count && Game.OwnGroups[id] is { ReportedAt:>=0 } voice)
+                        Visit(voice.Position,voice.Call,"Last reported position");
                     break;
                 case Action.VisitReport:
                 case Action.NextAlert:
@@ -2509,7 +2509,6 @@ namespace Siltline
                 case Action.VoteNo:
                     Lan.Answer(id,action==Action.VoteYes);
                     break;
-                case Action.Sound: ChangePreference(Prefs.Mute,Muted?0:1); break;
                 case Action.SettingsPage:
                     if (Menu==Panel.Main) Push(Panel.Options);
                     Prefs.Page=id;

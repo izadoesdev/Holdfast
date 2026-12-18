@@ -1252,11 +1252,9 @@ namespace Siltline
             bool win=Game.Winner==Game.Viewer;
             bool lan=play.Lan.Active;
             int armies=Game.Rules.TeamCount;
-            bool multi=armies>2;
             var r=new Rect(w/2-468,h/2-211,936,527);
-            PanelPlate(new Rect(r.x,r.y-105,r.width,545),ink);
+            PanelPlate(new Rect(r.x,r.y-105,r.width,632),ink);
             Block(r.x,r.y-105,r.width,4,win?calm:accent);
-            Shade(multi?new Rect(r.x+575,r.y-50,331,144):new Rect(r.x+620,r.y+4,286,90),slate,ink,true);
             Code($"{Upper(MatchRules.Title(Game.Rules.Mode))}   /   {Game.Ticks/1200:00}:{Game.Ticks/20%60:00} ELAPSED",r.x+35,r.y-78,amber,16);
             Text(lan?YourArmy(Game.Rules):play.Training.BattleResult,r.xMax-30,r.y-78,20,calm,Type.Heavy,Align.Right);
             Text(win?"VICTORY":"DEFEAT",r.x+32,r.y-5,96,win?paper:accent,Type.Heavy,spacing:2);
@@ -1268,52 +1266,71 @@ namespace Siltline
                     !Game.RouteOpen ? "Alder had no open route at the deadline." : "Thorn stopped the crossing at East Gate.",
                 _=>MatchRules.TeamName(Game.Winner)+" is the last army in command."
             };
-            Text(ending,r.x+35,r.y+76,24,paper,max:multi?525:590);
-            if (Game.Rules.Towns)
-                for (int i=0;i<Game.Towns.Count;++i)
-                {
-                    var town=Game.Towns[i];
-                    float x=r.x+35+i*174;
-                    Dot(new Vector2(x+5,r.y+110),10,OwnerTint(town.Owner),ring:town.Owner==0);
-                    Text(town.Name+" / "+TownState(town),x+16,r.y+110,15,town.Contested?amber:OwnerTint(town.Owner),max:151);
-                }
-            Block(r.x+30,r.y+132,r.width-60,1,steel);
-            Block(r.x+30,r.y+398,r.width-60,1,steel);
-            Block(r.center.x,r.y+152,1,armies==3?109:246,steel);
-            if (multi) Block(r.x+30,r.y+264,r.width-60,1,steel);
+            Text(ending,r.x+498,r.y-3,23,paper,Type.Heavy,max:406);
+            float column=(r.width-286)/armies;
+            float top=r.y+102;
+            void Row(int index,string name)
+            {
+                float y=top+index*31;
+                if (index%2==0) Block(r.x+28,y-15,r.width-56,30,slate);
+                Text(name,r.x+42,y,17,quiet);
+            }
+            bool towns=Game.Rules.Towns;
+            bool evacuation=Game.Rules.Mode==BattleMode.Holdout;
+            if (towns) Row(0,"Points");
+            if (towns || evacuation) Row(1,towns?"Towns held":"Groups evacuated");
+            Row(2,"Bases left");
+            Row(3,"Killed");
+            Row(4,"Wounded");
+            Row(5,"Wounded in transit");
+            Row(6,"Bodies recovered");
+            Row(7,"Vehicles lost");
+            Row(8,"Supply convoys received");
+
             for (int i=0;i<armies;i++)
             {
                 int side=MatchRules.SideAt((MatchRules.IndexOf(Game.Viewer)+i)%armies);
-                int held=Game.Of(side).Bases;
                 var desk=Game.Desk(side);
-                int wounded=0,lost=0,recovered=0;
+                int wounded=0,lost=0,recovered=0,transit=0,held=0;
+                foreach (var town in Game.Towns) if (town.Owner==side) ++held;
                 foreach (var group in desk.Units)
                 {
                     if (!group.Stats.Human) { lost+=group.Dead; continue; }
                     if (!group.Safe) wounded+=group.Wounded;
-                    // A new recruit may be occupying a fallen person's slot.
+                    foreach (ref readonly var patient in group.Reports)
+                        if (patient.Condition==Condition.Unable && patient.Duty==Duty.Evacuated) ++transit;
                     for (int j=0;j<group.Fallen.Count;j++) if (group.Fallen[j].Recovered) ++recovered;
                 }
-                float cy=r.y+(multi?-32+i*34:28+i*40);
-                string label=multi?ArmyLabel(Game.Rules,side):lan?MatchRules.TeamName(side):i==0?"You":"Rival";
-                Text(label,r.x+(multi?588:645),cy,multi?20:21,lan && i==0?friendlyMark:paper,max:175);
-                if (Game.Rules.Towns)
-                    Code(Phrase("{0} PTS",Game.Score(side)),r.xMax-30,cy,BriefingTint(side),16,Align.Right);
-                else Code(Phrase(held==1?"{0} FOB LEFT":"{0} FOBS LEFT",held),r.xMax-30,cy,held>0?calm:accent,15,Align.Right);
-
-                // Once decided, all armies' logs are public. Use two rows for three or four armies.
-                float left=armies==3 && i==2 ? r.center.x-205 : r.x+34+451*(i%2),right=left+410;
-                float top=r.y+(multi?151+132*(i/2):166),bottom=multi?top+95:r.y+416;
-                string heading=lan?Join(Upper(MatchRules.TeamName(side))," RADIO LOG",i==0?"  /  YOU":""):
-                    i==0?"YOUR RADIO LOG":"RIVAL RADIO LOG";
-                Code(heading,left,top,i==0?ice:accent,14);
-                Code(Phrase("{0} HURT",wounded),right-80,top,wounded>0?amber:quiet,12,Align.Right);
-                Code(Phrase("{0} KIA",desk.Fatalities),right,top,desk.Fatalities>0?accent:quiet,12,Align.Right);
-                RadioRows(desk.Log,left,top+25,410,multi?23:27,multi?3:8);
-                int loads=Game.Of(side).Inbound.Deliveries;
-                Code(Phrase(loads==1?"{0} FOB DELIVERY":"{0} FOB DELIVERIES",loads),left,bottom,ice,11);
-                Code(Phrase(lost==1?"{0} VEHICLE LOST":"{0} VEHICLES LOST",lost),right-205,bottom,lost>0?amber:quiet,11,Align.Center);
-                Code(Phrase("{0} KIA RECOVERED",recovered),right,bottom,quiet,11,Align.Right);
+                float x=r.x+258+column*(i+.5f);
+                var tint=BriefingTint(side);
+                Text(i==0?Join(MatchRules.TeamName(side)," (you)"):MatchRules.TeamName(side),
+                    x,top-39,20,tint,Type.Heavy,Align.Center,max:column-12);
+                void Value(int row,int value) => Code(Number(value),x,top+31*row,paper,17,Align.Center);
+                if (towns) { Value(0,Game.Score(side)); Value(1,held); }
+                else if (evacuation && side==1) Value(1,Game.Evacuated);
+                else if (evacuation) Text("–",x,top+31,16,quiet,align:Align.Center);
+                Value(2,Game.Of(side).Bases);
+                Value(3,desk.Fatalities);
+                Value(4,wounded);
+                Value(5,transit);
+                Value(6,recovered);
+                Value(7,lost);
+                Value(8,Game.Of(side).Inbound.Deliveries);
+            }
+            // Town changes and crossings are broadcast to every army. Use
+            // recorded times only, even when the rolling history is short.
+            int changes=0;
+            foreach (var item in Game.OwnDesk.Log)
+            {
+                if (!item.Text.Contains(" held by ") && !item.Text.Contains(" reclaimed ") &&
+                    !item.Text.Contains(" reached Alder") && !item.Text.Contains(" squads across") &&
+                    !item.Text.EndsWith(" taken",System.StringComparison.Ordinal) &&
+                    !item.Text.EndsWith(" retaken",System.StringComparison.Ordinal) &&
+                    !item.Text.StartsWith("Headquarters lost",System.StringComparison.Ordinal)) continue;
+                float y=r.y+390+changes*25;
+                Code(Clock(item.At),r.x+42,y,focusGold,14);
+                Text(item.Text,r.x+125,y,17,paper,max:r.width-167);
+                if (++changes==2) break;
             }
             if (lan)
             {

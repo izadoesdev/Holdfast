@@ -1792,8 +1792,11 @@ namespace Siltline
             actor.PreviousFacing=actor.Facing=axis;
             field.Rig.Center(center);
             var focus=center.World(game.Map.Elevation(center)+.75f);
-            float crest=game.Map.Natural(bags)+Battlefield.BagHeight;
+            float radius=FieldView.KitRadius(actor.MemberRole)*body.localScale.y;
+            float crest=game.Map.Natural(bags)+Battlefield.BagHeight+radius;
             float furthest=float.NegativeInfinity;
+            var foregrip=FieldView.GripPoint(prop,joints[1]);
+            float gripError=0;
             StillPose settled=null;
             for (int t=0;t<200;t++)
             {
@@ -1810,18 +1813,29 @@ namespace Siltline
                     yield return null;
                     pressure?.Frame(focus,1.65f);
                     var tip=FieldView.PropTip(actor.MemberRole,prop);
-                    if (tip.y<crest) furthest=Mathf.Max(furthest,Vector2.Dot(tip.Ground()-bags,axis));
+                    var grip=prop.position;
+                    if (Mathf.Min(tip.y,grip.y)<=crest)
+                    {
+                        var edge=Vector3.Lerp(grip,tip,Mathf.InverseLerp(grip.y,tip.y,crest));
+                        if (grip.y>crest) grip=edge;
+                        if (tip.y>crest) tip=edge;
+                        furthest=Mathf.Max(furthest,Mathf.Max(Vector2.Dot(grip.Ground()-bags,axis),
+                            Vector2.Dot(tip.Ground()-bags,axis))+radius);
+                    }
+                    gripError=Mathf.Max(gripError,FieldView.GripPoint(prop,joints[2]).magnitude);
                     if (t<60 || t>=140) continue;
+                    gripError=Mathf.Max(gripError,Vector3.Distance(foregrip,FieldView.GripPoint(prop,joints[1])));
                     settled??=new StillPose(new[]{body,joints[0]});
                     settled.Sample();
                     Require(actor.Pinned && joints[0].position.y-body.position.y<.65f ? null :
                         $"Raised under sustained fire at {t}: {field.View.WatchPose(actor)}, strain {actor.Strain:F3}");
                 }
             }
-            settled.Check("under fire",.18f,20);
-            Debug.Log($"Sandbag muzzle clearance {Battlefield.BagHalfWidth-furthest:F3} m");
-            Require(furthest>float.NegativeInfinity && furthest<Battlefield.BagHalfWidth
-                ? null : $"Rifle through sandbags at {furthest:F3} m from centre");
+            settled.Check("under fire",.012f,.972f);
+            float faceGap=-Battlefield.BagHalfWidth-furthest;
+            Debug.Log($"Sandbag near face {faceGap:F4} m, grip drift {gripError:F4} m");
+            Require(float.IsFinite(faceGap) && faceGap>=0 && gripError<=.005f
+                ? null : $"Rifle at sandbags: clearance {faceGap:F4} m, grip error {gripError:F4} m");
             Require(!actor.Pinned && actor.Stance==Stance.Crouch && joints[0].position.y-body.position.y>.65f
                 ? null : "Did not rise behind cover after fire stopped");
 

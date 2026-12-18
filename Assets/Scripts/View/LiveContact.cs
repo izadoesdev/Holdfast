@@ -24,9 +24,10 @@ namespace Siltline
         {
             public float SampledDetail, Detail, Knee, Palm, Grade;
             public bool Low;
-            public bool Arms => Low || stepWeight>0 || vault>0;
+            public bool Arms => Low || stepWeight>0 || vault>0 || bags.Radius>0;
             Vector3 anchor, bend;
-            ContactShape rail;
+            ContactShape rail, bags;
+            float foldSide;
             StepRun steps;
             bool pinned, held;
             float vault, stepWeight;
@@ -51,7 +52,7 @@ namespace Siltline
                 ground.Sample(map,f.DisplayPoint,f.LastRoom>=0,f.SampleWeight,true);
                 Knee=LevelTake(f.ClipName) ? Stroke(f.Depth,.16f,KneeDepth,.53f,.73f) :
                     f.WindowBlend ? 1-f.Standing : Depth(f.ClipName)==KneeDepth ? f.Clip.weight : 0;
-                Palm=Low ? PalmLoad(f.ClipName,f.Depth,f.Clip.normalizedTime)*f.Clip.weight*(1-f.ReachWeight) : 0;
+                Palm=Low && !f.Releasing ? PalmLoad(f.ClipName,f.Depth,f.Clip.normalizedTime)*f.Clip.weight*(1-f.ReachWeight) : 0;
                 if (!f.Placed || Palm<.68f || f.RejoinOffset!=Vector2.zero) pinned=false;
                 vault=!Low && room==null && f.ClipName=="Vault" ?
                     detail*f.Clip.weight*Stroke(f.Clip.normalizedTime,.105f,.31f,.67f,.906f) : 0;
@@ -66,9 +67,21 @@ namespace Siltline
             // Called after sampling and upper-body work, before either leg.
             public void Fit(Figure f,FieldView view)
             {
-                if (Low) Brace(f,view);
+                if (Low) Brace(f);
                 else if (stepWeight>0) Climb(f);
                 else if (vault>0) Vault(f,view);
+                if (bags.Radius>0) TuckBarrel(f);
+            }
+
+            public void FindBags(Figure f,FieldView view)
+            {
+                if (view.HeldContact(f)) return;
+                var next=Detail>0 && f.LastRoom<0 && !f.Releasing && !f.Helping &&
+                    (Low || f.ClipName is "KneelAim" or "Crouch" or "CrouchWalk") ?
+                    view.contactScenery.Near(f.DisplayPoint.Ground(),true,1) : default;
+                if (next.Radius<Battlefield.BagHalfWidth) next=default;
+                if (next.Along!=bags.Along) foldSide=0;
+                bags=next;
             }
 
             public void Balance(Figure f,FieldView view)
@@ -151,7 +164,7 @@ namespace Siltline
             }
 
             // Fit only the residual error left by the whole-body slope tilt.
-            void Brace(Figure f,FieldView view)
+            void Brace(Figure f)
             {
                 var bones=f.Upper.Bones;
                 var ground=f.Fall.Surface;
@@ -168,30 +181,56 @@ namespace Siltline
                 }
                 var rest=f.Upper.ArmRest;
                 if (rest.Weight>0) SupportArms(f,bones,rest.Pivot,rest.Weight);
-                if (Palm>0 && LevelTake(f.ClipName) && f.LastRoom<0) TuckBarrel(f,view);
                 if (Palm>0) Plant(f,bones,ground);
                 else Elbow(f,bones,ground,5);
                 Elbow(f,bones,ground,9);
             }
 
-            // The left hand is on the ground. Swing the barrel along the bags
-            // around the trigger grip, releasing it with the same palm stroke.
-            void TuckBarrel(Figure f,FieldView view)
+            // A loaded palm is temporary. Keep the entire low barrel on
+            // this side of the bags until it actually clears the crest.
+            void TuckBarrel(Figure f)
             {
-                var at=f.DisplayPoint.Ground();
-                if (f.Missing==0) rail=view.contactScenery.Near(at,true,1);
-                if (rail.Radius<Battlefield.BagHalfWidth) return;
-                var prop=f.Upper.Bones[^1];
-                var face=rail.Closest(at);
-                var toward=(face-at).normalized;
-                var tip=PropTip(f.ModelRole,prop);
-                var barrel=(tip-prop.position).Ground();
-                float depth=Vector2.Dot(tip.Ground()-face,toward)+rail.Radius;
-                float overlap=Mathf.Min(Mathf.Min(depth,rail.Top-tip.y),Vector2.Dot(barrel,toward));
-                if (overlap<=0) return;
-                float load=Mathf.SmoothStep(0,1,overlap/(2*rail.Radius));
-                float turn=Vector2.SignedAngle(-Vector2.Perpendicular(toward),barrel);
-                prop.rotation=Quaternion.AngleAxis(turn*Palm*Detail*load,Vector3.up)*prop.rotation;
+                var bones=f.Upper.Bones;
+                var prop=bones[^1];
+                var grip=prop.position;
+                var model=f.ModelRole==Role.Drone ? Role.Line : f.ModelRole;
+                if (f.Upper.Tall==null || f.ModelRole==Role.Drone && !f.MotionDetail.Operator.Armed) return;
+                var tip=PropTip(model,prop);
+                float radius=KitRadius(model)*f.Stature;
+                float top=bags.Top+radius;
+                if (Mathf.Min(grip.y,tip.y)>top) return;
+                if (tip.y>top) tip=Vector3.Lerp(grip,tip,Mathf.InverseLerp(grip.y,tip.y,top));
+                float a=Vector2.Dot(grip.Ground()-bags.At,bags.Along);
+                float b=Vector2.Dot(tip.Ground()-bags.At,bags.Along);
+                if (Mathf.Min(a,b)>bags.Half+radius || Mathf.Max(a,b)<-bags.Half-radius) return;
+                var normal=Vector2.Perpendicular(bags.Along);
+                if (Vector2.Dot(bags.At-f.DisplayPoint.Ground(),normal)<0) normal=-normal;
+                float room=Vector2.Dot(bags.At-grip.Ground(),normal)-bags.Radius-radius-.002f;
+                var barrel=(tip-grip).Ground();
+                if (room>=Mathf.Max(0,Vector2.Dot(barrel,normal))) return;
+                var toward=normal.World(0);
+                float angle=Vector3.SignedAngle(toward,barrel.World(0),Vector3.up);
+                if (foldSide==0) foldSide=Mathf.Abs(angle)>12 ? Mathf.Sign(angle) : f.Upper.Tall.Side;
+                float limit=Mathf.Acos(Mathf.Clamp01(room/Mathf.Max(.001f,barrel.magnitude)))*Mathf.Rad2Deg;
+                float yaw=Mathf.Abs(angle)>=limit ? 0 : foldSide*limit-angle;
+                var turn=Quaternion.AngleAxis(yaw,Vector3.up);
+                var trigger=grip+toward*Mathf.Min(0,room);
+                var left=Reach.Glove(bones[6],bones[7]);
+                var right=Reach.Glove(bones[10],bones[11]);
+                var socket=f.Upper.Tall.LeftGrip;
+                if (Palm>.05f || (prop.InverseTransformPoint(left)-socket).sqrMagnitude>.0025f)
+                {
+                    // The ground owns the other hand during a plant.
+                    Grip(bones,9,trigger,1);
+                    prop.SetPositionAndRotation(trigger,turn*prop.rotation);
+                    return;
+                }
+                var pivot=trigger+turn*((left+right)*.5f-grip);
+                var along=turn*-prop.forward;
+                if (!Fold(pivot)) Fold(pivot-toward*(.14f*f.Stature));
+
+                bool Fold(Vector3 at) => FoldWeapon(prop,(bones[5],bones[6],bones[7]),
+                    (bones[9],bones[10],bones[11]),socket,at,along,1);
             }
 
             void Plant(Figure f,Transform[] bones,LandingSurface ground)

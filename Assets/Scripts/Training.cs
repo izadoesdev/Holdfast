@@ -150,7 +150,7 @@ namespace Siltline
                 Step.Recruit => play.Display.RecruitProgress(),
                 Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
                     "Drag on clear ground. Esc cancels." : "Your excavator digs it for free.",
-                Step.Reports => "Show takes you to the reported location.",
+                Step.Reports => "Click a report with a grid reference to go there.",
                 Step.Capture => play.Paused ? "Space resumes the battle." : "Only infantry can capture ground.",
                 _ => null
             };

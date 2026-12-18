@@ -361,19 +361,20 @@ namespace Siltline
                 // profile. Only the tall pack needs both ends fitted to a slope.
                 int crewPack=role==Role.Mortar ? f.Person.Pack%PersonalKit.CrewPackGroups : -1;
                 longPack=crewPack==0 && f.Person.Load!=FieldLoad.NoPack;
-                (pack,packRim,kitWidth)=role switch
+                kitWidth=KitRadius(role);
+                (pack,packRim)=role switch
                 {
-                    Role.Drone=>(.39f,new Vector3(.144f,.222f,.385f),.05f),
-                    Role.Mortar when crewPack==1=>(.405f,new Vector3(.14f,.132f,.375f),.047f),
-                    Role.Mortar when crewPack==2=>(.355f,new Vector3(.122f,.168f,.341f),.047f),
-                    Role.Mortar=>(.483f,new Vector3(.19f,.639f,.458f),.047f),
-                    Role.Scout=>(.299f,new Vector3(.095f,.134f,.288f),.044f),
-                    Role.Medic=>(.445f,new Vector3(.127f,.253f,.438f),.044f),
-                    Role.Guard=>(.422f,new Vector3(.139f,.238f,.408f),.068f),
-                    Role.AntiArmor=>(.412f,new Vector3(.293f,.276f,.399f),.087f),
-                    Role.Specialist=>(.411f,new Vector3(.158f,.283f,.405f),.057f),
-                    Role.Sniper=>(.353f,new Vector3(.12f,.174f,.341f),.048f),
-                    _=>(.353f,new Vector3(.12f,.174f,.341f),.047f)
+                    Role.Drone=>(.39f,new Vector3(.144f,.222f,.385f)),
+                    Role.Mortar when crewPack==1=>(.405f,new Vector3(.14f,.132f,.375f)),
+                    Role.Mortar when crewPack==2=>(.355f,new Vector3(.122f,.168f,.341f)),
+                    Role.Mortar=>(.483f,new Vector3(.19f,.639f,.458f)),
+                    Role.Scout=>(.299f,new Vector3(.095f,.134f,.288f)),
+                    Role.Medic=>(.445f,new Vector3(.127f,.253f,.438f)),
+                    Role.Guard=>(.422f,new Vector3(.139f,.238f,.408f)),
+                    Role.AntiArmor=>(.412f,new Vector3(.293f,.276f,.399f)),
+                    Role.Specialist=>(.411f,new Vector3(.158f,.283f,.405f)),
+                    Role.Sniper=>(.353f,new Vector3(.12f,.174f,.341f)),
+                    _=>(.353f,new Vector3(.12f,.174f,.341f))
                 };
                 if (f.Person.Load==FieldLoad.NoPack)
                 {

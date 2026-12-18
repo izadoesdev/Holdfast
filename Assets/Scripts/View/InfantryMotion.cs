@@ -11,6 +11,13 @@ namespace Siltline
             (unchecked((uint)key*step+origin)>>8)*(1f/16777216);
         static float MotionPhase(int key) => SampleKey(key,0x6a09e667u,0x3e353f7du);
 
+        // Same clearance around a held or dropped item (Art/people.py).
+        internal static float KitRadius(Role role) => role switch
+        {
+            Role.Drone=>.05f, Role.Scout or Role.Medic=>.044f, Role.Guard=>.068f,
+            Role.AntiArmor=>.087f, Role.Specialist=>.057f, Role.Sniper=>.048f, _=>.047f
+        };
+
         // End-face centres on the FBX Prop bone, shared by both skin levels
         // and all three uniforms. The bone follows the glove through the pose.
         // InfantryChecks compares these sockets against posed mesh vertices.
@@ -1388,7 +1395,8 @@ namespace Siltline
                 if (f.ReachWeight>0 && f.ActionFacing.sqrMagnitude>.5f)
                     yaw=TurnError(f.Bearing*Vector3.back,f.ActionFacing.World(0),f.Feet.Rate,f.Phase);
                 yaw=Mathf.Clamp(yaw,-twist,twist);
-                AimYaw=f.Releasing || !f.Placed || f.ReachWeight<=0 ? yaw : Mathf.MoveTowards(AimYaw,yaw,dt*360);
+                AimYaw=f.Releasing && f.ReachWeight>=1 || !f.Placed || f.ReachWeight<=0 ?
+                    yaw : Mathf.MoveTowards(AimYaw,yaw,dt*360);
 
                 bool rewound=phase<f.PosedPhase;
                 bool resume=!f.Placed && f.Distant.Resting && f.ClipName=="Prone" && !f.Hit.Fallen && !rewound;

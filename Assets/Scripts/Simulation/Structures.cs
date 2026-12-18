@@ -434,8 +434,13 @@ namespace Siltline
             {
                 var way = new List<Vector3>();
                 foreach (var leg in via) way.AddRange(leg);
-                posts.Add((new Vector2(x,z),new Vector2(fx,fz)));
-                rooms.Add((storey,way.ToArray(),new Vector2(cx,cz)));
+                var post = new Vector2(x,z);
+                var facing = new Vector2(fx,fz);
+                // A bent knee needs room behind the sill. Keep the 13 cm step
+                // on the furnished side of the window without moving the firing line.
+                var side = (new Vector2(cx,cz)-post).normalized;
+                posts.Add((post,facing));
+                rooms.Add((storey,way.ToArray(),post-facing*.12f+side*.05f));
             }
             Vector3[] W(params float[] p)
             {
@@ -608,10 +613,21 @@ namespace Siltline
                 int score=-32*walls[sides[i]]-4*Mathf.Min(3,levels[level]);
                 if ((clearPosts & (1<<i))!=0) score+=6;
                 if (level==2 && p.Team.Role is Role.Scout or Role.Sniper) score+=3;
-                if (score>best) { best=score; free=i; }
+                if (score>best || score==best && Crowded(free) && !Crowded(i)) { best=score; free=i; }
             }
             if (free>=0) Holders[free]=p;
             return free;
+
+            // At equal outlook and priority, avoid sharing a corner. A full
+            // room can still use both windows, and stacked sashes are independent.
+            bool Crowded(int post)
+            {
+                for (int j=0;j<Holders.Length;j++)
+                    if ((Holders[j]!=null || (changing & (1<<j))!=0) &&
+                        (covers[j]-covers[post]).sqrMagnitude<Battlefield.SlotGapSquared &&
+                        Storey(j)==Storey(post)) return true;
+                return false;
+            }
         }
 
         internal int Level(int post) => Storey(post)<Upstairs ? 0 : IsRoof(post) ? 2 : 1;

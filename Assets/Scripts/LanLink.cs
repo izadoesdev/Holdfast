@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Every peer must agree on pinning, cover choices and reactions to crossfire.
-        internal const uint Protocol = 0x534C0033;
+        // Peers must use the same tie-break when assigning guards to windows.
+        internal const uint Protocol = 0x534C0034;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

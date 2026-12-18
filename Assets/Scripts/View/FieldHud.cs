@@ -134,7 +134,7 @@ namespace Siltline
         public void Fold()
         {
             page=Action.Ground;
-            radioAnchor=0;
+            if (radioAnchor!=0 || reportFilter!=0 || radioWheel!=0) FilterReports(0);
             Station=Clinic=null;
             WatchJob=null;
             ShowLayer(MapLayer.Field);
@@ -626,7 +626,7 @@ namespace Siltline
             }
             else
             {
-                if (play.Mode!=Tool.Build && (Dispatches || play.Prefs.Radio.Enabled)) Traffic();
+                Messages();
                 cardStart=hits.Count;
                 Selection();
                 cardEnd=hits.Count;

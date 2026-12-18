@@ -51,6 +51,7 @@ namespace Siltline
         // This frame's zoom and how the wheel was read.
         public float AppliedWheel { get; private set; }
         public WheelKind Wheel { get; private set; }
+        internal float PanelWheel { get; private set; }
         // Seconds the view has moved with no deliberate input and no recent command.
         public float Drift => drift;
         // True on a frame in which the player panned, dragged or rotated the view.
@@ -542,6 +543,7 @@ namespace Siltline
         {
             var input = new CameraInput { Pointer = mouse?.position.ReadValue() ?? Vector2.zero };
             AppliedWheel = 0;
+            PanelWheel = 0;
             Wheel = WheelKind.None;
             if (mouse != null)
             {
@@ -563,6 +565,7 @@ namespace Siltline
                 }
                 if (wheel != 0 && overPanel)
                 {
+                    PanelWheel=wheel;
                     gestureAnchored = false;
                     quietUntil = Time.unscaledTime+GestureGap;
                     kind = WheelKind.Swallowed;
