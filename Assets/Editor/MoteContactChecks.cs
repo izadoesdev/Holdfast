@@ -536,8 +536,12 @@ namespace Siltline.Editor
 
             var over=new Vector3(46,4,144);
             var before=Drop(over,Vector3.zero);
+            Check(!before.GroundMoved(map,surface,r),"a settled chip lost its untouched backing");
             map.Excavate(new Vector2(43,144),new Vector2(50,144));
             var after=Drop(over,Vector3.zero);
+            Check(before.GroundMoved(map,surface,r) && !after.GroundMoved(map,surface,r) &&
+                !after.Settled(before.Stop,out _) && after.Settled(after.Stop,out _),
+                "a cut under falling debris left it suspended over the new trench");
             Check(after.Hit>before.Hit && Mathf.Abs(after.Where(over,Vector3.zero,g,4).y-
                   (map.Natural(over.Ground())+LandingSurface.Boards+r))<.002f,
                 "freshly excavated ground did not land debris on the boardwalk");
