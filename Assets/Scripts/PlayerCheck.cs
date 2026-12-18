@@ -324,8 +324,9 @@ namespace Siltline
                 while (field.Menu==Panel.Loading) yield return null;
                 for (int i=0;i<12;i++) yield return null;
                 var loaded=field.Game.Map.Layout;
-                Require(loaded.Id==District.RedSalt && field.Game.Towns.Count==5 && field.Game.Slots==8
-                    ? null : "Wrong survey, objectives or unit capacity");
+                int capacity=field.Game.Slots;
+                Require(loaded.Id==District.RedSalt && field.Game.Towns.Count==5 && capacity-field.Game.OpeningCount==5
+                    ? null : $"{loaded.Id}, {field.Game.Towns.Count} towns, {field.Game.OpeningCount}/{capacity} units at deployment");
                 CheckOpening(field);
                 Save(lens,target,"RedSaltOpening");
                 field.Rig.Overview();
@@ -350,7 +351,7 @@ namespace Siltline
                 CaptureTarget(lens,target);
                 small.Release();
                 Destroy(small);
-                Require(field.Game.Map.Layout.Id==loaded.Id && field.Game.Slots==8 ? null : "Restart changed district or capacity");
+                Require(field.Game.Map.Layout.Id==loaded.Id && field.Game.Slots==capacity ? null : "Restart changed district or capacity");
                 using var market=DetailFilm.Open(lens,target,"SaltMarket");
                 if (market!=null)
                 {
@@ -5653,7 +5654,17 @@ namespace Siltline
             var game=field.Game;
             var right=field.Rig.Right;
             var north=field.Rig.North;
-            var center=game.OpenField(right);
+            var cannon=-right-north*.61f;
+            var burst=right-north*.39f;
+            var rocket=-right-north*1.4f;
+            // The three firing positions extend beyond OpenField's clear plot.
+            bool Clear(Vector2 at,Vector2 offset,bool arc=false)
+            {
+                var (from,to)=game.HullLane(at,offset);
+                return ShotPath.First(game.Map,from,to,arc).Passed;
+            }
+            var center=game.OpenField(right,p=>game.Map.Routes.Free(p,Travel.Wheel) &&
+                Clear(p,cannon) && Clear(p,burst) && Clear(p,rocket,true));
             var tank=game.StageCheck(1,Role.Tank,center).Leader;
             tank.Facing=(north+right*.46f).normalized;
             tank.NextRound=int.MaxValue;
@@ -5665,6 +5676,7 @@ namespace Siltline
             FieldView.VehicleRig response=null;
             Vector2 rest=default;
             Vector2 Angles() => new Vector2(response.Sway,response.Pitching);
+            Shot Resolved() => game.Shots.Last(s=>s.Tick==pending.Tick && s.Muzzle==pending.Muzzle);
             void Capture()
             {
                 if (response!=null)
@@ -5676,11 +5688,15 @@ namespace Siltline
                             ? null : "Early vehicle reaction");
                     else
                     {
-                        var rig=field.View.HullContact(pending,pending.Muzzle,out var point,out var face);
-                        Require(rig!=null && rig.ImpactTick==pending.LandingTick && rig.ContactTick==rig.ImpactTick &&
-                            field.View.HasPressureFront(pending.LandingTick) &&
-                            Vector3.Dot(face,pending.Muzzle-point)>0 && Vector3.Distance(point,pending.Impact)>.5f
-                            ? null : "Vehicle hit missed its visible face at "+pending.LandingTick);
+                        var hit=Resolved();
+                        var rig=field.View.HullContact(hit,hit.Muzzle,out var point,out var face);
+                        bool wave=field.View.HasPressureFront(hit.LandingTick);
+                        Require(hit.Strike==Strike.Armor && hit.StruckVehicle==tank.Team.Id && hit.LandingTick==pending.LandingTick &&
+                            rig!=null && rig.ImpactTick==hit.LandingTick && rig.ContactTick==rig.ImpactTick &&
+                            tank.DamageTick==hit.LandingTick && wave && point==hit.Impact &&
+                            Vector3.Dot(face,hit.Muzzle-point)>0 && Vector3.Distance(point,pending.Impact)>.5f
+                            ? null : $"{hit.Weapon} expected tank at {pending.LandingTick}, got {hit.Strike} at {hit.LandingTick} " +
+                                $"{point:F3} normal {face:F3}, damage {tank.DamageTick}, rig {rig?.ImpactTick}/{rig?.ContactTick}, wave {wave}");
                         landings++;
                         pending=default;
                     }
@@ -5688,14 +5704,14 @@ namespace Siltline
                 switch (frame++)
                 {
                     case 22:
-                        pending=game.StageHullHit(tank,Weapon.Cannon,-right-north*.61f);
+                        pending=game.StageHullHit(tank,Weapon.Cannon,cannon);
                         response=field.View.HullContact(pending,pending.Muzzle,out _,out _);
                         Require(response!=null ? null : "Missing hull before the first shot");
                         // The parked tank rests at the slope under its tracks.
                         rest=Angles();
                         break;
-                    case 97: case 105: case 113: pending=game.StageHullHit(tank,Weapon.Autocannon,right-north*.39f); break;
-                    case 170: pending=game.StageHullHit(tank,Weapon.Launcher,-right-north*1.4f); break;
+                    case 97: case 105: case 113: pending=game.StageHullHit(tank,Weapon.Autocannon,burst); break;
+                    case 170: pending=game.StageHullHit(tank,Weapon.Launcher,rocket); break;
                 }
             }
             yield return Recording("Hits",252,1,lens,target,Capture);
@@ -5734,7 +5750,7 @@ namespace Siltline
                 if (pending.Hit && game.Ticks>=pending.LandingTick)
                 {
                     bool beam=frame<90;
-                    var hit=game.Shots.Last(s=>s.Tick==pending.Tick && s.Muzzle==pending.Muzzle);
+                    var hit=Resolved();
                     bool expected=beam ? hit.Material==CoverMaterial.Metal && !hit.Hit && tank.Injuries==injuries :
                         hit.Strike==Strike.Armor && hit.Hit && tank.Injuries==injuries+1;
                     string result=$"HULL {(beam ? "beam" : "gap")} {hit.Material} {hit.Strike} at {hit.Impact}, tank damage {tank.Injuries-injuries}";
@@ -9233,10 +9249,16 @@ namespace Siltline
             AllShots?.Add(shot);
         }
 
+        internal (Vector3 muzzle,Vector3 aim) HullLane(Vector2 at,Vector2 offset)
+        {
+            var point=at.World(Map.Elevation(at)+1.4f);
+            return (point+offset.normalized.World(0)*26,point);
+        }
+
         internal Shot StageHullHit(Person receiver,Weapon weapon,Vector2 offset)
         {
-            var point=receiver.Position.World(Map.Elevation(receiver.Position)+1.4f);
-            var shot=new Shot(point+offset.normalized.World(0)*26,point,-1,Ticks+1,true,true,weapon,
+            var (muzzle,point)=HullLane(receiver.Position,offset);
+            var shot=new Shot(muzzle,point,-1,Ticks+1,true,true,weapon,
                 Strike.Armor,struckVehicle:receiver.Team.Id);
             StageFlight(shot,receiver);
             return shot;
@@ -9276,6 +9298,13 @@ namespace Siltline
                 return at;
             }
             throw new System.InvalidOperationException("Missing live defenders in "+town.Name);
+        }
+
+        internal void StageLastEvacuation()
+        {
+            Evacuated=1;
+            EvacuationLoad=EvacuationRun=2;
+            EvacuationTruck=StageCheck(1,Role.Hauler,Company.Yard).Id;
         }
 
         internal void FinishTownCheck()
