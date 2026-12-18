@@ -264,6 +264,7 @@ namespace Siltline.Editor
             var shared=new TrenchWalk();
             var single=new TrenchWalk();
             var batch=new TrenchWalk.PostSearch();
+            var course=new System.Collections.Generic.List<Vector2>();
             void CheckJoins(TrenchWalk.Passage expected)
             {
                 // Visit the isolated stub between two joins to an off-grid destination.
@@ -272,9 +273,17 @@ namespace Siltline.Editor
                 batch.Prepare(map,post);
                 foreach (var origin in new[]{first,stub,closed-Vector2.right*4,first})
                 {
-                    var fresh=single.PassageTo(map,origin,post,null);
+                    var fresh=single.PassageTo(map,origin,post,course);
                     Check(fresh==(origin==stub ? TrenchWalk.Passage.Separate : expected) &&
                         shared.PassageTo(map,origin,post,null,batch)==fresh,"shared trench search changed a join");
+                    if (fresh!=TrenchWalk.Passage.Clear) continue;
+                    var at=origin;
+                    foreach (var next in course)
+                    {
+                        Check(TrenchWalk.Open(map,at,next),"trench search crossed a bank or blocked cell");
+                        at=next;
+                    }
+                    Check(at==post,"trench search missed the off-grid post");
                 }
             }
             CheckJoins(TrenchWalk.Passage.Clear);

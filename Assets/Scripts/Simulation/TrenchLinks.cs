@@ -115,6 +115,12 @@ namespace Siltline
         PostSearch activePosts;
         bool obstructed;
 
+        static bool DipsBelowFloor(float a,float mid,float b)
+        {
+            float curve=2*(a+b-2*mid), slope=b-a;
+            return curve>Mathf.Abs(slope) && mid-slope*slope/(4*curve)<Battlefield.TrenchFloor;
+        }
+
         internal static bool OnFloor(Battlefield map,Vector2 from,Vector2 to)
         {
             // CutWeight is bilinear in each half-metre brush cell. A line
@@ -133,8 +139,7 @@ namespace Siltline
                 if (span.x!=0 && span.y!=0)
                 {
                     float mid=map.CutWeight(Vector2.Lerp(from,to,(start+end)*.5f));
-                    float curve=2*(a+b-2*mid), slope=b-a;
-                    if (curve>Mathf.Abs(slope) && mid-slope*slope/(4*curve)<Battlefield.TrenchFloor) return false;
+                    if (DipsBelowFloor(a,mid,b)) return false;
                 }
                 if (end>=1) return true;
                 if (end==x) x+=1/Mathf.Abs(span.x);
@@ -180,13 +185,24 @@ namespace Siltline
         {
             if (!frontier.TryDequeue(out key)) { point=default; return false; }
             point=Point(key);
+            // Adjacent quarter-metre grid samples share one brush cell. Only
+            // a diagonal can dip between them. The exact root can be off-grid.
+            bool adjacent=stride==1 && key!=root;
+            float a=adjacent ? map.CutWeight(point) : 0;
             for (int y=-1;y<=1;y++)
             for (int x=-1;x<=1;x++)
             {
+                if (x==0 && y==0) continue;
                 var near=key+new Vector2Int(x*stride,y*stride);
                 if (parent.ContainsKey(near)) continue;
                 var end=Point(near);
-                if (!OnFloor(map,point,end)) continue;
+                if (adjacent)
+                {
+                    float b=map.CutWeight(end);
+                    if (a<Battlefield.TrenchFloor || b<Battlefield.TrenchFloor ||
+                        x!=0 && y!=0 && DipsBelowFloor(a,map.CutWeight((point+end)*.5f),b)) continue;
+                }
+                else if (!OnFloor(map,point,end)) continue;
                 if (!floorOnly && !Clear(map,point,end,obstacle,body))
                 {
                     obstructed=true;
