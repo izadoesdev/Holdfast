@@ -5673,6 +5673,48 @@ namespace Siltline
             Require(peak>.5f && residual<peak*.1f && !field.View.HasPressureFront(response.ImpactTick) ? null :
                 $"Hull response did not settle, rest {rest}, peak {peak:F2}, residual {residual:F3}");
             Debug.Log($"HULL {landings} contacts and shockwaves, rest {rest}, peak {peak:F2}°, residual {residual:F3}°");
+
+            // Keep the same aim point. The first incoming lane crosses a steel
+            // beam, the second passes between the two obstacles into the tank.
+            using var film=DetailFilm.Open(lens,target,"SteelCover");
+            if (film==null) yield break;
+            yield return CleanView(field);
+            var barrier=tank.Position-right*6;
+            const Works steel=Works.TankTraps;
+            float length=Battlefield.SegmentLength(steel);
+            var end=north*(length*.5f);
+            game.Map.Fence(steel,barrier-end,barrier+end);
+            var pad=game.Map.SegmentPose(barrier,north,length,length);
+            var aim=tank.Position.World(game.Map.Natural(tank.Position)+1.12f);
+            field.Rig.Frame(barrier+right*2.6f,8.5f);
+            int injuries=tank.Injuries;
+            frame=0;
+            void Incoming()
+            {
+                if (frame==15 || frame==90)
+                {
+                    var cross=pad.at+pad.turn*new Vector3(0,.754f,frame==15 ? pad.stretch : 0);
+                    var muzzle=cross+(cross-aim)*.82f;
+                    var round=new Shot(muzzle,aim,-1,game.Ticks+1,true,true,Weapon.Autocannon,Strike.Armor,
+                        struckVehicle:tank.Team.Id);
+                    game.StageFlight(round,tank);
+                    pending=round;
+                }
+                if (pending.Hit && game.Ticks>=pending.LandingTick)
+                {
+                    bool beam=frame<90;
+                    var hit=game.Shots.Last(s=>s.Tick==pending.Tick && s.Muzzle==pending.Muzzle);
+                    bool expected=beam ? hit.Material==CoverMaterial.Metal && !hit.Hit && tank.Injuries==injuries :
+                        hit.Strike==Strike.Armor && hit.Hit && tank.Injuries==injuries+1;
+                    string result=$"HULL {(beam ? "beam" : "gap")} {hit.Material} {hit.Strike} at {hit.Impact}, tank damage {tank.Injuries-injuries}";
+                    Require(expected ? null : result);
+                    Debug.Log(result);
+                    pending=default;
+                }
+                frame++;
+            }
+            yield return Recording("SteelCover",156,0,lens,target,Incoming,film);
+            Require(!pending.Hit && tank.Injuries==injuries+1 ? null : "Missing shot through steel");
         }
 
         static IEnumerator Armor(FieldGame field,Camera lens,RenderTexture target,bool film,bool distant=false)
