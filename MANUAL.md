@@ -125,8 +125,17 @@ trench counts. Hold a neutral block for **20 seconds**. Enemy blocks take
 20 seconds to neutralize first. A contested block stops paying. Empty blocks
 can keep paying for **45 seconds**.
 
-Lead the town with at least **two of its four blocks** to earn one point
-per second. A 2–1 lead pays even during a fight on the fourth street.
+Each town earns **one point per second**. In the development build,
+**one block** is enough when friendly ground surrounds the entire town.
+Hold **two blocks and the lead** if any approach is unclaimed, if a rival
+holds or challenges another block, or if enemy or contested ground reaches
+within 30 m of the town. Check **Map → Control** for the current requirement.
+
+If the front reaches a town you hold with one block, you keep that block
+but stop scoring. Take a second block or secure the approaches to resume.
+Mac 1.3.1 always requires two blocks and the lead.
+
+A 2–1 lead pays even during a fight on the fourth street.
 At 2–2, send another squad to contest a rival block. Reach the point goal
 with a lead to win. The default is 4,500. A tie plays on.
 
@@ -528,8 +537,9 @@ to pin the colors. Pinning **Supply** replaces them with supply routes.
 Choose **Unpin control** to let the colors fade in and out with zoom.
 The estimate combines known bases, public town control and 30 seconds
 of unit reports. Roads extend its reach. Trees and slopes restrict it.
-Hover in **Control** to inspect reports within 60 m. Control colors do not
-change placement, spotting or scoring.
+Hover in **Control** to inspect reports within 60 m. Town Control uses
+your command post’s picture even when the overlay is hidden. Switching
+views never changes placement, spotting or scoring.
 
 ## Supply
 

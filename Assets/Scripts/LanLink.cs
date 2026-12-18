@@ -28,7 +28,7 @@ namespace Siltline
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
         // Peers must agree on turning beside a truck bound for the far bay.
-        internal const uint Protocol = 0x534C0039;
+        internal const uint Protocol = 0x534C003A;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

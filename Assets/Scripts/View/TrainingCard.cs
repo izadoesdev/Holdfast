@@ -150,7 +150,8 @@ namespace Siltline
                 {
                     var town=Game.Towns[index];
                     bool claiming=training.Claiming(town);
-                    if (take)
+                    bool single=town.RequiredBlocks(Game.Viewer)==1;
+                    if (take && !single)
                     {
                         int posted=0;
                         foreach (var unit in Game.OwnGroups)
@@ -175,10 +176,10 @@ namespace Siltline
                             moving!=null ? Join(moving.Call," → ",town.Name) :
                             marked || ExpandedMap ? Join("Right-click ",town.Name,".") : Join("Open Map to find ",town.Name,".");
                         string tip=town.Contested ? "Reinforce or secure another block." :
-                            claiming ? Join(TownState(town),"   ·   Keep two squads in separate blocks.") :
+                            claiming ? Join(TownState(town),single ? "   ·   One block is enough here." : "   ·   Keep two squads in separate blocks.") :
                             moving!=null ? moving.Pending ? "Order sent. Wait for the radio reply." : "En route. Keep infantry there on arrival." :
                             town.Owner!=0 ? Phrase("{0}s to clear, then as long to capture.",Town.Seconds) :
-                            Phrase("Two squads, two blocks, {0}s for control.",Town.Seconds);
+                            Phrase(single ? "One squad, one block, {0}s for control." : "Two squads, two blocks, {0}s for control.",Town.Seconds);
                         if (play.Paused && take)
                         {
                             GuideMark(Action.Pause);

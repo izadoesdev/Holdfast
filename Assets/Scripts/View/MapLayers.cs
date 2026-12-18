@@ -65,184 +65,13 @@ namespace Siltline
             return target==0 ? 0 : Mathf.MoveTowards(current,target,elapsed*10);
         }
 
-        const int Cell=4;
+        const int Cell=ControlHistory.Cell, BorderLevel=ControlHistory.BorderLevel, SurveyTicks=ControlHistory.SurveyTicks;
         int Across,Down;
-        const int ReportLife=30*Production.TicksPerSecond, InspectReach=60, BorderLevel=128, SurveyTicks=5;
+        const int InspectReach=60;
         Color32[] fronts;
-        byte[] crossingCost;
 
-        internal sealed class ControlHistory
-        {
-            // Each sweep reads its preceding cell and three cells in the preceding row.
-            // Revisit short runs in that order until their outputs stop changing.
-            const int Run=8;
-            readonly int across, down, runs;
-            readonly bool[] dirty, refresh, touched;
-            readonly bool[] dirtyRows, refreshRows;
-            readonly (byte own,byte foe)[] sources, forward;
-            readonly (byte own,byte foe)[] claims;
-            internal readonly (byte own,byte foe)[] Strength;
-            List<(int cell,int strength)> previous=new(256);
-
-            internal ControlHistory(int width,int height,ControlHistory sharedField=null)
-            {
-                across=width;
-                down=height;
-                runs=(width+Run-1)/Run;
-                dirty=new bool[runs*height];
-                refresh=new bool[dirty.Length];
-                dirtyRows=new bool[height];
-                refreshRows=new bool[height];
-                // Both histories can leave pixels to replace on a switch. Share only coverage.
-                touched=sharedField?.touched??new bool[dirty.Length];
-                sources=new (byte,byte)[width*height];
-                forward=new (byte,byte)[sources.Length];
-                Strength=new (byte,byte)[sources.Length];
-                claims=new (byte,byte)[sources.Length];
-            }
-
-            internal void ClearClaims() => System.Array.Clear(claims,0,claims.Length);
-
-            internal void ResetDistrict()
-            {
-                ClearClaims();
-                System.Array.Clear(touched,0,touched.Length);
-                System.Array.Clear(refresh,0,refresh.Length);
-                System.Array.Clear(refreshRows,0,refreshRows.Length);
-                System.Array.Clear(forward,0,forward.Length);
-                System.Array.Clear(Strength,0,Strength.Length);
-                foreach (var (cell,_) in previous) sources[cell]=default;
-                previous.Clear();
-            }
-
-            void Mark(int cell,bool[] pending,bool[] rows)
-            {
-                int y=cell/across;
-                rows[y]=true;
-                pending[y*runs+cell%across/Run]=true;
-            }
-
-            internal bool Survey(byte[] cost,ref List<(int cell,int strength)> seeds)
-            {
-                // A moving report affects its old and new cells. Reordering can
-                // mark extra runs, but a stationary source needn't start a sweep.
-                bool changed=false;
-                int count=Mathf.Max(previous.Count,seeds.Count);
-                for (int i=0;i<count;i++)
-                {
-                    if (i<previous.Count && i<seeds.Count && previous[i]==seeds[i]) continue;
-                    if (i<previous.Count) Mark(previous[i].cell,dirty,dirtyRows);
-                    if (i<seeds.Count) Mark(seeds[i].cell,dirty,dirtyRows);
-                    changed=true;
-                }
-                if (!changed) return false;
-                // Several reports can share a cell. Keep the strongest remaining one.
-                foreach (var (cell,_) in previous) sources[cell]=default;
-                foreach (var (cell,strength) in seeds)
-                {
-                    ref var s=ref sources[cell];
-                    if (strength>0) s.own=(byte)Mathf.Max(s.own,strength);
-                    else s.foe=(byte)Mathf.Max(s.foe,-strength);
-                }
-                (seeds,previous)=(previous,seeds);
-                Spread(1,cost,sources,forward);
-                Spread(-1,cost,forward,Strength);
-                return true;
-            }
-
-            void Spread(int direction,byte[] cost,(byte own,byte foe)[] input,(byte own,byte foe)[] output)
-            {
-                int rowStep=direction*across;
-                for (int y=direction>0?0:down-1;(uint)y<down;y+=direction)
-                {
-                    if (!dirtyRows[y]) continue;
-                    dirtyRows[y]=false;
-                    for (int k=direction>0?0:runs-1;(uint)k<runs;k+=direction)
-                    {
-                        int run=y*runs+k;
-                        if (!dirty[run]) continue;
-                        bool changed=false;
-                        int left=k*Run, right=Mathf.Min(left+Run,across);
-                        for (int x=direction>0?left:right-1;x>=left && x<right;x+=direction)
-                        {
-                            int i=y*across+x, step=cost[i];
-                            if (step==255) continue;
-                            bool side=(uint)(x-direction)<across;
-                            var a=side ? output[i-direction] : default;
-                            int r=a.own, g=a.foe;
-                            if ((uint)(y-direction)<down)
-                            {
-                                int prev=i-rowStep;
-                                var b=output[prev];
-                                var c=side ? output[prev-direction] : default;
-                                var d=(uint)(x+direction)<across ? output[prev+direction] : default;
-                                int extra=(step*2+2)/5;
-                                r=Mathf.Max(Mathf.Max(r,b.own),Mathf.Max(c.own,d.own)-extra);
-                                g=Mathf.Max(Mathf.Max(g,b.foe),Mathf.Max(c.foe,d.foe)-extra);
-                            }
-                            var next=((byte)Mathf.Max(input[i].own,r-step),(byte)Mathf.Max(input[i].foe,g-step));
-                            if (next==output[i]) continue;
-                            output[i]=next;
-                            changed=true;
-                        }
-                        // Changed forward values are the reverse sweep's input.
-                        dirty[run]=changed && direction>0;
-                        if (!changed) continue;
-                        if (direction>0) dirtyRows[y]=true;
-                        else refreshRows[y]=refresh[run]=true;
-                        if ((uint)(k+direction)<runs) dirty[run+direction]=true;
-                        if ((uint)(y+direction)>=down) continue;
-                        dirtyRows[y+direction]=true;
-                        for (int j=Mathf.Max(0,k-1);j<=Mathf.Min(k+1,runs-1);j++)
-                            dirty[(y+direction)*runs+j]=true;
-                    }
-                }
-            }
-
-            // Unchanged reports keep the same claim. A frontier can still be
-            // partway through its fade when a different part of the map changes.
-            internal bool Apply(Color32[] fronts=null,float blend=1,bool switched=false,
-                List<ControlFlag> flags=null,bool flagsChanged=false)
-            {
-                if ((flagsChanged || switched) && flags!=null)
-                    foreach (var flag in flags) Mark(flag.Cell,refresh,refreshRows);
-                bool changed=false;
-                int next=0, count=flags?.Count??0;
-                for (int y=0;y<down;y++)
-                {
-                    if (!refreshRows[y] && !switched) continue;
-                    refreshRows[y]=false;
-                    int row=y*across;
-                    for (int k=0;k<runs;k++)
-                    {
-                        int run=y*runs+k;
-                        if (!refresh[run] && !(switched && touched[run])) continue;
-                        touched[run]=true;
-                        refresh[run]=false;
-                        int first=row+k*Run;
-                        int end=Mathf.Min(first+Run,row+across);
-                        while (next<count && flags[next].Cell<first) ++next;
-                        for (int i=first;i<end;i++)
-                        {
-                            var (own,foe)=HoldGround(ref claims[i],Strength[i].own,Strength[i].foe);
-                            if (fronts==null) continue;
-                            ref var f=ref fronts[i];
-                            var value=NextFront(f,own,foe,blend,switched);
-                            while (next<count && flags[next].Cell==i) value=flags[next++].Limit(value);
-                            if (f.r!=value.r || f.g!=value.g || f.b!=value.b || f.a!=value.a)
-                            {
-                                f=value;
-                                changed=true;
-                            }
-                            if (f.r!=f.b || f.g!=f.a) refreshRows[y]=refresh[run]=true;
-                        }
-                    }
-                }
-                return changed;
-            }
-        }
         ControlHistory commandControl,localControl;
-        List<(int cell,int strength)> seeds=new(256);
+        int lastSurvey;
         readonly ControlTotals controlTotals=new();
         bool territoryDirty;
         int lastControlTick,frontStart;
@@ -256,8 +85,6 @@ namespace Siltline
         Texture2D territory;
         (int tick,int viewer,int seat,int? observer,bool revealed,long flags) control;
 
-        // Crossing costs use only the published district,
-        // never pathfinding obstacles, live traffic or unseen construction.
         void ResetControl()
         {
             control=default;
@@ -268,18 +95,21 @@ namespace Siltline
             Across=map.Width/Cell;
             Down=map.Height/Cell;
             MapFlags();
-            if (!territory || territory.width!=Across || territory.height!=Down)
+            bool resize=!territory || territory.width!=Across || territory.height!=Down;
+            if (resize)
             {
                 if (territory) Destroy(territory);
                 territory=null;
-                crossingCost=new byte[Across*Down];
-                fronts=new Color32[crossingCost.Length];
-                commandControl=new ControlHistory(Across,Down);
-                localControl=new ControlHistory(Across,Down,commandControl);
+                fronts=new Color32[Across*Down];
+            }
+            else System.Array.Clear(fronts,0,fronts.Length);
+            if (resize || Game.Rules.Towns || commandControl==null)
+            {
+                commandControl=Game.Rules.Towns ? null : new ControlHistory(Across,Down);
+                localControl=new ControlHistory(Across,Down,Game.CommandGround??commandControl);
             }
             else
             {
-                System.Array.Clear(fronts,0,fronts.Length);
                 commandControl.ResetDistrict();
                 localControl.ResetDistrict();
             }
@@ -296,40 +126,6 @@ namespace Siltline
                 Shader.SetGlobalVector("_TerritoryOwn",((Color)territoryFriendly).linear);
                 Shader.SetGlobalVector("_TerritoryRival",((Color)territoryEnemy).linear);
                 Shader.SetGlobalVector("_TerritoryDisputed",((Color)amber).linear);
-            }
-            for (int y=0;y<Down;y++)
-            for (int x=0;x<Across;x++)
-            {
-                var p=new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
-                float rise=Mathf.Abs(map.Bed(p+Vector2.right*2)-map.Bed(p-Vector2.right*2))+
-                    Mathf.Abs(map.Bed(p+Vector2.up*2)-map.Bed(p-Vector2.up*2));
-                crossingCost[y*Across+x]=(byte)(map.Bridge(p) ? 3 : map.Shore(p)<0 ? 255 :
-                    map.OnRoad(p) ? 3 : 5+Mathf.Min(6,Mathf.RoundToInt(rise*3)));
-            }
-            foreach (var prop in map.Layout.props)
-                if (Battlefield.Tree(prop.model) && map.Size.Inside(prop.Point))
-                {
-                    ref byte cost=ref crossingCost[CellAt(prop.Point)];
-                    if (cost>=5 && cost<9) cost+=2;
-                }
-        }
-
-        int CellAt(Vector2 p) => Mathf.Clamp((int)p.y/Cell,0,Down-1)*Across+Mathf.Clamp((int)p.x/Cell,0,Across-1);
-
-        // Report strength falls by two units per metre at the source. Seed
-        // the surrounding centres so motion within a cell moves the frontier.
-        void Presence(Vector2 at,float reach,bool friendly)
-        {
-            if (reach<=0) return;
-            int left=Mathf.FloorToInt(at.x/Cell-.5f), bottom=Mathf.FloorToInt(at.y/Cell-.5f);
-            for (int y=Mathf.Max(0,bottom);y<=Mathf.Min(Down-1,bottom+1);y++)
-            for (int x=Mathf.Max(0,left);x<=Mathf.Min(Across-1,left+1);x++)
-            {
-                int cell=y*Across+x;
-                if (crossingCost[cell]==255) continue;
-                var delta=new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-at;
-                int strength=BorderLevel+Mathf.RoundToInt(2*(reach-delta.magnitude));
-                seeds.Add((cell,friendly ? strength : -strength));
             }
         }
 
@@ -380,25 +176,6 @@ namespace Siltline
             publicFlags.Sort((a,b)=>a.Cell==b.Cell ? a.Order.CompareTo(b.Order) : a.Cell.CompareTo(b.Cell));
         }
 
-        // Only a live overlap is contested. Keep the last uncontested field,
-        // including its sub-cell edge, but never feed it back into Spread.
-        internal static (byte own,byte foe) HoldGround(ref (byte own,byte foe) claim,byte own,byte foe)
-        {
-            if (own>=BorderLevel && foe>=BorderLevel) return (own,foe);
-            if ((own>=BorderLevel && claim.foe>=BorderLevel) || (foe>=BorderLevel && claim.own>=BorderLevel))
-                claim=default;
-            if (own>claim.own) claim.own=own;
-            if (foe>claim.foe) claim.foe=foe;
-            // Between two old claims neither bilinear sampling nor a handover may invent a contest.
-            const int neutral=BorderLevel-1;
-            if (claim.own+claim.foe>2*neutral)
-            {
-                if (claim.own>claim.foe) claim.foe=(byte)Mathf.Max(0,2*neutral-claim.own);
-                else claim.own=(byte)Mathf.Max(0,2*neutral-claim.foe);
-            }
-            return claim;
-        }
-
         // A flag can force a new survey before the previous frontier has finished moving.
         internal static Color32 NextFront(Color32 old,byte own,byte foe,float blend,bool switched)
         {
@@ -408,17 +185,8 @@ namespace Siltline
                 (byte)Mathf.RoundToInt(Mathf.Lerp(old.a,old.g,blend)));
         }
 
-        bool Current(int tick) => tick>=0 && (uint)(Game.Ticks-tick)<=ReportLife;
-        bool Current(Group g) => g.LostAt<0 && OnMap(g) && Current(g.ReportedAt);
-        bool Current(Sighting report) => Current(report.At);
-
-        bool RivalNode(Force enemy,int index,bool command)
-        {
-            var site=enemy.Sites[index];
-            if (!site.Node) return false;
-            return command ? FieldView.ShowsSite(site,Game.Viewer,false) && !Game.ReportedTaken(enemy,index) :
-                play.View.ShowsSite(site) && !play.View.RivalSiteTaken(enemy,index);
-        }
+        bool Current(Group g) => ControlHistory.Current(g,Game.Ticks);
+        bool Current(Sighting report) => ControlHistory.Current(report.At,Game.Ticks);
 
         internal static byte Zone(float own,float foe) => (byte)((own>=BorderLevel-.5f?1:0) | (foe>=BorderLevel-.5f?2:0));
         internal byte ZoneAt(Vector2 p)
@@ -455,16 +223,21 @@ namespace Siltline
             if (!switched && !flagsChanged && Game.Ticks-control.tick<(play.Paused ? 1 : SurveyTicks)) return;
             control=(Game.Ticks,Game.Viewer,play.Lan.LocalSeat,observer,revealed,flags);
 
-            // Reports keep arriving at headquarters while the player follows a person or turns fog off.
+            // A Town Control match already advances every command picture in the simulation.
             bool local=observer.HasValue || revealed;
-            // Only a new district changes crossing costs. Replace old sources through
-            // Survey and forget the departing observer's claims even for identical reports.
-            if (reset) commandControl.ClearClaims();
-            if (local && switched) localControl.ClearClaims();
-            if (local && SurveyGround(commandControl,reset)) commandControl.Apply(switched:reset);
-
-            var active=local ? localControl : commandControl;
-            if (!SurveyGround(active,switched || flagsChanged)) return;
+            if (commandControl!=null)
+            {
+                Game.SurveyControl(commandControl,Game.Viewer);
+                if (reset) commandControl.ClearClaims();
+            }
+            if (local)
+            {
+                Game.SurveyControl(localControl,Game.Viewer,play.Picture,revealed);
+                if (switched) localControl.ClearClaims();
+            }
+            var active=local ? localControl : Game.CommandGround??commandControl;
+            if (!switched && !flagsChanged && lastSurvey==active.Revision) return;
+            lastSurvey=active.Revision;
             if (reset || flagsChanged)
                 for (int i=0;i<publicFlags.Count;i++)
                 {
@@ -477,30 +250,6 @@ namespace Siltline
             if (!changed) return;
             controlTotals.Invalidate();
             territoryDirty=true;
-        }
-
-        bool SurveyGround(ControlHistory history,bool force)
-        {
-            bool local=history==localControl;
-            var reports=local ? play.Picture : Game.OwnDesk.Contacts;
-            seeds.Clear();
-            foreach (var site in Game.Sites)
-                if (site.Node && !site.Lost) Presence(site.Position,Skirmish.BaseReach(site),true);
-            for (int r=0;r<RivalCount;r++)
-            {
-                var enemy=RivalAt(r);
-                for (int i=0;i<enemy.Sites.Count;i++)
-                {
-                    if (!RivalNode(enemy,i,command:!local)) continue;
-                    var site=enemy.Sites[i];
-                    Presence(site.Position,Skirmish.BaseReach(site),false);
-                }
-            }
-            foreach (var g in Units)
-                if (Current(g)) Presence(g.Position,Skirmish.PresenceReach,true);
-            foreach (var report in reports.Values)
-                if (Current(report)) Presence(report.Position,Skirmish.PresenceReach,false);
-            return history.Survey(crossingCost,ref seeds) || force;
         }
 
         internal void GroundControl()
@@ -546,7 +295,7 @@ namespace Siltline
                 for (int i=0;i<army.Sites.Count;i++)
                 {
                     var site=army.Sites[i];
-                    if (own ? !site.Node || site.Lost : !RivalNode(army,i,command:false)) continue;
+                    if (!Game.ControlNode(army,i,Game.Viewer,play.View.RevealEnemies)) continue;
                     int id=own?i:EnemySiteId(army,i);
                     Marker(MapPoint(site.Position),own?site.Name:RivalSiteName(site,i),null,Glyph(site.Type),
                         OwnerTint(army.Side),own?Action.LocateBase:Action.Enemy,id,space,(own?SiteKey:EnemySiteKey)|id,true);
@@ -674,7 +423,7 @@ namespace Siltline
                 Text("Reading control",r.x+4,y0,18,paper,Type.Heavy);
                 Text("Bases and unit reports show presence.",r.x+4,y0+30,15,quiet);
                 Text("Amber marks overlap. Clear ground is neutral.",r.x+4,y0+53,15,quiet);
-                Text(Phrase("Control uses the last {0} s of reports.",ReportLife/Production.TicksPerSecond),r.x+4,y0+76,15,quiet);
+                Text(Phrase("Control uses the last {0} s of reports.",ControlHistory.ReportLife/Production.TicksPerSecond),r.x+4,y0+76,15,quiet);
                 Text("Click the map to center your view.",r.x+4,y0+109,15,ice);
             }
             PinButton(r);
@@ -697,6 +446,50 @@ namespace Siltline
                 Stroke(p,p-dir*5-side*4,2,color);
             }
         }
+    }
 
+    internal sealed partial class ControlHistory
+    {
+        // Unchanged reports keep the same claim. A frontier can still be
+        // partway through its fade when a different part of the map changes.
+        internal bool Apply(Color32[] fronts=null,float blend=1,bool switched=false,
+            List<FieldHud.ControlFlag> flags=null,bool flagsChanged=false)
+        {
+            if ((flagsChanged || switched) && flags!=null)
+                foreach (var flag in flags) Mark(flag.Cell,refresh,refreshRows);
+            bool changed=false;
+            int next=0, count=flags?.Count??0;
+            for (int y=0;y<down;y++)
+            {
+                if (!refreshRows[y] && !switched) continue;
+                refreshRows[y]=false;
+                int row=y*across;
+                for (int k=0;k<runs;k++)
+                {
+                    int run=y*runs+k;
+                    if (!refresh[run] && !(switched && touched[run])) continue;
+                    touched[run]=true;
+                    refresh[run]=false;
+                    int first=row+k*Run;
+                    int end=Mathf.Min(first+Run,row+across);
+                    while (next<count && flags[next].Cell<first) ++next;
+                    for (int i=first;i<end;i++)
+                    {
+                        var (own,foe)=At(i);
+                        if (fronts==null) continue;
+                        ref var f=ref fronts[i];
+                        var value=FieldHud.NextFront(f,own,foe,blend,switched);
+                        while (next<count && flags[next].Cell==i) value=flags[next++].Limit(value);
+                        if (f.r!=value.r || f.g!=value.g || f.b!=value.b || f.a!=value.a)
+                        {
+                            f=value;
+                            changed=true;
+                        }
+                        if (f.r!=f.b || f.g!=f.a) refreshRows[y]=refresh[run]=true;
+                    }
+                }
+            }
+            return changed;
+        }
     }
 }

@@ -37,7 +37,7 @@ Choose **Learn to play** for a guided Town Control battle. For a custom battle, 
 
 | Mode | Objective |
 | --- | --- |
-| [Town Control](MANUAL.md#town-control) | Earn a point per second for each town where you lead with at least two blocks. Reach the goal with a lead. |
+| [Town Control](MANUAL.md#town-control) | Lead with two blocks for a point per second. In the development build, one block suffices inside friendly lines. Reach the goal with a lead. |
 | [Conquest](MANUAL.md#conquest) | Be the last army in command. A second base buys 90 seconds to retake lost headquarters. |
 | [Holdout](MANUAL.md#holdout) | Escort two groups from West Wells back to base, or stop the evacuation. |
 | [Breakthrough](MANUAL.md#breakthrough) | Keep a route open and cross East Gate with two squads on foot, or deny the crossing. |

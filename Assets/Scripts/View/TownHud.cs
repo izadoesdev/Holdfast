@@ -40,16 +40,24 @@ namespace Siltline
             if (Game.IsGate(town)) return Phrase("{0} of 2 across",Mathf.Min(Game.AcrossGate,2));
             if (Game.Rules.Mode==BattleMode.Breakthrough && town.RouteHeld) return "Route open";
             if (town.Contested || town.Empty || town.Claimant!=0) return TownState(town);
-            if (town.Owner!=0) return Join(OwnerName(town.Owner)," · ",Phrase("{0} blocks",town.Held(town.Owner)));
+            if (town.Owner!=0)
+            {
+                int count=0;
+                for (int i=0;i<Town.BlockCount;i++)
+                    if (town.Block(i).Owner==town.Owner) ++count;
+                return Join(OwnerName(town.Owner)," · ",count==1 ? "1 block" : Phrase("{0} blocks",count));
+            }
             int holder=0;
             for (int i=0;i<Town.BlockCount;i++)
             {
-                int side=town.Block(i).Scoring;
+                int side=town.Block(i).Owner;
                 if (side==0) continue;
                 if (holder!=0 && holder!=side) return "Split";
                 holder=side;
             }
-            return holder==0 ? "Unclaimed" : holder==Game.Viewer ? "1 of 2 held" : Join(OwnerName(holder)," · 1 block");
+            if (!Game.Rules.Towns) return holder==0 ? "Unclaimed" : Join(OwnerName(holder)," · 1 block");
+            if (holder==0) return town.RequiredBlocks(Game.Viewer)==1 ? "Take 1 block" : "Take 2 blocks";
+            return holder==Game.Viewer ? "1 of 2 held" : Join(OwnerName(holder)," · 1 block");
         }
 
         string TownHint(Town town)
@@ -64,7 +72,8 @@ namespace Siltline
                 BattleMode.Breakthrough=>Game.Viewer==1 ? "Hold one block to open a route to East Gate." :
                     "Contest Alder’s block here to cut this route.",
                 _ when play.VehiclesOnly=>"Dismount infantry to take blocks.",
-                _=>"Right-click to spread squads. Lead with two blocks for +1/s."
+                _ when town.RequiredBlocks(Game.Viewer)==1=>"Friendly territory. Hold 1 block for +1/s.",
+                _=>"Right-click to spread squads. Lead with 2 blocks for +1/s."
             };
             return Join(Join(town.Name,"  /  ",TownStatus(town)),"  /  ",tip);
         }
@@ -78,7 +87,7 @@ namespace Siltline
                 return Join(winner==Game.Viewer ? "You win in " : Join(OwnerName(winner)," wins in "),TownTime(seconds)," at this pace");
             if (seconds>0) return "No winner at this pace";
             if (Game.OwnScore==0 && Game.FoeScore==0)
-                return "Lead with at least two blocks for +1/s";
+                return "1 block inside your lines, 2 elsewhere";
             for (int i=0;i<Game.Towns.Count;i++)
                 if (Game.Towns[i].Empty)
                     return "Empty blocks lose control";

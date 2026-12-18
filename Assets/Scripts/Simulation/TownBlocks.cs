@@ -27,6 +27,52 @@ namespace Siltline
         }
         internal Vector2 BlockCenter(int index) => posts[index];
 
+        // Public flag colors cover land inside the town. Test the whole ring of
+        // ground just outside its actual lots, never the painted blocks themselves.
+        int[] perimeter, approaches;
+
+        internal void MapApproaches(Battlefield map,byte[] cost)
+        {
+            const int cell=ControlHistory.Cell;
+            const float radius=SearchRadius+Skirmish.PresenceReach;
+            var rim=new List<int>();
+            var near=new List<int>();
+            int width=map.Width/cell;
+            for (int y=Mathf.Max(0,(int)(Center.y-radius)/cell);y<=Mathf.Min(map.Height/cell-1,(int)(Center.y+radius)/cell);y++)
+            for (int x=Mathf.Max(0,(int)(Center.x-radius)/cell);x<=Mathf.Min(width-1,(int)(Center.x+radius)/cell);x++)
+            {
+                int index=y*width+x;
+                if (cost[index]==255) continue;
+                var p=new Vector2((x+.5f)*cell,(y+.5f)*cell);
+                if (Contains(p)) { near.Add(index); continue; }
+                float gap=radius;
+                for (int i=0;i<BlockCount;i++)
+                {
+                    var (first,last)=OuterLots(i);
+                    var path=blocks[i];
+                    for (int j=first;j<last;j++)
+                        gap=Mathf.Min(gap,Battlefield.DistanceToLine(p,path[j],path[j+1]));
+                }
+                if (gap<=cell) rim.Add(index);
+                else if (gap<=Skirmish.PresenceReach) near.Add(index);
+            }
+            perimeter=rim.ToArray();
+            approaches=near.ToArray();
+        }
+
+        bool Surrounded(ControlHistory field)
+        {
+            if (perimeter.Length==0) return false;
+            foreach (int cell in perimeter)
+            {
+                var (own,foe)=field.At(cell);
+                if (own<ControlHistory.BorderLevel || foe>=ControlHistory.BorderLevel) return false;
+            }
+            foreach (int cell in approaches)
+                if (field.At(cell).foe>=ControlHistory.BorderLevel) return false;
+            return true;
+        }
+
         internal bool BeyondGate(Vector2 at) => BlockAt(at) is 1 or 2;
 
         // A click on the town name spreads a selection. Clicking the ground

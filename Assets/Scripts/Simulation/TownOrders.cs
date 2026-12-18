@@ -149,8 +149,10 @@ namespace Siltline
             return false;
         }
 
-        bool NeedsThird(int i) => townPosts[i]==2 && towns[i].Income!=own.Side &&
-            (towns[i].Contested || towns[i].Held(own.Side)>=2 || Challenged(towns[i]) || townGuards[i]?.PinnedDown==true);
+        int PostsNeeded(int i) => towns[i].RequiredBlocks(own.Side);
+
+        bool NeedsReserve(int i) => townPosts[i]==PostsNeeded(i) && towns[i].Income!=own.Side &&
+            (towns[i].Contested || towns[i].Held(own.Side)>=PostsNeeded(i) || Challenged(towns[i]) || townGuards[i]?.PinnedDown==true);
 
         static Vector2 TownApproach(Town town,Vector2 point)
         {
@@ -254,9 +256,9 @@ namespace Siltline
             return window;
         }
 
-        bool OpenPost(int i) => townPosts[i]<2 || NeedsThird(i) || (awaitingRelief[i]&~townBlocks[i])!=0;
+        bool OpenPost(int i) => townPosts[i]<PostsNeeded(i) || NeedsReserve(i) || (awaitingRelief[i]&~townBlocks[i])!=0;
 
-        bool QuietPost(int i) => townPosts[i]==2 && townGuards[i]!=null && !OpenPost(i) &&
+        bool QuietPost(int i) => townPosts[i]==PostsNeeded(i) && townGuards[i]!=null && !OpenPost(i) &&
             !townReports[i].approach.HasValue && towns[i].SecureFor(own.Side);
 
         int OpenPit(Group g,int i)
@@ -284,7 +286,7 @@ namespace Siltline
                 var block=town.Block(b);
                 int priority=(awaitingRelief[i]&(1<<b))!=0 ? 0 :
                     block.Owner==own.Side || block.Claimant==own.Side ? 1 :
-                    block.Owner!=0 && town.Held(block.Owner)>=2 ? 2 :
+                    block.Owner!=0 && town.Held(block.Owner)>=town.RequiredBlocks(block.Owner) ? 2 :
                     block.Contested || block.Owner!=0 || block.Claimant!=0 ? 4 : 3;
                 var rank=(priority,(g.Position-town.BlockCenter(b)).sqrMagnitude);
                 if (rank.CompareTo(best)>=0) continue;
@@ -862,14 +864,14 @@ namespace Siltline
                 // Keep the other streets staffed even while a doorway fight is
                 // under way. A guard can investigate within its own block.
                 int guarded=guard==null ? 0 : 1<<guardBlock;
-                bool paired=false;
+                bool paired=guard!=null && PostsNeeded(i)==1;
                 for (int j=0;j<available.Count;j++)
                 {
                     var g=available[j];
                     int block=OnPost(g,town,now);
                     if (block<0 || (guarded&(1<<block))!=0 || !town.Contains(g.Position)) continue;
                     var street=town.Block(block);
-                    if (paired && !NeedsThird(i) && street.Owner!=own.Side && street.Claimant!=own.Side) continue;
+                    if (paired && !NeedsReserve(i) && street.Owner!=own.Side && street.Claimant!=own.Side) continue;
                     guarded|=1<<block;
                     paired=true;
                     Post(g,i,block);
@@ -912,7 +914,7 @@ namespace Siltline
                             continue;
                         }
                         int block=town.BlockAt(house!=null && live ? house.Door : point);
-                        if (block<0 || townPosts[i]<2 && (townBlocks[i]&(1<<block))!=0) continue;
+                        if (block<0 || townPosts[i]<PostsNeeded(i) && (townBlocks[i]&(1<<block))!=0) continue;
                         if (house!=null)
                         {
                             if (!CheckHouse(spare,i,block)) continue;
@@ -1020,14 +1022,14 @@ namespace Siltline
                 else if (!SendToTown(g,index,block,station)) continue;
                 Post(g,index,block);
             }
-            // Stage the excavator behind the first pair approaching the centre.
+            // Stage the excavator behind the first patrol approaching the centre.
             // Construction itself still needs a secure town and a real crew.
             if (map!=null && own.Works.Count==0 && Ready(Works.Bunkhouse) && !Ready(Works.ForwardBase) &&
                 reportedContacts.Count==0 && !Orders.Exists(d=>d.Kind is Directive.Refit or Directive.Build or Directive.Line))
                 for (int i=0;i<towns.Count;i++)
                 {
                     var town=towns[i];
-                    if (townPosts[i]<Town.RequiredBlocks || !town.Contains(own.Size.Center) || town.Owner!=0 ||
+                    if (townPosts[i]<PostsNeeded(i) || !town.Contains(own.Size.Center) || town.Owner!=0 ||
                         Challenged(town) || townReports[i].approach.HasValue) continue;
                     var rear=Vector2.MoveTowards(town.Center,home,Town.SearchRadius);
                     foreach (var g in reports.Units)
@@ -1099,17 +1101,18 @@ namespace Siltline
             var best=(int.MaxValue,float.PositiveInfinity);
             // After covering the rear and the first forward town, start the
             // longest unopposed march while the next pair is still mustering.
-            int pairs=0;
+            int staffed=0;
             if (!support && reportedTown<0)
-                foreach (int occupied in townPosts) if (occupied>=Town.RequiredBlocks) ++pairs;
+                for (int j=0;j<towns.Count;j++) if (townPosts[j]>=PostsNeeded(j)) ++staffed;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
                 if (failed>=0 && (i==failed || !OpenPost(i)) || !support && townPosts[i]==Town.BlockCount) continue;
+                int needed=PostsNeeded(i);
                 bool ours=town.Owner==own.Side;
                 bool relief=(awaitingRelief[i]&~townBlocks[i])!=0;
                 bool danger=Challenged(town) || relief || townGuards[i]?.PinnedDown==true ||
-                    (support || townPosts[i]<2) && townReports[i].approach.HasValue;
+                    (support || townPosts[i]<needed) && townReports[i].approach.HasValue;
                 float cost=Vector2.Distance(g.Position,town.Center);
                 if (g.EnRoute && town.Contains(g.Destination)) cost-=100;
                 if (danger) cost-=ours ? 210 : 100;
@@ -1128,24 +1131,24 @@ namespace Siltline
                     cost-=Preference(i);
                     if (relief && ours) cost-=210;
                     if (townPosts[i]==0 && ours && !danger) cost-=200;
-                    if (townPosts[i]==2 && ours && !danger && ForecastWinner==own.Side) cost-=100;
+                    if (townPosts[i]==needed && ours && !danger && ForecastWinner==own.Side) cost-=100;
                     // Race for the shared flag with a shorter approach. With
                     // no head start, take the open flank first.
                     if (townPosts[i]==0 && town.Owner==0 && !danger)
                     {
                         var other=own.Size.Mirror(home);
-                        if (pairs>=2) cost-=2*Vector2.Distance(home,town.Center);
+                        if (staffed>=2) cost-=2*Vector2.Distance(home,town.Center);
                         else if (!town.Contains((home+other)*.5f)) cost-=55;
                         else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
                     }
-                    cost+=Mathf.Max(0,townPosts[i]-1)*500;
-                    if (townPosts[i]==2 && danger) cost-=ours ? 410 : 260;
-                    if (townPosts[i]==2 && ours && !danger && lightDuty.Contains(g.Id)) cost-=500;
+                    cost+=Mathf.Max(0,townPosts[i]-needed+1)*500;
+                    if (townPosts[i]==needed && danger) cost-=ours ? 410 : 260;
+                    if (townPosts[i]==needed && ours && !danger && lightDuty.Contains(g.Id)) cost-=500;
                     if (townPosts[i]>0 && ours) cost-=townPressure[i];
                 }
-                // Finish a pair before opening another front. A third block
+                // Finish staffing a town before opening another front. A spare
                 // breaks a 2-2 split or replaces one tied up in a firefight.
-                int priority=support || relief ? 0 : NeedsThird(i) ? 1 : townPosts[i]==1 ? 2 :
+                int priority=support || relief ? 0 : NeedsReserve(i) ? 1 : townPosts[i]>0 && townPosts[i]<needed ? 2 :
                     QuietPost(i) && !danger && !lightDuty.Contains(g.Id) ? 4 : 3;
                 var rank=(priority,cost);
                 if (rank.CompareTo(best)>=0) continue;

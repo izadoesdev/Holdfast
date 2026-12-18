@@ -1247,9 +1247,9 @@ namespace Siltline
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
                     FieldSupport();
-                    // A town requires a pair on different streets. Give each
-                    // rifle squad a partner before buying more support units.
-                    if (posts<towns.Count*Town.RequiredBlocks)
+                    int required=0;
+                    for (int i=0;i<towns.Count;i++) required+=PostsNeeded(i);
+                    if (posts<required)
                     {
                         // Give the slower marksmen a head start on quiet streets.
                         if (reportedContacts.Count==0) Need(Role.Sniper);
@@ -1286,7 +1286,7 @@ namespace Siltline
                 foreach (var w in own.Works)
                     if (w.Type==PostType && (w.Start-objective).sqrMagnitude<25*25) { needsPost=false; break; }
             bool holdForBase=townMatch && !Ready(Works.ForwardBase) && reportedContacts.Count==0;
-            bool needSlots=full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots;
+            bool needSlots=full || townMatch && own.Count+own.Reserved+Town.FrontBlocks>=own.Slots;
             bool room=own.Works.Count<2, retry=tick>=retryConstruction && room && (!own.OpenCountry || !saveForUnit);
             bool due=NextBuild(minutes,out var next,out var at,out int flag);
             int budget=due ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;

@@ -254,7 +254,11 @@ namespace Siltline
                 return;
             }
             if (Rules.Towns)
+            {
                 foreach (var force in sides) h.Add(Score(force.Side));
+                foreach (var field in ground) h.Add(field.ClaimHash);
+                foreach (var town in towns) h.Add(town.FriendlyGround);
+            }
             else h.Add(AcrossGate);
             foreach (var town in towns)
                 for (int i=0;i<Town.BlockCount;i++)

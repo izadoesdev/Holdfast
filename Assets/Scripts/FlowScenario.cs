@@ -1303,6 +1303,42 @@ namespace Siltline
             Input();
             yield return null;
             Check(!rifles.HoldFire && !rifles.ForcedTarget.HasValue,"automatic fire button left an order active");
+
+            phase="town perimeter";
+            field.Selection.Clear();
+            var market=game.Towns[2];
+            field.Rig.Frame(market.Center,185);
+            game.StageTownPatrol(1,market);
+            game.StageCheck(1,Role.Line,market.BlockCenter(0));
+            void Advance(int seconds)
+            {
+                int end=(game.Ticks/Production.TicksPerSecond+seconds)*Production.TicksPerSecond;
+                while (game.Ticks<end && game.Winner==0) game.Tick();
+            }
+            Advance(Town.Seconds);
+            Check(market.Owner==1 && market.Income==1 && market.Scoring==0,"rear capture timer or early payment");
+            Advance(1);
+            Check(market.Held(1)==1 && market.Scoring==1,"one block inside friendly territory did not score");
+            Input(click:Action.MapLayer,id:(int)MapLayer.Control);
+            yield return null;
+            Input();
+            yield return null;
+            Check(hud.ExpandedMap && hud.HasPanelControl(Action.PinLayer,(int)MapLayer.Control),"missing town control map");
+            PlayerCheck.Save(lens,lens.targetTexture,"TownRear");
+            int points=game.CompanyScore;
+            game.Headquarters.Receive(new Sighting(game.Teams(-1)[0].Leader.Key,game.Ticks,"Scout",market.Center+Vector2.up*86,
+                Vector2.left,Role.Line),game.Ticks);
+            Advance(1);
+            yield return null;
+            Check(market.RequiredBlocks(1)==2 && market.Held(1)==1 && market.Income==0 &&
+                game.CompanyScore==points,"one block scored beside an enemy approach");
+            PlayerCheck.Save(lens,lens.targetTexture,"TownFront");
+            game.StageCheck(1,Role.Guard,market.BlockCenter(2));
+            Advance(Town.Seconds+1);
+            yield return null;
+            Check(market.RequiredBlocks(1)==2 && market.Held(1)==2 && market.Scoring==1 &&
+                game.CompanyScore==points+1,"second block did not restore income at the front");
+            PlayerCheck.Save(lens,lens.targetTexture,"TownReinforced");
         }
     }
 }

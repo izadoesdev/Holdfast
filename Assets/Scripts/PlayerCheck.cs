@@ -9529,6 +9529,33 @@ namespace Siltline
         // The camera check ends the battle on the spot.
         internal void DeclareWinner(int side) => Result=side>0 ? Ending.BasesTaken : side<0 ? Ending.BasesLost : Ending.None;
 
+        // Replay the truck's reports around the outer streets, leaving just
+        // the garrison in town. Use the same survey as a live command post.
+        internal void StageTownPatrol(int side,Town town)
+        {
+            var patrol=Desk(side).Units[2];
+            var original=(patrol.Position,patrol.ReportedAt);
+            var field=ground[MatchRules.IndexOf(side)];
+            patrol.ReportedAt=Ticks;
+            for (int i=0;i<Town.BlockCount;i++)
+            {
+                var (first,last)=town.OuterLots(i);
+                var path=town.Outline(i);
+                for (int j=first;j<last;j++)
+                {
+                    int count=Mathf.CeilToInt(Vector2.Distance(path[j],path[j+1])/15);
+                    for (int k=0;k<count;k++)
+                    {
+                        var p=Vector2.Lerp(path[j],path[j+1],(float)k/count);
+                        patrol.Position=p+(p-town.Center).normalized*8;
+                        SurveyControl(field,side);
+                    }
+                }
+            }
+            (patrol.Position,patrol.ReportedAt)=original;
+            SurveyControl(field,side);
+        }
+
         internal Vector2 StageTownContest()
         {
             while (Ticks%20!=19 && Winner==0) Tick();
@@ -9585,7 +9612,7 @@ namespace Siltline
             if (side<0)
             {
                 s.NextReport=int.MaxValue;
-                ResidentDesk.Units[s.Id].Busy=true;
+                Desk(side).Units[s.Id].Busy=true;
             }
             foreach (var p in s.People) p.Facing=Vector2.right*side;
             return s;

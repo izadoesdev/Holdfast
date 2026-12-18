@@ -277,7 +277,7 @@ namespace Siltline
 
         string ObjectiveDetail(MatchRules rules,Vale layout) => rules.Mode switch
         {
-            BattleMode.TownControl=>"Hold at least two blocks and lead the town for +1/s.",
+            BattleMode.TownControl=>Town.CaptureRule,
             BattleMode.Holdout=>"Three pickups. Cover the stopped truck with infantry.",
             BattleMode.Breakthrough=>"Hold one block in Quarry, Salt Market or Kilns.",
             _=>Phrase("A forward base buys {0}s to retake headquarters.",Force.RallySeconds)
@@ -452,7 +452,7 @@ namespace Siltline
         static readonly (string topic,int icon,int picture,string title,string first,string second,string third)[] news =
         {
             ("Highlights",28,Art(Works.Outpost).picture,"The streets of Red Salt",
-                "Hold at least two blocks and lead the town to score.",
+                Town.CaptureRule,
                 "Squads hold their cover through sustained fire.",
                 "Excavators build and dig. Any infantry can help."),
             ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Outpost runners",

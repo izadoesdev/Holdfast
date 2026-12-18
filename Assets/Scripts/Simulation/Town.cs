@@ -10,7 +10,8 @@ namespace Siltline
         // Broad-phase search bound only. BlockAt defines the playable territory.
         public const int SearchRadius=75;
         public const int Seconds=20, Grace=45;
-        internal const int RequiredBlocks=2;
+        internal const int FrontBlocks=2;
+        internal const string CaptureRule="Hold 1 block inside friendly territory, 2 elsewhere.";
         public const int Short=2400, Medium=3600, Standard=4500, Long=5400;
 
         static readonly (string name,Vector2 point)[] RedSalt =
@@ -61,6 +62,35 @@ namespace Siltline
             return count;
         }
 
+        internal int FriendlyGround { get; private set; }
+
+        internal void Survey(ControlHistory[] armies)
+        {
+            FriendlyGround=0;
+            for (int i=0;i<armies.Length;i++)
+                if (Surrounded(armies[i])) FriendlyGround|=1<<i;
+        }
+
+        // Public fighting in any block overrides even an unbroken friendly perimeter.
+        internal int RequiredBlocks(int side,int forecast=-1)
+        {
+            if (side==0 || (FriendlyGround & (1<<MatchRules.IndexOf(side)))==0) return FrontBlocks;
+            foreach (var b in control)
+            {
+                if (b.Contested || b.Claimant!=0 && b.Claimant!=side && !b.Receding) return FrontBlocks;
+                if (b.Owner==0 || b.Owner==side) continue;
+                if (forecast>=0 && b.VacantSeconds>0 && b.VacantSeconds+forecast>=Grace) continue;
+                return FrontBlocks;
+            }
+            return 1;
+        }
+
+        int Leader(ReadOnlySpan<int> blocks,out int most,int forecast=-1)
+        {
+            int side=Winner(blocks,1,out most);
+            return most>=FrontBlocks || side!=0 && RequiredBlocks(side,forecast)==1 ? side : 0;
+        }
+
         internal static int Winner(ReadOnlySpan<int> scores,int goal,out int high)
         {
             high=-1;
@@ -91,7 +121,7 @@ namespace Siltline
                 }
                 ++held[MatchRules.IndexOf(side)];
             }
-            return Winner(held,RequiredBlocks,out _);
+            return Leader(held,out _,elapsed);
         }
 
         // Project only public income, without predicting troop arrivals.
@@ -219,7 +249,7 @@ namespace Siltline
         {
             Span<Presence> votes=stackalloc Presence[BlockCount];
             votes.Clear();
-            for (int i=0;i<RequiredBlocks;i++)
+            for (int i=0;i<FrontBlocks;i++)
             {
                 if (blue) votes[i].Add(1,control[i].Owner);
                 if (red) votes[i].Add(-1,control[i].Owner);
@@ -246,18 +276,17 @@ namespace Siltline
                 if (block.Owner!=0) ++owned[MatchRules.IndexOf(block.Owner)];
                 if (block.Scoring!=0) ++paid[MatchRules.IndexOf(block.Scoring)];
             }
-            Scoring=Winner(paid,RequiredBlocks,out _);
+            Scoring=Leader(paid,out _);
             int span=int.MaxValue;
             Income=ProjectedIncome(0,ref span);
             // Retain the holder during neutralization. In a split town only
             // the side with a clear lead in paying blocks can take control.
-            Owner=Winner(owned,RequiredBlocks,out int most);
+            Owner=Leader(owned,out int most);
             if (Owner==0) Owner=Income;
-            Contested=Owner==0 && most>=RequiredBlocks || disputed && Income==0 && Scoring==0;
+            Contested=Owner==0 && most>=FrontBlocks || disputed && Income==0 && Scoring==0;
             Abandoned=lapsed && Owner==0;
 
-            // Show the furthest challenge to the holder. A spare block going
-            // empty doesn't start the town countdown while two others are safe.
+            // Only count down when a block needed for control goes empty.
             phase=null;
             int youngest=int.MaxValue,second=int.MaxValue;
             foreach (var block in control)
@@ -271,7 +300,8 @@ namespace Siltline
                 if (age<youngest) { second=youngest; youngest=age; }
                 else if (age<second) second=age;
             }
-            VacantSeconds=second==int.MaxValue ? 0 : second;
+            int ageAtRisk=RequiredBlocks(Owner)==1 ? youngest : second;
+            VacantSeconds=ageAtRisk==int.MaxValue ? 0 : ageAtRisk;
         }
 
         int previousClaimant, previousHolder, contestAt=-1;
@@ -292,6 +322,8 @@ namespace Siltline
                 if (Owner==0)
                 {
                     previousHolder=previous.Owner;
+                    if (Held(previous.Owner)==1 && RequiredBlocks(previous.Owner)>1)
+                        return Name+" needs a second block";
                     return Name+(Abandoned ? " left unoccupied" : " neutralized");
                 }
                 if (previousHolder==Owner) return holder+" reclaimed "+Name;
@@ -391,6 +423,7 @@ namespace Siltline
             foreach (var town in towns)
             {
                 var previous=(town.Owner,town.Contested,town.Scoring);
+                town.Survey(ground);
                 town.Sample(people);
                 if (town.Scoring!=0) ++townScores[MatchRules.IndexOf(town.Scoring)];
                 string report=town.Report(Ticks,previous,Rules.TeamCount>2);

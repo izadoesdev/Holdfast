@@ -159,7 +159,7 @@ namespace Siltline.Editor
                 "unpinning flashed an old zoom level or left close control on");
 
             (byte own,byte foe) claim=default;
-            (byte own,byte foe) Survey(byte own,byte foe) => FieldHud.HoldGround(ref claim,own,foe);
+            (byte own,byte foe) Survey(byte own,byte foe) => ControlHistory.HoldGround(ref claim,own,foe);
 
             var friendly=Survey(170,0);
             Require(Survey(0,0)==friendly,"departure erased friendly ground");
@@ -182,7 +182,7 @@ namespace Siltline.Editor
                 "the next viewer inherited the previous observer's frontier");
 
             const int width=27, height=9;
-            var history=new FieldHud.ControlHistory(width,height);
+            var history=new ControlHistory(width,height);
             var cost=new byte[width*height];
             Array.Fill(cost,(byte)5);
             int end=cost.Length-1;
@@ -251,7 +251,7 @@ namespace Siltline.Editor
                 !history.Apply(fronts,switched:true,flags:flags),
                 "observer switch retained an old fade or re-uploaded identical pixels");
 
-            var local=new FieldHud.ControlHistory(width,height,history);
+            var local=new ControlHistory(width,height,history);
             local.Apply(fronts,switched:true,flags:flags);
             Require(fronts[width].r==0 && fronts[end-width].g==0 && fronts[0].r==148 && fronts[end].g==148,
                 "an empty local view inherited command contacts or lost public flags");
@@ -399,6 +399,76 @@ namespace Siltline.Editor
             Require(game.TownWinner()==0 && Result(Town.Standard,Town.Standard)==0 &&
                 Result(Town.Standard+1,Town.Standard)==1 && Result(Town.Standard,Town.Standard+1)==-1,
                 "HQ shortcut or side-biased tiebreak");
+        }
+
+        static void FriendlyTown(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,teamCount:4,aiMask:0));
+            void Seconds(int count)
+            {
+                for (int i=0;i<count*Production.TicksPerSecond;i++) game.Tick();
+            }
+
+            // None of the four armies should need a local camera to hold its rear.
+            for (int i=0;i<4;i++)
+                game.StageCheck(MatchRules.SideAt(i),Role.Line,game.Towns[i].BlockCenter(0));
+            Seconds(Town.Seconds+1);
+            for (int i=0;i<4;i++)
+            {
+                int side=MatchRules.SideAt(i);
+                var flag=game.Towns[i];
+                Require(flag.Held(side)==1 && flag.Owner==0 && game.Score(side)==0,
+                    flag.Name+" counted an isolated squad as a perimeter");
+                game.StageTownPatrol(side,flag);
+            }
+            game.Viewer=-2;
+            Seconds(1);
+            for (int i=0;i<4;i++)
+            {
+                int side=MatchRules.SideAt(i);
+                var flag=game.Towns[i];
+                Require(flag.RequiredBlocks(side)==1 && flag.RequiredBlocks(-side)==2 && flag.Owner==side &&
+                    flag.Held(side)==1 && flag.Scoring==side && game.Score(side)==1,
+                    $"{flag.Name} after patrol: side {side}, ground {flag.FriendlyGround}, owner {flag.Owner}, held {flag.Held(side)}");
+            }
+
+            var town=game.Towns[0];
+            var enemy=game.Teams(-1)[0].Leader;
+            void Report(Vector2 point)
+            {
+                game.Headquarters.Receive(new Sighting(enemy.Key,game.Ticks,"Scout",point,Vector2.left,Role.Line),game.Ticks);
+                Seconds(1);
+            }
+            Report(town.Center+Vector2.up*220);
+            Require(town.Scoring==1 && game.CompanyScore==2,"distant report stopped a safe town");
+            Report(town.Center+Vector2.up*95);
+            Require(town.Held(1)==1 && town.RequiredBlocks(1)==2 && town.Owner==0 && town.Income==0 &&
+                game.CompanyScore==2,"a rival approach left one block paying");
+            game.Headquarters.Contacts.Remove(enemy.Key);
+            game.StageTownPatrol(1,town);
+            Seconds(1);
+            Require(town.RequiredBlocks(1)==1 && town.Scoring==1 && game.CompanyScore==3,
+                "retaking the approaches lost the already captured block");
+
+            var people=new List<Person>();
+            var guard=Post(game.Map,people,1,town.BlockCenter(0));
+            var raiders=Post(game.Map,people,-1,town.BlockCenter(1));
+            town.Sample(people);
+            Require(town.Held(1)==1 && town.RequiredBlocks(1)==2 && town.Scoring==0,"fighting on a second street paid");
+            Place(raiders,game.Rival.Yard);
+            town.Sample(people);
+            Require(town.Income==1,"clearing the street did not restore control");
+            Place(guard,game.Company.Yard);
+            town.Sample(people);
+            var flags=new[]{town};
+            Require(town.Empty && town.VacantSeconds==1 &&
+                Town.Forecast(flags,Town.Grace,1,0)==(1,0,1,Town.Grace-1) &&
+                Town.Forecast(flags,Town.Grace+1,1,0).winner==0,"single-block expiry or forecast");
+            for (int i=1;i<Town.Grace;i++) town.Sample(people);
+            Require(town.Scoring==1 && town.Income==0,"last grace point for a lone block");
+            town.Sample(people);
+            Require(town.Owner==0 && town.Abandoned && town.Scoring==0,"one block never expired");
+            Debug.Log("Friendly perimeter: all four armies scored with one block, lost the bonus at the front, recovered and expired");
         }
 
         static void StreetFight(Battlefield map)
@@ -1075,6 +1145,7 @@ namespace Siltline.Editor
             Require(game.StateHash()==replay.StateHash() && game.RivalScore>0,"opening stalled or diverged");
             ReportResponse(replay);
             Territory();
+            FriendlyTown(vale);
             Flags(replay);
             Forecast(game.Map);
             var loss=new Skirmish(vale,rules,17);

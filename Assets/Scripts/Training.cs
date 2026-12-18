@@ -22,7 +22,7 @@ namespace Siltline
         internal bool Active => running && Available;
         internal bool Finished => confirmationLeft>0 && Available;
         internal string Confirmation => HasSkipped ? "Skipped steps saved. Retry from F1 → Training." :
-            Towns ? "Training complete. Keep two blocks for the lead." : "Training complete. Keep playing.";
+            Towns ? "Training complete. Keep the lead to score." : "Training complete. Keep playing.";
         internal string BattleResult { get; private set; }
         internal bool HasSkipped => mask>>16!=0;
         internal bool LearningBuild => Active && Lesson==Step.Build;
@@ -130,7 +130,7 @@ namespace Siltline
             Step.Recruit => "Open Recruit → Infantry. Press 1 for a squad.",
             Step.Build => "Press T and drag near your base. Release on green.",
             Step.Reports => "Press L to open Radio.",
-            Step.Capture => Towns ? $"Hold two different blocks for {Town.Seconds}s with two squads." :
+            Step.Capture => Towns ? Town.CaptureRule :
                 play.Game.Rules.Objective,
             _ => null
         };

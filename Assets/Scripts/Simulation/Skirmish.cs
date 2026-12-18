@@ -187,10 +187,11 @@ namespace Siltline
                 DeployOpening(Role.Mole);
             }
             OpeningCount=Company.Count;
+            if (rules.Towns) InitTownGround();
             foreach (var f in sides)
             {
                 var desk=Desk(f.Side);
-                if (rules.Towns) desk.LogAt(0,"Send two squads to different blocks. Lead the town to score.");
+                if (rules.Towns) desk.LogAt(0,Town.CaptureRule);
                 else desk.LogAt(0,rules.ObjectiveFor(f.Side));
             }
         }
@@ -1127,6 +1128,12 @@ namespace Siltline
             foreach (var force in sides) ReceiveDeliveries(force);
             t = Timings.Lap(Timings.Part.Deliveries,t);
             Bastions();
+            // Update one army per tick, with every report map ready at the scoring boundary.
+            if (Rules.Towns)
+            {
+                int army=(ControlHistory.SurveyTicks-Ticks%ControlHistory.SurveyTicks)%ControlHistory.SurveyTicks;
+                if (army<ground.Length) SurveyControl(ground[army],sides[army].Side);
+            }
             // Captures and timed objectives settle on the same one-second boundary.
             if (Ticks%20==0)
             {
