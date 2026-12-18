@@ -1239,9 +1239,9 @@ namespace Siltline
                     // rifle squad a partner before buying more support units.
                     if (posts<towns.Count*Town.RequiredBlocks)
                     {
-                        Need(Role.Line,towns.Count);
-                        // Muster the smaller crews before the second gun section.
+                        // Give the slower marksmen a head start on quiet streets.
                         if (reportedContacts.Count==0) Need(Role.Sniper);
+                        Need(Role.Line,towns.Count);
                         Need(Role.AntiArmor,towns.Count-2);
                         Need(Role.Guard,2);
                     }
@@ -1256,7 +1256,7 @@ namespace Siltline
                 {
                     if (fieldPatients>0) Need(Role.Medic);
                     FieldSupport();
-                    if (secured>0 && !vehicle.HasValue) Need(Role.Line,3);
+                    if (secured>0) Need(Role.Line,3);
                     if (!vehicle.HasValue) Need(Role.Mortar);
                     if (!vehicle.HasValue && lateSupport && secured>=1)
                     {
@@ -1298,7 +1298,7 @@ namespace Siltline
             }
             else if (retry && !own.OpenCountry && Rebuild()) { }
             else if (retry && !needsPost && (!holdForBase || !Ready(Works.Bunkhouse)) &&
-                (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
+                (full && (!due || own.SiteSlots(next.Type)<own.SiteSlots(Works.Bunkhouse)) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
             // A gun pit costs no recruits. Keep the next unit's full price
             // aside even when its personnel are still on the next truck.
@@ -2440,6 +2440,13 @@ namespace Siltline
                 {
                     available.Add(holder);
                     holder=null;
+                }
+                else if (secured==stops.Length && failures.Count>0 && !lightDuty.Contains(holder.Id))
+                {
+                    // On a second assault, relieve a forward guard instead of waiting for a pair from the rear.
+                    for (int i=0;i<available.Count;i++)
+                        if ((available[i].Position-Frontier).sqrMagnitude>(holder.Position-Frontier).sqrMagnitude)
+                            (holder,available[i])=(available[i],holder);
                 }
                 else if (available.Count>=2 && holder.Role==Role.Line && !available.Exists(g=>g.Role==Role.Line))
                 {

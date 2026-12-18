@@ -104,7 +104,7 @@ namespace Siltline
                 foreach (var p in s.People) duplicate|=p.Name==name;
                 foreach (var p in g.Fallen) duplicate|=p.Name==name;
                 if (duplicate) name+=" "+(key-FirstReplacement+1);
-                var recruit=new Person(name,s,at,key,vacancy.Slot) { LastOrder=s.LastOrder };
+                var recruit=new Person(name,s,at,key,vacancy.Slot) { LastOrder=s.LastOrder, Experience=0 };
                 people[index]=recruit;
                 s.AdmitRecruit(recruit,Ticks);
                 f.Supplies-=cost;
