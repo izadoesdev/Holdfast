@@ -926,7 +926,13 @@ namespace Siltline.Editor
             for (int i=0;i<30*Production.TicksPerSecond;i++)
             {
                 game.Tick();
-                held|=cab.Blocked;
+                if (cab.Blocked && !held)
+                {
+                    held=true;
+                    var across=Vector2.Perpendicular(cab.Direction)*12;
+                    if (game.Map.Routes.ParkedClear(cab.Position-across,cab.Position+across,Travel.Wheel,driver.Driver))
+                        throw new InvalidOperationException("Shortcut cut through a stopped delivery");
+                }
                 if (cab.Visible && Routes.Overlap(Role.IFV,driver.Position,driver.Facing,Role.Hauler,cab.Position,cab.Direction))
                     throw new InvalidOperationException("IFV crossed the reversing delivery");
                 if (held && !cab.Visible && Vector2.Dot(driver.Position-bay,cab.Direction)>5) return;

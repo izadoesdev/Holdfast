@@ -986,6 +986,14 @@ namespace Siltline
         internal bool ParkedClear(Vector2 from,Vector2 to,Travel mode,RoadUser driver=null,Vector2? via=null)
         {
             float margin=mode==Travel.Wheel ? RoadUser.HalfWidth : 0;
+            if (mode==Travel.Wheel)
+                foreach (var cab in Deliveries)
+                {
+                    if (!cab.Blocked) continue;
+                    bool Crosses(Vector2 a,Vector2 b) =>
+                        new Strip(a,b,margin).Touches(cab.Position,cab.Direction,WreckSize(Role.Hauler));
+                    if (Crosses(from,to) || via is Vector2 turn && (Crosses(from,turn) || Crosses(turn,to))) return false;
+                }
             foreach (var other in Traffic)
             {
                 if (other==driver || !other.Parked && !other.Wreck) continue;
@@ -1027,6 +1035,15 @@ namespace Siltline
                     if (!Reserve(user.At,user.Facing,false,user)) return false;
                     reserved|=!pedestrian && user.At==center;
                 }
+                // A scheduled delivery has no road user. Include a stopped
+                // one even when the detour started around a different vehicle.
+                if (mode==Travel.Wheel)
+                    foreach (var cab in Deliveries)
+                    {
+                        if (!cab.Blocked || (cab.Position-start).sqrMagnitude>32*32) continue;
+                        if (!Reserve(cab.Position,cab.Direction,false,delivery:true)) return false;
+                        reserved|=!pedestrian && cab.Position==center;
+                    }
                 if (!reserved && !Reserve(center,facing,pedestrian)) return false;
                 // The pieces see the bodies too, so a way they close fails at
                 // once and a way round them is steered like any other route.
@@ -1073,7 +1090,7 @@ namespace Siltline
                 temporary.Clear();
             }
 
-            bool Reserve(Vector2 at,Vector2 axis,bool person,RoadUser body=null)
+            bool Reserve(Vector2 at,Vector2 axis,bool person,RoadUser body=null,bool delivery=false)
             {
                 if (body!=null && body.Contains(goal)) return false;
                 float margin=mode==Travel.Wheel ? 4.65f : .55f;
@@ -1086,7 +1103,8 @@ namespace Siltline
                 bool wreck=body is { Wreck:true };
                 float flank=wreck && mode==Travel.Wheel && driver!=null
                     ? WreckSize(driver.Chassis).y+1 : margin;
-                var half=wreck ? WreckSize(body.Chassis) : new Vector2(Mathf.Max(3,body?.HalfLength??0),1.5f);
+                var half=delivery ? WreckSize(Role.Hauler) :
+                    wreck ? WreckSize(body.Chassis) : new Vector2(Mathf.Max(3,body?.HalfLength??0),1.5f);
                 var away=start-at;
                 var side=Vector2.Perpendicular(axis);
                 float gap=away.sqrMagnitude;
