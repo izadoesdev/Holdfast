@@ -1270,6 +1270,9 @@ namespace Siltline.Editor
                 "Returning cargo hid a replacement delivery on the arrival tick");
 
             // The pickup falls between parking and handing the load back.
+            // Withdraw the nearby opening squads so they cannot retake it during the drive.
+            foreach (var section in game.Sections(f.Side))
+                if (section.Stats.Human) section.Safe=true;
             pickup.Capture=1;
             pickup.Lost=true;
             // Edge deliveries continue independently during the drive back.
@@ -1288,7 +1291,7 @@ namespace Siltline.Editor
                 "Lost pickup did not return the load to the yard exactly once");
             game.SetPriority(depot,Urgency.Normal);
             for (int i=0;i<2400 && run.State!=Freight.Outbound;i++) game.Tick();
-            Require(run.State==Freight.Outbound && run.Source==yard && run.Destination==depot && run.Cargo>0 &&
+            Require(pickup.Lost && run.State==Freight.Outbound && run.Source==yard && run.Destination==depot && run.Cargo>0 &&
                 yard.Ammo+run.Cargo==ExpectedYard()+load && run.Deliveries==0,
                 $"Truck failed to take another trip from the yard: {run.State} at {run.Position}, {run.Source?.Name} to {run.Destination?.Name}, cargo {run.Cargo}, delivered {run.Deliveries}, balance {yard.Ammo}+{run.Cargo} vs {ExpectedYard()}+{load}");
         }

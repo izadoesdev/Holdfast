@@ -3025,7 +3025,7 @@ namespace Siltline.Editor
             {
                 if (m.Role!=Role.Mole) continue;
                 var g=game.Desk(f.Side).Units[m.Id];
-                trace+=$" {m.Call} {g.Activity} sent {g.Issued}/{m.LastOrder} work {m.Work?.Ticket}/{g.PendingWork?.Ticket} ready {g.Ready} pending {g.Pending}, {m.Leader.Trace(game.Map.Routes)}";
+                trace+=$" {m.Call} {g.Activity} sent {g.Issued}/{m.LastOrder} work {m.Work?.Ticket}/{g.PendingWork?.Ticket} ready {g.Ready} pending {g.Pending} facing {m.Leader.Facing}, {m.Leader.Trace(game.Map.Routes)}";
             }
             foreach (var w in f.Works)
                 trace+=$" {w.Ticket} {w.Type} at {w.Focus} {w.Progress:P0} {game.ExcavatorStatus(w)} stalled {w.Stalled}";
@@ -3050,7 +3050,7 @@ namespace Siltline.Editor
             Require(game.Commission(Works.Trench,start,end)==null,"new cut");
             Require(game.Commission(Works.Trench,start+Vector2.up*5,end+Vector2.up*5)==null,"parallel cut");
             for (int t=0;t<20*40 && game.WorksInProgress.Count>0;t++) game.Tick();
-            Require(game.WorksInProgress.Count==0 && game.Map.Cuts.Count>=14,"parallel cuts unfinished");
+            Require(game.WorksInProgress.Count==0 && game.Map.Cuts.Count>=14,"parallel cuts unfinished "+WorkTrace(game,game.Company));
             var mid=(game.Map.Cuts[3].a+game.Map.Cuts[3].b)*.5f;
             Require(game.Map.Sheltered(mid) && game.Map.Routes.Free(mid,Travel.Wheel) && game.Map.Routes.Free(mid,Travel.Foot),"trench traversal");
             Require(CanDriveAcross(),"vehicles must cross both unfilled trenches without a detour");

@@ -1478,9 +1478,9 @@ namespace Siltline
             Tip("Give an order","Click a squad or drag a box. Right-click to move. Portraits only inspect.",
                 FirstOrder(rules));
             Tip("Supplies and recruits","Supplies opens the supply map. Delivery shows your main base.",
-                "People opens Recruit. Slots opens Units when the roster is on.");
+                "Soldiers refill within 35 m. Hire runners at outposts to bring supplies.");
             Tip("Build","Press Z, choose a card and click a green site. Check the cost and time.",
-                "Click a building to repair, fortify or adapt it. No unit selection needed.");
+                "An excavator builds. Right-click a job with infantry to help.");
             Tip("Draw a trench","Press T and drag. As drawn follows your hand. Try Straight or Zigzag.",
                 "V pins a point in As drawn. Undo point removes it. Release on green.");
             Tip("Map and radio","M opens Map. L opens Radio. N visits urgent reports. Shift+N returns.");

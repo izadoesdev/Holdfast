@@ -2044,7 +2044,7 @@ namespace Siltline
                          Duty==Duty.Moving && (Goal-Position).sqrMagnitude<1))) face=Team.Heading;
                     Duty = Duty.Waiting;
                 }
-                if (Duty == Duty.Working || Inside) face = Vector2.zero;
+                if (Duty == Duty.Working || Inside || Team.Work!=null) face = Vector2.zero;
                 // Traffic was sampled before radio delivery. Recheck permission
                 // here and never carry a request across a new journey.
                 if (wayAt==tick && mode==Travel.Wheel && CanStepAside(tick))

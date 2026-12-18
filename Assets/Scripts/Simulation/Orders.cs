@@ -1289,7 +1289,7 @@ namespace Siltline
                 float reach=FaceDistance(job,pad);
                 if (reach<2.8f || reach>ExcavatorReach-.4f || job.Line && job.Away(pad)<2.6f ||
                     WreckInWay(Role.Mole,pad,pad,-axis)) continue;
-                if (ClearWorkLane(machine,pad)) return true;
+                if (job.Line || ClearWorkLane(machine,pad)) return true;
                 fallback??=pad;
             }
             // In a crowded yard the normal traffic solver can still find a way round.

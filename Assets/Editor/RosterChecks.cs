@@ -142,7 +142,8 @@ namespace Siltline.Editor
         {
             var game=FlatFixture();
             var f=game.Company;
-            var at=f.Yard+Vector2.right*60;
+            // Align the first gate with the supply road so the unloading truck occupies its exit.
+            var at=f.Yard+new Vector2(60,-12);
             game.Complete(new Assignment { Type=Works.ForwardBase,Side=f.Side,Start=at,End=at,Yaw=90 });
             game.SetBase(1);
             return game;
@@ -185,7 +186,7 @@ namespace Siltline.Editor
                     Battlefield.DistanceToLine(run.Position,at,goal)>=clearance &&
                     !Routes.Overlap(role,at,facing,Role.Hauler,run.Position,run.Facing);
                 Require(run.State==Freight.Unloading && !Clear(preferred.Role,start,preferred.Front,start+leg),
-                    $"Delivery missed gate {preferred.Gate} at tick {game.Ticks}: {run.State} at {run.Position}");
+                    $"Delivery missed gate {preferred.Gate} ({start} to {start+leg}) at tick {game.Ticks}: {run.State} at {run.Position}");
                 if (onlyExit)
                 {
                     Require(f.Count==before && f.Queue.Count==1 && f.Queue[0]==order && f.Reserved==1 &&
@@ -387,7 +388,7 @@ namespace Siltline.Editor
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
             var game=new Skirmish(flat);
-            var team=game.StageCheck(1,Role.Drone,flat.home+(game.Map.Size.Mirror(flat.home)-flat.home)*.5f);
+            var team=game.StageCheck(1,Role.Drone,(game.Company.Yard+game.Rival.Yard)*.5f);
             for (int i=0;i<80;i++) game.Tick();
             game.AdvancePoseClock(); // Refresh the spatial index without moving the drone.
             var point=team.DronePoint;
