@@ -1724,8 +1724,10 @@ namespace Siltline
             // A frame can skip the entire exit and approach. Keep ordinary walks into the hall continuous.
             bool skippedExit=f is { LastPost:>=0 } &&
                 (f.LastRoom!=pose.Building || pose.Post>=0 && f.LastPost!=pose.Post);
+            // A new report can skip the stairs without moving a step across the map.
+            float rise=f!=null ? pose.Storey-f.LastFloor : 0;
             bool ejectedCasualty=!pose.Indoors && f is { LastRoom:>=0 } && Fallen(pose);
-            if (pose.Pose!=Duty.Evacuated && (skippedExit || ejectedCasualty))
+            if (pose.Pose!=Duty.Evacuated && (skippedExit || ejectedCasualty || rise*rise>=MaxStepSquared))
             {
                 ResetPlacement(f);
                 if (ejectedCasualty) f.Hit=default;

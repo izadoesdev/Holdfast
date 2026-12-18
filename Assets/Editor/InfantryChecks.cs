@@ -1021,6 +1021,8 @@ namespace Siltline.Editor
                 lens.orthographicSize=8;
                 Frame(farm.Center);
                 var survivorRig=BodyAt(view.Member(group,survivor.Slot));
+                Check(Mathf.Abs(survivorRig.position.y-floor)<.15f,
+                    $"relief stayed at {survivorRig.position.y} after climbing to the roof at {floor}");
                 var hipsAfterFall=Array.Find(survivorRig.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
                 var beforeFall=hipsAfterFall.position;
                 survivor.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
