@@ -2785,31 +2785,38 @@ namespace Siltline
             }
             // Move only the reports. No friendly eyes can see the scout or the base.
             var patrol=game.Groups[0];
-            var ground=new float[3];
-            for (int pass=0;pass<3;pass++)
+            var home=patrol.Position;
+            float darkestHeld=1, brightestFog=0;
+            foreach (var (name,ours,theirs,expected) in new[] {
+                ("FogHeld",true,false,1), ("FogDeparted",false,false,1),
+                ("FogContested",true,true,3), ("FogLost",false,true,2), ("FogRecovered",true,false,1)
+            })
             {
                 game.Tick();
-                patrol.Position=site.Position;
+                patrol.Position=ours ? site.Position : home;
                 patrol.ReportedAt=game.Ticks;
-                if (pass==1) game.Headquarters.Contacts[contact.Key]=
+                if (theirs) game.Headquarters.Contacts[contact.Key]=
                     new Sighting(contact.Key,game.Ticks,"Patrol",site.Position,contact.Facing,Role.Line);
                 else game.Headquarters.Contacts.Remove(contact.Key);
                 yield return SettleSurvey(field);
-                string name=pass==0 ? "FogHeld" : pass==1 ? "FogContested" : "FogRecovered";
                 byte zone=hud.ZoneAt(scout.Position);
-                Require(hud.GroundOpacity==0 && zone==(pass==1 ? 3 : 1) &&
+                Require(hud.GroundOpacity==0 && zone==expected &&
                     !field.View.InSight.Contains(scout.Key) && !field.Picture.ContainsKey(scout.Key) &&
+                    !game.Headquarters.KnownBases.ContainsKey(index) && !game.Headquarters.Contacts.ContainsKey(scout.Key) &&
                     !site.Seen && !hud.HasPanelControl(Action.Enemy,index) && field.View.DisplayedAlpha(scout.Key,out _)==0 ?
                     null : $"{name} zone {zone} exposed an unseen patrol or lost the frontier");
                 Save(lens,target,name,inspect:pixels=>
                 {
+                    float ground=0;
                     for (int x=4;x<=6;x++)
                     for (int y=4;y<=6;y++)
-                        ground[pass]+=pixels.GetPixel(pixels.width*x/10,pixels.height*y/10).grayscale/9;
+                        ground+=pixels.GetPixel(pixels.width*x/10,pixels.height*y/10).grayscale/9;
+                    if (zone==1) darkestHeld=Mathf.Min(darkestHeld,ground);
+                    else brightestFog=Mathf.Max(brightestFog,ground);
                 });
             }
-            Require(Mathf.Min(ground[0],ground[2])>ground[1]+.025f ? null :
-                $"Ground light held / contested / regained {ground[0]:F3} / {ground[1]:F3} / {ground[2]:F3}");
+            Require(darkestHeld>brightestFog+.025f ? null :
+                $"Darkest friendly ground {darkestHeld:F3}, brightest contested or lost ground {brightestFog:F3}");
             // At its own loading bay the rival truck must use the rival's
             // schedule and model, then leave the view when fog returns.
             var delivery=game.Rival.Inbound;
@@ -2824,7 +2831,7 @@ namespace Siltline
                 Require(field.View.RivalDeliveryShown==(fog==0) ? null : "Wrong visibility for scheduled delivery");
                 if (fog==0) Save(lens,target,"FogDelivery");
             }
-            Debug.Log("Fog of war passed: hidden, live and hidden again while paused, unchanged intelligence and rival freight");
+            Debug.Log($"Fog of war passed: held ground {darkestHeld:F3} after departure and recovery vs disputed or lost {brightestFog:F3}, unchanged intelligence and rival freight");
         }
 
         static IEnumerator Buildings(FieldGame field,Camera lens,RenderTexture target)
