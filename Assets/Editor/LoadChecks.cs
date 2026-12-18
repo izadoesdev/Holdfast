@@ -334,6 +334,19 @@ namespace Siltline.Editor
                     else if (left < t.best-1) { t.best = left; t.since = now; }
                     tracks[p] = t;
                     int held = now-t.since;
+                    if (p.Team.Role==Role.Tank && p.Position.x>1060 && now>=31000 && now<=32600 && now%20==0 && p.Walking)
+                    {
+                        var roads=game.Map.Routes;
+                        var (legs,cursor)=p.StreetPath;
+                        var at=p.Position;
+                        var next=legs[cursor];
+                        var via=legs[Mathf.Min(cursor+1,legs.Count-1)];
+                        var nearby="";
+                        foreach (var u in roads.Traffic)
+                            if (u!=p.Driver && (u.At-at).sqrMagnitude<20*20)
+                                nearby+=$" {u.Name} {u.At:F2} → {u.Target:F1} still {u.Still}";
+                        Debug.Log($"BEND {now} held {held} {at:F3} {p.Facing:F2} {cursor}/{legs.Count} {next:F2} to {via:F2} skip ground {roads.OpenSegment(at,via,Travel.Wheel,true)} parked {roads.ParkedClear(at,via,Travel.Wheel)} angle {Vector2.SignedAngle(p.Facing,next-at):F1} speed {p.Velocity.magnitude:F3} head {p.Headway:F2} jam {p.Jammed} stall {p.Stall}{nearby}");
+                    }
                     // A stalled order has no route or driver state to show; keep
                     // what held the vehicle while it still had one.
                     if (held > Longest)
