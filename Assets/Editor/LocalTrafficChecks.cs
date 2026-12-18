@@ -25,6 +25,7 @@ namespace Siltline.Editor
             NarrowGate();
             NarrowLane();
             StreetPriority();
+            DeliverySpur();
             LandingSpace();
             InterruptedRoute();
             CornerSteps();
@@ -357,6 +358,13 @@ namespace Siltline.Editor
             bool CanCross() => roads.WreckStep(tank,crossing,Vector2.down,crossing+Vector2.down*.1f,Vector2.down);
             if (CanCross() || tank.Behind!=a)
                 throw new InvalidOperationException("A tank entered the moving truck's reserved exit");
+            tank.Begin(crossing,Vector2.down,true,crossing+Vector2.down*16,1);
+            a.Still=80;
+            if (CanCross()) throw new InvalidOperationException("A queue opened its exit to a stranger");
+            a.Behind=tank;
+            if (!CanCross()) throw new InvalidOperationException("Reserved exit trapped its own crossing blocker");
+            tank.Begin(crossing,Vector2.down,true,crossing-Vector2.right*16,1);
+            if (CanCross()) throw new InvalidOperationException("Oncoming traffic took a queued driver's exit");
             var stop=Center+Vector2.right*14;
             a.Begin(stop,Vector2.right,false,stop,1);
             grid.ReserveStreets(roads,3);
@@ -897,6 +905,33 @@ namespace Siltline.Editor
             // behind our tail should stop the last eight centimetres.
             if (Follow(4,-8.7f,-.08f)>0 || Follow(5,8.7f,-.08f)<1)
                 throw new InvalidOperationException("Short reverse braked for the wrong end of the queue");
+        }
+
+        // A delivery must reverse out along the same lane after unloading.
+        // Meet it head-on with a tracked vehicle already close to its tail.
+        static void DeliverySpur()
+        {
+            var game=OpenRoad();
+            var cab=game.Inbound;
+            for (int i=0;i<DeliverySchedule.First*20 && cab.State!=Freight.Unloading;i++) game.Tick();
+            if (cab.State!=Freight.Unloading) throw new InvalidOperationException("Delivery missed the yard");
+            var bay=cab.Position;
+            var start=bay-cab.Direction*7.92f;
+            var unit=game.StageCheck(1,Role.IFV,start);
+            var driver=unit.Leader;
+            driver.Facing=cab.Direction;
+            if (!game.Move(game.Groups[unit.Id],bay+cab.Direction*24))
+                throw new InvalidOperationException("Spur order refused");
+            bool held=false;
+            for (int i=0;i<30*Production.TicksPerSecond;i++)
+            {
+                game.Tick();
+                held|=cab.Blocked;
+                if (cab.Visible && Routes.Overlap(Role.IFV,driver.Position,driver.Facing,Role.Hauler,cab.Position,cab.Direction))
+                    throw new InvalidOperationException("IFV crossed the reversing delivery");
+                if (held && !cab.Visible && Vector2.Dot(driver.Position-bay,cab.Direction)>5) return;
+            }
+            throw new InvalidOperationException($"Delivery blocked {held}, now {cab.Position}, IFV {driver.Trace(game.Map.Routes)}");
         }
 
         static void BlockedParking()

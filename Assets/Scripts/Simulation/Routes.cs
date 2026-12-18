@@ -931,7 +931,7 @@ namespace Siltline
             if (Landings.Count!=0 && (HitsLanding(to,heading,WreckSize(driver.Chassis)) ||
                 HitsLanding((from+to)*.5f,(facing+heading).normalized,WreckSize(driver.Chassis))))
             {
-                driver.Denied="landing"; driver.Behind=null;
+                driver.Behind=null;
                 return false;
             }
             foreach (var cab in Deliveries)
@@ -942,7 +942,7 @@ namespace Siltline
                 float start=Gap(half,facing,truck,cab.Direction,from-cab.Position);
                 float end=Gap(half,heading,truck,cab.Direction,to-cab.Position);
                 if (end>.08f || end>start) continue;
-                driver.Denied="cab"; driver.Behind=null;
+                driver.Behind=null;
                 return false;
             }
             foreach (var owner in Streets)
@@ -951,7 +951,12 @@ namespace Siltline
                 var half=WreckSize(driver.Chassis);
                 if (owner.StreetBlocks(to,heading,half) && !owner.StreetBlocks(from,facing,half))
                 {
-                    driver.Denied="street"; driver.Behind=owner;
+                    // A crossing driver can be the very reason the owner
+                    // stopped. Let that driver clear the exit, keeping the
+                    // hull and the reservation against oncoming traffic.
+                    if (owner.Parked && owner.Behind==driver && Vector2.Dot(owner.Forward,driver.Forward)>-.5f &&
+                        Gap(half,heading,WreckSize(owner.Chassis),owner.Facing,to-owner.At)>.08f) continue;
+                    driver.Behind=owner;
                     return false;
                 }
             }
@@ -969,7 +974,7 @@ namespace Siltline
                     (to-wreck.At).sqrMagnitude>(from-wreck.At).sqrMagnitude)) continue;
                 if (finish>.08f && Gap(a,(facing+heading).normalized,b,wreck.Facing,
                     (from+to)*.5f-wreck.At)>.04f) continue;
-                driver.Denied="wreck"; driver.Behind=wreck;
+                driver.Behind=wreck;
                 return false;
             }
             return true;

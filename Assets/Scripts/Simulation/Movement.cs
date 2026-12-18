@@ -252,17 +252,6 @@ namespace Siltline
             return tick-obstructedAt>=20*Production.TicksPerSecond;
         }
         internal RoadUser Behind;
-        internal string Denied;
-        internal string RoadTrace(Routes nav)
-        {
-            string info=$"{Name} {At:F3} face {Facing:F3} target {Target} pace {Pace} still {Still} active {Moving} backing {Backing} held {Behind?.Name}/{HeldBy?.ReportName} street {OwnsStreet} {entered}/{parkedInStreet} mouth {mouth} denied {Denied}";
-            foreach (var other in nav.Traffic)
-                if (other!=this && (other.At-At).sqrMagnitude<225)
-                    info+=$" [near {other.Name} {other.At:F3} face {other.Facing:F3} target {other.Target} active {other.Moving} still {other.Still} street {other.OwnsStreet} {other.entered}/{other.parkedInStreet} gap {Routes.Gap(Routes.WreckSize(Chassis),Facing,Routes.WreckSize(other.Chassis),other.Facing,At-other.At):F3}]";
-            foreach (var cab in nav.Deliveries)
-                if ((cab.Position-At).sqrMagnitude<225) info+=$" [delivery {cab.Position}]";
-            return info;
-        }
         internal string Name => vehicle != null ? $"{vehicle.ReportName} ({vehicle.Team.Role})" : "supply truck";
         Vector2 anchor;
         readonly Person vehicle;
@@ -371,6 +360,19 @@ namespace Siltline
         internal void WatchRoad(Routes roads,int tick)
         {
             if (!Moving || Waiting || YieldingTo!=null || tick<retry || !roads.Spare) return;
+            // Scheduled deliveries reverse down a fixed spur. A cab waiting
+            // on our nose cannot take a detour of its own.
+            if (Still>=40 && !Backing && roads.DetourSpare)
+                foreach (var cab in roads.Deliveries)
+                {
+                    var delta=cab.Position-At;
+                    if (!cab.Blocked || delta.sqrMagnitude>100 || Vector2.Dot(delta,Forward)<=0 ||
+                        Routes.Gap(Routes.WreckSize(Chassis),Facing,Routes.WreckSize(Role.Hauler),cab.Direction,delta)>.25f) continue;
+                    retry=tick+40;
+                    if (vehicle!=null) vehicle.PassVehicle(roads,cab.Position,cab.Direction,tick);
+                    else truck.PassVehicle(roads,cab.Position,cab.Direction);
+                    return;
+                }
             RoadUser nearest=null;
             float best=LookAhead*LookAhead;
             foreach (var wreck in roads.Wrecks)
@@ -436,7 +438,6 @@ namespace Siltline
             PairHead=0;
             HeldBy=null;
             Behind=null;
-            Denied=null;
             // Replanning can erase a blocked pull-over before its timeout.
             // Give the other driver a chance instead of renewing it in place.
             if (YieldingTo!=null && Still>=QueuedTicks && next!=turn && next!=shoulder)
@@ -488,8 +489,7 @@ namespace Siltline
         {
             var start=truck!=null ? truck.Position : vehicle.Position;
             var delta=center-start;
-            if (Still<40 || !pedestrian && Behind==null ||
-                delta.sqrMagnitude>=(pedestrian ? 36 : 100)) return start;
+            if (Still<40 || delta.sqrMagnitude>=(pedestrian ? 36 : 100)) return start;
             // At a loading pad the obstruction is often behind a reversing
             // truck. Pull forward to clear it before steering around it.
             bool backing=Vector2.Dot(delta,Facing)<0;
@@ -805,7 +805,7 @@ namespace Siltline
                     }
             // Stagger distant checks. Nearby traffic and physical clearance
             // are still checked on every step, including in reverse.
-            if (wrecks.Count>0)
+            if (wrecks.Count>0 || deliveries.Count>0)
                 for (int i=Ticks%10;i<traffic.Count;i+=10) traffic[i].WatchRoad(Map.Routes,Ticks);
             Map.Routes.Walkers.Build(traffic);
             for (int i=0; i<people.Count; ++i)
@@ -2609,7 +2609,7 @@ namespace Siltline
             bool docking=Docking;
             if (docking && cursor+1>=steps.Count) return;
             int rejoin=steps.Count-(docking ? 2 : 1);
-            if (Tracked && !pedestrian && !Backing && Driver is { Still:>=40, Behind:{ Parked:true } } &&
+            if (Tracked && !pedestrian && !Backing && Driver is { Still:>=40, Behind:not { Parked:false } } &&
                 Velocity.sqrMagnitude<.0025f && Vector2.Dot(center-Position,Facing)>0)
             {
                 // A stopped tank may have no room to swing its nose. Plan
@@ -2772,7 +2772,6 @@ namespace Siltline
                 }
                 Turn=Mathf.Lerp(Turn,yaw/(rateScale*Skirmish.Step),.3f);
                 Velocity=(Position-from)/Skirmish.Step;
-                if (Driver!=null && Driver.Denied==null) Driver.Denied=result==WheelSteer.Result.Held ? "hold" : result==WheelSteer.Result.Blocked ? "blocked" : "roll";
                 if (result==WheelSteer.Result.Held && Driver?.Behind is { Wreck:true } wreck)
                     PassVehicle(nav,wreck.At,wreck.Facing,tick);
                 if (result==WheelSteer.Result.Blocked)
@@ -2817,7 +2816,6 @@ namespace Siltline
                 }
                 return;
             }
-            if (Driver!=null) Driver.Denied=travel>0 ? "track" : "pivot";
             Facing=heading;
             Turn = Mathf.Lerp(Turn,Mathf.Clamp(turn/(rate*Skirmish.Step),-1,1),.3f);
             if (!nav.OpenSegment(Position,candidate,Travel.Wheel) || !nav.OpenSegment(candidate,next,Travel.Wheel))
