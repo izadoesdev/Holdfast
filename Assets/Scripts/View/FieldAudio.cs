@@ -25,6 +25,7 @@ namespace Siltline
         const int Pass=1, Landing=2, Heavy=3, Grenade=4, Collapse=5,
             Incoming=6, Blast=7, WreckBoom=8, WreckMetal=9;
         const float IncomingSeconds = 1.6f;
+        const float AnonymousDelay=.6f;
         readonly double epoch=AudioSettings.dspTime;
         float lastSpeed=1;
         float landedTo, lastFraction, motionStep;
@@ -103,7 +104,7 @@ namespace Siltline
         {
             public string Sound;
             public bool Distant;
-            public int Lane, Explosion;
+            public int Lane, Explosion, Round;
             public float Gain, Pan, EndPan, Distance, Ground, Delay, Offset, ListenerGain, CenterPan, PitchShift;
             public FieldAcoustics.Path Path;
             public Vector2 At;
@@ -277,7 +278,7 @@ namespace Siltline
         {
             heard.Add(new Heard { Sound=sound, Distant=true, Lane=lane,
                 Gain=RangeGain(districtDistance)*strength, Distance=districtDistance,
-                Delay=TravelDelay(districtDistance)+delay });
+                Delay=AnonymousDelay+delay });
         }
 
         // Keep stereo width for visible transients. Passes have their own
@@ -296,7 +297,8 @@ namespace Siltline
             {
                 Distance = distance, Ground = ground, At = at,
                 ListenerGain=gain, CenterPan=pan, Elevation=elevation, Path=Trace(at,elevation,Reflects(lane)),
-                Lane=lane, Delay=TravelDelay(ground), Pan=pan, EndPan=pan
+                Lane=lane, Pan=pan, EndPan=pan,
+                Delay=lane is Heavy or Grenade or Collapse ? TravelDelay(ground) : DetailDelay(ground)
             };
         }
 
@@ -331,7 +333,7 @@ namespace Siltline
             {
                 var source=view != null ? view.LaunchPoint(shot) : shot.Muzzle;
                 var start=source.Ground();
-                Hear(rig,start,report,Strength(weapon),elevation:source.y);
+                Hear(rig,start,report,Strength(weapon),shot.Travelling ? Heavy : 0,elevation:source.y);
                 if (shot.Travelling || shot.DepartureOnly) return;
                 path=end-start;
                 if (path.sqrMagnitude==0) return;
@@ -451,7 +453,7 @@ namespace Siltline
             float detail=RangeGain(cue.Ground);
             cue.Sound=armor ? "Plate" : wall ? "Chip" : "Thud";
             cue.Gain=cue.ListenerGain*(detail*(armor ? .47f : wall ? .38f : .29f));
-            if (heavy) cue.Delay+=.055f;
+            if (heavy) cue.Delay=TravelDelay(cue.Ground)+.055f;
             heard.Add(cue);
             if (!heavy && (armor || wall))
             {
@@ -482,6 +484,7 @@ namespace Siltline
             float height=rig.SoundSpan*.9f;
             heightSq=height*height;
             panWidth=Mathf.Max(18,rig.SoundSpan*.75f);
+            long emitted=mixer.SampleClock;
             float time = (float)(AudioSettings.dspTime-epoch);
             bool cut=skipped || time<lastTime || Ear is { Cut:true };
             float elapsed=Mathf.Max(0,time-lastTime);
@@ -520,7 +523,7 @@ namespace Siltline
                     playing.RemoveAt(playing.Count-1);
                 }
             }
-            if (speed!=lastSpeed) RetimeWarnings(time,tick,speed);
+            if (speed!=lastSpeed) RetimeWarnings(tick,speed);
             heard.Clear();
             // Launches and landings all occur at integer ticks. Fractional
             // motion alone cannot cross one until the next whole tick.
@@ -583,7 +586,7 @@ namespace Siltline
             int continuing=playing.Count;
             foreach (var item in heard)
             {
-                Play(item,time,rig.SoundSpan);
+                Play(item,time,rig.SoundSpan,emitted);
                 if (item.Lane==Pass) duckPass=Mathf.Max(duckPass,Mathf.Min(1,item.Gain*item.Path.Gain*1.8f));
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
@@ -696,7 +699,7 @@ namespace Siltline
 
         int Pick(Takes bank) => bank.Order?.Next(Roll()) ?? 0;
 
-        void Play(in Heard item,float time,float span)
+        void Play(in Heard item,float time,float span,long emitted)
         {
             if (!takes.TryGetValue(item.Sound,out var bank))
                 throw new System.InvalidOperationException("No field sound: "+item.Sound);
@@ -730,19 +733,24 @@ namespace Siltline
             voice.Cutoff=Tone(item.Distance,perspective,item.Path.Cutoff);
             voice.Gain=p.Level*CombatVolume;
             float send=!item.Distant && Reflects(item.Lane) ? Mathf.Lerp(1,.48f,perspective) : 0;
-            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective,item.Path,send);
+            mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective,item.Path,send,emitted,
+                duck:!warning && item.Lane!=Pass);
             playing.Add(p);
             ++Scheduled;
         }
 
-        static float TravelDelay(float ground) => Mathf.Min(.6f,Mathf.Max(0,ground-25)/343);
+        internal static float TravelDelay(float ground) => ground/343f;
+
+        // Preserve close-pass timing and the immediate response of small arms.
+        static float DetailDelay(float ground) => Mathf.Min(.6f,TravelDelay(Mathf.Max(0,ground-25)));
 
         internal static int WarningTicks(float speed) => Mathf.RoundToInt(IncomingSeconds*speed/Skirmish.Step);
 
         // Keep the delay of the sound already playing. Let a camera cut
         // change the perspective, but not turn a close rush into silence.
-        internal static (float gain,float delay) BlastMix(float currentGain,float ground,float warningGain,float warningGround)
-            => (Mathf.Max(currentGain,warningGain*.85f),TravelDelay(warningGain>0 ? warningGround : ground));
+        internal static (float gain,float delay) BlastMix(float currentGain,float ground,in Heard warning,bool hidden=false)
+            => (Mathf.Max(currentGain,warning.Gain*.85f),
+                hidden ? AnonymousDelay : warning.Gain>0 && !warning.Distant ? warning.Delay : TravelDelay(ground));
 
         internal static (float cursor,float pitch) RushTiming(float length,float cursor,float remaining)
         {
@@ -751,13 +759,13 @@ namespace Siltline
             return (Mathf.Max(cursor,length-remaining*pitch),pitch);
         }
 
-        void RetimeWarnings(float time,float tick,float speed)
+        void RetimeWarnings(float tick,float speed)
         {
             foreach (var p in playing)
             {
                 ref readonly var cue=ref p.Cue;
                 if (cue.Lane!=Incoming || cue.Explosion<=game.Ticks) continue;
-                float remaining=cue.Delay+(cue.Explosion-tick)*Skirmish.Step/speed-Mathf.Max(0,p.Start-time);
+                float remaining=cue.Delay+(cue.Explosion-tick)*Skirmish.Step/speed;
                 if (remaining>0) mixer.Retime(p.Voice,remaining);
             }
         }
@@ -767,7 +775,7 @@ namespace Siltline
             if (round.Flight>0 && round.Tick > heardTo && round.Tick <= now)
             {
                 if (round.Launch && (view is not { AirFeed:true } || game.AirSeesPoint(round.Muzzle)))
-                    Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f,elevation:round.Muzzle.y);
+                    Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f,Heavy,elevation:round.Muzzle.y);
                 else Anonymous("MortarLaunch",.78f,0);
             }
             int warn = round.Explosion-WarningTicks(speed);
@@ -787,12 +795,20 @@ namespace Siltline
             if (warnings.TryGetValue(round.AudioId,out var prior) && incoming) return;
             if (hit) warnings.Remove(round.AudioId);
             float delay;
-            if (hit) (gain,delay)=BlastMix(gain,ground,prior.Gain,prior.Ground);
-            else delay=TravelDelay(ground);
+            if (hit)
+            {
+                (gain,delay)=BlastMix(gain,ground,prior,hidden);
+                // Only a witnessed landing can shorten an anonymous warning.
+                if (!hidden && prior.Distant && delay<prior.Delay)
+                    foreach (var p in playing)
+                        if (p.Cue.Lane==Incoming && p.Cue.Round==round.AudioId)
+                            mixer.Retime(p.Voice,delay);
+            }
+            else delay=hidden ? AnonymousDelay : TravelDelay(ground);
             var sound=new Heard
             {
                 Sound=incoming ? "MortarIncoming" : "MortarBlast",
-                Lane=incoming ? Incoming : Blast,
+                Lane=incoming ? Incoming : Blast, Round=round.AudioId,
                 Elevation=hit && !hidden ? round.Landing.y : null,
                 Path=hit && !hidden ? Trace(at,round.Landing.y,reflect:true) : default,
                 At=at, Distant=hidden, Explosion=round.Explosion, Gain=gain, Ground=ground, Distance=distance,
@@ -808,10 +824,14 @@ namespace Siltline
                 var body=Locate(rig,at,Landing,round.Landing.y);
                 body.Sound="Thud";
                 body.Gain=body.ListenerGain*.84f;
-                body.Delay+=.055f;
+                body.Delay=delay+.055f;
                 body.PitchShift=-.32f;
                 heard.Add(body);
-                Hear(rig,at,"Chip",.34f,Landing,.23f,elevation:round.Landing.y);
+                var chip=Locate(rig,at,Landing,round.Landing.y);
+                chip.Sound="Chip";
+                chip.Gain=chip.ListenerGain*.34f;
+                chip.Delay=delay+.23f;
+                heard.Add(chip);
             }
         }
 

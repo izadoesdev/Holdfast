@@ -134,30 +134,31 @@ namespace Siltline
             return stock<0?quiet:AmmoShort(g) || Group.LowSupply(stock,capacity)?accent:g.Role==Role.Hauler?amber:ice;
         }
 
-        // The visible station or unit card owns one shortcut. A Route or Trucks
+        // The visible station or unit card owns one shortcut. A route or unavailable
         // click still inspects if a truck becomes available before the click.
         internal bool DisplayedDispatch { get; private set; }
 
-        (string label,string help) TruckAction(Site site,Group group)
+        (string label,string state,string help) TruckAction(Site site,Group group)
         {
             DisplayedDispatch=false;
             string total=group?.Stats.Human==true?" Carried + shared stores.":
                 group!=null && group.Stats.Cargo>0?" Shows cargo.":group!=null?" Shows rounds.":null;
-            if (site?.Priority==Urgency.Paused) return ("Road paused","Open Supply to resume road deliveries.");
+            if (site?.Priority==Urgency.Paused) return ("Road paused",null,"Open Supply to resume road deliveries.");
             if (Game.Serving(site,group) is SupplyLine line)
             {
                 var report=Report(line.Truck);
-                return ("Route",Join(line.Truck.Call," · ",report.State,Join(" · ",report.Why,total)));
+                return (line.Truck.Call,report.State,Join("Open route · ",report.Why,total));
             }
             var source=Game.SupplyPickup(site,group);
-            if (source==null) return ("Trucks",Join("A friendly FOB or depot is needed for pickup.",total));
+            if (source==null) return ("No pickup",null,Join("A friendly FOB or depot is needed for pickup.",total));
             var driver=Game.SupplyTruck(source,site,group);
-            if (driver==null) return ("Trucks",Join("No free truck. Open Supply to choose another route.",total));
+            if (driver==null) return ("No free truck",null,Join("No free truck. Open Supply to choose another route.",total));
             DisplayedDispatch=true;
-            if (Shipment(site,group,source,driver).wait is string wait)
-                return ("Assign",Join(driver.Call," · ",wait,total));
+            var trip=Shipment(site,group,source,driver);
+            if (trip.wait!=null)
+                return ("Stand by",trip.reason,Join("Assign ",driver.Call," · ",Join(trip.wait,total)));
             string task=site==null?" to follow this group.":Join(" to keep ",site.Name," stocked.");
-            return ("Send truck",Join("Send ",driver.Call,task,Join(" Refills at ",source.Name,".",total)));
+            return ("Send truck",null,Join("Send ",driver.Call,task,Join(" Refills at ",source.Name,".",total)));
         }
 
         Color32 PointTint(SupplyPoint p) => p.Stock<0 || p.Paused?quiet:p.Truck?amber:p.Low?accent:p.Site!=null?calm:ice;
@@ -1029,25 +1030,25 @@ namespace Siltline
 
         // Only reported stock goes into a draft. The quoted load and the
         // map arrow must agree even when a pickup cannot supply a full round.
-        (Vector2? next,int load,string wait) Draft => Shipment(destination.Site,destination.Group,draftPickup,truck);
+        (Vector2? next,int load,string wait,string reason) Draft => Shipment(destination.Site,destination.Group,draftPickup,truck);
 
-        (Vector2? next,int load,string wait) Shipment(Site site,Group target,Site source,Group driver)
+        (Vector2? next,int load,string wait,string reason) Shipment(Site site,Group target,Site source,Group driver)
         {
             var (stock,capacity)=driver.ReportedSupply;
-            if (stock<0) return (null,0,"Waiting for a cargo report");
+            if (stock<0) return (null,0,"Waiting for a cargo report","No report");
             int minimum=Skirmish.MinimumLoad(target);
             bool pickup=Game.PickupFirst(stock,capacity,driver.Position,source,target);
             if (pickup && stock>=minimum && (Game.ReportedSurplus(source)==0 || Game.Contested(source)))
                 pickup=false;
             if (Game.DispatchWait(site,target,pickup)!=SupplyWait.None)
-                return (null,0,"Truck waits until stores run low");
+                return (null,0,"Truck waits until stores run low","Stocked");
             var anchor=Skirmish.SupplyHalt(site,target);
             if (Game.ContactAtStop(site,target,pickup?source:null,anchor,out var danger))
-                return (null,0,Join("Contact near ",danger?.Name??target?.Call));
-            if (!pickup) return (anchor,stock,null);
-            if (Game.ReportedStores(source)<0) return (null,0,"Waiting for pickup stock report");
+                return (null,0,Join("Contact near ",danger?.Name??target?.Call),"Contact");
+            if (!pickup) return (anchor,stock,null,null);
+            if (Game.ReportedStores(source)<0) return (null,0,"Waiting for pickup stock report","No report");
             int load=Mathf.Min(capacity,stock+Game.ReportedSurplus(source));
-            return load<minimum ? (null,0,"Waiting for spare stores before pickup") : (source.Position,load,null);
+            return load<minimum ? (null,0,"Waiting for spare stores before pickup","Low pickup stock") : (source.Position,load,null,null);
         }
 
         string ShipmentEstimate(int load)

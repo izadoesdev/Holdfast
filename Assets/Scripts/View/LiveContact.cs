@@ -371,7 +371,7 @@ namespace Siltline
                     // The raised bridge planks affect projection only. The
                     // legs plant on the deck. Don't query new trench work
                     // while drawing a fading sighting.
-                    float support=f.LastRoom<0 && f.Missing==0 ? surface.WalkFloor(mid) : floor;
+                    float support=f.LastRoom<0 && !HeldContact(f) ? surface.WalkFloor(mid,out _) : floor;
                     at.y=support+(f.LastRoom<0 ? Footing.BoardLift(game.Map,mid.Ground()) : 0);
                     tread=at.y>floor+.01f;
                     if (!tread) { rear=heel; fore=toe; }

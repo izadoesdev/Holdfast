@@ -30,6 +30,8 @@ namespace Siltline
             ResetControl();
             DisplayedMuster=null;
             detailGroup=null;
+            RadioRange=false;
+            waitingOnStock.Clear();
             for (int tab=2;tab<tabs.Length;tab++)
                 recruitCards[tab]=System.Array.FindAll(tabs[tab].cards,c=>Game.Own.Offers(Profile.Orders[c.Id]));
         }
@@ -347,8 +349,8 @@ namespace Siltline
 
         void NetworkLabel(int tier,float x,float y,Color32 tint)
         {
-            Code("NET",x,y,tint,10);
-            Code(Upper(Skirmish.RadioName(tier)),x+30,y,tint,10);
+            for (int i=0;i<3;i++) Block(x+5*i,y+5-i*3,3,4+i*3,i<=tier?tint:steel);
+            Text(Skirmish.RadioName(tier),x+20,y+1,14,tint,Type.Heavy,max:77);
         }
 
         Rect fieldControls;
@@ -678,7 +680,8 @@ namespace Siltline
             var home=new Rect(area.x,area.y+40,area.width*.5f-2,40);
             StationButton(home,"Your base   Home",Action.LocateBase,0,ice);
             StationButton(new Rect(home.xMax+4,home.y,home.width,home.height),"Rival base   O",Action.Enemy,play.NextRival,paper,RivalBaseHint);
-            float y=home.yMax+12;
+            RadioSwitch(new Rect(area.x,home.yMax+5,area.width,32));
+            float y=home.yMax+42;
             if (play.First is Group g)
             {
                 Text(play.Selection.Count==1?g.Call:Phrase("{0} units selected",play.Selection.Count),
@@ -765,7 +768,7 @@ namespace Siltline
             }
             if (!plans) return;
             var button=new Rect(area.x,grid.Bottom+4,area.width,36);
-            string tip=Tab==1 ? "Drag a line   ·   V adds a bend   ·   Backspace undoes" :
+            string tip=Tab==1 ? "Drag a trench   ·   V adds a bend   ·   Backspace undoes" :
                 Game.Own.NetworkTier==0 ? "First base  ·  All squads share sightings beyond 20 m" :
                 Game.Own.NetworkTier==1 ? "Second forward base  ·  Faster orders and reports" : "Q / E to turn   ·   Shift to build again";
             Text(tip,button.center.x,button.center.y,15,paper,align:Align.Center,max:button.width);
@@ -1082,6 +1085,7 @@ namespace Siltline
                 companyHidden?2*NavRow+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
             card = default;
             fireOrder=null;
+            DisplayedCare=null;
             if (Station!=null) MeasureStation();
             else if (first!=null && play.Mode!=Tool.Build) MeasureSelection(first);
             dockedStation=Station;
@@ -1381,6 +1385,13 @@ namespace Siltline
 
         void MeasureSelection(Group first)
         {
+            if (PersonCard)
+            {
+                // Anchor the same member strip to the bottom. The portrait
+                // replaces the whole command deck, including support orders.
+                card=new Rect(0,h-198-MemberHeight,630,198+MemberHeight);
+                return;
+            }
             bool summary=ShortCard;
             orderableUnits=awaitingReplies=0;
             seats=passengers=inboundSeats=0;
@@ -1420,15 +1431,14 @@ namespace Siltline
             float width,height;
             if (summary)
             {
-                width=squadControls || ShowMembers || seats>0 ? fullWidth : support ? 604 : 414;
-                height=68;
+                width=fullWidth;
+                height=68+(play.Selection.Count==1?RadioHeight:0);
             }
             else
             {
                 bool singleSquad=play.Selection.Count==1 && first.Stats.Human;
                 width=fullWidth;
                 height=18+(play.Selection.Count>6 ? 166 : singleSquad ? 160 : 138);
-                if (PersonCard) height+=20;
             }
             if (squadControls) height+=OrderHeight;
             if (ShowMembers) height+=MemberHeight;
@@ -1443,6 +1453,17 @@ namespace Siltline
             if (card.width==0) return;
             var g = play.First;
             var r = new Rect(12,card.y+6,card.width-20,card.height-18);
+            if (ShowMembers)
+            {
+                r.height-=MemberHeight;
+                Members(new Rect(r.x,r.yMax,r.width,MemberHeight),g);
+            }
+            if (PersonCard)
+            {
+                PanelPlate(r,ink);
+                Soldier(r,g,play.SelectedPerson);
+                return;
+            }
             // Grow upwards so the original card and support controls stay put.
             if (seats>0)
             {
@@ -1462,14 +1483,8 @@ namespace Siltline
                 SquadOrders(row);
                 r.yMin+=OrderHeight;
             }
-            if (ShowMembers)
-            {
-                r.height-=MemberHeight;
-                Members(new Rect(r.x,r.yMax,r.width,MemberHeight),g);
-            }
             if (ShortCard) { SelectionSummary(r,g); return; }
             PanelPlate(r,ink);
-            if (PersonCard) { Soldier(r,g,play.SelectedPerson); return; }
             if (ShowSupport(g))
             {
                 r.height-=SupportHeight;
@@ -1509,8 +1524,7 @@ namespace Siltline
                 row.xMax=button.x-8;
             }
             string detail=null;
-            if (passengers+inboundSeats==0) detail="Select infantry, then right-click a vehicle to board.";
-            else if (play.Selection.Count==1)
+            if (passengers+inboundSeats>0 && play.Selection.Count==1)
             {
                 foreach (var squad in Units)
                 {
@@ -1531,16 +1545,16 @@ namespace Siltline
             bool picking=play.Mode==Tool.ForceTarget;
             bool shared=!mixedFire && !picking;
             PanelPlate(row,ink);
-            var key=new Rect(row.x,row.y,90,row.height);
+            var key=new Rect(row.x,row.y,119,row.height);
             Paint(key,slate);
-            OrderLink(key,"Force target",Action.ForceTarget,"Press P, then left-click a visible enemy. In Select mode, right-click one directly.",
+            OrderLink(key,"Force target   P",Action.ForceTarget,"Press P, then left-click a visible enemy. In Select mode, right-click one directly.",
                 picking || shared && !hold && target.HasValue);
-            key=new Rect(key.xMax+2,row.y,68,row.height);
+            key=new Rect(key.xMax+2,row.y,95,row.height);
             Paint(key,slate);
-            OrderLink(key,"Hold fire",Action.HoldFire,"Toggle hold fire without stopping movement   [/]",shared && hold);
-            key=new Rect(key.xMax+2,row.y,78,row.height);
+            OrderLink(key,"Hold fire   /",Action.HoldFire,"Toggle hold fire without stopping movement   [/]",shared && hold);
+            key=new Rect(key.xMax+2,row.y,148,row.height);
             Paint(key,slate);
-            OrderLink(key,"Fire at will",Action.FireAtWill,"Clear the target and resume automatic fire without changing movement   Shift+P",
+            OrderLink(key,"Fire at will   Shift+P",Action.FireAtWill,"Clear the target and resume automatic fire without changing movement   Shift+P",
                 shared && !hold && !suppress && !target.HasValue);
             string state=picking ? "Pick an enemy" : mixedFire ? "Mixed orders" : hold ? "Holding fire" :
                 suppress ? "Suppressing" : "Automatic";
@@ -1587,19 +1601,20 @@ namespace Siltline
                     "Squads decide automatically. Click to have everyone suppress at reduced accuracy.");
                 if (active) Block(key.x,key.yMax-2,key.width,2,amber);
             }
-            key=new Rect(key.xMax,row.y,68,row.height);
-            TextLink(key,"Regroup",Action.Regroup,0,paper,"Regroup selected squads   C");
-            key=new Rect(key.xMax,row.y,56,row.height);
-            TextLink(key,"Locate",Action.LocateStray,0,paper,"Find the farthest member   J");
+            key=new Rect(key.xMax,row.y,82,row.height);
+            TextLink(key,"Regroup   C",Action.Regroup,0,paper,"Regroup selected squads   C");
+            key=new Rect(key.xMax,row.y,70,row.height);
+            TextLink(key,"Locate   J",Action.LocateStray,0,paper,"Find the farthest member   J");
 
             row.xMin=key.xMax+10;
-            Paint(row,ground);
+            Paint(row,ink);
             var choice=new Rect(row.x,row.y,row.width/4,row.height);
             void Option(string label,int id,string tip)
             {
                 bool hot=Hitbox(choice,Action.Posture,tip,id);
                 bool selected=stanceChoice==id;
                 if (selected || hot) Paint(choice,selected?raised:slate);
+                if (selected) Block(choice.x+1,choice.yMax-2,choice.width-2,2,focusGold);
                 Text(label,choice.center.x,choice.center.y,15,selected||hot?white:quiet,
                     selected?Type.Heavy:Type.Book,Align.Center,max:choice.width-6);
                 choice.x+=choice.width;
@@ -1777,12 +1792,23 @@ namespace Siltline
         {
             string alert=StockAlert(g);
             bool recipient=Game.CanSupplyGroup(g);
-            var (label,help)=recipient ? TruckAction(null,g) : ("Routes","Manage field trucks and cargo in Supply");
+            DisplayedDispatch=false;
+            var (label,state,help)=recipient ? TruckAction(null,g) : ("Routes",null,"Manage field trucks and cargo in Supply");
             bool over=recipient ? Hitbox(stock,Action.SupplyGroup,help,g.Id) :
                 Hitbox(stock,Action.MapLayer,help,(int)MapLayer.Supply);
             ControlFace(stock,over);
-            Text(label,stock.x+5,stock.center.y,13,alert==null?paper:amber,max:67);
-            Code(stores<0?"?":Pair(stores,capacity),stock.xMax-4,stock.center.y,alert==null?ice:amber,10,Align.Right);
+            bool tall=stock.height>=36;
+            var tint=alert==null?ice:focusGold;
+            float top=tall?stock.y+11:stock.center.y;
+            Icon(Insignia(Role.Hauler),stock.x+4,top-9,18,DisplayedDispatch?focusGold:tint);
+            Text(state==null?label:Join(label," · ",state),stock.x+25,top,14,paper,Type.Heavy,max:stock.width-(tall?30:88));
+            Text(stores<0?"No report":Pair(stores,capacity),stock.xMax-6,tall?stock.yMax-13:top,
+                tall?14:12,tint,Type.Heavy,Align.Right,max:tall?86:57);
+            if (tall)
+            {
+                Text(alert??(g.Stats.Cargo>0?"Cargo":"Ammo"),stock.x+7,stock.yMax-13,14,tint,max:stock.width-100);
+                if (stores>=0) Block(stock.x,stock.yMax-3,stock.width*Mathf.Clamp01((float)stores/capacity),3,tint);
+            }
         }
 
         void Unit(Rect r,Group g,Rect key)
@@ -1806,12 +1832,12 @@ namespace Siltline
             string call = Upper(g.Call);
             float cx = key.x;
             var (stores,capacity)=VisibleSupply(g);
-            float nameEnd=cx-(capacity>0?146:10);
+            float nameEnd=cx-(capacity>0?198:10);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f,max:nameEnd-left-30);
             float nameX=left+38+Length(call,19,Type.Heavy,.6f);
             if (RoleLabel(g) is string name && nameEnd-nameX>=Length(name,12))
                 Text(name,nameX,r.y+23,14,quiet,max:nameEnd-nameX);
-            if (capacity>0) UnitStock(new Rect(cx-138,r.y+9,130,26),g,stores,capacity);
+            if (capacity>0) UnitStock(new Rect(cx-190,r.y+6,184,27),g,stores,capacity);
             float end=cx-8;
             if (strength>1)
             {
@@ -1827,8 +1853,7 @@ namespace Siltline
             }
             if (Hitbox(new Rect(left,r.y+34,cx-left-8,22),Action.Block,null)) hint=OrderInfo(g);
             // The task line says an order awaits a reply; the stamp keeps how long.
-            string stamp=!g.Pending ? ReportLabel(g.ReportedAt) :
-                ReportAge(g.OrderedAt)==0 ? null : Phrase("WAITING {0}s",ReportAge(g.OrderedAt));
+            string stamp=g.Pending ? MessageTime(g) : ReportLabel(g.ReportedAt);
             float stampWidth=stamp==null ? 0 : Length(stamp,10,Type.Mono,.22f)+10;
             if (stamp!=null && end-left-stampWidth>102)
             {
@@ -1983,9 +2008,13 @@ namespace Siltline
             var member=g.Stats.Member(index);
             FacePortrait(frame,g,index);
             Block(frame.x,frame.yMax-3,frame.width,3,StatusTint(p));
-            if (p.CanFollow && !play.Following && Hitbox(frame,Action.Inspect,"Follow this soldier   I",index))
-                Border(frame,amber);
-            StationButton(new Rect(frame.x,frame.yMax+5,frame.width,34),"Unit   F",Action.Frame,0,paper,"Back to the unit   F");
+            if (p.CanFollow && !play.Following)
+            {
+                if (Hitbox(frame,Action.Inspect,"Follow this soldier   I",index)) Border(frame,amber);
+                StationButton(new Rect(frame.x,frame.yMax+4,frame.width,28),"Follow   I",Action.Inspect,index,ice);
+            }
+            else Text(play.Following?"Following":"Cannot follow",frame.center.x,frame.yMax+18,14,quiet,align:Align.Center);
+            StationButton(new Rect(frame.x,frame.yMax+36,frame.width,29),"Back to squad   F",Action.Frame,0,paper);
             float left = r.x+120;
             Text(Upper(p.Grade),left,r.y+22,20,white,Type.Heavy,spacing:.6f,max:54);
             Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:156);
@@ -2110,6 +2139,74 @@ namespace Siltline
             TextLink(key,"Hold   X",Action.Halt,0,paper);
         }
 
+        const int RadioHeight=34;
+        internal bool RadioRange;
+        internal Site DisplayedCare { get; private set; }
+
+        string MessageTime(Group g)
+        {
+            if (!g.Pending && g.ReportedAt<0) return "Awaiting first report";
+            int ticks=g.Pending?Game.Ticks-g.OrderedAt:g.ReceivedAt-g.ReportedAt;
+            int tenths=Mathf.Max(0,(ticks*10+Production.TicksPerSecond/2)/Production.TicksPerSecond);
+            return Join(g.Pending?"Waiting ":"Last report took ",Number(tenths/10),".",Phrase("{0}s",tenths%10));
+        }
+
+        void RadioSwitch(Rect r)
+        {
+            bool hot=Hitbox(r,Action.RadioRange,"Blue rings speed messages. Broken rings need a link or a parked bus.");
+            ControlFace(r,hot,RadioRange);
+            Text(RadioRange?"Radio range · On":"Radio range · Off",r.center.x,r.center.y,14,
+                RadioRange?ink:radioBlue,Type.Heavy,Align.Center,max:r.width-8);
+        }
+
+        void SquadRadio(Rect row,Group g)
+        {
+            PanelPlate(row,ink);
+            var toggle=new Rect(row.xMax-136,row.y+1,136,row.height-2);
+            RadioSwitch(toggle);
+            float right=toggle.x-5;
+            if (g.Stats.Human && g.Wounded>0 && Clinic==null && Game.CanOrder(g))
+            {
+                float distance=float.PositiveInfinity;
+                foreach (var site in Game.Sites)
+                {
+                    if (site.Type!=Works.Clinic || site.Lost || site.Capture>0 || site.Host?.Collapsed==true) continue;
+                    float d=(site.Position-g.Position).sqrMagnitude;
+                    if (d>=distance) continue;
+                    distance=d;
+                    DisplayedCare=site;
+                }
+                right-=142;
+                var care=new Rect(right,row.y+1,138,row.height-2);
+                if (DisplayedCare is Site bay)
+                {
+                    bool inside=Skirmish.InCareRange(Game.Own,bay,g.Position,out _);
+                    StationButton(care,inside?"In care range":"Send to medbay",inside?Action.Care:Action.SendToCare,
+                        inside?Game.Sites.IndexOf(bay):g.Id,inside?calm:focusGold,inside?"Inspect the medbay":
+                        Join("Move the whole squad to ",bay.Name,". Those unable to walk need a carrier."));
+                }
+                else StationButton(care,"Build medbay   H",Action.Blueprint,(int)Works.Clinic,focusGold,
+                    "No available medbay. Choose a site for construction.");
+            }
+            var signal=new Rect(row.x,row.y,right-row.x,row.height);
+            bool hot=Hitbox(signal,Action.Block);
+            if (hot && play.Prefs.Hints.Enabled)
+            {
+                string leader="No leader report";
+                if ((uint)g.LeaderSlot<g.Reports.Length)
+                {
+                    ref readonly var p=ref g.Reports[g.LeaderSlot];
+                    leader=Join(Phrase("Leader strain {0}%",Mathf.RoundToInt(100*p.Strain)),
+                        Phrase(" · fatigue {0}%",Mathf.RoundToInt(100*p.Fatigue)),p.Condition==Condition.Injured?" · injured":"");
+                }
+                hint=Join(Phrase("Tier {0} · ",g.Radio),g.Radio>0?"Squad-wide sightings":"Sightings shared under 20 m",
+                    CoveredByRadio(g.Position)?" · In range · ":" · Outside range · ",leader);
+            }
+            NetworkLabel(g.Radio,row.x+10,row.center.y,radioBlue);
+            Text(MessageTime(g),row.x+117,row.center.y,14,g.Pending?focusGold:paper,Type.Heavy,max:signal.width-209);
+            Text(ReportLabel(g.ReportedAt),right-6,row.center.y,12,quiet,Type.Heavy,Align.Right,max:84);
+        }
+
         void SelectionSummary(Rect r,Group g)
         {
             Hitbox(r,Action.Block);
@@ -2120,6 +2217,11 @@ namespace Siltline
                 r.height-=SupportHeight;
                 Support(new Rect(r.x,r.yMax+4,r.width,SupportHeight-4),g);
             }
+            if (single)
+            {
+                r.height-=RadioHeight;
+                SquadRadio(new Rect(r.x,r.yMax,r.width,RadioHeight),g);
+            }
             TopPlate(r);
             var hold=new Rect(r.xMax-82,r.y+6,76,r.height-12);
             var name=new Rect(r.x,r.y,hold.x-4-r.x,r.height);
@@ -2128,44 +2230,27 @@ namespace Siltline
                 var (stores,capacity)=VisibleSupply(g);
                 if (capacity>0)
                 {
-                    name.xMax-=136;
-                    UnitStock(new Rect(name.xMax+3,r.y+7,130,r.height-14),g,stores,capacity);
-                }
-                if (g.Stats.Human && g.Wounded>0 && Clinic==null)
-                {
-                    int nearest=-1;
-                    float distance=float.MaxValue;
-                    for (int i=0;i<Game.Sites.Count;i++)
-                    {
-                        var site=Game.Sites[i];
-                        if (site.Type!=Works.Clinic || site.Lost || site.Capture>0 || site.Host?.Collapsed==true) continue;
-                        float gap=(site.Position-g.Position).sqrMagnitude;
-                        if (gap>=distance) continue;
-                        nearest=i;
-                        distance=gap;
-                    }
-                    if (nearest>=0)
-                    {
-                        name.xMax-=116;
-                        StationButton(new Rect(name.xMax+3,r.y+7,110,r.height-14),Phrase("{0} hurt · Care",g.Wounded),
-                            Action.Care,nearest,ice,Join("Inspect ",Game.Sites[nearest].Name,". Send here moves the whole squad."));
-                    }
+                    name.xMax-=190;
+                    UnitStock(new Rect(name.xMax+3,r.y+3,184,r.height-6),g,stores,capacity);
                 }
             }
             const string help="Show unit details and supplies";
             var detail=name;
             if (!single) detail.yMin+=26;
             bool over=Hitbox(detail,Action.ToggleUnit,help);
-            if (!single) over|=Hitbox(new Rect(name.xMax-24,name.y,24,26),Action.ToggleUnit,help);
+            if (!single) over|=Hitbox(new Rect(name.xMax-60,name.y,60,26),Action.ToggleUnit,help);
             if (over) Paint(name,slate);
-            var tip=new Vector2(name.xMax-13,name.center.y-3);
-            Stroke(tip+new Vector2(-5,5),tip,2,over?white:quiet);
-            Stroke(tip,tip+new Vector2(5,5),2,over?white:quiet);
-            name.width-=20;
+            Text("Details",name.xMax-7,name.y+15,14,over?white:focusGold,Type.Heavy,Align.Right);
+            name.width-=60;
             if (single)
             {
                 Icon(Insignia(g),r.x+12,r.center.y-13,26,UnitTint(g));
-                Text(g.Call,r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
+                string health=g.Stats.Human ?
+                    Join(g.Wounded>0?Phrase("{0} hurt  ",g.Wounded):"",g.Dead>0?Phrase("{0} KIA",g.Dead):"") :
+                    Join("Hull ",Pair(g.Hull,Profile.Durability(g.Role)));
+                float healthWidth=Length(health,14,Type.Heavy);
+                Text(g.Call,r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-60-healthWidth);
+                Text(health,name.xMax-4,r.y+15,14,g.Damaged || g.Wounded>0 || g.Dead>0?accent:quiet,Type.Heavy,Align.Right);
                 string rounds=!support && g.Wounded==0?AmmoReadout(g):null;
                 if (over && rounds!=null) hint=Join(help,"  /  ",g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g));
                 TaskSummary(g,r.x+48,r.y+35,name.width-56,15,rounds:rounds);
@@ -2561,8 +2646,11 @@ namespace Siltline
             {
                 var site=Game.Sites[i];
                 if (site.Lost) continue;
+                bool cut=Game.RadioCut(site);
+                if (cut) waitingOnStock[site]=Game.Ticks;
+                else if (waitingOnStock.TryGetValue(site,out int lastCut) && site.ReportedAt>lastCut) waitingOnStock.Remove(site);
                 if (site.Capture>0) Problem(i*4,site.Name,"Under attack",site.Position,Game.Ticks);
-                else if (Game.RadioCut(site)) Problem(i*4+1,site.Name,"Stock radio cut",site.Position,Game.Ticks);
+                else if (cut) Problem(i*4+1,site.Name,"Stock radio cut",site.Position,Game.Ticks);
             }
             for (int i=0;i<Game.Towns.Count;i++)
             {

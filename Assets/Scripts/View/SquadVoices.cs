@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using System.IO;
 using UnityEngine;
 
@@ -64,7 +65,11 @@ namespace Siltline
         readonly Skirmish game;
         readonly AudioSource source;
         readonly AudioClip output;
-        readonly float[] mix = new float[(int)(Rate*Longest)];
+        readonly BattleBus combat;
+        readonly RadioWorker worker;
+        Buffer buffer=new();
+        float[] mix => buffer.Samples;
+        internal bool Filtering => buffer.Busy;
         readonly RadioCatalog catalog;
         readonly Dictionary<(int slot,string line,int variant),AudioClip> clips = new();
         readonly List<Part> sequence = new();
@@ -77,7 +82,6 @@ namespace Siltline
         readonly List<double> draws = new();
         readonly List<RadioCall> pending = new();
         int playingLength, uploadedLength;
-        int mixUsed;
         float appliedVolume = -1;
         Exchange current;
         Handset prepared;
@@ -146,6 +150,9 @@ namespace Siltline
         }
 
         public SquadVoices(Skirmish game,Transform parent)
+            : this(game,parent,Application.isPlaying && !Application.isBatchMode && AudioSettings.outputSampleRate>0) { }
+
+        internal SquadVoices(Skirmish game,Transform parent,bool threaded)
             : this(game,Resources.Load<TextAsset>("Field/Voices/Lines")?.text)
         {
             performances = Performances.Load();
@@ -166,6 +173,10 @@ namespace Siltline
                 noise.Add((sound,RadioSamples(sound)));
             }
             fight = noise.ToArray();
+            combat=parent.GetComponentInChildren<BattleBus>();
+#if !UNITY_WEBGL || UNITY_EDITOR
+            if (threaded) worker=new RadioWorker(buffer);
+#endif
         }
 
         internal bool Ready => catalog.Signs.Count > 0 && catalog.Captions.Count > 0;
@@ -192,6 +203,7 @@ namespace Siltline
                 source.volume = .8f*Volume;
                 appliedVolume = Volume;
             }
+            if (playingLength>0) UpdateSpeech();
             // The player can narrow the channel while an order and its
             // answer are both held by the options menu.
             if (discipline.Mode!=Chatter && Chatter==Chatter.Urgent)
@@ -262,13 +274,21 @@ namespace Siltline
             // The answer's pause replaces the channel gap. Recheck priority
             // every frame, including during a long wait for a missing unit.
             if (next > 0 && now < lineEnd + line.Before) return;
-            // Only this line owns mix. Recheck pause, priority and losses
-            // before each block and keep the caption off air until playback.
+            // Recheck pause, priority and losses before accepting a finished take.
             bool speak = CanSpeak(line);
             if (speak && (prepared.Line != line || PreparingClips))
             {
                 long started = Timings.Now;
-                if (prepared.Line != line) Prepare(line);
+                if (prepared.Line != line)
+                {
+                    // A superseded take may still be filtering in the other slot.
+                    if (worker!=null)
+                    {
+                        if (worker.Next.Busy) return;
+                        buffer=worker.Next;
+                    }
+                    Prepare(line);
+                }
                 if (PreparingClips) prepared.End = Stitch();
                 Timings.Lap(Timings.Part.VoiceClips,started);
                 return;
@@ -280,10 +300,16 @@ namespace Siltline
             else prepared = default;
         }
 
+        void UpdateSpeech()
+        {
+            if (combat) combat.Speaking=playingLength>0 && source && source.isPlaying && !source.mute && source.volume>0;
+        }
+
         void EndLine()
         {
             if (playingLength > 0 && source) source.Stop();
             playingLength = 0;
+            if (combat) combat.Speaking=false;
             Speaker = Caption = null;
             Urgent = false;
         }
@@ -808,8 +834,9 @@ namespace Siltline
             line.Speaker = line.Unit < 0 ? "Command" : game.OwnDesk.Units[line.Unit].Call;
             // A finished line leaves silence beyond its filtered tail. Keep
             // the full clear for interrupted reads and optional recordings.
-            System.Array.Clear(mix,0,mixUsed);
-            mixUsed = mix.Length;
+            buffer.Fight.Clear();
+            System.Array.Clear(mix,0,buffer.Used);
+            buffer.Used = mix.Length;
             int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
             string recipient = line.Unit < 0 && line.NamedUnit >= 0 ? game.OwnDesk.Units[line.NamedUnit].Call : null;
             int end = 0;
@@ -870,7 +897,7 @@ namespace Siltline
                 uploadedLength=0;
                 if (output.SetData(new System.ReadOnlySpan<float>(mix,0,count),0) ||
                     count<mix.Length && output.SetData(mix,0)) uploadedLength=length;
-                if (!recorded) mixUsed = length;
+                if (!recorded) buffer.Used = length;
                 // Keep repeated voices slightly apart, consistently for each unit.
                 float pitch = line.Unit < 0 ? 1 : 1 + (line.Unit%3-1)*.035f;
                 source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
@@ -878,6 +905,7 @@ namespace Siltline
                 Timings.Lap(Timings.Part.VoiceUpload,started);
                 // Its own clock ends a line, so a missing audio device never stalls the net.
                 playingLength = uploadedLength;
+                UpdateSpeech();
                 lineEnd = clock + length/(float)Rate/source.pitch;
                 if (recorded) ++Recorded;
                 ++Spoken;
@@ -973,15 +1001,111 @@ namespace Siltline
                         take.samples ??= RadioSamples(take.sound);
                         float gain = .06f+(float)Draw()*.1f;
                         int offset = (int)(t*Rate);
-                        MixFight(take.samples,new System.Span<float>(mix,offset,end-offset),gain);
+                        buffer.Fight.Add((take.samples,offset,gain));
                     }
                 if (!audio) return true;
                 started = Timings.Lap(Timings.Part.VoiceEffects,started);
                 prepared.Begin(game,mix.Length);
+                buffer.Signal=prepared;
+                buffer.Signal.Line=null;
+                if (worker!=null)
+                {
+                    worker.Submit();
+                    return false;
+                }
             }
-            bool ready = prepared.Filter(mix);
+            if (worker!=null)
+            {
+                if (buffer.Busy) return false;
+                if (buffer.Error!=null)
+                {
+                    Debug.LogException(buffer.Error);
+                    prepared.Length=0; // Use the same caption-only playback as an unreadable take.
+                }
+                return true;
+            }
+            bool ready=buffer.Process();
             Timings.Lap(Timings.Part.VoiceFilter,started);
             return ready;
+        }
+
+        // The producer chooses every take and random draw. The consumer owns
+        // only PCM and a copy of the filter state until it publishes completion.
+        sealed class Buffer
+        {
+            public readonly float[] Samples=new float[(int)(Rate*Longest)];
+            public readonly List<(float[] samples,int offset,float gain)> Fight=new();
+            public Handset Signal;
+            public int Used;
+            public System.Exception Error;
+            int busy;
+            public bool Busy
+            {
+                get => Volatile.Read(ref busy)!=0;
+                set => Volatile.Write(ref busy,value ? 1 : 0);
+            }
+
+            public bool Process()
+            {
+                foreach (var (take,offset,gain) in Fight)
+                    MixFight(take,new System.Span<float>(Samples,offset,Signal.End-offset),gain);
+                Fight.Clear();
+                return Signal.Filter(Samples);
+            }
+        }
+
+        sealed class RadioWorker : System.IDisposable
+        {
+            readonly Buffer[] slots;
+            readonly AutoResetEvent wake=new(false);
+            readonly Thread thread;
+            volatile bool stopping;
+            int write;
+            public Buffer Next => slots[write];
+
+            public RadioWorker(Buffer first)
+            {
+                slots=new[]{ first,new Buffer() };
+                thread=new Thread(Run) { IsBackground=true, Name="Holdfast radio" };
+                thread.Start();
+            }
+
+            public void Submit()
+            {
+                Next.Error=null;
+                Next.Busy=true;
+                write^=1;
+                wake.Set();
+            }
+
+            void Run()
+            {
+                int read=0;
+                while (!stopping)
+                {
+                    wake.WaitOne();
+                    while (!stopping && slots[read].Busy)
+                    {
+                        var job=slots[read];
+                        try
+                        {
+                            while (!stopping && !job.Process()) { }
+                        }
+                        catch (System.Exception error) { job.Error=error; }
+                        job.Busy=false;
+                        read^=1;
+                    }
+                }
+            }
+
+            public void Dispose()
+            {
+                if (stopping) return;
+                stopping=true;
+                wake.Set();
+                thread.Join();
+                wake.Dispose();
+            }
         }
 
         // One continuous signal across frames, including the noise sequence,
@@ -1083,6 +1207,7 @@ namespace Siltline
         public void Dispose()
         {
             game.OwnDesk.Net.Sent -= pending.Add;
+            worker?.Dispose();
             EndLine();
             if (!output) return;
             if (Application.isPlaying) Object.Destroy(output);

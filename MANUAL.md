@@ -221,7 +221,10 @@ Click empty ground to clear the selection.
 On the squad card, **Locate** (**J**) finds a separated soldier and
 **Regroup** (**C**) brings the squad together. Choose **Stand**, **Crouch**
 or **Prone** for a stance, or **Auto** to let each soldier decide.
-**Suppress** and the fire orders are on the selection.
+**Suppress** and the fire orders are on the selection. **Details** opens
+the full unit report. Click a member to inspect them without changing
+orders. Choose **Follow** (**I**) to ride along or **Back to squad** (**F**)
+to restore the squad controls.
 
 Right-click the ground or map to move. To choose the direction on arrival,
 hold the right button at the destination on the field, drag in the desired
@@ -341,7 +344,8 @@ the building alone.
 
 ### Outposts
 
-An **outpost** has twelve seats in a trench ring. It starts empty.
+An **outpost** has twelve seats in a trench ring. Choose **Outpost** and
+click the ground to build it empty. Staffing is optional and costs extra.
 Right-click the finished outpost with a team selected to send it there.
 To order new teams, choose **Add** before or during construction, or
 **Request** once the outpost opens. **Request & wait** saves the request
@@ -364,9 +368,10 @@ The runner uses no unit slot. Your garrison stays in place.
 
 ### Medbays and replacements
 
-A **medbay** treats wounded people inside its ring once they are out of fire.
-Treatment pauses during a takeover. Open the medbay to see patient progress
-and recoveries. **Send here** orders a whole group back for treatment.
+On a wounded squad, **Send to medbay** moves the whole squad to the
+nearest available medbay. To choose a different medbay, open it and use
+**Send here**. Its patient list shows treatment and recoveries. Treatment
+starts inside the ring, out of fire, and pauses during a takeover.
 Incapacitated people need someone to carry them.
 
 **Request medic team** trains a squad at the FOB and sends it to the medbay.
@@ -571,7 +576,11 @@ rounds. Bring vehicles or the squad leader inside the dashed 20 m ring to refill
 vehicles or shared reserves. Parked trucks leave one eighth of a forward
 site's target stock for the troops. When local demand drains the shelf
 to a quarter or empties it, the site requests supplies over the radio.
-If the radio is cut, a hired runner can carry the report.
+An outpost reports stock within 150 m of a friendly base or radio station.
+A Frontier field station can also carry the signal within 15 m. Check
+**Stock radio** for the link and **Stores** for the age of the last report.
+After a cut, the link can return before the next count arrives. A hired
+runner can carry the report while the radio is down.
 
 Open **Map → Supply**. Right-clicks here issue no field orders. Click a
 depot label to inspect it without changing deliveries.
@@ -598,9 +607,11 @@ can still use a paused route.
 ### Truck routes
 
 Choose **Send truck** on a unit or outpost to start a repeating delivery.
-Your supply truck starts with 360 stores. A free truck and pickup are chosen
-automatically. Click **Route** to inspect the trip. To send a specific truck,
-select it and right-click a friendly team or supply destination on the field.
+**Stand by** assigns a truck now and shows what it is waiting for. Click
+the assigned truck’s name to inspect the route. Your supply truck starts
+with 360 stores. The base chooses a free truck and pickup automatically.
+To send a specific truck, select it and right-click a friendly team or
+supply destination on the field.
 This replaces its current assignment. Trucks on Hold stay out of automatic picks.
 
 Infantry cards count each mobile member's personal supply plus the shared
@@ -646,6 +657,17 @@ its route on the map. Pausing or detaching a truck stops these retries.
 A truck that has to park short of its destination reports the remaining distance.
 
 ## Radio chatter
+
+**Waiting** counts up from the moment you sent the order. **Last report
+took** measures the time between the squad sending its last report and
+your receiving it. Hover over the signal bars to check the squad’s radios,
+nearby relays and the leader’s condition.
+
+Toggle **Radio range** on the squad card or in **Map**. Solid blue rings
+mark faster messages. Broken rings show planned or inactive coverage.
+Headquarters reaches 40 m, a linked forward base 52 m, a radio station
+65 m, a parked command bus 50 m, a radio relay 35 m and a Frontier field
+station 15 m. [Outpost stock reports](#supply) use a separate network.
 
 **Settings → Audio → Radio chatter** defaults to **Reduced**. Choose
 **Urgent only** for fewer spoken interruptions or **Full** for more
