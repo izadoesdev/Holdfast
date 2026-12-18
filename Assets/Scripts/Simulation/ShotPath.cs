@@ -230,7 +230,6 @@ namespace Siltline
 
         bool Faces(CoverMesh mesh,Vector3 margin)
         {
-            ++Timings.leaves;
             var lo=mesh.Low-margin;
             var hi=mesh.High+margin;
             if (!StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)) return false;
@@ -245,7 +244,6 @@ namespace Siltline
             for (int i=0;i<f.Length;i++)
             {
                 ref readonly var face=ref f[i];
-                ++Timings.panels;
                 if (!Panel(null,face.a,face.b,face.c,face.c,normal:face.normal)) continue;
                 if (anyHit) return true;
                 hit=true;
@@ -809,7 +807,6 @@ namespace Siltline
                 int first=0;
                 foreach (var course in courses)
                 {
-                    ++Timings.courses;
                     var lo=course.Low;
                     var hi=course.High;
                     if ((course.End==first+6 || StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)) &&
@@ -827,7 +824,6 @@ namespace Siltline
             {
                 if (ray)
                 {
-                    ++Timings.blocks;
                     if (!StraightBox(blocks[i],blocks[i+1],blocks[i+2],blocks[i+3],blocks[i+4],blocks[i+5])) continue;
                     panelEnd=i+6;
                     Wall=b;

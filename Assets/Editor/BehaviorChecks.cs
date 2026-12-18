@@ -996,8 +996,16 @@ namespace Siltline.Editor
             Check(Stops(P(1,-10),P(1,-2)) && !Stops(P(1,-10),P(1,-3)),"wall missed or extended past the endpoint");
             Check(!Stops(P(1.947f,-10),P(1.947f,-2.5f)) && !Stops(P(1.947f,-2.5f),P(1.947f,-10)) &&
                 Stops(P(1.947f,-10,.99f),P(1.947f,-2.5f,.99f)),"window or sill blocked the wrong ray");
-            bool Through(float y) => !Stops(P(1.947f,-10,y),P(1.947f,-2.25f,y));
             var street=P(1.947f,-10).Ground();
+            var hint=default(Battlefield.SightHint);
+            bool Through(float y)
+            {
+                var end=P(1.947f,-2.25f,y);
+                bool clear=!Stops(street.World(y),end);
+                Check(map.ClearGroundSight(street,y,0,end.Ground(),y,0,ref hint)==clear,
+                    "Moving sight disagreed with a live shot through the same window");
+                return clear;
+            }
             float standing=Skirmish.BodyHeight(null,street,true,Stance.Stand);
             Check(Through(standing) &&
                 !Through(Skirmish.BodyHeight(map,street,true,Stance.Crouch)) &&
@@ -1007,6 +1015,7 @@ namespace Siltline.Editor
             house.Fortification=Structure.Fortified;
             Check(!Through(1.8f) && Through(1.64f),"window boards missed the firing slit");
             house.Fortification=0;
+            Check(Through(standing),"removed boards still screened the window");
             Check(!Stops(P(1.6f,-10,4.7f),P(1.6f,-2.5f,4.7f)) && Stops(P(0,-10,4.7f),P(0,-2.5f,4.7f)) &&
                 Stops(P(1.6f,-2,4.7f),P(1.6f,-2)),"upper sash, plaster or floor missing");
             var near=SameShot(map,P(-25,0),P(9,0));

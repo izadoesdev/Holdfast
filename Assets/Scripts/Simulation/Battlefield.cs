@@ -266,7 +266,6 @@ namespace Siltline
                         {
                             if (tested.prop==wall.bag) continue;
                             tested.prop=wall.bag;
-                            ++Timings.shape;
                             if (ShotPath.Crosses(map.scenery[~wall.bag],a,b)) return true;
                             continue;
                         }
@@ -277,9 +276,8 @@ namespace Siltline
                     if (room==from || room==into || room==tested.room) continue;
                     // Test the entire ray once, even when a breach spans several grid cells.
                     tested.room=room;
-                    ++Timings.structure;
                     if (slot<0 ? ShotPath.Crosses(map,room,a,b) :
-                        ShotPath.Crosses(map,room,a,b,ref map.sightLines[slot].Blocker.Panel)) { ++Timings.stops;return true;}
+                        ShotPath.Crosses(map,room,a,b,ref map.sightLines[slot].Blocker.Panel)) return true;
                 }
                 return false;
             }
@@ -1269,7 +1267,6 @@ namespace Siltline
         bool CachedView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from,Structure into,
             bool sampled,float aBase,float bBase,ref SightHint blocker)
         {
-            Timings.world++;
             // Opposite views share the solid trace, including the room at each end.
             if (ReverseSight(a,aHeight,b,bHeight))
             {
@@ -1299,7 +1296,6 @@ namespace Siltline
                 blocker=line.Blocker;
                 return line.Clear;
             }
-            ++Timings.lines;
             ++SightTraces;
             if (!sampled)
             {
@@ -1388,8 +1384,7 @@ namespace Siltline
             if (slot>=0)
             {
                 int hint=sightLines[slot].Blocker.Cell;
-                if (hint>0) Timings.retests++;
-                if (hint>0 && hint<=sight.Length && StillBlocked(hint-1)) {Timings.first++; return false;}
+                if (hint>0 && hint<=sight.Length && StillBlocked(hint-1)) return false;
                 sightLines[slot].Blocker=default;
             }
             return Walk(cellX&~(TileSize-1),cellZ&~(TileSize-1),TileSize,0,1);
@@ -1441,7 +1436,6 @@ namespace Siltline
                         double low=start+rise*enter;
                         if (size==1)
                         {
-                            ++Timings.metres;
                             ref readonly var cell=ref sight[z*width+x];
                             if (cell.Top>low)
                             {
@@ -1458,7 +1452,6 @@ namespace Siltline
                         }
                         else
                         {
-                            ++Timings.tiles;
                             float top=tileTops[Tile(x,z)];
                             if (survey==null && top==float.PositiveInfinity) top=RefreshTop(x,z);
                             // Resume from the last cell, clamped past any skipped tiles.
@@ -1526,7 +1519,6 @@ namespace Siltline
 
             bool ClearGround(double lo,double hi,bool cut)
             {
-                ++Timings.floor;
                 double mid=(lo+hi)*.5;
                 var p=Point(lo);
                 var q=Point(mid);

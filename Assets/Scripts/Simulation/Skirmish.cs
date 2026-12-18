@@ -282,8 +282,6 @@ namespace Siltline
             // Indoor walkers have no view. Track maintains existing contacts
             // between glances, and Cover schedules a scan on rising.
             if (observer.Inside && (!observer.WatchingPost || observer.Ducked)) return;
-            Timings.glance++;
-            if(!local) Timings.remote++;
             var look = new Look(observer,Ticks);
             bool available=!local && observer.AvailableForAid(Ticks);
             float bestTarget=float.MaxValue, nearestReport=float.MaxValue;
