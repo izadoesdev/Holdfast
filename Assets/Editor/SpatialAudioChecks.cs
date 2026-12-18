@@ -195,7 +195,29 @@ namespace Siltline.Editor
                 market.Listen(map,focus,Vector2.right,7,false,yard);
                 Check(market.TileCount==81920 && market.PanelCount>96 && market.Trace(low).Gain<clear,
                     "dense market dropped a late sandbag panel");
+                CompareRays(market,map);
                 map.Defences.RemoveAt(map.Defences.Count-1);
+            }
+            foreach (var offset in new[]{10f,1f,.05f,0f,-.25f})
+            {
+                market.Listen(map,map.Size.Center+new Vector2(offset,offset),Vector2.right,18,false);
+                CompareRays(market,map);
+            }
+        }
+
+        // Compare the glide against fresh direct rays through walls, corners and openings.
+        static void CompareRays(FieldAcoustics ear,Battlefield map)
+        {
+            FieldAcoustics.Path moving=default;
+            for (int i=0;i<360;i++)
+            {
+                float angle=i*Mathf.Deg2Rad;
+                var at=ear.Focus+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(i%2==0 ? 24 : 85);
+                float y=map.Natural(at)+(i%3==0 ? 4.5f : 1.3f);
+                var fresh=ear.Trace(at.World(y));
+                ear.Retrace(at,y,ref moving);
+                if (moving.Transmission!=fresh.Transmission || moving.Gain!=fresh.Gain || moving.Cutoff!=fresh.Cutoff)
+                    throw new InvalidOperationException($"Gliding changed direct sound from {at} to {ear.Focus}");
             }
         }
 

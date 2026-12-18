@@ -45,7 +45,7 @@ namespace Siltline
             public int Users;
             public long Revision;
             public FieldAcoustics.Path Acoustic;
-            public float Gain, Pan, Cutoff;
+            public float Gain, Pan, Cutoff, Elevation;
         }
 
         sealed class Playing
@@ -791,6 +791,7 @@ namespace Siltline
                 {
                     p.Path=sparePaths.Count>0 ? sparePaths.Pop() : new Direct();
                     p.Path.Acoustic=item.Path;
+                    p.Path.Elevation=item.Elevation ?? game.Map.Natural(item.At)+1;
                     direct.Add(origin,p.Path);
                 }
                 ++p.Path.Users;
@@ -1131,7 +1132,8 @@ namespace Siltline
                     if (sound.Lane!=Incoming)
                     {
                         if (zoomOnly) Ear.ApplyZoom(ref target.Acoustic);
-                        else target.Acoustic=Trace(sound.At,sound.Elevation);
+                        else if (Ear is { Detailed:true }) Ear.Retrace(sound.At,target.Elevation,ref target.Acoustic);
+                        else target.Acoustic=new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
                     }
                     target.Revision=revision;
                     target.Gain=gain;

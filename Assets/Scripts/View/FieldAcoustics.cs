@@ -40,6 +40,9 @@ namespace Siltline
         readonly List<Portal> portals=new(), nearby=new();
         readonly List<(Vector2 at,Vector2 normal,float half,float low,float high)> partitions=new();
         Wall[] walls=new Wall[64];
+        const int Sectors=128;
+        readonly List<(int wall,int slot)>[] directions=new List<(int,int)>[Sectors];
+        bool indexedDirections;
         internal int TileCount => tiles[0].Length;
         internal int PanelCount => count;
 
@@ -56,6 +59,7 @@ namespace Siltline
                 tiles.Add(new ulong[columns*rows]);
             }
             else foreach (var bank in tiles) System.Array.Clear(bank,0,bank.Length);
+            for (int i=0;i<Sectors;i++) directions[i]??=new(8);
             partitions.Clear();
             portals.Clear();
             nearby.Clear();
@@ -238,6 +242,7 @@ namespace Siltline
                 Panel((line.a+line.b)*.5f,Vector2.Perpendicular(axis.normalized),axis.magnitude*.5f,ground-.1f,ground+1.15f,.34f,0);
             }
             PathsChanged|=count!=previous;
+            indexedDirections=false;
         }
 
         // Art/works.py local metres. Import mirrors X, then FieldView.Make
@@ -372,6 +377,52 @@ namespace Siltline
             }
         }
 
+        static int Sector(Vector2 d) => Mathf.FloorToInt(Mathf.Atan2(d.y,d.x)*(Sectors/(2*Mathf.PI))) & (Sectors-1);
+
+        // A sample within half a step of either endpoint or anywhere between
+        // them must hit this building's stamped cells. Keep edge cases on the grid.
+        bool Covered(Portal p,Vector2 end)
+        {
+            const float pad=Cell*.5f+.01f;
+            float reach=(raySteps-1)*Cell;
+            if (end.sqrMagnitude>=reach*reach) return false;
+            end+=Focus;
+            return end.x>p.MinX*Cell+pad && end.x<(p.MaxX+1)*Cell-pad &&
+                end.y>p.MinZ*Cell+pad && end.y<(p.MaxZ+1)*Cell-pad;
+        }
+
+        // Preserve panel order and include adjoining sectors for grazing rays.
+        void IndexDirections()
+        {
+            foreach (var list in directions) list.Clear();
+            int slot=0;
+            for (int i=0;i<count;i++)
+            {
+                if (slot<nearby.Count && i==nearby[slot].End) ++slot;
+                ref readonly var w=ref walls[i];
+                if (w.Plane==0) continue;
+                var tangent=Vector2.Perpendicular(w.Normal);
+                float half=w.Plane>0 ? w.Half : -w.Half;
+                var a=w.Normal*w.Plane+tangent*(w.Middle-half);
+                var b=w.Normal*w.Plane+tangent*(w.Middle+half);
+                int first=Sector(a), last=Sector(b);
+                int length=Mathf.Min(Sectors,((last-first)&(Sectors-1))+3);
+                int check=-1;
+                if (slot<nearby.Count)
+                {
+                    var p=nearby[slot];
+                    float scale=w.Normal.sqrMagnitude;
+                    if (!Covered(p,a/scale) || !Covered(p,b/scale)) check=slot;
+                }
+                for (int j=0;j<length;j++)
+                {
+                    int bin=(first-1+j)&(Sectors-1);
+                    directions[bin].Add((i,check));
+                }
+            }
+            indexedDirections=true;
+        }
+
         internal static float SmoothCutoff(float from,float to,float seconds) =>
             from<=0 || to<=0 || Mathf.Abs(to-from)<1 ? to : to*Mathf.Exp(Mathf.Log(from/to)*Mathf.Exp(-seconds/.035f));
 
@@ -381,14 +432,22 @@ namespace Siltline
             var at=source.Ground();
             var path=new Path { Pan=Pan(at), Gain=1, Cutoff=22000 };
             if (detail<=0) return path;
+            Trace(at,source.y,reflect,ref path);
+            return path;
+        }
+
+        internal void Retrace(Vector2 at,float elevation,ref Path path) => Trace(at,elevation,false,ref path,true);
+
+        void Trace(Vector2 at,float elevation,bool reflect,ref Path path,bool moving=false)
+        {
             var d=at-Focus;
-            float dy=source.y-height, distance=Mathf.Sqrt(d.sqrMagnitude+dy*dy);
+            float dy=elevation-height, distance=Mathf.Sqrt(d.sqrMagnitude+dy*dy);
             float through=1;
-            if (house!=null && source.y>ceiling-.35f)
+            if (house!=null && elevation>ceiling-.35f)
             {
                 var local=house.ToLocal(at);
                 float inset=Mathf.Min(house.Half.x-Mathf.Abs(local.x),house.Half.y-Mathf.Abs(local.y));
-                through-=.48f*Mathf.Clamp01(inset/.35f)*Mathf.InverseLerp(ceiling-.35f,ceiling+.35f,source.y);
+                through-=.48f*Mathf.Clamp01(inset/.35f)*Mathf.InverseLerp(ceiling-.35f,ceiling+.35f,elevation);
             }
             if (distance>2)
             {
@@ -406,11 +465,14 @@ namespace Siltline
             }
             // A direct ray only meets marked footprints. A reflection can
             // also reach a building off the ray, within the extra path budget.
+            if (moving && !indexedDirections) IndexDirections();
+            var candidates=moving && count>0 ? directions[Sector(d)] : null;
+            int limit=moving ? candidates?.Count ?? 0 : count;
             ulong hits=0;
-            int block=0, end=0;
-            for (int i=0;i<count;i++)
+            int block=0, end=0, bank=-1;
+            for (int i=0;i<limit;i++)
             {
-                if (i==end && block<nearby.Count)
+                if (!moving && i==end && block<nearby.Count)
                 {
                     if (block%Bank==0) hits=MarkRay(d,tiles[block/Bank]);
                     if (hits==0 && !reflect)
@@ -431,7 +493,8 @@ namespace Siltline
                         continue;
                     }
                 }
-                ref readonly var w=ref walls[i];
+                var (panel,slot)=moving ? candidates[i] : (i,-1);
+                ref readonly var w=ref walls[panel];
                 float a=w.Plane, b=a-Vector2.Dot(d,w.Normal);
                 bool crossing=a*b<0;
                 if (!crossing && (!reflect || w.Return<=path.Echo || a*b<=.01f)) continue;
@@ -442,6 +505,15 @@ namespace Siltline
                 if (y<w.Bottom || y>w.Top) continue;
                 float along=Mathf.Abs(t*Vector2.Dot(d,Vector2.Perpendicular(w.Normal))-w.Middle);
                 if (along>w.Half) continue;
+                if (slot>=0)
+                {
+                    if (bank!=slot/Bank)
+                    {
+                        bank=slot/Bank;
+                        hits=MarkRay(d,tiles[bank]);
+                    }
+                    if ((hits&(1UL<<(slot%Bank)))==0) continue;
+                }
                 // Ease across a jamb or over a low wall instead of switching
                 // the entire engine or river loop at a razor-thin boundary.
                 float edge=Mathf.Min(w.Half-along,w.Top-y);
@@ -459,9 +531,11 @@ namespace Siltline
             path.Transmission=through;
             path.Distance=distance;
             ApplyZoom(ref path);
-            path.Echo*=detail;
-            if (path.Echo>0) path.EchoPan=Pan(path.Image);
-            return path;
+            if (reflect)
+            {
+                path.Echo*=detail;
+                if (path.Echo>0) path.EchoPan=Pan(path.Image);
+            }
         }
 
         internal void ApplyZoom(ref Path path)
