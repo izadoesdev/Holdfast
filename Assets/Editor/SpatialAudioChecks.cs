@@ -620,14 +620,20 @@ namespace Siltline.Editor
             foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
             {
                 var drive=VehicleLibrary.For(truck,faction);
-                Check(drive.Model==truck.ModelFor(faction) && drive.Axles.Wheelbase>0 &&
-                    Resources.Load<AudioClip>("Field/Sounds/"+drive.Engine) && Resources.Load<AudioClip>("Field/Sounds/"+drive.RunningGear),
-                    faction+" delivery truck has no matching motor or running gear");
+                Check(drive.Model==truck.ModelFor(faction) && drive.Axles.Wheelbase>0,
+                    faction+" delivery truck has no matching drive");
             }
         }
 
         public static void Run()
         {
+            // FieldAudio decodes every clip at startup. Numbered takes are checked separately.
+            var loops=VehicleLibrary.Field.SelectMany(v=>new[]{v.Engine,v.RunningGear}).ToHashSet();
+            loops.UnionWith(new[]{"Fire","Hydraulic","Turret"});
+            foreach (var clip in Resources.LoadAll<AudioClip>("Field/Sounds"))
+                if (!char.IsDigit(clip.name[^1])) Check(loops.Remove(clip.name),"unexpected field loop "+clip.name);
+            Check(loops.Count==0,"missing field loops "+string.Join(", ",loops));
+
             Rain();
             MonoPan();
             Reports();

@@ -703,8 +703,8 @@ def tracks(seed, seconds=4.0, links=19):
     return level(x)
 
 
-def rail(seed):
-    """Steel tread rumble and paired wheelset impacts at the rail joints."""
+def rail(seed=6250):
+    """Civilian train reference for the art collection, outside the field sound bank."""
     rng = np.random.default_rng(seed)
     n = 4*RATE
     rumble = circular(rng.standard_normal(n), "bandpass", (65, 430))
@@ -792,7 +792,6 @@ LOOPS = {
     # A wheeled truck or armoured car: lighter and rattlier, about 70 firings a second.
     "EngineTruck": lambda: diesel(6100, 3.0, 70, 1500, .003, .35, 55, 220, .05),
     "Tracks": lambda: tracks(6200),
-    "Rail": lambda: rail(6250),
     "Tyres": lambda: tyres(6300),
     "Turret": lambda: turret(6600),
     "Hydraulic": lambda: hydraulic(6700),
