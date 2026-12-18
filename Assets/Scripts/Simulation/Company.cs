@@ -120,7 +120,7 @@ namespace Siltline
             new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 75, 3.37f),
             new Profile("Medics", "Treat nearby wounded soldiers and carry those who cannot walk.", Travel.Foot, 3, 105, 2.72f),
             new Profile("Engineers", "", Travel.Foot, 4, 70, 2.46f),
-            new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 210, 2.28f),
+            new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 200, 2.28f),
             new Profile("Carrier", "Move infantry quickly across the map, even over trenches.", Travel.Wheel, 1, 240,crew:2,seats:6),
             new Profile("Excavator", "Builds every structure and digs trenches. Order infantry to help at the work site.", Travel.Wheel, 1, 150),
             new Profile("Supply truck", "Park to resupply units. Refill at stocked bases or depots.", Travel.Wheel,1,150,crew:2,cargo:360,seats:12),

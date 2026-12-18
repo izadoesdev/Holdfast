@@ -505,7 +505,7 @@ All factions pay the same prices. The command bus is exclusive to Free Towns.
 | Drones / Survey crew | 180 | 2 |
 | Ambulance | 180 | 3 |
 | AT team | 195 | 3 |
-| Gunners / Town guard | 210 | 5 |
+| Gunners / Town guard | 200 | 5 |
 | Carrier / Utility pickup | 240 | 2 |
 | Mortars | 270 | 3 |
 | Marksmen | 280 | 2 |
