@@ -415,8 +415,10 @@ namespace Siltline
 
             public void Check(string label,float distance,float angle)
             {
-                Debug.Log($"STILL {label}: {Drift:F5} m, {Degrees:F3} degrees");
-                Require(Drift<=distance && Degrees<=angle ? null : $"{label}: drift {Drift:F5} m, {Degrees:F3} degrees");
+                string measured=$"{Drift:F6} m, {Degrees:F6} degrees";
+                Debug.Log($"STILL {label}: {measured}");
+                Require(Drift<=distance && Degrees<=angle ? null :
+                    $"{label}: drift {measured} (limits {distance:F6} m, {angle:F6} degrees)");
             }
         }
     }
