@@ -1269,11 +1269,11 @@ namespace Siltline
                     for (int i=0;i<towns.Count;i++) required+=PostsNeeded(i);
                     if (posts<required)
                     {
-                        // Send the lighter three-person teams out while the rifle squads
-                        // muster. Save the cost of specialists until the flags are staffed.
+                        // Let the slower gunners start their march before the last
+                        // rifle squads. Save specialists until the flags are staffed.
+                        Need(Role.Guard,2);
                         Need(Role.AntiArmor,towns.Count-2);
                         Need(Role.Line,towns.Count);
-                        Need(Role.Guard,2);
                     }
                     Need(Role.AFV);
                     Need(Role.IFV);
@@ -1312,7 +1312,10 @@ namespace Siltline
             bool build=due && room && !needsPost && (reserve is not Role unit || next.Type==Works.Trench ||
                 next.Type==Works.ForwardBase && sawArmor==0 ||
                 Blueprint.Of(next.Type).Staff==0 && own.Supplies>=budget+own.UnitCost(unit));
-            bool canFortify=townMatch && !build && tick>=retryConstruction;
+            // A quiet flag can wait for a gun pit. One more convoy can cost
+            // a whole capture when the last patrol still has to cross the map.
+            bool canFortify=townMatch && !build && tick>=retryConstruction &&
+                (reportedContacts.Count>0 || !canOrder || reserve is not Role squad || !TownSection(squad));
             bool defendFirst=canFortify && !needSlots && casualties==0 && Ready(Works.ForwardBase);
             if (needsPost && tick>=buildRetry && room && own.Supplies>=Blueprint.Of(PostType).Cost)
             {

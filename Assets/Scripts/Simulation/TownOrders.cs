@@ -1099,8 +1099,8 @@ namespace Siltline
         {
             int choice=-1;
             var best=(int.MaxValue,float.PositiveInfinity);
-            // After covering the rear and the first forward town, start the
-            // longest unopposed march while the next pair is still mustering.
+            // Once the home flag is covered, give distant patrols a head start.
+            // The last pair to muster can still reach the nearest open town.
             int staffed=0;
             if (!support && reportedTown<0)
                 for (int j=0;j<towns.Count;j++) if (townPosts[j]>=PostsNeeded(j)) ++staffed;
@@ -1137,7 +1137,7 @@ namespace Siltline
                     if (townPosts[i]==0 && town.Owner==0 && !danger)
                     {
                         var other=own.Size.Mirror(home);
-                        if (staffed>=2) cost-=2*Vector2.Distance(home,town.Center);
+                        if (staffed>0) cost-=2*Vector2.Distance(home,town.Center);
                         else if (!town.Contains((home+other)*.5f)) cost-=55;
                         else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
                     }
