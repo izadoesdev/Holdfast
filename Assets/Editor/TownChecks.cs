@@ -927,6 +927,7 @@ namespace Siltline.Editor
                 "no vehicle route to "+flag.Name);
             bool sent=false, arrived=false, reported=false, response=false, held=false;
             float closest=float.MaxValue;
+            string responseLog="";
             // Vehicles cannot set Contested. Require a sighting, field response
             // and actual infantry presence on the scoring flag, not ownership alone.
             while (game.Winner==0 && game.Ticks<20*720)
@@ -942,6 +943,14 @@ namespace Siltline.Editor
                 foreach (var c in game.ResidentDesk.Contacts.Values)
                     reported|=c.Shape==Role.IFV && Vector2.Distance(c.Position,flag.Center)<70;
                 if (!reported || !arrived) continue;
+                if (game.Ticks%1200==0)
+                {
+                    responseLog+=$" [{game.Ticks/20}s";
+                    foreach (var g in game.ResidentDesk.Units)
+                        if (g.Ready && (g.Role==Role.AntiArmor || Profile.Armored(g.Role)))
+                            responseLog+=$" {g.Id} {g.Role} {Vector2.Distance(g.Position,flag.Center):F0}m {g.Activity}";
+                    responseLog+="]";
+                }
                 foreach (var s in game.Sections(-1))
                 {
                     if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
@@ -961,7 +970,7 @@ namespace Siltline.Editor
                 foreach (var g in game.Desk(-1).Units) Debug.Log($"{g.Role} {g.Position} {g.Activity}");
             }
             Require(sent && arrived && reported && response && held,
-                $"lone IFV: sent={sent}, arrived={arrived}, reported={reported}, response={response}, held={held}, closest {closest:F1} m");
+                $"lone IFV: sent={sent}, arrived={arrived}, reported={reported}, response={response}, held={held}, closest {closest:F1} m{responseLog}");
             return game;
         }
 

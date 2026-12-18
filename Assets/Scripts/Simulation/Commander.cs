@@ -1064,7 +1064,7 @@ namespace Siltline
                 if (!g.Ready || g.Garrison<0 || g.Garrison>=buildings.Count || g.Entry.Active ||
                     g.ReportedAt<0 || now-g.ReportedAt>=CommandPost.Expiry || Engaged(g,now)) continue;
                 var house=buildings[g.Garrison];
-                if (house.Collapsed || house.BuiltBy!=0 && house.BuiltBy!=own.Side) continue;
+                if (house.Collapsed || house.BuiltBy!=0 && house.BuiltBy!=own.Side || ArmourCovers(house.Door)) continue;
                 Works type;
                 if (house.Stage>0) type=Works.Fortify;
                 else if (house.CanAdapt && house.Service==null && staff>0)
@@ -1213,7 +1213,15 @@ namespace Siltline
             if (canOrder)
             {
                 // Replace exposed crews only once the reported armour has an answer.
-                if (sawArmor>0) Need(Role.AntiArmor);
+                if (sawArmor>0)
+                {
+                    // A launcher across the map cannot protect a threatened construction crew.
+                    bool covered=false;
+                    if (reportedTown>=0 && townMatch)
+                        foreach (var g in desk.Units)
+                            if (LauncherReady(g) && towns[reportedTown].Contains(g.Position)) { covered=true; break; }
+                    Need(Role.AntiArmor,townMatch && reportedTown>=0 && !covered ? 2 : 1);
+                }
                 if (own.Serials[(int)Role.Mole]>0) Need(Role.Mole);
                 // The first truck staffs a full squad. Preserve the next loads
                 // for three pairs of sections on a five-town map before buying vehicles.
