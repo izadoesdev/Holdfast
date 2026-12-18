@@ -197,8 +197,9 @@ namespace Siltline
             range>stats.MaxRange ? "Out of range" : null;
 
         internal const float RocketWidth=32, RocketDepth=12;
-        static float WarningRadius(Role role) => DangerClose+(role==Role.Branik ?
-            .5f*Mathf.Sqrt(RocketWidth*RocketWidth+RocketDepth*RocketDepth) : 0);
+        internal static float PatternRadius(Role role) => role==Role.Branik ?
+            .5f*Mathf.Sqrt(RocketWidth*RocketWidth+RocketDepth*RocketDepth) : 0;
+        static float WarningRadius(Role role) => DangerClose+PatternRadius(role);
         internal bool MissionDanger(Group g,Vector2 point) => Near(point,g.Side,WarningRadius(g.Role));
 
         // The outpost is an open ring. Its assigned places replace the

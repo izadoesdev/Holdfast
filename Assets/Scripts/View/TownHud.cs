@@ -71,7 +71,10 @@ namespace Siltline
                     "Keep Alder’s squads out of the two eastern blocks.",
                 BattleMode.Breakthrough=>Game.Viewer==1 ? "Hold one block to open a route to East Gate." :
                     "Contest Alder’s block here to cut this route.",
+                _ when play.OuterStreets=>"Right-click to spread along the outer streets.",
                 _ when play.VehiclesOnly=>"Dismount infantry to take blocks.",
+                _ when play.First!=null && play.First.Stats.Human && !Profile.Indirect(play.First.Role)=>
+                    "Right-click to spread squads. Alt + right-click for outer streets.",
                 _ when town.RequiredBlocks(Game.Viewer)==1=>"Friendly territory. Hold 1 block for +1/s.",
                 _=>"Right-click to spread squads. Lead with 2 blocks for +1/s."
             };
@@ -280,13 +283,24 @@ namespace Siltline
                         Trace(from,end,Fade(tint,map ? .94f : .67f),map ? 1 : 1.5f);
                     a=to;
                 }
+                if (play.OuterStreets)
+                {
+                    var edge=SupportScreen(town.OuterPost(i),map);
+                    if (bounds.Contains(edge) && Clear(new Rect(edge.x-6,edge.y-6,12,12)))
+                    {
+                        Dot(edge,12,ink);
+                        Dot(edge,8,amber);
+                        Dot(edge,4,ink);
+                    }
+                }
                 if (map || pickup || play.Rig.Span>245) continue;
                 var p=SupportScreen(town.BlockCenter(i),false);
                 string state=gate ? "Cross here" : b.Contested ? "Contested" :
                     b.Receding ? Phrase("Fading · {0}s",b.PhaseLeft) :
                     b.Claimant==Game.Viewer ? Phrase(b.Owner==0 ? "Taking · {0}s" : "Clearing · {0}s",b.PhaseLeft) :
                     b.Claimant!=0 ? Join(OwnerName(b.Claimant),Phrase(" · {0}s",b.PhaseLeft)) :
-                    b.Empty ? Phrase("{0}s left",Town.Grace-b.VacantSeconds+1) : OwnerName(b.Owner);
+                    b.Empty ? Phrase("{0}s left",Town.Grace-b.VacantSeconds+1) :
+                    b.Owner==Game.Viewer && b.GraceUsed>0 ? Phrase("Grace · {0}s",Town.Grace-b.GraceUsed) : OwnerName(b.Owner);
                 string caption=Join(town.BlockName(i),"   ",state);
                 float width=Length(caption,13,Type.Heavy)+18;
                 var box=new Rect(p.x-width*.5f,p.y-36,width,22);

@@ -7,7 +7,7 @@ namespace Siltline
     {
         internal const int BlockCount=4;
         readonly Vector2[][] blocks=new Vector2[BlockCount][];
-        readonly Vector2[] posts=new Vector2[BlockCount];
+        readonly Vector2[] posts=new Vector2[BlockCount], outerPosts=new Vector2[BlockCount];
         readonly string[] names=new string[BlockCount];
 
         internal IReadOnlyList<Vector2> Outline(int index) => blocks[index];
@@ -26,6 +26,35 @@ namespace Siltline
             return (first,last);
         }
         internal Vector2 BlockCenter(int index) => posts[index];
+        internal Vector2 OuterPost(int index) => outerPosts[index];
+
+        // Keep one rally point off the central crossing in each block. Use the
+        // surveyed lot edges so the two orders still work on irregular streets.
+        Vector2 SideStreet(Routes routes,int index)
+        {
+            var (first,last)=OuterLots(index);
+            var outline=blocks[index];
+            var inner=posts[index];
+            var best=inner;
+            float score=0;
+            for (int j=first;j<last;j++)
+            {
+                for (int sample=1;sample<=3;sample++)
+                {
+                    var edge=Vector2.Lerp(outline[j],outline[j+1],sample*.25f);
+                    var goal=Vector2.MoveTowards(edge,inner,9);
+                    if (!routes.NearestReachable(inner,goal,Travel.Foot,out var at,5) || BlockAt(at)!=index) continue;
+                    float space=float.PositiveInfinity;
+                    for (int k=0;k<outline.Length;k++)
+                        space=Mathf.Min(space,Battlefield.DistanceToLine(at,outline[k],outline[(k+1)%outline.Length]));
+                    float value=Mathf.Min(9,space)*3+Mathf.Min(36,Vector2.Distance(inner,at));
+                    if (space<4 || value<=score) continue;
+                    score=value;
+                    best=at;
+                }
+            }
+            return best;
+        }
 
         // Public flag colors cover land inside the town. Test the whole ring of
         // ground just outside its actual lots, never the painted blocks themselves.
@@ -192,6 +221,7 @@ namespace Siltline
                 if (!map.Routes.NearestReachable(map.Yard,posts[i],Travel.Foot,out var at,8) || BlockAt(at)!=i)
                     throw new System.InvalidOperationException("No approach to "+Name+" / "+names[i]);
                 posts[i]=at;
+                outerPosts[i]=SideStreet(map.Routes,i);
             }
         }
     }

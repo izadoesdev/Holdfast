@@ -54,6 +54,23 @@ namespace Siltline.Editor
                         if (other.Id<team.Id) Require(Vector2.Distance(team.Position,other.Position)>4,
                             "overlapping starting positions at "+f.Yard);
                 }
+                // The entire aimed pattern must fall short of Salt Market from
+                // every protected start, even with a different faction in that seat.
+                if (game.Rules.Towns)
+                {
+                    var home=f.Sites[0];
+                    float gap=float.PositiveInfinity;
+                    for (int i=0;i<Town.BlockCount;i++)
+                    {
+                        var edge=game.Towns[2].Outline(i);
+                        for (int j=0;j<edge.Count;j++)
+                            gap=Mathf.Min(gap,Battlefield.DistanceToLine(home.Position,edge[j],edge[(j+1)%edge.Count]));
+                    }
+                    foreach (var unit in Profile.Roster)
+                        if (Profile.Battery(unit.Family))
+                            Require(gap>Skirmish.YardProtection(home)+unit.MaxRange+Skirmish.PatternRadius(unit.Family),
+                                $"{unit.Family} can cover Salt Market from protected start {f.Yard}");
+                }
                 foreach (var town in game.Towns)
                 {
                     Require(map.Routes.Reachable(teams[2].Position,town.Center,Travel.Wheel),
@@ -119,8 +136,14 @@ namespace Siltline.Editor
             {
                 Require(map.Routes.Free(town.Center,Travel.Foot),"blocked "+town.Name);
                 for (int i=0;i<Town.BlockCount;i++)
-                    Require(town.BlockAt(town.BlockCenter(i))==i && town.Contains(town.BlockCenter(i)),
-                        $"wrong block at {town.Name} {town.BlockName(i)}");
+                {
+                    var inner=town.BlockCenter(i);
+                    var outer=town.OuterPost(i);
+                    Require(town.BlockAt(inner)==i && town.Contains(inner) && town.BlockAt(outer)==i &&
+                        town.Contains(outer) && Vector2.Distance(inner,outer)>=16 &&
+                        map.Routes.Reachable(inner,outer,Travel.Foot),
+                        $"no second approach at {town.Name} {town.BlockName(i)}: {inner} / {outer}");
+                }
                 var buildings=map.Structures.FindAll(b=>town.Contains(b.Center));
                 Require(map.Layout.OpenCountry ? buildings.Count==0 : buildings.Count>=2 &&
                     buildings.Exists(b=>Vector2.Distance(b.Center,town.Center)>20),

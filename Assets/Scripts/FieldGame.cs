@@ -1749,7 +1749,7 @@ namespace Siltline
                 else if (hit.action is Action.Town or Action.TownLabel)
                 {
                     var town=Game.Towns[hit.value];
-                    Issue(town.Center,shift,town:town);
+                    Issue(town.Center,shift,town:town,outer:OuterStreets);
                 }
                 else if (hit.action==Action.Enemy)
                 {
@@ -3238,7 +3238,7 @@ namespace Siltline
         {
             Action.Enemy=>hud.EnemySite(hit.value).Position,
             Action.Structure=>Game.Structures[hit.value].Center,
-            Action.TownLabel=>Game.Towns[hit.value].Center,
+            Action.Town or Action.TownLabel=>Game.Towns[hit.value].Center,
             Action.Ground or Action.Map=>MissionPoint,
             _=>null
         };
@@ -3297,7 +3297,22 @@ namespace Siltline
             return Game.Map.Size.Clamp(destination)+offset*spacing;
         }
 
-        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default,Town town=null,Site site=null)
+        internal bool OuterStreets
+        {
+            get
+            {
+                if (!Game.Rules.Towns || Mode!=Tool.Select || Keyboard.current?.altKey.isPressed!=true) return false;
+                bool foot=false;
+                foreach (var g in Selection)
+                {
+                    if (Profile.Indirect(g.Role)) return false;
+                    foot|=g.Stats.Human;
+                }
+                return foot;
+            }
+        }
+
+        public void Issue(Vector2 destination,bool run=false,Vector2 arrival=default,Town town=null,Site site=null,bool outer=false)
         {
             if (First == null) { Notify("Select a group first"); return; }
             destination = Game.Map.Size.Clamp(destination);
@@ -3319,7 +3334,7 @@ namespace Siltline
             {
                 var unit=Selection[i];
                 int block=town!=null && !pickup && unit.Stats.Human ? town.Approach(unit,assigned,crossing) : -1;
-                var goal=block>=0 ? town.BlockCenter(block) :
+                var goal=block>=0 ? (outer ? town.OuterPost(block) : town.BlockCenter(block)) :
                     site!=null && (unit.Stats.Human || Game.Evacuating(unit)) ? Game.YardApproach(unit,site) :
                     MoveSlot(i,destination,arrival);
                 var receipt=Order(new(Request.Move,unit,flag:run){Point=goal,Heading=arrival});
@@ -3352,8 +3367,10 @@ namespace Siltline
                     site!=null && site.Side!=Game.Viewer ? "  /  Protected headquarters" :
                     pickup && Game.Viewer==1 ? "  /  Stop truck and escort inside" :
                     crossing && Game.Viewer==1 ? "  /  Cross on foot" :
-                    town!=null && Game.Rules.Towns && town.Held(Game.Viewer)==0 && (assigned&(assigned-1))==0 ?
+                    town!=null && Game.Rules.Towns && town.RequiredBlocks(Game.Viewer)>1 &&
+                    town.Held(Game.Viewer)==0 && (assigned&(assigned-1))==0 ?
                         "  /  Send a second squad" :
+                    outer ? "  /  Outer streets" :
                     runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run";
                 Notify((sent==1?First.Call:sent+" units")+" to "+(town?.Name ?? site?.Name ?? Game.Location(destination))+detail,needsFoot);
             }

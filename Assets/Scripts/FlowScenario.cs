@@ -935,6 +935,18 @@ namespace Siltline
             yield return null;
             Input();
             yield return null;
+            Input(Key.LeftAlt,Action.Town,right:true);
+            yield return null;
+            Frame(Panel.Field);
+            bool Outer(Group g)
+            {
+                int block=town.BlockAt(g.Destination);
+                return block>=0 && town.OuterPost(block)==g.Destination;
+            }
+            Check(Outer(squad) && Outer(partner) && squad.Destination!=partner.Destination,"outer street order missed its blocks");
+            PlayerCheck.Save(lens,lens.targetTexture,"TownOuterStreets");
+            Input();
+            yield return null;
             Input(click:Action.Town,right:true);
             yield return null;
             Frame(Panel.Field);
