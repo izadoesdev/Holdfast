@@ -23,6 +23,7 @@ namespace Siltline.Editor
             SteepAngles();
             RuinWatch();
             DirectedWatch();
+            TacticalWatch();
             StackedWindows();
             EntryWindows();
             LauncherWatch();
@@ -600,6 +601,70 @@ namespace Siltline.Editor
             for (int i=0;i<200 && !p.AtPost;i++) p.Step(map,++tick);
             Require(p.AtPost && p.Post==closer && p.NextCheck==tick+1 && p.Target==null && Choose(edge)<0,
                 "moved again or acquired a target from the order alone");
+        }
+
+        static void TacticalWatch()
+        {
+            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var map=game.Map;
+            var house=map.Structures.Find(b=>b.Model=="PostOffice");
+            var team=game.StageCheck(1,Role.Line,house.Door);
+            var p=team.Leader;
+            int tick=0;
+            p.Position=p.Previous=house.Door;
+            Require(p.Hold(map,house,team.LastOrder),"watch refused");
+            void Arrive(int post)
+            {
+                for (int i=0;i<300 && !p.AtPost;i++) p.Step(map,++tick);
+                Require(p.AtPost && p.Post==post && p.Position==house.Post(post) && house.Holders[post]==p &&
+                    p.Relief<0 && p.Target==null,"watch lost its claim or acquired a target from a report");
+            }
+            int old=p.Post;
+            Arrive(old);
+            var normal=house.Facing(old);
+            var along=Vector2.Perpendicular(normal);
+            if (Vector2.Dot(along,p.Aperture-house.Center)>0) along=-along;
+            var edge=p.Aperture+normal*74+along*31;
+            int Shift()
+            {
+                tick+=60;
+                p.Hear(new Sighting(90,tick,"Spotter",edge,-normal,Role.Line));
+                p.Step(map,++tick);
+                int next=p.Relief;
+                Require(next>=0 && house.Holders[next]==null && house.Holders[old]==p && !p.CanShoot &&
+                    house.Storey(next)==house.Storey(old) && (edge-house.Window(old)).sqrMagnitude>p.RangeSquared &&
+                    (edge-house.Window(next)).sqrMagnitude<=p.RangeSquared,"missed a reachable shot on the same floor");
+                p.Step(map,++tick);
+                return next;
+            }
+            Shift();
+            p.Strain=.9f;
+            p.Step(map,++tick);
+            Require(p.Pinned && p.Relief<0,"pinned guard retained a second window");
+            p.Strain=0;
+            Arrive(old);
+            Shift();
+            var group=game.Groups[team.Id];
+            Require(game.SetPosture(group,Stance.Prone) && p.Relief<0,"stance order left a reservation");
+            Arrive(old);
+            Require(game.SetPosture(group,null),"stance release refused");
+            Shift();
+            ++team.LastOrder; // The squad received a replacement before this member.
+            p.Step(map,++tick);
+            Require(p.Relief<0 && p.Hold(map,house,team.LastOrder),"superseded watch survived the order");
+            Arrive(old);
+            int next=Shift();
+            Arrive(next);
+            Require(house.Holders[old]==null,"old window remained reserved");
+
+            var contact=game.StageCheck(-1,Role.Line,edge).Leader;
+            team.People[1].Strain=.5f;
+            var before=Skirmish.LanHash.Start;
+            before.Member(p,tick);
+            Require(p.ShouldSuppress(contact,tick) && p.ShouldSuppress(contact,tick),"unstable covering decision");
+            var after=Skirmish.LanHash.Start;
+            after.Member(p,tick);
+            Require(before.Value==after.Value,"checking suppression changed the volunteer");
         }
 
         static void StackedWindows()

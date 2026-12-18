@@ -99,6 +99,12 @@ namespace Siltline
 
         internal bool CanDirectFire(Group g) => Orderable(g) && (g.Stats.Human || Profile.Armored(g.Role));
 
+        // Fire controls and stance take effect locally, route orders on receipt.
+        static void CancelWatch(Section team)
+        {
+            foreach (var member in team.People) member.CancelWatch();
+        }
+
         internal bool ShouldHoldFire(List<Group> selection)
         {
             if (selection==null) return false;
@@ -130,6 +136,7 @@ namespace Siltline
                         { compatible=true; break; }
                     if (!compatible) continue;
                 }
+                CancelWatch(team);
                 team.DirectFire(Ticks,target,hold);
                 ++accepted;
             }
@@ -158,6 +165,7 @@ namespace Siltline
                 if (CanSuppress(g))
                 {
                     var team=Team(g);
+                    CancelWatch(team);
                     if (team.HoldFire || team.ForcedTarget.HasValue) team.DirectFire(Ticks);
                     team.SuppressionOrdered=!active;
                 }
@@ -169,7 +177,9 @@ namespace Siltline
         internal bool SetPosture(Group g,Stance? posture)
         {
             if (!Orderable(g) || !g.Stats.Human) return false;
-            Team(g).OrderedStance=posture;
+            var team=Team(g);
+            CancelWatch(team);
+            team.OrderedStance=posture;
             return true;
         }
 
@@ -241,6 +251,7 @@ namespace Siltline
                 return false;
             }
             StopWork(s);
+            CancelWatch(s);
             s.LastOrder=serial;
             s.Accepted=record.Details;
             s.Mission=null;

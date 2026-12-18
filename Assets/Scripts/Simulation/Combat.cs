@@ -1724,11 +1724,12 @@ namespace Siltline
                 if (enemy.LethalHitPending) continue;
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
-                if (p.CanThrow(Ticks,d) && !p.ShouldSuppress(enemy,Ticks) && TryThrow(p,enemy)) continue;
+                bool suppressing=p.ShouldSuppress(enemy,Ticks);
+                if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
-                Shoot(p,enemy,Mathf.Sqrt(d));
+                Shoot(p,enemy,Mathf.Sqrt(d),suppressing);
             }
             MortarStep();
             foreach (var force in sides)
@@ -1929,9 +1930,9 @@ namespace Siltline
             return span<=1 ? center : center+d.World(0)/span;
         }
 
-        Shot Shoot(Person p,Person enemy,float distance)
+        Shot Shoot(Person p,Person enemy,float distance,bool? suppress=null)
         {
-            bool suppressing=p.ShouldSuppress(enemy,Ticks);
+            bool suppressing=suppress ?? p.ShouldSuppress(enemy,Ticks);
             bool heavy=Profile.Armored(p.Team.Role);
             // A tank's main gun fires one heavy round at a time, then reloads.
             bool tank=p.Team.Role==Role.Tank;
