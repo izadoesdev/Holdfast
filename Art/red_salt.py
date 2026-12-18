@@ -15,18 +15,21 @@ from hud import FIELD as OUT
 from paint import image, noise, rgb
 
 W, H = 1280, 1024
+X = np.arange(W+1,dtype="f")[None,:]
+Z = np.arange(H+1,dtype="f")[:,None]
 SPAN = W+64
 NORTH = (SPAN+H)//2
 BASES = [(160,86),(1120,938)]
 WELLS, QUARRY, MARKET, KILNS, GATE = TOWNS = [(284,266),(395,794),(640,512),(885,230),(996,758)]
 SITES = [(427,366),(610,580),(853,658)]
-MARKET_RADIUS = 57
+MARKET_CORE = 57
+MARKET_RADIUS = 150
 FLANKS = [(158,936),(1134,80)]
 APRON = 32
 
 # Freight enters at the south and north gates. The caravan road climbs from
 # well to well, meeting the quarry haulers on the pan's narrow strip of marl.
-ROADS = [
+ROUTES = [
     (4.5,[(150,-48),(150,73)]), (4.5,[(1130,1072),(1130,951)]),
     (5.7,[(-45,40),(55,58),(150,73),(214,112),(259,183),(279,232),WELLS,
           (290,299),(362,339),(438,391),(509,402),(565,465),(599,505),(618,511),
@@ -78,6 +81,43 @@ ROADS = [
     (3.3,[(677,450),(770,468),(875,522)]),
 ]
 
+# The newer quarters follow the old lots. Keep the original frontage survey
+# on ROUTES so extending a street never moves a house elsewhere on the map.
+LANES = [
+    # Salt Market: west caravan yards, north residences, east warehouses
+    # and the dyers' lanes on the south side of the pan.
+    (3.6,[(519,551),(524,522),(529,495),(560,488)]),
+    (4.2,[(565,465),(560,488),(560,524),(570,559)]),
+    (3.5,[(560,512),(581,511),(599,505)]),
+    (3.3,[(562,538),(584,543),(598,541),(609,531)]),
+    (3.7,[(635,569),(669,567),(694,562),(718,550)]),
+    (3.2,[(636,535),(635,569)]),
+    (3.4,[(667,538),(669,567)]),
+    (4.2,[(682,518),(706,513),(732,514),(752,531),(748,567),(726,563)]),
+    (3.8,[(732,514),(731,487),(731,458)]),
+    (3.8,[(680,510),(692,500),(696,478),(697,453)]),
+    (3.4,[(696,478),(731,487)]),
+    (3.8,[(565,465),(595,465),(621,461),(640,452),(677,450)]),
+    (3.3,[(621,490),(621,461)]),
+    (3.2,[(584,492),(587,465)]),
+    # West Wells: a lane between the two groves and a south farm road.
+    (3.3,[(324,308),(339,289),(342,268),(335,240),(310,221),(272,211)]),
+    (3.1,[(187,255),(209,234),(228,226),(246,231)]),
+    # Quarry: workers' terraces on the hill, haulage below the quarry face.
+    (3.4,[(322,797),(342,824),(362,828),(390,832)]),
+    (3.4,[(431,794),(433,821),(427,847),(395,860),(376,863)]),
+    (4.1,[(329,767),(341,743),(376,736),(408,736)]),
+    # Kilns: weaving quarter and a loading loop behind the furnaces.
+    (3.6,[(812,221),(812,247),(827,262),(855,262),(881,261)]),
+    (4.2,[(889,189),(910,165),(943,169),(962,209)]),
+    (3.6,[(921,230),(918,208),(915,186)]),
+    # East Gate: freight bypass, south coach road and the customs yards.
+    (4.2,[(924,753),(932,790),(963,816),(1011,811)]),
+    (3.6,[(924,753),(936,724),(958,701)]),
+    (3.4,[(1035,792),(1053,764),(1058,742),(1051,722),(1032,727)]),
+]
+ROADS = ROUTES + LANES
+
 
 def ease(t):
     t=saturate(t)
@@ -114,40 +154,133 @@ def streets(walk):
     place(QUARRY,[("Smithy",10,-10,-90),("Tenement",-10,10,90),("Ruin",-14,-9,180),
                   ("GoodsHall",22,-11,180),("Stores",13,8,0),("Stores",19,8,0)])
     # Keep the diagonal foot approaches between the four trading courts.
-    # Stalls stop at counter height in the sight grid, below their cloth.
+    # Low benches fit under the two skewed arcade rails. Leave the canopies
+    # beside the arcades so their frames clear the shop awnings.
     place(MARKET,[
-        ("GrandBazaar",-24,10,0),("SaltArcade",-10,16,5),("SaltBench",-16,18,180),
+        ("GrandBazaar",-24,10,0),("SaltArcade",-10,16,5),("RugStall",-16,18,180),
         ("RugStall",-33,4,-90),("SpiceStall",-33,8,-90),("SpiceStall",-16,6,0),
-        ("RugStall",-12,6,0),("RugStall",-7,10,0),
-        ("MerchantHouse",7,14,-90),("MerchantHouse",29,13,0),("SaltBench",34,9,0),
+        ("RugStall",-12,6,0),("SaltBench",-7,10,90),
+        ("MerchantHouse",7,14,-90),("MerchantHouse",29,13,0),("SaltBench",34,9,90),
         ("SaltBench",5,8,90),("SaltBench",11,6,0),("RugStall",15,7,0),("SpiceStall",20,7,0),
         ("RugStall",25,7,0),("SpiceStall",17,11,-90),("RugStall",21,12,-90),
-        ("SpiceStall",23,16,-90),("RugStall",12,19,0),("SpiceStall",16,19,0),
+        ("SpiceStall",23,16,-90),("RugStall",12,20,0),("SpiceStall",16,19,0),
         ("Caravanserai",25,-10,180),("SaltArcade",10,-16,185),("SaltBench",18,-5,180),
         ("RugStall",34,-4,90),("SpiceStall",16,-10,180),("RugStall",14,-6,180),
-        ("SpiceStall",7,-10,180),("RugStall",16,-18,90),
-        ("MerchantHouse",-7,-14,90),("SaltArcade",-31,-14,180),("SaltBench",-37,-12,180),
-        ("RugStall",-27,-8,180),("SpiceStall",-26,-18,-90),("SpiceStall",-16,-18,-90),
-        ("SpiceStall",-12,-19,180),("SaltBench",-17,-11,90),("SaltBench",-5,-8,-90),
+        ("SaltBench",7,-10,-90),("RugStall",16,-18,90),
+        ("MerchantHouse",-7,-14,90),("SaltArcade",-31,-14,180),("SpiceStall",-37,-12,180),
+        ("RugStall",-27,-8,180),("SpiceStall",-28,-20,0),("SpiceStall",-16,-18,-90),
+        ("SpiceStall",-12,-20,180),("SaltBench",-17,-11,90),("SaltBench",-5,-8,-90),
         ("RugStall",-17,-7,180),("SpiceStall",-13,-6,180)])
     place(KILNS,[("Mill",-11,10,0),("Smithy",11,-10,180),("LoomWorks",-19,19,90),
                  ("Granary",10,13,0),("Granary",19,13,0),("Mill",-13,-9,180)])
     place(GATE,[("PostOffice",-10,10,0),("Tenement",10,-10,180),("ClockHall",20,-9,180),
                 ("GoodsHall",-21,11,0),("Inn",21,9,0),("Stores",19,-17,180)])
-    blocks=[(*MARKET,MARKET_RADIUS,38),(*QUARRY,50,24),(*KILNS,48,24),(*WELLS,45,24),(*GATE,46,24)]
+    blocks=[(*MARKET,MARKET_CORE,38),(*QUARRY,50,24),(*KILNS,48,24),(*WELLS,45,24),(*GATE,46,24)]
     # Road houses, isolated dismantled sheds and the last stops before the pan.
     stops=[(214,112),(438,391),(157,445),(241,609),(551,616),(678,213),
            (826,346),(842,633),(1034,414),(1129,591),(1068,914),(816,858)]
     blocks.extend((x,z,28,4) for x,z in stops)
-    lots=ground.frontages(ROADS,SITES,BASES,blocks,props,[],lambda z:(-100,0),lambda x,z:walk[z,x]<8)
+    lots=ground.frontages(ROUTES,SITES,BASES,blocks,props,[],lambda z:(-100,0),lambda x,z:walk[z,x]<8)
     for model,x,z,yaw,r in lots:
         # Full-length freight sheds need a deeper lot than a house frontage.
         if model=="Hangar": model,r="Barn",radii["Barn"]
-        if hypot(x-MARKET[0],z-MARKET[1])<MARKET_RADIUS+r:
+        if hypot(x-MARKET[0],z-MARKET[1])<MARKET_CORE+r:
             model="MerchantHouse" if model=="Barn" else "SaltArcade"
             r=radii[plans[model]]
         props.append(dict(model=model,x=x,z=z,yaw=yaw,radius=r,size=1))
-    return [dict(p,model=plans.get(p["model"],p["model"])) for p in props],props
+    old_town=len(props)
+
+    # West lodging court.
+    place(MARKET,[
+        ("Inn",-90,27,90),("MerchantHouse",-89,15,-80),("MerchantHouse",-89,4,-85),
+        ("Bakery",-89,-8,-91),("SaltArcade",-70,10,1),("SaltArcade",-59,10,1),
+        ("Drapers",-49,9,7),("MerchantHouse",-54,21,178),("MerchantHouse",-66,20,165),
+        ("SaltArcade",-69,-8,-178),("SaltBench",-63,4,6),("Cistern",-98,-5,-90),
+        ("Bakery",-63,39,-10),("SaltArcade",-56,57,-6),("MerchantHouse",-72,55,-7),
+        ("GoodsHall",-90,55,-8),("Stores",-91,39,171),("Stores",-98,38,171),
+        ("SaltArcade",-106,29,79),("MerchantHouse",-106,17,83),("MerchantHouse",-105,5,87),
+        ("Drapers",-105,-6,80),("SpiceStall",-99,32,90),("RugStall",-99,23,90),
+        ("SpiceStall",-98,18,90),("RugStall",-99,13,90),("SaltBench",-98,8,90),
+        ("Ruin",-124,8,-93)])
+    # North terraces.
+    place(MARKET,[
+        ("MerchantHouse",-6,66,2),("MerchantHouse",6,66,2),("MerchantHouse",17,65,4),
+        ("Bakery",48,62,13),("SaltArcade",60,62,20),("MerchantHouse",77,61,-60),
+        ("Printworks",39,45,-170),("MerchantHouse",20,45,-86),("SaltArcade",3,32,88),
+        ("SaltArcade",39,27,49),("Tenement",55,35,24),("SaltBench",48,39,0),
+        ("SpiceStall",54,43,0),("RugStall",59,42,0),("SaltBench",33,37,94),
+        ("Cistern",8,51,-177)])
+    # East warehouse yard.
+    place(MARKET,[
+        ("SaltArcade",77,10,1),("SaltArcade",88,11,-15),("MerchantHouse",100,18,-49),
+        ("GoodsHall",125,24,103),("GoodsHall",126,40,86),("Smithy",116,61,40),
+        ("Tenement",131,9,116),("MerchantHouse",106,28,-77),("Stores",97,10,-31),
+        ("Stores",110,6,135),("Stores",92,18,-30),("MerchantHouse",63,-8,-171),
+        ("Drapers",75,-8,-178),("SaltArcade",83,-13,-88),("MerchantHouse",81,-38,-90),
+        ("MerchantHouse",69,-40,166),("Bakery",72,-19,-14),("MerchantHouse",100,-9,92),
+        ("GoodsHall",102,-23,91),("GoodsHall",103,-40,92),("Cistern",64,-19,80),
+        ("Smithy",47,-22,-100),("MerchantHouse",48,-33,-91),("Tenement",43,-50,-7),
+        ("SaltArcade",32,-43,43),("Farm",112,-57,166),("Mill",120,-39,-16),
+        ("Barn",130,-36,-19),("Barn",122,-59,164),("Ruin",91,-65,169)])
+    # South dyers' yards.
+    place(MARKET,[
+        ("SaltArcade",-29,-34,-90),("RugStall",-25,-41,180),("SpiceStall",-30,-42,180),
+        ("SaltBench",-18,-58,180),("Bakery",-38,-57,-176),("Tenement",-50,-57,-179),
+        ("MerchantHouse",-60,-61,180),("GoodsHall",-69,-73,122),("Ruin",-83,-43,-104),
+        ("SaltArcade",-6,-68,-157),("SaltArcade",7,-70,-170),("MerchantHouse",18,-71,-179),
+        ("Drapers",-11,-42,90),("MerchantHouse",-37,-22,146),("SaltBench",-40,-32,84),
+        ("Cistern",-12,-62,-152),("Stores",-60,-37,-96),("Stores",-63,-40,122)])
+    # Water carriers and farmsteads.
+    place(WELLS,[
+        ("Creamery",40,-9,178),("Farm",42,-19,-60),("Farm",33,-28,-36),
+        ("Barn",23,-35,-24),("Farm",15,-41,-18),("Mill",66,12,85),
+        ("Bakery",65,25,70),("Farm",46,21,-118),("Cistern",38,20,-125),
+        ("Cistern",31,19,-2),("Farm",-20,23,177),("Farm",-44,17,159),
+        ("Farm",-55,-13,171),("Barn",-60,-27,22),("Farm",-74,-18,170),
+        ("Barn",-57,-49,-177),("Farm",-68,-48,-158),("Cistern",-48,-31,-19),
+        ("Farm",-78,19,-38),("Lodge",-38,51,-10),("Farm",-26,57,-124),
+        ("Farm",-25,67,-125),("Barn",31,64,-23),("Farm",45,69,-20)])
+    # Hill housing, ore sheds and old pits.
+    place(QUARRY,[
+        ("Tenement",-25,26,173),("Tenement",-36,26,174),("Tenement",-47,24,163),
+        ("Inn",-58,13,122),("Tenement",-28,43,-7),("Tenement",-42,42,-7),
+        ("Bakery",-56,41,-23),("Mill",17,54,-159),("Mill",26,49,-130),
+        ("Printworks",28,34,-95),("Farm",28,22,-88),("Mill",29,12,-85),
+        ("GoodsHall",49,24,91),("Smithy",47,37,84),("Barn",43,52,66),
+        ("Ruin",-47,-45,33),("Ruin",-64,-53,-128),("GoodsHall",-45,-67,-167),
+        ("Smithy",-30,-67,-178),("Barn",0,-66,180),("Stores",-37,-45,9),
+        ("Stores",-34,-49,5),("Ruin",46,-19,-44),("Cistern",-13,-27,13)])
+    # Weavers' row and brick yards.
+    place(KILNS,[
+        ("Tenement",-31,24,-173),("Tenement",-42,25,-174),("Tenement",-53,24,165),
+        ("Drapers",-62,17,126),("Inn",-62,6,-14),("Bakery",-33,42,8),
+        ("Farm",-46,43,2),("LoomWorks",-62,42,-22),("Farm",-82,13,-81),
+        ("Mill",-82,-2,-98),("Mill",-44,-15,-90),("Barn",22,-24,-82),
+        ("Granary",24,-34,-82),("Mill",42,-28,98),
+        ("Smithy",54,-21,-36),("Mill",65,-18,-129),("GoodsHall",32,-54,180),
+        ("GoodsHall",48,-52,155),("Mill",59,-42,147),("Stores",18,-51,52),
+        ("Stores",23,-55,46),("Ruin",43,-75,173),("Barn",67,14,142),
+        ("GoodsHall",63,35,-42)])
+    # Customs houses and coach yards.
+    place(GATE,[
+        ("Tenement",64,43,12),("Tenement",53,44,10),("Drapers",41,44,6),
+        ("Bakery",25,47,-164),("Farm",28,56,122),("Printworks",50,-6,162),
+        ("Inn",70,-12,86),("MerchantHouse",69,-25,99),("Mill",61,-41,141),
+        ("SaltArcade",61,22,-168),("GoodsHall",-80,-19,-109),("GoodsHall",-72,-34,-118),
+        ("Inn",-59,-17,69),("Farm",-55,-26,61),("Barn",-39,-42,43),
+        ("Smithy",-31,-35,-32),("Farm",-60,7,-7),("Barn",-70,39,-59),
+        ("Farm",-55,54,-40),("Mill",-12,48,-172),("Stores",-46,-20,175),
+        ("Stores",-48,-16,175),("Cistern",50,-18,-86)])
+    return [dict(p,model=plans.get(p["model"],p["model"])) for p in props],props,old_town
+
+
+def blocks_alley(x,z,r):
+    u,v=x-MARKET[0],z-MARKET[1]
+    if hypot(u,v)>MARKET_RADIUS+r: return False
+    for a,b in FLANKS:
+        dx,dz=a-MARKET[0],b-MARKET[1]
+        if dx*u+dz*v>0 and abs(dx*v-dz*u)/hypot(dx,dz)<=r+1: return True
+    return False
 
 
 def survey(lots,walk):
@@ -164,12 +297,7 @@ def survey(lots,walk):
         x,z,r=p["x"],p["z"],p["radius"]
         assert margin[i]>r+.5 and walk[z,x]>r+1, ("Obstructed approach",p)
         assert all(hypot(x-a,z-b)>r+APRON for a,b in BASES+FLANKS), ("Blocked camp",p)
-        u,v=x-MARKET[0],z-MARKET[1]
-        for a,b in FLANKS:
-            if hypot(u,v)<MARKET_RADIUS+r:
-                dx,dz=a-MARKET[0],b-MARKET[1]
-                if dx*u+dz*v>0:
-                    assert abs(dx*v-dz*u)/hypot(dx,dz)>r+1, ("Blocked market alley",p)
+        assert not blocks_alley(x,z,r), ("Blocked market alley",p)
         for q in lots[:i]:
             assert hypot(q["x"]-x,q["z"]-z)>q["radius"]+r+.5, ("Overlapping lots",p,q)
     for a,b in TOWNS:
@@ -179,9 +307,8 @@ def survey(lots,walk):
         print((a,b),count,"garrisons in flag")
 
 
-def relief(lots,rng):
-    x=np.arange(W+1,dtype="f")[None,:]
-    z=np.arange(H+1,dtype="f")[:,None]
+def relief(rng):
+    x,z=X,Z
     def field(k):
         return noise(rng,W+1,H+1,k,round(k*H/W))
     # The crust follows a chain of shallow depressions, low between the
@@ -220,43 +347,52 @@ def relief(lots,rng):
     h=4.9+1.9*swell+.7*fold+.28*cut
     h+=bed*(1+.056*cut+.038*chip)+dune*(4.2+2*swell)*ease(sand)
     h+=(1.6+.08*cut-h)*ease((1.42-pan)*2.2)
-    lanes,_=ground.roadmask(SPAN,roads=ROADS,crossings=[])
+    return h,salt,dune
+
+
+def grade(h,roads,lots,town_apron):
+    lanes,_=ground.roadmask(SPAN,roads=roads,crossings=[])
     verge=distance_transform_edt(np.asarray(lanes)==0)[NORTH-H:NORTH+1,32:33+W][::-1].astype("f")
     # Cut through the narrow spurs and grade the passes, preserving the
     # exposed walls beyond the shoulders instead of smoothing the whole map.
     roadbed=gaussian_filter(h,23)
-    h+=(np.minimum(roadbed,7.5)-h)*ease((28-verge)/23)
+    h=h+(np.minimum(roadbed,7.5)-h)*ease((28-verge)/23)
     for a,b in BASES+TOWNS:
         home=(a,b) in BASES
-        apron=64 if home else 37
-        d=np.hypot(x-a,z-b)
+        apron=64 if home else town_apron
+        d=np.hypot(X-a,Z-b)
         h+=((5.5 if home else h[b,a])-h)*ease(1-(d-apron)/(58 if home else 31))
     for a,b,r in [(a,b,9) for a,b in SITES]+[(p["x"],p["z"],p["radius"]+1) for p in lots]:
         area=np.s_[b-16:b+17,a-16:a+17]
-        d=np.hypot(x[:,area[1]]-a,z[area[0]]-b)
+        d=np.hypot(X[:,area[1]]-a,Z[area[0]]-b)
         h[area]+=(h[b,a]-h[area])*ease((r+7-d)/7)
-    return np.round(h,2),verge,salt,dune
+    return np.round(h,2),verge
 
 
-def scatter(props,h,verge,salt,walk,rng):
+def scatter_mask(lots,verge):
+    clear=verge>4
+    for p in lots:
+        a,b=p["x"],p["z"]
+        area=np.s_[b-11:b+12,a-11:a+12]
+        clear[area] &= np.hypot(X[:,area[1]]-a,Z[area[0]]-b)>p["radius"]+3
+    return clear
+
+
+def scatter(lots,h,verge,salt,walk,rng):
     # Coppices survive around the two watered settlements. Elsewhere the
     # windbreaks diminish to thorn, dry bunchgrass, and loose caprock.
     rnd=Random(3207)
-    x=np.arange(W+1,dtype="f")[None,:]
-    z=np.arange(H+1,dtype="f")[:,None]
-    clear=(verge>4)&(salt<.31)
+    x,z=X,Z
+    clear=scatter_mask(lots,verge)&(salt<.31)
     for a,b in BASES+SITES+TOWNS:
         clear &= np.hypot(x-a,z-b)>(69 if (a,b) in BASES else 13)
-    for p in props:
-        a,b=p["x"],p["z"]
-        area=np.s_[b-11:b+12,a-11:a+12]
-        clear[area] &= np.hypot(x[:,area[1]]-a,z[area[0]]-b)>p["radius"]+3
     groves=np.zeros_like(h)
     for a,b,w,l in [(241,302,24,57),(322,239,34,22),(269,217,23,34),(934,779,47,16),
                     (1043,717,22,46),(662,547,23,13),(214,489,19,32),(1094,512,24,42)]:
         groves+=np.exp(-((x-a+.3*(z-b))/w)**2-((z-b)/l)**2)
     clusters=noise(rng,W+1,H+1,42,36)+noise(rng,W+1,H+1,123,97)*.62
     slope=np.hypot(*np.gradient(h))
+    props=[]
     for _ in range(46000):
         a,b=rnd.randrange(4,W-3),rnd.randrange(4,H-3)
         if not clear[b,a]: continue
@@ -281,12 +417,7 @@ def scatter(props,h,verge,salt,walk,rng):
         props.append(p)
         if model!="Tuft": clear[b-3:b+4,a-3:a+4]=False
 
-    # Reserve the extra starts after scattering to keep the same random
-    # draws for every grove outside the aprons.
-    for a,b in FLANKS:
-        d=np.hypot(x-a,z-b)
-        h+=np.round((h[b,a]-h)*ease((2*APRON-d)/APRON),2)
-        props[:]=[p for p in props if d[p["z"],p["x"]]>APRON]
+    return props
 
 
 def crust(salt,rng,unit):
@@ -303,9 +434,13 @@ def paving(tint,x,z,lane,grain,wash):
     # Worn limestone across the shared courts. Sand returns over the edges
     # and the caravan tracks wear through the flags at the crossing.
     u,v=x[0]-MARKET[0],z[:,0]-MARKET[1]
-    rows=np.ix_(abs(v)<26,abs(u)<40)
+    rows=np.ix_(abs(v)<57,abs(u)<116)
     u,v=u[rows[1]],v[rows[0]]
-    edge=np.maximum.reduce(np.broadcast_arrays(abs(u)-34,abs(v)-19,abs(u)+abs(v)-47))
+    def court(a,b,w,h,cut):
+        dx,dz=abs(u-a)-w,abs(v-b)-h
+        return np.maximum(np.maximum(dx,dz),dx+dz+cut)
+    edge=np.minimum.reduce([court(0,0,34,19,6),court(-97,15,11,21,4),court(-59,14,16,11,5),
+                            court(44,36,18,10,7),court(-28,-37,12,9,4)])
     wear=ease(.73-.24*edge+.23*wash[rows]+.13*grain[rows])*(1-.81*lane[rows])
     row=np.floor(v)
     joint=np.minimum(abs((u*.72+.5*row+.5)%1-.5),abs((v+.5)%1-.5))
@@ -417,11 +552,21 @@ def chart(plan,h,lots,props):
 
 def bake():
     walk=approaches()
-    lots,props=streets(walk)
+    lots,props,old_town=streets(walk)
     survey(lots,walk)
     rng=np.random.default_rng(8802)
-    h,verge,salt,dune=relief(lots,rng)
-    scatter(props,h,verge,salt,walk,rng)
+    terrain,salt,dune=relief(rng)
+    # Clear the new streets and camps after scattering so the same random
+    # draws still place every tree and boulder outside town.
+    h,verge=grade(terrain,ROUTES,lots[:old_town],37)
+    growth=scatter(lots[:old_town],h,verge,salt,walk,rng)
+    h,verge=grade(terrain,ROADS,lots,60)
+    clear=scatter_mask(lots[old_town:],verge)
+    for a,b in FLANKS:
+        d=np.hypot(X-a,Z-b)
+        h+=np.round((h[b,a]-h)*ease((2*APRON-d)/APRON),2)
+        clear &= d>APRON
+    props.extend(p for p in growth if clear[p["z"],p["x"]] and not blocks_alley(p["x"],p["z"],3))
     ground.export("RedSalt",BASES[0],props,SITES,ROADS,[],None,h,folder=OUT)
     plan=surface(lots,props,h,salt,dune,rng)
     chart(plan,h,lots,props)
