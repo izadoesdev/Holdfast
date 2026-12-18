@@ -1597,7 +1597,7 @@ namespace Siltline
                     {
                         if (inFrame)
                         {
-                            // One batch for all bodies. Pack wearers occupy the prefix
+                            // One buffer for all bodies. Pack wearers occupy the prefix
                             // so the bag draw can reuse the very same transforms.
                             int slot=distantCount++;
                             if (pose.Kit.Load!=FieldLoad.NoPack)
@@ -1627,8 +1627,14 @@ namespace Siltline
             if (distantCount>0)
             {
                 var batch=new RenderParams(distantPaint) { camera=camera, receiveShadows=false };
-                Graphics.RenderMeshInstanced(batch,distantPerson,0,distantPoses,distantCount);
-                if (packed>0) Graphics.RenderMeshInstanced(batch,distantPack,0,distantPoses,packed);
+                Draw(distantPerson,distantCount);
+                Draw(distantPack,packed);
+
+                void Draw(Mesh mesh,int total)
+                {
+                    for (int start=0;start<total;start+=Landscape.BatchSize)
+                        Graphics.RenderMeshInstanced(batch,mesh,0,distantPoses,Mathf.Min(Landscape.BatchSize,total-start),start);
+                }
             }
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(camera,fraction,phase,dt,picture);
