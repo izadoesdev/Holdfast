@@ -261,6 +261,23 @@ namespace Siltline.Editor
                 }
                 Debug.Log($"INCOMING {sample}: destinations {changes}, stances {poses}, stop/start {starts}, pin changes {flips}, total turn {turn:F1}, distance {walked:F1} m{trace}");
             }
+            var sentry=Walker(21,new Vector2(160,120));
+            var post=sentry.Position;
+            map.Excavate(post-Vector2.up*4,post+Vector2.up*4);
+            sentry.Step(map,1);
+            sentry.Strain=.68f;
+            int rises=0,postures=0,startsLow=0;
+            for (int t=2;t<=241;t++)
+            {
+                bool pinned=sentry.Pinned;
+                var stance=sentry.Stance;
+                if ((t-2)%6==0) sentry.Suppress(post+Vector2.right*20,.14f,t);
+                sentry.Step(map,t);
+                if (pinned!=sentry.Pinned) rises++;
+                if (stance!=sentry.Stance) postures++;
+                if (sentry.FlinchTick==t) startsLow++;
+            }
+            Debug.Log($"BANK STRAIN {sentry.Strain} {sentry.Duty} in trench {sentry.InTrench}, pin changes {rises} postures {postures} flinches {startsLow}");
             WatchGround(vale);
             Debug.Log("Shelter checks passed");
         }
