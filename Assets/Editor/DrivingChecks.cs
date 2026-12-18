@@ -111,6 +111,28 @@ namespace Siltline.Editor
             Drive(map,Role.Warden,start,goal,true);
             Drive(map,Role.IFV,start,goal,true);
             Replan(map,start-Vector2.up*24,goal-Vector2.up*24);
+            CrossCut(map,start);
+        }
+
+        static void CrossCut(Battlefield map,Vector2 start)
+        {
+            map.Routes.Trench(start-Vector2.up*8,start+Vector2.up*8);
+            var tank=new Section(0,1,Role.Tank,"Tracks",start,-1,map,4).Leader;
+            tank.Facing=Vector2.right;
+            tank.Driver=new RoadUser(tank,null);
+            var goal=start+Vector2.right*10;
+            if (!tank.Accept(map,goal,1)) throw new InvalidOperationException("Tank refused a trench crossing");
+            for (int tick=1;tick<=300 && tank.Walking;tick++)
+            {
+                map.Routes.NewTick();
+                // Creep out of the starting cell through the first retry.
+                tank.Headway=tick<=100 ? .01f : 1;
+                tank.Driver.Begin(tank.Position,tank.Facing,true,tank.RoadTarget,tank.Headway);
+                tank.Step(map,tick);
+                if (tank.Facing.x<0) throw new InvalidOperationException("Tank turned back for a cleared bend");
+            }
+            if (tank.Walking || (tank.Position-goal).sqrMagnitude>.01f)
+                throw new InvalidOperationException($"Tank stalled crossing the cut at {tank.Position}");
         }
 
         static void BackingShortcut(Vector2 start)

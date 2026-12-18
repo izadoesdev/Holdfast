@@ -2272,13 +2272,13 @@ namespace Siltline
                 // parked one: pass it too, rather than replan back behind it.
                 else if (mode==Travel.Wheel && Driver?.Behind is { Parked:true } parked)
                     PassVehicle(nav,parked.At,parked.Facing,tick);
-                // Tracks pivot in place. Still counts the first metre rolling
-                // out of that turn. Wheels can rock in gear without advancing.
-                else if (mode!=Travel.Wheel || !detourFound || tick>=detourAt+100 ||
-                    Driver is not { Still:<40 } && (!Tracked || Velocity.sqrMagnitude<.0025f))
+                else if (mode!=Travel.Wheel || !detourFound || tick>=detourAt+100 || Driver is not { Still:<40 })
                 {
-                    // A fresh waypoint cancels the reverse stroke opening the bay turn.
-                    if (!CorrectingBayTurn) Replan(map);
+                    // Replanning mid-pivot can put the cell centre just passed
+                    // back at the front of the route, forcing a second U-turn.
+                    bool pivot=mode==Travel.Wheel && Tracked && cursor>0 &&
+                        (Position-steps[cursor-1]).sqrMagnitude<1 && nav.OpenSegment(Position,steps[cursor],mode);
+                    if (!pivot && !CorrectingBayTurn) Replan(map);
                 }
                 if (!Walking || pendingFoot) return;
             }
