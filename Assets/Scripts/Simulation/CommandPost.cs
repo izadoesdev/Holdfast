@@ -580,7 +580,10 @@ namespace Siltline
             while (arrived.Count > 0)
             {
                 var entry = arrived.Pop();
+                var start=Timings.Now;
+                var kind=entry.Callback!=null ? Timings.Part.OnOrder : Timings.Part.OnReport;
                 entry.Deliver(this);
+                Timings.Lap(kind,start);
                 spare.Push(entry);
             }
             desk.Expire(now);

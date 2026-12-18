@@ -279,7 +279,9 @@ namespace Siltline
             }
             if (Health == Condition.Exhausted && (Duty == Duty.Resting || Duty == Duty.SeekingShelter) &&
                 Team.Party < 0 && (alarmUntil == 0 || Vector2.Dot(Goal-Position,danger-Position) >= 0)) return true;
+            var before=Timings.Now;
             bool accepted=Route(map, Goal, Team.Party >= 0 ? Duty.Returning : Duty.Moving);
+            Timings.Lap(Timings.Part.AcceptOrder,before);
             startingOrder=pendingFoot;
             return accepted;
         }
@@ -388,7 +390,10 @@ namespace Siltline
                     Duty=next;
                     return true;
                 }
-                if (!replanning && Borrow(map.Routes,point,next))
+                var before=Timings.Now;
+                bool borrowed=!replanning && Borrow(map.Routes,point,next);
+                Timings.Lap(Timings.Part.MarchBorrow,before);
+                if (borrowed)
                 {
                     Duty=next;
                     return true;
