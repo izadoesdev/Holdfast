@@ -215,6 +215,12 @@ namespace Siltline.Editor
             var plume=jet-at;
             var axis=plume.normalized;
             var across=Vector3.Cross(axis,Vector3.right).normalized;
+            float depth=FieldEffects.FlashDepth(across,axis*.1f,.5f);
+            Check(depth>0 && depth==FieldEffects.FlashDepth(axis*.1f,across,.5f) &&
+                FieldEffects.FlashDepth(across,axis,float.PositiveInfinity)==0 &&
+                FieldEffects.FlashDepth(across*.1f,axis*.1f,.5f)==0 &&
+                FieldEffects.FlashDepth(across*12,axis,.5f)<1,
+                "a wide flash clipped, faded through cover or requested depth on the flat particle path");
             var broad=FieldEffects.SprayEdge(plume,across,.2f);
             var end=FieldEffects.SprayEdge(plume,axis,.2f);
             var tilt=FieldEffects.SprayEdge(plume,(axis+.01f*across).normalized,.2f);
@@ -235,9 +241,15 @@ namespace Siltline.Editor
                 Check(FieldEffects.Wave.CurlOffset(fan,t+.25f,.9f).y>=FieldEffects.Wave.CurlOffset(fan,t,.9f).y,
                     "a plume fold rolled back under the smoke as it dispersed");
             }
+            var first=FieldEffects.Wave.Spray(1f/30,14);
+            var fanOut=FieldEffects.Wave.Spray(2*Skirmish.Step,14);
+            var low=FieldEffects.Wave.Spray(2*Skirmish.Step,4);
+            Check(first.stem>=fanOut.stem && first.tip<.05f && first.root<fanOut.root &&
+                Mathf.Abs(Mathf.Pow(1-low.root,4)-Mathf.Pow(1-fanOut.root,14))<.001f,
+                "the jet roots covered the opening flash or darkened with particle detail");
             Check(jet.y>early.y && jet.y<high.y && side.y<jet.y &&
                 (side-at).Ground().sqrMagnitude>(jet-at).Ground().sqrMagnitude &&
-                FieldEffects.Wave.Spray(2*Skirmish.Step)>0 && FieldEffects.Wave.Spray(9*Skirmish.Step)==0,
+                fanOut.tip>fanOut.root && FieldEffects.Wave.Spray(9*Skirmish.Step,14).tip==0,
                 "the fast spray lost its low fan or still covered the smoke after it rose");
             var drift=Head(545,out float thinning);
             var tail=Head(590,out float faint);
