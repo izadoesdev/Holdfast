@@ -1590,7 +1590,8 @@ namespace Siltline
                 if (propped)
                 {
                     float focus=watch ? 1 : Attention;
-                    float breath=inhale*(.8f+Effort*2.1f);
+                    // Braced on the elbows, exertion quickens breathing without lifting the head out of cover.
+                    float breath=inhale*(pose.Ducked && !pose.Aiming ? .65f : .8f+Effort*2.1f);
                     torso=new Vector3(Mathf.Lerp(-3,5,focus)+breath,0,person.Bias*3*(1-focus));
                     look=new Vector3(Mathf.Lerp(resting ? -12 : -6,4,focus),0,0);
                 }

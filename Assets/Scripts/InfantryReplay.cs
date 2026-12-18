@@ -1831,8 +1831,6 @@ namespace Siltline
                         $"Raised under sustained fire at {t}: {field.View.WatchPose(actor)}, strain {actor.Strain:F3}");
                 }
             }
-            // Match the three-decimal baseline, retaining the raw angle for the next comparison.
-            Debug.Log($"Pinned angle {settled.Degrees:F6} degrees");
             settled.Check("under fire",.012f,.9725f);
             float faceGap=-Battlefield.BagHalfWidth-furthest;
             Debug.Log($"Sandbag near face {faceGap:F4} m, grip drift {gripError:F4} m");
