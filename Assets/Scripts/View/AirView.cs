@@ -107,12 +107,8 @@ namespace Siltline
             if (airRequest?.State is LanOrderState.Failed or LanOrderState.Refused) PriorityMessage=true;
             airRequest=null;
             if (!InAir || AirSelection<0) return;
-            if (air.Strike!=AirStrike.Ready) AirSelection=-1;
-            else if (!Game.HasAirContact(AirSelection))
-            {
-                AirSelection=-1;
-                Notify("Contact lost",true);
-            }
+            // The live footer tracks re-entry. Reserve loss notices for an actual strike.
+            if (air.Strike!=AirStrike.Ready || !Game.HasAirContact(AirSelection)) AirSelection=-1;
         }
 
         void AirKeys(Keyboard k)

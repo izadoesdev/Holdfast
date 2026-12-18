@@ -6344,6 +6344,9 @@ namespace Siltline
             Require(field.AirSelection<0 && field.View.DisplayedAlpha(truck.Key,out _)==0 ?
                 null : "Lost contact lingered while paused");
             truck.Previous=truck.Position=game.Own.Air.Station+Vector2.left*(VehicleLibrary.DroneRadius-1);
+            yield return null;
+            Require(field.AirSelection<0 && game.HasAirContact(truck.Key) &&
+                !(field.PriorityMessage && field.Message!=null) ? null : "Returning truck kept a stale air selection or notice");
             for (int i=0;i<15;i++) field.Act(Action.AirZoom,125);
             for (int i=0;i<40;i++) yield return null;
             Require(hud.HasContactMark(truck.Key) && (rig.SoundFocus-game.Own.Air.Station).sqrMagnitude<.01f ?
