@@ -213,12 +213,19 @@ times stay the same.
 
 ### Starting company
 
-Every army starts with a main base, two six-person infantry squads and
-a loaded supply truck and an excavator. You have 100 supplies and no free people.
-The first delivery arrives after 15 seconds with six people, enough for a
-squad. Later deliveries bring three people every 45 seconds. Each load
-also brings 90 supplies and up to 360 ammo. Units, building staff and
-replacements draw from the same pool.
+With the default settings you start with 100 supplies and no free people.
+Two squads, a loaded supply truck and an excavator use four of your 12 unit
+slots. The attacking side in Breakthrough has one more squad.
+
+At 15 seconds the first truck delivers 120 supplies and six people. After
+that, a truck leaves for your base every 45 seconds. It carries 120 supplies
+and up to three people, enough to bring your reserve towards 12. Each spare
+seat holds 20 extra supplies. With 12 people already free, the next truck
+carries 180 supplies. You keep everyone already in reserve.
+
+Hover over **Delivery** to check the next load. Once the truck sets out,
+orders and refunds affect the following load. Each truck also brings up to
+360 ammo. Units, building staff and replacements share your reserves.
 
 Click **People** to recruit, **Supplies** for the supply map, **Slots** to
 open Units when the roster is enabled, or **Delivery** to see your main base.
@@ -230,7 +237,7 @@ six people. After 16 seconds the squad walks in from the map edge.
 Inspect a FOB and choose **Muster here** to switch where new recruits arrive.
 Changing bases clears the rally point. Each FOB
 handles four orders in sequence and works independently. A forward FOB adds
-three unit slots and sends teams out from its own perimeter. **G** sets
+four unit slots and sends teams out from its own perimeter. **G** sets
 a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
@@ -260,9 +267,10 @@ again for 30 seconds before refunding the order.
 The nearest idle excavator comes to build, or select a specific machine first.
 Right-click unfinished work with infantry to help. Each soldier at the site
 adds 10% speed up to 60%. Work pauses if the excavator leaves. A replacement
-costs 125 supplies and one person under **Recruit → Vehicles**.
+costs 100 supplies and one person under **Recruit → Vehicles**.
 **Base** offers a forward base, outpost,
-bunkhouse and medbay. A bunkhouse adds two unit slots. **Defence** offers
+bunkhouse and medbay. A bunkhouse adds four slots and an outpost adds one.
+**Defence** offers
 trenches, sandbags, wire and tank traps. Only trenches cost no supplies.
 The other lines cost supplies by the metre.
 
@@ -401,29 +409,31 @@ separately at the main FOB.
 ## Unit prices
 
 **Recruit** and **Support** show the full roster for your faction from the start.
-Both sides pay the same prices. The first delivery brings your default balance
-to 190 supplies, enough for a squad or a carrier. Saving all three of the
-first deliveries brings it to 370, enough for a tank.
+All factions pay the same prices. After the first delivery you can recruit
+an AT team and medics together for 185 supplies and six people. Saving the
+first two deliveries gives you 340 supplies at one minute, enough for a tank.
 
 | Unit | Supplies | People |
 |---|---:|---:|
-| Medics / Rescue crew | 80 | 3 |
+| Outpost runner | 25 | 1 |
+| Medics / Rescue crew | 65 | 3 |
+| Supply truck or Free Towns command bus | 90 | 2 |
 | Infantry / Volunteers | 100 | 6 |
-| Supply truck or Free Towns command bus | 105 | 2 |
-| Gunners / Town guard | 135 | 5 |
-| Drones / Survey crew | 135 | 2 |
-| Ambulance | 135 | 3 |
-| AT team | 140 | 3 |
-| Mortars | 160 | 3 |
-| Carrier / Utility pickup | 175 | 2 |
-| Marksmen | 185 | 2 |
-| Radio relay | 210 | 2 |
-| Infantry support vehicle | 250 | 3 |
+| Excavator | 100 | 1 |
+| Drones / Survey crew | 110 | 2 |
+| Ambulance | 110 | 3 |
+| Gunners / Town guard | 120 | 5 |
+| AT team | 120 | 3 |
+| Mortars | 145 | 3 |
+| Carrier / Utility pickup | 150 | 2 |
+| Marksmen | 160 | 2 |
+| Radio relay | 175 | 2 |
+| Infantry support vehicle | 240 | 3 |
 | Tank | 330 | 4 |
 
-Each extra convoy truck costs three people. The second truck costs 150
-supplies, the third 225 and the fourth 300. These trucks shorten the
-interval between deliveries and use no field unit slots.
+Each extra convoy truck costs three people. The second truck costs 120
+supplies, the third 180 and the fourth 240. They cut the interval to 36,
+31 and 28 seconds respectively. Convoy trucks and runners use no unit slots.
 
 ## Holding position
 
@@ -647,7 +657,7 @@ the last shot the card counts down to impact. You can still find the
 target until that shell lands or you give a new order. Hold (X) cancels the
 assignment and pauses automatic orders until you move or pick a new target.
 
-A three-person team costs 160 supplies at the selected FOB. A full crew
+A three-person team costs 145 supplies at the selected FOB. A full crew
 needs 30 seconds to set up after moving. From West Wells it can cover Salt
 Market, about 433 m away. A shell takes about 12 seconds to fly that far,
 plus time for the radio order and for the crew to turn the tube.

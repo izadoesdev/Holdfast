@@ -5,7 +5,7 @@ import { stripTypeScriptTypes } from "node:module"
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { demonstrations, intelligence } from "./ai.ts"
-import { redSalt, mapImage, guide, modes, pitch, systems, examples, groups, related, type Chapter, type SystemId } from "./guide.ts"
+import { redSalt, mapImage, opening, guide, modes, pitch, systems, examples, groups, related, type Chapter, type SystemId } from "./guide.ts"
 
 const out = join(import.meta.dirname, "../Builds/Site")
 mkdirSync(out, { recursive: true })
@@ -195,7 +195,7 @@ render("/guide/", guide.title, guide.intro, `
   <article class="lesson">
     <h1>Your first minute</h1>
     <p class="lead">${guide.intro}</p>
-    <div class="exercise">
+    <div class="exercise" data-opening='${JSON.stringify(opening)}'>
       <div class="board">
         <div class="map">
           ${mapPicture}
@@ -211,7 +211,7 @@ render("/guide/", guide.title, guide.intro, `
             <span></span>
           </div>
         </div>
-        <div class="stock" aria-live="polite" aria-atomic="true"><span>Time <b>00:00</b></span><span>Supplies <b>100</b></span><span>People free <b>0</b></span></div>
+        <div class="stock" aria-live="polite" aria-atomic="true"><span>Time <b>00:00</b></span><span>Supplies <b>${opening.start}</b></span><span>People free <b>0</b></span></div>
       </div>
       <div class="decisions">
         <ol>${steps.map((step,i)=>`<li${i ? "" : ' aria-current="step"'}>${step}</li>`).join("")}</ol>
@@ -222,10 +222,10 @@ render("/guide/", guide.title, guide.intro, `
         </div>
         <div class="stage" hidden>
           <h2>Spend your first delivery</h2>
-          <p>Both squads have orders to reach <strong class="target"></strong>. Your first truck brings 90 supplies and six people. Who gets them?</p>
+          <p>Both squads have orders to reach <strong class="target"></strong>. Your first truck brings ${opening.delivery} supplies and six people. Who gets them?</p>
           <div class="orders">
-            <button data-action="squad">Recruit a squad<small>100 supplies · 6 people</small></button>
-            <button data-action="bunkhouse">Build a bunkhouse<small>90 supplies · 2 people</small></button>
+            <button data-action="squad">Recruit a squad<small>${opening.squad} supplies · 6 people</small></button>
+            <button data-action="bunkhouse">Build a bunkhouse<small>${opening.bunkhouse} supplies · 2 people</small></button>
           </div>
         </div>
         <div class="stage" hidden>
@@ -235,7 +235,7 @@ render("/guide/", guide.title, guide.intro, `
         </div>
         <div class="stage" hidden>
           <h2>Three more people arrive</h2>
-          <p>After 45 seconds, another truck brings three people and 90 supplies. You can now afford the option you skipped.</p>
+          <p>After 45 seconds, another truck brings three people and ${opening.delivery} supplies. You can now afford the option you skipped.</p>
           <button class="band" data-action="finish"><span></span>${icon("next")}</button>
         </div>
         <div class="stage" hidden>

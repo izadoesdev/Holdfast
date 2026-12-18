@@ -13,6 +13,7 @@ export const redSalt = {
 }
 
 export const mapImage = `/media/${redSalt.id}.webp`
+export const opening = { start: 100, delivery: 120, squad: 100, bunkhouse: 60, slots: 4 }
 
 export type Chapter = {
   id: string
@@ -84,8 +85,8 @@ export const systems = [
     scene: "A loaded supply truck and a Free Towns flatbed at the delivery point.",
     notes: [
       ["At the top of the field", "Click Supplies to see the supply map or Delivery to find your main base. People opens Recruit. Slots opens Units when the roster is enabled. Inspect depot labels without changing deliveries. Right-clicks on the supply map issue no field orders."],
-      ["Deliveries", "The first truck brings 90 supplies and six people. Later deliveries bring 90 supplies and three people."],
-      ["Convoys", "Additional convoy trucks shorten the time between deliveries. The current load keeps its original arrival time."],
+      ["Deliveries", `The first truck brings ${opening.delivery} supplies and six people. Later trucks bring up to three people to refill your reserve of 12. Each empty seat adds 20 supplies, up to 180 per delivery.`],
+      ["Convoys", "Extra convoy trucks shorten the wait. Hover over Delivery to check what’s coming. Once a truck sets out, orders and refunds affect the following load."],
       ["Field supply", "Trucks choose a destination using reported shortages, cargo already on the way, priority and distance."],
       ["Missed deliveries", "A truck that returns undelivered restores its load to a surviving base and avoids that destination for a minute."],
     ],
@@ -96,7 +97,7 @@ export const systems = [
     intro: "When the radio fails, a runner can bring the stock report back.",
     notes: [
       ["Delivery priority", "Select an outpost to see which base supplies it, change its delivery priority or pause deliveries."],
-      ["Reserved positions", "Requesting a team reserves its places while people walk to the outpost."],
+      ["Reserved positions", "An outpost adds one unit slot. Hire a runner for 25 supplies and one person. The runner carries up to 60 stores and uses no unit slot."],
       ["Stock reports", "A staffed outpost reports every 30 seconds."],
       ["Supplying base", "Outposts draw supplies from the nearest base along their route back to the main base."],
     ],
@@ -116,7 +117,7 @@ export const systems = [
       ["Time and supplies", "Trenches cost time but no supplies. Active cuts share 2 m per second. Bends take longer. Sandbags, wire and tank traps cost supplies by the metre."],
       ["Work near a base", "Union builds 35% faster within 20 m of a stocked, uncontested base, depot or outpost. Trenches take the same time for everyone."],
       ["Repair or adapt", "Click an existing building to repair and fortify it or fit a service. <a href='/systems/buildings/'>Compare building options</a>."],
-      ["New forward bases", "Each opens a recruitment queue, adds three unit slots and establishes a supply road."],
+      ["New forward bases", "Each opens a recruitment queue, adds four unit slots and establishes a supply road."],
     ],
   },
   {
@@ -134,7 +135,7 @@ export const systems = [
     scene: "The Free Towns support roster with supply trucks and the command bus.",
     intro: "Additional bases let you recruit multiple squads at the same time.",
     notes: [
-      ["Reinforcements", "Recruit a squad for 100 supplies and six people. Orders reserve supplies, people and a unit slot."],
+      ["Reinforcements", `Recruit a squad for ${opening.squad} supplies and six people. Orders reserve supplies, people and a unit slot.`],
       ["Infantry", "Press <kbd>R</kbd> for Recruit. Cards 1–7 order infantry, medics, gunners, an AT team, mortars, marksmen and drones. Free Towns calls its infantry Volunteers, its medics Rescue crew, its gunners Town guard and its drone team Survey crew."],
       ["Vehicles", "Cards 1–4 order a tank, infantry support vehicle, radio relay and carrier. Free Towns uses a utility pickup in the fourth slot."],
       ["Support", "Cards 1–3 order a supply truck, ambulance and convoy truck. Free Towns can use 4 for a command bus."],
@@ -249,9 +250,9 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
     ["Cancel an order", "Cancel before dispatch to recover the supplies, people and unit slot."],
   ]],
   construction: ["Start a building project", [
-    ["Plan a site", "Place a bunkhouse in a friendly base area. Check that you have 90 supplies and two people to staff it."],
+    ["Plan a site", `Place a bunkhouse in a friendly base area. You need ${opening.bunkhouse} supplies and two people to staff it.`],
     ["Enemy nearby", "A recent enemy report can block placement. Move the plan back towards your base or secure the ground and try again."],
-    ["Place the order", "Click when the outline turns green. The bunkhouse adds two unit slots when finished."],
+    ["Place the order", `Click when the outline turns green. The excavator builds the bunkhouse and adds ${opening.slots} unit slots when finished.`],
   ]],
   buildings: ["Choose a medical facility", [
     ["Convert a house", "A medbay costs 33 supplies, needs one person and takes 55% of the normal construction work."],

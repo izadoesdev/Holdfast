@@ -182,6 +182,7 @@ if (hero) {
 
 // A worked example of Town Control with standard deliveries on Red Salt.
 function walkthrough(lesson: Element) {
+  const opening: typeof import("./guide.ts").opening = JSON.parse(lesson.getAttribute("data-opening")!)
   const towns = lesson.querySelectorAll<HTMLButtonElement>("[data-town]")
   const route = lesson.querySelector("line")!
   const stages = lesson.querySelectorAll<HTMLElement>(".stage")
@@ -207,9 +208,9 @@ function walkthrough(lesson: Element) {
     const hasSquad = (index >= 2 && squadFirst) || index === 4
     const hasBunkhouse = (index >= 2 && !squadFirst) || index === 4
     const available = first ? 0 : secondTruck ? 9 : 6
-    const total = first ? 100 : secondTruck ? 280 : 190
+    const total = opening.start + (first ? 0 : secondTruck ? 2 : 1) * opening.delivery
     clock.textContent = first ? "00:00" : secondTruck ? "01:00" : "00:15"
-    supplies.textContent = String(total - (hasSquad ? 100 : 0) - (hasBunkhouse ? 90 : 0))
+    supplies.textContent = String(total - (hasSquad ? opening.squad : 0) - (hasBunkhouse ? opening.bunkhouse : 0))
     people.textContent = String(available - (hasSquad ? 6 : 0) - (hasBunkhouse ? 2 : 0))
     lesson.querySelector<HTMLElement>(".map")!.hidden = !first
     lesson.querySelector<HTMLElement>(".allocation")!.hidden = first
@@ -249,7 +250,7 @@ function walkthrough(lesson: Element) {
         lesson.querySelector(".result")!.textContent = squadFirst ? "All six join the squad" : "Two people staff the bunkhouse"
         lesson.querySelector(".effect")!.textContent = squadFirst
           ? "Your recruits start walking in from the map edge 16 seconds later. You have nobody left to staff a bunkhouse."
-          : "The bunkhouse adds two unit slots when finished. Four people are still available. You need two more before you can recruit a full squad."
+          : `The bunkhouse adds ${opening.slots} unit slots when finished. Four people are still available. You need two more before you can recruit a full squad.`
         lesson.querySelector('[data-action="finish"] span')!.textContent = squadFirst ? "Build a bunkhouse" : "Recruit a squad"
         advance(2)
         break

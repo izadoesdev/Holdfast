@@ -291,14 +291,15 @@ Cancel automatic staffing at the outpost or medbay that requested it. Press **G*
 and click land to set a rally point for arrivals. Press **G** again to
 clear it. [Buildings and queues](README.md#building-and-recruiting).
 
-The default opening gives you 100 supplies. Once the first truck arrives you
-have 190 supplies and six people. One infantry squad uses all six people.
-An AT team leaves three people and 50 supplies. To save for a tank instead,
-let three standard deliveries arrive without spending supplies.
+The default opening gives you 100 supplies. The first truck arrives at
+15 seconds, bringing you to 220 supplies and six people. One infantry
+squad uses all six. An AT team leaves three people and 100 supplies, enough
+for medics or a supply truck. Save both deliveries to afford a tank at 1:00.
 
-A **Bunkhouse** costs 90 supplies and two people and adds two unit slots.
-Converting an existing house costs 45 supplies and one person. Each
-additional forward base adds three slots and a separate dispatch queue.
+You start with 12 unit slots. A **Bunkhouse** costs 60 supplies and two
+people and adds four slots. Converting a house costs 30 supplies and one
+person for the same capacity. A forward base adds four slots and its own
+dispatch queue. Each outpost adds one slot.
 [Compare unit prices](README.md#unit-prices).
 
 ## Reports and the radio log
@@ -335,6 +336,13 @@ Inspecting a **FOB** leaves your rally point and orders alone. Choose
 to order it. Right-click its row to
 cancel the last matching order at that base. At your main FOB, a
 **Convoy truck** shortens the interval between supply deliveries.
+
+Hover over **Delivery** to see the next load. After the first delivery,
+trucks bring up to three recruits to refill your reserve of 12. A truck
+carries 120 supplies plus 20 for each seat left empty. At 10 free people
+you get two recruits and 140 supplies. At 12 or more you get 180 supplies
+and keep everyone already waiting. Once a truck departs, recruiting or
+cancelling an order affects the following truck.
 
 At an **outpost**, choose **Runner** to hire a dedicated courier for
 25 supplies and one person. The runner uses no unit slot and leaves
@@ -443,7 +451,7 @@ Select a team and open the district map with **M** to see its reach.
   the view on the moving circle.
 
 Choose **Recruit → Infantry** and order a **Survey crew** for Free Towns
-or **Drones** for Union and Frontier. The two-person team costs 135 supplies.
+or **Drones** for Union and Frontier. The two-person team costs 110 supplies.
 
 ## Reaper Drone
 
@@ -451,7 +459,7 @@ All three factions can choose **Reaper Drone** in **Support** or press **Y**.
 The dashed circle previews the observation area. The red boundary protects the enemy’s
 starting FOB. You cannot place a station or order a strike inside it.
 **Esc** cancels placement for free. Clicking valid ground spends
-**450 supplies**, the value of five standard deliveries.
+**450 supplies**.
 
 The clock beside **Support** counts down the **30 seconds** to arrival,
 then the **90 seconds** on station. Choose **Open view** in **Support**
