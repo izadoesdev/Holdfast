@@ -365,29 +365,41 @@ namespace Siltline
             return hull.Position+normal*(edge+1.1f+row*1.5f)+Vector2.Perpendicular(normal)*(Production.Spread(file)*1.5f);
         }
 
-        bool TransportClear(Section vehicle,Vector2 point)
+        bool TransportClear(Section vehicle,Vector2 point,bool escape=false,Vector2? approach=null)
         {
-            var start=vehicle.Position;
-            if (!Map.PassableGoal(point,Travel.Foot) || !Map.Routes.OpenSegment(start,point,Travel.Foot)) return false;
-
-            // Sweep to the landing, using current poses even before the next traffic snapshot.
-            var middle=(start+point)*.5f;
-            var axis=(point-start).normalized;
+            var start=approach??vehicle.Position;
+            var roads=Map.Routes;
+            if (!Map.PassableGoal(point,Travel.Foot) || !roads.OpenSegment(start,point,Travel.Foot)) return false;
             float radius=BodyGap*.5f;
-            var half=new Vector2((point-start).magnitude*.5f+radius,radius);
-            bool Blocks(Role role,Vector2 at,Vector2 facing) =>
-                Routes.Gap(half,axis,Routes.WreckSize(role),facing,middle-at)<=0;
+            var walk=new Routes.Strip(start,point,radius,radius);
+            if (!escape)
+            {
+                if (roads.BadLanding(point) || Map.CutWeight(point)>.45f || roads.ApproachTaken(walk,null)) return false;
+                foreach (var street in roads.Streets)
+                    if (street!=vehicle.Leader.Driver && street.StreetBlocks(walk.Center,walk.Axis,walk.Half)) return false;
+            }
 
+            // Freight moves after passengers. Include the braking run and a
+            // launch from rest, using the live gear even on reversing strokes.
+            bool Blocks(Role role,Vector2 at,Vector2 facing,bool moving,bool reverse,float speed,float brake)
+            {
+                if (escape || !moving) return walk.Touches(at,facing,Routes.WreckSize(role));
+                float travel=Routes.StoppingDistance(speed,brake)+Mathf.Max(speed,Profile.Roster[(int)role].Speed)*Step;
+                var leg=facing*(reverse ? -travel : travel);
+                return walk.Touches(at+leg*.5f,facing,Routes.Sweep(role,facing,leg));
+            }
             foreach (var other in vehicles)
                 if (other.Team!=vehicle && other.HullPresent(Ticks) &&
-                    Blocks(other.Team.Role,other.Position,other.Facing)) return false;
+                    Blocks(other.Team.Role,other.Position,other.Facing,other.Mobile && other.TravelPending,
+                        other.Backing,other.Velocity.magnitude,other.ServiceBrake)) return false;
             foreach (var side in sides)
             {
                 var truck=side.Inbound;
-                if (truck.Visible && Blocks(Role.Hauler,truck.Position,truck.Direction)) return false;
+                if (truck.Visible && Blocks(Role.Hauler,truck.Position,truck.Direction,true,
+                    truck.State==Freight.Homebound,truck.Speed,VehicleLibrary.TruckBrake(1))) return false;
                 foreach (var site in side.Sites)
-                    if (!site.Lost && site.Run is { } run && (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)) &&
-                        Blocks(Role.Hauler,run.Position,run.Facing)) return false;
+                    if (!site.Lost && site.Run is { } run && (!run.Wrecked || roads.Free(run.Position,Travel.Wheel)) &&
+                        Blocks(Role.Hauler,run.Position,run.Facing,run.Moving,run.Backing,run.Speed,run.ServiceBrake)) return false;
             }
             return true;
         }
@@ -427,13 +439,20 @@ namespace Siltline
             // Try every close exit before looking farther from a wreck.
             System.Span<Vector2> free=stackalloc Vector2[count];
             int placed=0;
+            for (int pass=0;pass<(emergency ? 2 : 1);pass++)
             for (int band=0;band<(emergency ? 2 : 1);band++)
             for (int face=0;face<3;face++)
             for (int row=0;row<3;row++)
             for (int file=0;file<3;file++)
             {
                 var point=TransportPoint(vehicle,face,file,band*3+row);
-                if (!TransportClear(vehicle,point) || Taken(point)) continue;
+                // A wreck's last resort may cross a forecast lane or broken
+                // ground. Never put survivors in a current hull or on each other.
+                if (!TransportClear(vehicle,point,escape:pass!=0) || Taken(point)) continue;
+                bool occupied=false;
+                for (int i=0;i<placed;++i)
+                    if ((free[i]-point).sqrMagnitude<Battlefield.SlotGapSquared) { occupied=true; break; }
+                if (occupied) continue;
                 free[placed++]=point;
                 if (placed<count) continue;
                 int next=0;

@@ -440,6 +440,7 @@ namespace Siltline
             static float Projection(Vector2 size,Vector2 axis,Vector2 normal) =>
                 size.x*Mathf.Abs(Vector2.Dot(axis,normal))+size.y*Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(axis),normal));
 
+            if (!wrecksOnly && Map.Routes.HitsLanding(center,facing,half)) return true;
             foreach (var p in vehicles)
                 if ((!wrecksOnly || p.Health==Condition.Dead) && p.HullPresent(Ticks) &&
                     Blocks(p.Team.Role,p.Position,p.Facing)) return true;
@@ -680,6 +681,7 @@ namespace Siltline
         // is separate and has no simulated driver or cargo to lose.
         void DamageFreight(Vector2 at)
         {
+            Map.Routes.MarkImpact(at);
             foreach (var f in sides)
             {
                 foreach (var job in f.Works)

@@ -21,7 +21,7 @@ namespace Siltline
         // A trench never closes the ground to wheels. Crossing one costs a
         // vehicle about twenty-five metres of road, so it goes round an end
         // that is near and straight over a cut that is long.
-        const byte Ditch=16, Slope=32;
+        const byte Ditch=16, Slope=32, Crater=64;
         const int DitchCost=50;
         const float Clearance=.64f, WallReach=Clearance+.708f;
         const int PassageReach=3;
@@ -88,6 +88,7 @@ namespace Siltline
             WalkSlice=participants>=128 ? 640 : FootBudget;
             spent = FootSpent = 0;
             now = tick;
+            Landings.Clear();
             Largest = default;
             while (waiting.Count!=0 && FootSpent<WalkSlice)
             {
@@ -246,6 +247,31 @@ namespace Siltline
             }
             if (!added) return;
             for (int i=0;i<yardLegs.Length;i++) yardLegs[i].revision=-1;
+        }
+
+        // Blast pits exclude a dismount, but leave the road and sight grids alone.
+        internal void MarkImpact(Vector2 point)
+        {
+            float radius=BlastCharge.Grenade.Core;
+            int low=Cell(point-Vector2.one*radius), high=Cell(point+Vector2.one*radius);
+            for (int y=low/Width;y<=high/Width;++y)
+            for (int x=low%Width;x<=high%Width;++x)
+            {
+                int cell=y*Width+x;
+                if ((Center(cell)-point).sqrMagnitude>radius*radius) continue;
+                fixedMask[cell]|=Crater;
+                blocked[cell]|=Crater;
+            }
+        }
+
+        internal bool BadLanding(Vector2 p) => !Size.Inside(p) || (blocked[Cell(p)]&(Crater|Ditch))!=0;
+        internal readonly List<Vector2> Landings=new(32);
+
+        internal bool HitsLanding(Vector2 center,Vector2 axis,Vector2 half)
+        {
+            foreach (var p in Landings)
+                if (Gap(half,axis,Vector2.one*(Skirmish.BodyGap*.5f),axis,center-p)<=0) return true;
+            return false;
         }
 
         internal bool InTrench(Vector2 p) => Size.Inside(p) && (blocked[Cell(p)]&Ditch)!=0;
@@ -880,6 +906,11 @@ namespace Siltline
         internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading)
         {
             if (driver==null) return true;
+            if (Landings.Count!=0 && HitsLanding(to,heading,WreckSize(driver.Chassis)))
+            {
+                driver.Behind=null;
+                return false;
+            }
             foreach (var cab in Deliveries)
             {
                 if ((cab.Position-to).sqrMagnitude>100) continue;

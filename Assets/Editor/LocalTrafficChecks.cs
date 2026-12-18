@@ -25,6 +25,7 @@ namespace Siltline.Editor
             NarrowGate();
             NarrowLane();
             StreetPriority();
+            LandingSpace();
             InterruptedRoute();
             CornerSteps();
             PinchedWalker();
@@ -285,6 +286,39 @@ namespace Siltline.Editor
             }
             if (walker.TravelPending || walker.Position!=goal)
                 throw new InvalidOperationException("Walker stopped at the open gate: "+walker.Trace(nav));
+        }
+
+        static void LandingSpace()
+        {
+            var game=OpenRoad();
+            var roads=game.Map.Routes;
+            var carrier=game.StageCheck(1,Role.Hauler,Center);
+            carrier.Leader.Facing=Vector2.right;
+            var squad=game.StageCheck(1,Role.Line,Center+Vector2.up*18);
+            squad.Riding=carrier;
+            var turn=Center+Vector2.right*8;
+            var owner=new object();
+            roads.HoldBay(owner,Center,WheelSteer.DockSweep(Center,turn));
+            if (game.TransportDoor(carrier,Center,out _) || game.Dismount(squad,carrier,false) ||
+                squad.Riding!=carrier || roads.Landings.Count!=0)
+                throw new InvalidOperationException("A blocked landing published part of the squad");
+            roads.LeaveBay(owner);
+            if (!game.TransportDoor(carrier,Center,out var door)) throw new InvalidOperationException("No clear boarding lane");
+            int ground=roads.Revision;
+            roads.MarkImpact(door);
+            if (roads.Revision!=ground || !roads.Free(door,Travel.Foot) ||
+                game.TransportDoor(carrier,door,out var changed) && changed==door)
+                throw new InvalidOperationException("Blast pit changed navigation or retained the boarding door");
+            if (!game.Dismount(squad,carrier,false) || roads.Landings.Count!=squad.People.Length)
+                throw new InvalidOperationException("A clear flank failed to receive the whole squad");
+            foreach (var p in squad.People)
+                if (roads.BadLanding(p.Position) || !roads.HitsLanding(p.Position,Vector2.right,Vector2.one))
+                    throw new InvalidOperationException("Dismount used broken or unreserved ground");
+            roads.NewTick();
+            if (roads.Landings.Count!=0) throw new InvalidOperationException("Stale dismount reservations");
+            squad.Riding=carrier;
+            roads.HoldBay(owner,Center,WheelSteer.DockSweep(Center,turn));
+            if (!game.Dismount(squad,carrier,true)) throw new InvalidOperationException("Reserved lane trapped a wreck survivor");
         }
 
         static void StreetPriority()

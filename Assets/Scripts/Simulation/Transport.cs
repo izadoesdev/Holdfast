@@ -181,6 +181,13 @@ namespace Siltline
                 return;
             }
 
+            foreach (var p in squad.People)
+                if (p.Health!=Condition.Dead && !TransportClear(vehicle,door,approach:p.Position))
+                {
+                    Cancel("Boarding lane blocked. Reposition and try again");
+                    return;
+                }
+
             squad.MarchOrder=squad.RunOrder=squad.TrenchOrder=squad.ArrivalOrder=-1;
             squad.Overwatch=false;
             squad.Accepted=default;
@@ -197,10 +204,14 @@ namespace Siltline
             squad.NextReport=Ticks+1;
         }
 
-        bool Dismount(Section squad,Section vehicle,bool emergency)
+        internal bool Dismount(Section squad,Section vehicle,bool emergency)
         {
             System.Span<Vector2> spots=stackalloc Vector2[squad.People.Length];
             if (!ExitSpots(vehicle,squad,spots,emergency)) return false;
+            // Publish only a complete landing, before any later freight or
+            // production can take one of these positions this tick.
+            foreach (var p in squad.People)
+                if (p.Health!=Condition.Dead) Map.Routes.Landings.Add(spots[p.Slot]);
             squad.Riding=null;
             Desk(squad.Side).Units[squad.Id].Boarding=null;
             foreach (var p in squad.People)
