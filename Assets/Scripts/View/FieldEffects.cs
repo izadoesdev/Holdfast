@@ -95,7 +95,7 @@ namespace Siltline
         // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
         public readonly List<Vector3> Burning = new List<Vector3>(6);
 
-        enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Flame, Clump, Column }
+        enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Flame, Clump, Column, Settled }
 
         // Born is a game tick, so the field's effects pause and speed up with
         // the battle; the rest are seconds, metres and metres per second.
@@ -108,7 +108,6 @@ namespace Siltline
             public Kind Kind;
             public byte Turn;
             public BurstMedium Medium;
-            public bool LeaveChip;
         }
 
         readonly LandingSurface impactSurface=new();
@@ -1330,22 +1329,17 @@ namespace Siltline
                 {
                     // Two facets share a ridge that rolls across the chunk.
                     if (vertices.Count+8>60000) break;
-                    var p=b.Center;
-                    var u=b.Across;
-                    var v=b.Rise;
-                    var ridge=p+u*(.34f*b.Phase);
-                    var a=ridge+v-u*.12f;
-                    var d=ridge-v*.81f+u*.22f;
+                    var rim=new ClodRim(b.Center,b.Across,b.Rise,b.Phase);
                     var shade=b.Low*.51f;
                     shade.a=b.Low.a;
-                    vertices.Add(new(p-u-v*.19f,shade,new(.31f,.4f,0,0)));
-                    vertices.Add(new(p-u*.71f+v*.68f,b.Low,new(.33f,.62f,0,0)));
-                    vertices.Add(new(a,b.Low,new(.48f,.69f,0,0)));
-                    vertices.Add(new(d,shade,new(.54f,.32f,0,0)));
-                    vertices.Add(new(d,b.Low,new(.54f,.32f,0,0)));
-                    vertices.Add(new(a,b.High,new(.48f,.69f,0,0)));
-                    vertices.Add(new(p+u+v*.27f,b.High,new(.69f,.57f,0,0)));
-                    vertices.Add(new(p+u*.76f-v*.5f,b.Low,new(.65f,.4f,0,0)));
+                    vertices.Add(new(rim.A,shade,new(.31f,.4f,0,0)));
+                    vertices.Add(new(rim.B,b.Low,new(.33f,.62f,0,0)));
+                    vertices.Add(new(rim.C,b.Low,new(.48f,.69f,0,0)));
+                    vertices.Add(new(rim.F,shade,new(.54f,.32f,0,0)));
+                    vertices.Add(new(rim.F,b.Low,new(.54f,.32f,0,0)));
+                    vertices.Add(new(rim.C,b.High,new(.48f,.69f,0,0)));
+                    vertices.Add(new(rim.D,b.High,new(.69f,.57f,0,0)));
+                    vertices.Add(new(rim.E,b.Low,new(.65f,.4f,0,0)));
                     continue;
                 }
                 var edge=b.Radius>0 ? right*b.Radius : b.Across;
@@ -1640,6 +1634,7 @@ namespace Siltline
             m.Drag=drag;
         }
 
+        const float ClodRadius=.56f;
         // Resolve only visible loose particles. The floor at the source is a
         // launch constraint, never a horizontal plane across the whole field.
         void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f,bool tumble=false)
@@ -1648,10 +1643,8 @@ namespace Siltline
             ref var m=ref Add(tumble ? Kind.Clump : Kind.Chip,at,velocity,born,rest,size,tint);
             if (m.Life<=0) return;
             m.Fall=9.8f;
-            Land(ref m,floor,size*.56f,lifetime);
+            Land(ref m,floor,size*ClodRadius,lifetime);
             m.Life=Mathf.Min(lifetime,m.Land+(m.Bounce.Wet ? 0 : rest));
-            // Keep a scattering of the heavier pieces in the existing decal ring.
-            m.LeaveChip=tumble && size>=.12f && (m.Turn&1)==0;
         }
 
         // A spark or fragment, drawn as the streak it leaves in `trail` seconds.
@@ -1732,6 +1725,18 @@ namespace Siltline
             {
                 point=rest;
                 return !Wet && age>=Stop;
+            }
+
+            // Use the last arc. A vertical drop can skip downhill after contact.
+            internal Quaternion RestingFrame(Vector3 velocity,float fall)
+            {
+                bool bounced=Stop>Hit;
+                if (bounced) velocity=rebound;
+                velocity.y-=fall*(bounced ? Stop-Hit : Stop);
+                var side=Vector3.Cross(velocity,Normal);
+                if (side.sqrMagnitude<.0001f)
+                    side=Vector3.Cross(Mathf.Abs(Normal.x)<.9f ? Vector3.right : Vector3.forward,Normal);
+                return Quaternion.LookRotation(-Normal,side);
             }
 
             static Vector3 Arc(Vector3 at,Vector3 velocity,float fall,float t)
@@ -2667,16 +2672,58 @@ namespace Siltline
         internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => GroundPoint(map,at,map.CutWeight(at));
         static Vector3 GroundPoint(Battlefield map,Vector2 at,float cut) => at.World(map.ImpactFloor(at,cut)+.05f);
 
-        void SettledChip(in Mote m,Vector2 at)
+        // Use the same broken outline in the air and on the ground.
+        internal readonly struct ClodRim
         {
-            var along=m.Velocity.Ground().normalized*m.Size;
-            var side=Vector2.Perpendicular(along);
-            if (Vector2.Dot(side,Landscape.LightRay.Ground())>0) side=-side;
-            float split=Variation(m.Turn,3);
-            int chip=NextScar(default,GroundPoint(map,at-along-side*.19f),GroundPoint(map,at+along*.52f-side*.58f),
-                GroundPoint(map,at+along*.8f+side*.34f),GroundPoint(map,at-along*split+side*(.38f+.35f*split)));
-            scarTint[chip]=scarTint[chip+1]=Soot;
-            scarTint[chip+2]=scarTint[chip+3]=Color32.Lerp(m.Tint,new Color32(77,54,34,178),Landscape.DaylightFactor*.55f);
+            public readonly Vector3 A,B,C,D,E,F;
+
+            public ClodRim(Vector3 p,Vector3 u,Vector3 v,float phase)
+            {
+                var ridge=p+u*(.34f*phase);
+                A=p-u-v*.19f;
+                B=p-u*.71f+v*.68f;
+                C=ridge+v-u*.12f;
+                D=p+u+v*.27f;
+                E=p+u*.76f-v*.5f;
+                F=ridge-v*.81f+u*.22f;
+            }
+        }
+
+        const float SettleTime=.06f;
+
+        void SettleClod(in Mote m,Vector3 at,Color tint,bool keep,
+            float remaining=0,Vector3 across=default,Vector3 edge=default)
+        {
+            var turn=m.Bounce.RestingFrame(m.Velocity,m.Fall);
+            float set=Mathf.SmoothStep(1,0,remaining/SettleTime);
+            if (remaining>0)
+            {
+                at=Vector3.Lerp(at,Where(m,m.Land-remaining),set);
+                turn=Quaternion.Slerp(Quaternion.LookRotation(smokeForward,edge),turn,set);
+            }
+            var u=turn*Vector3.right*Mathf.Lerp(across.magnitude,m.Size,set);
+            var v=turn*Vector3.up*Mathf.Lerp(edge.magnitude,.7f*m.Size,set);
+            var height=turn*Vector3.back*(m.Size*set);
+            float phase=Turn(m.Turn+(m.Land-remaining)*(8+m.Turn)).y;
+            var rim=new ClodRim(at-height*ClodRadius,u,v,phase);
+            var peak=at+u*(.16f*phase)+height*.32f;
+            // Pair triangles in the existing ground mesh. No extra renderer
+            // or second resting sprite over the crown.
+            Face(rim.A,rim.B,rim.C);
+            Face(rim.C,rim.D,rim.E);
+            Face(rim.E,rim.F,rim.A);
+
+            void Face(Vector3 a,Vector3 b,Vector3 c)
+            {
+                float sun=Mathf.Clamp01(-Vector3.Dot(Vector3.Cross(a-peak,c-peak).normalized,Landscape.LightRay));
+                var lit=tint*(.73f+sun*Landscape.DaylightFactor);
+                var shade=lit*.58f;
+                lit.a=shade.a=tint.a;
+                if (!keep) { Quad(peak,a,b,c,lit,shade,shade,shade); return; }
+                int i=NextScar(default,peak,a,b,c);
+                scarTint[i]=lit;
+                scarTint[i+1]=scarTint[i+2]=scarTint[i+3]=shade;
+            }
         }
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
@@ -2800,12 +2847,13 @@ namespace Siltline
             else ranges.Add((n,n+count));
         }
 
+        const float ContactDustLife=.36f;
         void ContactDust(in Debris path,float after,float scale,int seed)
         {
-            if (after<0 || after>=.36f || path.Wet) return;
+            if (after<0 || after>=ContactDustLife || path.Wet) return;
             float r=scale*(.21f+after*1.4f);
             var at=path.Contact.Ground();
-            float kick=(map.Bridge(at) ? .12f : map.OnRoad(at) ? .32f : .46f)*(1-after/.36f);
+            float kick=(map.Bridge(at) ? .12f : map.OnRoad(at) ? .32f : .46f)*(1-after/ContactDustLife);
             var dust=Soil(kick);
             Volume(path.Contact+Vector3.up*(r*.25f),r*.82f,dust,dust,seed,after);
         }
@@ -2839,11 +2887,13 @@ namespace Siltline
                 ref var m=ref motes[i<0 ? i+MoteCount : i];
                 if (m.Life<=0) continue;
                 float age=(tick-m.Born)*Skirmish.Step;
-                // Settle once, even when a fast-forward skips the final bounce.
-                if (m.LeaveChip && m.Bounce.Settled(age,out var rest))
+                // Retain the heavier pieces once, even on a skipped final bounce.
+                if (m.Kind==Kind.Clump && m.Size>=.12f && (m.Turn&1)==0 && m.Bounce.Settled(age,out var rest))
                 {
-                    SettledChip(m,rest.Ground());
-                    m.LeaveChip=false;
+                    SettleClod(m,rest,m.Tint,true);
+                    m.Kind=Kind.Settled;
+                    m.Life=Mathf.Min(m.Life,m.Bounce.Hit+ContactDustLife);
+                    lastUpload=float.NegativeInfinity;
                 }
                 if (m.Kind==Kind.Drop && age>=m.Land)
                 {
@@ -2906,23 +2956,28 @@ namespace Siltline
                         Streak(tail,p,toward,width,new Color(c.r,c.g,c.b,.35f),c);
                         break;
                     }
+                    case Kind.Settled:
                     case Kind.Clump:
                     case Kind.Chip:
                     {
                         float s=Mathf.Max(m.Size,speck);
-                        if (m.Kind==Kind.Clump && m.Size>Mathf.Max(.1f,speck))
+                        if (m.Kind!=Kind.Chip && m.Size>Mathf.Max(.1f,speck))
                             ContactDust(m.Bounce,age-m.Bounce.Hit,m.Size*4,m.Turn);
+                        if (m.Kind==Kind.Settled) break;
                         if (age>m.Land) c.a*=1-(age-m.Land)/Mathf.Max(.01f,m.Life-m.Land);
                         Vector3 u,w;
                         if (age>=m.Land)
                         {
+                            if (m.Kind==Kind.Clump)
+                            {
+                                SettleClod(m,p,c,false);
+                                break;
+                            }
                             // At rest the chip lies along the slope and stays
                             // put as the camera moves, instead of facing it.
-                            var n=m.Bounce.Normal;
-                            var axis=Vector3.ProjectOnPlane(m.Velocity,n);
-                            if (axis.sqrMagnitude<.0001f) axis=Vector3.Cross(n,Vector3.forward);
-                            u=axis.normalized*s;
-                            w=Vector3.Cross(u,n)*.7f;
+                            var turn=m.Bounce.RestingFrame(m.Velocity,m.Fall);
+                            u=turn*Vector3.right*s;
+                            w=turn*Vector3.up*(.7f*s);
                             p.y-=.42f*m.Size;
                         }
                         else
@@ -2942,14 +2997,17 @@ namespace Siltline
                                 w=puffUp[m.Turn]*(s*.7f);
                             }
                         }
-                        if (m.Kind==Kind.Clump && age<m.Land)
+                        if (m.Kind==Kind.Clump)
                         {
                             var spin=Turn(m.Turn+age*(8+m.Turn));
                             var across=u*spin.x+w*(1.32f*spin.y);
                             var edge=ClodEdge(toward,across,s,spin.x);
                             var lit=c*(1+.57f*spin.x);
                             lit.a=c.a;
-                            QueueBillow(new Billow { Center=p, Across=across, Rise=edge, Low=c, High=lit, Clump=true, Phase=spin.y });
+                            if (m.Land-age<SettleTime && !m.Bounce.Wet)
+                                SettleClod(m,p,c,false,m.Land-age,across,edge);
+                            else
+                                QueueBillow(new Billow { Center=p, Across=across, Rise=edge, Low=c, High=lit, Clump=true, Phase=spin.y });
                             // A larger piece sheds a thin flake. Both follow
                             // the same fall, with a little lateral separation
                             // before the first contact. Only the solid lands.

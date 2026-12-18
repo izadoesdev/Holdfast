@@ -476,6 +476,23 @@ namespace Siltline.Editor
             var end=slope.Where(start,Vector3.zero,g,4);
             Check(end.x<start.x-.04f && Mathf.Abs(end.y-map.Bed(end.Ground())-r*Mathf.Sqrt(1.0625f))<.002f,
                 "slope did not turn the bounce downhill and support its radius");
+            var frame=slope.RestingFrame(Vector3.zero,g);
+            var downhill=frame*Vector3.right;
+            Check(downhill.x<0 && downhill.y<0 && Vector3.Dot(frame*Vector3.back,slope.Normal)>.999f,
+                "a vertical drop ignored the downhill skip or rolled into the grade");
+            foreach (var phase in new[]{-1f,0,1f})
+            {
+                var rim=new FieldEffects.ClodRim(end-slope.Normal*r,downhill*.1f,frame*Vector3.up*.07f,phase);
+                var corners=new[]{rim.A,rim.B,rim.C,rim.D,rim.E,rim.F};
+                for (int i=0;i<corners.Length;++i)
+                {
+                    var a=corners[i];
+                    var b=corners[(i+1)%corners.Length];
+                    Check(Mathf.Abs(a.y-map.Bed(a.Ground()))<.002f &&
+                        Vector3.Dot(Vector3.Cross(a-end,b-end),slope.Normal)>.001f,
+                        "a settled clod lost a face or left the ground");
+                }
+            }
             var rebound=Drop(start,Vector3.zero,(slope.Hit+slope.Stop)*.5f);
             surface.Support(rebound.Contact,r,out var normal);
             Check(rebound.Hit<slope.Stop && float.IsPositiveInfinity(rebound.Stop) && rebound.Normal==normal,
@@ -487,6 +504,7 @@ namespace Siltline.Editor
             var road=new Vector3(29.5f,3.55f,144.5f);
             var hard=Drop(road,Vector3.zero);
             Check(!hard.Wet && hard.Stop-hard.Hit>dry.Stop-dry.Hit &&
+                Vector3.Dot(hard.RestingFrame(Vector3.zero,g)*Vector3.back,Vector3.up)>.999f &&
                 Mathf.Abs(hard.Where(road,Vector3.zero,g,4).y-1.55f)<.002f,
                 "road failed to return a harder bounce than loose soil");
             var low=new Vector3(60,1,144);
