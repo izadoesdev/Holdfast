@@ -317,7 +317,7 @@ namespace Siltline
     {
         static readonly string airPrice=$"{Sortie.Price} supplies";
         static readonly string airSchedule=$"{Sortie.TravelSeconds}s travel   /   {Sortie.Seconds}s on station";
-        static readonly string airTerms=$"{airPrice}   /   {Sortie.TravelSeconds}s to arrive   /   {Sortie.Seconds}s on station   /   One strike   /   {Sortie.RefitSeconds/60} min refit";
+        static readonly string airTerms=$"{airPrice}   /   {Sortie.TravelSeconds}s to arrive   /   {Sortie.Seconds}s on station   /   One Hellfire   /   {Sortie.RefitSeconds/60} min refit";
         static readonly string airPlacement=$"Click to dispatch   /   {airPrice}   /   {Sortie.TravelSeconds}s to arrive   /   No refund   /   Esc cancels";
         static string FlightTime(int ticks) => Minutes((ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond);
 

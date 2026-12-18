@@ -11,14 +11,15 @@ namespace Siltline
     public enum Strike { Ground, Wall, Person, Armor, Pass }
 
     // The core knocks people off their feet. Fragments and pressure travel
-    // farther. A tank's HE shell is the larger charge: it throws fragments at
-    // least as far as a mortar bomb and hits much harder close in.
+    // farther. Heavier rounds hit harder close in without extending the
+    // fragment envelope beyond the air strike's friendly clearance.
     internal sealed class BlastCharge
     {
         internal static readonly BlastCharge Autocannon=new(scale:.3f,core:1.5f,fragments:2,radius:3.5f,reach:4,severity:.32f);
         internal static readonly BlastCharge Grenade=new(scale:1,core:2,fragments:5,radius:4.5f,reach:8,severity:.87f);
         internal static readonly BlastCharge Mortar=new(scale:1.4f,core:6,fragments:81,radius:40,reach:55,severity:.6f);
         internal static readonly BlastCharge Tank=new(scale:1.85f,core:7,fragments:81,radius:40,reach:55,severity:.75f,shock:280);
+        internal static readonly BlastCharge Hellfire=new(scale:2.35f,core:10,fragments:144,radius:40,reach:55,severity:1,shock:540);
 
         internal readonly float Scale,Core,Fragments,FragmentRadius,PressureRadius,Severity,Shock;
 
@@ -2360,7 +2361,7 @@ namespace Siltline
             var origin=impact;
             if (building!=null && struck!=null && muzzle.HasValue)
                 origin=Vector3.MoveTowards(impact,muzzle.Value,.1f);
-            bool overhead=charge==BlastCharge.Mortar;
+            bool overhead=charge==BlastCharge.Mortar || charge==BlastCharge.Hellfire;
             if (overhead) origin.y+=.01f;
             // Backing up along a grazing shot can clear a timber return or the next bag.
             bool onCover=struck==null && (building!=null ? muzzle.HasValue :

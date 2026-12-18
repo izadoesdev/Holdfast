@@ -1559,7 +1559,7 @@ namespace Siltline
                 var round=shells[i];
                 if (events.Launch(round.Tick) && ShowsTube(game,view,round)) Thump(camera,round);
                 if (events.Burst(round,view.RevealEnemies))
-                    Blast(camera,round.Landing,round.Explosion,BlastCharge.Mortar.Scale,BlastCharge.Mortar.PressureRadius);
+                    Blast(camera,round.Landing,round.Explosion,round.Charge.Scale,round.Charge.PressureRadius);
             }
         }
 
@@ -3174,7 +3174,7 @@ namespace Siltline
                 }
                 float age=BurstAge(shell.Explosion,game.Ticks,tick);
                 if ((!shell.Burst && !view.RevealEnemies) || age<0 || age>=FlashLife) continue;
-                Illuminate(camera,shell.Landing+Vector3.up*.8f,BlastEnergy(BlastCharge.Mortar.Scale,age));
+                Illuminate(camera,shell.Landing+Vector3.up*.8f,BlastEnergy(shell.Charge.Scale,age));
             }
         }
 
