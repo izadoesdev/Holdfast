@@ -17,7 +17,8 @@ This manual covers [Holdfast 1.3.1 for Mac](README.md#play). All four modes take
 ## Starting out
 
 Choose **Learn to play** for a guided solo battle.
-**Single player** lets you set your faction, mode, supplies and difficulty.
+**Play** starts the battle shown on the title screen. Choose **Change battle**
+(**Single player** on Mac 1.3.1) to set faction, mode, supplies and difficulty.
 Choose **Deploy** or press **Enter**. After a battle, **Enter** starts a
 rematch. **New battle** opens setup. **Local multiplayer** supports up to
 four desktop players on the same build.
@@ -39,7 +40,7 @@ Some updates also reuse installed files. If the installer reports a folder or di
 problem, fix it and choose **Install and restart** again. If the installed
 data has changed, choose **Download** for the full game.
 
-Choose **What's new** on the title screen or press **N** in **Updates**. Select a topic or use
+An **Unread** label marks new notes until you open them. Choose **What's new** on the title screen or press **N** in **Updates**. Select a topic or use
 the arrow keys to read the changes. **Esc** returns to the screen you came
 from. The notes ship with the game and are available offline.
 
@@ -64,7 +65,7 @@ Frontier and three horizontal bars mark Free Towns.
 
 ### Free Towns
 
-Choose **Single player → Free Towns** in any mode. Solo play remembers your
+Choose **Change battle → Free Towns** in any mode. Solo play remembers your
 choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
 
 In Town Control you start with two squads of Volunteers, a loaded Branik flatbed and an excavator.
@@ -943,10 +944,10 @@ to friendly units, the strike stops. Observation continues until departure.
 
 Open **Settings** on the title screen or through **Menu** in battle.
 Hover over a row for help. Changes save locally. Reset affects the current
-category. **Settings → Controls** also links to the Field guide shortcuts.
+category. **Settings → Camera & controls** also links to the Field guide shortcuts.
 
 - **Interface** adjusts battle HUD size, tooltips, radio popups and the unit roster.
-- **Camera** changes movement speed, zoom direction and zoom target. **Controls** adjusts double-click timing, box selection and Ctrl or Cmd click.
+- **Camera & controls** changes movement speed, zoom direction, zoom target, double-click timing, box selection and Ctrl or Cmd click.
 - **Gameplay** sets the starting pause, focus behavior, fast speed and fog of war.
 - **Audio** adjusts voices, effects and order sounds separately. **Video**, **Graphics** and **Effects** control display, detail and lighting.
 
@@ -1099,7 +1100,7 @@ cards. **Num** means the numeric keypad.
 | G | Field | Set a rally point with a click, or clear the current point. |
 | Z | Build | Open Base, advance to Defence, then close. |
 | R | Recruit | Open Infantry, advance to Vehicles, then Support, then close. |
-| 1-9 / 0 | Build, Recruit or Support | Choose a card by its displayed number. Use 0 only if a card shows 0. |
+| 1-9 | Build, Recruit or Support | Choose a card by its displayed number. |
 | Right-click | Recruit card | Cancel the last matching order. |
 | B / H | Build | Place a forward base or medbay. |
 | T | Build | Drag a trench or click both ends. Release on green. |
