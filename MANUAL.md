@@ -992,29 +992,29 @@ All three factions can choose **Reaper Drone** in **Support** or press **Y**.
 The dashed circle previews the observation area. The red boundary protects the enemy’s
 starting FOB. You cannot place a station or order a strike inside it.
 **Esc** cancels placement for free. Clicking valid ground spends
-**450 supplies**.
+**750 supplies**.
 
 The clock beside **Support** counts down the **30 seconds** to arrival,
 then **105 seconds** on station. Choose **Open view**
 in **Support** or press **Y** when it arrives. Each flight includes one strike.
 A direct Hellfire hit destroys even a tank.
-The blast can disable a tightly grouped
-squad in the open. Walls and vehicle wrecks can shield nearby troops.
+The blast can knock down exposed troops within 14 m and send fragments
+up to 45 m. Walls and vehicle wrecks can shield nearby troops.
 **Esc** returns to the field and **Y** reopens the picture at no extra cost.
 The clock runs in game time, including time on the field. Pausing stops it.
 **Recall** cancels the flight and any pending strike without a refund.
 After departure or recall the company must wait **two minutes** for refit.
 
-The Reaper tracks every active enemy inside its 144 m circle, including
+The Reaper tracks every active enemy within 240 m of the station, including
 troops in buildings, behind cover or in smoke. These tracks stay in the
 Reaper view. Your squads still need their own sight or radio reports.
 Wrecks appear on the feed but cannot be selected.
-**I** switches between the field picture and infrared.
+The feed opens in **infrared** each time. Press **I** to switch to optical or back.
 
 Drag with the middle mouse button or use **WASD** to pan. Scroll over
 the part of the scene you want to inspect. The wheel follows your
 zoom preference, and the **+ / −** buttons zoom around the center.
-Zoom all the way out to center the full patrol circle.
+Zoom from **1×** for the full patrol circle to **72×** for close inspection.
 **Home** or **Center** restores the original framing. Field sounds follow
 the aerial view. **Effects volume** controls the soft hum and **Unit selection**
 controls the lens click.

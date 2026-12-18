@@ -20,7 +20,7 @@ namespace Siltline
         internal float AirTick => Game.Ticks+remainder/Skirmish.Step;
         internal float AirProgress => Mathf.Clamp01((AirTick-Game.Own.Air.Arrival)/Sortie.Duration);
         // Leave a sixth of the picture above and below the orbit for the readouts.
-        const float AirClose=18, AirWide=3*VehicleLibrary.DroneRadius, StationSpan=68;
+        const float AirClose=10, AirWide=3*Sortie.Radius, StationSpan=68;
         internal float AirMagnification => AirWide/AirSpan;
         internal float AirZoomFraction => Mathf.Log(AirMagnification)/Mathf.Log(AirWide/AirClose);
         void LensSound()
@@ -61,7 +61,7 @@ namespace Siltline
             StopAirMotion();
             LensSound();
             AirSelection=-1;
-            Infrared=false;
+            Infrared=true;
             Message=null;
         }
 
@@ -211,7 +211,7 @@ namespace Siltline
                 if (airOffset.sqrMagnitude<.0001f) { airOffset=default; centering=false; }
             }
             var station=Game.Own.Air.Station;
-            airOffset=Game.Map.Size.Clamp(station+Vector2.ClampMagnitude(airOffset,VehicleLibrary.DroneRadius))-station;
+            airOffset=Game.Map.Size.Clamp(station+Vector2.ClampMagnitude(airOffset,Sortie.Radius))-station;
         }
 
         void AirShot()
@@ -315,7 +315,7 @@ namespace Siltline
         static readonly string airPrice=$"{Sortie.Price} supplies";
         static readonly string airSchedule=$"{Sortie.TravelSeconds}s travel   /   {Sortie.Seconds}s on station";
         static readonly string airTerms=$"{airPrice}   /   {Sortie.TravelSeconds}s to arrive   /   {Sortie.Seconds}s on station   /   One Hellfire   /   {Sortie.RefitSeconds/60} min refit";
-        static readonly string airPlacement=$"Click to dispatch   /   {airPrice}   /   {Sortie.TravelSeconds}s to arrive   /   No refund   /   Esc cancels";
+        static readonly string airPlacement=$"Click to dispatch   /   {Sortie.Radius:0} m radius   /   {airPrice}   /   {Sortie.TravelSeconds}s out   /   No refund   /   Esc cancels";
         static string FlightTime(int ticks) => Minutes((ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond);
 
         void SupportButton(Rect cell)

@@ -290,8 +290,12 @@ namespace Siltline.Editor
             Send(strike);
             Advance(Sortie.Delay-1);
             Require(a.Shells.Count==0 && a.Own.Air.Strike==AirStrike.Inbound,"strike landed early");
-            Advance(1);
             var squad=a.Sections(1)[^1].People;
+            var flank=squad[0].Position+Vector2.right*12;
+            var exposed=a.StageCheck(1,Role.Line,flank).Leader;
+            b.StageCheck(1,Role.Line,flank);
+            Advance(1);
+            Require(exposed.Blast.Tick==a.Ticks && exposed.Blast.Push>0,"Hellfire missed the open flank at 12 m");
             int disabled=0;
             foreach (var soldier in squad) if (!soldier.Mobile) disabled++;
             Require(a.Shells.Count==1 && a.Shells[0].Burst && b.Shells.Count==1 && b.Shells[0].Burst &&
@@ -345,18 +349,19 @@ namespace Siltline.Editor
             {
                 var game=new Skirmish(flat,rules.With(supplies:Sortie.Price));
                 Dispatch(game,station);
-                var enemy=game.StageCheck(-1,Role.Line,station+Vector2.up*80).Leader;
+                var enemy=game.StageCheck(-1,Role.Line,station+Vector2.up*200).Leader;
                 var f=game.Own;
                 var order=new BattleOrder(Request.Strike,value:enemy.Key){Ticket=f.Air.Ticket};
                 var at=enemy.Position;
-                enemy.Position=station+Vector2.up*(VehicleLibrary.DroneRadius+1);
+                Require(game.HasAirContact(enemy.Key),"Reaper missed the outer patrol area");
+                enemy.Position=station+Vector2.up*(Sortie.Radius+1);
                 game.Headquarters.Receive(new Sighting(enemy.Key,0,"Old report",at,Vector2.left,Role.Line),0);
                 game.AirContacts(1,visible);
                 Require(!visible.Exists(p=>p.Key==enemy.Key) && !order.Apply(game).Ok,"old report gave live sight");
                 enemy.Position=at;
                 Require(order.Apply(game).Ok,"returning contact still rejected");
                 if (death) enemy.Health=Condition.Dead;
-                else enemy.Position=station+Vector2.up*(VehicleLibrary.DroneRadius+1);
+                else enemy.Position=station+Vector2.up*(Sortie.Radius+1);
                 game.Tick();
                 game.AirContacts(1,visible);
                 Require(!visible.Exists(p=>p.Key==enemy.Key),"lost contact still drawn");
@@ -381,7 +386,7 @@ namespace Siltline.Editor
             }
             Require(Drawn(),"visible wreck missing");
             var spot=wreck.Position;
-            wreck.Position=station+Vector2.left*(VehicleLibrary.DroneRadius+1);
+            wreck.Position=station+Vector2.left*(Sortie.Radius+1);
             Require(!Drawn(),"wreck revealed outside view");
             wreck.Position=spot;
             Require(Drawn(),"returning wreck remained hidden");

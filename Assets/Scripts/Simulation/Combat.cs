@@ -52,7 +52,7 @@ namespace Siltline
         internal static readonly BlastCharge Grenade=new(scale:1,core:2,fragments:5,radius:4.5f,reach:8,severity:.87f);
         internal static readonly BlastCharge Mortar=new(scale:1.4f,core:6,fragments:81,radius:40,reach:55,severity:.6f);
         internal static readonly BlastCharge Tank=new(scale:1.85f,core:7,fragments:81,radius:40,reach:55,severity:.75f,shock:280);
-        internal static readonly BlastCharge Hellfire=new(scale:2.35f,core:10,fragments:144,radius:40,reach:55,severity:1,shock:540);
+        internal static readonly BlastCharge Hellfire=new(scale:3.25f,core:14,fragments:216,radius:45,reach:65,severity:1,shock:720);
 
         internal readonly float Scale,Core,Fragments,FragmentRadius,PressureRadius,Severity,Shock;
 

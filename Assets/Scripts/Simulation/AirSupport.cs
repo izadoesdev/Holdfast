@@ -8,6 +8,7 @@ namespace Siltline
     internal struct Sortie
     {
         internal const string Name="Reaper Drone";
+        internal const float Radius=VehicleLibrary.ReaperRadius;
         internal const int Price=VehicleLibrary.ReaperPrice, Seconds=VehicleLibrary.ReaperStationSeconds, Duration=Seconds*Production.TicksPerSecond;
         internal const int TravelSeconds=VehicleLibrary.ReaperTravelSeconds, Travel=TravelSeconds*Production.TicksPerSecond;
         internal const int RefitSeconds=VehicleLibrary.ReaperRefitSeconds, Refit=RefitSeconds*Production.TicksPerSecond;
@@ -19,7 +20,7 @@ namespace Siltline
         internal int Arrival => End-Duration;
         internal bool OnStation(int tick) => Active && tick>=Arrival && tick<End;
         internal bool Covers(int tick,Vector2 at) => OnStation(tick) &&
-            Look.InReach((at-Station).sqrMagnitude,VehicleLibrary.DroneRadius);
+            Look.InReach((at-Station).sqrMagnitude,Radius);
         internal int Remaining(int tick) => Mathf.Clamp(End-tick,0,Duration);
         internal int UntilReady(int tick) => Mathf.Max(0,(Active ? Arrival : ReadyAt)-tick);
     }

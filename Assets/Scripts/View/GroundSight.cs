@@ -63,10 +63,10 @@ namespace Siltline
                 height=person.Team.Stats.Eye;
             }
 
-            internal Eye(Vector2 air) : this()
+            internal Eye(Vector2 air,float radius) : this()
             {
                 At=air;
-                Radius=VehicleLibrary.DroneRadius;
+                Radius=radius;
             }
 
             internal bool Same(in Eye other) => At.Equals(other.At) && Radius==other.Radius &&
@@ -79,11 +79,11 @@ namespace Siltline
 
         Eye Observer(Skirmish game,int index)
         {
-            if (aerial) return game.Own.Air.OnStation(game.Ticks) ? new Eye(game.Own.Air.Station) : default;
+            if (aerial) return game.Own.Air.OnStation(game.Ticks) ? new Eye(game.Own.Air.Station,Sortie.Radius) : default;
             if (index<game.Drones.Count)
             {
                 var drone=game.Drones[index];
-                return game.OwnDesk.Units[drone.Id].Scouting ? new Eye(drone.DronePoint) : default;
+                return game.OwnDesk.Units[drone.Id].Scouting ? new Eye(drone.DronePoint,VehicleLibrary.DroneRadius) : default;
             }
             var p=game.People[index-game.Drones.Count];
             if (p.Team.Side!=viewer || p.Team.Isolated || !p.Mobile || p.Ducked || p.Inside && !p.WatchingPost)
@@ -230,7 +230,7 @@ namespace Siltline
                         int i=source++;
                         var eye=i<n ? eyes[nearby[i]] : Observer(game,overflow+cached+i-n);
                         if (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius)) continue;
-                        --traces;
+                        if (!aerial) --traces;
                         if (aerial || eye.Sees(map,at,hidden)) { seen=true; break; }
                     }
                     if (!seen && source<limit) break;

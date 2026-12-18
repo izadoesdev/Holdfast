@@ -2488,8 +2488,8 @@ namespace Siltline
                 game.Own.Supplies+=Sortie.Price;
                 Require(field.Order(new(Request.CallAir){Point=parade, Ticket=game.Own.Air.Ticket}).Error);
                 for (int i=0;i<Sortie.Travel;i++) game.Tick();
-                yield return Leg("air",36,() => field.Act(Action.AirView));
-                yield return Leg("infrared",36,() => field.Act(Action.Infrared));
+                yield return Leg("infrared",36,() => field.Act(Action.AirView));
+                yield return Leg("optical",36,() => field.Act(Action.Infrared));
                 field.Act(Action.RecallAir);
             }
             yield return Leg("chart",90,() => field.Act(Action.Chart));
@@ -6170,7 +6170,8 @@ namespace Siltline
                 }
             }
             var rig=field.Rig;
-            var station=game.OpenField(rig.Right,q=>q.x>150 && q.y>110 && !game.ProtectedYard(game.Own,q) &&
+            var station=game.OpenField(rig.Right,q=>(q-game.Map.Size.Center).sqrMagnitude<64*64 &&
+                !game.ProtectedYard(game.Own,q) &&
                 game.Map.ClearView(q,1.5f,q+rig.North*18,1.5f) &&
                 game.People.All(p=>(q-p.Position).sqrMagnitude>80*80),district:true);
             rig.Frame(station,72);
@@ -6261,6 +6262,7 @@ namespace Siltline
                 null : "Opening Support flight changed funds, retained the drawer or missed a paused contact");
             Require(field.View.DisplayedAlpha(wreck.Key,out _)==1 && !field.View.InSight.Contains(wreck.Key) &&
                 !hud.HasContactMark(wreck.Key) ? null : "Wreck missing or selectable");
+            Require(field.Infrared && field.View.Thermal ? null : "Reaper did not open in infrared");
             Save(lens,target,"AirWide");
             yield return CompactStation(lens,"AirWideCompact",Action.AirZoom,80,585,338);
             // Drag in empty space while paused. Both the frame and its mix
@@ -6301,6 +6303,8 @@ namespace Siltline
                 null : "Home did not restore the paused shot");
             yield return Click(mouse,hud.ControlCenter(Action.AirContact,truck.Key));
             Require(field.AirSelection==truck.Key ? null : "Contact click missed");
+            yield return PressKey(UnityEngine.InputSystem.Key.I);
+            Require(!field.View.Thermal ? null : "Reaper did not switch to optical");
             float cold=field.View.HullTintForCheck(wreck.Key);
             yield return PressKey(UnityEngine.InputSystem.Key.I);
             Require(field.View.Thermal && field.View.HullTintForCheck(wreck.Key)>cold ?
@@ -6325,9 +6329,10 @@ namespace Siltline
             feed("Return from resized air options");
             Save(lens,target,"AirInfrared");
             yield return CompactStation(lens,"AirInfraredCompact",Action.AirStrike,truck.Key,585,338);
-            for (int i=0;i<5;i++) yield return Click(mouse,hud.ControlCenter(Action.AirZoom,80));
-            for (int i=0;i<24;i++) yield return null;
-            Require(lens.orthographicSize<size*.4f && game.Ticks==start ? null : "Paused zoom changed the clock or failed");
+            for (int i=0;i<10;i++) yield return Click(mouse,hud.ControlCenter(Action.AirZoom,80));
+            for (int i=0;i<48 && field.AirZoomFraction<1;i++) yield return null;
+            Require(field.AirZoomFraction==1 && lens.orthographicSize<6 && game.Ticks==start ?
+                null : "Paused zoom missed close inspection or changed the clock");
             Require(rig.SoundSpan==2*lens.orthographicSize && rig.SoundSpan<rig.Span ? null : "Mix stayed wide at close zoom");
             Save(lens,target,"AirInfraredClose");
             yield return CompactStation(lens,"AirInfraredCloseCompact",Action.RecallAir,0,585,338);
@@ -6342,17 +6347,18 @@ namespace Siltline
             yield return PressKey(UnityEngine.InputSystem.Key.Enter);
             Require(field.AirSelection==truck.Key && !hud.HasPanelControl(Action.AirStrike,truck.Key) &&
                 game.Own.Air.Strike==AirStrike.Ready ? null : "Enter accepted an off-screen contact");
-            truck.Previous=truck.Position=station+Vector2.right*(VehicleLibrary.DroneRadius+10);
+            truck.Previous=truck.Position=station+Vector2.right*(Sortie.Radius+10);
             yield return null;
             Require(field.AirSelection<0 && field.View.DisplayedAlpha(truck.Key,out _)==0 ?
                 null : "Lost contact lingered while paused");
-            truck.Previous=truck.Position=game.Own.Air.Station+Vector2.left*(VehicleLibrary.DroneRadius-1);
+            truck.Previous=truck.Position=game.Own.Air.Station+Vector2.left*(Sortie.Radius-1);
             yield return null;
             Require(field.AirSelection<0 && game.HasAirContact(truck.Key) &&
                 !(field.PriorityMessage && field.Message!=null) ? null : "Returning truck kept a stale air selection or notice");
-            for (int i=0;i<15;i++) field.Act(Action.AirZoom,125);
-            for (int i=0;i<40;i++) yield return null;
-            Require(hud.HasContactMark(truck.Key) && (rig.SoundFocus-game.Own.Air.Station).sqrMagnitude<.01f ?
+            for (int i=0;i<22;i++) field.Act(Action.AirZoom,125);
+            for (int i=0;i<60 && field.AirMagnification>1;i++) yield return null;
+            Require(field.AirMagnification==1 && rig.SoundSpan>=3*Sortie.Radius &&
+                hud.HasContactMark(truck.Key) && (rig.SoundFocus-game.Own.Air.Station).sqrMagnitude<.01f ?
                 null : "Full Reaper view missed a contact at the edge of the station");
             Save(lens,target,"AirStation");
             truck.Previous=truck.Position=at;
@@ -6392,7 +6398,7 @@ namespace Siltline
             yield return PressKey(UnityEngine.InputSystem.Key.F1);
             Require(field.Menu==Panel.Guide ? null : "Reaper Drone guide unavailable");
             yield return PressKey(UnityEngine.InputSystem.Key.F1);
-            yield return PressKey(UnityEngine.InputSystem.Key.I);
+            Require(field.Infrared && field.View.Thermal ? null : "Reopening the Reaper kept the old optical view");
             game.StageCheck(1,Role.Hauler,station-rig.North*25);
             yield return Click(mouse,hud.ControlCenter(Action.AirContact,truck.Key));
             Require(game.StrikeError(game.Own,truck.Key,out bool warning)==null && warning &&
