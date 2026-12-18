@@ -441,11 +441,10 @@ namespace Siltline.Editor
                 }
                 Check(fight.FindAll(c => c.Say==Say.TakingFire).Count<=2,"taking fire told over and over: "+Describe(fight));
 
-                // Casualties are told by the unit with how many, and answered.
+                // Wounding an already injured member doesn't increase the reported count.
                 calm=net.Serial;
                 var casualty=squad.People.FirstOrDefault(p=>p.Mobile && p.Health==Condition.Fit);
                 Check(casualty!=null,"no fit soldier left for the casualty report: "+Describe(fight));
-                Debug.Log($"EXCHANGE at {game.Ticks}: {string.Join(", ",squad.People.Select(p=>p.Health))}, wounded {group.Wounded}, chose {casualty.Slot}, earlier {Describe(fight)}");
                 casualty.Wound(false,game.Ticks);
                 Check(casualty.Health==Condition.Injured,"failed to inflict a fresh wound");
                 Run(120);
