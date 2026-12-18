@@ -1019,15 +1019,15 @@ namespace Siltline
             yield return null;
             Frame(Panel.Field);
             PlayerCheck.Save(lens,lens.targetTexture,"TownContest");
-            Input(Key.M);
-            yield return null;
-            Input();
-            yield return null;
-            Input(click:Action.MapLayer,id:(int)MapLayer.Control);
-            yield return null;
-            Input();
-            yield return null;
-            Frame(Panel.Field);
+            IEnumerator OpenControl()
+            {
+                Input(Key.M);
+                yield return null;
+                Input();
+                yield return null;
+                yield return FieldClick(Action.MapLayer,(int)MapLayer.Control);
+            }
+            yield return OpenControl();
             Check(hud.ExpandedMap && hud.ContestedAt(contested),"control map missed contested town");
             PlayerCheck.Save(lens,lens.targetTexture,"TownControl");
             Input(click:Action.PinLayer,id:(int)MapLayer.Control);
@@ -1319,10 +1319,7 @@ namespace Siltline
             Check(market.Owner==1 && market.Income==1 && market.Scoring==0,"rear capture timer or early payment");
             Advance(1);
             Check(market.Held(1)==1 && market.Scoring==1,"one block inside friendly territory did not score");
-            Input(click:Action.MapLayer,id:(int)MapLayer.Control);
-            yield return null;
-            Input();
-            yield return null;
+            yield return OpenControl();
             Check(hud.ExpandedMap && hud.HasPanelControl(Action.PinLayer,(int)MapLayer.Control),"missing town control map");
             PlayerCheck.Save(lens,lens.targetTexture,"TownRear");
             int points=game.CompanyScore;
