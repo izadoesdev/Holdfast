@@ -197,8 +197,6 @@ namespace Siltline.Editor
                 if (walking>peakWalk.total) peakWalk=(vehicles.Battle,game.Ticks,walking,game.WalkingSample);
 #endif
                 double cpu = ns*Timings.ToMs;
-                if (game.Ticks==53844 || game.Ticks==29531)
-                    Debug.Log($"RECEPTION {game.Ticks}: {Heaviest()} {Timings.Last(Part.OnOrder):F3} orders, {Timings.Last(Part.OnReport):F3} reports, {Timings.Last(Part.AcceptOrder):F3} accept, {Timings.Last(Part.MarchBorrow):F3} borrow");
                 if (cpu <= TickMax*.75) return;
                 string what = $"tick {game.Ticks} {cpu:F2} ms: {Heaviest()}; {routes.Searches-searches} route searches over {routes.Expanded-cells} cells, largest {routes.Largest}, battle {vehicles.Battle}";
 #if UNITY_EDITOR
