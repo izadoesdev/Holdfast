@@ -939,6 +939,15 @@ namespace Siltline.Editor
             var barn=new Structure(map.Structures.Count,"Barn","Barn",house.ToWorld(new Vector2(0,-6.5f)),house.Yaw,5,map.Routes);
             var pair=new List<Structure>{house,barn};
             float ground=map.Natural(house.Center);
+            map.Structures.Add(barn);
+            var start=house.ToWorld(new Vector2(0,-10)).World(ground+7.4f);
+            var end=house.Center.World(ground+.3f);
+            var throughBoth=new Ray(start,end-start);
+            Require(FieldGame.StructureUnder(map,throughBoth,end,out _)==barn,
+                "a farther house listed first stole the barn roof");
+            var eave=house.ToWorld(new Vector2(.951f,-3));
+            var pointer=new Ray(eave.World(ground+9),Vector3.down);
+            Structure UnderEave() => FieldGame.StructureUnder(map,pointer,eave.World(ground+1),out _);
             ShotPath Drop(float x,float z)
             {
                 var at=house.ToWorld(new Vector2(x,z));
@@ -953,6 +962,7 @@ namespace Siltline.Editor
             }
 
             house.Integrity=.49f;
+            Require(UnderEave()==barn,"the missing roof still caught the pointer");
             var inside=Drop(.949f,-2);
             var edge=Drop(.95f,-2);
             var gap=Drop(.951f,-2);
@@ -963,6 +973,7 @@ namespace Siltline.Editor
                 gap.Normal==Vector3.up && Drop(.951f,-3).Wall==barn,"the torn pitch covered the room or adjacent eave");
             house.Fortification=1;
             house.Integrity=1;
+            Require(UnderEave()==house,"the repaired roof did not cover the barn again");
             var repaired=Drop(.951f,-2);
             Require(repaired.Wall==house && Mathf.Abs(repaired.Point.y-edge.Point.y)<.001f &&
                 Vector3.Dot(repaired.Normal,edge.Normal)>.999f && Drop(.951f,-3).Wall==house,
@@ -1288,11 +1299,15 @@ namespace Siltline.Editor
             var first=houses[0];
             var next=houses.Find(b=>b.Model=="GrandBazaar");
             Require(next!=null && game.Map.Routes.Reachable(next.Door,game.Map.Yard,Travel.Foot),"bazaar door cut off");
-            // Graze the padded upper corner of the rotated farmhouse and miss its lower floors.
+            // Pass above the eave, then lower the same ray onto its sloping face.
             var corner=first.ToWorld(first.Half+Vector2.one*.1f);
             var tangent=Vector2.Perpendicular(corner-first.Center).normalized.World(-1);
-            var roof=new Ray(corner.World(game.Map.Natural(first.Center)+6.8f)-tangent*40,tangent);
-            Require(FieldGame.StructureUnder(game.Map,roof)==first,"missed the upper corner of the farmhouse");
+            Structure Corner(float height)
+            {
+                var at=corner.World(game.Map.Natural(first.Center)+height);
+                return FieldGame.StructureUnder(game.Map,new Ray(at-tangent*3,tangent),at+tangent*3,out _);
+            }
+            Require(Corner(6.8f)!=first && Corner(5.82f)==first,"pointer missed the rotated eave or hit the air above it");
             game.Company.Personnel=1;
             Require(game.Fortify(first)==null && game.Adapt(next,Works.Clinic)==null,
                 "could not shore and convert separate buildings directly");
@@ -1322,7 +1337,7 @@ namespace Siltline.Editor
                 game.Fortify(next)==null,"damage blocked repair or allowed conversion");
             first.Integrity=first.PendingDamage=.002f;
             game.Tick();
-            Require(FieldGame.StructureUnder(game.Map,roof)!=first,"collapsed roof still intercepted the pointer");
+            Require(Corner(5.82f)!=first,"collapsed roof still intercepted the pointer");
             Require(game.WorkAt(first.Center)==null && game.WorkAt(next.Center)?.Type==Works.Fortify &&
                 rival.Supplies==balance && game.Personnel==1,"collapse removed the wrong job or refunded twice");
 

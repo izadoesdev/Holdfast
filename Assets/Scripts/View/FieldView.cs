@@ -427,7 +427,7 @@ namespace Siltline
             public Renderer[] Renderers;
             public bool Shown;
             public Role ModelRole;
-            public Vector3 OverviewMuzzle;
+            public Vector3 OverviewMuzzle, OverviewHip, OverviewAxis;
             public (int Stamp,Vector3 Point)[] Departures;
             public int OverviewFrame=-1;
             // An enemy figure that is dead or down: no ring, and a body fades.
@@ -685,7 +685,38 @@ namespace Siltline
                     for (int s=-1;s<=1;s+=2)
                         Box(step,Tile.Hazard,x,y+.015f,z+s*.23f,strapWidth,.34f,.044f);
                 }
+                CacheSurfaces((Works.Outpost,faction,false),ready);
                 return new Build(this,body,null);
+            }
+
+            // Finished works aren't CPU-readable. Reuse the last courses of their
+            // construction model, leaving out the temporary frame and store piles.
+            readonly Dictionary<(Works,Faction,bool),Bounds[]> surfaces=new();
+
+            void CacheSurfaces((Works,Faction,bool) key,int step)
+            {
+                if (surfaces.ContainsKey(key)) return;
+                var boxes=new List<Bounds>();
+                for (int i=0;i<courses.Count;i++)
+                {
+                    if (courses[i].on>step || courses[i].off<=step) continue;
+                    int start=i*Vertices;
+                    var box=new Bounds(points[start],Vector3.zero);
+                    for (int j=1;j<8;j++) box.Encapsulate(points[start+j]);
+                    boxes.Add(box);
+                }
+                surfaces.Add(key,boxes.ToArray());
+            }
+
+            internal Bounds[] Surfaces(Site site,Faction faction)
+            {
+                bool sign=site.Host!=null && site.Type!=Works.Outpost;
+                var key=(site.Type,faction,sign);
+                if (surfaces.TryGetValue(key,out var boxes)) return boxes;
+                ResetParts();
+                Layout(sign ? site.Plan.Model+"Sign" : site.Plan.Model,faction);
+                CacheSurfaces(key,Clad-1);
+                return surfaces[key];
             }
         }
 
@@ -1162,9 +1193,10 @@ namespace Siltline
             b.Sections.Add((filter,mesh,low,upper));
         }
 
+        const float CutSill=.58f;
         internal static Mesh CutInterior(Mesh mesh,Matrix4x4 local,string model,bool upper,bool room,int[] shell=null)
         {
-            float top=Structure.FloorFor(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : .58f);
+            float top=Structure.FloorFor(model)+(upper ? Structure.Upstairs : 0)+(room ? 1.05f : CutSill);
             var inverse=local.inverse;
             var vertices=mesh.vertices;
             var above=new bool[vertices.Length];
@@ -1567,6 +1599,8 @@ namespace Siltline
                                 slot=packed++;
                             }
                             distantPoses[slot]=DistantPose(f,pose,coordinate.y,phase,dt);
+                            f.OverviewHip=distantPoses[slot].MultiplyPoint3x4(Vector3.up*.94f);
+                            f.OverviewAxis=distantPoses[slot].MultiplyVector(Vector3.up*.71f);
                             MarkDistantMuzzle(f,distantPoses[slot]);
                         }
                         else f.DisplayPoint=coordinate;
@@ -2169,8 +2203,7 @@ namespace Siltline
             return hull.center+d;
         }
 
-        // The pointer and both live reticles use the same local box. The pose
-        // can still be lowering or rising after the simulation changes stance.
+        // Both reticles stay centred even when the pointer touches an extremity.
         internal bool TargetBounds(int key,out Transform body,out Bounds bounds)
         {
             body=null;
@@ -2178,18 +2211,291 @@ namespace Siltline
             if (!InSight.Contains(key) || !sightings.TryGetValue(key,out var f) ||
                 !f.Shown || f.Down || f.Opacity<=0 || f.CarryHidden) return false;
             body=f.Body;
-            if (f.Vehicle!=null) bounds=f.Vehicle.Hull;
-            else
-            {
-                float crouch=f.WindowBlend ? 1-f.Standing :
-                    (LevelTake(f.ClipName) ? f.Depth : Depth(f.ClipName))/KneeDepth;
-                float height=Mathf.Lerp(Mathf.Lerp(1.8f,1.23f,crouch),.55f,f.Flat);
-                // The rig faces -Z. A prone body extends further behind the hip.
-                float front=Mathf.Lerp(.37f,Skirmish.ProneFront,f.Flat);
-                float rear=Mathf.Lerp(.37f,Skirmish.ProneRear,f.Flat);
-                bounds.SetMinMax(new Vector3(-.37f,0,-front),new Vector3(.37f,height,rear));
-            }
+            bounds=TargetBounds(f);
             return true;
+        }
+
+        static Bounds TargetBounds(Figure f)
+        {
+            if (f.Vehicle!=null) return f.Vehicle.Hull;
+            float crouch=f.WindowBlend ? 1-f.Standing :
+                (LevelTake(f.ClipName) ? f.Depth : Depth(f.ClipName))/KneeDepth;
+            float height=Mathf.Lerp(Mathf.Lerp(1.8f,1.23f,crouch),.55f,f.Flat);
+            // The rig faces -Z. A prone body extends further behind the hip.
+            float front=Mathf.Lerp(.37f,Skirmish.ProneFront,f.Flat);
+            float rear=Mathf.Lerp(.37f,Skirmish.ProneRear,f.Flat);
+            var box=new Bounds();
+            box.SetMinMax(new Vector3(-.37f,0,-front),new Vector3(.37f,height,rear));
+            return box;
+        }
+
+        // Compare all faces in metres along the camera ray, including models
+        // that are compressed across the ground but retain their full height.
+        static Ray LocalRay(Ray ray,Transform frame,out float scale)
+        {
+            var local=frame.worldToLocalMatrix;
+            var direction=local.MultiplyVector(ray.direction);
+            scale=direction.magnitude;
+            return new Ray(local.MultiplyPoint3x4(ray.origin),direction);
+        }
+
+        static float GapSquared(Ray ray,Vector3 point) => Vector3.Cross(point-ray.origin,ray.direction).sqrMagnitude;
+
+        static bool NearRay(Figure f,Ray ray,float margin=0)
+        {
+            float reach=(f.Vehicle==null ? 2.6f : 10)+margin;
+            return GapSquared(ray,f.DisplayPoint)<=reach*reach;
+        }
+
+        static float VehicleDepth(VehicleRig rig,Ray ray,out Vector3 nearest)
+        {
+            float depth=float.PositiveInfinity,gap=float.PositiveInfinity;
+            Vector3 near=default;
+            void Face(Transform frame,Bounds box)
+            {
+                var local=LocalRay(ray,frame,out float scale);
+                if (box.IntersectRay(local,out float hit)) depth=Mathf.Min(depth,hit/scale);
+                if (depth<float.PositiveInfinity) return;
+                var point=frame.TransformPoint(box.center);
+                float d=GapSquared(ray,point);
+                if (d<gap) { gap=d; near=point; }
+            }
+            void Part(Transform frame)
+            {
+                if (frame && frame.gameObject.activeSelf && frame.TryGetComponent<MeshFilter>(out var filter))
+                    Face(frame,filter.sharedMesh.bounds);
+            }
+            foreach (var (box,frame) in rig.Plates)
+            {
+                if (frame==rig.Cargo && !frame.gameObject.activeSelf) continue;
+                // The two outboard track plates span the gaps between tyres.
+                if (rig.Wheels.Length>0 && frame==rig.Body && Mathf.Abs(box.center.x)>box.extents.x) continue;
+                Face(frame,box);
+            }
+            foreach (var wheel in rig.Wheels) Part(wheel);
+            Part(rig.Cradle);
+            Part(rig.Emitter);
+            Part(rig.Canopy);
+            Part(rig.Gate);
+            Part(rig.LeftDoor);
+            Part(rig.RightDoor);
+            nearest=near;
+            return depth;
+        }
+
+        // A capsule is a line of spheres. Find the first sphere face along
+        // the ray, clamping its centre to the two joints for rounded ends.
+        static float CapsuleDepth(Ray ray,Vector3 a,Vector3 b,float radius,out Vector3 closest)
+        {
+            var axis=b-a;
+            var offset=a-ray.origin;
+            var side=Vector3.Cross(offset,ray.direction);
+            var span=Vector3.Cross(axis,ray.direction);
+            float along=Vector3.Dot(axis,ray.direction);
+            float t=along<0 ? 1 : 0;
+            closest=t==0 ? a : b;
+            if (span.sqrMagnitude>1e-8f)
+            {
+                float mid=-Vector3.Dot(side,span)/span.sqrMagnitude;
+                closest=Vector3.Lerp(a,b,mid);
+                float chord=radius*radius-(side+span*mid).sqrMagnitude;
+                if (chord<0) return float.PositiveInfinity;
+                t=Mathf.Clamp01(mid-along*Mathf.Sqrt(chord/(span.sqrMagnitude*axis.sqrMagnitude)));
+            }
+            float gap=radius*radius-(side+span*t).sqrMagnitude;
+            return gap<0 ? float.PositiveInfinity : Vector3.Dot(offset,ray.direction)+along*t-Mathf.Sqrt(gap);
+        }
+
+        float FigureDepth(Figure f,Ray ray,out Vector3 nearest)
+        {
+            if (!f.Shown)
+                return CapsuleDepth(ray,f.OverviewHip-f.OverviewAxis,f.OverviewHip+f.OverviewAxis,.21f*f.Stature,out nearest);
+            if (f.Vehicle!=null) return VehicleDepth(f.Vehicle,ray,out nearest);
+            nearest=f.DisplayPoint;
+            if (f.Upper==null) BindJoints(f);
+            if (!f.Upper.Valid || !f.Left.Valid || !f.Right.Valid) return float.PositiveInfinity;
+            var bones=f.Upper.Bones;
+            float depth=float.PositiveInfinity,gap=float.PositiveInfinity;
+            Vector3 near=default;
+            void Segment(Vector3 a,Vector3 b,float radius)
+            {
+                depth=Mathf.Min(depth,CapsuleDepth(ray,a,b,radius*f.Stature,out var point));
+                if (depth<float.PositiveInfinity) return;
+                float d=GapSquared(ray,point);
+                if (d<gap) { gap=d; near=point; }
+            }
+            void Side(Leg leg,int arm)
+            {
+                Segment(leg.hip.position,leg.knee.position,.115f);
+                Segment(leg.knee.position,leg.boot.position,.093f);
+                if (leg.toe) Segment(leg.boot.position,leg.toe.position,.09f);
+                Segment(bones[arm].position,bones[arm+1].position,.09f);
+                Segment(bones[arm+1].position,Palm(bones,arm),.077f);
+            }
+            Segment(bones[0].parent.position,bones[1].position,.215f);
+            Segment(bones[5].position,bones[9].position,.12f);
+            Segment(bones[2].position,bones[3].TransformPoint(Vector3.up*.135f),.145f);
+            if (f.Person.Load!=FieldLoad.NoPack)
+                Segment(bones[1].position,bones[1].TransformPoint(Vector3.forward*.21f),.175f);
+            Side(f.Left,5);
+            Side(f.Right,9);
+            if (InfantryMuzzle(f,out var muzzle)) Segment(bones[^1].position,muzzle,.046f);
+            nearest=near;
+            return depth;
+        }
+
+        (Structure house,Site site,float depth) SceneryAt(Ray ray,Vector3 end)
+        {
+            var map=game.Map;
+            var house=FieldGame.StructureUnder(map,ray,end,out float depth);
+            // Keep the roof's hover area stable while it fades. Only the
+            // remaining wall and floor should hide people in the cutaway.
+            if (house is { CanAdapt:true } && house.Id<buildings.Count && buildings[house.Id] is { Open:>.5f } b)
+            {
+                float top=map.Natural(house.Center)+house.Floor;
+                if (b.Inspecting) top+=CutSill+(b.Lowered ? 0 : Structure.Upstairs);
+                else top+=b.Cut>.5f ? Structure.Upstairs : house.Overhead;
+                float start=(top-ray.origin.y)/ray.direction.y;
+                if (start>depth)
+                {
+                    depth=float.PositiveInfinity;
+                    if (top>end.y)
+                    {
+                        var lower=ShotPath.First(map,ray.GetPoint(start),end);
+                        if (lower.Blocked) depth=Vector3.Dot(lower.Point-ray.origin,ray.direction);
+                    }
+                }
+            }
+
+            Site site=null;
+            float limit=Vector3.Dot(end-ray.origin,ray.direction);
+            for (int i=0;i<game.Armies.Count;i++)
+            {
+                var owner=game.Armies[i];
+                var bodies=siteBodies[i];
+                if (bodies==null) continue;
+                for (int j=0;j<bodies.Count;j++)
+                {
+                    var s=owner.Sites[j];
+                    bool station=s.Type==Works.Outpost;
+                    if (station ? s.Host.Collapsed : !bodies[j] || ruined.Contains(s) || !ShowsSite(s)) continue;
+                    if (GapSquared(ray,s.Position.World(map.Natural(s.Position)))>14*14) continue;
+                    var body=station ? buildings[s.Host.Id].Body : bodies[j];
+                    var local=LocalRay(ray,body,out float scale);
+                    foreach (var box in kit.Surfaces(s,owner.Faction))
+                    {
+                        if (!box.IntersectRay(local,out float hit) || hit/scale>=depth || hit/scale>limit) continue;
+                        depth=hit/scale;
+                        house=s.Host;
+                        site=owner==game.Own && !s.Lost ? s : null;
+                    }
+                }
+            }
+            // The open centre of a nest or trench ring belongs to the post.
+            if (house==null && site==null && float.IsPositiveInfinity(depth))
+                foreach (var s in map.ShotCandidates(end.Ground(),end.Ground()))
+                    if (!s.Collapsed && (s.Model=="Ruin" && s.Contains(end.Ground()) ||
+                        s.Model is ("MGNest" or "Outpost") && (s.Center-end.Ground()).sqrMagnitude<=s.Half.x*s.Half.x))
+                    { house=s; break; }
+            return (house,site,depth);
+        }
+
+        bool Displayed(Figure f) => !f.CarryHidden && f.Opacity>0 &&
+            (f.Shown && f.Placed || f.Distant.NextPass==wearPass+1);
+
+        static Vector3 BodyCenter(Figure f) =>
+            f.Shown ? f.Body.TransformPoint(TargetBounds(f).center) : f.OverviewHip;
+
+        internal (Group group,int member,int? enemy,Structure house,Site site,Structure cutaway) Pick(FieldGame play,Vector2 screen,
+            bool actors=true,bool assist=true)
+        {
+            var lens=play.Rig.Lens;
+            if (!lens.pixelRect.Contains(screen)) return default;
+            var ray=lens.ScreenPointToRay(screen);
+            var ground=play.Rig.Intersect(screen);
+            // Stop just above the surface already found by the camera. Only
+            // an intervening solid should suppress assistance on open ground.
+            var end=ground.World(game.Map.Elevation(ground))-ray.direction*.005f;
+            var (house,site,depth)=SceneryAt(ray,end);
+            if (!actors) return (null,-1,null,house,site,null);
+            float pixel=play.Display.Scale*play.Rig.Span/lens.pixelHeight;
+            float groundDepth=Vector3.Dot(end-ray.origin,ray.direction);
+            float bestGap=float.PositiveInfinity;
+            Vector2 snap=default;
+            Structure room=house;
+            Group unit=null;
+            int member=-1;
+            int? enemy=null;
+            for (int i=0;i<groups.Count;i++)
+            {
+                var g=game.OwnGroups[i];
+                bool selectable=play.Display.CanMark(g);
+                for (int m=0;m<g.Reports.Length;m++)
+                {
+                    var f=groups[i][m];
+                    if (selectable && g.Reports[m].OnField || f.Vehicle is { WreckTick:>=0 }) Test(f,g,m);
+                }
+            }
+            for (int i=0;i<visible.Count;i++)
+            {
+                int key=visible[i].Key;
+                if (sightings.TryGetValue(key,out var f) && (InSight.Contains(key) || f.Down)) Test(f,null,i);
+            }
+            // A near miss never competes with a direct hit. Cast again at the
+            // closest visible joint so cover and foreground units still win.
+            if (float.IsPositiveInfinity(depth) && bestGap<float.PositiveInfinity)
+            {
+                var tap=Pick(play,snap,assist:false);
+                if (tap.group!=null || tap.enemy!=null) return tap;
+            }
+            return (unit,member,enemy,house,site,room);
+
+            void Test(Figure f,Group group,int index)
+            {
+                if (!Displayed(f)) return;
+                float radius=pixel*(group==null ? 9 : 12);
+                if (!NearRay(f,ray,radius)) return;
+                float hit=FigureDepth(f,ray,out var near);
+                bool blocked=f.Down || f.Vehicle is { WreckTick:>=0 };
+                if (hit<depth && hit<groundDepth)
+                {
+                    depth=hit;
+                    house=f.LastRoom==room?.Id ? room : null;
+                    site=null;
+                    unit=blocked ? null : group;
+                    member=unit==null ? -1 : index;
+                    enemy=group==null && !blocked ? index : null;
+                }
+                else if (assist && !blocked && house==null && float.IsPositiveInfinity(depth) && float.IsPositiveInfinity(hit))
+                {
+                    float gap=GapSquared(ray,near);
+                    if (gap>=bestGap || gap>radius*radius) return;
+                    var pos=lens.WorldToScreenPoint(near);
+                    if (!play.Display.Exposed(pos)) return;
+                    bestGap=gap;
+                    snap=pos;
+                }
+            }
+        }
+
+        internal bool InBox(FieldGame play,Group group,int member,Rect rect)
+        {
+            var f=groups[group.Id][member];
+            if (!Displayed(f)) return false;
+            var lens=play.Rig.Lens;
+            var point=BodyCenter(f);
+            for (int i=0;i<2;i++)
+            {
+                var p=lens.WorldToScreenPoint(point);
+                p.x=Mathf.Clamp(p.x,rect.xMin,rect.xMax);
+                p.y=Mathf.Clamp(p.y,rect.yMin,rect.yMax);
+                if (!play.Display.Exposed(p)) return false;
+                var ray=lens.ScreenPointToRay(p);
+                if (!NearRay(f,ray)) return false;
+                float hit=FigureDepth(f,ray,out point);
+                if (hit<float.PositiveInfinity) return hit<SceneryAt(ray,ray.GetPoint(hit)).depth;
+            }
+            return false;
         }
 
         internal float DisplayedAlpha(int key,out Vector3 point)
