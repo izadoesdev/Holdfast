@@ -580,13 +580,15 @@ namespace Siltline
         internal readonly struct Scenery
         {
             internal readonly CoverMesh Mesh;
+            internal readonly CoverMaterial Material;
             internal readonly Vector2 Center,Extent;
             internal readonly float Top,Radius;
             readonly Vector3 origin,x,y,z;
 
-            internal Scenery(CoverMesh mesh,Vector3 at,Quaternion turn,Vector3 scale)
+            internal Scenery(CoverMesh mesh,Vector3 at,Quaternion turn,Vector3 scale,CoverMaterial material)
             {
                 Mesh=mesh;
+                Material=material;
                 origin=at;
                 Center=at.Ground();
                 // Art coordinates mirror X. Steel defences also pitch and stretch along the road.
@@ -611,7 +613,10 @@ namespace Siltline
         {
             if (prop.size<=0 || Architecture.Cover(prop) is not { } mesh) return false;
             float ground=prop.model=="Stone" || Tree(prop.model) ? RootHeight(prop.Point) : Natural(prop.Point);
-            AddCover(new Scenery(mesh,prop.Point.World(ground),Quaternion.Euler(0,prop.yaw,0),Vector3.one*prop.size));
+            var material=prop.model=="Cistern" || prop.variety=="Granary" ? CoverMaterial.Metal :
+                Tree(prop.model) || prop.model=="Stores" || prop.variety is "RugStall" or "SpiceStall" ?
+                CoverMaterial.Timber : CoverMaterial.Stone;
+            AddCover(new Scenery(mesh,prop.Point.World(ground),Quaternion.Euler(0,prop.yaw,0),Vector3.one*prop.size,material));
             return true;
         }
 
@@ -1711,7 +1716,7 @@ namespace Siltline
                     var center=a+axis*((i+.5f)*2*half);
                     if (!Size.Inside(center)) continue;
                     var pose=SegmentPose(center,axis,2*half,unit);
-                    AddCover(new Scenery(steel,pose.at,pose.turn,new Vector3(1,1,pose.stretch)));
+                    AddCover(new Scenery(steel,pose.at,pose.turn,new Vector3(1,1,pose.stretch),CoverMaterial.Metal));
                 }
                 return;
             }

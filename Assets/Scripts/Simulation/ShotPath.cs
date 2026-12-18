@@ -4,11 +4,14 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal enum CoverMaterial : byte { None, Timber, Stone, Metal }
+
     // One segment in the building's mirrored model frame. The closest solid
     // wins even when the map lists a farther house or the far wall first.
     internal struct ShotPath
     {
         internal Structure Wall;
+        internal CoverMaterial Material;
         internal Vector3 Normal, Point, Bend;
         internal const float BunkerBack=1.68f, BunkerFace=1.795f;
         internal Person Contact;
@@ -183,6 +186,7 @@ namespace Siltline
             if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
             {
                 Ground=!Outside;
+                Material=default;
                 Wall=null;
                 Contact=null;
                 Normal=Outside ? default : Vector3.up;
@@ -207,7 +211,11 @@ namespace Siltline
             var margin=Vector3.one*.0002f+Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
             bool hit=Faces(shape.Mesh,margin);
             Bend=curve;
-            if (hit && !anyHit) Normal=shape.Normal(Normal);
+            if (hit && !anyHit)
+            {
+                Normal=shape.Normal(Normal);
+                Material=shape.Material;
+            }
             return hit;
         }
 

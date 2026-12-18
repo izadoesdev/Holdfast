@@ -1926,16 +1926,13 @@ namespace Siltline
                 case Strike.Person:
                     if (shown) Cloud(point,Vector3.up*.35f-along*.3f,born,.5f,.06f,.32f,2.5f,new Color(.44f,.4f,.35f,.5f));
                     return;
+                case Strike.Ground when shot.Material==CoverMaterial.Metal:
                 case Strike.Armor:
                 {
                     if (!shown) return;
-                    float floor=map.Elevation(point.Ground());
-                    for (int k=0; k<6; ++k)
-                    {
-                        var d=(-along*.5f+Vector3.up*.55f+Scatter()*.75f).normalized;
-                        Ember(point,d*(3+Noise()*5),born,.18f+Noise()*.2f,9.8f,floor,.035f,Spark);
-                    }
-                    if (Noise()<.5f) Ricochet(point,along,(-along+Vector3.up).normalized,born,shot.Side);
+                    var normal=shot.ImpactNormal==default ? -along : shot.ImpactNormal;
+                    MetalSpray(point,along,normal,born);
+                    if (Noise()<.5f) Ricochet(point,along,normal,born,shot.Side);
                     Cloud(point,Vector3.up*.3f,born,.8f,.08f,.4f,2,new Color(.3f,.28f,.26f,.45f));
                     return;
                 }
@@ -1959,7 +1956,7 @@ namespace Siltline
                     return;
                 }
                 default:
-                    Dirt(point,along,born,shown,shot.Side,shot.ImpactNormal);
+                    Dirt(point,along,born,shown,shot.Side,shot.ImpactNormal,shot.Material);
                     return;
             }
         }
@@ -1989,9 +1986,24 @@ namespace Siltline
                     else Blast(camera,point,born,size,reach);
                     return;
                 default:
-                    var surface=shot.Strike==Strike.Ground && point.y>map.ImpactFloor(point.Ground())+.15f;
+                    if (shot.Material==CoverMaterial.Metal && InView(camera,point))
+                        MetalSpray(point,(point-shot.Muzzle-shot.Bend).normalized,shot.ImpactNormal,born);
+                    var surface=shot.Material!=CoverMaterial.None ||
+                        shot.Strike==Strike.Ground && point.y>map.ImpactFloor(point.Ground())+.15f;
                     Blast(camera,point,born,size,reach,surface ? shot.ImpactNormal : default);
                     return;
+            }
+        }
+
+        void MetalSpray(Vector3 point,Vector3 along,Vector3 normal,float born)
+        {
+            float floor=map.Elevation(point.Ground());
+            var bounce=Vector3.Reflect(along,normal);
+            for (int k=0;k<6;k++)
+            {
+                var d=bounce+Scatter()*.72f+Vector3.up*.33f;
+                d+=normal*Mathf.Max(0,.12f-Vector3.Dot(d,normal));
+                Ember(point+normal*.025f,d.normalized*(5+Noise()*8),born,.14f+Noise()*.22f,9.8f,floor,.032f,Spark);
             }
         }
 
@@ -2063,7 +2075,7 @@ namespace Siltline
 
         // A round into the ground: a pock that stays, and where it can be
         // seen a jet of soil, a cloud that hangs and drifts, and clods.
-        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side,Vector3 face)
+        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side,Vector3 face,CoverMaterial material)
         {
             if (InRiver(point))
             {
@@ -2077,19 +2089,20 @@ namespace Siltline
             }
             var spot=point.Ground();
             float floor=map.Elevation(spot);
-            if (point.y>floor+.15f)
+            if (material!=CoverMaterial.None || point.y>floor+.15f)
             {
                 if (!shown) return;
-                // Kick splinters back off the struck surface, including oblique hits.
+                bool stone=material==CoverMaterial.Stone;
+                var chip=stone ? new Color(.47f,.41f,.34f) : new Color(.28f,.19f,.11f);
                 if (face!=Vector3.zero)
                 {
                     point+=face*.025f;
                     for (int k=0;k<3;k++)
                         Clod(point,face*(1.6f+Noise()*1.8f)+Scatter()+Vector3.up,born,floor,
-                            .022f+Noise()*.035f,new Color(.28f,.19f,.11f),tumble:true);
+                            .022f+Noise()*.035f,chip,tumble:true);
                 }
-                Cloud(point,Vector3.up+(face==Vector3.zero ? -along : face),born,.46f,.2f,.82f,2.6f,
-                    new Color(.63f,.57f,.44f,.56f));
+                Cloud(point,Vector3.up+(face==Vector3.zero ? -along : face),born,stone ? .92f : .46f,.2f,.82f,2.6f,
+                    stone ? new Color(.74f,.69f,.59f,.66f) : new Color(.63f,.57f,.44f,.56f));
                 return;
             }
             bool hard=map.Bridge(spot);

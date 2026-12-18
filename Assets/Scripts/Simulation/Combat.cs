@@ -55,6 +55,7 @@ namespace Siltline
         internal int Vehicle => Slot<0 ? Shooter : -1;
         // The scenery index keeps wall effects on the intended facade.
         internal readonly int WallId;
+        internal readonly CoverMaterial Material;
         internal readonly Vector3 ImpactNormal, Bend;
         internal readonly bool Anchored, DepartureOnly;
         internal readonly int Restart;
@@ -72,6 +73,7 @@ namespace Siltline
             Slot=slot;
             Sniper=sniper; BlastRound=blastRound;
             WallId=wallId;
+            Material=path?.Material ?? default;
             ImpactNormal=path?.Normal ?? default;
             // A simulated chassis contact is already on the incoming face.
             // Pose-only replays can still provide the centre for the rig to resolve.
@@ -112,6 +114,7 @@ namespace Siltline
             StruckVehicle=vehicle;
             StruckSide=path.Contact?.Team.Side ?? 0;
             WallId=path.Wall?.Id ?? -1;
+            Material=path.Material;
             ImpactNormal=path.Normal;
             if (source.Strike==strike && source.Impact.Equals(Impact)) return;
             Restart=elapsed;
@@ -2095,7 +2098,7 @@ namespace Siltline
             // Ignore sub-millimetre jitter in flight, then publish the exact face.
             bool unchanged=recipient==round.recipient && strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
-                    shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal);
+                    shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal && shot.Material==path.Material);
             if (unchanged && strike!=Strike.Armor && (sides.Length==2 || Ticks<shot.LandingTick)) return;
 
             // Sight can break or return even when the same plate stays on the ray.

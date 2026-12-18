@@ -56,9 +56,11 @@ namespace Siltline.Editor
             Require(stall.size>0 && tower.size>0,"missing market and water tower");
             Vector3 At(Vale.Prop p,float x,float y,float z) => p.Point.World(map.Natural(p.Point))+
                 Quaternion.Euler(0,p.yaw,0)*new Vector3(-x,y,z)*p.size;
-            void Lane(Vector3 from,Vector3 to,bool blocked,string label)
+            void Lane(Vector3 from,Vector3 to,CoverMaterial material,string label)
             {
+                bool blocked=material!=CoverMaterial.None;
                 var hit=ShotPath.First(map,from,to);
+                Require(hit.Material==material,label+" produced the wrong impact");
                 Require(hit.Blocked==blocked && map.ClearWalls(from,to)!=blocked &&
                     map.ClearViewAt(from.Ground(),from.y,to.Ground(),to.y)!=blocked,label+" sight and shot disagree");
                 if (blocked) Require(hit.Ground && hit.Wall==null && Vector3.Dot(hit.Normal,to-from)<0 &&
@@ -66,23 +68,28 @@ namespace Siltline.Editor
             }
             var a=At(stall,.41f,.6f,-1.8f);
             var b=At(stall,.41f,.6f,.12f);
-            Lane(a,b,true,"counter");
+            Lane(a,b,CoverMaterial.Timber,"counter");
             var point=ShotPath.First(map,a,b);
+            var round=new Shot(a,point.Point,1,1,false,true,Weapon.Rifle,Strike.Ground,path:point);
+            Require(round.Material==CoverMaterial.Timber && new Shot(round,b).Material==CoverMaterial.None,
+                "impact lost the trading counter or disclosed it through fog");
             Require((point.Point-At(stall,.41f,.6f,-1.155f)).magnitude<.01f &&
                 ShotPath.Remaining(map,a,b,false,.1f,0).Ground,"missed the counter's front plank on recheck");
             Require(ShotPath.Toss(map,a,b,Vector3.up*3).Passed,"a lob above the trading counter hit its footprint");
-            Lane(a+Vector3.up,b+Vector3.up,false,"open trading window");
-            Lane(At(stall,1.58f,1.9f,-1.7f),At(stall,1.58f,1.9f,-1),true,"canopy post");
-            Lane(At(stall,0,4,0),At(stall,0,1.4f,0),false,"cloth awning");
-            Lane(At(tower,-.5f,2,-2.3f),At(tower,-.5f,2,2.3f),false,"water tower legs");
-            Lane(At(tower,0,8.5f,-3),At(tower,0,8.5f,3),true,"elevated tank");
+            Lane(a+Vector3.up,b+Vector3.up,CoverMaterial.None,"open trading window");
+            Lane(At(stall,1.58f,1.9f,-1.7f),At(stall,1.58f,1.9f,-1),CoverMaterial.Timber,"canopy post");
+            Lane(At(stall,0,4,0),At(stall,0,1.4f,0),CoverMaterial.None,"cloth awning");
+            Lane(At(tower,-.5f,2,-2.3f),At(tower,-.5f,2,2.3f),CoverMaterial.None,"water tower legs");
+            Lane(At(tower,0,8.5f,-3),At(tower,0,8.5f,3),CoverMaterial.Metal,"elevated tank");
+            var bench=Array.Find(vale.props,p=>p.variety=="SaltBench");
+            Lane(At(bench,0,.6f,-.06f),At(bench,0,.6f,.45f),CoverMaterial.Stone,"masonry bench");
             var tree=Array.Find(vale.props,p=>p.model=="Aspen0" && map.Size.Inside(p.Point));
             var trunk=tree.Point.World(map.RootHeight(tree.Point)+tree.size);
             var left=trunk-Vector3.right*.4f;
             var right=trunk+Vector3.right*.4f;
-            Lane(left,right,true,"tree trunk");
+            Lane(left,right,CoverMaterial.Timber,"tree trunk");
             map.ClearGrowth(new Assignment {Type=Works.Bunkhouse,Start=tree.Point},1);
-            Lane(left,right,false,"cleared tree");
+            Lane(left,right,CoverMaterial.None,"cleared tree");
 
             // One stretched pair of steel obstacles on the diagonal through the market.
             var center=map.Size.Center;
@@ -90,11 +97,11 @@ namespace Siltline.Editor
             var pose=map.SegmentPose(center,axis,5,Battlefield.SegmentLength(Works.TankTraps));
             var arm=pose.at+pose.turn*new Vector3(0,.754f,pose.stretch);
             var side=pose.turn*Vector3.right;
-            Lane(arm-side,arm+side,false,"open road");
+            Lane(arm-side,arm+side,CoverMaterial.None,"open road");
             map.Fence(Works.TankTraps,center-axis*2.5f,center+axis*2.5f);
-            Lane(arm-side,arm+side,true,"steel beam");
+            Lane(arm-side,arm+side,CoverMaterial.Metal,"steel beam");
             var gap=pose.at+pose.turn*(Vector3.up*.754f);
-            Lane(gap-side,gap+side,false,"between the two steel obstacles");
+            Lane(gap-side,gap+side,CoverMaterial.None,"between the two steel obstacles");
             Require(ShotPath.Toss(map,arm-side,arm+side,Vector3.up*6).Passed,
                 "an arcing round stopped on air above a tank trap");
         }
