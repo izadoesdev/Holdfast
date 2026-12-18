@@ -1286,7 +1286,9 @@ namespace Siltline
                 placingPost=true;
                 Orders.Add(BuildOrder(PostType,objective+side*7));
             }
-            else if (room && !build && !needsPost && Refit(reserve,casualties,full)) { }
+            // Book room before the last pair fills the roster. The machine must still drive there.
+            else if (room && !build && !needsPost && Refit(reserve,casualties,
+                full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots)) { }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
             {

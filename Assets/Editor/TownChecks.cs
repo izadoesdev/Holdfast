@@ -1095,11 +1095,18 @@ namespace Siltline.Editor
             var deployed=new HashSet<Role>();
             int peakLines=0,earlyPosts=0,dugIn=-1;
             string atDeadline=null;
+            string arrivals="";
+            int checkedUnits=0;
             while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
                 if (game.Ticks%100!=0) continue;
                 int staffed=0;
+                while (checkedUnits<game.ResidentDesk.Units.Count && game.Seconds<=900)
+                {
+                    var added=game.ResidentDesk.Units[checkedUnits++];
+                    arrivals+=$" {added.Id}:{added.Role} at {game.Seconds:F0}s {added.Position}";
+                }
                 int lines=0,posts=0;
                 foreach (var s in game.Sections(-1))
                 {
@@ -1138,7 +1145,7 @@ namespace Siltline.Editor
                 Require(game.Resident.Attacks==0 && !game.Company.Sites[0].Lost,"scripted base attack");
             }
             Require(defended && game.Result==Ending.TownsLost && game.RivalScore>=Town.Standard,
-                $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s, {atDeadline}");
+                $"passive battle: defended={defended}, score {game.RivalScore} at {game.Seconds}s, {atDeadline}, deployments{arrivals}");
             Require(game.Seconds>=Town.Standard/5+Town.Seconds,"faster than a five-town sweep");
             Require(dugIn>=0,"no manned gun pit at a town the rival holds");
             Require(earlyPosts>=game.Towns.Count && peakLines<=game.Towns.Count,
