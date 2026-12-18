@@ -1269,10 +1269,10 @@ namespace Siltline
                     for (int i=0;i<towns.Count;i++) required+=PostsNeeded(i);
                     if (posts<required)
                     {
-                        // Give the slower marksmen a head start on quiet streets.
-                        if (reportedContacts.Count==0) Need(Role.Sniper);
-                        Need(Role.Line,towns.Count);
+                        // Send the lighter three-person teams out while the rifle squads
+                        // muster. Save the cost of specialists until the flags are staffed.
                         Need(Role.AntiArmor,towns.Count-2);
+                        Need(Role.Line,towns.Count);
                         Need(Role.Guard,2);
                     }
                     Need(Role.AFV);

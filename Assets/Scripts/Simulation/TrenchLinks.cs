@@ -109,7 +109,10 @@ namespace Siltline
     {
         internal const int SamplesPerMetre=4;
         readonly Queue<Vector2Int> frontier=new();
-        readonly Dictionary<Vector2Int,Vector2Int> parent=new();
+        // The 1280 by 1024 map uses 5120 by 4096 quarter-metre samples.
+        // Pack each coordinate once for the eight neighbour probes per step.
+        static int Index(Vector2Int p) => (p.y<<16)|(ushort)p.x;
+        readonly Dictionary<int,Vector2Int> parent=new();
         Vector2Int root;
         Vector2 origin;
         PostSearch activePosts;
@@ -175,7 +178,7 @@ namespace Siltline
             frontier.Clear();
             parent.Clear();
             frontier.Enqueue(root);
-            parent.Add(root,root);
+            parent.Add(Index(root),root);
         }
 
         Vector2 Point(Vector2Int key) => key==root ? origin : (Vector2)key/SamplesPerMetre;
@@ -194,8 +197,9 @@ namespace Siltline
             {
                 if (x==0 && y==0) continue;
                 var near=key+new Vector2Int(x*stride,y*stride);
-                if (parent.ContainsKey(near)) continue;
-                var end=Point(near);
+                int index=Index(near);
+                if (parent.ContainsKey(index)) continue;
+                var end=(Vector2)near/SamplesPerMetre;
                 if (adjacent)
                 {
                     float b=map.CutWeight(end);
@@ -208,7 +212,7 @@ namespace Siltline
                     obstructed=true;
                     continue;
                 }
-                parent.Add(near,key);
+                parent.Add(index,key);
                 frontier.Enqueue(near);
             }
             return true;
@@ -242,7 +246,7 @@ namespace Siltline
             for (int x=low.x;x<=high.x;x++)
             {
                 var key=new Vector2Int(x,y);
-                if (!parent.ContainsKey(key)) continue;
+                if (!parent.ContainsKey(Index(key))) continue;
                 var point=Point(key);
                 if ((point-from).sqrMagnitude<=radius*radius &&
                     (floorOnly ? OnFloor(map,from,point) : Open(map,from,point))) return true;
@@ -317,7 +321,7 @@ namespace Siltline
             var point=Point(key);
             while (key!=root)
             {
-                key=parent[key];
+                key=parent[Index(key)];
                 var next=Point(key);
                 if (!Open(map,from,next,obstacle,body))
                 {
