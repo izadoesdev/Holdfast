@@ -925,9 +925,12 @@ namespace Siltline
 
         const int LineLimit=90;
 
-        public string InspectLine(Works type,List<Vector2> route,List<bool> validSegments)
+        // A hit on leg i is the first rejected sample from route[i-1] to route[i]. Length errors have no hit.
+        public string InspectLine(Works type,List<Vector2> route,List<bool> validSegments,
+            List<(int leg,Vector2 point)> obstructions=null)
         {
             validSegments.Clear();
+            obstructions?.Clear();
             if (route==null || route.Count<2) return "Drag a line";
             if (!Blueprint.Of(type).Line)
             {
@@ -935,16 +938,19 @@ namespace Siltline
                 return "Choose a line";
             }
             bool link=type==Works.Trench && Join(Own,route,false).Attached && Join(Own,route,true).Attached;
-            string error=PathError(Own,type,route,link,valid:validSegments);
+            string error=PathError(Own,type,route,link,valid:validSegments,obstructions:obstructions);
             if (error!=null || !link || !Covered(Own,route)) return error;
             for (int i=0;i<validSegments.Count;i++) validSegments[i]=false;
             return "Already connected";
         }
 
-        string PathError(Force f,Works type,List<Vector2> path,bool link=false,TrenchHub? draft=null,List<bool> valid=null)
+        string PathError(Force f,Works type,List<Vector2> path,bool link=false,TrenchHub? draft=null,List<bool> valid=null,
+            List<(int leg,Vector2 point)> obstructions=null)
         {
             float length=Assignment.PathLength(path);
-            string first=!float.IsFinite(length) ? "Invalid line" : length<(link ? .5f : 3) ? "Drag a longer line" :
+            bool tooShort=length<(link ? .5f : 3);
+            string first=!float.IsFinite(length) ? "Invalid line" :
+                tooShort ? (link ? "Drag at least 0.5 m" : "Drag at least 3 m") :
                 length>LineLimit ? "Keep it under 90 m" : null;
             if (first!=null && valid==null) return first;
             float walked=0;
@@ -954,8 +960,13 @@ namespace Siltline
                 var b=path[i];
                 float leg=Vector2.Distance(a,b);
                 walked+=leg;
-                string error=!float.IsFinite(leg) || walked>LineLimit || length<(link ? .5f : 3)
-                    ? first : SegmentError(f,type,a,b,leg,draft);
+                string error;
+                if (!float.IsFinite(leg) || walked>LineLimit || tooShort) error=first;
+                else
+                {
+                    error=SegmentError(f,type,a,b,leg,draft,out var point);
+                    if (error!=null) obstructions?.Add((i,point));
+                }
                 if (valid==null && error!=null) return error;
                 valid?.Add(error==null);
                 first??=error;
@@ -963,14 +974,14 @@ namespace Siltline
             return first;
         }
 
-        string SegmentError(Force f,Works type,Vector2 a,Vector2 b,float leg,TrenchHub? draft)
+        string SegmentError(Force f,Works type,Vector2 a,Vector2 b,float leg,TrenchHub? draft,out Vector2 p)
         {
             var plan=Blueprint.Of(type);
             bool cut=type==Works.Trench;
             int steps=Mathf.Max(1,Mathf.CeilToInt(leg/.8f));
             for (int k=0;k<=steps;k++)
             {
-                var p=Vector2.Lerp(a,b,(float)k/steps);
+                p=Vector2.Lerp(a,b,(float)k/steps);
                 if (!Map.Size.Inside(p,1)) return "Too close to the edge";
                 if (AreaError(f,plan,p) is string area) return area;
                 if (Map.Shore(p)<1.2f || Map.Bridge(p,4)) return "Too near the water";
@@ -986,6 +997,7 @@ namespace Siltline
                     if (!job.Line && job.Building==null && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,cut ? plan.Width*.5f : .4f))
                         return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
             }
+            p=default;
             return null;
         }
 
