@@ -946,6 +946,10 @@ namespace Siltline
                 float start=Gap(half,facing,truck,cab.Direction,from-cab.Position);
                 float end=Gap(half,heading,truck,cab.Direction,to-cab.Position);
                 if (end>.08f || end>start) continue;
+                // A delivery can stop inside the buffer alongside a passing truck.
+                // Allow a straight, separating slide despite coordinate roundoff.
+                if (start<=.08f && end>.04f && end>=start-.0002f && heading==facing &&
+                    Vector2.Dot(to-from,from-cab.Position)>0) continue;
                 delivery=true;
                 driver.Behind=null;
                 return false;

@@ -369,7 +369,7 @@ namespace Siltline
                     if (!cab.Blocked || delta.sqrMagnitude>100 || Vector2.Dot(delta,Forward)<=0 ||
                         Routes.Gap(Routes.WreckSize(Chassis),Facing,Routes.WreckSize(Role.Hauler),cab.Direction,delta)>.25f) continue;
                     retry=tick+40;
-                    if (vehicle!=null) vehicle.PassVehicle(roads,cab.Position,cab.Direction,tick);
+                    if (vehicle!=null) vehicle.PassVehicle(roads,cab.Position,cab.Direction,tick,delivery:true);
                     else truck.PassVehicle(roads,cab.Position,cab.Direction);
                     return;
                 }
@@ -2591,7 +2591,7 @@ namespace Siltline
             if ((Position-turn).sqrMagnitude>.01f) steps.Insert(cursor,turn);
             tailCursor=-1;
         }
-        internal void PassVehicle(Routes nav,Vector2 center,Vector2 axis,int tick,bool pedestrian=false)
+        internal void PassVehicle(Routes nav,Vector2 center,Vector2 axis,int tick,bool pedestrian=false,bool delivery=false)
         {
             // A new body still stops the driver immediately, but don't
             // replace a successful bypass mid-pivot every two seconds.
@@ -2623,13 +2623,35 @@ namespace Siltline
                 for (int i=cursor;i<rejoin;i++)
                 {
                     if (Vector2.Dot(steps[i]-center,Facing)<10) continue;
+                    if (delivery && !nav.ParkedClear(steps[i],steps[i],Travel.Wheel,Driver)) continue;
                     rejoin=i;
                     break;
                 }
             }
-            if (nav.Around(approach,steps[rejoin],center,axis,Team.Stats.Travel,bypass,pedestrian,Driver))
+            bool Clear(Vector2 a,Vector2 b) => nav.Cruise(a,b) && nav.ParkedClear(a,b,Travel.Wheel,Driver);
+            int resume=rejoin+1;
+            bool found=nav.Around(approach,steps[rejoin],center,axis,Team.Stats.Travel,bypass,pedestrian,Driver);
+            if (!found && delivery && !Tracked && approach!=Position)
             {
-                for (int i=rejoin+1;i<steps.Count;i++) bypass.Add(steps[i]);
+                // A boxed-in destination must not trap the delivery too. Back off
+                // and clear its fixed lane, keeping the original route for later.
+                var across=Vector2.Perpendicular(axis);
+                var offset=across*Mathf.Sign(Vector2.Dot(steps[cursor]-center,across))*
+                    (Routes.WreckSize(Role.Hauler).y+Routes.WreckSize(Team.Role).magnitude+1);
+                var end=center+axis*(Mathf.Sign(Vector2.Dot(Position-center,axis))*TurnRadius);
+                for (int side=0;side<2;side++,offset=-offset)
+                {
+                    var shoulder=end+offset;
+                    if (!Clear(approach,shoulder) || !nav.OpenSegment(shoulder,steps[cursor],Travel.Wheel)) continue;
+                    bypass.Add(shoulder);
+                    resume=cursor;
+                    found=true;
+                    break;
+                }
+            }
+            if (found)
+            {
+                for (int i=resume;i<steps.Count;i++) bypass.Add(steps[i]);
                 if (approach!=Position) bypass.Insert(0,approach);
                 // A temporary obstruction on a bridge shouldn't send a walker
                 // to the next crossing, or turn a driver back into a file
@@ -2645,6 +2667,7 @@ namespace Siltline
                 detourFound=true;
                 detourCenter=center;
                 if (Tracked && approach!=Position) reversePoint=approach;
+                if (delivery && !Tracked && approach!=Position) Driver.ReverseStop=approach;
                 steps.Clear();
                 steps.AddRange(bypass);
                 cursor=0;
@@ -2657,7 +2680,6 @@ namespace Siltline
             }
             if (Team.Stats.Human || pedestrian) return;
             var lateral=Vector2.Perpendicular(Facing)*4.6f;
-            bool Clear(Vector2 a,Vector2 b) => nav.Cruise(a,b) && nav.ParkedClear(a,b,Travel.Wheel,Driver);
             for (int pass=0;pass<2;pass++,lateral=-lateral)
             {
                 var near=center+lateral-Facing*5;

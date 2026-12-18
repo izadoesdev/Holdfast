@@ -27,6 +27,9 @@ namespace Siltline.Editor
             StreetPriority();
             DeliverySpur(Role.IFV);
             DeliverySpur(Role.Hauler);
+            DeliverySpur(Role.Hauler,crowded:true);
+            DeliverySpur(Role.Ambulance,crowded:true);
+            DeliveryFlank();
             ParkedCorner();
             LandingSpace();
             InterruptedRoute();
@@ -911,7 +914,7 @@ namespace Siltline.Editor
 
         // A delivery must reverse out along the same lane after unloading.
         // Both tracks and wheels need to get around it from bumper distance.
-        static void DeliverySpur(Role role)
+        static void DeliverySpur(Role role,bool crowded=false)
         {
             var game=OpenRoad();
             var cab=game.Inbound;
@@ -919,10 +922,24 @@ namespace Siltline.Editor
             if (cab.State!=Freight.Unloading) throw new InvalidOperationException("Delivery missed the yard");
             var bay=cab.Position;
             var start=bay-cab.Direction*(Routes.WreckSize(Role.Hauler).x+Routes.WreckSize(role).x+.08f);
+            var side=Vector2.Perpendicular(cab.Direction);
+            bool medic=role==Role.Ambulance;
+            if (crowded) start=bay-cab.Direction*(medic ? 6.97f : 8.83f)-side*(medic ? 2.83f : .87f);
             var unit=game.StageCheck(1,role,start);
             var driver=unit.Leader;
             driver.Facing=cab.Direction;
-            if (!game.Move(game.Groups[unit.Id],bay+cab.Direction*24))
+            var goal=bay+cab.Direction*24;
+            Person parked=null;
+            if (crowded)
+            {
+                // The destination stays occupied until the driver makes room for the delivery.
+                driver.Facing=(cab.Direction+side*(medic ? .48f : .15f)).normalized;
+                goal=bay+cab.Direction*14+side*(medic ? -2 : 2);
+                if (!driver.Accept(game.Map,goal,1)) throw new InvalidOperationException("Yard order refused");
+                parked=game.StageCheck(1,Role.Ambulance,goal).Leader;
+                parked.Facing=-side;
+            }
+            else if (!game.Move(game.Groups[unit.Id],goal))
                 throw new InvalidOperationException("Spur order refused");
             bool held=false;
             string stops="";
@@ -939,9 +956,38 @@ namespace Siltline.Editor
                 }
                 if (cab.Visible && Routes.Overlap(role,driver.Position,driver.Facing,Role.Hauler,cab.Position,cab.Direction))
                     throw new InvalidOperationException($"{role} crossed the reversing delivery");
-                if (held && !cab.Visible && Vector2.Dot(driver.Position-bay,cab.Direction)>5) return;
+                if (parked!=null && held && Vector2.Dot(start-driver.Position,cab.Direction)>1)
+                {
+                    if (!parked.Accept(game.Map,goal-side*18,1)) throw new InvalidOperationException("Yard exit refused");
+                    parked=null;
+                }
+                if (held && !cab.Visible && Vector2.Dot(driver.Position-bay,cab.Direction)>5 &&
+                    (!crowded || parked==null && driver.Goal==goal && (driver.Position-goal).sqrMagnitude<1)) return;
             }
             throw new InvalidOperationException($"Delivery held {held}, now {cab.Position}, {role} {driver.Trace(game.Map.Routes)}{stops}");
+        }
+
+        static void DeliveryFlank()
+        {
+            var game=OpenRoad();
+            var nav=game.Map.Routes;
+            var cab=game.Inbound;
+            for (int i=0;i<DeliverySchedule.First*20 && cab.State!=Freight.Unloading;i++) cab.Advance();
+            nav.Deliveries.Add(cab);
+            var truck=new SupplyRun(Center).Driver;
+            var half=Routes.WreckSize(Role.Hauler);
+            var side=Vector2.Perpendicular(cab.Direction);
+            var corner=cab.Position+cab.Direction*half.x+side*half.y;
+            foreach (float skew in new[]{0f,.15f})
+            {
+                var facing=(cab.Direction-side*skew).normalized;
+                var start=corner+Vector2.Perpendicular(facing)*(half.y+.048f)+facing*.15f;
+                var next=start+facing*.08f;
+                if (!nav.WreckStep(truck,start,facing,next,facing) ||
+                    nav.WreckStep(truck,start,facing,next-side*.01f,facing) ||
+                    skew==0 && nav.WreckStep(truck,start,facing,start-facing*.08f,facing))
+                    throw new InvalidOperationException("Delivery flank must allow separation and reject closing moves");
+            }
         }
 
         static void ParkedCorner()
