@@ -1225,9 +1225,7 @@ namespace Siltline
                 Need(Role.Guard);
                 if (townMatch)
                 {
-                    // Pair rifles with a smaller anti-armour team so both can leave
-                    // before the next delivery of recruits.
-                    if (posts<towns.Count) Need(Role.Line,line+1);
+                    if (posts<=towns.Count) Need(Role.Line,line+1);
                     // On a quiet map get the last pair walking before spending a delivery on the relay.
                     if (sawArmor>0 || reportedContacts.Count>0) Need(Role.AFV);
                     if (fieldPatients>0) Need(Role.Medic);
@@ -1237,8 +1235,8 @@ namespace Siltline
                     // rifle squad a partner before buying more support units.
                     if (posts<towns.Count*Town.RequiredBlocks)
                     {
-                        if (line>guard+atTeams) Need(Role.AntiArmor,towns.Count-guard);
                         Need(Role.Line,towns.Count);
+                        Need(Role.AntiArmor,2);
                         Need(Role.Guard,2);
                         Need(Role.AntiArmor,towns.Count-guard);
                     }
@@ -1281,9 +1279,10 @@ namespace Siltline
                 placingPost=true;
                 Orders.Add(BuildOrder(PostType,objective+side*7));
             }
-            // Leave room for both streets of every town before driving the excavator forward.
-            else if (room && !build && !needsPost && Refit(reserve,casualties,
-                full || townMatch && own.Count+own.Reserved+towns.Count*Town.RequiredBlocks-posts>own.Slots)) { }
+            // The forward base gives the next units a shorter march. Don't send
+            // the only excavator back to a refit while the centre is opening.
+            else if (room && !build && !needsPost && (!townMatch || full || own.Bases>1 || casualties>0) &&
+                Refit(reserve,casualties,full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots)) { }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
             {
