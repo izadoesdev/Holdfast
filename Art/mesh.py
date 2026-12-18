@@ -330,6 +330,7 @@ class Model(Part):
     def __init__(self, name, atlas=None):
         super().__init__(name, atlas=atlas)
         self.parts = [self]
+        self.editor_only = name.removeprefix("Free") in ("Barracks", "MotorPool", "Watchtower")
 
     def joint(self, name, pivot):
         part = Part(f"{self.name}_{name}", pivot, self.atlas)
@@ -357,11 +358,8 @@ class Model(Part):
                 group.objects.link(obj)
 
     def export(self, material):
-        # These sites supply portraits and editor references. Only the transport arrives in play.
-        folder = MODELS
-        if self.name.removeprefix("Free") in ("Barracks", "MotorPool", "Watchtower"):
-            folder = EDITOR_MODELS
-            folder.mkdir(parents=True, exist_ok=True)
+        folder = EDITOR_MODELS if self.editor_only else MODELS
+        folder.mkdir(parents=True, exist_ok=True)
         group = bpy.data.collections.new(self.name)
         bpy.context.scene.collection.children.link(group)
         bpy.ops.object.select_all(action="DESELECT")

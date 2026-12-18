@@ -832,22 +832,18 @@ namespace Siltline.Editor
                 Require(bus.transform.Find(Profile.FieldBus.FreeModel+"_"+part),"Branik bus missing "+part);
             foreach (var model in new[]{"FreeCommand","FreeBunkhouse","FreeClinic","FreeRelay","FreeDepot","Farm","Mill","Stores","Aspen0","Command","Cut","Clinic","Hauler","Frame","Hangar","Barn","DistantPerson"})
                 Require(Resources.Load<GameObject>("Field/Models/"+model),"missing "+model);
-            // These sites are editor references, separate from the playable buildings.
-            static GameObject EditorSite(string model) =>
+            static GameObject EditorModel(string model) =>
                 AssetDatabase.LoadAssetAtPath<GameObject>($"{FieldArt.EditorModels}/{model}.fbx");
             var works=Resources.Load<Material>("Field/Materials/VehicleWorks");
-            foreach (var (model,paint) in new[]{("Ambulance",works),("FreeDistrictBus",Resources.Load<Material>("Field/Company"))})
-            {
-                var vehicle=Resources.Load<GameObject>("Field/Models/"+model);
-                Require(vehicle && paint && vehicle.GetComponentInChildren<MeshRenderer>()?.sharedMaterial==paint,
-                    model+" did not use its shared vehicle paint");
-            }
+            var ambulance=Resources.Load<GameObject>("Field/Models/Ambulance");
+            Require(ambulance && works && ambulance.GetComponentInChildren<MeshRenderer>()?.sharedMaterial==works,
+                "Ambulance did not use its shared vehicle paint");
             foreach (var name in new[]{"Barracks","MotorPool","Watchtower"})
             {
                 Require(!Array.Exists(Blueprint.Catalog,p=>p.Model==name),name+" needs a player model");
                 foreach (var model in new[]{name,"Free"+name})
                 {
-                    var site=EditorSite(model);
+                    var site=EditorModel(model);
                     Require(site && works && site.GetComponentInChildren<MeshRenderer>()?.sharedMaterial==works,
                         model+" missing editor model or works paint");
                 }
@@ -855,7 +851,7 @@ namespace Siltline.Editor
             // Each imported smoke anchor must sit in its own octagonal pipe rim.
             foreach (var (model,count) in new[]{("Command",1),("Clinic",1),("Barracks",2)})
             {
-                var asset=model=="Barracks" ? EditorSite(model) : Resources.Load<GameObject>("Field/Models/"+model);
+                var asset=model=="Barracks" ? EditorModel(model) : Resources.Load<GameObject>("Field/Models/"+model);
                 Require(asset,model+" missing flue model");
                 var body=asset.transform;
                 var shell=body.Find(model);
@@ -893,12 +889,14 @@ namespace Siltline.Editor
             Require(sheet && sheet.width==2048 && sheet.height==4096 && sheet.mipmapCount>1,"missing shared HUD art");
             Require(glyphs && glyphs.width==2048 && glyphs.height==576 && glyphs.mipmapCount==1 &&
                 glyphs.format==TextureFormat.R8,"HUD lettering must be a single R8 mask");
-            // The unused district transport meshes remain part of the art library.
-            foreach (var model in new[]{"DistrictBus","Logger","Passenger","Freight","Shunter"})
+            var company=Resources.Load<Material>("Field/Company");
+            foreach (var model in new[]{"FreeDistrictBus","FreeLogger","FreePassenger","FreeFreight","FreeShunter"})
             {
-                var vehicle=Resources.Load<GameObject>("Field/Models/Free"+model);
+                var vehicle=EditorModel(model);
                 Require(vehicle && vehicle.GetComponentInChildren<MeshFilter>(),"missing district transport "+model);
                 var parts=vehicle.GetComponentsInChildren<MeshRenderer>();
+                if (model=="FreeDistrictBus")
+                    Require(company && parts.Length>0 && parts[0].sharedMaterial==company,"district bus lost its shared paint");
                 Require(parts.Count(m=>m.name.Contains("_Wheel") && m.transform.localPosition.y>0)>=4,
                     "missing wheel pivots on "+model);
                 foreach (var mesh in parts)
