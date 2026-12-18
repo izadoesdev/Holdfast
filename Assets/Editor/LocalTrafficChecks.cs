@@ -328,7 +328,8 @@ namespace Siltline.Editor
 
         static void StreetPriority()
         {
-            var map=OpenRoad().Map;
+            var game=OpenRoad();
+            var map=game.Map;
             var roads=map.Routes;
             var grid=new RoadGrid(roads.Size);
             for (int x=-16;x<=16;x++)
@@ -351,29 +352,42 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Street arbitration followed snapshot order");
             roads.Traffic.Reverse();
             Approach(2,Center);
-            a.Begin(Center+Vector2.right*19,Vector2.right,false,right,1);
+            var crossing=Center+new Vector2(25.75f,6.3f);
+            var tank=new RoadUser(game.StageCheck(1,Role.Tank,crossing).Leader,null);
+            bool CanCross() => roads.WreckStep(tank,crossing,Vector2.down,crossing+Vector2.down*.1f,Vector2.down);
+            if (CanCross() || tank.Behind!=a)
+                throw new InvalidOperationException("A tank entered the moving truck's reserved exit");
+            var stop=Center+Vector2.right*14;
+            a.Begin(stop,Vector2.right,false,stop,1);
             grid.ReserveStreets(roads,3);
+            if (!CanCross() || !a.OwnsStreet || b.OwnsStreet || !a.StreetBlocks(a.At,a.Facing,Vector2.one))
+                throw new InvalidOperationException("Parking in the pinch must block the hull and release the unused exit");
+            Approach(4,stop);
+            if (!a.OwnsStreet || CanCross())
+                throw new InvalidOperationException("A departing truck failed to reclaim its exit");
+            a.Begin(Center+Vector2.right*19,Vector2.right,false,right,1);
+            grid.ReserveStreets(roads,5);
             if (!a.OwnsStreet || b.OwnsStreet)
                 throw new InvalidOperationException("Released a street with the rear still inside");
             a.Begin(Center+Vector2.right*22,Vector2.right,false,right,1);
-            grid.ReserveStreets(roads,4);
+            grid.ReserveStreets(roads,6);
             if (a.OwnsStreet || b.OwnsStreet)
                 throw new InvalidOperationException("Parked beyond a pinch kept ownership or left its exit clear");
             a.Begin(right+Vector2.up*12,Vector2.right,false,right,1);
-            grid.ReserveStreets(roads,4);
+            grid.ReserveStreets(roads,7);
             if (a.OwnsStreet || !b.OwnsStreet)
                 throw new InvalidOperationException("Street did not reopen after physical exit");
             var obstacle=new SupplyRun(Center-Vector2.right*22).Driver;
             obstacle.Begin(Center-Vector2.right*22,Vector2.left,false,left,1);
             roads.Traffic.Add(obstacle);
             b.Begin(right,Vector2.left,false,right,1);
-            grid.ReserveStreets(roads,5);
+            grid.ReserveStreets(roads,8);
             b.Begin(right,Vector2.left,true,left,1);
-            grid.ReserveStreets(roads,6);
+            grid.ReserveStreets(roads,9);
             if (b.OwnsStreet) throw new InvalidOperationException("Reserved a street with a blocked exit");
             for (int x=-16;x<=16;x++)
                 roads.Scenery(Center+new Vector2(x,2),0,Travel.Wheel,true);
-            grid.ReserveStreets(roads,7);
+            grid.ReserveStreets(roads,10);
             if (roads.SingleTrack(Center) || b.OwnsStreet)
                 throw new InvalidOperationException("Reopened wheel ground retained a street request");
             var diagonal=Center+Vector2.up*15;
