@@ -1197,13 +1197,17 @@ namespace Siltline
             if (rebuild) Clear();
             mesh.SetVertices(points,0,points.Count,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetColors(colors);
-            if (!rebuild) { mesh.RecalculateBounds(); return; }
-            for (int n=indices.Count/6*4;n<points.Count;n+=4)
+            if (rebuild)
             {
-                indices.Add(n); indices.Add(n+1); indices.Add(n+2);
-                indices.Add(n); indices.Add(n+2); indices.Add(n+3);
+                for (int n=indices.Count/6*4;n<points.Count;n+=4)
+                {
+                    indices.Add(n); indices.Add(n+1); indices.Add(n+2);
+                    indices.Add(n); indices.Add(n+2); indices.Add(n+3);
+                }
+                mesh.SetTriangles(indices,0,points.Count/4*6,0,false);
             }
-            mesh.SetTriangles(indices,0,points.Count/4*6,0);
+            // After a resize, implicit bounds can still point to the previous plot.
+            mesh.RecalculateBounds();
         }
 
         void Clear()

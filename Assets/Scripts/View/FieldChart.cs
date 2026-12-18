@@ -2229,24 +2229,28 @@ namespace Siltline
                 float y=Game.Map.Natural(center)+.35f;
                 Place(center.World(y),out var a);
                 Place(front.World(y),out var b);
-                Vector2 Corner(int i) => plan.Type==Works.Outpost ? Skirmish.PostRingPoint(center,play.BuildYaw,i) :
-                    Footprint.ToWorld(new Vector2((i==1 || i==2 ? .5f:-.5f)*plan.Width,(i>=2 ? .5f:-.5f)*plan.Depth),center,play.BuildYaw);
-                int sides=plan.Type==Works.Outpost?Skirmish.PostRingSides:4;
-                var previous=Corner(sides-1);
-                bool visible=Place(previous.World(Game.Map.Natural(previous)+.3f),out var last);
-                for (int i=0;i<sides;i++)
+                // A valid gun already has a terrain-following outline. Keep refusals visible over roofs.
+                if (invalid || plan.Type is not (Works.MGNest or Works.Bunker))
                 {
-                    var next=Corner(i);
-                    bool seen=Place(next.World(Game.Map.Natural(next)+.3f),out var q);
-                    if (visible && seen && SpanIn(FieldArea,last,q,out var start,out var end))
+                    Vector2 Corner(int i) => plan.Type==Works.Outpost ? Skirmish.PostRingPoint(center,play.BuildYaw,i) :
+                        Footprint.ToWorld(new Vector2((i==1 || i==2 ? .5f:-.5f)*plan.Width,(i>=2 ? .5f:-.5f)*plan.Depth),center,play.BuildYaw);
+                    int sides=plan.Type==Works.Outpost?Skirmish.PostRingSides:4;
+                    var previous=Corner(sides-1);
+                    bool visible=Place(previous.World(Game.Map.Natural(previous)+.3f),out var last);
+                    for (int i=0;i<sides;i++)
                     {
-                        Stroke(start,end,5,shadow);
-                        Stroke(start,end,2.8f,color);
+                        var next=Corner(i);
+                        bool seen=Place(next.World(Game.Map.Natural(next)+.3f),out var q);
+                        if (visible && seen && SpanIn(FieldArea,last,q,out var start,out var end))
+                        {
+                            Stroke(start,end,5,shadow);
+                            Stroke(start,end,2.8f,color);
+                        }
+                        visible=seen;
+                        last=q;
                     }
-                    visible=seen;
-                    last=q;
+                    DirectionArrow(b,(b-a).normalized,color,42);
                 }
-                DirectionArrow(b,(b-a).normalized,color,42);
                 reserved.Add(Rect.MinMaxRect(Mathf.Min(a.x,b.x)-14,Mathf.Min(a.y,b.y)-14,
                     Mathf.Max(a.x,b.x)+14,Mathf.Max(a.y,b.y)+14));
                 if (invalid && play.NearbyPlot is Vector2 plot && Project(plot.World(Game.Map.Natural(plot)+.4f),out var projected))
