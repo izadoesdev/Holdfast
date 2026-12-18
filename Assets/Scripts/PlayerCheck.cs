@@ -7731,12 +7731,11 @@ namespace Siltline
                     "counter stayed covered after close");
             }
             scale.Choose(originalScale);
-            // A collapsed drawer filters routine traffic. The urgent row underneath
-            // should block only its visible plate, through the last tick of the fade.
+            // A burst of routine reports cannot bury an alert or leave a stale hit when it expires.
             game.Tick();
             game.OwnDesk.LogAt(game.Ticks-111,"Contact",true,covered.Position);
             int radioSerial=game.OwnDesk.Log[0].Serial;
-            game.OwnDesk.LogAt(game.Ticks,"Routine");
+            for (int i=0;i<4;i++) game.OwnDesk.LogAt(game.Ticks,"Routine");
             yield return null;
             Canvas.ForceUpdateCanvases();
             var radioPoint=hud.ControlCenter(Action.VisitReport,radioSerial);
@@ -9079,27 +9078,43 @@ namespace Siltline
                 yield return null;
                 CheckButton(Action.Posture,-1);
                 Save(lens,small,"CompactDispatches");
-                CheckButton(Action.RadioPage,1);
-                var older=hud.ControlCenter(Action.RadioPage,1);
+                CheckButton(Action.ReportFilter,0);
+                var tab=hud.ControlCenter(Action.ReportFilter,0);
                 field.Act(Action.ToggleUnit);
                 yield return null;
                 Canvas.ForceUpdateCanvases();
-                Require(hud.ControlCenter(Action.RadioPage,1)==older ? null : "Folding the unit card moved the radio log");
+                Require(hud.ControlCenter(Action.ReportFilter,0)==tab ? null : "Folding the unit card moved report history");
                 field.Act(Action.ToggleUnit);
-                yield return null;
-                field.Act(Action.RadioPage,1);
-                yield return null;
-                CheckButton(Action.RadioPage,-1);
-                var log=game.Headquarters.Log;
-                for (int page=1;page<log.Count && hud.HasPanelControl(Action.RadioPage,1);++page)
+                var desk=game.OwnDesk;
+                for (int i=0;i<21;i++)
+                    desk.LogAt(game.Ticks-142+i,"Stores received",false,game.Company.Yard);
+                desk.LogAt(game.Ticks-120,"Convoy destroyed",true,game.Company.Yard);
+                int loss=desk.Log[0].Serial;
+                desk.LogAt(game.Ticks-120,"Scout / Copy: moving",false,game.Company.Yard);
+                int copy=desk.Log[0].Serial;
+                desk.LogAt(game.Ticks-120,"Contact",true,game.Company.Yard+Vector2.right);
+                int alert=desk.Log[0].Serial;
+                var pointer=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                yield return Click(pointer,hud.ControlCenter(Action.ReportFilter,2));
+                CheckButton(Action.VisitReport,loss);
+                Require(!hud.HasPanelControl(Action.VisitReport,copy) && !hud.HasPanelControl(Action.VisitReport,alert)
+                    ? null : "Losses showed unrelated events");
+                yield return Click(pointer,hud.ControlCenter(Action.ReportFilter,1));
+                CheckButton(Action.VisitReport,alert);
+                yield return Click(pointer,tab);
+                Require(!hud.HasPanelControl(Action.VisitReport,copy) ? null : "Routine echo in history");
+                var oldest=desk.Log[desk.Log.Count-1];
+                float span=field.Rig.Span;
+                for (int i=0;i<desk.Log.Count;++i)
                 {
-                    field.Act(Action.RadioPage,1);
+                    Point(pointer,tab,wheel:field.Rig.ReverseWheel?1:-1);
                     yield return null;
-                    Canvas.ForceUpdateCanvases();
                 }
-                var oldest=log[log.Count-1];
-                Require(oldest.Position==null || hud.HasPanelControl(Action.VisitReport,oldest.Serial)
-                    ? null : "Oldest report cannot be reached");
+                Point(pointer,tab);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(field.Rig.Span==span && (oldest.Position==null || hud.HasPanelControl(Action.VisitReport,oldest.Serial))
+                    && !hud.HasPanelControl(Action.VisitReport,alert) ? null : "History did not scroll independently to its oldest report");
                 Save(lens,small,"CompactRadioHistory");
                 field.Act(Action.Chart);
                 yield return null;

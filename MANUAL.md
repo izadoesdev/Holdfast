@@ -92,7 +92,7 @@ a loaded supply truck and an excavator. Free Towns calls its squads **Volunteers
 3. **Move.** Right-click **West Wells** beside the score. A left-click only moves the camera. You can also right-click a town name on the map (**M**).
 4. **Recruit.** Click **People** to open **Recruit**, choose **Infantry** and press **1**. If you need people, let the first truck arrive. The step counts when the squad enters the queue.
 5. **Draw a trench.** Press **T** and drag a short line on clear ground near home. Release on green. The nearest idle excavator comes to dig. Your squad can keep moving.
-6. **Check the radio.** Press **L**. Choose **Show** to visit a report with a location.
+6. **Check the radio.** Press **L**. Click a report with a grid reference to visit it.
 7. **Control a town.** Send your second squad to **West Wells** too. It takes a different block. Keep at least two fit members of each squad there for 20 seconds. A fight on one street leaves the other blocks in play.
 
 **Space** pauses for orders. Press it again for movement, deliveries, work
@@ -484,8 +484,10 @@ to see how many are still in sight.
 
 Press **N** to visit the next urgent report. **Shift+N** returns to your
 original view and zoom. Both work while paused and keep the current selection.
-You can also open **Radio** (**L**) and choose **Show**. The log keeps 24
-dispatches. A sighting’s age runs from when someone saw it.
+Click an alert to visit its reported position. The alert clears when a new
+report resolves it or the event expires. A sighting’s age runs from when
+someone saw it. **Radio** (**L**) filters the latest 24 dispatches and
+skips routine acknowledgements.
 
 ### Reports and decisions
 
@@ -648,10 +650,10 @@ A truck that has to park short of its destination reports the remaining distance
 **Urgent only** for fewer spoken interruptions or **Full** for more
 conversation. The written log stays the same.
 
-Open **Radio** with **L**. **Older** and **Newer** browse the log.
-**Show** takes you to the recorded location. From the field, **N** visits
-urgent reports, newest first. **Shift+N** takes you back to your previous
-view and zoom. Your selection stays in place.
+Open **Radio** with **L**. Choose **All**, **Alerts** or **Losses**, then
+scroll or click the scrollbar. Click a row with a grid reference to visit
+that position. A spoken subtitle takes you to the speaker’s last report.
+**Shift+N** returns to your original view and zoom.
 See [what the rival knows](#reports-and-decisions).
 
 ## Sight and fire
@@ -786,7 +788,7 @@ with a low ring of dust.
 Visible rounds pan past the camera. A near pass, a report and an impact
 can come from different places. Unseen fire gives away no direction to its
 source. You hear the landing and a muted, late report. Zooming out quiets
-small details. The toolbar's sound button mutes everything.
+small details. Use **Settings → Audio → Mute all sounds** to silence the game.
 
 Fighting across town is audible even during a local exchange. Each report, pass, impact and incoming whistle
 comes from the match. As you move away or zoom out, each shot blends into
@@ -946,7 +948,7 @@ Open **Settings** on the title screen or through **Menu** in battle.
 Hover over a row for help. Changes save locally. Reset affects the current
 category. **Settings → Camera & controls** also links to the Field guide shortcuts.
 
-- **Interface** adjusts battle HUD size, tooltips, radio popups and the unit roster.
+- **Interface** adjusts battle HUD size, tooltips, radio subtitles and the unit roster.
 - **Camera & controls** changes movement speed, zoom direction, zoom target, double-click timing, box selection and Ctrl or Cmd click.
 - **Gameplay** sets the starting pause, focus behavior, fast speed and fog of war.
 - **Audio** adjusts voices, effects and order sounds separately. **Video**, **Graphics** and **Effects** control display, detail and lighting.

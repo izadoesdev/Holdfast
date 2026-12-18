@@ -1102,6 +1102,7 @@ namespace Siltline
             if (ShowsTraining && (play.Training.Active || play.Training.Finished)) fieldPanels.Add(TrainingBounds);
             fieldPanels.Add(new Rect(objectiveBounds.x,0,objectiveBounds.width,TrafficTop));
             if (ticker.width>0) fieldPanels.Add(ticker);
+            if (alertRail.width>0) fieldPanels.Add(alertRail);
             if (play.House!=null)
             {
                 houseBox=MeasureHouse(convert);
@@ -1613,7 +1614,7 @@ namespace Siltline
             }
         }
 
-        Rect FeedbackArea => Station!=null ? BesideStation : Dispatches ? new Rect(0,0,ticker.x,h) : FieldArea;
+        Rect FeedbackArea => Station!=null ? BesideStation : FieldArea;
 
         Rect TagBox(string text,Vector2 position,int size,Rect area)
         {

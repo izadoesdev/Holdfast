@@ -145,7 +145,7 @@ namespace Siltline
             HudScale=Numbers("HudScale","Battle HUD size","Larger sizes need room to fit. Small windows may look the same above 100%. Menus stay fixed.",100,"%",80,90,100,110,120),
             Motion=Toggle("MenuMotion","Menu motion","Animate the title camera, dust and map signals."),
 
-            Mute=Toggle("RadioMuted","Mute all sounds","Also controlled by the speaker in the radio log.",false),
+            Mute=Toggle("RadioMuted","Mute all sounds","Silence the game without changing individual volume levels.",false),
             Volume=Level("RadioVolume","Master volume","Scales every sound."),
             Combat=Level("CombatLevel","Combat volume","Adjust battle sounds independently of interface cues."),
             Effects=Level("EffectsLevel","Effects volume","Engines, tracks, tyres, burning wrecks and the radio squelch."),
@@ -168,7 +168,7 @@ namespace Siltline
             Tips=Toggle("OpeningTips","Opening tips","Show how to give the first order. For solo lessons, open Field guide and choose Training."),
             Hints=Toggle("HoverHints","Tooltips","Show explanations when hovering over field controls and buildings."),
             Roster=Toggle("UnitRoster","Unit roster","Show the unit list under Units. Number keys still work when hidden."),
-            Radio=Toggle("RadioPopup","Radio popups","Show recent reports under the objective. L always opens the full log."),
+            Radio=Toggle("RadioPopup","Radio subtitles","Show spoken calls under the objective. Alerts stay visible. L opens report history."),
             Notices=Numbers("NoticeSeconds","Order messages","How long a confirmation or error stays on screen.",3," s",2,3,5,8),
             Clock=Toggle("BattleClock","Elapsed timer","Show time played beside the objective. Timed modes always show their countdown.",false),
 

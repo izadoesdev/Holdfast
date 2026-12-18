@@ -123,7 +123,7 @@ namespace Siltline
                     return ("Press T to draw a trench.",status,"Draw trench   T",Action.Trench,0);
                 case Lesson.Reports:
                     GuideMark(Action.Traffic);
-                    return ("Open Radio to check your orders.",status,"Open radio   L",Action.Traffic,0);
+                    return ("Open Radio to review reports.",status,"Open radio   L",Action.Traffic,0);
             }
 
             return OrderPrompt(status);
