@@ -117,9 +117,10 @@ namespace Siltline.Editor
             Require(!site.Stalled && !site.Contested && site.Done>before,"cleared site failed to resume");
             int refund=site.CancellationRefund;
             float balance=force.Supplies;
+            int staff=force.Personnel;
             game.Cancel(site);
             game.Cancel(site);
-            Require(refund<site.Paid && force.Supplies==balance+refund && force.Personnel==5 && force.Works.Count==0,
+            Require(refund<site.Paid && force.Supplies==balance+refund && force.Personnel==staff+site.Staff && force.Works.Count==0,
                 "cancel did not return unspent stores and reserved staff exactly once");
 
             var at=force.Yard+Vector2.up*100;
@@ -153,8 +154,14 @@ namespace Siltline.Editor
             Require(before>0 && conversion.Stalled && !conversion.Contested && conversion.Done==before,
                 "losing ground did not pause the conversion");
             balance=force.Supplies;
-            int staff=force.Personnel;
+            staff=force.Personnel;
+            int arrivals=force.Inbound.Deliveries, recruits=force.NextRecruits;
             for (int i=0;i<30*Production.TicksPerSecond;i++) game.Tick();
+            if (force.Inbound.Deliveries>arrivals)
+            {
+                balance+=DeliverySchedule.Stores;
+                staff+=recruits;
+            }
             Require(force.Works.Count==0 && house.Service==null && force.Personnel==staff+1 &&
                 force.Supplies==balance+conversion.CancellationRefund,"abandoned conversion kept its staff or supplies");
         }

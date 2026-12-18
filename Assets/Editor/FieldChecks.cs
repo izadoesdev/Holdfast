@@ -3018,6 +3018,20 @@ namespace Siltline.Editor
             return $"{length} m access to {home.Name}, {total} supplies including outpost, finished at {game.Seconds:F1}s";
         }
 
+        internal static string WorkTrace(Skirmish game, Force f)
+        {
+            string trace=$"{f.Supplies} stores, {f.Personnel} recruits";
+            foreach (var m in game.Sections(f.Side))
+            {
+                if (m.Role!=Role.Mole) continue;
+                var g=game.Desk(f.Side).Units[m.Id];
+                trace+=$" {m.Call} {g.Activity} sent {g.Issued}/{m.LastOrder} work {m.Work?.Ticket}/{g.PendingWork?.Ticket} ready {g.Ready} pending {g.Pending}, {m.Leader.Trace(game.Map.Routes)}";
+            }
+            foreach (var w in f.Works)
+                trace+=$" {w.Ticket} {w.Type} at {w.Focus} {w.Progress:P0} {game.ExcavatorStatus(w)} stalled {w.Stalled}";
+            return trace;
+        }
+
         static void Construction(Vale vale)
         {
             var game=new Skirmish(vale);
@@ -3066,8 +3080,7 @@ namespace Siltline.Editor
             Require(error==null,"FOB placement: "+error);
             Require(game.Personnel==staff-Blueprint.Of(Works.ForwardBase).Staff && game.Supplies==stock-Skirmish.Price(Works.ForwardBase),"FOB cost");
             for (int t=0;t<20*80 && game.Bases<2;t++) game.Tick();
-            string jobs="";
-            foreach (var w in game.WorksInProgress) jobs+=$"{w.Type} {w.Progress:P0} stalled {w.Stalled}; ";
+            string jobs=WorkTrace(game,game.Company);
             Require(game.Bases==2 && game.NetworkTier==1 && game.Slots==slots+game.Company.SiteSlots(Works.ForwardBase),
                 $"base progression: {game.Bases} bases, tier {game.NetworkTier}, {game.Slots} slots, crew '{game.Groups[0].Task}' {game.Groups[0].Activity}, jobs {jobs}");
             foreach(var g in game.Groups) Require(g.Radio==1,"company service");
@@ -3606,10 +3619,10 @@ namespace Siltline.Editor
             Require(game.Supplies==supplies && game.Personnel==people,"immediate cancel refund");
             Require(game.Commission(Works.Clinic,site,site)==null,"cancelled site unavailable");
             var job=game.WorksInProgress[0];
-            Advance(game,4);
+            for (int t=0;t<30*Production.TicksPerSecond && job.Done==0;t++) game.Tick();
             float before=game.Supplies;
             int refund=job.CancellationRefund;
-            Require(refund>0 && refund<job.Paid,"expected partial refund");
+            Require(refund>0 && refund<job.Paid,"expected partial refund "+WorkTrace(game,game.Company));
             game.Cancel(job);
             game.Cancel(job);
             Require(game.Supplies==before+refund && game.Personnel==people && game.WorksInProgress.Count==0,
@@ -4396,7 +4409,7 @@ namespace Siltline.Editor
                 Require(g.Personnel==DeliverySchedule.FirstRecruits && g.Supplies==190 && house.Service==null,"conversion refund");
                 Require(g.Adapt(house,type)==null && house.Service==null,"conversion must take time");
                 for (int t=0;t<1200 && house.Service==null;t++) g.Tick();
-                Require(house.Service!=null && house.Service.Type==type && house.Service.Host==house,$"failed to fit {type} in {house.Name}");
+                Require(house.Service!=null && house.Service.Type==type && house.Service.Host==house,$"failed to fit {type} in {house.Name} {WorkTrace(g,g.Company)}");
                 Require(g.Map.Routes.Free(house.Door,Travel.Foot) && house.Capacity>0,"blocked entrance");
                 Require(g.Slots==slots+g.Company.SiteSlots(type),$"incorrect slot capacity after {type} conversion");
                 Require(g.Adapt(house,type)!=null,"duplicated service");

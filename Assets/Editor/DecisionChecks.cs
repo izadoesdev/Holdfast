@@ -2916,7 +2916,7 @@ namespace Siltline.Editor
                 $"{ai.Secured} stops, {span-closest:F0} m from home toward FOB after contact faded, minimum home groups {guard}";
             result+=$", {attempts} retries, first stop held at tick {heldAt}, failed at {ops[0].End}, base known {desk.KnownBases.ContainsKey(0)}";
             if (abandoned!=null) result+="; empty at "+abandoned;
-            if (ai.Secured==0 && retry>=0) result+="; left at "+departure+"; ended at "+Positions();
+            if (ai.Secured==0 && retry>=0) result+="; left at "+departure+"; ended at "+Positions()+" "+FieldChecks.WorkTrace(game,own);
             Debug.Log(result);
             Require(retry>=0 && shift>30 && !ops[retry].Failed && ops[retry].End>=0 && ai.Secured>0 &&
                 reviews>=2 && guard>0 && closest<span*.8f && desk.KnownBases.ContainsKey(0),result);

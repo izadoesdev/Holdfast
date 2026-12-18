@@ -1169,12 +1169,13 @@ namespace Siltline.Editor
                 "Drivers waited on each other's cargo or took extra stores");
 
             // Redirect the peer on the same tick. The runner covers half the post's remaining shortfall.
-            post.Target=spare.Reserve+2*Skirmish.RunnerLoad;
-            post.Runners.carry=Skirmish.RunnerLoad;
+            int carried=Skirmish.RunnerLoad/2;
+            post.Target=spare.Reserve+2*carried;
+            post.Runners.carry=carried;
             Require(pair.AssignSupply(pair.Groups[spare.Id],yard,post)==null,"Could not redirect the second driver");
             int shelf=yard.Ammo;
             pair.Distribute(pair.Company);
-            Require(!carrier.Supply.Loading && !spare.Supply.Loading && shelf-yard.Ammo==Skirmish.RunnerLoad &&
+            Require(!carrier.Supply.Loading && !spare.Supply.Loading && shelf-yard.Ammo==carried &&
                 carrier.Reserve+second.Run.Cargo==second.Target && spare.Reserve+post.RunnerCarry==post.Target,
                 "The old stop kept its driver or the new stop ignored the runner's cargo");
             post.Runners=default;

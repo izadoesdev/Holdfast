@@ -950,6 +950,11 @@ namespace Siltline.Editor
                 }
                 if (held) break;
             }
+            if (!held)
+            {
+                Debug.Log(FieldChecks.WorkTrace(game,game.Rival));
+                foreach (var g in game.Desk(-1).Units) Debug.Log($"{g.Role} {g.Position} {g.Activity}");
+            }
             Require(sent && arrived && reported && response && held,
                 $"lone IFV: sent={sent}, arrived={arrived}, reported={reported}, response={response}, held={held}");
             return game;

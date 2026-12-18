@@ -118,7 +118,8 @@ namespace Siltline
             var map=game.Map;
             var field=game.OpenField(Vector2.right,p=>!map.OnRoad(p) && !map.OnRoad(p-Vector2.right*6) &&
                 map.Routes.OpenSegment(p,p-Vector2.right*11,Travel.Wheel) &&
-                map.Routes.Free(p+Vector2.down*8,Travel.Wheel));
+                map.Routes.Free(p+Vector2.down*8,Travel.Wheel) &&
+                (p-union.Yard).sqrMagnitude>200*200 && (p-frontier.Yard).sqrMagnitude>200*200,district:true);
             var park=field-Vector2.right*6;
             var other=game.StageCheck(union.Side,Role.Hauler,park);
             var enemy=Patients(game,union.Side,field+Vector2.up*8);

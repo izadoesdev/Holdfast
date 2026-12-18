@@ -398,9 +398,12 @@ namespace Siltline.Editor
             var edge=people[0];
             var outside=people[1];
             var hidden=people[2];
-            edge.Position=point+Vector2.up*reach;
-            outside.Position=point+Vector2.up*(VehicleLibrary.DroneRadius+.5f);
-            hidden.Position=point+Vector2.left*reach;
+            // Sample away from the operator so ground sight cannot mask the edge of the orbit.
+            var outward=point.y>=team.Position.y ? Vector2.up : Vector2.down;
+            var flank=point.x>=team.Position.x ? Vector2.right : Vector2.left;
+            edge.Position=point+outward*reach;
+            outside.Position=point+outward*(VehicleLibrary.DroneRadius+.5f);
+            hidden.Position=point+flank*reach;
             foreach (var p in people)
                 Require(game.Map.Routes.Free(p.Position,Travel.Foot),"Drone range fixture needs open ground");
 
@@ -410,7 +413,7 @@ namespace Siltline.Editor
             Require(game.DroneSees(team,edge) && !game.DroneSees(team,outside),"Wrong drone sight radius");
             Require(FogSees(edge) && !FogSees(outside),"Smoke visibility missed the drone boundary");
             Require(game.DroneSees(team,hidden) && FogSees(hidden),"Blocked contact was never in view");
-            game.Map.BlockSite(hidden.Position+Vector2.right*8,3);
+            game.Map.BlockSite(hidden.Position-flank*8,3);
             Require(!game.DroneSees(team,hidden) && !FogSees(hidden),"Drone saw through cover at range");
 
             var desk=game.Headquarters;
