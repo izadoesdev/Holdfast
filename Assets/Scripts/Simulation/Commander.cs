@@ -2441,7 +2441,8 @@ namespace Siltline
                     available.Add(holder);
                     holder=null;
                 }
-                else if (secured==stops.Length && failures.Count>0 && !lightDuty.Contains(holder.Id))
+                else if (secured==stops.Length && failures.Count>0 && defender!=null &&
+                    AtHome(defender.Position) && !lightDuty.Contains(holder.Id))
                 {
                     // On a second assault, relieve a forward guard instead of waiting for a pair from the rear.
                     for (int i=0;i<available.Count;i++)
