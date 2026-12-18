@@ -131,6 +131,7 @@ namespace Siltline
             Role.AntiArmor=>86, Role.Tank=>87, Role.IFV=>88, Role.AFV=>89, Role.Sniper=>90, Role.Specialist=>91,
             Role.Mortar=>92, Role.Drone=>93, Role.Medic=>94, Role.Mole=>95, Role.Hauler=>96, _=>(int)role
         };
+        static int Insignia(Group group) => group.Stats==Profile.FieldBus ? Glyph(Works.Relay) : Insignia(group.Role);
         static int InfantryIndex(Role role) => role switch
         {
             Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Drone=>(int)Role.Scout, Role.Mortar=>8, _=>(int)role
@@ -202,7 +203,7 @@ namespace Siltline
         {
             public readonly Rect Row,Label,Cancel;
             public readonly bool Paired;
-            const int MinPitch=24, Button=18;
+            const int MinPitch=24, Button=20;
 
             // Recapture restores the same base. Keep its place unless building
             // replacements has left more historical sites than the panel fits.
@@ -298,14 +299,14 @@ namespace Siltline
                     var waiting=layout.Waiting(slot);
                     bool hover=Hitbox(waiting,Action.CancelProduction,null,next.Ticket);
                     if (hover) hint=RefundHint(next,true);
-                    Icon(hover?15:OrderIcon(next),waiting.center.x-8,center-8,16,hover?accent:quiet);
+                    Icon(hover?15:OrderIcon(next),waiting.center.x-10,row.center.y-10,20,hover?accent:quiet);
                 }
                 var cancel=layout.Cancel;
                 bool over=Hitbox(cancel,Action.CancelProduction,null,job.Ticket);
                 if (over) hint=RefundHint(job,false);
                 // Paired rows have no room for the active unit's name. Show its
                 // role in the refund target, like the waiting tickets beside it.
-                Icon(paired && !over?OrderIcon(job):15,cancel.center.x-8,center-8,16,
+                Icon(paired && !over?OrderIcon(job):15,cancel.center.x-10,row.center.y-10,20,
                     over?accent:paired?amber:paper);
             }
         }
@@ -398,14 +399,11 @@ namespace Siltline
         void FieldBar()
         {
             float x=w-DockWidth;
-            Hitbox(ExpandedMap ? new Rect(x,0,DockWidth,BarHeight) : roster,Action.Block);
-            if (!ExpandedMap)
-            {
-                TopPlate(new Rect(8,8,StockWidth-8,BarHeight-8));
-                ResourcesBar(0,0,StockWidth);
-                if (page==Action.ToggleScore) Objective();
-                else ScoreSummary(ObjectiveCenter);
-            }
+            Hitbox(roster,Action.Block);
+            TopPlate(new Rect(8,8,StockWidth-8,BarHeight-8));
+            ResourcesBar();
+            if (page==Action.ToggleScore) Objective();
+            else ScoreSummary(ObjectiveCenter);
             Playback(new Rect(x+5,6,DockWidth-72,BarHeight-12));
             TopButton(new Rect(w-64,6,64,BarHeight-12),"Menu",Action.Menu,
                 play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
@@ -428,7 +426,7 @@ namespace Siltline
             SupportButton(new Rect(left,nav.y,nav.xMax-left,NavRow));
             left=x;
             nav.y+=NavRow;
-            Link(DockWidth/2,"Map",Action.Chart,"District, control and supply maps   M");
+            Link(DockWidth/2,"Map   M",Action.Chart,"District, control and supply maps   M");
             Link(DockWidth/2,"Radio   L",Action.Traffic,"Report history   L   /   Next alert   N   /   Return   Shift+N");
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
@@ -438,47 +436,53 @@ namespace Siltline
             }
         }
 
-        void ResourcesBar(float x,float y,float width)
+        void ResourcesBar()
         {
             var f=Game.Own;
             int used=Game.Count+f.Reserved;
-            float unit=width/StockWidth;
             void Stock(float start,float size,string label,string value,int icon,Color32 tint,string help,
                 Action action,string link,int id=0)
             {
-                var r=new Rect(x+start*unit,y,size*unit,BarHeight-1);
-                float left=r.x+(start==0?18:9)*unit;
-                float right=r.xMax-6;
+                var r=new Rect(start,8,size,BarHeight-8);
+                float left=start+6,right=r.xMax-5;
                 if (play.Mode!=Tool.Select) action=Action.Block;
                 bool hot=Hitbox(r,action,help,id);
-                if (hot)
+                if (hot && action!=Action.Block)
                 {
-                    if (action!=Action.Block) hint=Join(OpenPanel==action?"Close ":"",link,"  /  ",help);
-                    Block(left-5,y+11,right-left+10,BarHeight-14,Fade(paper,.10f));
+                    hint=Join(OpenPanel==action?"Close ":"",link,"  /  ",help);
+                    Paint(r,raised);
                 }
-                Text(label,left,y+40,13,hot && action!=Action.Block?amber:ice,Type.Heavy,spacing:.45f,max:right-left);
+                if (action!=Action.Block) Text(">",right,40,16,focusGold,Type.Heavy,Align.Right);
+                Text(label,left,40,13,hot?focusGold:paper,Type.Heavy,max:right-left-11);
                 if (icon>=0)
                 {
-                    Icon(icon,left,y+12,18,ice);
-                    left+=22;
+                    Icon(icon,left,12,18,ice);
+                    left+=21;
                 }
-                Text(value,left,y+21,20,tint,Type.Heavy,max:right-left);
+                Text(value,left,21,19,tint,Type.Heavy,max:right-left);
             }
             string load=Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
                 Phrase(" / Then every {0}s",Game.Inbound.Interval));
-            Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,load,
+            Stock(8,89,"SUPPLIES",Number((int)Game.Supplies),11,white,load,
                 Action.MapLayer,"Supply map",(int)MapLayer.Supply);
-            Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
+            Stock(97,74,"PEOPLE",Number(Game.Personnel),12,white,
                 Join(load,Phrase(" / At {0} people in reserve, trucks bring supplies only",DeliverySchedule.Reserve)),
                 Action.Recruit,"Recruit");
-            Stock(199,74,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
+            Stock(171,75,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
                     used>=Game.Slots ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)),
                 play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,"Units");
             var (hold,clock)=DeliveryTiming;
-            Stock(273,101,"DELIVERY",clock,-1,hold==null?white:accent,
-                Game.Sites[0].Lost ? "Retake the main FOB to resume deliveries" : hold ?? load,
-                Action.LocateBase,"Find main base");
+            var cell=new Rect(246,8,StockWidth-246,BarHeight-8);
+            bool active=play.Mode==Tool.Select;
+            if (Hitbox(cell,active?Action.Delivery:Action.Block,Join("Find main base  /  ",hold??load)) && active) Paint(cell,raised);
+            Text("Delivery",252,20,14,paper,Type.Heavy);
+            Text(clock,369,20,15,hold==null?white:accent,Type.Heavy,Align.Right,max:59);
+            Icon(11,252,32,15,ice);
+            Text(Phrase("+{0}",f.NextSupplies),271,40,15,white,Type.Heavy);
+            Icon(12,317,32,15,ice);
+            Text(Phrase("+{0}",f.NextRecruits),335,40,15,white,Type.Heavy);
+            if (active) Text(">",369,40,14,focusGold,Type.Heavy,Align.Right);
         }
 
         string PauseHint => !play.Lan.Active ? (play.Paused ? "Resume   Space" : "Pause   Space") :
@@ -534,7 +538,7 @@ namespace Siltline
         {
             Block(r.x,r.y+10,3,r.height-20,amber);
             Text(title,r.x+12,r.center.y,22,white,Type.Heavy,max:r.width-112);
-            StationButton(new Rect(r.xMax-90,r.y+6,90,r.height-12),"Close   Esc",Action.Back,0,paper,"Return to the field");
+            if (!ExpandedMap) StationButton(new Rect(r.xMax-78,r.y+6,78,r.height-12),"×   Esc",Action.Back,0,paper,"Return to the field");
         }
 
         void Sidebar()
@@ -596,15 +600,15 @@ namespace Siltline
                 return;
             }
             // Reserve the same queue on every page. Only Build and Recruit have subcategories.
-            float queueHeight=Mathf.Clamp((body.height-46)*.20f,72,110);
+            float queueHeight=Mathf.Clamp((body.height-36)*.20f,72,110);
             if (OpenPanel is Action.Build or Action.Recruit)
             {
                 int first=OpenPanel==Action.Build ? 0 : 2;
                 float width=(body.width-36)/2;
                 for (int i=first;i<first+2;i++)
-                    PanelTab(new Rect(body.x+(i-first)*width,body.y,width,40),tabs[i].title,Action.Tab,i,Tab==i,tabs[i].help);
-                ToolIcon(new Rect(body.xMax-36,body.y,36,40),15,Action.Back,"Close   Esc");
-                body.yMin+=46;
+                    PanelTab(new Rect(body.x+(i-first)*width,body.y,width,32),tabs[i].title,Action.Tab,i,Tab==i,tabs[i].help);
+                ToolIcon(new Rect(body.xMax-36,body.y,36,32),15,Action.Back,"Close   Esc");
+                body.yMin+=36;
             }
             ReadProduction();
             var queue=new Rect(body.x,body.yMax-queueHeight,body.width,queueHeight);
@@ -671,8 +675,7 @@ namespace Siltline
         void DistrictMap(Rect area)
         {
             Text(Objective(Game.Rules,Game.Map.Layout),area.x+4,area.y+16,17,paper,Type.Heavy,max:area.width-8);
-            ResourcesBar(area.x,area.y+34,area.width);
-            var home=new Rect(area.x,area.y+99,area.width*.5f-2,40);
+            var home=new Rect(area.x,area.y+40,area.width*.5f-2,40);
             StationButton(home,"Your base   Home",Action.LocateBase,0,ice);
             StationButton(new Rect(home.xMax+4,home.y,home.width,home.height),"Rival base   O",Action.Enemy,play.NextRival,paper,RivalBaseHint);
             float y=home.yMax+12;
@@ -762,8 +765,10 @@ namespace Siltline
             }
             if (!plans) return;
             var button=new Rect(area.x,grid.Bottom+4,area.width,36);
-            Text(Tab==0 ? "Choose a building, then click a site." : "Choose a defence, then drag on the field.",
-                    button.center.x,button.center.y,15,quiet,align:Align.Center,max:button.width);
+            string tip=Tab==1 ? "Drag a line   ·   V adds a bend   ·   Backspace undoes" :
+                Game.Own.NetworkTier==0 ? "First base  ·  All squads share sightings beyond 20 m" :
+                Game.Own.NetworkTier==1 ? "Second forward base  ·  Faster orders and reports" : "Q / E to turn   ·   Shift to build again";
+            Text(tip,button.center.x,button.center.y,15,paper,align:Align.Center,max:button.width);
         }
 
         readonly int[] buildCounts=new int[Blueprint.Catalog.Length];
@@ -810,7 +815,7 @@ namespace Siltline
             if (over && play.Prefs.Hints.Enabled)
             {
                 string action=plan.Line ? "Choose, then drag on the field" :
-                    type==Works.Outpost ? "Choose teams, then place the outpost" : "Choose, then click a site";
+                    type==Works.Outpost ? "Click ground to build. Staffing is optional." : "Choose, then click a site";
                 string extra=null;
                 if (conversion is OrderCheck fitCost)
                     extra=convertOnly ? Join("New build · ",OrderCost(plan.Cost,plan.Staff)," · ",result.Error) :
@@ -826,7 +831,9 @@ namespace Siltline
             int building=buildCounts[(int)type];
             string note=plan.Adaptable ? (convertOnly?"House only":"Convert house") : result.Error ??
                 (building>0 ? Phrase("{0} in progress",building) :
-                plan.Line ? "Drag to build" : type==Works.Outpost ? "Choose teams, then place" : "Choose a site");
+                plan.Line ? "Drag to build" : type==Works.Outpost ? "Unstaffed" : "Choose a site");
+            if (slots>0 && c.height<61)
+                note=Join(Phrase(slots==1?"+{0} slot":"+{0} slots",slots)," · ",note);
             Card(c,Art(type).picture,plan.Name,cost,plan.Staff,result.Missing,over,false,index,note,blocked,
                 ring:type==Works.Outpost,purpose:purpose,
                 conversion:conversion is OrderCheck fit ? (plan.ConversionCost,fit.Missing) : null);
@@ -915,7 +922,8 @@ namespace Siltline
             else if (depth>=Production.QueueLimit) note=unit.Human?"Queue full":check.Error;
             else if (full && !fleet) note=unit.Human?"No slots":"No unit slots";
             else if (unit.Human && check.Shortage)
-                note=Phrase("Need {0}",check.Missing==MissingResource.Personnel ? staff-Game.Personnel : price-(int)Game.Supplies);
+                note=check.Missing==MissingResource.Personnel ? Phrase(staff-Game.Personnel==1?"Need {0} person":"Need {0} people",staff-Game.Personnel) :
+                    Phrase("Need {0} supplies",price-(int)Game.Supplies);
             else if (!check.Success) note=check.Error;
             else if (depth>0) note=unit.Human?Phrase("Queue #{0}",depth+1):Join("Queue at ",source.Name,Phrase(" · #{0}",depth+1));
             else note=unit.Human ? Phrase("Order {0}s",seconds) : Join("Order at ",source.Name,Phrase(" · {0}s",seconds));
@@ -1087,8 +1095,8 @@ namespace Siltline
             rosterFocus=first;
             rosterRows=rows;
             rosterStart=Mathf.Clamp(rosterStart,0,Mathf.Max(0,count-1))/rows*rows;
-            float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112+ExtraObjectiveRow : BarHeight+6;
-            objectiveBounds=new Rect(ObjectiveCenter-220,0,440,objectiveHeight);
+            float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112+ExtraObjectiveRow : HeaderBottom;
+            objectiveBounds=new Rect(ObjectiveCenter-ScoreWidth*.5f,0,ScoreWidth,objectiveHeight);
             MeasureMessages();
         }
 
@@ -1196,7 +1204,7 @@ namespace Siltline
                 if (active) Block(row.x,row.y,3,row.height,amber);
                 Block(row.x,row.y,row.width,1,Fade(steel,.65f));
                 UnitBadge(g,new Rect(row.x+9,row.center.y-11,22,22),active);
-                Icon(Insignia(g.Role),row.x+38,row.center.y-12,24,tint);
+                Icon(Insignia(g),row.x+38,row.center.y-12,24,tint);
                 float space=row.width-76;
                 float nameWidth=space;
                 if (g.Stats.Seats>0 && g.Ready)
@@ -2092,7 +2100,7 @@ namespace Siltline
                     hint=OrderInfo(g);
                 }
                 Code(g.Number,cell.x+12,cell.center.y,UnitTint(g),11,Align.Center);
-                Icon(Insignia(g.Role),cell.x+22,cell.center.y-7,14,paper);
+                Icon(Insignia(g),cell.x+22,cell.center.y-7,14,paper);
                 Text(g.Call,cell.x+41,cell.center.y,13,white,Type.Heavy,max:70);
                 TaskSummary(g,cell.xMax-5,cell.center.y,cw-120,12,Align.Right);
             }
@@ -2156,7 +2164,7 @@ namespace Siltline
             name.width-=20;
             if (single)
             {
-                Icon(Insignia(g.Role),r.x+12,r.center.y-13,26,UnitTint(g));
+                Icon(Insignia(g),r.x+12,r.center.y-13,26,UnitTint(g));
                 Text(g.Call,r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-56);
                 string rounds=!support && g.Wounded==0?AmmoReadout(g):null;
                 if (over && rounds!=null) hint=Join(help,"  /  ",g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g));
@@ -2185,7 +2193,7 @@ namespace Siltline
                         Paint(pick,raised);
                         hint=Join(unit.Call,"  /  Click to select  /  Shift-click to remove");
                     }
-                    Icon(Insignia(unit.Role),x,name.y+5,20,UnitTint(unit));
+                    Icon(Insignia(unit),x,name.y+5,20,UnitTint(unit));
                     Text(id,x+22,name.y+15,15,white,Type.Heavy);
                     x=end+8;
                 }
@@ -2200,47 +2208,60 @@ namespace Siltline
 
         Force ScoreArmy(int slot) => slot==0 ? Game.Own : RivalAt(slot-1);
 
-        void ArmyScores(Rect score,string goal,bool hot)
+        float ScoreWidth => Mathf.Min(620,w-DockWidth-StockWidth-12);
+        float HeaderBottom => BarHeight+(Game.Rules.Towns?34:4);
+        static readonly string[] shortTowns={"Wells","Quarry","Market","Kilns","Gate"};
+
+        void ArmyScores(Rect score,bool hot)
         {
             int count=Game.Armies.Count;
-            float wing=(score.width-Game.Towns.Count*24)*.5f;
-            bool mirrored=count==2 && Game.Own.Faction==RivalAt(0).Faction;
-            float nameWidth=(score.width-Length(goal,13,Type.Heavy,.45f))*.5f-30;
+            System.Span<int> rates=stackalloc int[count];
+            Game.TownForecast(rates);
+            float wing=(score.width-80)*.5f;
             for (int i=0;i<count;i++)
             {
                 var army=ScoreArmy(i);
-                bool left=i%2==0;
-                var cell=new Rect(left?score.x:score.xMax-wing,score.y,wing,score.height);
+                float height=count>2 ? score.height*.5f : score.height;
+                var cell=new Rect(i%2==0?score.x+6:score.xMax-wing+6,score.y+i/2*height,wing-12,height);
                 var tint=OwnerTint(army.Side);
-                string points=Number(Game.Score(army.Side));
-                string team=MatchRules.TeamName(army.Side);
+                float cy=cell.center.y;
+                string name=i==0?"You":MatchRules.TeamName(army.Side);
+                string rate=Phrase("+{0}/s",rates[MatchRules.IndexOf(army.Side)]);
                 if (count>2)
                 {
-                    cell.height*=.5f;
-                    if (i>=2) cell.y+=cell.height;
-                    float y=cell.center.y;
-                    Crest(army.Faction,cell.x+6,y-7,14,tint);
-                    Text(team,cell.x+23,y,13,tint,Type.Heavy,max:wing-66);
-                    Text(points,cell.xMax-5,y,16,white,Type.Heavy,Align.Right,max:36);
+                    Text(name,cell.x,cy,14,tint,Type.Heavy,max:cell.width-76);
+                    Text(Number(Game.Score(army.Side)),cell.xMax-34,cy,16,white,Type.Heavy,Align.Right,max:40);
+                    Text(rate,cell.xMax,cy,13,tint,Type.Heavy,Align.Right,max:30);
                 }
                 else
                 {
-                    var align=left?Align.Left:Align.Right;
-                    string name=mirrored ? team : FactionName(army.Faction);
-                    Crest(army.Faction,left?cell.x+12:cell.xMax-28,13,16,tint);
-                    Text(points,left?cell.x+34:cell.xMax-34,21,21,white,Type.Heavy,align,max:wing-40);
-                    Text(Upper(name),left?cell.x+12:cell.xMax-12,40,13,ice,Type.Heavy,align,.45f,max:nameWidth);
+                    Crest(army.Faction,cell.x,cy-9,18,tint);
+                    Text(name,cell.x+24,cy-9,14,tint,Type.Heavy,max:cell.width-25);
+                    Text(Number(Game.Score(army.Side)),cell.x+24,cy+9,19,white,Type.Heavy,max:cell.width-62);
+                    Text(rate,cell.xMax,cy+9,15,tint,Type.Heavy,Align.Right,max:36);
                 }
-                if (hot && cell.Contains(mouse))
-                    hint=Join(i==0?"You  /  ":null,ArmyLabel(Game.Rules,army.Side),"  /  ",hint);
+                if (hot && cell.Contains(mouse)) hint=Join(ArmyLabel(Game.Rules,army.Side),"  /  ",hint);
+            }
+            Text("Goal",score.center.x,20,14,quiet,Type.Heavy,Align.Center);
+            Text(Join(Number(Game.Rules.TownTarget),"  v"),score.center.x,39,17,focusGold,Type.Heavy,Align.Center);
+            float width=ScoreWidth/Game.Towns.Count;
+            for (int i=0;i<Game.Towns.Count;i++)
+            {
+                var town=Game.Towns[i];
+                var cell=new Rect(score.x+i*width,BarHeight+2,width-2,30);
+                bool hover=Hitbox(cell,play.Mode==Tool.Select?Action.Town:Action.Block,null,i);
+                if (hover) hint=TownHint(town);
+                Paint(cell,hover?raised:ink);
+                TownDiamond(i,new Vector2(cell.x+14,cell.y+13),10);
+                Text(width>=115?town.Name:shortTowns[i],cell.x+28,cell.y+13,15,town.Contested?focusGold:paper,Type.Heavy,max:width-34);
+                TownProgress(town,cell.x+3,cell.yMax-4,cell.width-6,3);
             }
         }
 
         void ScoreSummary(float cx)
         {
             var rules=Game.Rules;
-            var bar=new Rect(cx-215,0,430,BarHeight-1);
-            if (rules.Towns) Hitbox(new Rect(bar.x,33,bar.width,bar.height-33),Action.ToggleScore);
+            var bar=new Rect(cx-ScoreWidth*.5f,0,ScoreWidth,BarHeight-1);
             bool hot=Hitbox(bar,Action.ToggleScore,"Show objective details");
             bool timed=rules.Deadline>0;
             bool elapsed=play.Prefs.Clock.Enabled;
@@ -2252,21 +2273,7 @@ namespace Siltline
             if (rules.Towns)
             {
                 if (hot) hint=Join(Objective(rules,Game.Map.Layout),"   /   Show objective details");
-                details=Phrase("GOAL {0}",rules.TownTarget);
-                ArmyScores(score,details,hot);
-                for (int i=0;i<Game.Towns.Count;i++)
-                {
-                    var town=Game.Towns[i];
-                    var p=new Vector2(mid+(i-(Game.Towns.Count-1)*.5f)*24,20);
-                    var cell=new Rect(p.x-12,p.y-12,24,24);
-                    if (play.Mode==Tool.Select && Hitbox(cell,Action.Town,id:i))
-                    {
-                        hint=TownHint(town);
-                        Paint(cell,Fade(amber,.12f));
-                    }
-                    TownDiamond(i,p,10);
-                    TownProgress(town,p.x-10,32,20,3);
-                }
+                ArmyScores(score,hot);
             }
             else
             {
@@ -2287,11 +2294,8 @@ namespace Siltline
                 if (hot) hint=ObjectiveDetail(rules,Game.Map.Layout);
                 Text(task,mid,21,15,white,Type.Heavy,Align.Center,max:score.width-24);
             }
-            float label=Length(details,13,Type.Heavy,.45f);
-            Text(details,mid-8-label*.5f,40,13,ice,Type.Heavy,spacing:.45f);
-            var tip=new Vector2(mid+label*.5f+4,42);
-            Stroke(tip+new Vector2(-4,-4),tip,2,hot?amber:ice);
-            Stroke(tip,tip+new Vector2(4,-4),2,hot?amber:ice);
+            if (!rules.Towns)
+                Text(Join(details,"   v"),mid,40,14,ice,Type.Heavy,Align.Center,max:score.width-12);
             if (clock)
             {
                 var timer=new Rect(score.xMax+6,score.y,94,score.height);
@@ -2312,7 +2316,7 @@ namespace Siltline
             }
             if (Game.Viewer!=1) return "Intercept trucks from West Wells";
             if (Game.EvacuationTruck>=0) return Join("Return ",Game.OwnGroups[Game.EvacuationTruck].Call," to Alder");
-            return Game.EvacuationDelivered ? "Hold West Wells for the next pickup" : "Stop a truck beside infantry in West Wells";
+            return Game.EvacuationDelivered ? "Hold West Wells for the next pickup" : "West Wells  ·  Stop a truck with no passengers and station infantry";
         }
 
         string MissionStatus()
@@ -2321,7 +2325,7 @@ namespace Siltline
                 return Join(Game.RouteOpen ? "ROUTE OPEN" : "ROUTE CLOSED",Phrase("   ·   {0}/2 ACROSS",Mathf.Min(2,Game.AcrossGate)));
             string home=Phrase("{0}/2 HOME",Game.Evacuated);
             if (Game.Viewer==1 && Game.EvacuationLoad>0)
-                return Join(home,Phrase("   ·   GROUP {0} ABOARD",Game.EvacuationLoad));
+                return Join(home,Phrase("   ·   GROUP {0} ABOARD   ·   ",Game.EvacuationLoad),TownTime(Game.EvacuationLeft));
             return Join(home,Game.EvacuationDelivered ? "   ·   NEXT IN   " :
                 Phrase("   ·   PICKUP {0}   ",Game.EvacuationRun),TownTime(Game.EvacuationLeft));
         }

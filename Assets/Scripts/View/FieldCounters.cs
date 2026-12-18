@@ -520,7 +520,7 @@ namespace Siltline
 
         void Counter(Group g,Rect r,bool picked,bool hot)
         {
-            Shade(r,hot ? raised : picked ? slate : Fade(ink,.88f),ink,true);
+            Shade(r,hot ? raised : picked ? slate : ink,ink,true);
             if (picked) Block(r.x+1,r.y+4,3,r.height-10,amber);
             if (g.Contact || g.PinnedDown)
             {
@@ -535,13 +535,16 @@ namespace Siltline
             float size = alerts || g.PinnedDown ? 22 : 24;
             float x = alerts ? r.x+14 : r.center.x;
             var tint = !g.Ready ? quiet : g.Party>=0 ? amber : hot || picked ? white : paper;
-            Icon(Insignia(g.Role),x-size*.5f,r.y+12-size*.5f,size,tint);
+            Icon(Insignia(g),x-size*.5f,r.y+12-size*.5f,size,tint);
             if (hurt)
             {
                 Block(r.xMax-10,r.y+6,8,3,accent);
                 Block(r.xMax-7.5f,r.y+3.5f,3,8,accent);
             }
             if (g.Pending) Dot(new Vector2(r.xMax-6,r.y+17),7,amber);
+            var (stock,capacity)=VisibleSupply(g);
+            if (g.Ready && (AmmoShort(g) || Group.LowSupply(stock,capacity)))
+                Block(r.x+5,r.y+1,9,Mathf.Max(2,1/Scale),focusGold);
 
             // Use the last roll call for people and the same reported hull
             // as the unit card. A vehicle has only one slot, even when damaged.
@@ -549,10 +552,11 @@ namespace Siltline
             int left = g.Stats.Human ? g.Present : g.Hull;
             float share = full>0 ? Mathf.Clamp01(left/(float)full) : 0;
             var bar = new Rect(r.x+4,r.yMax-4,r.width-8,Mathf.Max(2,1/Scale));
-            if (share<1) Paint(bar,Fade(paper,.27f));
+            if (share>=1) return;
+            Paint(bar,Fade(paper,.27f));
             if (share<=0) return;
             bar.width = Mathf.Max(1/Scale,bar.width*share);
-            Paint(bar,share<.5f ? accent : share<1 ? amber : friendlyMark);
+            Paint(bar,share<.5f ? accent : amber);
         }
 
         static readonly Vector2[] ringOffsets=BuildRingOffsets();

@@ -478,6 +478,7 @@ supplies, the third 180 and the fourth 240. They cut the interval to 36,
 
 ## Reports and the radio log
 
+The minimap stays under the navigation buttons while the field is open.
 **Units** and **Map** show the latest reports. A gold order is waiting
 for a reply. At wide zoom, nearby reports share a marker. Hover over it
 to see how many are still in sight.
@@ -540,7 +541,7 @@ to order it. Right-click its row to
 cancel the last matching order at that base. At your main FOB, a
 **Convoy truck** shortens the interval between supply deliveries.
 
-Hover over **Delivery** to see the next load. After the first delivery,
+**Delivery** shows the countdown, supplies and recruits on the next truck. After the first delivery,
 trucks arrive every 45 seconds until you [upgrade the convoy](#unit-prices).
 They bring up to three recruits to refill your reserve of 12. A truck
 carries 120 supplies plus 20 for each seat left empty. At 10 free people

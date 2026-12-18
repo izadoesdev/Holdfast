@@ -30,7 +30,9 @@ namespace Siltline
         readonly Dictionary<(int x,int y),int> parkedTrucks=new(16);
         readonly List<(int index,Rect box)> stockLabels=new(32);
 
-        const float SurveyTop=48,SurveyBottom=44;
+        const float SurveyBottom=44;
+        float MapHeader => HeaderBottom+VoteSpace+(ShowsTraining && (play.Training.Active || play.Training.Finished)?36:0);
+        float SurveyTop => MapHeader+48;
         Rect MapSpace => new Rect(0,SurveyTop,w-Side,h-SurveyTop-SurveyBottom);
         float DistrictScale => Mathf.Min(MapSpace.width/Game.Map.Width,MapSpace.height/Game.Map.Height);
 
@@ -236,12 +238,13 @@ namespace Siltline
         void SupplyTerrain()
         {
             var area=MapSpace;
-            Block(0,0,area.width,SurveyTop,ink);
-            Icon(28,16,14,19,ice);
-            Code(ChartTitle,44,24,paper,14);
-            LayerTabs(new Rect(area.center.x-156,4,312,40));
-            SupplyZoomButtons(new Rect(area.xMax-254,7,150,34));
-            CloseMap(new Rect(area.xMax-98,7,88,34));
+            float top=MapHeader;
+            Block(0,top,area.width,48,ink);
+            Icon(28,16,top+14,19,ice);
+            Code(ChartTitle,44,top+24,paper,14);
+            LayerTabs(new Rect(area.center.x-138,top+4,276,40));
+            SupplyZoomButtons(new Rect(area.xMax-254,top+7,150,34));
+            CloseMap(new Rect(area.xMax-98,top+7,88,34));
             if (chart.x>.1f)
             {
                 Block(0,area.y,chart.x,area.height,ink);
@@ -391,6 +394,7 @@ namespace Siltline
             if (bay==null) return;
             var p=OnSupplyMap(bay.Value);
             if (!NetworkBounds.Contains(p)) return;
+            reserved.Add(new Rect(p.x-9,p.y-9,18,18));
             Dot(p,13,ink);
             Dot(p,10,color,true);
         }

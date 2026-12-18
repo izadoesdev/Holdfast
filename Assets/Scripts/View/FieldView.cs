@@ -1198,8 +1198,16 @@ namespace Siltline
             var inverse=local.inverse;
             var vertices=mesh.vertices;
             var above=new bool[vertices.Length];
+            // The furnished mesh includes the flight. Allow its projecting
+            // nosings and handrail, but keep the adjacent partitions cut.
+            bool stairs=room && !upper && (model is "Farm" or "Mill" || Architecture.Find(model)?.upper==true);
+            var well=stairs ? RoofOpening : default;
             for (int i=0;i<vertices.Length;i++)
-                above[i]=local.MultiplyPoint3x4(vertices[i]).y>top;
+            {
+                var p=local.MultiplyPoint3x4(vertices[i]);
+                above[i]=p.y>top && !(stairs && p.x>=well.xMin-.061f && p.x<=well.xMax+.011f &&
+                    p.z>=well.yMin-.006f && p.z<=well.yMax+.041f);
+            }
 
             // Keep the tops of the wall blocks that actually cross the cut.
             // Opposite edges meet across the FBX's split normals. A lintel
@@ -3922,7 +3930,15 @@ namespace Siltline
                     if (f.Contact.Knee>.5f && !f.Feet.Steering) f.Right.Support(f,groundBlend);
                     else f.Right.Fit(f,game.Map,terrain,groundBlend);
                 }
-                if (f.Contact.Detail>0) ShadeSupport(f);
+                if (f.Contact.Detail>0)
+                {
+                    if (f.Fall.Surface.Enclosed)
+                    {
+                        f.Left.ClearWall(f);
+                        f.Right.ClearWall(f);
+                    }
+                    ShadeSupport(f);
+                }
                 if (f.Action.Pending!=Beat.None) OnContact(f);
             }
             FitRescues();
@@ -4028,6 +4044,37 @@ namespace Siltline
                 }
                 if (lift<=0 && Vector3.Dot(knee.position,up)>=pad) return;
                 Solve(ankle,ankle+up*(Mathf.Max(0,lift)*detail),boot.rotation,up,pad,detail);
+            }
+
+            // Keep the actual post and planted sole. A forward knee can
+            // still cross the plaster as the guard rises or looks sideways.
+            public void ClearWall(Figure f)
+            {
+                var room=f.Fall.Surface;
+                float scale=f.Stature;
+                var ankle=boot.position;
+                var goal=room.Inside(ankle,.105f*scale);
+                if (toe)
+                {
+                    var cap=goal+(toe.position-ankle)+toe.up*(.08f*scale);
+                    goal+=room.Inside(cap,.064f*scale)-cap;
+                }
+                var rotation=boot.rotation;
+                if (goal!=ankle)
+                {
+                    Save();
+                    if (FitChain(hip,knee,ankle,goal,leg:true)) boot.rotation=rotation;
+                }
+                var pad=room.Inside(knee.position,.118f*scale);
+                var inward=(pad-knee.position).normalized;
+                if (inward==Vector3.zero) return;
+                Save();
+                // The bend plane is ambiguous when looking square at the wall.
+                var side=Vector3.Cross(inward,Vector3.up);
+                var pole=knee.position-hip.position+side*(.012f*Mathf.Sign(Vector3.Dot(hip.position-hip.parent.position,side)));
+                ankle=boot.position;
+                if (FitChain(hip,knee,ankle,ankle,inward,Vector3.Dot(inward,pad),1,pole,leg:true))
+                    boot.rotation=rotation;
             }
 
             // Match the heel and toe arcs in Art/rig.py step. A side step

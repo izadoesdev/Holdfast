@@ -1886,7 +1886,25 @@ namespace Siltline.Editor
                     {
                         float floor=Structure.FloorFor(name)+(upper ? Structure.Upstairs : 0);
                         float highest=float.NegativeInfinity;
-                        foreach (var v in cut.vertices) highest=Mathf.Max(highest,local.MultiplyPoint3x4(v).y);
+                        var well=Architecture.Stairwell;
+                        bool flight=two && room && !upper;
+                        var corners=new HashSet<(int,bool,bool)>();
+                        var vertices=cut.vertices;
+                        foreach (int index in cut.triangles)
+                        {
+                            var p=local.MultiplyPoint3x4(vertices[index]);
+                            if (flight && -p.x>=well.xMin-.012f && -p.x<=well.xMax+.062f &&
+                                p.z>=well.yMin-.007f && p.z<=well.yMax+.042f)
+                            {
+                                float rise=Structure.Upstairs/Architecture.Steps;
+                                int step=Mathf.RoundToInt((p.y-floor-.0245f)/rise);
+                                float mid=well.yMax-(step-.5f)*well.height/Architecture.Steps;
+                                if (step>0 && step<=Architecture.Steps && Mathf.Abs(p.y-floor-step*rise-.0245f)<.002f &&
+                                    Mathf.Abs(p.z-mid)<.17f) corners.Add((step,-p.x<well.center.x,p.z<mid));
+                            }
+                            else highest=Mathf.Max(highest,p.y);
+                        }
+                        Require(!flight || corners.Count==4*Architecture.Steps,$"{filter.name} retained {corners.Count} tread corners");
                         Require(cut.GetIndexCount(0)>0 && highest<=floor+(room?1.06f:.59f) && highest>floor,
                             $"{filter.name} cut height {highest:F2} over floor {floor:F2}");
                         if (!room) ++shells;

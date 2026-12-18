@@ -1721,6 +1721,23 @@ namespace Siltline.Editor
                         var controller=rifle.Find("Controller");
                         var weapon=Array.Find(partsAtPost,t=>t.name=="Operator kit")?.GetComponent<SkinnedMeshRenderer>();
                         var feet=lookout.position;
+                        void PostFrame()
+                        {
+                            Frame(room.Center,.05f);
+                            if (!room.CanAdapt || room.IsRoof(guard.Post)) return;
+                            float scale=lookout.localScale.y;
+                            Check(Vector2.Distance(lookout.position.Ground(),room.Post(guard.Post))<.131f,
+                                $"{model} moved off the firing post during a change of height");
+                            foreach (var part in partsAtPost)
+                            {
+                                if (part.name is not ("ShinL" or "ShinR" or "FootL" or "FootR" or "ToeL" or "ToeR")) continue;
+                                bool toe=part.name.StartsWith("Toe");
+                                float radius=toe ? .064f : part.name.StartsWith("Shin") ? .118f : .105f;
+                                var point=part.position+(toe ? part.up*(.08f*scale) : Vector3.zero);
+                                Check(room.Contains(point.Ground(),-.218f-radius*scale),
+                                    $"{model} {part.name} crossed the inside wall at {room.ToLocal(point.Ground())}");
+                            }
+                        }
                         float Muzzle() => FieldView.PropTip(role==Role.Drone ? Role.Line : role,rifle).y-feet.y;
                         void Equipped(bool armed)
                         {
@@ -1803,7 +1820,7 @@ namespace Siltline.Editor
                             }
                         }
                         guard.Ducked=true;
-                        for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
+                        for (int frame=0;frame<16;frame++) PostFrame();
                         Equipped(true);
                         Check(Muzzle()<room.PortHeight(guard.Post)-.08f,"duck left a rifle in the slit");
                         if (role==Role.Guard)
@@ -1867,7 +1884,7 @@ namespace Siltline.Editor
                             Check(GripsBack() && Mathf.Abs(rifle.forward.y-pitch)>.02f,"return shot lost recoil or grip");
                         }
                         guard.Ducked=false;
-                        for (int frame=0;frame<16;frame++) Frame(room.Center,.05f);
+                        for (int frame=0;frame<16;frame++) PostFrame();
                         Equipped(true);
                         Check(Mathf.Abs(Muzzle()-room.PortHeight(guard.Post))<.08f &&
                             Vector3.Distance(lookout.position,feet)<.16f,"failed to return to the opening");

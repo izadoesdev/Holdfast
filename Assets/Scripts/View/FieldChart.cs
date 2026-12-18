@@ -67,7 +67,7 @@ namespace Siltline
         // below the current stack of navigation, air and pinned-layer controls.
         void MeasureFieldInset()
         {
-            bool survey=play.Mode==Tool.Select && !UnitDetails && (play.Rig.Wide || play.DraggingMap);
+            bool survey=play.Mode==Tool.Select;
             if (OpenPanel!=Action.Ground || play.House!=null || !survey && play.Mode!=Tool.AimMission) return;
             float width=Mathf.Min(fieldControls.width-24,h*.27f);
             chart=new Rect(fieldControls.xMax-12-width,fieldControls.yMax+10,width,width*Game.Map.Height/Game.Map.Width);
@@ -77,18 +77,19 @@ namespace Siltline
         void MeasureChart()
         {
             if (SupplyOpen) { MeasureSupply(); return; }
-            float big=Mathf.Min(w-Side-70,(h-120)/.8f);
-            chart=new Rect((w-Side-big)*.5f,(h-big*.8f-42)*.5f+35,big,big*.8f);
+            float top=MapHeader+36;
+            float big=Mathf.Min(w-Side-70,(h-top-38)/.8f);
+            chart=new Rect((w-Side-big)*.5f,top+(h-top-38-big*.8f)*.5f,big,big*.8f);
         }
 
-        void CloseMap(Rect r) => StationButton(r,"Close   M",Action.Chart,0,paper,"Return to the field   M or Esc");
+        void CloseMap(Rect r) => StationButton(r,"×   Esc",Action.Chart,0,paper,"Return to the field   M or Esc");
 
         void ChartHeader()
         {
             var frame=new Rect(chart.x-7,chart.y-35,chart.width+14,chart.height+42);
             var tabs=new Rect(frame.center.x-138,frame.y+2,276,31);
             var overview=new Rect(frame.xMax-132,frame.y+3,34,29);
-            PanelPlate(frame,Fade(ink,.84f));
+            PanelPlate(frame,ink);
             Icon(28,frame.x+12,frame.y+9,17,quiet);
             Text(ChartTitle,frame.x+36,tabs.center.y,15,white,Type.Heavy,max:tabs.x-frame.x-46);
             LayerTabs(tabs);
@@ -208,6 +209,8 @@ namespace Siltline
                 var p=MapPoint(site.Position);
                 var color=site.Type==Works.Clinic?calm:site==depot?amber:territoryFriendly;
                 var badge=ChartSite(p,site,site.Lost,color);
+                if (!site.Lost && site.Node && Site.LowSupply(Game.ReportedStores(site),site.Goal))
+                    Block(badge.x,badge.yMax-3,badge.width,3,focusGold);
                 if(muster)
                 {
                     bool hot=Hitbox(badge,Action.Base,null,i);
@@ -293,7 +296,7 @@ namespace Siltline
                     {
                         if (picked) Stroke(p,air,1,Fade(ice,.52f));
                         Dot(air,15,ink);
-                        Icon(Insignia(g.Role),air.x-6,air.y-6,12,g.Scouting?ice:amber);
+                        Icon(Insignia(g),air.x-6,air.y-6,12,g.Scouting?ice:amber);
                         if (ExpandedMap) reserved.Add(new Rect(air.x-8,air.y-8,16,16));
                     }
                 }
@@ -352,7 +355,7 @@ namespace Siltline
                 if (!OnMap(g)) continue;
                 var p=MapPoint(g.Position);
                 var activity=Activity(g);
-                Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g.Role),CounterPicked(g.Id)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
+                Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g),CounterPicked(g.Id)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
             }
             PaintLabels();
         }
@@ -1171,7 +1174,7 @@ namespace Siltline
                         detail=Game.SupplyFor(g) is SupplyLine service?Join(service.Status," / ",UnitStores(g)):UnitStores(g);
                     }
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
-                    Marker(p,g.Call,detail,Insignia(g.Role),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
+                    Marker(p,g.Call,detail,Insignia(g),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
                 }
             ReserveCounters();
             if (Game.Towns.Count>0)
@@ -1607,10 +1610,10 @@ namespace Siltline
                 {
                     Works.Clinic=>Phrase("Treats nearby wounded within {0} m",Game.Own.MedbayReach),
                     Works.Depot=>Game.Own.Faction==Faction.Union ? "Restocks, boosts building, adds 1 slot" : "Receives trucks and restocks nearby units",
-                    Works.Relay=>Phrase("Speeds up orders and reports within {0} m",Game.Own.RelayReach),
+                    Works.Relay=>Phrase("Faster messages within {0} m",Game.Own.RelayReach),
                     _=>Join(Phrase("Unit capacity   {0}",Game.Own.Slots),Phrase(" → {0}",Game.Own.Slots+Game.Own.SiteSlots(type)))
                 };
-                Text(hot && problem!=null?problem:use,x+9,r.y+31,13,hot && problem!=null?accent:quiet,max:248);
+                Text(problem??use,x+9,r.y+31,14,problem!=null?accent:quiet,max:248);
             }
         }
 

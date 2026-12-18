@@ -34,7 +34,7 @@ namespace Siltline
             return Game.Personnel==quote.staff ? Join(order," · Uses all people") : order;
         }
 
-        Rect TrainingBounds => new(12,BarHeight+12,354,play.Training.Finished?48:156);
+        Rect TrainingBounds => new(12,BarHeight+8,354,play.Training.Finished?36:play.Training.Lesson==Lesson.Reports?68:88);
 
         // Reuse the real, visible control. These corner marks never claim a click.
         bool GuideMark(Action action,int id=0)
@@ -223,7 +223,7 @@ namespace Siltline
         {
             var training=play.Training;
             if (!ShowsTraining || !(training.Active || training.Finished)) return;
-            var box=ExpandedMap ? new Rect(12,0,w-Side-24,32) : TrainingBounds;
+            var box=ExpandedMap ? new Rect(12,HeaderBottom+VoteSpace,w-Side-24,32) : TrainingBounds;
             PanelPlate(box,ink);
             float x=box.x+14,y=box.y;
             if (training.Finished)
@@ -247,27 +247,15 @@ namespace Siltline
             }
 
             Block(box.x,y,3,box.height,amber);
-            Text(training.Title(step),x,y+23,22,white,Type.Heavy,max:209);
-            Code(Join("TRAINING  ",count),box.xMax-14,y+23,amber,13,Align.Right);
-            float span=box.width-28;
-            float segment=(span+4)/training.Count;
-            for (int i=0;i<training.Count;i++)
-                Block(x+i*segment,y+43,segment-4,4,i==step ? amber : training.Skipped(i) ? quiet : training.Complete(i) ? calm : steel);
-
-            Text(cue.task,x,y+67,18,white,Type.Heavy,max:span);
+            Code(count,x,y+16,focusGold,14);
+            Text(cue.task,x+40,y+16,17,white,Type.Heavy,max:box.width-66);
             if (training.Lesson==Lesson.Look)
             {
-                void Key(float left,string keys,string verb,bool done)
-                {
-                    Paint(new Rect(left,y+84,85,24),done?calm:slate);
-                    Text(keys,left+42,y+96,15,done?ink:amber,Type.Heavy,Align.Center);
-                    Text(done?"Done":verb,left+94,y+96,16,done?calm:paper,Type.Heavy);
-                }
-                Key(x,"W A S D","Pan",training.Panned);
-                Key(x+159,"Wheel   + / −","Zoom",training.Zoomed);
+                Text(training.Panned?"Pan complete":"W A S D  ·  Pan",x,y+38,15,training.Panned?calm:paper,Type.Heavy);
+                Text(training.Zoomed?"Zoom complete":"Wheel or + / −  ·  Zoom",x+143,y+38,15,training.Zoomed?calm:paper,Type.Heavy);
             }
-            else Text(cue.hint,x,y+95,16,ice,max:span);
-            var help=new Rect(x,y+116,142,30);
+            else if (box.height>68) Text(cue.hint,x,y+38,15,ice,max:box.width-28);
+            var help=new Rect(x,box.yMax-34,142,30);
             bool hot=Hitbox(help,cue.action,training.Lesson==Lesson.Look ? cue.hint : null,cue.id);
             Paint(help,hot?white:amber);
             Text(cue.button,help.center.x,help.center.y,16,ink,Type.Heavy,Align.Center,max:help.width-10);

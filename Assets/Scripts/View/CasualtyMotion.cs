@@ -19,6 +19,7 @@ namespace Siltline
         Structure enclosure;
         float doorway;
         public Vector3 Wall { get; private set; }
+        public bool Enclosed => enclosure!=null;
         Vector3 channel;
 
         public bool Sample(Battlefield map,Vector3 at,bool inside,float weight,bool walking=false,

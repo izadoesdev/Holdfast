@@ -23,7 +23,7 @@ namespace Siltline
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         TrenchShape, Support, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll, Delivery
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -1645,7 +1645,7 @@ namespace Siltline
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
-                Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Town or Action.TownLabel or Action.LocateBase or
+                Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Town or Action.TownLabel or Action.LocateBase or Action.Delivery or
                 Action.Group or Action.Unit or Action.Person or Action.Inspect or Action.Care or Action.Outpost or Action.Base or Action.Structure)
                 House=null;
             if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
@@ -1668,7 +1668,7 @@ namespace Siltline
                     return;
                 }
                 // Supply uses its own destinations. Inspection must never move the hidden field selection.
-                if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.Tab or Action.Blueprint) return;
+                if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.Tab or Action.Blueprint or Action.Delivery) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
                 if (fortify && (hit.action is Action.Map or Action.Enemy or Action.Structure || !OverHud))
@@ -2384,6 +2384,7 @@ namespace Siltline
                         Rig.Inspect(memberPoint,First.Stats.Human);
                     }
                     break;
+                case Action.Delivery:
                 case Action.LocateBase:
                     BeginNavigation();
                     Rig.Frame(Game.BasePosition(id));

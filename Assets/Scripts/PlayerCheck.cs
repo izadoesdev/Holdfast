@@ -934,11 +934,19 @@ namespace Siltline
                 // Headless play may still have the loading sheet's hit boxes
                 // until the canvas is flushed for the first field frame.
                 Canvas.ForceUpdateCanvases();
-                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
+                Require(hud.Inset==0 && hud.HasPanelControl(Action.Map,0) &&
                     !hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Tab,0)
                     ? null : "New battle opened with management controls");
                 field.View.CheckGround();
                 Save(lens,target,"FieldStart");
+                var stock=hud.ControlCenter(Action.Delivery);
+                var inset=hud.ControlCenter(Action.Map);
+                int issued=field.First?.Issued??0;
+                PressRight(mouse,stock);
+                yield return null;
+                Point(mouse,stock);
+                yield return null;
+                Require((field.First?.Issued??0)==issued && !field.Aiming ? null : "Delivery sent an order");
                 var steady=SteadyField(field);
                 yield return Click(mouse,hud.ControlCenter(Action.Build));
                 steady("Build");
@@ -950,7 +958,7 @@ namespace Siltline
                 Require(hud.Tab==1 && hud.ControlCenter(Action.Map)==mapCenter ? null : "Build tab moved the minimap");
                 yield return Click(mouse,hud.ControlCenter(Action.Back));
                 steady("Close Build");
-                Require(fullInset>0 && hud.Inset==0 && !hud.HasPanelControl(Action.Map,0) &&
+                Require(fullInset>0 && hud.Inset==0 && hud.ControlCenter(Action.Map)==inset &&
                     !hud.HasPanelControl(Action.Tab,0)?null:"Closed panel kept hidden controls");
                 yield return PressKey(UnityEngine.InputSystem.Key.R);
                 steady("Recruit key");
@@ -961,7 +969,7 @@ namespace Siltline
                 Require(!hud.Keys && hud.Inset<fullInset?null:"Esc did not return to field");
                 yield return Click(mouse,hud.ControlCenter(Action.Chart));
                 steady("District map");
-                Require(hud.ExpandedMap && hud.Inset==fullInset?null:"Map was clipped");
+                Require(hud.ExpandedMap && hud.Inset==fullInset && hud.ControlCenter(Action.Delivery)==stock ? null : "Map moved delivery or clipped the field");
                 yield return Escape();
                 yield return Click(mouse,hud.ControlCenter(Action.Build));
                 Canvas.ForceUpdateCanvases();
@@ -7993,7 +8001,7 @@ namespace Siltline
             yield return Calm("trackpad stream with a momentum tail");
             // Deliver the shortcut, drag movement and wheel notch together, before
             // the canvas has had a frame to put the new panel under the pointer.
-            var side=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.68f);
+            var side=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.40f);
             foreach (var (key,page) in new[] {
                 (UnityEngine.InputSystem.Key.R,Action.Recruit),(UnityEngine.InputSystem.Key.Z,Action.Build),
                 (UnityEngine.InputSystem.Key.L,Action.Traffic),
@@ -9005,7 +9013,7 @@ namespace Siltline
                 CheckButton(Action.Halt,0);
                 CheckButton(Action.Posture,-1);
                 CheckButton(Action.OccupyTrench,0);
-                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Map,0)
+                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) && hud.HasPanelControl(Action.Map,0)
                     ? null : "Hidden unit controls over the field");
                 Save(lens,small,"CompactField");
                 var portraitView=SteadyField(field);
