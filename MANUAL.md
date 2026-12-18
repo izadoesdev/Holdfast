@@ -7,7 +7,7 @@ This manual covers [Holdfast 1.4.0 for Mac, Windows and Web](README.md#play). Al
 | I want to… | Start here |
 | --- | --- |
 | Win a battle | [Objectives](#objectives-and-modes) · [Town scoring](#town-control) · [Capture a base](#base-capture) |
-| Give an order | [Select and move](#selecting-and-moving) · [Fire](#fire-orders) · [Mortars](#mortars) · [Reaper Drone](#reaper-drone) |
+| Give an order | [Select and move](#selecting-and-moving) · [Fire](#fire-orders) · [Mortars](#mortars) · [Mobile artillery](#mobile-artillery) · [Reaper Drone](#reaper-drone) |
 | Find someone | [Camera](#camera) · [Squad reports](#watching-the-units) · [Transport](#carrying-infantry) |
 | Spend a delivery | [Factions](#factions) · [Recruit](#recruiting) · [Prices](#unit-prices) · [Order a supply truck](#supply) · [Send a truck](#truck-routes) |
 | Hold ground | [Trenches](#building-and-digging) · [Outposts](#outposts) · [Building entrances](#contested-entrances) · [Medbays](#medbays-and-replacements) |
@@ -123,12 +123,22 @@ Left-click a name to look there. Right-click to order selected units there.
 
 Click a town beside the score to look there. Select two
 infantry squads and right-click the town to send them down different streets.
+For a second way into each block, hold **Alt** and right-click the town
+name. The rings mark the outer rally points. Right-click the ground to pick
+an exact spot. Leave mortars and artillery out of the selection for this
+order, since they use Alt to fire.
 Open the score for standings. The map shows where each block ends.
 
 A squad holds one block with at least two fit members on foot. A house or
 trench counts. Hold a neutral block for **20 seconds**. Enemy blocks take
-20 seconds to neutralize first. A contested block stops paying. Empty blocks
-can keep paying for **45 seconds**.
+20 seconds to neutralize first. A contested block stops paying. Defenders
+who come back and fight erase one second of attack progress each second.
+If the attackers leave, their progress fades even when two other armies fight there.
+
+An empty block can keep paying for **45 seconds**. Returning guards stop
+the countdown. Each full second they guard it uncontested earns one second
+back, up to 45. After 40 seconds away, a squad that guards for 10 seconds
+can leave for another 15. The block label shows the remaining grace time.
 
 Each town earns **one point per second**.
 **One block** is enough when friendly ground surrounds the entire town.
@@ -347,8 +357,8 @@ When drawing sandbags, wire or tank traps, press **C** to pin a corner.
 Hold **V** to bypass snapping. **Backspace** removes the last corner.
 
 **Repair, fortify or adapt.** Click a building and choose **Fortify** or
-**Repair and fortify** for 60 supplies. Deselect all mortars before using
-**Alt+right-click** to fortify a house. Even one mortar in a mixed selection
+**Repair and fortify** for 60 supplies. Deselect mortars and artillery before using
+**Alt+right-click** to fortify a house. Even one in a mixed selection
 makes that shortcut a fire order. Choose **Adapt** to fit an eligible building
 with a medbay, depot, radio station or bunkhouse for one staff member and
 half the supply cost, rounded up. **Send inside** or right-click with infantry
@@ -446,7 +456,7 @@ Click a card or press its number on the open tab. Hover to check the cost.
 | 3 | Gunners / Town guard | Radio relay | Convoy truck |
 | 4 | AT team | Carrier / Utility pickup | Command bus (Free Towns) |
 | 5 | Mortars | Excavator | |
-| 6 | Marksmen | | |
+| 6 | Marksmen | [Mobile artillery](#mobile-artillery) | |
 | 7 | Drones / Survey crew | | |
 
 Field units reserve supplies, people and a unit slot immediately. Convoy
@@ -493,7 +503,8 @@ your total. Build housing to reopen regular recruitment.
 ## Unit prices
 
 **Recruit** and **Support** show the full roster for your faction from the start.
-All factions pay the same prices. The command bus is exclusive to Free Towns.
+Shared units cost the same for everyone. Each faction has its own artillery.
+Only Free Towns can order the command bus.
 
 | Unit | Supplies | People |
 |---|---:|---:|
@@ -511,6 +522,9 @@ All factions pay the same prices. The command bus is exclusive to Free Towns.
 | Marksmen | 280 | 2 |
 | Radio relay | 280 | 2 |
 | Infantry support vehicle | 390 | 3 |
+| Union Badger M81 | 425 | 4 |
+| Free Towns Branik Four | 490 | 3 |
+| Frontier Sokol 122 | 545 | 5 |
 | Tank | 580 | 4 |
 
 With 100 starting supplies, an open road and no spending, you have 340 at
@@ -771,7 +785,7 @@ the sighting expires or the target is visibly down. A new move clears the mark.
 - **Fire at will** (**Shift+P**) clears the target, hold fire or suppression
   and lets units choose their own targets again.
 - A new target releases hold fire. Use **Alt+right-click** on open ground
-  for a mortar fire mission. Hold fire pauses the tube.
+  for a mortar or artillery mission. Hold fire pauses the weapon.
 
 ### Spotting and range
 
@@ -875,6 +889,39 @@ cover, but a shell can land in a trench or come through a roof. The blast
 can shake troops up to 55 m away. A sharp whistle drops in pitch and
 grows louder as the round arrives. The burst throws up earth and smoke
 with a low ring of dust.
+
+### Mobile artillery
+
+Open **Recruit → Vehicles** and press **6**. Select the vehicle and
+use **Pick target** or **Alt+right-click** to fire at a point. You can
+order a shot through a friendly-fire warning. The rounds can hit your own troops.
+
+| Vehicle | Range | Set up / pack | Rounds carried | Salvo | Stores to replace a salvo | Wait after salvo |
+|---|---:|---:|---:|---:|---:|---:|
+| Union Badger M81 | 90–440 m | 12 / 7 s | 24 | 4 | 40 | 35 s |
+| Frontier Sokol 122 | 230–450 m | 16 / 8 s | 12 | 3 | 60 | 50 s |
+| Free Towns Branik Four | 215–435 m | 12 / 8 s | 4 | 4 | 120 | 95 s |
+
+- **Badger** can screen a crossing. With **Pick target** active,
+  **Shift+click** to lay smoke. Or use **Alt+Shift+right-click** directly.
+  Foot mortars fire three smoke rounds and Badgers fire four. Other guns
+  skip that order. Each cloud lasts 14 seconds and blocks sight for both sides.
+- **Sokol** hits buildings hardest. Keep a spotter watching the impact
+  so the crew can correct later shots. A turn over 25° from the original
+  aim costs another pack and setup cycle, even in small steps.
+- **Branik** fires two pairs across the marked 32 × 12 m area. Aim across
+  a crossing just ahead of moving troops. Leave a truck nearby for the
+  empty rack. A full 360-store truck can replace three complete salvos.
+
+**X** breaks off the mission. Rounds already airborne still land.
+Changing targets or reloading keeps the firing interval. Automatic fire
+requires a cluster of reports. The crew checks for friendlies before each
+launch and stops if they enter the danger area.
+
+To retake a block, spread out on the outer streets when you hear the
+incoming warning. Send a team inside the gun's minimum range while it packs.
+Vehicles cannot capture a block. A gun aiming into Salt Market must move
+outside its starting yard's Reaper protection first.
 
 ### Battlefield sound and impacts
 
@@ -1199,7 +1246,9 @@ cards. **Num** means the numeric keypad.
 | Right-drag | Open ground or trench | Set the direction on arrival. |
 | Ctrl+Click / Cmd+Click | Field | Give a right-click order if enabled in Controls. |
 | Shift+Right-click | Ground or map | Run to the destination. |
-| Alt+Right-click | Selection | Selected mortars fire at the point, including a building. With no mortars selected, fortify a house. |
+| Alt+Right-click | Mortars or artillery selected | Fire at a point, building or town. |
+| Alt+Shift+Right-click | Foot mortar or Badger M81 | Lay a smoke screen. |
+| Alt+Right-click | Infantry without mortars or artillery | Use the outer streets on a town name, or fortify a house. |
 | Click | Building | Inspect, send inside, repair, fortify or adapt. |
 | V | House | Switch floors in a two-storey building under the pointer or occupied by the selection. |
 | G | Field | Set a rally point with a click, or clear the current point. |
