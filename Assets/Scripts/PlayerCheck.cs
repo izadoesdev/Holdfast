@@ -1391,7 +1391,7 @@ namespace Siltline
                 var narrowRecruit=hud.ControlCenter(Action.Recruit);
                 foreach (var (tab,vehicles) in new[] {
                     (4,new[]{Role.Hauler,Role.Ambulance}),
-                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}) })
+                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole,Profile.FireSupport(f.Faction)}) })
                 {
                     if (tab==4) yield return Click(mouse,hud.ControlCenter(Action.Support));
                     else
@@ -6989,6 +6989,76 @@ namespace Siltline
             Debug.Log($"MORTAR {bursts} bursts, {onTarget} in view within {Skirmish.MortarAccuracy} m of {requested}, tube at {tube}");
             bool complete=listener ? bursts>=3 : bursts==Skirmish.EffectRounds && onTarget>bursts/2;
             Require(complete ? null : $"Mortar volley: {bursts} impacts, {onTarget} on target in view");
+            if (!listener)
+                foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+                    yield return BatteryOrders(field,hud,lens,target,faction);
+        }
+
+        static IEnumerator BatteryOrders(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,Faction faction)
+        {
+            field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
+            if (!field.Paused) field.Act(Action.Pause);
+            yield return null;
+            var game=field.Game;
+            var force=game.Company;
+            var role=Profile.FireSupport(faction);
+            var stats=Profile.Roster[(int)role];
+            force.Supplies=stats.Cost;
+            force.Personnel=stats.Personnel;
+            var mouse=UnityEngine.InputSystem.Mouse.current;
+            yield return Click(mouse,hud.ControlCenter(Action.Recruit));
+            if (hud.Tab!=3) yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
+            foreach (var other in new[]{Role.Badger,Role.Sokol,Role.Branik})
+                Require(hud.HasPanelControl(Action.Buy,(int)other)==(role==other) ? null : faction+" offered "+other);
+            Save(lens,target,role+"Order");
+            yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)role));
+            Require(force.Queue.Count==1 && force.Queue[0].Role==role && force.Supplies==0 && force.Personnel==0 ?
+                null : role+" was not purchased at its advertised price");
+            field.Act(Action.CancelProduction,force.Queue[0].Ticket);
+            Require(force.Queue.Count==0 && force.Supplies==stats.Cost && force.Personnel==stats.Personnel ?
+                null : role+" refund");
+            if (hud.Keys) yield return Escape();
+
+            var mark=game.Towns[2].Center;
+            var road=Vector2.MoveTowards(mark,force.Yard,320);
+            Require(game.Map.Routes.Nearest(road,Travel.Wheel,out var open,24) ? null : "No battery position");
+            var team=game.StageCheck(1,role,open,stats.Name);
+            team.Leader.Facing=(open-mark).normalized;
+            for (int i=0;i<8;i++) game.Tick();
+            field.Act(Action.Group,team.Id);
+            field.Rig.Frame(open,18);
+            for (int i=0;i<5;i++) yield return null;
+            yield return Click(mouse,hud.ControlCenter(Action.AimMission));
+            Require(field.Mode==Tool.AimMission ? null : role+" missing pick target");
+            field.Rig.Frame(mark,88);
+            var point=lens.WorldToScreenPoint(mark.World(game.Map.Elevation(mark)));
+            Point(mouse,point);
+            for (int i=0;i<3;i++) yield return null;
+            Save(lens,target,role+"Target");
+            yield return Click(mouse,point,shift:stats.CanScreen);
+            Require(field.Mode==Tool.Select ? null : role+" refused the target");
+            for (int i=0;i<600 && team.Leader.Ammo==stats.PersonalStores;i++) game.Tick();
+            Require(team.Mission!=null && team.Mission.Ordered && team.Mission.Smoke==stats.CanScreen &&
+                team.Leader.Ammo==stats.PersonalStores-1 ? null : role+" did not fire the chosen payload");
+            field.Rig.Frame(open,18);
+            for (int i=0;i<5;i++) yield return null;
+            Save(lens,target,role+"Firing");
+            yield return CompactSupport(hud,lens,target,Action.AimMission,role+"Compact");
+            for (int i=0;i<500 && team.Mission!=null;i++) game.Tick();
+            Require(team.Leader.Ammo==stats.PersonalStores-stats.MissionRounds ? null : role+" salvo size");
+            if (role==Role.Branik)
+            {
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"BranikEmpty");
+            }
+            if (stats.CanScreen)
+            {
+                for (int i=0;i<500 && game.Map.Smoke.Count<stats.MissionRounds;i++) game.Tick();
+                Require(game.Map.Smoke.Count>=stats.MissionRounds ? null : "No smoke over the crossing");
+                field.Rig.Frame(mark,42);
+                for (int i=0;i<48;i++) { game.Tick(); yield return null; }
+                Save(lens,target,"MarketScreen");
+            }
         }
 
         // What the speakers play for `frames` frames at 30 a second, written as
