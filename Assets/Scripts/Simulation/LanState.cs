@@ -267,7 +267,7 @@ namespace Siltline
                 {
                     var block=town.Block(i);
                     h.Add(block.Owner); h.Add(block.Claimant); h.Add(block.Claim); h.Add(block.Contested);
-                    h.Add(block.Scoring); h.Add(block.VacantSeconds); h.Add(block.Abandoned);
+                    h.Add(block.Scoring); h.Add(block.VacantSeconds); h.Add(block.GraceUsed); h.Add(block.Abandoned);
                 }
         }
 

@@ -85,10 +85,12 @@ namespace Siltline
             {
                 if (gate && i is not (1 or 2)) continue;
                 var b=Block(i);
+                // Relieve an exposed post before opening another street.
                 int priority=(reserved & (1<<i))!=0 ? 4 :
-                    b.Owner==group.Side && !b.Contested && b.Claimant==0 ? 3 :
+                    b.Owner==group.Side && (b.Empty || b.Contested || b.Claimant!=0) ? -1 :
+                    b.Owner==group.Side ? 3 :
                     b.Claimant==group.Side && !b.Contested ? 2 :
-                    b.Owner!=0 && b.Owner!=group.Side ? 1 : 0;
+                    b.Owner!=0 ? 1 : 0;
                 float score=priority*(SearchRadius*2)+Vector2.Distance(group.Position,posts[i]);
                 if (score>=best) continue;
                 best=score;

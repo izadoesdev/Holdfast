@@ -191,16 +191,17 @@ namespace Siltline
             }
         }
 
-        struct Presence
+        internal struct Presence
         {
             internal int Side;
-            internal bool Contested, Defended;
+            internal bool Contested, Defended, Pressing;
 
-            internal void Add(int side,int owner)
+            internal void Add(int side,BlockState block)
             {
                 Contested|=Side!=0 && Side!=side;
                 Side=side;
-                Defended|=side==owner;
+                Defended|=side==block.Owner;
+                Pressing|=side==block.Claimant;
             }
         }
 
@@ -237,7 +238,7 @@ namespace Siltline
                 int best=0;
                 for (int i=1;i<BlockCount;i++)
                     if (counts[i]>counts[best]) best=i;
-                if (counts[best]>=2) votes[best].Add(entry.Key.Side,control[best].Owner);
+                if (counts[best]>=2) votes[best].Add(entry.Key.Side,control[best]);
                 Array.Clear(counts,0,counts.Length);
             }
             groups.Clear();
@@ -251,8 +252,8 @@ namespace Siltline
             votes.Clear();
             for (int i=0;i<FrontBlocks;i++)
             {
-                if (blue) votes[i].Add(1,control[i].Owner);
-                if (red) votes[i].Add(-1,control[i].Owner);
+                if (blue) votes[i].Add(1,control[i]);
+                if (red) votes[i].Add(-1,control[i]);
             }
             Advance(votes);
         }
@@ -268,9 +269,8 @@ namespace Siltline
             for (int i=0;i<BlockCount;i++)
             {
                 var block=control[i];
-                var vote=votes[i];
                 bool heldBefore=block.Owner==previous;
-                block.Advance(vote.Side,vote.Contested,vote.Defended);
+                block.Advance(votes[i]);
                 disputed|=block.Contested;
                 lapsed|=heldBefore && block.Abandoned;
                 if (block.Owner!=0) ++owned[MatchRules.IndexOf(block.Owner)];
@@ -343,12 +343,14 @@ namespace Siltline
         internal sealed class BlockState
         {
             int claimSeconds;
+            bool guarded;
             internal int Owner { get; private set; }
             internal int Claimant { get; private set; }
             internal int Claim => Math.Sign(Claimant)*claimSeconds;
             internal int Scoring { get; private set; }
             internal bool Contested { get; private set; }
-            internal int VacantSeconds { get; private set; }
+            internal int GraceUsed { get; private set; }
+            internal int VacantSeconds => guarded ? 0 : GraceUsed;
             internal bool Abandoned { get; private set; }
             internal bool Receding { get; private set; }
             internal int PhaseLeft => Receding ? claimSeconds : Seconds-claimSeconds;
@@ -359,33 +361,37 @@ namespace Siltline
             internal int Income => VacantSeconds>=Grace ? 0 : Scoring!=0 ? Scoring :
                 !Contested && Claimant==0 ? Owner : 0;
 
-            internal void Advance(int side,bool contested,bool defended)
+            internal void Advance(Presence vote)
             {
+                // Relief stops the countdown immediately. Each full second
+                // between uncontested guard samples earns one second back.
+                if (guarded && !Contested && vote.Defended && !vote.Contested && GraceUsed>0) --GraceUsed;
+                guarded=vote.Defended;
                 Abandoned=Receding=false;
-                Contested=contested;
+                Contested=vote.Contested;
                 Scoring=0;
-                // Only the flag's own side can renew it. A brief challenge pauses
-                // scoring without buying the absent defenders another grace period.
-                if (defended) VacantSeconds=0;
-                if (Contested) return;
-                bool challenging=side!=0 && side!=Owner;
+                // Rival attackers can hold each other up. Defenders push a
+                // claim back, and a fight never preserves an absent army's claim.
+                if (Contested && vote.Pressing && !guarded) return;
+                int side=vote.Side;
+                bool challenging=!Contested && side!=0 && side!=Owner;
                 if (challenging && (claimSeconds==0 || Claimant==side))
                 {
                     Claimant=side;
                     if (++claimSeconds<Seconds) return;
                     Owner=Owner==0 ? side : 0;
-                    Claimant=claimSeconds=VacantSeconds=0;
+                    Claimant=claimSeconds=GraceUsed=0;
                     return; // first point comes after a full second of control
                 }
                 // A replacement attacker must erase the old claim before advancing.
                 if (claimSeconds>0) --claimSeconds;
                 Receding=claimSeconds>0;
                 if (claimSeconds==0) Claimant=challenging && Owner!=0 ? side : 0;
-                if (challenging) return;
-                if (Owner!=0 && side==0 && ++VacantSeconds>Grace)
+                if (challenging || Contested) return;
+                if (Owner!=0 && side==0 && ++GraceUsed>Grace)
                 {
                     Abandoned=true;
-                    Owner=Claimant=claimSeconds=VacantSeconds=0;
+                    Owner=Claimant=claimSeconds=GraceUsed=0;
                     Receding=false;
                     return;
                 }

@@ -351,7 +351,10 @@ namespace Siltline.Editor
             Require(flag.Held(1)==1 && flag.Owner==0 && flag.Scoring==0 && flag.Income==0,
                 "one section earned town income");
             Place(squad,outside);
-            for (int i=0;i<=Town.Grace;i++) flag.Sample(sample);
+            flag.Sample(sample);
+            Require(flag.Approach(game.Groups[0],0,false)==1 && flag.Approach(game.Groups[0],1<<1,false)!=1,
+                "town order bypassed an empty post or sent both relief squads there");
+            for (int i=1;i<=Town.Grace;i++) flag.Sample(sample);
             Require(flag.Block(1).Abandoned && flag.Claim==0,"unguarded block survived its grace period");
             foreach (bool blue in new[]{true,false})
             {
@@ -389,7 +392,11 @@ namespace Siltline.Editor
                 Require(flag.VacantSeconds==Town.Grace && flag.Scoring==0,"challenger renewed an empty flag");
                 flag.Advance(blue,!blue);
                 Require(flag.VacantSeconds==0 && flag.Scoring==side,"relief did not renew control");
-                for (int i=0;i<=Town.Grace;i++) flag.Advance(false,false);
+                for (int i=0;i<Town.Grace;i++) flag.Advance(blue,!blue);
+                for (int i=0;i<Town.Grace;i++) flag.Advance(false,false);
+                Require(flag.VacantSeconds==Town.Grace && flag.Scoring==side && flag.Income==0,
+                    "a full watch failed to restore the entire grace period");
+                flag.Advance(false,false);
                 Require(flag.Owner==0 && flag.Scoring==0 && flag.Abandoned,"unguarded town kept scoring");
                 flag.Advance(false,false);
                 Require(!flag.Abandoned,"empty town reported a second departure");
@@ -639,6 +646,100 @@ namespace Siltline.Editor
             for (int i=0;i<Town.Seconds;i++) birch.Sample(guards);
             Require(birch.Owner==0 && birch.Scoring==0 && birch.Block(0).Owner==0 && birch.Block(1).Owner==2,
                 "Flint skipped neutralization or took the other block");
+        }
+
+        static void Counterattack(Battlefield map,int army)
+        {
+            int side=MatchRules.SideAt(army), third=MatchRules.SideAt((army+2)%4);
+            var town=new Town(map,2);
+            var people=new List<Person>();
+            var left=town.BlockCenter(0);
+            var right=town.BlockCenter(1);
+            var post=town.Block(0);
+            var guard=Post(map,people,side,left);
+            var rear=Post(map,people,side,right);
+            var assault=Post(map,people,-side,map.Yard);
+            var reserve=Post(map,people,-side,map.Yard);
+            void Hold(int seconds)
+            {
+                for (int i=0;i<seconds;i++) town.Sample(people);
+            }
+
+            Hold(Town.Seconds);
+            Place(guard,map.Yard);
+            Hold(Town.Grace-1);
+            Place(guard,left);
+            Hold(1);
+            Require(town.SecureFor(side) && town.Income==side && town.Scoring==side,
+                "relief left a staffed town counting down");
+            Place(guard,map.Yard);
+            Hold(1);
+            Require(town.VacantSeconds==Town.Grace && town.Scoring==side && town.Income==0,
+                "a passing squad renewed the vacancy grace");
+            Place(guard,left);
+            Hold(4);
+            Place(guard,map.Yard);
+            Hold(1);
+            var scores=new int[4];
+            var rates=new int[4];
+            var flags=new[]{town};
+            Require(town.VacantSeconds==Town.Grace-2 && Town.Forecast(flags,2,scores,rates)==(side,2) &&
+                rates[army]==1 && Town.Forecast(flags,3,scores,rates).winner==0,
+                "partial relief and the projected points disagree");
+
+            Place(assault,left);
+            Place(reserve,left);
+            Hold(Town.Seconds-1);
+            Require(post.Owner==side && post.Claimant==-side && post.PhaseLeft==1 && town.Scoring==0,
+                "stacking attackers sped up neutralization");
+            Place(guard,left);
+            Hold(1);
+            Require(post.Contested && post.Receding && post.PhaseLeft==Town.Seconds-2 && town.Income==0,
+                "defenders failed to push back the attack");
+            people.Reverse();
+            Hold(Town.Seconds-2);
+            Require(post.Claimant==0 && post.Contested && town.Scoring==0 && post.Owner==side,
+                "the last attacker kept a claim or a contested street paid");
+            Place(assault,map.Yard);
+            Place(reserve,map.Yard);
+            Hold(1);
+            Require(town.SecureFor(side) && town.Scoring==side,"failed to resume scoring after defence");
+            Place(guard,map.Yard);
+            Hold(1);
+            Require(town.VacantSeconds==Town.Grace-1,"fighting restored vacancy time");
+
+            Place(rear,map.Yard);
+            Place(assault,left);
+            Place(reserve,right);
+            Hold(Town.Seconds);
+            Require(town.Owner==0 && post.Owner==0 && town.Income==0,"attack skipped the neutral phase");
+            Hold(3);
+            Place(assault,map.Yard);
+            var rivals=Post(map,people,third,left);
+            var raiders=Post(map,people,-third,left);
+            Hold(1);
+            Require(post.Contested && post.Claimant==-side && post.Receding && post.PhaseLeft==2,
+                "two rivals froze an absent army's claim");
+            Hold(2);
+            Require(post.Claimant==0 && post.Owner==0,"a rival inherited the abandoned claim");
+            Place(assault,left);
+            Place(rivals,map.Yard);
+            Place(raiders,map.Yard);
+            Hold(Town.Seconds);
+            Require(town.Owner==-side && town.Income==-side && town.Scoring==0,"attack failed to take both blocks");
+            Hold(1);
+            Require(town.Scoring==-side && town.SecureFor(-side),"new holder failed to score");
+            Place(assault,map.Yard);
+            Place(reserve,map.Yard);
+            Place(guard,left);
+            Place(rear,right);
+            Hold(2*Town.Seconds);
+            Require(town.Owner==side && town.Scoring==0 && town.Income==side,"recapture timing differed");
+            Hold(1);
+            Require(town.Scoring==side && town.SecureFor(side),"recaptured town failed to score");
+            Place(guard,map.Yard);
+            Hold(1);
+            Require(town.VacantSeconds==1,"a recapture inherited the previous holder's vacancy");
         }
 
         static void SettledTowns(Skirmish game)
@@ -1163,6 +1264,7 @@ namespace Siltline.Editor
                 "unopposed flag loss must alert its owner once on the first missed point");
             Relief(replay);
             FourForces(replay.Map);
+            for (int i=0;i<4;i++) Counterattack(replay.Map,i);
             StreetFight(replay.Map);
             var challenge=LoneCarrier(vale);
             Require(challenge.StateHash()==LoneCarrier(vale).StateHash(),"lone IFV replay diverged");
