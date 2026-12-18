@@ -25,7 +25,7 @@ at runtime. The imported art is included; you don't need Blender to play.
 Choose **Single player → Free Towns** in any mode. Solo play remembers your
 choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
 
-Start with two squads of Volunteers and a loaded Branik flatbed.
+Start with two squads of Volunteers, a loaded Branik flatbed and an excavator.
 In Town Control, send both squads to West Wells. They take separate streets.
 The first delivery brings enough people for another squad.
 
@@ -214,7 +214,7 @@ times stay the same.
 ### Starting company
 
 Every army starts with a main base, two six-person infantry squads and
-one loaded supply truck. By default you have 100 supplies and no free people.
+a loaded supply truck and an excavator. You have 100 supplies and no free people.
 The first delivery arrives after 15 seconds with six people, enough for a
 squad. Later deliveries bring three people every 45 seconds. Each load
 also brings 90 supplies and up to 360 ammo. Units, building staff and
@@ -235,8 +235,8 @@ a rally point for new arrivals. Changing FOBs leaves existing orders at their
 original base. Extra convoy trucks always come from the main FOB.
 
 Each vehicle card orders one model. Click the card or press its number key.
-**Vehicles** lists the tank, infantry support vehicle, radio relay and
-carrier or utility pickup. **Infantry support**
+**Vehicles** lists the tank, infantry support vehicle, radio relay,
+carrier or utility pickup, and excavator. **Infantry support**
 carries 120 stores and **Radio relay** speeds messages within 35 m.
 Open **Support** beside **Recruit** for supply trucks, ambulances
 and convoy trucks. A supply truck carries 360 stores. Use the separate convoy
@@ -257,7 +257,11 @@ unfinished orders. If an exit is blocked or housing runs out, the FOB tries
 again for 30 seconds before refunding the order.
 
 **Build on the field.** Press **Z**, choose a card and click a green site.
-No unit needs to be selected. **Base** offers a forward base, outpost,
+The nearest idle excavator comes to build, or select a specific machine first.
+Right-click unfinished work with infantry to help. Each soldier at the site
+adds 10% speed up to 60%. Work pauses if the excavator leaves. A replacement
+costs 125 supplies and one person under **Recruit → Vehicles**.
+**Base** offers a forward base, outpost,
 bunkhouse and medbay. A bunkhouse adds two unit slots. **Defence** offers
 trenches, sandbags, wire and tank traps. Only trenches cost no supplies.
 The other lines cost supplies by the metre.
@@ -273,8 +277,8 @@ or **Backspace** removes one point. **Repeat** or **Shift** keeps placing.
 medbay, depot, radio station or bunkhouse for one staff member and half
 the normal supplies, rounded up. Work takes time. Reports of nearby enemies
 can block placement, so secure the area first. Union works 35% faster
-within 20 m of a stocked, uncontested base, depot or outpost. Trenches
-share a digging speed of 2 m per second across active cuts for every faction.
+within 20 m of a stocked, uncontested base, depot or outpost. All factions
+dig at 2 m per second per working excavator before infantry assistance.
 
 Green marks a valid order. Red shows what is blocking it. For a building,
 use **C** for the suggested clear site or switch on **Fit nearby**.
@@ -310,10 +314,12 @@ It leaves teams you sent yourself in place. Giving a requested team another
 order also ends replacements. Sending your own team of the same type
 refunds a queued order. Hold keeps the seats and stops post duties.
 
-A staffed outpost below its stock goal sends one runner to collect
-supplies from an available base or depot within 260 m. A paused road
-stops new automatic truck trips. Trucks already on the road finish
-their trip. Runners can still walk a paused route.
+Open an outpost and choose **Runner** to hire a courier for 25 supplies
+and one person. Each post can have one runner, who uses no unit slot.
+Your squad stays at its post. The runner carries up to 60 stores per
+trip from an available FOB or depot within 260 m and prefers connected
+trenches on both legs. Pausing a road stops new automatic truck trips.
+Trucks already on the road finish their trip. Runners keep walking.
 
 A **medbay** treats wounded people inside its ring once they are out of fire.
 Treatment pauses during a takeover. Open the medbay to see patient progress
@@ -359,7 +365,10 @@ This replaces its current assignment. Trucks on Hold stay out of automatic picks
 
 Infantry cards count each mobile member's personal supply plus the shared
 reserve, using the latest reports. The small bar on each soldier shows their
-own share. The team draws from its reserve every half second when within reach.
+own share. Every half second, soldiers within 35 m of a stocked friendly
+FOB, depot or outpost can draw ammunition directly, even when their leader
+is elsewhere. Empty weapons get priority over top-ups and idle truck cargo.
+The inner 20 m ring serves vehicles and shared reserves.
 Supplies on a truck stay separate until it parks and transfers them.
 
 **Supply** ignores field orders on right-click. Depot labels let you inspect
@@ -946,8 +955,8 @@ See [PlayerCheck.cs](Assets/Scripts/PlayerCheck.cs) for the other scenarios.
 
 [VehicleLibrary.cs](Assets/Scripts/Simulation/VehicleLibrary.cs) owns field vehicle settings, weapon
 handling, sound profiles, delivery geometry and the two drone profiles. `VehicleLibrary.Field`
-retains 20 model entries, including the five retired excavator and workshop variants.
-Only 15 are playable. Use `For(profile, faction)` for a field unit, `Deliveries` for the
+retains 20 model entries, including the two retired workshop variants.
+18 are playable. Use `For(profile, faction)` for a field unit, `Deliveries` for the
 four load choices, each load's `Traction` for the vehicle that moves it, and
 `Reference(model)` for any of the 27 model keys below. Reference
 speeds are in km/h. The game uses metres, seconds, degrees and 20 simulation ticks per

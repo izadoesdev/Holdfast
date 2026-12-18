@@ -52,8 +52,8 @@ Frontier and three horizontal bars mark Free Towns.
 
 ## Your first battle
 
-**Learn to play** starts Town Control on Easy. You have two six-person squads
-and a loaded supply truck. Free Towns calls its squads **Volunteers**.
+**Learn to play** starts Town Control on Easy. You have two six-person squads,
+a loaded supply truck and an excavator. Free Towns calls its squads **Volunteers**.
 
 1. **Look around.** Pan with **WASD** and zoom with the wheel or **+ / −**. **Home** returns to base.
 2. **Pick a squad.** Click a squad badge. **Find squad** brings one into view without selecting it.
@@ -215,15 +215,22 @@ try to get out under suppression.
 
 ## Building and digging
 
-**Build directly on the field.** You can build, dig, repair and adapt
-with nothing selected. Press **Z**, choose a card and point at
-the ground. Check the cost, time and facing. Click when the outline is green.
+**Your excavator builds and digs.** Press **Z**, choose a card and point at
+the ground. Check the cost, work time and facing. Click when the outline is green.
+The nearest idle excavator drives to the site. Select one before placing
+the order to use that machine. Travel takes extra time.
 For a red outline, read the reason and move the plan. **Find open ground**
 moves the camera without placing anything. Leave the delivery road clear.
 
 Drag to set a building’s facing, turn with **Q** or **E**, or press **R** for
 a quarter turn. Hold **V** for free placement. Use **C** for the suggested
 clear site or turn on **Fit nearby**.
+
+**Send help.** Select any infantry squad and right-click the unfinished
+site. Each soldier who reaches the work adds 10% speed, up to 60%. They
+can help with trenches, construction and repairs only while the excavator
+works. If the machine leaves, send another by right-clicking the job.
+Order a replacement under **Recruit → Vehicles → 5**.
 
 **Draw a trench.** Press **T** and drag. **As drawn** follows your hand,
 **Straight** joins the ends and **Zigzag** adds bends. Check the joins and
@@ -239,8 +246,8 @@ press **V** to pin a bend at the pointer before placing the trench.
 placed, leave the tool, point at the unfinished work and press **Delete**
 or **Backspace**.
 
-A single trench advances at 2 m per second. Simultaneous cuts share that
-pace. **Dig in** on the squad card lets you click once for a short trench.
+Each excavator digs one trench at a time at 2 m per second before help.
+**Dig in** on the squad card marks a short trench for the excavator.
 For a finished trench, use **Occupy** or right-click it with infantry selected.
 
 **Repair, fortify or adapt.** Click a building and choose **Fortify** or
@@ -268,7 +275,7 @@ tab. Hover to check the price and people needed.
 | 2 | Medics / Rescue crew | Infantry support | Ambulance |
 | 3 | Gunners / Town guard | Radio relay | Convoy truck |
 | 4 | AT team | Carrier / Utility pickup | Command bus (Free Towns) |
-| 5 | Mortars | | |
+| 5 | Mortars | Excavator | |
 | 6 | Marksmen | | |
 | 7 | Drones / Survey crew | | |
 
@@ -329,9 +336,23 @@ to order it. Right-click its row to
 cancel the last matching order at that base. At your main FOB, a
 **Convoy truck** shortens the interval between supply deliveries.
 
-At an **outpost**, click a team to request it. The post will order
+At an **outpost**, choose **Runner** to hire a dedicated courier for
+25 supplies and one person. The runner uses no unit slot and leaves
+your garrison on duty. Each trip brings back up to 60 stores from a
+stocked FOB or depot within 260 m. The runner uses connected trenches
+where practical, including on the way back. A lost pack never reaches
+the post. Hire a new runner there if the first one dies.
+
+Click a team at the outpost to request it. The post will order
 replacements at full cost until you cancel the request. **Find** shows
 you where the team is. Choose **Supply** to see the site on the map.
+
+**Keep soldiers supplied.** The outer ring marks where each soldier
+can refill from a friendly FOB, depot or outpost, up to 35 m away.
+The squad leader can be farther away. Empty weapons get the first
+rounds. Bring vehicles or the squad leader inside 20 m to refill
+vehicles or shared reserves. Check the site's stock and send a truck
+if the shelves run dry.
 
 Open **Map → Supply**. Right-clicks here issue no field orders. Click a
 depot label to inspect it without changing deliveries.
@@ -352,8 +373,7 @@ up to give an arriving truck room to turn. Its route stays active.
 Each trip picks a loading site automatically. Use **Detach** to free a truck
 or **Hold (X)** to stop it and keep it out of future assignments. Both end
 the route and keep any cargo aboard. Pausing a road stops new automatic
-deliveries. Staffed outposts short of supplies can also send one occupant
-to a nearby base or depot and back.
+deliveries. Hired runners can still use a paused route.
 
 ## Radio chatter
 
