@@ -1078,6 +1078,11 @@ namespace Siltline
         {
             int choice=-1;
             var best=(int.MaxValue,float.PositiveInfinity);
+            // After covering the rear and the first forward town, start the
+            // longest unopposed march while the next pair is still mustering.
+            int pairs=0;
+            if (!support && reportedTown<0)
+                foreach (int occupied in townPosts) if (occupied>=Town.RequiredBlocks) ++pairs;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
@@ -1110,7 +1115,8 @@ namespace Siltline
                     if (townPosts[i]==0 && town.Owner==0 && !danger)
                     {
                         var other=own.Size.Mirror(home);
-                        if (!town.Contains((home+other)*.5f)) cost-=55;
+                        if (pairs>=2) cost-=2*Vector2.Distance(home,town.Center);
+                        else if (!town.Contains((home+other)*.5f)) cost-=55;
                         else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
                     }
                     cost+=Mathf.Max(0,townPosts[i]-1)*500;
