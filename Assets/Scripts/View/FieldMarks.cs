@@ -627,7 +627,7 @@ namespace Siltline
                 if (stores>0 && Skirmish.ServiceOpen(site))
                 {
                     Ring(site.Position,game.Own.ResupplyReach,stroke,ivory,3);
-                    Ring(site.Position,Skirmish.InfantryReach,stroke,sage,3);
+                    Ring(site.Position,Skirmish.InfantryReach,stroke,sage);
                 }
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
                 if (site.Run is { Idle:false } run)

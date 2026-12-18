@@ -1106,15 +1106,6 @@ namespace Siltline.Editor
                 game.Tick();
                 if (game.Ticks%100!=0) continue;
                 int staffed=0;
-                if (game.Ticks%1200==0 && game.Seconds<=900)
-                {
-                    var f=game.Rival;
-                    arrivals+=$" [{game.Seconds}s {f.Count}/{f.Slots} supplies {f.Supplies} personnel {f.Personnel}";
-                    foreach (var job in f.Works) arrivals+=$" {job.Label} {job.Progress:P0} at {job.Start}";
-                    foreach (var g in game.ResidentDesk.Units)
-                        if (g.Role==Role.Mole) arrivals+=$" {g.Position} {g.Activity}";
-                    arrivals+="]";
-                }
                 while (checkedUnits<game.ResidentDesk.Units.Count && game.Seconds<=900)
                 {
                     var added=game.ResidentDesk.Units[checkedUnits++];
