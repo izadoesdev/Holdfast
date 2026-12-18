@@ -9,6 +9,8 @@ from random import Random
 
 GROUND, SPLIT, UPPER, TOP = .46, 3.1, 3.25, 5.75  # floor, underside and top of the upper floor, eaves
 STAIRS = (-.6, .08, -.55, 2.25)  # x from, x to, z at the top step, z at the foot: rising toward the door
+STAIRWELL = (STAIRS[0], STAIRS[2], STAIRS[1], STAIRS[3])
+STEPS = 11
 UPPER_WINDOWS = [("left", -1.3), ("left", 1.3), ("right", -1.3), ("right", 1.7), ("front", -1.6), ("front", 1.6)]
 BODY = .27  # how far furniture keeps from a walked line, a post or a cover spot
 
@@ -274,7 +276,7 @@ class Room:
                 self.m.rounded(((x0+x1)/2+x, y, (z0+z1)/2+z), size,
                                rng.choice(["bag", "canvas"]), w*rng.uniform(.1, .16))
 
-    def bales(self, rect, rng, high=2):
+    def bales(self, rect, high=2):
         self.claim(rect, "hay")
         x0, z0, x1, z1 = rect
         along_x = x1-x0 >= z1-z0
@@ -383,9 +385,8 @@ def partition(m, axis, at, start, end, floor, height, gaps, tile):
 def stairs(m):
     """A closed flight from the back of the hall up to the landing over the front door."""
     x0, x1, top, foot = STAIRS
-    steps = 11
-    rise, run = (UPPER-GROUND)/steps, (foot-top)/steps
-    for i in range(steps):
+    rise, run = (UPPER-GROUND)/STEPS, (foot-top)/STEPS
+    for i in range(STEPS):
         z = foot-(i+1)*run
         solid(m, ((x0+x1)/2, GROUND+(i+1)*rise/2, z+run/2), (x1-x0, (i+1)*rise, run), "plank")
         m.block(((x0+x1)/2, GROUND+(i+1)*rise+.012, z+run/2+.01), (x1-x0+.02, .025, run+.03), "wood")
@@ -418,7 +419,7 @@ def furnish_house(m, mill, hx, storey, variant):
     rng = Random(101+7*storey+31*variant+3*mill)
     wall = "timber" if mill else "plaster"
     door = (0, -2.4)
-    stair = ((STAIRS[0], STAIRS[2], STAIRS[1], STAIRS[3]), "stairs")
+    stair = (STAIRWELL, "stairs")
     if storey == 0:
         floor, height = GROUND, SPLIT-GROUND
         if not mill:
@@ -432,7 +433,7 @@ def furnish_house(m, mill, hx, storey, variant):
                       ((-ix, .95, -.7, 1.05), "divider"), ((.7, .95, ix, 1.05), "divider")]
         room = Room(m, plan, 0, floor, (-ix, -iz, ix, iz), door, [stair]+(partitions if not mill else partitions[2:3]))
         if mill:
-            workshop(room, ix, variant, rng)
+            workshop(room, variant, rng)
         else:
             ground_floor(room, ix, variant, rng)
     else:
@@ -491,7 +492,7 @@ def ground_floor(r, ix, variant, rng):
         r.cabinet((.75, 1.08, 1.05, 1.5), 1.7, "wood", "plank")
 
 
-def workshop(r, ix, variant, rng):
+def workshop(r, variant, rng):
     """The mill's ground floor: benches, sawhorses and stacked boards in one open room."""
     r.bench((-1.62, -1.0, -.68, -.4), rng)
     if variant == 1:
@@ -551,24 +552,24 @@ def furnish_barn(m, variant):
     rng = Random(77+variant)
     r = Room(m, plan, 0, .12, (-3.68, -3.15, 3.68, 3.15), (0, -2.92))
     if variant == 0:
-        r.bales((-2.25, .3, -1.1, 1.9), rng, 3)
+        r.bales((-2.25, .3, -1.1, 1.9), 3)
         r.cart((-.6, -1.3, 1.5, -.25))
         r.trough((.2, .8, 2.2, 1.15))
-        r.bales((1.4, 1.45, 2.25, 1.9), rng, 2)
+        r.bales((1.4, 1.45, 2.25, 1.9))
     elif variant == 1:
         r.crates((-2.2, -1.6, -1.2, -.8), rng, 2)
         r.crates((-2.2, -.4, -1.2, .4), rng, 2)
         r.sacks((-.9, -1.5, .2, -.6), rng)
         r.barrels((.6, -1.5, 2.2, -1.07), "rust")
         r.crates((.6, .1, 2.2, 1.0), rng, 2)
-        r.bales((-2.25, 1.0, -.6, 1.9), rng, 2)
+        r.bales((-2.25, 1.0, -.6, 1.9))
     else:
         for x in (-1.2, .3, 1.8):  # stalls: low boarded walls
             r.claim((x-.04, 0, x+.04, 1.9), "stall")
             r.box(x-.04, 0, 0, x+.04, 1.2, 1.9, "timber")
         r.trough((-2.2, 1.55, -1.3, 1.9))
         r.trough((.4, 1.55, 1.7, 1.9))
-        r.bales((-2.2, -1.6, -.7, -.9), rng, 2)
+        r.bales((-2.2, -1.6, -.7, -.9))
         r.cart((.4, -1.5, 2.2, -.55))
     return r
 

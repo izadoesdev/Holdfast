@@ -1146,7 +1146,9 @@ def far_cover(props,filename="Canopy.png",folder=OUT):
 
 
 def export(name,home,props,sites,roads,bridges,channel,heights,folder=OUT):
-    folder.mkdir(parents=True,exist_ok=True)
+    levels=np.rint(heights*100)
+    if levels.shape!=(H+1,W+1) or not ((levels>=-32768)&(levels<=32767)).all():
+        raise ValueError(f"{name} needs a {W+1} by {H+1} grid of signed 16-bit centimetres")
     mid,width=channel(np.arange(H+1)) if channel else (np.array([]),np.array([]))
     # One bit per metre cell, south row first. Sample the same splines and
     # widths as the painted surface, before adding gravel or grassy verges.
@@ -1155,10 +1157,12 @@ def export(name,home,props,sites,roads,bridges,channel,heights,folder=OUT):
     cells=road.reshape(H,2,W,2).mean(axis=(1,3))>=128
     layout={"home":dict(x=home[0],y=home[1]),"props":props,"relays":[dict(x=x,y=z) for x,z in sites],
             "roads":base64.b64encode(np.packbits(cells,bitorder="little")).decode("ascii"),
-            "bridges":bridges,"middle":mid.round(3).tolist(),"halfWidth":width.round(3).tolist(),
-            "levels":np.rint(heights*100).astype(int).ravel().tolist()}
-    (folder/(name+".json")).write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
-    print(name,len(props),"objects,",len(layout["levels"]),"height samples")
+            "bridges":bridges,"middle":mid.round(3).tolist(),"halfWidth":width.round(3).tolist()}
+    # Finish both staged files before replacing either half of the survey.
+    with hud.output(folder/(name+".json")) as survey, hud.output(folder/(name+"Heights.bytes")) as samples:
+        survey.write_text(json.dumps(layout,separators=(",",":")),encoding="utf8")
+        samples.write_bytes(levels.astype("<i2").tobytes())
+    print(name,len(props),"objects,",levels.size,"height samples")
 
 def bake():
     rng=np.random.default_rng(2757)

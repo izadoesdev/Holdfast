@@ -24,6 +24,9 @@ namespace Siltline
 #if UNITY_STANDALONE_OSX || UNITY_EDITOR
         const string File = "Field.graphicsstate";
         static GraphicsStateCollection states;
+        internal static bool TraceMisses;
+        internal static GraphicsStateCollection Misses =>
+            states is { isWarmedUp:true, isTracingCacheMisses:true } ? states.cacheMissCollection : null;
 #endif
 
 #if ENABLE_MONO || UNITY_EDITOR
@@ -49,6 +52,16 @@ namespace Siltline
             Compile(typeof(Routes));
             Compile(typeof(Landscape));
             Compile(typeof(Trenchworks));
+            Compile(typeof(Motion));
+            Compile(typeof(FieldPosePass));
+            Compile(typeof(LandingSurface));
+            Compile(typeof(Footing));
+            Compile(typeof(FieldView));
+            // The pose, step and casualty solvers are private nested types.
+            foreach (var type in typeof(FieldView).GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                if (!type.ContainsGenericParameters) Compile(type);
+            Compile(typeof(FieldAudio));
+            Compile(typeof(FieldFoley));
             Compile(typeof(FieldEffects));
             Compile(typeof(FieldHud));
             Compile(typeof(FieldMarks));
@@ -70,11 +83,10 @@ namespace Siltline
 #endif
                 method.MethodHandle.GetFunctionPointer();
             }
-#if UNITY_EDITOR
+            // Motion samples do their work in the constructors.
             foreach (var constructor in type.GetConstructors(flags))
                 if (constructor.GetMethodBody() != null)
                     constructor.MethodHandle.GetFunctionPointer();
-#endif
         }
 #endif
 
@@ -106,7 +118,7 @@ namespace Siltline
                 yield break;
             }
             states = loaded;
-            var warmup=states.WarmUp();
+            var warmup=states.WarmUp(default,traceCacheMisses:TraceMisses);
             // Hand the jobs to the worker threads now, not at the next sync point.
             Unity.Jobs.JobHandle.ScheduleBatchedJobs();
             while (!warmup.IsCompleted) yield return "Preparing shaders";

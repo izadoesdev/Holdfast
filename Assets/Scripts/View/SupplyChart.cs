@@ -975,8 +975,7 @@ namespace Siltline
         internal void BindSupplyCheck(FieldGame field)
         {
             play=field;
-            var data=JsonUtility.FromJson<Metrics>(Resources.Load<TextAsset>("Field/Widths").text);
-            widths=new[] { data.book,data.heavy,data.numbers };
+            LoadLayout();
             page=Action.Chart;
             layer=MapLayer.Supply;
         }

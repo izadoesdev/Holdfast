@@ -458,7 +458,7 @@ namespace Siltline
                 Blocks(map,b,shell.floors) || Blocks(map,b,shell.rooms) ||
                 b.Fortification>0 && Blocks(map,b,shell.bags) ||
                 b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards)) return;
-            DoorAndRoof(b,shell);
+            DoorAndRoof(b);
         }
 
         void TraceEmplacement(Structure b,Vector3 from,Vector3 to,float ground)
@@ -505,7 +505,7 @@ namespace Siltline
             Box(b,-h.x,-1,-h.y,h.x,b.WallHeight,h.y);
         }
 
-        void DoorAndRoof(Structure b,Masonry shell)
+        void DoorAndRoof(Structure b)
         {
             var h=b.Half;
             if (b.DoorRemains)
@@ -592,7 +592,7 @@ namespace Siltline
 
             // Both terrace kits repeat the upper storey's stairwell. The
             // generated residential slab projects nine centimetres beyond it.
-            var well=shell.Stairwell;
+            var well=Architecture.Stairwell;
             var deck=b.Plan==null ? h+Vector2.one*.09f : h;
             float baseY=b.Plan==null ? roof-.3f : eaves;
             if (Box(b,-deck.x,baseY,-deck.y,well.xMin,roof,deck.y) ||
@@ -602,7 +602,7 @@ namespace Siltline
             // DistrictArchitecture.Flight leaves the underside open.
             if (Intersects(well.xMin,roof-Structure.Upstairs,well.yMin,well.xMax,roof+.025f,well.yMax,out _,out _))
             {
-                const int steps=11;
+                int steps=Architecture.Steps;
                 float run=well.height/steps;
                 for (int i=0;i<steps;i++)
                 {

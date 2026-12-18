@@ -230,7 +230,7 @@ namespace Siltline
             return across*PortSetback <= PortHalfWidth(post)*(outwards+PortSetback);
         }
         public Vector2 Corner(int i) =>
-            FromModel(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
+            ToWorld(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
         // Where someone at a post looks out: just beyond the wall at the window,
         // or over the low rubble of a ruin.
         public Vector2 Window(int i) => !HasPort(i) ? posts[i] :
@@ -278,8 +278,8 @@ namespace Siltline
             sides = new byte[layout.Count];
             for (int i = 0; i < layout.Count; ++i)
             {
-                posts[i] = FromModel(layout[i].at);
-                facings[i] = (FromModel(layout[i].at+layout[i].facing)-posts[i]).normalized;
+                posts[i] = ToWorld(layout[i].at);
+                facings[i] = (ToWorld(layout[i].at+layout[i].facing)-posts[i]).normalized;
                 var n=layout[i].facing;
                 sides[i]=(byte)(n.y<0 ? 0 : n.y>0 ? 1 : n.x<0 ? 2 : 3);
             }
@@ -287,11 +287,11 @@ namespace Siltline
             {
                 // Keep sight over the front rest. The operator stands .41 m behind the grips.
                 gunRest=posts[0];
-                posts[0]=FromModel(new Vector2(0,-.7f*Blueprint.Of(Works.MGNest).Scale));
+                posts[0]=ToWorld(new Vector2(0,-.7f*Blueprint.Of(Works.MGNest).Scale));
             }
             Holders = new Person[posts.Length];
             BreakOrigin=Corner(id%4);
-            Doorway = FromModel(new Vector2(0,-half.y+.45f));
+            Doorway = ToWorld(new Vector2(0,-half.y+.45f));
             ways = new Vector3[posts.Length][];
             covers = new Vector2[posts.Length];
             for (int i = 0; i < posts.Length; ++i)
@@ -301,11 +301,11 @@ namespace Siltline
                 way[0] = new Vector3(Doorway.x,0,Doorway.y);
                 for (int k = 0; k < via.Length; ++k)
                 {
-                    var at = FromModel(new Vector2(via[k].x,via[k].y));
+                    var at = ToWorld(new Vector2(via[k].x,via[k].y));
                     way[k+1] = new Vector3(at.x,via[k].z*Upstairs,at.y);
                 }
                 way[via.Length+1] = new Vector3(posts[i].x,i < rooms.Count ? rooms[i].storey*Upstairs : 0,posts[i].y);
-                covers[i] = i < rooms.Count ? FromModel(rooms[i].cover) : posts[i];
+                covers[i] = i < rooms.Count ? ToWorld(rooms[i].cover) : posts[i];
             }
             if (model=="Outpost") routes.Block(Center,half.x,Travel.Wheel);
             else foreach (var cell in FootprintCells()) routes.Block(cell,0,Travel.Foot|Travel.Wheel);
@@ -354,21 +354,14 @@ namespace Siltline
                 for (int k = 0; k < 5; ++k)
                 {
                     var p = k==0 && reach==DoorClearance ? first :
-                        FromModel(new Vector2((k+1)/2*(k%2 == 0 ? .9f : -.9f),-Radius-reach));
+                        ToWorld(new Vector2((k+1)/2*(k%2 == 0 ? .9f : -.9f),-Radius-reach));
                     if (routes.Reachable(p,anchor,Travel.Foot)) return p;
                 }
             routes.Nearest(first,Travel.Foot,out var door);
             return door;
         }
 
-        // Model space is the Blender layout: x across, z deep, the door at -z.
-        // The FBX import mirrors x; the prop's yaw then turns it into place.
-        Vector2 FromModel(Vector2 p)
-        {
-            float x = -p.x, z = p.y;
-            return Center+new Vector2(x*cos+z*sin,-x*sin+z*cos);
-        }
-
+        // The FBX import mirrors model x before the prop turns into place.
         public Vector2 ToLocal(Vector2 world)
         {
             var d = world-Center;
@@ -378,7 +371,6 @@ namespace Siltline
         // Half the footprint's length and width, along the building's own axes.
         public Vector2 Half => half;
 
-        // ToLocal turned back: the building's own frame to the world.
         public Vector2 ToWorld(Vector2 local) =>
             Center+new Vector2(-local.x*cos+local.y*sin,local.x*sin+local.y*cos);
 
@@ -1038,7 +1030,7 @@ namespace Siltline
             return null;
         }
 
-        public string FortifyError(Structure b,Group selected=null) => FortifyError(Own,b);
+        public string FortifyError(Structure b) => FortifyError(Own,b);
 
         string FortifyError(Force f,Structure b)
         {

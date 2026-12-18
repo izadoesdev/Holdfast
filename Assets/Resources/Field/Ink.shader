@@ -1,6 +1,10 @@
 Shader "Siltline/Ink"
 {
-    Properties { [PerRendererData] _MainTex ("Print sheet", 2D) = "white" {} }
+    Properties
+    {
+        [PerRendererData] _MainTex ("Print sheet", 2D) = "white" {}
+        _Glyphs ("Lettering and crest", 2D) = "black" {}
+    }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent" }
@@ -18,6 +22,9 @@ Shader "Siltline/Ink"
             #include "Sight.hlsl"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
+            TEXTURE2D(_Glyphs);
+            SAMPLER(sampler_Glyphs);
+            float4 _MainTex_TexelSize, _Glyphs_TexelSize;
             struct Print { float4 clip:SV_POSITION; float2 uv:TEXCOORD0; half4 tint:COLOR; };
             Print Vert(float3 pos:POSITION,float2 uv:TEXCOORD0,half4 tint:COLOR)
             {
@@ -33,16 +40,18 @@ Shader "Siltline/Ink"
                     return half4(.036,.065,.087,.4h*(1-GroundObservation(i.uv+float2(4,0))))*i.tint;
                 if (i.uv.x<-.5)
                     return Territory(i.uv+float2(2,0))*i.tint;
-                // Both sheets are 4096 high. Letterforms fill the top 576 rows.
-                float texels = fwidth(i.uv.y)*4096;
-                if (i.uv.y >= 1-576.0/4096)
+                // Preserve the canvas pixel grid across the two texture formats.
+                float texels = fwidth(i.uv.y)*_MainTex_TexelSize.w;
+                float glyphHeight = _Glyphs_TexelSize.w*_MainTex_TexelSize.y;
+                if (i.uv.y >= 1-glyphHeight)
                 {
-                    float field = SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,i.uv,0).a;
+                    float2 uv = float2(i.uv.x,1-(1-i.uv.y)/glyphHeight);
+                    float field = SAMPLE_TEXTURE2D_LOD(_Glyphs,sampler_Glyphs,uv,0).r;
                     float edge = clamp(.045*texels,.032,.31);
                     float threshold = .496-.007*saturate(texels-2);
                     return half4(i.tint.rgb,i.tint.a*smoothstep(threshold-edge,threshold+edge,field));
                 }
-                return SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv)*i.tint;
+                return SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv+float2(0,glyphHeight))*i.tint;
             }
             ENDHLSL
         }

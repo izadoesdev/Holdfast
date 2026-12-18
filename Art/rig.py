@@ -766,7 +766,7 @@ def hands(pose,clip,t,role):
             if palm_weight and s<0:
                 pole = pole.lerp(Vector((-1,-.52,-.14)),palm_weight)
         if clip in ("Down","Dead"):
-            # The low scout pack leaves less room for a tucked elbow.
+            # Lower packs leave less room for a tucked elbow.
             elbow_drop = min(.88,.23+7*(PACK[role]-.327)) if s>0 else 1.1
             pole = pole.lerp(Vector((s*.56,-.89,-elbow_drop)),fall)
         if clip=="Carry":

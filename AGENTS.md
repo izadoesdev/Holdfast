@@ -10,6 +10,8 @@ Keep common actions on the selection. Show squad members directly, reuse visible
 
 Before adding a player ability, place it in the existing progression and economy. Compare its cost with other choices, play through the opening from both sides, and check how it interacts with faction rosters, counterplay, visibility, destroyed units and the field controls.
 
+For size cleanup, prioritize content that ships in the player. Preserve useful source art and authoring files unless they are obsolete or unused. Report player savings separately from changes in checkout size.
+
 ## One integrator
 
 - Verify Union, Frontier and Free Towns (Rebels) together before packaging.

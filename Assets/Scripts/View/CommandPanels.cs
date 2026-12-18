@@ -32,7 +32,6 @@ namespace Siltline
             detailGroup=null;
             for (int tab=2;tab<tabs.Length;tab++)
                 recruitCards[tab]=System.Array.FindAll(tabs[tab].cards,c=>Game.Own.Offers(Profile.Orders[c.Id]));
-            UsePortraits(Game.Own.FreeTowns);
         }
 
         internal void ShowPanel(Action action)
@@ -140,7 +139,7 @@ namespace Siltline
         // The mortar team came after the building portraits filled their rows,
         // so its team portrait and bust sit after them.
         static int Picture(Role role) => role==Role.Drone ? 42 : role==Role.Mortar ? 40 : (int)role;
-        static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
+        internal static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
             unit==Profile.FieldBus ? 29 : Picture(unit.Family);
         static int Bust(Role role) => role==Role.Drone ? 43 : role==Role.Mortar ? 41 : 16+InfantryIndex(role);
 
@@ -1897,8 +1896,10 @@ namespace Siltline
             var role=member.Family;
             if (Game.Own.FreeTowns && !Profile.HasDistrictModel(role))
                 role=role==Role.Sniper ? Role.Scout : Role.Guard;
-            int slot=InfantryIndex(role)*12+FieldView.Individual.Head(p.Key);
-            Paint(frame,Color.white,new Rect(4+slot%16*128,3204+slot/16*128,120,120));
+            int row=InfantryIndex(role);
+            if (Game.Own.FreeTowns) row=layout.freeHeads[row];
+            int slot=row*12+FieldView.Individual.Head(p.Key);
+            Paint(frame,Color.white,new Rect(4+slot%16*128,layout.musterTop+4+slot/16*128,120,120));
         }
 
         // Keep the same slots under the pointer when switching between personal reports.

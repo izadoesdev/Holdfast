@@ -5,6 +5,40 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal sealed class RadioCatalog
+    {
+        internal readonly Dictionary<string,List<string>> Captions = new();
+        internal readonly Dictionary<string,(string key,int slot,string text)> Signs = new();
+        internal readonly List<int> Slots = new();
+
+        internal RadioCatalog(string text)
+        {
+            if (text == null) return;
+            foreach (var row in text.Split('\n'))
+            {
+                if (string.IsNullOrWhiteSpace(row)) continue;
+                var cells = row.Split('|');
+                if (cells.Length is not (3 or 4) || string.IsNullOrWhiteSpace(cells[0]) ||
+                    !int.TryParse(cells[1],out int number) || number<0 || string.IsNullOrWhiteSpace(cells[2]))
+                    throw new InvalidDataException("Invalid radio line: "+row);
+                string key = cells[0], caption = cells[2].Trim();
+                if (cells.Length == 4)
+                {
+                    string name = cells[3].Trim();
+                    if (name.Length==0 || !Signs.TryAdd(name,(key,number,caption)))
+                        throw new InvalidDataException("Invalid radio call sign: "+row);
+                    if (!Slots.Contains(number)) Slots.Add(number);
+                    continue;
+                }
+                // Art/voices.py numbers each phrase from zero in playback order.
+                if (!Captions.TryGetValue(key,out var variants)) Captions.Add(key,variants = new());
+                if (number != variants.Count)
+                    throw new InvalidDataException($"Expected variant {variants.Count} for {key}, got {number}");
+                variants.Add(caption);
+            }
+        }
+    }
+
     // The company net, heard. Each call admitted becomes an exchange:
     // the unit calls the command post, the command post answers for the
     // player, and a nearby squad may cut in with what it can see from where
@@ -31,9 +65,7 @@ namespace Siltline
         readonly AudioSource source;
         readonly AudioClip output;
         readonly float[] mix = new float[(int)(Rate*Longest)];
-        readonly Dictionary<string,List<string>> captions = new();
-        readonly Dictionary<string,(string key,int slot,string text)> signs = new();
-        readonly List<int> slots = new();
+        readonly RadioCatalog catalog;
         readonly Dictionary<(int slot,string line,int variant),AudioClip> clips = new();
         readonly List<Part> sequence = new();
         readonly Dictionary<string,int> lastVariant = new();
@@ -109,20 +141,8 @@ namespace Siltline
         {
             this.game = game;
             heardTo = game.Ticks;
+            catalog = new RadioCatalog(text);
             game.OwnDesk.Net.Sent += pending.Add;
-            if (text == null) return;
-            foreach (var row in text.Split('\n'))
-            {
-                var cells = row.Split('|');
-                if (cells.Length == 4 && int.TryParse(cells[1],out int slot))
-                {
-                    signs.Add(cells[3].Trim(),(cells[0],slot,cells[2]));
-                    if (!slots.Contains(slot)) slots.Add(slot);
-                }
-                if (cells.Length != 3) continue;
-                if (!captions.TryGetValue(cells[0],out var list)) captions.Add(cells[0],list = new());
-                list.Add(cells[2].Trim());
-            }
         }
 
         public SquadVoices(Skirmish game,Transform parent)
@@ -148,7 +168,7 @@ namespace Siltline
             fight = noise.ToArray();
         }
 
-        internal bool Ready => signs.Count > 0 && captions.Count > 0;
+        internal bool Ready => catalog.Signs.Count > 0 && catalog.Captions.Count > 0;
 
         // Each rendered line as it goes out: speaker, caption, samples, length.
         internal System.Action<string,string,float[],int> Heard;
@@ -631,7 +651,7 @@ namespace Siltline
 
         void Word(Line line,string key)
         {
-            if (captions.ContainsKey(key)) line.Parts.Add(new Part { Line = key });
+            if (catalog.Captions.ContainsKey(key)) line.Parts.Add(new Part { Line = key });
         }
 
         // Longer serials keep the connected first take and its speaker:
@@ -640,13 +660,13 @@ namespace Siltline
         {
             digits = "";
             if (name == null) return default;
-            if (signs.TryGetValue(name,out var sign)) return sign;
+            if (catalog.Signs.TryGetValue(name,out var sign)) return sign;
             int space = name.LastIndexOf(' ');
             if (space <= 0 || !int.TryParse(name.Substring(space+1),out int serial) || serial <= 0) return default;
             string role = name.Substring(0,space);
-            if (signs.TryGetValue($"{role} {serial:00}",out sign)) return sign;
+            if (catalog.Signs.TryGetValue($"{role} {serial:00}",out sign)) return sign;
             string number = serial.ToString();
-            if (!signs.TryGetValue($"{role} 0{number[0]}",out sign)) return default;
+            if (!catalog.Signs.TryGetValue($"{role} 0{number[0]}",out sign)) return default;
             digits = number.Substring(1);
             return sign;
         }
@@ -668,14 +688,14 @@ namespace Siltline
                 {
                     string key = "Number"+digit;
                     sequence.Add(new Part { Line = key });
-                    words.Append(' ').Append(captions.TryGetValue(key,out var number) ? number[0] : digit.ToString());
+                    words.Append(' ').Append(catalog.Captions.TryGetValue(key,out var number) ? number[0] : digit.ToString());
                 }
             }
             for (int i=0;i<line.Parts.Count;i++)
             {
                 var part = line.Parts[i];
                 // Only a phrase that actually went on air counts as a repeat.
-                var variants = captions[part.Line];
+                var variants = catalog.Captions[part.Line];
                 if (variants.Count>1)
                 {
                     int last = lastVariant.TryGetValue(part.Line,out int was) ? was : -1;
@@ -693,7 +713,7 @@ namespace Siltline
             if (line.Unit < 0) return -1;
             // A recorded name fixes its speaker. Otherwise spread the
             // roster across the available voices, independent of spelling.
-            return sign.key == null && slots.Count > 0 ? slots[line.Unit % slots.Count] : sign.slot;
+            return sign.key == null && catalog.Slots.Count > 0 ? catalog.Slots[line.Unit % catalog.Slots.Count] : sign.slot;
         }
 
         // Optional personal recordings stay outside the player and Resources.

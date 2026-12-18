@@ -492,13 +492,12 @@ namespace Siltline
         };
 
         internal int NewsIndex { get; private set; }
+        internal int NewsPicture => news[NewsIndex].picture;
 
         internal void SelectNews(int index)
         {
             if ((uint)index>=news.Length || index==NewsIndex) return;
             NewsIndex=index;
-            int picture=news[index].picture;
-            UsePortraits(picture==Picture(Profile.FieldBus) || Game.Own.FreeTowns);
         }
 
         internal void MoveNews(int step) => SelectNews((NewsIndex+step+news.Length)%news.Length);
@@ -532,7 +531,7 @@ namespace Siltline
 
             var item=news[NewsIndex];
             float left=x+262,span=width-262;
-            Portrait(item.picture,x+width-96,y+71,96);
+            Portrait(NewsPicture,x+width-96,y+71,96);
             Text(item.title,left,y+121,36,white,Type.Heavy,max:span-101);
             for (int i=0;i<3;i++)
             {
