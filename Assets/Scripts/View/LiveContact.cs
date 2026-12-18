@@ -22,6 +22,7 @@ namespace Siltline
         // cached triangular height patch, but never the solver or its history.
         partial struct LiveContact
         {
+            const float GripRelease=.05f, PlantStart=.45f;
             public float SampledDetail, Detail, Knee, Palm, Grade;
             public bool Low;
             public bool Arms => Low || stepWeight>0 || vault>0 || bags.Radius>0;
@@ -72,6 +73,12 @@ namespace Siltline
                 else if (stepWeight>0) Climb(f);
                 else if (vault>0) Vault(f,view);
                 if (bags.Radius>0) TuckBarrel(f);
+                // Settle the sleeves around the final grips, including a folded rifle.
+                if (Low && f.Flat>0)
+                {
+                    if (Palm<=0) Elbow(f,f.Upper.Bones,f.Fall.Surface,5);
+                    Elbow(f,f.Upper.Bones,f.Fall.Surface,9);
+                }
             }
 
             public void FindBags(Figure f,FieldView view)
@@ -183,8 +190,6 @@ namespace Siltline
                 var rest=f.Upper.ArmRest;
                 if (rest.Weight>0) SupportArms(f,bones,rest.Pivot,rest.Weight);
                 if (Palm>0) Plant(f,bones,ground);
-                else Elbow(f,bones,ground,5);
-                Elbow(f,bones,ground,9);
             }
 
             // A loaded palm is temporary. Keep the entire low barrel on
@@ -215,20 +220,29 @@ namespace Siltline
                 float limit=Mathf.Acos(Mathf.Clamp01(room/Mathf.Max(.001f,barrel.magnitude)))*Mathf.Rad2Deg;
                 float yaw=Mathf.Abs(angle)>=limit ? 0 : foldSide*limit-angle;
                 var turn=Quaternion.AngleAxis(yaw,Vector3.up);
-                var trigger=grip+toward*Mathf.Min(0,room);
-                var left=Reach.Glove(bones[6],bones[7]);
-                var right=Reach.Glove(bones[10],bones[11]);
+                // Share the turn between both hands as the palm comes off the ground.
+                // Slide only along the wall so the muzzle keeps its clearance.
                 var socket=f.Upper.Tall.LeftGrip;
-                if (Palm>.05f || (prop.InverseTransformPoint(left)-socket).sqrMagnitude>.0025f)
+                var half=(prop.TransformPoint(socket)-grip)*.5f;
+                var tangent=bags.Along.World(0);
+                var slide=tangent*(Vector3.Dot(half-turn*half,tangent)*(1-Palm));
+                var trigger=grip+toward*Mathf.Min(0,room)+slide;
+                var left=Reach.Glove(bones[6],bones[7]);
+                if (Palm>GripRelease || (prop.InverseTransformPoint(left)-socket).sqrMagnitude>.0025f)
                 {
-                    // The ground owns the other hand during a plant.
                     Grip(bones,9,trigger,1);
                     prop.SetPositionAndRotation(trigger,turn*prop.rotation);
+                    if (Palm>0 && Palm<PlantStart)
+                    {
+                        float release=Mathf.InverseLerp(GripRelease,PlantStart,Palm);
+                        Grip(bones,5,prop.TransformPoint(socket),Mathf.SmoothStep(1,0,release));
+                    }
                     return;
                 }
+                var right=Reach.Glove(bones[10],bones[11]);
                 var pivot=trigger+turn*((left+right)*.5f-grip);
-                var along=turn*-prop.forward;
-                if (!Fold(pivot)) Fold(pivot-toward*(.14f*f.Stature));
+                var along=turn*Vector3.ProjectOnPlane(-prop.forward,Vector3.up);
+                if (!Fold(pivot) && slide.sqrMagnitude>1e-6f) Fold(pivot-slide);
 
                 bool Fold(Vector3 at) => FoldWeapon(prop,(bones[5],bones[6],bones[7]),
                     (bones[9],bones[10],bones[11]),socket,at,along,1);
@@ -255,7 +269,7 @@ namespace Siltline
                     at+=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(anchor-glove,Vector3.up),.083f*scale);
                 at=ground.Inside(at,.064f*scale);
                 at.y=ground.Floor(at)+(crawl ? .064f : .056f)*scale;
-                float load=Detail*Mathf.SmoothStep(0,1,(Palm-.45f)/.5f);
+                float load=Detail*Mathf.SmoothStep(0,1,(Palm-PlantStart)/.5f);
                 if (load<=0) return;
                 var delta=Vector3.ClampMagnitude(at-glove,.13f*scale)*load;
                 var rotation=wrist.rotation;
@@ -274,7 +288,6 @@ namespace Siltline
             // held item through the hands just to get the sleeve onto the dirt.
             static void Elbow(Figure f,Transform[] bones,LandingSurface ground,int i)
             {
-                if (f.Flat<=0) return;
                 var elbow=bones[i+1];
                 var point=elbow.position;
                 float pad=ground.Floor(point)+.083f*f.Stature;
