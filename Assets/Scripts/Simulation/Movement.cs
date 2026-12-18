@@ -2535,12 +2535,13 @@ namespace Siltline
             bool docking=Docking;
             if (docking && cursor+1>=steps.Count) return;
             int rejoin=steps.Count-(docking ? 2 : 1);
-            if (Tracked && !pedestrian && !Backing && Driver is { Still:>=40, Behind:{ Parked:true } } &&
+            if (Tracked && !Backing && Driver is { Still:>=40 } &&
+                (pedestrian ? Driver.HeldBy is { Walking:false } : Driver.Behind is { Parked:true }) &&
                 Velocity.sqrMagnitude<.0025f && Vector2.Dot(center-Position,Facing)>0)
             {
-                // A stopped tank may have no room to swing its nose. Plan
-                // from a clear reverse stroke and rejoin beyond the blockage.
-                var back=Driver.DetourStart(nav,center,false,Driver.HalfLength);
+                // A stopped track may have no room to swing past a guard or a parked vehicle.
+                // Start the detour behind the blockage. Drive checks the rear lane before moving.
+                var back=Driver.DetourStart(nav,center,pedestrian,Driver.HalfLength);
                 if (back!=Position && nav.WreckClear(Driver,back,Facing) && nav.ParkedClear(Position,back,Travel.Wheel,Driver))
                     approach=back;
                 for (int i=cursor;i<rejoin;i++)

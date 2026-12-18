@@ -2855,7 +2855,7 @@ namespace Siltline.Editor
                 "No opening checkpoint toward the known FOB");
             var blocked=ops[0].Objective;
             float span=Vector2.Distance(own.Yard,game.Company.Yard), closest=span;
-            int heldAt=-1,retry=-1,reviews=0,guard=0,attempts=0;
+            int heldAt=-1,retry=-1,reviews=0,guard=0,attempts=0,reached=-1;
             string abandoned=null,departure=null;
             string Positions()
             {
@@ -2906,6 +2906,8 @@ namespace Siltline.Editor
                     else if (!desk.Contacts.ContainsKey(contact))
                         closest=Mathf.Min(closest,Vector2.Distance(s.Position,game.Company.Yard));
                 }
+                if (reached<0 && desk.Units.Exists(g=>ai.Committed(g.Id) && g.Ready && !g.EnRoute &&
+                    Vector2.Distance(g.Position,ops[retry].Objective)<17)) reached=game.Ticks;
                 departure??=Positions();
                 if (home==0) abandoned??=Positions();
                 guard=reviews==0 ? home : Mathf.Min(guard,home);
@@ -2916,7 +2918,7 @@ namespace Siltline.Editor
                 $"{ai.Secured} stops, {span-closest:F0} m from home toward FOB after contact faded, minimum home groups {guard}";
             result+=$", {attempts} retries, first stop held at tick {heldAt}, failed at {ops[0].End}, base known {desk.KnownBases.ContainsKey(0)}";
             if (abandoned!=null) result+="; empty at "+abandoned;
-            if (ai.Secured==0 && retry>=0) result+="; left at "+departure+"; ended at "+Positions()+" "+FieldChecks.WorkTrace(game,own);
+            if (ai.Secured==0 && retry>=0) result+=$"; reached {reached}, left at "+departure+"; ended at "+Positions()+" "+FieldChecks.WorkTrace(game,own);
             Debug.Log(result);
             Require(retry>=0 && shift>30 && !ops[retry].Failed && ops[retry].End>=0 && ai.Secured>0 &&
                 reviews>=2 && guard>0 && closest<span*.8f && desk.KnownBases.ContainsKey(0),result);

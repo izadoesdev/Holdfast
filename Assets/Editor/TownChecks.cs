@@ -926,6 +926,7 @@ namespace Siltline.Editor
             Require(game.Map.Routes.NearestReachable(game.Map.Yard,flag.Center,Travel.Wheel,out var road,12),
                 "no vehicle route to "+flag.Name);
             bool sent=false, arrived=false, reported=false, response=false, held=false;
+            float closest=float.MaxValue;
             // Vehicles cannot set Contested. Require a sighting, field response
             // and actual infantry presence on the scoring flag, not ownership alone.
             while (game.Winner==0 && game.Ticks<20*720)
@@ -945,7 +946,11 @@ namespace Siltline.Editor
                 {
                     if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
                     float distance=Vector2.Distance(s.Position,flag.Center);
-                    if (distance<45 && (s.Role==Role.AntiArmor || Profile.Armored(s.Role))) response=true;
+                    if (s.Role==Role.AntiArmor || Profile.Armored(s.Role))
+                    {
+                        closest=Mathf.Min(closest,distance);
+                        if (distance<45) response=true;
+                    }
                     if (response && flag.Contains(s.Position) && s.Stats.Human && flag.Scoring<0) held=true;
                 }
                 if (held) break;
@@ -956,7 +961,7 @@ namespace Siltline.Editor
                 foreach (var g in game.Desk(-1).Units) Debug.Log($"{g.Role} {g.Position} {g.Activity}");
             }
             Require(sent && arrived && reported && response && held,
-                $"lone IFV: sent={sent}, arrived={arrived}, reported={reported}, response={response}, held={held}");
+                $"lone IFV: sent={sent}, arrived={arrived}, reported={reported}, response={response}, held={held}, closest {closest:F1} m");
             return game;
         }
 

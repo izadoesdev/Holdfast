@@ -1035,7 +1035,8 @@ namespace Siltline
             f.Personnel -= job.Staff;
             f.AddWork(job);
             if (job.Building==null && job.Type!=Works.Trench) Clear(f,job);
-            if (selection!=null) Help(job,selection,queue);
+            // A squad joins only on an explicit help order. Placing a blueprint preserves its current orders.
+            if (selection is { Count:1 } && selection[0].Role==Role.Mole) Help(job,selection,queue);
             DispatchExcavator(job);
         }
 

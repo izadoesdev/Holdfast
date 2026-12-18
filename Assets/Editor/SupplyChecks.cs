@@ -1394,11 +1394,14 @@ namespace Siltline.Editor
             var f=game.Company;
             int count=f.Count, number=f.Enlisted;
             while (f.Count<f.Slots) game.StageCheck(1,Role.Sniper,f.Yard+Vector2.up*(f.Count*5));
+            Require(game.HireRunner(post)!=null && post.Courier==null && f.Personnel==0,"Hired a runner without a recruit");
+            while (game.Ticks<DeliverySchedule.First*Production.TicksPerSecond) game.Tick();
             float supplies=f.Supplies;
             int staff=f.Personnel;
-            Require(game.HireRunner(post)==null && f.Count==f.Slots && f.Enlisted==number+f.Slots-count &&
+            var error=game.HireRunner(post);
+            Require(error==null && f.Count==f.Slots && f.Enlisted==number+f.Slots-count &&
                 f.Supplies==supplies-Profile.Runner.Cost && f.Personnel==staff-1 && f.Queue.Count==0,
-                "Hiring the runner at capacity displaced a squad or charged the wrong price");
+                $"Runner hire: {error}, {f.Count}/{f.Slots} units, {f.Enlisted} enlisted, {supplies-f.Supplies} stores, {staff-f.Personnel} staff");
             int groups=game.Groups.Count;
             var courier=post.Courier;
             Require(courier!=null && !game.CanOrder(game.Groups[courier.Team.Id]) && game.HireRunner(post)!=null &&
