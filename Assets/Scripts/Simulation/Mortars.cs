@@ -711,11 +711,16 @@ namespace Siltline
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
-                if (p.Team.Isolated || !p.Mobile || !p.Team.Stats.Human || p.Inside) continue;
+                if (p.Team.Isolated || !p.Mobile || !p.Team.Stats.Human) continue;
+                if (p.Inside && (!p.AtPost || p.Building.Model is not ("Outpost" or "MGNest"))) continue;
                 float d=DistanceSquared(p.Position,at);
                 if (d>22*22) continue;
                 if (!react) Desk(p.Team.Side).Incoming(p.Team,Ticks);
-                else if (Roll()<.65f) p.Dive(Map,at,Ticks,this);
+                else if (Roll()<.65f)
+                {
+                    if (p.Inside) p.DuckForGrenade(Ticks,round.Explosion);
+                    else p.Dive(Map,at,Ticks,this);
+                }
             }
         }
 
@@ -730,7 +735,7 @@ namespace Siltline
         void Burst(Vector3 landing,Structure building,BlastCharge charge)
         {
             var at=landing.Ground();
-            if (building!=null) Damage(building,.24f,at);
+            if (building!=null) Damage(building,charge==BlastCharge.Hellfire ? .24f : .14f,at);
             else DamageFreight(at);
             Explode(charge,landing,building);
         }

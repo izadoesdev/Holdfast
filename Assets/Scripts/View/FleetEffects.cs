@@ -111,6 +111,17 @@ namespace Siltline
                 var side=v.Frame*Vector3.right;
                 float offset=time+v.Seed*4;
                 if (v.Wear>0) Damage(v,right,up,size,wind);
+                else if (!thermal && size<36 && v.Speed>v.Rig.Speed+.26f)
+                {
+                    // GroundRide filters hull speed. Its lag measures acceleration and vanishes at cruise.
+                    float throttle=Mathf.SmoothStep(0,1,(v.Speed-v.Rig.Speed-.26f)*1.6f);
+                    float zoom=1-Mathf.SmoothStep(0,1,(size-26)/10);
+                    float t=Mathf.Repeat(offset*2.2f,1);
+                    var at=v.Rig.Breach.position+Vector3.up*(.16f+t*.6f)+
+                        (v.Frame*Vector3.forward*(v.Rig.ForwardSpeed*.22f)+Wind*.2f)*t;
+                    var tint=new Color(.088f,.081f,.075f,.25f*zoom*throttle*(4*t*(1-t)));
+                    Volume(at,.23f+.4f*t,tint,tint,0,t);
+                }
                 RoadDust(v,offset,size,right,up,side);
                 if (size>36) continue;
                 if (v.Role==Role.Mole)
@@ -389,13 +400,14 @@ namespace Siltline
         // Same weather texture and UV order as Puff. Two independent edges
         // let a hot foot narrow to a cooler, wind-sheared tip.
         void Vapour(Vector3 foot,Vector3 baseEdge,Vector3 tip,Vector3 tipEdge,Color low,Color high,
-                    float radius=0,float phase=0)
+                    float radius=0,float phase=0,float detail=0)
         {
             if (vertices.Count>=60000) return;
-            vertices.Add(new(foot-baseEdge,low,new(0,0,radius,phase)));
-            vertices.Add(new(tip-tipEdge,high,new(0,1,radius,phase)));
-            vertices.Add(new(tip+tipEdge,high,new(1,1,radius,phase)));
-            vertices.Add(new(foot+baseEdge,low,new(1,0,radius,phase)));
+            // Weather recovers the ray weight from U's distance outside [0,1] before interpolation.
+            vertices.Add(new(foot-baseEdge,low,new(-detail,0,radius,phase)));
+            vertices.Add(new(tip-tipEdge,high,new(-detail,1,radius,phase)));
+            vertices.Add(new(tip+tipEdge,high,new(1+detail,1,radius,phase)));
+            vertices.Add(new(foot+baseEdge,low,new(1+detail,0,radius,phase)));
         }
 
         void Damage(in Wake v,Vector3 right,Vector3 up,float zoom,float wind)
@@ -464,9 +476,10 @@ namespace Siltline
                 }
             }
 
-            float fire=Heat(age);
+            float fuel=Mathf.SmoothStep(0,1,(v.Seed-(material==Scrap.Sheet ? .3f : .13f))*1.7f);
+            float fire=WreckHeat(age,fuel);
             float soot=material switch { Scrap.Sheet=>.63f, Scrap.Tread=>1, _=>.91f };
-            Plume(source,v,scale,wind,detail,soot);
+            Plume(source,v,scale,wind,detail,soot,fuel);
             if (fire<=0) return;
             Burning.Add(source);
             Burn(source,right,up,v,scale,wind,fire,detail,zoom<42);
@@ -477,8 +490,7 @@ namespace Siltline
                 if (v.Rig.ContactTick!=v.Rig.WreckTick) Illuminate(camera,source,BlastEnergy(scale,age));
                 float t=age/FlashLife;
                 float radius=burst*(1.1f+1.8f*t);
-                Puff(source+Vector3.up*(t*burst),right*radius,up*(radius*.85f),
-                    new Color(5,3.1f,.85f,.84f*(1-t)*(1-t)));
+                Incandescent(source+Vector3.up*(t*burst),right*radius,up*(radius*.85f),1-.31f*t,.84f*(1-t)*(1-t));
             }
             // A second vent through the torn deck after the heavy hull drops.
             if (material==Scrap.Plate && vent>=0 && vent<.45f)
@@ -507,12 +519,7 @@ namespace Siltline
                     Vector3.up*(push*(n-.43f)-Mathf.Cos(roll)*.59f));
                 float r=scale*(.37f+push*(1.14f+.68f*n));
                 float hot=1-Mathf.SmoothStep(0,1,(t-.13f-.19f*n)/.43f);
-                var baseTint=Color.Lerp(new Color(.051f,.036f,.029f),new Color(4.3f,1.38f,.17f),hot);
-                var cap=Color.Lerp(new Color(.12f,.105f,.094f),new Color(1.95f,.22f,.027f),hot*hot);
-                baseTint.a=.91f*fade;
-                cap.a=.72f*fade;
-                var lift=up*r;
-                Vapour(p-lift,right*(r*.86f),p+lift+radial*(r*.29f),right*r,baseTint,cap);
+                Incandescent(p,right*(r*.93f),up*r+radial*(r*.15f),.8f*hot,.85f*fade);
             }
         }
 
@@ -531,12 +538,10 @@ namespace Siltline
                 var offset=new Vector3(Mathf.Cos(a),Variation(seed,i),Mathf.Sin(a));
                 var p=core+offset*(scale*expansion*.88f);
                 float r=radius*(.71f+.31f*offset.y);
-                var tint=Color.Lerp(new Color(.085f,.058f,.04f),new Color(3.5f,1.05f,.1f),
-                    Mathf.Clamp01(1-t*(1.28f+.81f*offset.y)));
-                tint.a=.86f*(1-t*t);
-                FlashPuff(p,puffRight[i]*r,puffUp[i]*r,tint);
+                float heat=Mathf.Clamp01(1-t*(1.28f+.81f*offset.y));
+                Incandescent(p,puffRight[i]*r,puffUp[i]*r,.77f*heat,.86f*(1-t*t));
             }
-            if (flash>0) FlashPuff(source,right*radius,up*radius,new Color(5,3.8f,1.84f,flash));
+            if (flash>0) Incandescent(source,right*radius,up*radius,1,flash);
             if (zoom>=42) return;
             var toward=Vector3.Cross(right,up);
             for (int i=0;i<Particles;i++)
@@ -664,7 +669,8 @@ namespace Siltline
             }
         }
 
-        static float Heat(float age) => 1-Mathf.SmoothStep(0,1,(age-2)/8);
+        internal static float WreckHeat(float age,float fuel) =>
+            1-Mathf.SmoothStep(0,1,(age-1-fuel)/(1+7*fuel));
 
         void Burn(Vector3 source,Vector3 right,Vector3 up,in Wake v,float scale,float wind,float fire,int detail,bool close)
         {
@@ -709,7 +715,7 @@ namespace Siltline
             Puff(root,right*(radius*pulse),up*(radius*.63f),new Color(4.2f,1.65f,.24f,.94f*fire));
         }
 
-        void Plume(Vector3 source,in Wake v,float hull,float wind,int count,float soot)
+        void Plume(Vector3 source,in Wake v,float hull,float wind,int count,float soot,float fuel=0)
         {
             // Sample a train of emissions oldest first. Heat belongs to the
             // instant each parcel left the opening, not the entire column.
@@ -729,10 +735,10 @@ namespace Siltline
                 float since=t*life-wreckAge;
                 bool burning=v.Lost && (since<=0 || path.Age==0);
                 var sample=burning ? default : path.Sample(since);
-                float heat=burning ? Heat(-since) : 0;
+                float heat=burning ? WreckHeat(-since,fuel) : 0;
                 float density=burning ? soot*heat : sample.w;
                 float scale=hull*(burning ? 1.25f : .35f+.67f*density);
-                float opacity=burning ? fade : .28f+.72f*density;
+                float opacity=burning ? fade*Mathf.Lerp(.26f+.74f*fuel,1,heat) : .28f+.72f*density;
                 float curl=n*6.28f+t*6.4f;
                 float spread=t*(.46f+1.14f*t);
                 var drift=Wind*(t*t*wind*6.6f)+new Vector3(Mathf.Sin(curl)*spread,

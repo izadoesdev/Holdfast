@@ -74,7 +74,7 @@ namespace Siltline
             public readonly List<Chunk> Chunks = new();
             // Where the last cut begins in its mesh, before the end cap and steps.
             public (int cut,int vertices,int indices,int bags) Tail;
-            public readonly List<(int chunk,Vector2 foot,Vector2 sill)> Steps = new();
+            public readonly List<(int chunk,Vector2 foot,Vector2 sill,Structure gun)> Steps = new();
             public int Waiting;
         }
 
@@ -82,7 +82,7 @@ namespace Siltline
         readonly Transform parent;
         readonly Material material;
         readonly List<Run> runs = new List<Run>();
-        readonly HashSet<Vector2> landings = new();
+        readonly HashSet<(Vector2 foot,Vector2 sill)> landings = new();
         int knownHubs;
         readonly List<Vector3> positions = new List<Vector3>(8192);
         readonly List<Vector3> normals = new List<Vector3>(8192);
@@ -265,7 +265,7 @@ namespace Siltline
         void Connect(TrenchHub hub,Run run,int cut=-1)
         {
             // Outposts connect at floor level with a real continuation of the cut.
-            if (hub.Plan.Type==Works.Outpost || !hub.Active) return;
+            if (hub.Plan.Type==Works.Outpost || !hub.HasLanding) return;
             float reach=hub.Plan.Radius+4;
             if (cut>=0) { TryCut(cut); return; }
             foreach (var part in run.Chunks)
@@ -278,19 +278,19 @@ namespace Siltline
             {
                 var a=run.Points[i];
                 if ((hub.Center-a).sqrMagnitude>reach*reach) return;
-                for (int face=0;face<4;face++)
+                for (int face=0;face<hub.Faces;face++)
                 {
                     var port=hub.Port(face);
-                    if (Battlefield.DistanceToLine(port,a,run.Points[i+1])>JoinRadius || !landings.Add(port)) continue;
-                    AddSteps(run,i/ChunkCuts,port,hub.Sill(face));
+                    if (Battlefield.DistanceToLine(port,a,run.Points[i+1])>JoinRadius || !landings.Add((port,hub.Sill(face)))) continue;
+                    AddSteps(run,i/ChunkCuts,port,hub.Sill(face),hub.Entrance);
                 }
             }
         }
 
-        void AddSteps(Run run,int chunk,Vector2 foot,Vector2 sill)
+        void AddSteps(Run run,int chunk,Vector2 foot,Vector2 sill,Structure gun=null)
         {
             Opening(run,foot);
-            run.Steps.Add((chunk,foot,sill));
+            run.Steps.Add((chunk,foot,sill,gun));
             Mark(run,chunk);
             var low=Vector2.Min(foot,sill);
             var high=Vector2.Max(foot,sill);
@@ -443,7 +443,7 @@ namespace Siltline
             }
             Debug.Assert(part.Covers(run));
             foreach (var step in run.Steps)
-                if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring);
+                if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring,step.gun);
             Upload(mesh);
         }
 
@@ -804,7 +804,7 @@ namespace Siltline
         }
 
         // Record the boards when their mesh is built. A queued rebuild can lag behind the cut.
-        readonly Dictionary<Vector2,(Vector2 step,float[] tops)> treads=new();
+        readonly Dictionary<(Vector2 foot,Vector2 sill),(Vector2 step,float[] tops)> treads=new();
         internal int TreadRevision { get; private set; }
 
         internal bool TryTread(Vector2 point,out float top)
@@ -814,7 +814,7 @@ namespace Siltline
             foreach (var pair in treads)
             {
                 var (step,tops)=pair.Value;
-                var delta=point-pair.Key;
+                var delta=point-pair.Key.foot;
                 float length2=step.sqrMagnitude;
                 float along=Vector2.Dot(delta,step);
                 if (along<0 || along>length2*tops.Length) continue;
@@ -834,10 +834,10 @@ namespace Siltline
             {
                 var (step,tops)=pair.Value;
                 float length2=step.sqrMagnitude;
-                float u=Vector2.Dot(a-pair.Key,step)/length2, v=Vector2.Dot(b-pair.Key,step)/length2;
+                float u=Vector2.Dot(a-pair.Key.foot,step)/length2, v=Vector2.Dot(b-pair.Key.foot,step)/length2;
                 if (Mathf.Max(u,v)<0 || Mathf.Min(u,v)>tops.Length) continue;
                 var side=Vector2.Perpendicular(step);
-                float x=Vector2.Dot(a-pair.Key,side), y=Vector2.Dot(b-pair.Key,side);
+                float x=Vector2.Dot(a-pair.Key.foot,side), y=Vector2.Dot(b-pair.Key.foot,side);
                 float edge=LandingHalfWidth*step.magnitude;
                 if (Mathf.Max(x,y)<-edge || Mathf.Min(x,y)>edge) continue;
                 nearby=true;
@@ -860,15 +860,15 @@ namespace Siltline
 
         // Follow the deformed ground out of the trough, over the lip and
         // down to the foundation. Close the risers on the steeper steps.
-        void Landing(Vector2 foot,Vector2 sill,bool station)
+        void Landing(Vector2 foot,Vector2 sill,bool station,Structure gun)
         {
             var d=sill-foot;
             int count=Mathf.CeilToInt(d.magnitude/.24f);
             var across=Vector2.Perpendicular(d).normalized.World(0)*LandingHalfWidth;
             var along=(d/(2*count)).World(0);
-            bool changed=!treads.TryGetValue(foot,out var stairs) || stairs.tops.Length!=count || stairs.step!=d/count;
+            bool changed=!treads.TryGetValue((foot,sill),out var stairs) || stairs.tops.Length!=count || stairs.step!=d/count;
             if (changed)
-                treads[foot]=stairs=(d/count,new float[count]);
+                treads[(foot,sill)]=stairs=(d/count,new float[count]);
             const float halfThickness=.047f;
             float floor=Landscape.DugHeight(field,foot);
             float last=floor+.08f;
@@ -877,7 +877,12 @@ namespace Siltline
             {
                 var p=foot+d*((i+.5f)/count);
                 float y=Mathf.Max(Landscape.DugHeight(field,p),Landscape.DugHeight(field,p+along.Ground()))+.05f;
-                if (station) y=Mathf.Max(y,Mathf.Lerp(floor+.08f,deck,(i+1f)/count));
+                if (gun!=null)
+                {
+                    float t=Vector2.Distance(foot,p)/Vector2.Distance(foot,gun.Doorway);
+                    y=field.Natural(gun.Center)+gun.Floor+Mathf.Lerp(gun.DoorLift,0,t)-halfThickness;
+                }
+                else if (station) y=Mathf.Max(y,Mathf.Lerp(floor+.08f,deck,(i+1f)/count));
                 if (Mathf.Abs(y-last)>.1f)
                     Block(p.World((last+y)*.5f)-along,across,Vector3.up*(Mathf.Abs(y-last)*.5f),
                         along*.2f,Tone(timber,y,floor),0);

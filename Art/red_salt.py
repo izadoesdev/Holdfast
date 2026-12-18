@@ -1,6 +1,6 @@
 """Bake only Red Salt with .art-env/bin/python Art/red_salt.py."""
 import json
-from math import cos, hypot, radians, sin
+from math import ceil, cos, hypot, radians, sin
 from pathlib import Path
 from random import Random
 
@@ -138,9 +138,14 @@ def approaches():
 def streets(walk):
     # Each centre has real rooms on both sides of the junction. Architecture
     # names go into the survey directly. Keep the parent lot for yard painting.
-    plans={p["name"]:p["lot"] for p in json.loads((OUT/"Architecture.json").read_text())["buildings"]}
+    plans={p["name"]:p for p in json.loads((OUT/"Architecture.json").read_text())["buildings"]}
     radii=dict(Farm=3.7,Mill=4,Barn=4.3,Hangar=6.6,Cistern=2.2,Ruin=3.2,Stores=1.7)
-    landmarks=dict(SpiceStall=1.7,RugStall=1.7,SaltBench=1.4,ClockHall=3.5,Granary=3)
+    # The level pad extends one metre past the yard. Include the corners
+    # of halls that outgrow their parent lot without scaling the doorway.
+    for name,p in plans.items():
+        radii[name]=max(radii[p["lot"]],round(hypot(p["x"],p["z"])-1,1))
+    landmarks=dict(SpiceStall=1.7,RugStall=1.7,SaltBench=1.4,ClockHall=3.5,Granary=3,
+                   CourtWall=1.9,YardWall=3.6,KilnStack=1.8)
     props=[]
     def place(town,rows):
         for name,u,v,yaw in rows:
@@ -148,7 +153,7 @@ def streets(walk):
             if name in landmarks:
                 props.append(dict(model="Landmark",variety=name,x=x,z=z,yaw=yaw,radius=landmarks[name],size=1))
             else:
-                props.append(dict(model=name,x=x,z=z,yaw=yaw,radius=radii[plans.get(name,name)],size=1))
+                props.append(dict(model=name,x=x,z=z,yaw=yaw,radius=radii[name],size=1))
     place(WELLS,[("Inn",-10,9,0),("Schoolhouse",10,-10,180),("Cistern",-18,8,0),
                  ("Cistern",-24,8,0),("Bakery",20,-9,180),("Farm",-19,-9,180)])
     place(QUARRY,[("Smithy",10,-10,-90),("Tenement",-10,10,90),("Ruin",-14,-9,180),
@@ -184,9 +189,12 @@ def streets(walk):
     for model,x,z,yaw,r in lots:
         # Full-length freight sheds need a deeper lot than a house frontage.
         if model=="Hangar": model,r="Barn",radii["Barn"]
+        # Leave a foot lane from the haul road between the mill and barn at the Smithy post.
+        if model=="Mill" and (x-QUARRY[0],z-QUARRY[1])==(11,-21):
+            z+=2
         if hypot(x-MARKET[0],z-MARKET[1])<MARKET_CORE+r:
             model="MerchantHouse" if model=="Barn" else "SaltArcade"
-            r=radii[plans[model]]
+            r=radii[model]
         props.append(dict(model=model,x=x,z=z,yaw=yaw,radius=r,size=1))
     old_town=len(props)
 
@@ -204,10 +212,10 @@ def streets(walk):
         ("Ruin",-124,8,-93)])
     # North terraces.
     place(MARKET,[
-        ("MerchantHouse",-6,66,2),("MerchantHouse",6,66,2),("MerchantHouse",17,65,4),
+        ("MerchantHouse",-14,58,-85),("MerchantHouse",6,66,2),("MerchantHouse",17,65,4),
         ("Bakery",48,62,13),("SaltArcade",60,62,20),("MerchantHouse",77,61,-60),
         ("Printworks",39,45,-170),("MerchantHouse",20,45,-86),("SaltArcade",3,32,88),
-        ("SaltArcade",39,27,49),("Tenement",55,35,24),("SaltBench",48,39,0),
+        ("SaltArcade",39,27,49),("Tenement",69,53,27),("SaltBench",46,46,-165),
         ("SpiceStall",54,43,0),("RugStall",59,42,0),("SaltBench",33,37,94),
         ("Cistern",8,51,-177)])
     # East warehouse yard.
@@ -271,7 +279,87 @@ def streets(walk):
         ("Smithy",-31,-35,-32),("Farm",-60,7,-7),("Barn",-70,39,-59),
         ("Farm",-55,54,-40),("Mill",-12,48,-172),("Stores",-46,-20,175),
         ("Stores",-48,-16,175),("Cistern",50,-18,-86)])
-    return [dict(p,model=plans.get(p["model"],p["model"])) for p in props],props,old_town
+    # Keep the old building IDs. The exchange faces the north terraces,
+    # the customs houses overlook the caravan road and the kilns flank the pan.
+    place(MARKET,[("SaltExchange",-9,72,3),("DryingHall",32,-78,-176),("CustomsHouse",54,31,-44)])
+    place(WELLS,[("CustomsHouse",11,65,-31)])
+    place(GATE,[("CustomsHouse",-10,-60,144)])
+    place(QUARRY,[("DryingHall",-31,59,-121)])
+    place(KILNS,[("DryingHall",-31,57,-120)])
+    # The well and school yards have low ends facing the side streets.
+    place(WELLS,[
+        ("CourtWall",-18,13,0),("SaltBench",-23,14,90),("YardWall",-30,13,-93),
+        ("SaltBench",-39,25,7),("CourtWall",10,14,90),("CourtWall",16,19,180),
+        ("SaltBench",18,7,1),("CourtWall",34,23,38),("SaltBench",44,10,-6),
+        ("YardWall",21,-17,-90),("YardWall",15,-25,177),("SaltBench",26,-24,27),
+        ("YardWall",34,-18,1),("KilnStack",12,-35,-11),("CourtWall",-13,-13,2),
+        ("YardWall",-11,-25,15),("SaltBench",-20,-17,41),("KilnStack",-28,-14,5),
+        ("YardWall",-29,-34,174)])
+    # Break the long haul yards into staggered crossings.
+    place(QUARRY,[
+        ("CourtWall",-23,16,-90),("KilnStack",-17,19,0),("KilnStack",-35,11,90),
+        ("KilnStack",-41,15,2),("SaltBench",-14,5,0),("KilnStack",16,19,0),
+        ("CourtWall",21,14,90),("KilnStack",8,9,180),("KilnStack",21,26,90),
+        ("KilnStack",14,31,0),("YardWall",20,37,179),("SaltBench",11,40,86),
+        ("YardWall",21,-31,0),("SaltBench",19,-19,8),("YardWall",32,-17,91),
+        ("KilnStack",36,-26,171),("KilnStack",40,-14,36),("YardWall",-12,-17,-3),
+        ("SaltBench",-7,-8,88),("KilnStack",-22,-7,180),("YardWall",-39,-15,128)])
+    # Keep the centre open. Give the four trading courts a second approach.
+    place(MARKET,[
+        ("CourtWall",-18,30,141),("SpiceStall",-25,26,-41),("YardWall",7,39,-135),
+        ("SaltBench",19,23,168),("CourtWall",22,35,5),("RugStall",13,46,35),
+        ("KilnStack",33,33,-74),("YardWall",24,-28,-46),("KilnStack",30,-33,39),
+        ("SpiceStall",40,-14,-69),("CourtWall",42,-29,-36),("YardWall",-1,-31,-5),
+        ("SaltBench",-5,-38,18),("CourtWall",-24,-28,135),("SpiceStall",-34,-38,35),
+        ("YardWall",-55,38,5),("CourtWall",-76,6,90),("KilnStack",-73,20,8),
+        ("SaltBench",-69,34,-6),("KilnStack",69,-5,-4),("KilnStack",79,18,25),
+        ("CourtWall",83,6,177)])
+    # The brick courses form loading lanes between the mills and granaries.
+    place(KILNS,[
+        ("CourtWall",-9,22,85),("KilnStack",-19,9,90),("KilnStack",-31,14,0),
+        ("YardWall",-45,17,85),("KilnStack",11,22,1),("KilnStack",17,20,92),
+        ("CourtWall",9,7,179),("KilnStack",29,11,3),("KilnStack",28,21,90),
+        ("KilnStack",34,22,4),("YardWall",16,27,175),("CourtWall",23,-16,90),
+        ("KilnStack",18,-11,89),("KilnStack",39,-22,-82),("KilnStack",37,-34,9),
+        ("KilnStack",-15,-17,2),("YardWall",-22,-10,177),("KilnStack",-9,-16,92),
+        ("KilnStack",-19,-24,92)])
+    # Screen the post road and the coach yard from different directions.
+    place(GATE,[
+        ("CourtWall",-16,20,180),("YardWall",-6,17,126),("SaltBench",-13,26,5),
+        ("CourtWall",-39,16,-85),("KilnStack",-44,19,8),("YardWall",19,17,-124),
+        ("SaltBench",11,9,0),("YardWall",12,27,176),("Stores",25,27,164),
+        ("KilnStack",40,9,3),("CourtWall",8,-21,-90),("SaltBench",16,-22,174),
+        ("KilnStack",29,-26,88),("CourtWall",12,-33,167),("YardWall",-9,-14,89),
+        ("YardWall",-19,-9,-12),("SaltBench",-22,-25,36),("KilnStack",-31,-15,37),
+        ("YardWall",-38,-23,34)])
+    # Pairs of occupied frontages across the six long gaps on the way to market.
+    place((362,339),[
+        ("Bakery",-5,9,-34),("Farm",10,-9,147),("YardWall",-15,4,-38),
+        ("SaltBench",2,13,55),("YardWall",2,-15,149),("SaltBench",17,-1,66)])
+    place((509,402),[
+        ("SaltArcade",-7,9,-17),("MerchantHouse",16,-6,153),("SpiceStall",-15,4,-12),
+        ("YardWall",1,11,-26),("SaltBench",8,-9,71),("RugStall",21,2,-116)])
+    place((455,681),[
+        ("Smithy",7,9,33),("Farm",-2,-12,-139),("YardWall",-2,12,-148),
+        ("KilnStack",15,3,33),("YardWall",-17,0,-76),("KilnStack",6,-15,-48)])
+    place((748,409),[
+        ("Smithy",10,13,28),("Farm",-4,-10,-150),("KilnStack",21,6,31),
+        ("YardWall",1,16,-58),("YardWall",6,-14,-144),("KilnStack",-15,-4,-149)])
+    place((771,622),[
+        ("SaltArcade",7,-10,159),("MerchantHouse",-16,6,-33),("RugStall",16,-4,164),
+        ("YardWall",-2,-11,154),("SpiceStall",-20,-1,-28),("SaltBench",-8,11,-119)])
+    place((915,684),[
+        ("Barn",-10,8,-33),("Bakery",5,-10,152),("YardWall",-4,15,-33),
+        ("SaltBench",-18,1,55),("YardWall",15,-4,155),("SaltBench",-4,-12,-110)])
+    lots=[]
+    for p in props:
+        lot=p.copy()
+        if plan:=plans.get(p["model"]):
+            lot["model"]=plan["lot"]
+            if p["radius"]>radii[plan["lot"]]:
+                lot["half"]=(plan["x"],plan["z"])
+        lots.append(lot)
+    return lots,props,old_town
 
 
 def blocks_alley(x,z,r):
@@ -296,6 +384,8 @@ def survey(lots,walk):
     for i,p in enumerate(lots):
         x,z,r=p["x"],p["z"],p["radius"]
         assert margin[i]>r+.5 and walk[z,x]>r+1, ("Obstructed approach",p)
+        if "half" in p:
+            assert margin[i]>hypot(*p["half"])+1, ("Hall corner too close to road",p)
         assert all(hypot(x-a,z-b)>r+APRON for a,b in BASES+FLANKS), ("Blocked camp",p)
         assert not blocks_alley(x,z,r), ("Blocked market alley",p)
         for q in lots[:i]:
@@ -363,7 +453,8 @@ def grade(h,roads,lots,town_apron):
         d=np.hypot(X-a,Z-b)
         h+=((5.5 if home else h[b,a])-h)*ease(1-(d-apron)/(58 if home else 31))
     for a,b,r in [(a,b,9) for a,b in SITES]+[(p["x"],p["z"],p["radius"]+1) for p in lots]:
-        area=np.s_[b-16:b+17,a-16:a+17]
+        reach=ceil(r+7)
+        area=np.s_[b-reach:b+reach+1,a-reach:a+reach+1]
         d=np.hypot(X[:,area[1]]-a,Z[area[0]]-b)
         h[area]+=(h[b,a]-h[area])*ease((r+7-d)/7)
     return np.round(h,2),verge
@@ -373,7 +464,8 @@ def scatter_mask(lots,verge):
     clear=verge>4
     for p in lots:
         a,b=p["x"],p["z"]
-        area=np.s_[b-11:b+12,a-11:a+12]
+        reach=ceil(p["radius"]+3)
+        area=np.s_[b-reach:b+reach+1,a-reach:a+reach+1]
         clear[area] &= np.hypot(X[:,area[1]]-a,Z[area[0]]-b)>p["radius"]+3
     return clear
 
@@ -540,8 +632,9 @@ def chart(plan,h,lots,props):
         a,b=3*p["x"],3*(H-p["z"])
         yaw=radians(p["yaw"])
         c,s=cos(yaw),sin(yaw)
-        w=3*p["radius"]
-        l=.8*w if p["model"]!="Hangar" else 1.14*w
+        r=p["radius"]
+        w,l=p.get("half",(r,r*(1.14 if p["model"]=="Hangar" else .8)))
+        w,l=3*w,3*l
         d.polygon([(a+c*u-s*v,b+s*u+c*v) for u,v in [(-w,-l),(w,-l),(w,l),(-w,l)]],
                   "#efd4a4" if p["model"]=="Landmark" else "#a24832",outline="#332a29",width=4)
         d.line((a-.74*w*c,b-.74*w*s,a+.74*w*c,b+.74*w*s),"#eda777",2)

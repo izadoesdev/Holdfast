@@ -18,6 +18,10 @@ namespace Siltline
         readonly Structure host;
         readonly bool main;
         public bool Active => site?.Lost!=true && host?.Collapsed!=true;
+        internal bool Gun => Plan.Type is Works.MGNest or Works.Bunker;
+        internal int Faces => Gun ? 1 : 4;
+        internal Structure Entrance => Gun ? host : null;
+        internal bool HasLanding => Active && (!Gun || host?.LinkedEntrance==true);
         public string Name => site?.Name ?? Plan.Name;
 
         public TrenchHub(Blueprint plan,Vector2 center,float yaw,int side,Site site=null,Structure host=null,bool main=false)
@@ -38,6 +42,9 @@ namespace Siltline
         // The starting yards have a circular keep-clear area outside the model.
         public Vector2 Port(int face) => Center+Normal(face)*(main ? 7.65f : Edge(face)+Apron);
 
+        // The last grid cell of a gun belongs to its indoor route.
+        internal Vector2 Approach(int face) => Gun ? Sill(face)+back*1.45f : Sill(face);
+
         public static bool ClearApproach(Battlefield map,Vector2 port,Vector2 sill)
         {
             if (!map.Routes.OpenSegment(port,sill,Travel.Foot)) return false;
@@ -53,13 +60,19 @@ namespace Siltline
         // real cut at a landing, never a proposed or cancelled connection.
         public void JoinPost(Battlefield map,Vector2 a,Vector2 b)
         {
-            if (Plan.Type!=Works.Outpost || !Active || Battlefield.DistanceToLine(Center,a,b)>Edge(0)+Apron+.51f) return;
-            for (int face=0;face<4;face++)
+            if ((!Gun && Plan.Type!=Works.Outpost) || !Active || Battlefield.DistanceToLine(Center,a,b)>Edge(0)+Apron+.51f) return;
+            for (int face=0;face<Faces;face++)
             {
                 var port=Port(face);
-                if (Battlefield.DistanceToLine(port,a,b)>.5f) continue;
+                if (Battlefield.DistanceToLine(port,a,b)>TrenchBanks.JoinRadius) continue;
                 var sill=Sill(face);
-                if (map.CutWeight((port+sill)*.5f)>=Battlefield.TrenchFloor || !ClearApproach(map,port,sill)) continue;
+                if (Gun)
+                {
+                    if (host==null || host.LinkedEntrance || !ClearApproach(map,port,Approach(face))) return;
+                    sill+=back*.55f;
+                    host.LinkEntrance(map,port);
+                }
+                else if (TrenchWalk.OnFloor(map,port,sill) || !ClearApproach(map,port,sill)) continue;
                 int count=Mathf.CeilToInt((port-sill).magnitude);
                 for (int i=0;i<count;i++)
                     map.Dig(Vector2.Lerp(port,sill,i/(float)count),Vector2.Lerp(port,sill,(i+1f)/count));
@@ -457,7 +470,16 @@ namespace Siltline
                 Duty=next;
                 return true;
             }
-            bool exact=ExactFootStop(point,next);
+            if (next==Duty.Moving && Sapping && point==Goal)
+            {
+                // A blocked bend must never reroute the detail across the berm.
+                Team.TrenchPaths ??= new TrenchWalk();
+                if (!Team.TrenchPaths.Plan(map,Position,point,steps)) BlockedFootStop(point,next);
+                else { FollowTrench(); Duty=next; }
+                return true;
+            }
+            bool exact=ExactFootStop(point,next) || next==Duty.Moving && point==Goal &&
+                Building is { LinkedEntrance:true } && point==Building.Door;
             if (!exact && (next!=Duty.Moving || point!=Goal || !OnMarch)) return false;
             if (map.CutWeight(Position)<Battlefield.TrenchFloor) return false;
             triedTrench=(map.Cuts.Count,map.Routes.RevisionOf(Travel.Foot));
@@ -663,6 +685,13 @@ namespace Siltline
             if (!free)
             {
                 float offset=plan.Depth*.5f+TrenchHub.Apron;
+                if (type is Works.Bunker or Works.MGNest &&
+                    GunSocket(Own,plan,at,turn,out var socket,out var direction))
+                {
+                    yaw=turn ?? Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
+                    landing=socket;
+                    return socket.Point+direction*offset;
+                }
                 var cut=NearestTrench(Own,at,Mathf.Max(plan.Width,plan.Depth)*.5f+TrenchHub.Apron+2.5f,out var axis);
                 if (cut.Attached)
                 {
@@ -670,9 +699,9 @@ namespace Siltline
                     var normal=Vector2.Perpendicular(axis);
                     if (Vector2.Dot(normal,delta)<0) normal=-normal;
                     if (Vector2.Dot(axis,delta)<0) axis=-axis;
-                    // Capture only within a metre of a real landing, never
-                    // pull a whole building across the cut.
-                    float best=1.001f;
+                    // A gun can be pointed directly at the bank. Buildings snap only within a metre.
+                    bool gun=type is Works.Bunker or Works.MGNest;
+                    float best=gun ? offset*offset+.001f : 1.001f;
                     var spot=at;
                     float angle=yaw;
                     TrenchEnd found=default;
@@ -683,7 +712,7 @@ namespace Siltline
                         if (distance>=best || Placement(Own,type,center,rotation)!=null) return;
                         float stepIn=type==Works.Outpost ? reach-PostRadius : TrenchHub.Apron;
                         var sill=cut.Point+direction*stepIn;
-                        if (type==Works.Outpost && !ApproachOpen(cut.Point,sill)) return;
+                        if ((type==Works.Outpost || gun) && !ApproachOpen(cut.Point,sill)) return;
                         best=distance;
                         spot=center;
                         angle=rotation;
@@ -692,7 +721,7 @@ namespace Siltline
                     if (turn.HasValue)
                     {
                         var hub=new TrenchHub(plan,at,turn.Value,Viewer);
-                        for (int i=0;i<4;i++)
+                        for (int i=0;i<hub.Faces;i++)
                             Try(-hub.Normal(i),(hub.Port(i)-at).magnitude,turn.Value);
                     }
                     else
@@ -714,6 +743,36 @@ namespace Siltline
             }
             yaw=turn ?? (free ? fallback : DefaultYaw(type,at,fallback));
             return at;
+        }
+
+        bool GunSocket(Force owner,Blueprint plan,Vector2 at,float? turn,out TrenchEnd landing,out Vector2 outward)
+        {
+            landing=default;
+            outward=default;
+            float reach=plan.Depth*.5f+TrenchHub.Apron;
+            float best=reach*reach+.001f;
+            foreach (var hub in Map.TrenchHubs)
+            {
+                if (hub.Side!=owner.Side || hub.Plan.Type is not (Works.Outpost or Works.ForwardBase) || !hub.Active ||
+                    (at-hub.Center).sqrMagnitude>18*18) continue;
+                for (int face=0;face<hub.Faces;face++)
+                {
+                    var normal=hub.Normal(face);
+                    var direction=turn.HasValue ? Footprint.ToWorld(Vector2.up,Vector2.zero,turn.Value) : normal;
+                    if (Vector2.Dot(direction,normal)<.8f) continue;
+                    var port=hub.Port(face);
+                    var center=port+direction*reach;
+                    float gap=(center-at).sqrMagnitude;
+                    if (gap>=best || !PortOpen(hub,face)) continue;
+                    var sill=port+direction*TrenchHub.Apron;
+                    float yaw=turn ?? Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
+                    if (!ApproachOpen(port,sill) || Placement(owner,plan.Type,center,yaw)!=null) continue;
+                    best=gap;
+                    outward=direction;
+                    landing=new TrenchEnd(port,hub.Name,sill:sill);
+                }
+            }
+            return landing.Attached;
         }
 
         // Never consult the other commander's queue. Finished cuts, like the
@@ -743,6 +802,193 @@ namespace Siltline
                     for (int i=1;i<job.Path.Count;i++) Consider(job.Path[i-1],job.Path[i],true);
             axis=along.normalized;
             return end;
+        }
+
+        // The road survey is a one-metre mask. Fit a local straight edge across
+        // nine rows so diagonal shoulders don't turn at every cell boundary.
+        internal bool RoadShoulder(Vector2 at,out Vector2 edge,out Vector2 normal)
+        {
+            var cell=new Vector2(Mathf.Floor(at.x)+.5f,Mathf.Floor(at.y)+.5f);
+            bool inside=Map.OnRoad(cell);
+            edge=normal=default;
+            float closest=6;
+            for (int face=0;face<4;face++)
+            {
+                var dir=face switch { 0=>Vector2.up, 1=>Vector2.right, 2=>Vector2.down, _=>Vector2.left };
+                for (int j=1;j<=5;j++)
+                {
+                    if (Map.OnRoad(cell+dir*j)==inside) continue;
+                    var boundary=cell+dir*(j-.5f);
+                    float d=Mathf.Abs(Vector2.Dot(boundary-at,dir));
+                    if (d>=closest) break;
+                    closest=d;
+                    edge=boundary;
+                    normal=inside ? dir : -dir;
+                    break;
+                }
+            }
+            if (normal==Vector2.zero || inside && closest>1) return false;
+            var tangent=Vector2.Perpendicular(normal);
+            float sum=0, slope=0;
+            System.Span<int> heights=stackalloc int[9];
+            for (int row=-4;row<=4;row++)
+            {
+                var p=edge+tangent*row;
+                int h=0;
+                while (h<=4 && Map.OnRoad(p+normal*(h+.5f))) h++;
+                while (h>=-4 && !Map.OnRoad(p+normal*(h-.5f))) h--;
+                if (Mathf.Abs(h)>4) return false;
+                heights[row+4]=h;
+                sum+=h;
+                slope+=row*h;
+            }
+            float mean=sum/9;
+            slope/=60; // sum of the squared row offsets
+            for (int row=-4;row<=4;row++)
+                if (Mathf.Abs(heights[row+4]-mean-row*slope)>.8f) return false;
+            edge+=normal*mean;
+            normal=(normal-tangent*slope).normalized;
+            return true;
+        }
+
+        // Cursor assistance only. The host still validates the submitted polyline as drawn.
+        internal Vector2 DefencePoint(Works type,Vector2 at,Vector2 toward,out Vector2 normal)
+        {
+            normal=default;
+            float best=1.25f*1.25f;
+            Vector2 end=at, extension=default;
+            void End(Vector2 point,Vector2 other)
+            {
+                float d=(point-at).sqrMagnitude;
+                if (d>=best) return;
+                best=d;
+                end=point;
+                extension=point-other;
+            }
+            foreach (var wall in Map.Defences)
+                if (wall.side==Viewer)
+                {
+                    End(wall.a,wall.b);
+                    End(wall.b,wall.a);
+                }
+            foreach (var job in Own.Works)
+                if (job.Line && job.Type!=Works.Trench && job.Path.Count>=2)
+                {
+                    End(job.Start,job.Path[1]);
+                    End(job.End,job.Path[^2]);
+                    for (int i=1;i<job.Path.Count-1;i++)
+                    {
+                        var p=job.Path[i];
+                        if ((p-at).sqrMagnitude<best && Battlefield.DistanceToLine(p,job.Path[i-1],job.Path[i+1])>.1f)
+                            End(p,job.Path[i-1]);
+                    }
+                }
+            if (extension!=Vector2.zero)
+            {
+                if (Map.Routes.Buildable(end)) return end;
+                // Finished wire and walls occupy their own end cell. Stop on
+                // the first buildable ground along the incoming leg.
+                var direction=((toward-end).sqrMagnitude>1 ? toward-end : extension).normalized;
+                for (int i=1;i<=32;i++)
+                {
+                    var p=end+direction*(i*.05f);
+                    if (Map.Routes.Buildable(p)) return p;
+                }
+                return at;
+            }
+
+            float half=Blueprint.Of(type).Radius;
+            const float bank=TrenchBanks.LipHalf+TrenchBanks.Spill;
+            // The outpost's square foundation extends beyond its circular cut.
+            Vector2 face=default;
+            best=3.2f;
+            var fit=at;
+            void Post(TrenchHub hub)
+            {
+                if (hub.Plan.Type!=Works.Outpost || hub.Side!=Viewer || !hub.Active ||
+                    (at-hub.Center).sqrMagnitude>12*12) return;
+                for (int i=0;i<4;i++)
+                {
+                    var n=hub.Normal(i);
+                    var delta=at-hub.Center;
+                    float offset=Mathf.Max(hub.Plan.Width*.5f,PostRadius+bank)+half;
+                    float gap=offset-Vector2.Dot(delta,n);
+                    if (Mathf.Abs(gap)>=best || gap< -1.5f ||
+                        Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(n)))>offset+1) continue;
+                    best=Mathf.Abs(gap);
+                    fit=at+n*gap;
+                    face=n;
+                }
+            }
+            foreach (var hub in Map.TrenchHubs) Post(hub);
+            foreach (var job in Own.Works)
+                if (job.Type==Works.Outpost) Post(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side));
+            if (face!=Vector2.zero) { normal=face; return fit; }
+
+            float reach=bank+half;
+            var cut=NearestTrench(Own,at,reach+1.5f,out var axis);
+            if (cut.Attached && axis!=Vector2.zero && Mathf.Abs(Vector2.Dot(at-cut.Point,axis))<1)
+            {
+                normal=Vector2.Perpendicular(axis);
+                float gap=Vector2.Dot(at-cut.Point,normal);
+                if (gap<0) normal=-normal;
+                return at+normal*(reach-Mathf.Abs(gap));
+            }
+            if (RoadShoulder(at,out var edge,out var outward))
+            {
+                float gap=half-Vector2.Dot(at-edge,outward);
+                if (Mathf.Abs(gap)<=1.5f)
+                {
+                    normal=outward;
+                    return at+normal*gap;
+                }
+            }
+            return at;
+        }
+
+        // Straighten the live run only. Earlier pins and deliberate freehand bends stay put.
+        internal bool FitDefence(Works type,List<Vector2> path,int pinned)
+        {
+            int start=Mathf.Max(0,pinned-1);
+            if (start+1>=path.Count) return false;
+            var a=path[start];
+            var b=path[^1];
+            var from=DefencePoint(type,a,b,out var normal);
+            // A wall can finish under a chained start between two clicks.
+            if (pinned>1 || pinned==1 && (normal!=Vector2.zero || Map.Routes.Buildable(a))) from=a;
+            var to=DefencePoint(type,b,a,out var other);
+            var origin=a;
+            // A drag resumed at the same cursor starts on its previous snap.
+            // Measure the stroke against the raw press so the offset isn't a bend.
+            if (pinned>0 && path.Count>pinned+1 && (path[pinned]-a).sqrMagnitude<12 &&
+                (DefencePoint(type,path[pinned],b,out _)-a).sqrMagnitude<.04f)
+            {
+                origin=path[pinned];
+                path.RemoveAt(pinned);
+            }
+            if (from==a && to==b && normal==Vector2.zero && other==Vector2.zero) return origin!=a;
+            bool straight=true;
+            for (int i=start+1;i<path.Count-1;i++)
+                if (Battlefield.DistanceToLine(path[i],origin,b)>.7f) { straight=false; break; }
+            if (straight && normal!=Vector2.zero && other!=Vector2.zero &&
+                Vector2.Dot(normal,other)>.97f && Mathf.Abs(Vector2.Dot(to-from,normal))<.45f)
+                to-=normal*Vector2.Dot(to-from,normal);
+            if (straight)
+            {
+                float length=Vector2.Distance(from,to);
+                if (length>LineLimit || length<3 && pinned<=1 && Vector2.Distance(origin,b)>=3 ||
+                    SegmentError(Own,type,from,to,length,null,out _)!=null) return false;
+                path.RemoveRange(start+1,path.Count-start-1);
+                path.Add(to);
+            }
+            else
+            {
+                if (SegmentError(Own,type,from,path[start+1],Vector2.Distance(from,path[start+1]),null,out _)!=null ||
+                    SegmentError(Own,type,path[^2],to,Vector2.Distance(path[^2],to),null,out _)!=null) return false;
+                path[^1]=to;
+            }
+            path[start]=from;
+            return true;
         }
 
         // Index the line as excavation advances. Adjacent cells join
@@ -1098,8 +1344,25 @@ namespace Siltline
             TrenchHub.ClearApproach(Map,port,sill) &&
             !DeliveryLane((port+sill)*.5f,0);
 
-        internal bool PortOpen(TrenchHub hub,int face) => PortOpen(hub.Port(face)) &&
-            (hub.Plan.Type!=Works.Outpost || ApproachOpen(hub.Port(face),hub.Sill(face)));
+        internal bool PortOpen(TrenchHub hub,int face) => (uint)face<hub.Faces && PortOpen(hub.Port(face)) &&
+            (!hub.Plan.Garrison || ApproachOpen(hub.Port(face),hub.Approach(face)));
+
+        // A cardinal outpost socket and the gun's rear socket share a single landing.
+        void PairGun(TrenchHub gun,TrenchHub post)
+        {
+            if (!gun.Gun || !gun.Active || gun.Entrance is not { LinkedEntrance:false } ||
+                post.Plan.Type is not (Works.Outpost or Works.ForwardBase) || post.Side!=gun.Side || !post.Active) return;
+            var rear=gun.Port(0);
+            for (int i=0;i<post.Faces;i++)
+            {
+                var port=post.Port(i);
+                if ((port-rear).sqrMagnitude>.01f || !PortOpen(post,i) || !PortOpen(gun,0)) continue;
+                // The FOB already has a surface yard. Keep its foundation and delivery lane intact.
+                if (post.Plan.Type==Works.Outpost) post.JoinPost(Map,port,port);
+                gun.JoinPost(Map,port,port);
+                return;
+            }
+        }
 
         TrenchEnd Join(Force owner,List<Vector2> drawn,bool reverse,TrenchHub? draft=null)
         {
@@ -1118,7 +1381,7 @@ namespace Siltline
                 while (next+step>=0 && next+step<drawn.Count && hub.Contains(drawn[next],TrenchHub.Apron))
                     next+=step;
                 var toward=(drawn[next]-hub.Center).normalized;
-                for (int face=0;face<4;face++)
+                for (int face=0;face<hub.Faces;face++)
                 {
                     var q=hub.Port(face);
                     float score=(q-p).sqrMagnitude;
@@ -1297,16 +1560,28 @@ namespace Siltline
             return false;
         }
 
+        Site RingSpur(Force owner,Vector2 sill,Vector2 port)
+        {
+            foreach (var post in owner.Sites)
+            {
+                if (post.Type!=Works.Outpost || post.Lost || post.Host==null || post.Host.Collapsed) continue;
+                var hub=new TrenchHub(post.Plan,post.Position,post.Yaw,owner.Side,post,post.Host);
+                for (int face=0;face<4;face++)
+                    if (sill==hub.Sill(face) && port==hub.Port(face) && PortOpen(hub,face)) return post;
+            }
+            return null;
+        }
+
         // Resolve geometry before pricing: having fewer supplies must never
         // change the physical path between preview and commission.
         internal string PlanLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null,
-            TrenchShape shape=TrenchShape.Drawn) =>
-            CheckLine(owner,type,raw,out route,out from,out to,buffer,draft,shape).Error;
+            TrenchShape shape=TrenchShape.Drawn,Group sappers=null) =>
+            CheckLine(owner,type,raw,out route,out from,out to,buffer,draft,shape,sappers).Error;
 
         OrderCheck CheckLine(Force owner,Works type,List<Vector2> raw,out List<Vector2> route,
             out TrenchEnd from,out TrenchEnd to,List<Vector2> buffer=null,TrenchHub? draft=null,
-            TrenchShape shape=TrenchShape.Drawn)
+            TrenchShape shape=TrenchShape.Drawn,Group sappers=null)
         {
             from=to=default;
             route=raw;
@@ -1377,6 +1652,22 @@ namespace Siltline
                 error=PathError(owner,type,route);
             }
             if (error!=null) return new OrderCheck(error);
+            if (sappers!=null)
+            {
+                if (sappers.Side!=owner.Side || !CanSap(sappers) || !from.Attached || from.Planned)
+                    return new OrderCheck("Start on your occupied trench or outpost ring");
+                // A bare ring has no cut to its outer port. Pay for that approach and dig it first.
+                if (Map.CutWeight(from.Point)<Battlefield.TrenchFloor && RingSpur(owner,from.Sill,from.Point)!=null)
+                {
+                    error=SegmentError(owner,type,from.Sill,from.Point,Vector2.Distance(from.Sill,from.Point),draft,out _);
+                    if (error!=null) return new OrderCheck(error);
+                    route.Insert(0,from.Sill);
+                    from=new TrenchEnd(from.Sill,from.Name);
+                    if (Assignment.PathLength(route)>LineLimit) return new OrderCheck("Keep it under 90 m");
+                }
+                if (!SapHand(Team(sappers),route[0],out _,out _))
+                    return new OrderCheck("No covered route to the start");
+            }
             int price=Price(type,Assignment.PathLength(route));
             return OrderCheck.Cost(owner,price);
         }

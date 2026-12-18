@@ -2406,8 +2406,50 @@ namespace Siltline.Editor
                 "Ordinary injury inherited blast damage");
         }
 
+        static void ConstructionMotion()
+        {
+            var pose=new FieldView.BlueprintMotion();
+            pose.Follow(Vector2.zero,350,.01f,true);
+            pose.Follow(Vector2.right,80,.01f,false);
+            Check(pose.Point.x is >0 and <1 && Mathf.DeltaAngle(350,pose.Yaw) is >0 and <90,
+                "preview jumped or took the long turn");
+            for (int i=1;i<4;i++) pose.Follow(Vector2.right,80,.01f,false);
+            Check(Vector2.Distance(pose.Point,Vector2.right)<.025f,"preview trailed the cursor");
+            pose.Follow(Vector2.up,27,.01f,true);
+            Check(!pose.Moving && pose.Point==Vector2.up && pose.Yaw==27,"pooled preview carried a turn");
+
+            var site=new GameObject("Clinic");
+            FieldView.ConstructionKit.Build build=null;
+            try
+            {
+                build=new FieldView.ConstructionKit().Assemble(site.transform,null);
+                build.Show(0);
+                var final=build.Mesh.vertices;
+                build.Show(.05f,.04f);
+                var moving=build.Mesh.vertices;
+                var indices=build.Mesh.triangles;
+                int top=Array.FindIndex(indices,i=>moving[i].y<final[i].y);
+                Check(top>=0,"new course appeared at full height");
+                int vertex=indices[top];
+                Check(!build.Show(.05f,0).HasValue && build.Mesh.vertices[vertex]==moving[vertex],
+                    "course moved while paused");
+                Check(build.Show(.05f,.13f).HasValue && build.Mesh.vertices[vertex]==final[vertex] &&
+                    !build.Show(.05f,.2f).HasValue,"course missed or repeated its landing");
+                build.Show(.1f,.04f);
+                Check(build.Mesh.vertices[vertex]==final[vertex],"new work moved the finished course");
+                Check(!build.Show(0,.04f).HasValue && build.Mesh.vertices.AsSpan().SequenceEqual(final),
+                    "rewinding construction replayed a landing or left a course compressed");
+            }
+            finally
+            {
+                if (build!=null) UnityEngine.Object.DestroyImmediate(build.Mesh);
+                UnityEngine.Object.DestroyImmediate(site);
+            }
+        }
+
         public static void Run()
         {
+            ConstructionMotion();
             Individuals();
             PropSockets();
             Rhythm();

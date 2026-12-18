@@ -28,6 +28,7 @@ namespace Siltline.Editor
             SuppressiveFire(flat,start);
             MovingFire(flat,start);
             InfantryBursts(flat,start);
+            FireDiscipline(flat,start);
             TeamRoles(flat,start);
             ShotContacts(flat,start);
             RoofOpening(flat);
@@ -46,6 +47,7 @@ namespace Siltline.Editor
             ShellSeam(flat,start);
             BankCorner(flat,start);
             TrenchBlast(flat,start);
+            ScatterClearance(flat,start);
             ShellWindow(flat,"Farm");
             ShellWindow(flat,"Barn");
             ShellWindow(flat,"Barn",boarded:true);
@@ -693,6 +695,7 @@ namespace Siltline.Editor
                         if (p.Suppressing(match.Ticks))
                         {
                             ++supporting;
+                            Check(p.PersonalFeed.Mode==FireMode.Suppress,"volunteer fired at ordinary cadence");
                             automatic|=FieldHud.Status(new PersonReport(p,match.Ticks))=="Suppressing";
                         }
                         else if (p.FireUntil==match.Ticks+Person.FireGestureTicks)
@@ -777,6 +780,68 @@ namespace Siltline.Editor
                 $"opening contact hits in {trials} bursts: line {line.touched}, marksman {marksman.touched}");
             Check(guard.touched>trials*2/3 && guard.stopped>trials/3 && guard.stopped<trials*2/3,
                 $"close gunner bursts in {trials} contacts: {guard.touched} hit, {guard.stopped} stopped");
+        }
+
+        static void FireDiscipline(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var squad=game.StageCheck(1,Role.Line,at);
+            var target=game.StageCheck(-1,Role.Line,at+Vector2.right*25).Leader;
+            var steady=Array.Find(squad.People,p=>p.Temper==Disposition.Steady);
+            var careful=Array.Find(squad.People,p=>p.Temper==Disposition.Careful);
+            var impulsive=Array.Find(squad.People,p=>p.Temper==Disposition.Impulsive);
+            FireMode Fire(Person p,int tick,float range)
+            {
+                p.AdvanceReload(tick);
+                Check(p.Ready(tick) && p.SpendRound(),"failed to pay for a scheduled round");
+                return p.Cycle(tick,range,.5f,target,p.ShouldSuppress(target,tick));
+            }
+
+            target.Velocity=Vector2.up;
+            Check(Fire(steady,0,25)==FireMode.Rapid && steady.Burst==3 && steady.NextRound==2 &&
+                Fire(careful,0,25)==FireMode.Measured && careful.Burst==1,"moving contact ignored temperament");
+            target.Velocity=default;
+            steady.Acquire(target,2);
+            steady.Experience=Profile.Grades[2].xp;
+            target.Sheltered=true;
+            Check(Fire(steady,steady.NextRound+10,35)==FireMode.Single && steady.Burst==0,
+                "experienced rifleman rushed a covered target");
+            target.Sheltered=false;
+            steady.Ammo=Person.Refill;
+            Check(Fire(steady,steady.NextRound,10)==FireMode.Single,"last reserve spent in a rush");
+
+            int load=impulsive.Ammo;
+            int rounds=Magazine.Size(Role.Line,false).capacity;
+            float previous=1;
+            for (int i=0;i<rounds;i++)
+            {
+                Check(Fire(impulsive,i*2,19)==FireMode.Dump,"panic burst lost its rhythm");
+                float accuracy=impulsive.PersonalFeed.Accuracy;
+                Check(i<3 ? accuracy==1 : accuracy<previous,"dump recoil failed to build");
+                previous=accuracy;
+            }
+            int due=impulsive.PersonalFeed.ReloadUntil;
+            Check(impulsive.Ammo==load-rounds && impulsive.Burst==0 && due>2*rounds &&
+                !impulsive.Ready(due-1),"empty rifle skipped a change");
+            Check(Fire(impulsive,impulsive.NextRound,50)==FireMode.Measured && impulsive.PersonalFeed.Accuracy==1,
+                "distant shots inherited dump recoil");
+
+            var shaken=Array.Find(squad.People,p=>p.Temper==Disposition.Resolute);
+            shaken.Strain=.45f;
+            for (int i=0;i<6;i++) Check(Fire(shaken,i*2,22)==FireMode.Dump,"missed pressure before pinning");
+            shaken.AdvanceReload(shaken.FireUntil);
+            Check(shaken.Burst==0 && !shaken.Ready(shaken.FireUntil) && shaken.Ammo==load-6 &&
+                Fire(shaken,shaken.NextRound,50)==FireMode.Measured && shaken.PersonalFeed.Accuracy==1,
+                "interrupted rush bypassed recovery or lost unfired ammunition");
+
+            var mg=game.StageCheck(1,Role.Guard,at).Leader;
+            target.Velocity=Vector2.up;
+            Check(Fire(mg,0,50)==FireMode.Grazing && mg.Burst==4,"crossing target did not draw grazing fire");
+            mg.Team.SuppressionOrdered=true;
+            Check(Fire(mg,mg.NextRound,50)==FireMode.Suppress && mg.Burst>7,"suppress order did not extend the burst");
+            var marksman=game.StageCheck(1,Role.Sniper,at).Leader;
+            Check(Fire(marksman,0,10)==FireMode.FollowUp && marksman.Burst==1 &&
+                marksman.NextRound>Person.BurstInterval,"missing measured close follow-up");
         }
 
         static void MovingFire(Vale flat,Vector2 at)
@@ -2423,6 +2488,44 @@ namespace Siltline.Editor
             float prone=Pressure();
             Check(low>0 && high>low*2 && prone>0 && prone<low && guard.Injuries==0,
                 "the bank failed to screen a resting or prone guard, or screened a raised rifle");
+
+            var outside=point;
+            Check(game.FragmentCover(guard,null,outside)==Skirmish.BlastPath.Lip &&
+                game.FragmentCover(guard,null,grenade.Landing)==Skirmish.BlastPath.SameBay,
+                "trench lip and clear floor chord gave the same protection");
+            var center=at+Vector2.right*18;
+            game.Complete(new Assignment { Type=Works.Outpost,Side=-1,Start=center,End=center });
+            var ring=game.Structures[^1];
+            guard.Position=guard.Previous=ring.Door;
+            Check(guard.Hold(map,ring,1),"could not reserve a ring post");
+            for (int t=1;t<=400 && !guard.AtPost;t++) guard.Step(map,t);
+            var opposite=2*center-guard.Position;
+            Check(guard.AtPost && map.CutWeight(opposite)>=Battlefield.TrenchFloor &&
+                game.FragmentCover(guard,ring,outside)==Skirmish.BlastPath.Lip &&
+                game.FragmentCover(guard,ring,opposite.World(map.ImpactFloor(opposite)))==Skirmish.BlastPath.Lip &&
+                game.FragmentCover(guard,ring,guard.Position.World(map.ImpactFloor(guard.Position)))==Skirmish.BlastPath.SameBay,
+                "ring guard lost floor protection, or fragments cut across the undug island");
+        }
+
+        static void ScatterClearance(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            var thrower=game.StageCheck(1,Role.Line,at).Leader;
+            var guard=game.StageCheck(-1,Role.Line,at+Vector2.right*18).Leader;
+            guard.Sheltered=true;
+            var friends=game.StageCheck(1,Role.Line,guard.Position).People;
+            // Clear at aim, unsafe in every scatter direction.
+            for (int i=0;i<friends.Length;i++)
+            {
+                float angle=i*Mathf.PI*2/friends.Length;
+                friends[i].Position=guard.Aperture+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*5.05f;
+            }
+            int stock=thrower.Grenades, next=thrower.Team.NextAreaEvent;
+            Check(!game.TryThrow(thrower,guard) && game.AllGrenades.Count==0 &&
+                thrower.Grenades==stock && thrower.Team.NextAreaEvent==next,"unsafe scatter committed a grenade");
+            foreach (var friend in friends) friend.Position=at;
+            Check(game.TryThrow(thrower,guard) && game.AllGrenades.Count==1 && thrower.Grenades==stock-1,
+                "safe throw stayed blocked after friendlies withdrew");
         }
 
         static void ShellWindow(Vale flat,string model,bool boarded=false)

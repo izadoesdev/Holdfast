@@ -29,7 +29,7 @@ namespace Siltline
 
     internal struct BattleOrder
     {
-        internal const string Stale="Order expired / selection changed";
+        internal const string Stale="Order expired. Check your selection.";
         internal int Side;
         internal Request Kind;
         internal Group Unit, Target;
@@ -79,6 +79,10 @@ namespace Siltline
             else order.Site=station;
             return order;
         }
+
+        // This FOB receives supplies. It is independent of the selected deployment base.
+        internal static BattleOrder AddSupplyTruck(Site destination) =>
+            new(Request.Recruit,value:Profile.Roster[(int)Role.Hauler].OrderId) { Site=destination };
 
         // Only the host sequences these. A queue slot, unlike a company group
         // or site, can refer to a different item by the time an order arrives.
@@ -135,7 +139,7 @@ namespace Siltline
                     int first=force.Works.Count;
                     result.Error=Connect
                         ? game.PlaceConnected(type,Point,Yaw,Teams,true,Path,out result.Linked,side)
-                        : game.Commission(type,Point,Path,Yaw,Teams,true,side,Shape);
+                        : game.Commission(type,Point,Path,Yaw,Teams,true,side,Shape,sap:Flag);
                     if (result.Ok && type==Works.Outpost) game.SetWatch(force.Works[first],Watch);
                     break;
                 case Request.Convert: result.Error=game.Adapt(House,(Works)Value,Teams,true,side); break;
@@ -157,7 +161,7 @@ namespace Siltline
                 case Request.Recruit:
                     // A teammate can change muster while the station purchase is in flight.
                     if (Source!=null && (Site!=null || Source.Lost || Source!=force.Depot)) result.Error=Stale;
-                    else if ((uint)Value>=Profile.Orders.Length || Flag && !game.NeedsFieldTruck(force)) result.Error=Stale;
+                    else if ((uint)Value>=Profile.Orders.Length || Flag && (Site!=null || !game.NeedsFieldTruck(force))) result.Error=Stale;
                     else result.Error=game.OrderUnit(force,Profile.Orders[Value],false,Site);
                     break;
                 case Request.Fleet: result.Error=game.OrderUnit(force,Role.Hauler,true); break;
@@ -317,6 +321,7 @@ namespace Siltline
                 case Request.Commission:
                     if ((uint)Value>=Blueprint.Catalog.Length) return false;
                     var plan=Blueprint.Of((Works)Value);
+                    if (Flag && (plan.Type!=Works.Trench || Teams.Count!=1 || Connect)) return false;
                     if (plan.Type==Works.Trench ? (uint)Shape>(uint)TrenchShape.Straight :
                         Shape is not (TrenchShape.Drawn or TrenchShape.Zigzag)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :

@@ -2,7 +2,11 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum FoleyTone { Turf, Grit, Bank, Boards, Cloth, Spade, Knock, Latch, Freight, Breath, Snow }
+    internal enum FoleyTone
+    {
+        Turf, Grit, Bank, Boards, Cloth, Spade, Knock, Latch, Freight, Breath, Snow,
+        Tab, Detent, Turn, Blocked, Lift, Stake, Timber, Earth, Canvas, Bolt, Concrete
+    }
 
     // Short contact sounds under the field mix. The view offers only contacts
     // it actually rendered. No scene queries, timers on actors or event queue
@@ -20,8 +24,10 @@ namespace Siltline
         const int Step=0, Work=1, Breath=2, Lanes=3, Voices=4;
         readonly FieldAcoustics ear;
         readonly FieldVoice[] voices=new FieldVoice[Voices];
-        readonly FieldVoice echo;
-        readonly AudioClip[] clips=new AudioClip[(int)FoleyTone.Snow+1];
+        readonly FieldVoice echo, completion;
+        Vector3 completedAt;
+        internal AudioClip Clip(FoleyTone tone) => clips[(int)tone];
+        readonly AudioClip[] clips=new AudioClip[(int)FoleyTone.Concrete+1];
         // Art/district.py lays a cross timber every .372 m. At normal
         // pitch the deck loop passes 18 per second, with staggered joints
         // in the two wheel boards every nine timbers.
@@ -62,6 +68,7 @@ namespace Siltline
             for (int i=0;i<voices.Length;i++) voices[i]=new FieldVoice(owner,"Contact");
             echo=new FieldVoice(owner,"Early return");
             echo.Source.priority=210;
+            completion=new FieldVoice(owner,"Site completion");
             for (int i=0;i<clips.Length;i++) clips[i]=Make((FoleyTone)i);
         }
 
@@ -69,6 +76,7 @@ namespace Siltline
         {
             foreach (var voice in voices) voice.Source.Stop();
             echo.Source.Stop();
+            completion.Source.Stop();
             gain=breath=0;
             accepting=active=false;
             ForgetContacts();
@@ -91,6 +99,11 @@ namespace Siltline
                 clock=phase;
                 return;
             }
+            if (completion.Source.isPlaying)
+            {
+                if (ear.Cut) completion.Source.Stop();
+                else MixCompletion(false);
+            }
             // Prime one continuous pose on entry. Old contacts can fade
             // across a cut, but must never be traced from the new view.
             float mix=ear.Silent ? 0 : Mathf.InverseLerp(32,9,ear.Span);
@@ -108,6 +121,34 @@ namespace Siltline
             clock=phase;
             present=false;
             if (accepting) System.Array.Clear(picks,0,picks.Length);
+        }
+
+        internal static FoleyTone Completion(Works type) => type switch
+        {
+            Works.Trench=>FoleyTone.Spade,
+            Works.MGNest=>FoleyTone.Bolt,
+            Works.Bunker=>FoleyTone.Concrete,
+            Works.Sandbags or Works.Fortify=>FoleyTone.Bank,
+            Works.Wire or Works.TankTraps=>FoleyTone.Latch,
+            _=>FoleyTone.Canvas
+        };
+
+        internal void ConstructionComplete(Vector3 at,Works type)
+        {
+            if (ear.Silent || AudioListener.pause || FieldAudio.EffectsVolume<=0 || Application.isBatchMode) return;
+            if ((at.Ground()-ear.Focus).sqrMagnitude>=48*48) return;
+            completedAt=at;
+            active=true;
+            MixCompletion(true);
+            completion.Source.clip=Clip(Completion(type));
+            completion.Source.Play();
+        }
+
+        void MixCompletion(bool start)
+        {
+            var path=ear.Trace(completedAt);
+            float range=Mathf.InverseLerp(48,5,(completedAt.Ground()-ear.Focus).magnitude);
+            completion.Set(.48f*range*path.Gain*FieldAudio.EffectsVolume,path.Pan,path.Cutoff,start);
         }
 
         public bool Breathing => accepting && breath>0;
@@ -295,6 +336,18 @@ namespace Siltline
                 float tick=(high-mid)*Mathf.Exp(-64*t);
                 float sound=tone switch
                 {
+                    // A short contact, then the tab, pawl or loose fitting springs back.
+                    FoleyTone.Tab=>.64f*tick+.73f*scrape+.37f*(high-mid)*follow,
+                    FoleyTone.Detent=>.71f*tick+.46f*Mathf.Sin(3860*t)*Mathf.Exp(-106*t),
+                    FoleyTone.Turn=>.46f*thump+.71f*tick+(.64f*(high-mid)+.31f*mid)*follow,
+                    FoleyTone.Blocked=>.76f*thump+.64f*low*Mathf.Exp(-58*t),
+                    FoleyTone.Lift=>scrape*.68f+(high-mid)*follow*.4f,
+                    FoleyTone.Stake=>.78f*thump+.66f*tick+(.34f*Mathf.Sin(2790*u)+.68f*mid)*follow,
+                    FoleyTone.Timber=>thump+.13f*tick+.41f*Mathf.Sin(1260*t)*Mathf.Exp(-31*t)+low*follow,
+                    FoleyTone.Earth=>1.15f*thump+.59f*scrape+1.6f*low*follow,
+                    FoleyTone.Canvas=>thump*.73f+scrape*.86f+follow*(mid+.57f*(high-mid)),
+                    FoleyTone.Bolt=>thump+scrape*.51f+follow*(.44f*Mathf.Sin(4970*u)+.58f*(high-mid)),
+                    FoleyTone.Concrete=>1.26f*thump+.33f*scrape+follow*(low+.31f*Mathf.Sin(3140*u)+.23f*tick),
                     FoleyTone.Grit=>thump*.75f+tick*.55f+scrape*.68f+(n-low)*follow*.17f,
                     FoleyTone.Bank=>thump+scrape*.38f+mid*follow*.69f,
                     FoleyTone.Boards=>thump+tick*.42f+Mathf.Sin(1245*t)*Mathf.Exp(-27*t)*.23f+low*follow,

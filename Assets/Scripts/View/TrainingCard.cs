@@ -26,12 +26,12 @@ namespace Siltline
             if (!check.Success) return check.Error;
             if (play.Mode==Tool.Build) return "Esc cancels placement. R opens Recruit.";
             if (ExpandedMap) return "Press R to switch to Recruit.";
-            if (OpenPanel==Action.Support) return "Click Recruit for Infantry.";
+            if (OpenPanel==Action.Support) return "Click Recruit, then press 1 for a squad.";
             if (OpenPanel!=Action.Recruit) return "Click People or press R to recruit.";
             if (!InfantryOpen) return "Choose the Infantry tab.";
             string name=Game.Own.UnitName(unit);
-            string order=Join("Press 1 to queue ",name);
-            return Game.Personnel==quote.staff ? Join(order," · Uses all people") : order;
+            string order=Join("Press 1 to order ",name);
+            return Game.Personnel==quote.staff ? Join(order," · Uses all recruits") : order;
         }
 
         Rect TrainingBounds => new(12,BarHeight+8,354,play.Training.Finished?36:play.Training.Lesson==Lesson.Reports?68:88);
@@ -203,7 +203,7 @@ namespace Siltline
                     {
                         if (!order.Stats.Human || order.Outpost!=null || order.Request!=null) continue;
                         var (seconds,blocked)=Game.Own.DispatchEstimate(order);
-                        return ("Infantry already on order.",blocked ?? Join("Dispatch in ",Minutes(seconds)),
+                        return ("Infantry already on order.",blocked ?? Join("Ready in ",Minutes(seconds)),
                             play.Paused ? "Resume   Space" : "Find base",play.Paused ? Action.Pause : Action.LocateBase,0);
                     }
                     return InfantryOpen || play.Paused ?

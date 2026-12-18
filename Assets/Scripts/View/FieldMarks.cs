@@ -356,9 +356,9 @@ namespace Siltline
         }
 
         // A solid keyline stays readable across both the salt and dark courtyards.
-        void Trace(Vector2 a,Vector2 b,Color color,float width,bool floor=true)
+        void Trace(Vector2 a,Vector2 b,Color color,float width,bool floor=true,float step=.7f)
         {
-            int steps=Mathf.CeilToInt((b-a).magnitude/.7f);
+            int steps=Mathf.CeilToInt((b-a).magnitude/step);
             var last=a;
             for (int i=1;i<=steps;i++)
             {
@@ -368,28 +368,201 @@ namespace Siltline
             }
         }
 
-        void Site(Vector2 at,Color color,Blueprint plan,float yaw)
+        void WorkEdge(Vector2 a,Vector2 b,Color color,ref float remaining)
+        {
+            if (remaining<0) { Trace(a,b,color,pen); return; }
+            float length=Vector2.Distance(a,b);
+            if (remaining>0)
+            {
+                var end=Vector2.MoveTowards(a,b,remaining);
+                Trace(a,end,color,pen*1.55f);
+                remaining=Mathf.Max(0,remaining-length);
+                if (end.Equals(b)) return;
+                a=end;
+            }
+            color.a=.48f;
+            Trace(a,b,color,pen);
+        }
+
+        void Site(Vector2 at,Color color,Blueprint plan,float yaw,Assignment job=null)
         {
             Vector2 Local(float x,float z) => Footprint.ToWorld(new Vector2(x,z),at,yaw);
             float x=plan.Width*.5f, z=plan.Depth*.5f;
-            if (plan.Type==Works.Outpost)
+            bool post=plan.Type==Works.Outpost;
+            if (post) z=Skirmish.PostRadius;
+            Vector2 Corner(int i) => post ? Skirmish.PostRingPoint(at,yaw,i) :
+                Local(i==1 || i==2 ? x : -x,i>=2 ? z : -z);
+            int count=post ? Skirmish.PostRingSides : 4;
+            var first=Corner(0);
+            float remaining=job==null ? -1 : job.Progress*(post ? count*Vector2.Distance(first,Corner(1)) :
+                2*(plan.Width+plan.Depth));
+            var last=first;
+            for (int i=1;i<=count;i++)
             {
-                z=Skirmish.PostRadius;
-                for (int i=0;i<Skirmish.PostRingSides;i++)
-                    Trace(Skirmish.PostRingPoint(at,yaw,i),Skirmish.PostRingPoint(at,yaw,i+1),color,pen);
-            }
-            else
-            {
-                Trace(Local(-x,-z),Local(x,-z),color,pen);
-                Trace(Local(x,-z),Local(x,z),color,pen);
-                Trace(Local(x,z),Local(-x,z),color,pen);
-                Trace(Local(-x,z),Local(-x,-z),color,pen);
+                var next=i==count ? first : Corner(i);
+                WorkEdge(last,next,color,ref remaining);
+                last=next;
             }
             float front=plan.Garrison ? 1 : -1;
             float reach=Mathf.Max(.92f,pen*5);
             var tip=Local(0,front*(z+reach));
             for (int side=-1;side<=1;side+=2)
                 Trace(Local(side*reach*.72f,front*z),tip,color,pen*1.35f);
+        }
+
+        const int FanSteps=20;
+        readonly Vector2[] rays=new Vector2[FanSteps+1];
+        readonly float[] rayReach=new float[FanSteps+1];
+        readonly List<(Battlefield.Scenery shape,bool lost)> roofs=new(8);
+        (Blueprint,Vector2,float,int,int,int) gunPlot;
+        (int start,int end) fan,previousFan;
+
+        // A report can arrive long after the physical terrain changed.
+        bool SurveyRoofs(Vector2 port,float range)
+        {
+            bool unchanged=true;
+            int count=0;
+            var armies=play.Game.Armies;
+            for (int side=0;side<armies.Count;side++)
+            {
+                var owner=armies[side];
+                for (int i=0;i<owner.Sites.Count;i++)
+                {
+                    var site=owner.Sites[i];
+                    if (site.Host!=null || !play.View.ShowsSite(site) ||
+                        (site.Position-port).sqrMagnitude>(range+14)*(range+14)) continue;
+                    bool lost=owner==play.Game.Own ? site.Lost : play.View.RivalSiteTaken(owner,i);
+                    if (count==roofs.Count) roofs.Add(default);
+                    var roof=roofs[count];
+                    if (roof.shape.Site!=site || roof.lost!=lost)
+                    {
+                        roofs[count]=(field.ReportedService(site,owner.Faction,lost),lost);
+                        unchanged=false;
+                    }
+                    count++;
+                }
+            }
+            if (count==roofs.Count) return unchanged;
+            roofs.RemoveRange(count,roofs.Count-count);
+            return false;
+        }
+
+        void GunPreview(Blueprint plan,Vector2 at,float yaw)
+        {
+            var hub=new TrenchHub(plan,at,yaw,play.Game.Viewer);
+            var wing=Vector2.Perpendicular(hub.Normal(0));
+            for (int side=-1;side<=1;side+=2)
+                Line(hub.Approach(0)+wing*side,hub.Sill(0),pen*1.3f,ivory);
+
+            // Structure.Layout, PortHeight and NestMuzzle in model space. Creating a
+            // real Structure here would mark its footprint on the routing grid.
+            bool nest=plan.Type==Works.MGNest;
+            var port=at-hub.Normal(0)*((nest ? 1.85f : 1.84f)*plan.Scale);
+            float range=Person.RangeAgainstInfantry(Role.Line,gunner:true);
+            var key=(plan,at,yaw,field.SightRevision,field.Cuts.Count,field.Sandbags.Count);
+            bool cached=SurveyRoofs(port,range) && gunPlot.Equals(key);
+            if (!cached)
+            {
+                gunPlot=key;
+                float half=nest ? 90 : Mathf.Atan2(.32f*plan.Scale,Structure.PortSetback)*Mathf.Rad2Deg;
+                var from=port.World(field.Natural(at)+(nest ? 1.295f : .78f));
+                for (int i=0;i<=FanSteps;i++)
+                {
+                    var ray=Footprint.ToWorld(Vector2.up,Vector2.zero,yaw+half*(2f*i/FanSteps-1));
+                    rays[i]=ray;
+                    var target=port+ray*range;
+                    var to=target.World(field.Natural(field.Size.Clamp(target))+Profile.Roster[(int)Role.Line].Eye);
+                    // Pick traces public terrain and shells without mobile hulls or live services.
+                    var hit=ShotPath.Pick(field,from,to);
+                    foreach (var (roof,_) in roofs)
+                    {
+                        var d=roof.Center-port;
+                        if ((d-ray*Mathf.Clamp(Vector2.Dot(ray,d),0,range)).sqrMagnitude<=roof.Radius*roof.Radius)
+                            hit.Trace(roof,from,to);
+                    }
+                    rayReach[i]=range*hit.Time;
+                    Debug.Assert(hit.Time>=0 && hit.Time<=1);
+                }
+            }
+
+            var wash=clear;
+            wash.a=.15f;
+            int start=VertexCount;
+            if (cached && previousFan.end>previousFan.start)
+                Replay(previousFan.start,previousFan.end,wash);
+            else
+            {
+                // Stop each wedge at the shorter ray. Never paint through a corner
+                // just because the next sample clears it.
+                var origin=Drape(port);
+                for (int i=1;i<=FanSteps;i++)
+                {
+                    var a=origin;
+                    var b=origin;
+                    float limit=Mathf.Min(rayReach[i-1],rayReach[i]);
+                    for (float d=0;d<limit;d+=4)
+                    {
+                        float end=Mathf.Min(d+4,limit);
+                        var c=Drape(port+rays[i-1]*end);
+                        var e=Drape(port+rays[i]*end);
+                        Quad(a,b,e,c,wash);
+                        a=c;
+                        b=e;
+                    }
+                }
+            }
+            fan=(start,VertexCount);
+            for (int i=1;i<=FanSteps;i++)
+            {
+                float limit=Mathf.Min(rayReach[i-1],rayReach[i]);
+                if (limit<.1f) continue;
+                var left=port+rays[i-1]*limit;
+                var right=port+rays[i]*limit;
+                Trace(left,right,limit<range ? amber : clear,stroke,step:4);
+                if (i==1 || i==FanSteps) Line(port,i==1 ? left : right,stroke,clear,Mathf.CeilToInt(limit/4));
+            }
+        }
+
+        readonly Siltline.Site draft=new();
+        void ServicePreview(Blueprint plan,Vector2 at,float yaw)
+        {
+            if (!plan.ProvidesCare && plan.Type is not (Works.Relay or Works.Depot)) return;
+            var force=play.Game.Own;
+            draft.Type=plan.Type;
+            if (plan.ProvidesCare) Ring(at,force.CareReach(draft),pen,ivory,4);
+            if (draft.Node)
+            {
+                Ring(at,force.ResupplyReach,pen,clear,3);
+                Ring(at,Skirmish.InfantryReach,pen,sage,2);
+                Ring(at,Skirmish.BaseReach(draft),pen,planned,5);
+            }
+            if (plan.Type==Works.Relay) Ring(at,force.RelayReach,pen,planned,4);
+            var (mast,linked)=play.Display.NearestMast(at);
+            if (mast!=null)
+            {
+                // Limit distant links to the visible field around the ghost.
+                float span=play.Rig.Span*(play.Rig.Lens.aspect+2);
+                var end=Vector2.MoveTowards(at,mast.Position,span);
+                if (linked) Trace(at,end,clear,pen,step:3);
+                else Line(at,end,pen,amber,Mathf.CeilToInt(Vector2.Distance(at,end)/5));
+            }
+            if (plan.Type is not (Works.ForwardBase or Works.Depot) || play.Conversion!=null) return;
+            // Illustrate the rear centre slot. Bays() registers live truck routes
+            // and may choose another face once work is complete.
+            var back=Footprint.ToWorld(Vector2.down,Vector2.zero,yaw);
+            var bay=at+back*(plan.Depth*.5f+4.5f);
+            var turn=bay+back*SupplyRun.ApproachDistance;
+            var half=Routes.WreckSize(Role.Hauler);
+            var edge=Vector2.Perpendicular(back)*half.y;
+            var stop=bay-back*half.x;
+            var tint=field.Size.Inside(turn,half.y) && field.Routes.Cruise(turn,bay,avoidTrench:true) ? ivory : amber;
+            Line(stop-edge,stop+edge,pen,tint);
+            for (int side=-1;side<=1;side+=2)
+            {
+                Line(stop+edge*side,turn+edge*side,pen,tint,6);
+                Line(bay+edge*side+back*2,bay,pen,tint);
+            }
+            Trace(turn,bay,tint,pen,step:2);
         }
 
         void Blocked(Vector2 at)
@@ -426,11 +599,14 @@ namespace Siltline
             if (plan.Line) return;
             if (!play.UsingPlot && play.NearbyPlot is Vector2 plot)
             {
-                Dashes(play.BuildPoint,plot,stroke*2,sage);
-                Site(plot,clear,plan,play.BuildYaw);
-                Ring(plot,.6f,stroke*2,sage);
+                var landing=clear;
+                landing.a=.72f;
+                Dashes(play.WorldMouse,plot,pen,clear);
+                Site(plot,landing,plan,play.BuildYaw);
+                Ring(plot,.6f,pen,clear);
             }
-            if (plan.Type==Works.Clinic) Ring(play.BuildPoint,play.Game.Own.MedbayReach,stroke*2,ivory,6);
+            if (plan.Type is Works.Bunker or Works.MGNest) GunPreview(plan,play.BuildPoint,play.BuildYaw);
+            else ServicePreview(plan,play.BuildPoint,play.BuildYaw);
             var wash=play.Invalid==null ? clear : risk;
             wash.a=plan.Type==Works.Outpost ? .48f : .43f;
             var shape=(plan,play.BuildPoint,play.BuildYaw,field.Cuts.Count);
@@ -686,7 +862,7 @@ namespace Siltline
         void Sockets(TrenchHub hub,Color color)
         {
             if ((hub.Center-play.WorldMouse).sqrMagnitude>22*22) return;
-            for (int i=0;i<4;i++)
+            for (int i=0;i<hub.Faces;i++)
             {
                 var p=hub.Port(i);
                 if (play.From.Attached && p==play.From.Point || play.To.Attached && p==play.To.Point ||
@@ -697,7 +873,7 @@ namespace Siltline
         }
 
         // The footprint traced on the ground, a little outside the walls.
-        void Outline(Structure b, Color color)
+        void Outline(Structure b, Color color,Assignment job=null)
         {
             Vector2 Corner(int i)
             {
@@ -705,11 +881,12 @@ namespace Siltline
                 return p+(p-b.Center).normalized*.45f;
             }
             var first=Corner(0);
+            float remaining=job==null ? -1 : 2*job.Progress*(Vector2.Distance(first,Corner(1))+Vector2.Distance(first,Corner(3)));
             var last=first;
             for (int i=1;i<=4;++i)
             {
                 var next=i==4 ? first : Corner(i);
-                Trace(last,next,color,pen);
+                WorkEdge(last,next,color,ref remaining);
                 last=next;
             }
         }
@@ -814,6 +991,8 @@ namespace Siltline
         public void Render()
         {
             (points,previous)=(previous,points);
+            previousFan=fan;
+            fan=default;
             previousFootprint=footprint;
             footprint=default;
             previousRings=ringCount;
@@ -878,12 +1057,13 @@ namespace Siltline
             }
             foreach (var job in play.Game.WorksInProgress)
             {
-                var tint=job.Contested ? risk : job.Stalled ? amber : play.HoveredWork==job ? highlight : planned;
+                var tint=job.Contested ? risk : job.Stalled ? amber : play.HoveredWork==job ? highlight :
+                    job.Helpers>0 && job.Sappers==null ? clear : planned;
                 if (job.Building!=null)
                 {
-                    if (job.Building!=conversion) Outline(job.Building,tint);
+                    if (job.Building!=conversion) Outline(job.Building,tint,job);
                 }
-                else if (!job.Line) Site(job.Start,tint,job.Plan,job.Yaw);
+                else if (!job.Line) Site(job.Start,tint,job.Plan,job.Yaw,job);
                 else Ribbon(job.Path,job.Plan,tint,job);
                 if (job.Stalled)
                 {
@@ -934,12 +1114,16 @@ namespace Siltline
                 Vector2 p = play.WorldMouse;
                 Color c = play.Invalid == null ? clear : risk;
                 if (play.Mode == Tool.Build && conversion == null) Ground();
-                if (conversion!=null) Outline(conversion,c);
+                if (conversion!=null)
+                {
+                    if (play.Mode==Tool.Build) ServicePreview(play.Plan,conversion.Center,conversion.Yaw);
+                    Outline(conversion,c);
+                }
                 else if (play.Mode==Tool.Build && play.Construction==Works.Trench) TrenchPreview(c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)
                 {
                     if (play.PreviewRoute!=null) Ribbon(play.PreviewRoute,play.Plan,c);
-                    Ring(p,.65f,stroke*1.8f,play.PreviewLength>0 ? PreviewColor(play.PreviewRoute.Count-1) : c);
+                    Ring(play.BuildPoint,.65f,stroke*1.8f,play.PreviewLength>0 ? PreviewColor(play.PreviewRoute.Count-1) : c);
                 }
                 else if (play.Mode == Tool.Rally) Ring(p, 1.8f, stroke, amber);
                 else
@@ -950,6 +1134,13 @@ namespace Siltline
                     {
                         Ribbon(play.AccessRoute,Blueprint.Of(Works.Trench),c);
                         Landing(play.To,c);
+                    }
+                    if (play.Plan.Type is Works.MGNest or Works.Bunker && play.From.Attached)
+                    {
+                        foreach (var hub in field.TrenchHubs)
+                            if (hub.Side==play.Game.Own.Side && hub.Active && hub.Plan.Type is Works.Outpost or Works.ForwardBase)
+                                for (int i=0;i<hub.Faces;i++)
+                                    if (hub.Port(i)==play.From.Point) Trace(hub.Sill(i),play.From.Point,c,pen*1.45f);
                     }
                     Landing(play.From,c);
                     if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,amber);

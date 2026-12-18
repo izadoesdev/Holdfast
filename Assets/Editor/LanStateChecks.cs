@@ -484,6 +484,18 @@ namespace Siltline.Editor
             Commit(following,BattleOrder.Stale);
             Balance(0);
 
+            // The receiving FOB is pinned even if a teammate changes deployment in transit.
+            var delivery=Transfer(guest,host,BattleOrder.AddSupplyTruck(guest.Sites[id]));
+            Commit(new(Request.Base,value:0));
+            Commit(delivery);
+            Balance(1);
+            Require(f.Depot==f.Sites[0] && f.Queue[0].Source==f.Depot && f.Queue[0].Destination==forward &&
+                guest.Company.Queue[0].Destination==guest.Sites[id] && !f.Queue[0].FieldTruck,
+                "Supply order lost its destination or promised an unassigned truck");
+            Commit(new(Request.Refund){Ticket=f.Queue[0].Ticket});
+            Balance(0);
+            Commit(new(Request.Base,value:id));
+
             var post=host.Prebuild(Works.Outpost);
             Require(post!=null && guest.Prebuild(Works.Outpost)!=null,"runner station unavailable");
             int count=f.Count;

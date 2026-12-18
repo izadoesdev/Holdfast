@@ -121,18 +121,95 @@ namespace Siltline.Editor
         static void CollapseReuse(in FieldEffects.TumblingPiece piece)
         {
             var slots=new FieldEffects.CollapseSlots();
-            for (int i=0;i<16;i++) slots.Add(Vector3.right*i,i,2);
+            var house=new Structure(0,"PostOffice","Watch",new Vector2(40,40),31,4,new Routes());
+            house.BreakOrigin=house.Corner(0);
+            for (int i=0;i<16;i++) slots.Add(Vector3.right*i,i,house);
+            var front=slots[0].front;
+            Check((front[0].Ground()-house.BreakOrigin).sqrMagnitude<.0001f && front[0].y==0 &&
+                front[5].y>front[1].y,"collapse dust missed its origin or reached the opposite wall immediately");
             var first=slots[0].pieces;
             var middle=slots[7].pieces;
             first[0]=middle[9]=piece;
             slots.RemoveAt(7);
-            slots.Add(Vector3.left,16,3);
+            slots.Add(Vector3.left,16,house);
             Check(slots[7].tick==8 && slots[15].pieces==middle && middle[9].Flight.Hit==0 &&
                 first[0].Flight.Hit>0,"expiry retained a fragment or cleared a surviving collapse");
-            slots.Add(Vector3.up,17,4);
+            slots.Add(Vector3.up,17,house);
             Check(slots.Count==16 && slots[0].tick==1 && slots[14].pieces==middle &&
-                slots[15].pieces==first && first[0].Flight.Hit==0 && slots[15].origin==Vector3.up,
+                slots[15].pieces==first && slots[15].front==front && first[0].Flight.Hit==0 && slots[15].origin==Vector3.up,
                 "eviction lost the newest collapse or reused an old flight");
+        }
+
+        static void Excavation(Battlefield map,LandingSurface surface)
+        {
+            var work=new Assignment { Type=Works.Trench, Side=2, LastWorkTick=103 };
+            Check(FieldEffects.Advanced(work,2,100,104) && !FieldEffects.Advanced(work,2,104,104) &&
+                !FieldEffects.Advanced(work,1,100,104) && !FieldEffects.Advanced(work,2,-1,104) &&
+                !FieldEffects.Advanced(work,2,105,104),"work repeated on pause, rewind, first sight or another army");
+            work.LastWorkTick=107;
+            Check(FieldEffects.Advanced(work,2,104,108),"work did not resume at fast speed");
+
+            var start=FieldEffects.GroundPoint(map,new Vector2(46,144))+Vector3.up*.86f;
+            var bank=FieldEffects.GroundPoint(map,new Vector2(46,145.45f));
+            var toss=FieldEffects.BankThrow(start,bank,.56f);
+            var arc=new FieldEffects.Debris(map,surface,start,toss,9.8f,.025f,1);
+            Check(!arc.Wet && arc.Hit<1 && arc.Contact.z>145 &&
+                arc.Where(start,toss,9.8f,.32f).y>bank.y,"soil failed to clear the excavation and land on the parapet");
+        }
+
+        static void TracerCadence()
+        {
+            var muzzle=new Vector3(21,2,34);
+            bool Lit(Weapon weapon,int shot,int shooter=3) => FieldEffects.TracerRound(new Shot(
+                muzzle,muzzle+Vector3.forward*42,2,101+shot*Person.BurstInterval,false,true,
+                weapon,Strike.Ground,shooter,slot:2));
+            int rifle=0,gun=0;
+            for (int i=0;i<15;i++)
+            {
+                if (Lit(Weapon.Rifle,i)) rifle++;
+                if (Lit(Weapon.Machinegun,i)) gun++;
+                Check(Lit(Weapon.Rifle,i)==Lit(Weapon.Rifle,i+5,19) &&
+                    Lit(Weapon.Machinegun,i)==Lit(Weapon.Machinegun,i+3,19) && Lit(Weapon.Autocannon,i),
+                    "a replay handle changed the tracer interval or hid a heavy round");
+            }
+            Check(rifle==3 && gun==5 && FieldEffects.Tracer(1)!=FieldEffects.Tracer(2) &&
+                FieldEffects.Tracer(-1)!=FieldEffects.Tracer(-2),"small arms lost their cadence or shared team colours");
+        }
+
+        static void BlastPersistence()
+        {
+            const int pocks=FieldEffects.PockCount, craters=FieldEffects.CraterCount;
+            var ground=new FieldEffects.ScarRing(pocks,craters);
+            var small=new FieldEffects.ScarRing(0,pocks);
+            int first=ground.Next();
+            bool distinct=first==pocks;
+            for (int i=0;i<3*pocks;i++) distinct&=small.Next()<first;
+            for (int i=1;i<craters;i++) distinct&=ground.Next()==first+i;
+            Check(distinct && craters%FieldEffects.CraterQuads==0 && craters/FieldEffects.CraterQuads>=200 &&
+                ground.Pending==craters && small.Pending==pocks && ground.Next()==first,
+                "bullet hits evicted a shell crater or a wrapped blast left a partial rim");
+            Check(FieldEffects.WreckHeat(.5f,0)==1 && FieldEffects.WreckHeat(3,0)==0 &&
+                FieldEffects.WreckHeat(3,1)>0 && FieldEffects.WreckHeat(10,1)==0,
+                "a dry wreck lost its initial flash or kept burning like a full fuel tank");
+        }
+
+        static void SmokeRelief()
+        {
+            float Detail(int quality,float zoom,float pixels,float used=0) =>
+                FieldEffects.SmokeDetail(pixels,8,FieldEffects.SmokeFade(quality,zoom),ref used,10000);
+            Check(Detail(4,10,20)==0 && Detail(12,65,20)==0 && Detail(12,20,7)==0,
+                "low quality or unresolved smoke requested depth");
+            Check(Detail(12,42,16)>Detail(12,45,16) && Detail(12,45,16)>Detail(12,60,16) &&
+                Detail(12,60,16)>0 && Detail(12,30,10)>0 && Detail(12,30,10)<Detail(12,30,16),
+                "smoke lost the zoom or projected-size blend");
+            Check(Detail(12,30,16,9000)<1 && Detail(12,30,16,9900)==0,"smoke overdraw escaped the screen budget");
+            float Following(float area)
+            {
+                float used=6000;
+                FieldEffects.SmokeDetail(Mathf.Sqrt(area),8,1,ref used,10000);
+                return Detail(12,30,16,used);
+            }
+            Check(Following(3990)==Following(4010),"a fading plume gave the next one a sudden detail jump");
         }
 
         static void SmokeOrder()
@@ -262,6 +339,8 @@ namespace Siltline.Editor
                 Check(FieldEffects.Wave.CurlOffset(fan,t+.25f,.9f).y>=FieldEffects.Wave.CurlOffset(fan,t,.9f).y,
                     "a plume fold rolled back under the smoke as it dispersed");
             }
+            float Opacity(int count) => 1-Mathf.Pow(1-FieldEffects.Wave.Spray(2*Skirmish.Step,count,1.4f).root,count);
+            Check(Mathf.Abs(Opacity(4)-Opacity(14))<.0001f,"damp soil thickened when the jet count changed");
             var first=FieldEffects.Wave.Spray(1f/30,14);
             var fanOut=FieldEffects.Wave.Spray(2*Skirmish.Step,14);
             var low=FieldEffects.Wave.Spray(2*Skirmish.Step,4);
@@ -416,6 +495,9 @@ namespace Siltline.Editor
             WallOpacity();
             FrameEvents();
             BurstMotion();
+            TracerCadence();
+            BlastPersistence();
+            SmokeRelief();
             SmokeOrder();
             SpriteLayers();
             var wave=new FieldEffects.Wave(Vector3.zero,500,1);
@@ -503,6 +585,14 @@ namespace Siltline.Editor
             var end=slope.Where(start,Vector3.zero,g,4);
             Check(end.x<start.x-.04f && Mathf.Abs(end.y-map.Bed(end.Ground())-r*Mathf.Sqrt(1.0625f))<.002f,
                 "slope did not turn the bounce downhill and support its radius");
+            var bank=slope.Normal;
+            var loose=FieldEffects.DirtJet(Vector3.right,bank,false,4,out var skim);
+            var packed=FieldEffects.DirtJet(Vector3.right,bank,true,4,out _);
+            var square=FieldEffects.DirtJet(-bank,bank,false,4,out var driftAlongBank);
+            Check(skim.y>0 && Vector3.Dot(packed-loose,skim)>0 && Vector3.Dot(packed,bank)>0 &&
+                Vector3.Dot(packed-loose,bank)<0 && driftAlongBank.sqrMagnitude<.000001f &&
+                Vector3.Dot(square.normalized,bank)>.999f,
+                "ground spray cut through the bank, lost its road skid or slipped sideways at normal incidence");
             var frame=slope.RestingFrame(Vector3.zero,g);
             var downhill=frame*Vector3.right;
             Check(downhill.x<0 && downhill.y<0 && Vector3.Dot(frame*Vector3.back,slope.Normal)>.999f,
@@ -540,9 +630,17 @@ namespace Siltline.Editor
                 "a dry depression swallowed debris at the waterline");
 
             var over=new Vector3(46,4,144);
+            Check(FieldEffects.MuzzlePatch(map,over,Vector3.right,out var muzzleDust) && muzzleDust.x>over.x &&
+                !FieldEffects.MuzzlePatch(map,over+Vector3.up,Vector3.right,out _),
+                "a low muzzle missed its dust patch or a standing rifle lifted soil");
             var before=Drop(over,Vector3.zero);
             Check(!before.GroundMoved(map,surface,r),"a settled chip lost its untouched backing");
             map.Excavate(new Vector2(43,144),new Vector2(50,144));
+            Excavation(map,surface);
+            Vector3 LowDust(float x,float z) => new(x,map.ImpactFloor(new Vector2(x,z))+.05f,z);
+            var trench=new FieldEffects.Wave(LowDust(46,144),500,1,FieldEffects.BurstMedium.Soil);
+            Check(trench.DustReaches(map,LowDust(48,144)) && !trench.DustReaches(map,LowDust(46,149)),
+                "the dust front crossed the trench bank or vanished along the floor");
             var after=Drop(over,Vector3.zero);
             Check(before.GroundMoved(map,surface,r) && !after.GroundMoved(map,surface,r) &&
                 !after.Settled(before.Stop,out _) && after.Settled(after.Stop,out _),

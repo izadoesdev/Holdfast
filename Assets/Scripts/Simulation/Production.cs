@@ -47,7 +47,8 @@ namespace Siltline
         internal const float VehicleRadius=3.2f;
         internal Profile Stats=Profile.Roster[0];
         public Role Role { get => Stats.Family; set => Stats=Profile.Roster[(int)value]; }
-        public Site Source, Outpost;
+        public Site Source, Destination;
+        public Site Outpost => Destination?.Type==Works.Outpost ? Destination : null;
         internal StaffRequest Request;
         public int Left, Cost, Staff;
         internal int BlockedSince=-1;
@@ -55,8 +56,8 @@ namespace Siltline
         internal bool NeedsSlot;
         internal string BlockReason => BlockedSince<0 ? null : NeedsSlot ? "No unit slots" : "FOB exit blocked";
         public bool Fleet, Waiting;
-        internal bool UnderAttack => Left>0 && (Source.Capture>0 || Outpost?.Capture>0);
-        internal bool FieldTruck => !Fleet && Stats==Profile.Roster[(int)Role.Hauler];
+        internal bool UnderAttack => Left>0 && (Source.Capture>0 || Destination?.Capture>0);
+        internal bool FieldTruck => Destination==null && !Fleet && Stats==Profile.Roster[(int)Role.Hauler];
         public int Seconds => (Left+TicksPerSecond-1)/TicksPerSecond;
         internal int DispatchSeconds=ConvoySeconds;
         internal int DurationTicks => TicksPerSecond*DispatchSeconds;
@@ -188,13 +189,20 @@ namespace Siltline
             {
                 if (role!=Role.Hauler || post!=null) return new OrderCheck("Invalid convoy order");
                 if (f.Sites[0].Lost) return new OrderCheck("Main FOB unavailable");
-                if (f.Inbound.FleetFull) return new OrderCheck("Fleet complete");
-                foreach (var item in f.Queue) if (item.Fleet) return new OrderCheck("Truck on order");
+                if (f.Inbound.FleetFull) return new OrderCheck("Convoy at maximum size");
+                foreach (var item in f.Queue) if (item.Fleet) return new OrderCheck("Convoy upgrade already queued");
             }
             else
             {
                 if (!f.Offers(role)) return new OrderCheck("Unit unavailable for this faction");
-                if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
+                if (post?.Type==Works.ForwardBase)
+                {
+                    if (role!=Role.Hauler || post.Side!=f.Side || post==f.Sites[0] || !CanSupplyTo(post))
+                        return new OrderCheck("Choose a friendly forward base");
+                    if (post.Parent!=f.Sites[0] || post.Parent.Lost) return new OrderCheck("Main FOB unavailable");
+                    if (post.Priority==Urgency.Paused) return new OrderCheck("Resume this road to add a truck");
+                }
+                else if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
             }
 
             var source=f.ProductionSite(out int depth,fleet,post);
@@ -222,9 +230,10 @@ namespace Siltline
             var role=unit.Family;
             string error=CheckRecruit(f,role,fleet,post,out var order).Error;
             if (error!=null) return error;
+            if (post?.Type==Works.ForwardBase && unit!=Profile.Roster[(int)Role.Hauler]) return "Choose a supply truck";
             if (!f.Offers(unit)) return "Unit unavailable for this faction";
-            // Keep the selected FOB and destination post even if the rally point changes.
-            var item=new Production { Size=Map.Size, Stats=unit, Faction=f.Faction, Source=order.source, Outpost=post, Request=request, Fleet=fleet, Waiting=order.waiting,
+            // The order keeps both endpoints even if the deployment base changes.
+            var item=new Production { Size=Map.Size, Stats=unit, Faction=f.Faction, Source=order.source, Destination=post, Request=request, Fleet=fleet, Waiting=order.waiting,
                 Cost=order.cost, Staff=order.staff, DispatchSeconds=fleet ? Production.ConvoySeconds : Duration(role) };
             // Landlocked districts bring reinforcements in alongside the freight lane.
             // Use the fixed approach even when the truck is on its return leg.
@@ -293,7 +302,7 @@ namespace Siltline
             for (int i=f.Queue.Count-1;i>=0;i--)
             {
                 var item=f.Queue[i];
-                if (item.Source.Lost || item.Outpost?.Lost==true) { Refund(f,i); continue; }
+                if (item.Source.Lost || item.Destination?.Lost==true) { Refund(f,i); continue; }
                 if (item.Waiting || item.UnderAttack) continue;
                 if (item.Left>0 && --item.Left>0) continue;
                 // A team can recover between the last staffing review and
@@ -307,7 +316,7 @@ namespace Siltline
                 if (item.Fleet)
                 {
                     ++f.Inbound.Fleet;
-                    Desk(f.Side).LogAt(Ticks,$"Fleet ready / next cycle {f.Inbound.Interval}s");
+                    Desk(f.Side).LogAt(Ticks,$"Convoy upgraded / Deliveries every {f.Inbound.Interval}s");
                 }
                 else
                 {
@@ -335,7 +344,9 @@ namespace Siltline
                     }
                     var unit=Muster(f,item.Role,item.Start(0),item.Source.Name,item,leg);
                     unit.ExitPost=item.Outpost;
-                    if (item.Request!=null)
+                    if (item.Destination is { Type:Works.ForwardBase } destination)
+                        StartSupply(Desk(f.Side).Units[unit.Id],item.Source,destination,null);
+                    else if (item.Request!=null)
                     {
                         item.Request.Assign(unit,Desk(f.Side).Units[unit.Id]);
                         item.Request.Waiting="Leaving FOB";

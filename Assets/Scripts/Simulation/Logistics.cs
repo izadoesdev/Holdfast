@@ -300,7 +300,7 @@ namespace Siltline
             foreach (var item in Queue)
             {
                 if (item.Source!=order.Source || ReliefCancelled(item)) continue;
-                if (item.UnderAttack) return (-1,"Yard under attack");
+                if (item.UnderAttack) return (-1,"Site under attack");
                 if (item.BlockReason is string reason) return (-1,reason);
                 ticks+=item.Left;
                 if (item==order)
@@ -372,7 +372,7 @@ namespace Siltline
         {
             var force=Of(side);
             if (!force.SelectBase(id)) return;
-            Desk(side).LogAt(Ticks,"New units muster at "+force.Depot.Name,position:force.Depot.Position);
+            Desk(side).LogAt(Ticks,"New unit orders go to "+force.Depot.Name,position:force.Depot.Position);
         }
 
         public void CycleBase(int side=1)
@@ -509,11 +509,25 @@ namespace Siltline
             // Automatic siting leaves a usable vehicle exit at a new FOB.
             var probe=type==Works.ForwardBase ?
                 new Production { Role=Role.Hauler, Source=new Site { Type=type, Yaw=yaw, Side=f.Side } } : null;
-            for (int i = 0; i < 700; ++i)
+            // Check the same real rear landing as player placement before the ordinary spiral.
+            Vector2? linked=null;
+            if (type is Works.Bunker or Works.MGNest)
+            {
+                float setback=blueprint.Depth*.5f+TrenchHub.Apron;
+                var front=Footprint.ToWorld(Vector2.up,Vector2.zero,yaw);
+                if (GunSocket(f,blueprint,near,yaw,out var socket,out _)) linked=socket.Point+front*setback;
+                else
+                {
+                    var cut=NearestTrench(f,near-front*setback,6,out _);
+                    if (cut.Attached && !cut.Planned && ApproachOpen(cut.Point,cut.Point+front*TrenchHub.Apron))
+                        linked=cut.Point+front*setback;
+                }
+            }
+            for (int i=linked.HasValue ? -1 : 0;i<700;++i)
             {
                 float angle = i*2.39996f, reach = from+i*.2f;
-                if (reach>limit) break;
-                var p = near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
+                if (i>=0 && reach>limit) break;
+                var p=i<0 ? linked.Value : near+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*reach;
                 if (avoid.HasValue && (p-avoid.Value).sqrMagnitude<edge*edge) continue;
                 if (defend!=null && ((p-defend.Center).sqrMagnitude>radius*radius ||
                     type is Works.Outpost or Works.MGNest && !defend.Contains(p))) continue;
@@ -525,7 +539,7 @@ namespace Siltline
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
                 if (defend!=null && type==Works.MGNest)
                 {
-                    var rear=Structure.RearDoor(p,yaw,blueprint.Radius);
+                    var rear=i<0 ? new TrenchHub(blueprint,p,yaw,f.Side).Port(0) : Structure.RearDoor(p,yaw,blueprint.Radius);
                     if (!defend.Contains(rear) || !Map.Routes.Reachable(rear,Map.Apron(f.Side),Travel.Foot)) continue;
                 }
                 if (probe!=null)
@@ -610,7 +624,11 @@ namespace Siltline
                 StepOff(w);
                 if (w.Type!=Works.Outpost)
                 {
-                    Map.AddHub(new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:held));
+                    var gun=new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:held);
+                    Map.AddHub(gun);
+                    foreach (var existing in Map.TrenchHubs) PairGun(gun,existing);
+                    for (int i=Map.Cuts.Count-1;i>=0 && !held.LinkedEntrance;i--)
+                        gun.JoinPost(Map,Map.Cuts[i].a,Map.Cuts[i].b);
                     return;
                 }
                 int posts=0;
@@ -624,6 +642,7 @@ namespace Siltline
                 var hub=new TrenchHub(plan,w.Start,w.Yaw,f.Side,post,held);
                 Map.AddHub(hub);
                 DigPost(hub,w.Yaw);
+                foreach (var existing in Map.TrenchHubs) PairGun(existing,hub);
                 Link(f);
                 Desk(f.Side).LogAt(Ticks,post.Name+(PlayerSide(f.Side) ? " ready / "+WatchSummary(w.Watch,f.Faction) : " ready"),position:post.Position);
                 return;
@@ -646,7 +665,12 @@ namespace Siltline
             if (w.Type==Works.Depot) DispatchTruck(f,site);
             if (site.Node) { site.Reported=0; site.ReportedAt=Ticks; }
             f.Sites.Add(site);
-            if (!w.Conversion) Map.AddService(site,f.Faction);
+            if (!w.Conversion)
+            {
+                Map.AddService(site,f.Faction);
+                if (site.Type==Works.ForwardBase)
+                    foreach (var existing in Map.TrenchHubs) PairGun(existing,Map.TrenchHubs[^1]);
+            }
             Link(f);
             if (w.Type == Works.ForwardBase) Establish(f,site);
             else Desk(f.Side).LogAt(Ticks,site.Name+" ready",position:site.Position);
@@ -889,7 +913,7 @@ namespace Siltline
                     captor.SiteReport(SiteKey(f.Side,id),site.Type,site.Position,false,Ticks);
                     // Settle reservations before a last-FOB loss can end the match.
                     for (int i=f.Queue.Count-1;i>=0;--i)
-                        if (f.Queue[i].Source==site || f.Queue[i].Outpost==site) Refund(f,i);
+                        if (f.Queue[i].Source==site || f.Queue[i].Destination==site) Refund(f,i);
                     Desk(f.Side).LogAt(Ticks,site.Name+" lost",true,site.Position);
                     captor.LogAt(Ticks,site.Name+" taken",true,site.Position);
                 }

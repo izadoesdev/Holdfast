@@ -39,6 +39,15 @@ namespace Siltline
         // Door is the walkable step outside the opening, Doorway the first step in.
         public Vector2 Door { get; private set; }
         public readonly Vector2 Doorway;
+        internal bool LinkedEntrance { get; private set; }
+        internal float DoorLift { get; private set; }
+
+        internal void LinkEntrance(Battlefield map,Vector2 port)
+        {
+            Door=port;
+            LinkedEntrance=true;
+            DoorLift=map.Natural(port)+Battlefield.BoardLevel-map.Natural(Center)-Floor;
+        }
         readonly Vector2[] posts, facings;
         // Per post: the way in from the doorway (world x, floor height, world y; the last
         // point is the post) and the spot beside the window where its holder keeps low.
@@ -181,8 +190,20 @@ namespace Siltline
         internal Vector2 PortOrigin(int post) => !FixedDeck ? posts[post] :
             CanAdapt ? Port(post)-facings[post]*PortSetback : Port(post);
 
-        // All three crew positions serve the one fixed barrel in Art/works.py.
+        // The barrel and belt stay with the emplacement through crew relief.
+        internal bool HasFixedGun => Model is "MGNest" or "Bunker";
         internal int GunReadyAt, GunBurst;
+        internal Magazine GunBelt;
+        internal int GunStock
+        {
+            get
+            {
+                int stock=0;
+                foreach (var p in Holders)
+                    if (p!=null && p.Mobile && !p.Team.Isolated && p.Emplacement==this) stock+=p.Ammo;
+                return stock;
+            }
+        }
         internal Vector2 NestMuzzle => ToWorld(new Vector2(0,1.85f*Blueprint.Of(Works.MGNest).Scale));
         Vector2 WatchPoint(int post) => post==0 && Model=="MGNest" ? gunRest : posts[post];
 
@@ -291,7 +312,8 @@ namespace Siltline
             }
             Holders = new Person[posts.Length];
             BreakOrigin=Corner(id%4);
-            Doorway = ToWorld(new Vector2(0,-half.y+.45f));
+            LinkedEntrance=model=="Outpost";
+            Doorway = ToWorld(new Vector2(0,LinkedEntrance ? -Skirmish.PostRadius : -half.y+.45f));
             ways = new Vector3[posts.Length][];
             covers = new Vector2[posts.Length];
             for (int i = 0; i < posts.Length; ++i)
@@ -961,6 +983,8 @@ namespace Siltline
             if (b != null && !b.Collapsed)
             {
                 if (b.Integrity==1 && b.PendingDamage==0) b.BreakOrigin=origin;
+                // A breach removes a smaller fraction of a longer perimeter. Small houses count as 6 m square.
+                if (b.CanAdapt) amount*=4f/Mathf.Max(6f,b.Half.x+b.Half.y);
                 b.PendingDamage=Mathf.Min(b.Integrity,b.PendingDamage+amount*(1-.3f*b.Fortification));
             }
         }
@@ -1046,6 +1070,10 @@ namespace Siltline
         void Abandoned(Section team, Structure b)
         {
             if (team.Garrison != b) return;
+            // Detached diggers are outside the collapsed structure and missed the ejection pass.
+            if (team.Work?.Sappers==team) StandDownSappers(team.Work);
+            if (Desk(team.Side).Units[team.Id].PendingWork is Assignment pending && pending.Sappers==team)
+                StandDownSappers(pending);
             // Occupants have already left. Only members still waiting for their
             // local message could be following an earlier order.
             foreach (var p in team.People)
@@ -1165,7 +1193,8 @@ namespace Siltline
             Team.Garrison==Building && Team.Work==null;
         internal float Readiness => Pinned ? 0 : Mathf.Clamp01(1-.45f*Fatigue-.5f*Strain-
             (Health==Condition.Injured ? .25f : 0));
-        bool AtDoor(Battlefield map) => (Position-Building.Door).sqrMagnitude<=DoorReachSquared &&
+        bool AtDoor(Battlefield map) => (Position-Building.Door).sqrMagnitude<=
+            (Building.LinkedEntrance ? .45f*.45f : DoorReachSquared) &&
             map.Routes.OpenSegment(Position,Building.Door,Travel.Foot);
         internal bool WaitingAtDoor(Battlefield map) => !TravelPending && !Pinned && patient==null &&
             Duty is not (Duty.Resting or Duty.SeekingShelter) && AtDoor(map);
@@ -1305,7 +1334,7 @@ namespace Siltline
             exiting = true;
             Retrace(0,includeCurrent:!retracing);
             hall.Add(Building.Door);
-            rise.Add(0);
+            rise.Add(Building.DoorLift);
             Duty = Duty.Moving;
         }
 
@@ -1420,6 +1449,7 @@ namespace Siltline
             }
             DropContact(tick);
             Inside = true;
+            Lift=Building.DoorLift;
             Stance=Stance.Crouch;
             UpdateCover(map,tick);
             exiting = false;
@@ -1640,6 +1670,23 @@ namespace Siltline
                 routes.Nearest(door,Travel.Foot,out spot,routes.Size.Width);
             Previous=Position=spot;
             FinishExit(map,tick,!exiting || displaced);
+        }
+
+        internal void BeginSap(Battlefield map,int tick,int serial)
+        {
+            if (!Sapping)
+            {
+                if (Team.Garrison!=null) LastOrder=serial;
+                else EndApproach(map);
+                return;
+            }
+            // The post is already on the ring floor. Release the seat here, without walking to the gate.
+            if (AtPost)
+            {
+                Goal=Position;
+                FinishExit(map,tick,false);
+            }
+            Accept(map,this==Team.Work.LeadHand ? Team.Work.Start : Position,serial);
         }
 
         void FinishExit(Battlefield map,int tick,bool forced)

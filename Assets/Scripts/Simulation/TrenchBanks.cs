@@ -106,7 +106,7 @@ namespace Siltline
         readonly Battlefield map;
         readonly List<Line> lines=new();
         internal readonly List<Batch> Batches=new();
-        readonly HashSet<Vector2> landings=new();
+        readonly HashSet<(Vector2 foot,Vector2 sill)> landings=new();
         readonly List<(Vector2 a,Vector2 b,float width)> steps=new(),nearby=new();
         readonly List<(Vector2 at,Vector2 edge)> ribs=new();
         readonly List<(int first,int last)> exposed=new();
@@ -127,13 +127,13 @@ namespace Siltline
         // connections remove a bank, irrespective of which side finishes first.
         void Connect(TrenchHub hub,Cut cut)
         {
-            if (hub.Plan.Type==Works.Outpost || !hub.Active) return;
+            if (hub.Plan.Type==Works.Outpost || !hub.HasLanding) return;
             float reach=hub.Plan.Radius+4;
             if ((hub.Center-cut.A).sqrMagnitude>reach*reach) return;
-            for (int i=0;i<4;i++)
+            for (int i=0;i<hub.Faces;i++)
             {
                 var p=hub.Port(i);
-                if (Battlefield.DistanceToLine(p,cut.A,cut.B)>JoinRadius || !landings.Add(p)) continue;
+                if (Battlefield.DistanceToLine(p,cut.A,cut.B)>JoinRadius || !landings.Add((p,hub.Sill(i)))) continue;
                 if (!cut.Run.Openings.Contains(p)) cut.Run.Openings.Add(p);
                 steps.Add((p,hub.Sill(i),StepWidth));
             }

@@ -37,6 +37,7 @@ namespace Siltline.Editor
             report.Add(Placeable());
             report.Add(Reasons());
             TornRoof();
+            report.Add(StructuralDamage());
             Conversions();
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
                 report.Add(Manned(type));
@@ -100,6 +101,31 @@ namespace Siltline.Editor
             Lane(At(tower,0,8.5f,-3),At(tower,0,8.5f,3),CoverMaterial.Metal,"elevated tank");
             var bench=Array.Find(vale.props,p=>p.variety=="SaltBench");
             Lane(At(bench,0,.6f,-.06f),At(bench,0,.6f,.45f),CoverMaterial.Stone,"masonry bench");
+            foreach (var kind in new[]{"CourtWall","YardWall","KilnStack"})
+            {
+                var cover=Array.Find(vale.props,p=>p.variety==kind);
+                Require(cover.size>0,"missing "+kind);
+                void Across(float x,Stance stance,CoverMaterial material)
+                {
+                    float height=Skirmish.TorsoHeight(true,stance);
+                    Lane(At(cover,x,height,-1.65f),At(cover,x,height,1.65f),material,$"{kind} at {x}, {stance}");
+                }
+                Across(-.82f,Stance.Stand,CoverMaterial.Stone);
+                Across(1.1f,Stance.Crouch,CoverMaterial.Stone);
+                Across(1.1f,Stance.Stand,CoverMaterial.None);
+                if (kind=="KilnStack") continue;
+                var tip=Architecture.Cover(cover).WallPath[^1];
+                var wall=At(cover,0,0,tip.y).Ground();
+                var court=At(cover,0,0,tip.y-1).Ground();
+                var lane=At(cover,0,0,tip.y+1).Ground();
+                var slot=map.Routes.WallSlot(wall,court);
+                Require(map.Routes.Free(slot,Travel.Foot) && map.AtEdge(slot) && Vector2.Distance(slot,court)<.1f &&
+                    map.Routes.Free(lane,Travel.Foot) && !map.Routes.OpenSegment(slot,lane,Travel.Foot) &&
+                    !map.Routes.Free(slot,Travel.Wheel),kind+" failed to separate the two firing positions");
+                if (kind=="CourtWall")
+                    Require(map.Routes.OpenSegment(At(cover,tip.x+1,0,tip.y-1).Ground(),
+                        At(cover,tip.x+1,0,tip.y+1).Ground(),Travel.Foot),"blocked flank past the low end");
+            }
             var tree=Array.Find(vale.props,p=>p.model=="Aspen0" && map.Size.Inside(p.Point));
             var trunk=tree.Point.World(map.RootHeight(tree.Point)+tree.size);
             var left=trunk-Vector3.right*.4f;
@@ -1188,6 +1214,12 @@ namespace Siltline.Editor
             for (int i=0;i<5;i++)
                 Require(b.Holders[i].AtPost && !b.Faces(i,b.Center+Vector2.right*20) &&
                     new Look(b.Holders[i],tick).Sees(map,point,1.59f)==(i<3),"bunker exposed a solid wall or rear seat");
+            var visitor=new Section(1,-1,Role.Line,"Visitor",point,-1,map,60).Leader;
+            gun.Ammo=1;
+            Require(gun.SpendRound(),"missing bunker round");
+            gun.Cycle(tick,20,.5f,visitor);
+            Require(b.GunBelt.ReloadUntil<0 && gun.PostBelt.ReloadUntil==0,
+                "the bunker used its gunner's personal feed");
             gun.Wound(true,tick);
             Step();
             Require(b.Holders[1]==gun && rear.AtPost,"relief displaced an occupied seat");
@@ -1201,6 +1233,11 @@ namespace Siltline.Editor
             for (int i=0;i<12;i++) Step();
             Require(rear.Target==null && rear.HasNews(tick) && Vector2.Dot(rear.Facing,(point-rear.Aperture).normalized)>.99f &&
                 new Look(rear,tick).Sees(map,point,1.59f),"replacement failed to watch the reported approach");
+            rear.AdvanceReload(tick);
+            int due=b.GunBelt.ReloadUntil;
+            Require(due>tick && !rear.Ready(due-1),"bunker relief skipped the empty belt");
+            rear.AdvanceReload(due);
+            Require(rear.Ready(due) && b.GunBelt.Loaded>0,"replacement could not reload the bunker");
         }
 
         static Structure Raise(Skirmish game,Works type,Vector2 near)
@@ -1246,6 +1283,47 @@ namespace Siltline.Editor
                 sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#} (model {x:0.#}x{z:0.#})");
             }
             return "footprints "+string.Join(", ",sizes);
+        }
+
+        static string StructuralDamage()
+        {
+            var game=new Skirmish(Vale.Load(District.RedSalt),new MatchRules(BattleMode.Conquest,versus:true));
+            var house=game.Structures[0];
+            var mill=game.Structures[1];
+            var hall=game.Map.Structures.Find(b=>b.Model=="GrandBazaar");
+            int posts=house.Capacity;
+
+            // Seven close-range IFV bursts used to level an entire building.
+            var muzzle=mill.ToWorld(new Vector2(0,-4)).World(game.Map.Natural(mill.Center)+1.5f);
+            var path=ShotPath.First(game.Map,muzzle,mill.Center.World(muzzle.y));
+            Require(path.Wall==mill,"autocannon missed the mill door");
+            var shot=new Shot(muzzle,path.Point,1,game.Ticks,false,true,Weapon.Autocannon,Strike.Wall,wallId:mill.Id,path:path);
+            int rounds=7*VehicleLibrary.For("IFV").Gun.Burst;
+            for (int i=0;i<rounds;i++) game.Impact(shot,null,mill,false);
+
+            // Even the ranging round lands on the roof. Wait for all damage to propagate.
+            void Mission(Structure b)
+            {
+                for (int i=0;i<=Skirmish.EffectRounds;i++) game.Detonate(b.ToWorld(Vector2.right));
+            }
+            Mission(house);
+            Mission(hall);
+            Require(Until(game,15,()=>house.PendingDamage==0 && hall.PendingDamage==0 && mill.PendingDamage==0)>=0,
+                "structural damage did not settle");
+            string result=$"{rounds} autocannon hits left {mill.Integrity:P0}, mortar mission left house {house.Integrity:P0}, hall {hall.Integrity:P0}";
+            Require(mill.Integrity<1 && mill.Stage==0 && house.Damaged && house.Capacity*2>=posts &&
+                hall.Stage==1 && hall.Integrity>house.Integrity,result);
+            Mission(house);
+            Require(Until(game,15,()=>house.Collapsed)>=0 && house.Capacity==0,"sustained fire left the house standing");
+
+            var guard=game.StageCheck(-1,Role.Line,mill.Door).Leader;
+            guard.Position=guard.Previous=mill.Door;
+            Require(guard.Hold(game.Map,mill,1) && Until(game,20,()=>guard.AtPost)>=0,"mill watch missed its window");
+            var window=mill.PortOrigin(guard.Post).World(mill.Foundation+guard.FloorHeight+mill.PortHeight(guard.Post));
+            var from=window+mill.Facing(guard.Post).World(0)*20;
+            game.Impact(new Shot(from,window,1,game.Ticks,true,true,Weapon.Cannon,Strike.Person),guard,mill,false);
+            Require(guard.Injuries>0 && mill.PendingDamage==0,"a solid round through the window also broke the wall");
+            return result;
         }
 
         static void TornRoof()
@@ -1298,15 +1376,24 @@ namespace Siltline.Editor
                 "repair failed to restore the upper slope");
             Ridge(map);
             InnRidge(map);
-            var hall=map.Structures.Find(b=>b.Model=="GrandBazaar");
-            float high=map.Natural(hall.Center)+8;
-            bool Dome(float z) => ShotPath.Crosses(map,hall,
-                hall.ToWorld(new Vector2(-6,z)).World(high),hall.ToWorld(new Vector2(6,z)).World(high));
-            Require(Dome(0) && !Dome(3.6f),"bazaar dome missed a shot or covered the whole roof");
-            hall.Integrity=.49f;
-            Require(!Dome(0),"broken dome kept blocking shots");
-            hall.Integrity=1;
-            Require(Dome(0),"repairs left the dome open");
+            // A shot across the feature and a parallel shot over the open roof.
+            void CheckRoof(string model,float height,float solid,float clear)
+            {
+                var hall=map.Structures.Find(b=>b.Model==model);
+                Require(hall!=null,"missing "+model);
+                float high=map.Natural(hall.Center)+height, reach=hall.Half.x+1;
+                bool Hit(float z) => ShotPath.Crosses(map,hall,
+                    hall.ToWorld(new Vector2(-reach,z)).World(high),hall.ToWorld(new Vector2(reach,z)).World(high));
+                Require(Hit(solid) && !Hit(clear),$"{model} missed its roof profile at {height} m");
+                hall.Integrity=.49f;
+                Require(!Hit(solid),model+" kept blocking shots after losing the roof");
+                hall.Integrity=1;
+                Require(Hit(solid),model+" repairs left the roof open");
+            }
+            CheckRoof("GrandBazaar",8,0,3.6f);
+            CheckRoof("SaltExchange",8.35f,0,5.45f); // Raised drum
+            CheckRoof("SaltExchange",11,-4.49f,4.8f); // Wind towers
+            CheckRoof("DryingHall",8.7f,0,6.25f); // Ridge vent
         }
 
         static void Ridge(Battlefield map)
@@ -1750,6 +1837,28 @@ namespace Siltline.Editor
             });
             Require(seconds>=0 && first!=null && !first.Mobile && rounds==Person.Cadence(Role.Line,true,false).burst &&
                 next>game.Ticks+Person.BurstInterval,"relief lost the fixed gun burst or its reload");
+            Require(nest.GunBelt.Loaded==Magazine.Size(Role.Line,true).capacity-rounds,
+                "relief replaced a belt still in the gun");
+            var gun=Array.Find(nest.Holders,p=>p?.MountedNest==nest && p.Mobile);
+            var relief=Array.Find(nest.Holders,p=>p!=gun && p?.MountedNest==nest && p.Mobile);
+            Require(gun!=null && relief!=null && gun.SpendRound(),"missing surviving nest crew");
+            gun.Cycle(next,32,.5f,visitors.Leader,true);
+            gun.Strain=.5f;
+            Require(relief.ShouldSuppress(visitors.Leader,nest.GunReadyAt),
+                "relief lost the shared suppressive burst");
+            foreach (var p in nest.Holders) if (p!=null) p.Ammo=0;
+            relief.Ammo=1;
+            Require(relief.SpendRound(),"missing last nest round");
+            relief.Cycle(nest.GunReadyAt,32,.5f,visitors.Leader,true);
+            int delivered=nest.GunReadyAt+100;
+            relief.AdvanceReload(delivered);
+            Require(nest.GunBelt.Loaded==0 && nest.GunBelt.ReloadUntil<0,"dry nest reloaded without supplies");
+            relief.Ammo=Person.Refill;
+            relief.AdvanceReload(delivered);
+            int due=nest.GunBelt.ReloadUntil;
+            Require(due>delivered && !relief.Ready(due-1),"resupplied nest skipped its belt change");
+            relief.AdvanceReload(due);
+            Require(relief.Ready(due) && nest.GunBelt.Loaded==relief.Ammo,"nest did not load exactly the available rounds");
             return $"MG fired after {seconds}s";
         }
 

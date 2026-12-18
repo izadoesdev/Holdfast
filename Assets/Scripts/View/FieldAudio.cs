@@ -76,7 +76,9 @@ namespace Siltline
         {
             get { foreach (var p in playing) if (p.Voice.Playing && p.Voice.Started) yield return p.Voice.Source; }
         }
-        readonly AudioSource radio;
+        readonly AudioSource radio,drafting;
+        readonly Preferences prefs;
+        double nextDetent,nextTurn;
         readonly List<BattleBus.Channel> fires=new();
         // One lookup per event, including both decoded layers and their shuffles.
         sealed class Takes
@@ -220,10 +222,49 @@ namespace Siltline
             holder.transform.SetParent(host.transform,false);
             radio = holder.AddComponent<AudioSource>();
             radio.playOnAwake=false;
+            prefs=parent.GetComponentInParent<FieldGame>()?.Prefs;
+            drafting=holder.AddComponent<AudioSource>();
+            drafting.playOnAwake=false;
+            drafting.ignoreListenerPause=true;
             landedTo = heardTo = game.Ticks;
             losses=game.UnseenLosses;
             bursts=game.UnseenBursts;
         }
+
+        void Draft(FoleyTone tone,Preference level,float gain)
+        {
+            if (level==null || level.Factor<=0 || prefs.Mute.Enabled || AudioListener.volume<=0 || Application.isBatchMode ||
+                view?.Foley==null) return;
+            drafting.PlayOneShot(view.Foley.Clip(tone),gain*level.Factor);
+        }
+
+        public void BlueprintPick() => Draft(FoleyTone.Tab,prefs?.Selection,.52f);
+        public void PlacementUndo() => Draft(FoleyTone.Lift,prefs?.Selection,.42f);
+        public void PlacementBlocked() => Draft(FoleyTone.Blocked,prefs?.Errors,.48f);
+
+        internal static bool Detent(double now,ref double next)
+        {
+            if (now<next) return false;
+            next=now+.115;
+            return true;
+        }
+
+        public void PlacementSnap(bool rotation)
+        {
+            // A deliberate quarter turn can follow a magnetic lock immediately.
+            ref double next=ref (rotation ? ref nextTurn : ref nextDetent);
+            if (Detent(Time.unscaledTimeAsDouble,ref next))
+                Draft(rotation ? FoleyTone.Turn : FoleyTone.Detent,prefs?.Selection,rotation ? .39f : .27f);
+        }
+
+        public void PlacementCommit(Works type)
+        {
+            if (Blueprint.Of(type).Line) Draft(FoleyTone.Stake,prefs?.Orders,.54f);
+            else if (type is Works.ForwardBase or Works.Bunker) Draft(FoleyTone.Earth,prefs?.Orders,.7f);
+            else Draft(FoleyTone.Timber,prefs?.Orders,.58f);
+        }
+
+        public void ConstructionComplete(Vector3 at,Works type) => view?.Foley?.ConstructionComplete(at,type);
 
         AudioClip Clip(string name) => takes.TryGetValue(name,out var bank) ? bank.Clips[0].Clip : null;
 

@@ -15,6 +15,16 @@ namespace Siltline.Editor
         public static void Run()
         {
             Excavation();
+            Sapping();
+            GunEntrances();
+            DefenceDrafts();
+            var grid=new FieldHud.OrderGrid(new Rect(0,0,312,228),6,false,true,false);
+            for (int i=0;i<6;i++)
+            {
+                var slot=grid.Slot(i);
+                Require(slot.width>=150 && slot.height>=40 && slot.yMax<=188.01f,"compact build card clipped");
+                for (int j=0;j<i;j++) Require(!slot.Overlaps(grid.Slot(j)),"compact build cards overlap");
+            }
             var kit=new FieldView.ConstructionKit();
             foreach (var plan in Blueprint.Catalog)
             {
@@ -25,6 +35,150 @@ namespace Siltline.Editor
             Galleries(kit);
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Bunkhouse, Side=-1 }),"opposing plan drawn");
             Require(!FieldView.ShowWork(new Assignment { Type=Works.Trench }),"duplicate trench");
+        }
+
+        static void GunEntrances()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            foreach (var type in new[]{Works.MGNest,Works.Bunker})
+            foreach (bool gunFirst in new[]{false,true})
+            {
+                var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
+                var map=game.Map;
+                var home=game.Company.Yard+new Vector2(18,20);
+                var post=new TrenchHub(Blueprint.Of(Works.Outpost),home,0,1);
+                var foot=post.Port(1);
+                var plan=Blueprint.Of(type);
+                var center=foot+Vector2.right*(plan.Depth*.5f+TrenchHub.Apron);
+                void Raise(Works work,Vector2 at,float yaw) =>
+                    game.Complete(new Assignment { Type=work,Side=1,Start=at,End=at,Yaw=yaw });
+                if (!gunFirst)
+                {
+                    Raise(Works.Outpost,home,0);
+                    var snap=game.Settle(type,center+Vector2.up*.35f,0,null,false,out var yaw,out var landing);
+                    Require(landing.Attached && landing.Point==foot && snap==center &&
+                        Mathf.Abs(Mathf.DeltaAngle(90,yaw))<.01f,"gun did not snap facing out from its rear port");
+                }
+                Raise(type,center,90);
+                var gun=game.Structures[^1];
+                if (gunFirst)
+                {
+                    Require(!gun.LinkedEntrance,"unconnected gun acquired an entrance cut");
+                    var rear=new TrenchHub(plan,center,90,1,host:gun);
+                    var block=rear.Approach(0);
+                    map.Routes.Scenery(block,.55f,Travel.Foot,false);
+                    Require(!game.PortOpen(rear,0),"blocked rear apron offered a snap");
+                    map.Routes.Scenery(block,.55f,Travel.Foot,true);
+                    Require(game.PortOpen(rear,0),"rear apron did not reopen");
+                    Raise(Works.Outpost,home,0);
+                }
+                var hub=new TrenchHub(plan,center,90,1,host:gun);
+                Require(gun.LinkedEntrance && gun.Door==foot && !game.PortOpen(hub,2) &&
+                    map.CutWeight(center)<=.45f && TrenchWalk.OnFloor(map,post.Sill(1),foot) &&
+                    new TrenchWalk().Plan(map,post.Sill(0),gun.Door,null),"gun severed the ring or accepted a front port");
+                var guard=game.StageCheck(1,Role.Line,post.Sill(0)).Leader;
+                guard.Position=guard.Previous=post.Sill(0);
+                Require(guard.Hold(map,gun,1),"guard could not enter the gun passage");
+                for (int tick=1;tick<600 && !guard.AtPost;tick++)
+                {
+                    guard.Step(map,tick);
+                    Require(guard.Inside || map.CutWeight(guard.Position)>=Battlefield.TrenchFloor,
+                        "guard climbed onto open ground between ring and gun");
+                }
+                Require(guard.AtPost,"guard never reached the attached gun");
+            }
+
+            var baseGame=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
+            var yard=baseGame.Company.Sites[0];
+            var baseHub=new TrenchHub(yard.Plan,yard.Position,yard.Yaw,yard.Side,yard,main:true);
+            bool linked=false;
+            for (int i=0;i<baseHub.Faces && !linked;i++)
+            {
+                if (!baseGame.PortOpen(baseHub,i)) continue;
+                var point=baseHub.Port(i)+baseHub.Normal(i)*(Blueprint.Of(Works.MGNest).Depth*.5f+TrenchHub.Apron);
+                var snap=baseGame.Settle(Works.MGNest,point,0,null,false,out var yaw,out var landing);
+                if (!landing.Attached || landing.Point!=baseHub.Port(i)) continue;
+                baseGame.Complete(new Assignment { Type=Works.MGNest,Side=1,Start=snap,End=snap,Yaw=yaw });
+                linked=baseGame.Structures[^1].LinkedEntrance && baseGame.Map.CutWeight(yard.Position)==0;
+            }
+            Require(linked,"no reachable gun socket outside the main FOB footprint");
+
+            var bank=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
+            var join=bank.Company.Yard+new Vector2(18,20);
+            bank.Map.Excavate(join-Vector2.up*3,join);
+            bank.Map.Excavate(join,join+Vector2.up*3);
+            foreach (var yaw in new[]{90f,-90f})
+            {
+                var type=Works.MGNest;
+                var at=Footprint.ToWorld(Vector2.up*(Blueprint.Of(type).Depth*.5f+TrenchHub.Apron),join,yaw);
+                var snap=bank.Settle(type,at,0,yaw,false,out _,out var landing);
+                Require(landing.Point==join && snap==at,"rear gun snap moved the trench centerline");
+                bank.Complete(new Assignment { Type=type,Side=1,Start=snap,End=snap,Yaw=yaw });
+                Require(bank.Structures[^1].LinkedEntrance && bank.Map.Routes.Free(join,Travel.Foot) &&
+                    bank.Map.CutWeight(at)<=.45f,"opposite gun blocked the walkable trench");
+            }
+        }
+
+        static void Sapping()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
+            var start=game.Company.Yard+new Vector2(18,20);
+            var end=start+Vector2.right*9;
+            var team=game.StageCheck(1,Role.Line,start);
+            var group=game.Groups[team.Id];
+            var order=new BattleOrder(Request.Commission,value:(int)Works.Trench)
+                { Flag=true, Teams=new(){group}, Point=start, Path=new(){start,end} };
+            Require(!order.Apply(game).Ok && game.Company.Works.Count==0,"sappers started on bare ground");
+            game.Map.Excavate(start-Vector2.up*5,start+Vector2.up*5);
+            for (int i=0;i<team.People.Length;i++)
+            {
+                var member=team.People[i];
+                member.Previous=member.Goal=member.Position=start+Vector2.up*(i-2);
+                member.NextRound=int.MaxValue;
+            }
+            for (int i=0;i<400 && !game.CanSap(group);i++) game.Tick();
+            Require(order.Apply(game).Ok,"occupied trench rejected an extension");
+            var job=game.Company.Works[0];
+            for (int i=0;i<800 && job.Dug<2;i++) game.Tick();
+            Require(job.Dug==2 && job.LeadHand!=null && job.LeadHand.Fatigue>0 &&
+                game.Map.CutWeight(job.LeadHand.Position)>=Battlefield.TrenchFloor &&
+                game.CurrentWork(game.Groups[3])!=job,"hand digging left cover or dispatched a machine");
+            float before=job.Done;
+            var enemy=game.StageCheck(-1,Role.Hauler,job.Focus+Vector2.up*5);
+            game.Tick();
+            Require(job.Contested && job.Done==before,"sapping continued under attack");
+            enemy.Safe=true;
+            for (int i=0;i<400 && job.Done==before;i++) game.Tick();
+            Require(job.Done>before && !job.Stalled,"sappers never resumed");
+            var face=job.Along(job.Dug);
+            game.Cancel(job);
+            Require(team.Work==null && game.Map.CutWeight(face)>=Battlefield.TrenchFloor &&
+                game.Map.CutWeight(end)<Battlefield.TrenchFloor,"cancellation lost dug cover or completed the uncut run");
+
+            var center=game.Company.Yard+new Vector2(18,38);
+            game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=center,End=center });
+            var ring=game.Structures[^1];
+            var watch=game.StageCheck(1,Role.Guard,ring.Door);
+            var report=game.Groups[watch.Id];
+            Require(game.Garrison(report,ring),"could not assign a ring watch");
+            for (int i=0;i<1200 && (!game.CanSap(report) || !watch.Leader.AtPost);i++) game.Tick();
+            order.Teams=new(){report};
+            order.Point=center;
+            order.Path=new(){center,center+Vector2.right*18};
+            Require(order.Apply(game).Ok,"could not extend an occupied outpost");
+            var wing=game.Company.Works[0];
+            for (int i=0;i<800 && wing.Dug==0;i++) game.Tick();
+            Require(wing.Dug>0 && wing.LeadHand is { Inside:false } && watch.Garrison==ring &&
+                report.Target==ring.Id,"working party lost the watch or never reached the ring");
+            ring.Integrity=0;
+            game.Tick();
+            Require(wing.Sappers==null && watch.Work==null && watch.Garrison==null,
+                "destroyed outpost retained a digging party");
         }
 
         static void Excavation()
@@ -309,6 +463,87 @@ namespace Siltline.Editor
                 if (build!=null) Object.DestroyImmediate(build.Mesh);
                 Object.DestroyImmediate(root);
             }
+        }
+
+        static void DefenceDrafts()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            var home=layout.home;
+            int width=layout.Size.Width, edge=(int)home.y+9;
+            var mask=new byte[width*layout.Size.Height/8];
+            for (int y=edge-5;y<edge;y++)
+            for (int x=(int)home.x+10;x<(int)home.x+42;x++)
+            {
+                int cell=y*width+x;
+                mask[cell>>3]|=(byte)(1<<(cell&7));
+            }
+            layout.roads=Convert.ToBase64String(mask);
+            var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
+            var start=home+new Vector2(18,20);
+            var end=start+Vector2.right*12;
+            Require(game.Commission(Works.Trench,start,end)==null,"could not plan a trench for the bank");
+            var path=new List<Vector2>();
+            void Along(Works type,Vector2 a,Vector2 b,float bank)
+            {
+                float offset=bank+Blueprint.Of(type).Radius;
+                path.Clear();
+                path.Add(a+Vector2.up*(offset-.9f));
+                path.Add((a+b)*.5f+Vector2.up*(offset-.5f));
+                path.Add(b+Vector2.up*(offset-.8f));
+                var state=game.LanFingerprint();
+                Require(game.FitDefence(type,path,0) && path.Count==2 &&
+                    (path[0]-a-Vector2.up*offset).sqrMagnitude<.00001f &&
+                    (path[1]-b-Vector2.up*offset).sqrMagnitude<.00001f && game.CheckPath(type,path)==null,
+                    type+" did not follow a clear, parallel bank at "+a);
+                Require(game.LanFingerprint()==state,"a local defence preview changed network state");
+            }
+            const float lip=TrenchBanks.LipHalf+TrenchBanks.Spill;
+            Along(Works.Wire,start,end,lip);
+            game.Cancel(game.Company.Works[^1]);
+            game.Map.Excavate(start,end);
+            foreach (var type in new[]{Works.Sandbags,Works.Wire,Works.TankTraps}) Along(type,start,end,lip);
+            var anchor=path[0];
+            var press=anchor-Vector2.up*1.5f;
+            path.Clear();
+            path.Add(anchor);
+            path.Add(press);
+            path.Add(press+Vector2.right*4);
+            path.Add(press+Vector2.right*8);
+            Require(game.FitDefence(Works.TankTraps,path,1) && path.Count==2 && path[0]==anchor &&
+                path[^1]==anchor+Vector2.right*8,"resuming a snapped drag turned back into the trench");
+            var road=new Vector2(start.x,edge);
+            Along(Works.Sandbags,road,road+Vector2.right*12,0);
+            var order=new BattleOrder(Request.Commission,value:(int)Works.Sandbags) { Point=path[0], Path=path };
+            Require(order.Apply(game).Ok && game.Company.Works[^1].Start==path[0] && game.Company.Works[^1].End==path[^1],
+                "the ordered road defence moved from its preview");
+            var tip=path[^1];
+            Require(game.DefencePoint(Works.Wire,tip+Vector2.right*.4f,tip,out _)==tip,"gap at a planned wall end");
+            game.Cancel(game.Company.Works[^1]);
+            game.Map.Fence(Works.Wire,tip-Vector2.right*4,tip);
+            path.Clear();
+            path.Add(tip);
+            path.Add(tip+Vector2.right*6);
+            Require(game.FitDefence(Works.Wire,path,1) && path[0].x>tip.x && path[0].x-tip.x<1.6f &&
+                game.CheckPath(Works.Wire,path)==null,"wire finished under a pin blocked the next leg");
+
+            var post=home+new Vector2(18,38);
+            Require(game.Commission(Works.Outpost,post,post)==null,"could not plan the ring");
+            Along(Works.Wire,post-Vector2.right*4,post+Vector2.right*4,Skirmish.PostRadius+lip);
+            var job=game.Company.Works[^1];
+            game.Cancel(job);
+            game.Complete(job);
+            Along(Works.Wire,post-Vector2.right*4,post+Vector2.right*4,Skirmish.PostRadius+lip);
+
+            path.Clear();
+            path.Add(road);
+            path.Add(start);
+            path.Add(end);
+            Require(FieldGame.UndoCorner(path,true) && path.Count==2 && path[^1]==start &&
+                FieldGame.UndoCorner(path,false) && path.Count==1 && path[0]==road &&
+                FieldGame.UndoCorner(path,false) && path.Count==0 && FieldGame.UndoCorner(path,true) &&
+                !FieldGame.UndoCorner(path,false),"undo skipped a bend or trapped the empty tool");
         }
     }
 }

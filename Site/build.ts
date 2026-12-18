@@ -343,7 +343,7 @@ render("/districts/", redSalt.name, redSalt.description, `
       <p class="lead">${redSalt.description}</p>
       <div class="notes">
         <section><h2>Starting positions</h2><p>FOB Alder is in the southwest and FOB Thorn in the northeast. In Breakthrough, Alder’s three squads start near Salt Market.</p></section>
-        <section><h2>Salt Market</h2><p>Troops can enter 88 buildings within 135 m of the market centre. Check the block boundaries on the map before choosing a garrison.</p></section>
+        <section><h2>Salt Market</h2><p>Troops can enter 91 buildings within 135 m of the market centre. Check the block boundaries on the map before choosing a garrison.</p></section>
         <section><h2>Five towns</h2><p>Each has four blocks. In Town Control, select two squads and right-click a town beside the score to spread them across its streets. Left-click to look there.</p></section>
       </div>
     </div>

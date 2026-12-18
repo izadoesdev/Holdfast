@@ -1050,6 +1050,8 @@ namespace Siltline
             return Serving(site,target)==null && SupplyPickup(site,target)==source;
         }
 
+        internal const string NoFreeTruckHelp="No free truck. Choose Support → Supply truck or reassign one in Supply.";
+
         // Repeated requests inspect the original route. Only a deliberately
         // selected truck may leave another job or break Hold.
         internal string SendTruck(Site site,Group target,Group selected,out SupplyLine route)
@@ -1064,7 +1066,7 @@ namespace Siltline
             var source=SupplyPickup(site,target);
             if (source==null) return "A different FOB or depot is needed for pickup";
             var truck=selected??SupplyTruck(source,site,target);
-            if (truck==null) return "No free truck. Select a truck to reroute it.";
+            if (truck==null) return NoFreeTruckHelp;
             string error=AssignSupply(truck,source,site,target);
             if (error==null) route=SupplyFor(truck);
             return error;
@@ -1088,6 +1090,13 @@ namespace Siltline
             if (target!=null && (target.Side!=truck.Side || !CanSupplyGroup(target)))
                 return "Choose a friendly group that carries stores";
 
+            StartSupply(truck,source,destination,target);
+            StopSupplyTravel(Team(truck),"Supply wait");
+            return null;
+        }
+
+        void StartSupply(Group truck,Site source,Site destination,Group target)
+        {
             var s=Team(truck);
             SetSupply(s,new SupplyLine(truck,source,destination,target,
                 PickupFirst(s.Reserve,s.Capacity,s.Position,source,target)));
@@ -1096,8 +1105,6 @@ namespace Siltline
             var line=s.Supply;
             var wait=DispatchWait(destination,target,line.Loading);
             if (wait!=SupplyWait.None) line.Set(SupplyStage.Waiting,destination,target,wait);
-            StopSupplyTravel(s,"Supply wait");
-            return null;
         }
 
         // A parked truck needs no radio round trip. Cancel outstanding travel,
@@ -1256,6 +1263,8 @@ namespace Siltline
                     line.Truck.ReportedAt>=0 ? line.Truck.Position : null,line.Truck.ReportedAt>=0 ? line.Truck.ReportedAt : Ticks);
                 return;
             }
+            // A new truck owns its route immediately, but must clear the entry lane first.
+            if (line.Truck.Issued==0 && s.MembersInTransit) return;
             if (site!=null && (site.Priority==Urgency.Paused || site.Ammo>=site.Goal))
             {
                 StandBy(s,line,site.Priority==Urgency.Paused ? SupplyWait.Paused : SupplyWait.Stocked,site);

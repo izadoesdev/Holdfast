@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Siltline
 {
@@ -7,6 +8,114 @@ namespace Siltline
     {
         readonly ConstructionKit kit=new();
         readonly Dictionary<Faction,Mesh> commandRoofs=new();
+        partial void CourseLanded(Assignment work,Vector3 at,bool complete);
+
+        internal struct BlueprintMotion
+        {
+            public Vector2 Point;
+            public float Yaw;
+            public bool Moving;
+            Vector2 velocity;
+            float spin;
+
+            public void Follow(Vector2 at,float yaw,float dt,bool entering)
+            {
+                if (entering || dt<=0 || dt>=.12f)
+                {
+                    this=new BlueprintMotion { Point=at,Yaw=yaw };
+                    return;
+                }
+                // Exact critically damped step, 98% settled in 40 ms. A camera
+                // jump must never drag a ghost across the intervening plots.
+                const float rate=146;
+                var delta=Point-at;
+                if (delta.sqrMagnitude>1)
+                {
+                    delta=delta.normalized;
+                    velocity=Vector2.zero;
+                }
+                var drive=velocity+rate*delta;
+                float decay=Mathf.Exp(-rate*dt);
+                Point=at+(delta+dt*drive)*decay;
+                velocity=(velocity-rate*dt*drive)*decay;
+                Yaw=Mathf.SmoothDampAngle(Yaw,yaw,ref spin,.026f,Mathf.Infinity,dt);
+                Moving=(Point-at).sqrMagnitude>1e-8f || Mathf.Abs(Mathf.DeltaAngle(Yaw,yaw))>.01f;
+                if (!Moving) this=new BlueprintMotion { Point=at,Yaw=yaw };
+            }
+        }
+
+        // Keep the surveyed footprint fixed. Only the rendered part changes height.
+        readonly List<(Transform body,Vector3 scale,float travel,float age)> seating=new(16);
+        void SeatCourse(Transform body,float travel,float dt)
+        {
+            if (dt<=0) return;
+            var scale=body.localScale;
+            seating.Add((body,scale,travel,0));
+            body.localScale=new Vector3(scale.x,scale.y*(1-travel),scale.z);
+        }
+
+        void SettleSites(float dt)
+        {
+            if (dt<=0) return;
+            for (int i=seating.Count-1;i>=0;i--)
+            {
+                var (body,scale,travel,age)=seating[i];
+                if (!body) { seating.RemoveAt(i); continue; }
+                age+=dt;
+                if (age>=.16f)
+                {
+                    body.localScale=scale;
+                    seating.RemoveAt(i);
+                    continue;
+                }
+                seating[i]=(body,scale,travel,age);
+                float left=1-age/.16f;
+                scale.y*=1-travel*left*left*(3*left-2);
+                body.localScale=scale;
+            }
+        }
+
+        // Another army may win the same footprint on the final tick. Confirm
+        // the actual handoff before reporting a completion or moving a mesh.
+        void FinishSite(Assignment work,Project project,float dt)
+        {
+            Transform body=null;
+            if (work.Type==Works.Fortify)
+            {
+                CourseLanded(work,project.Body.TransformPoint(project.Main.Mesh.bounds.center),true);
+                return;
+            }
+            if (work.Plan.Garrison)
+            {
+                for (int i=buildings.Count-1;i>=0;i--)
+                {
+                    var data=buildings[i].Data;
+                    if (data.BuiltBy!=work.Side || data.Center!=work.Start || data.Model!=work.Plan.Model || data.Collapsed) continue;
+                    body=buildings[i].Body;
+                    break;
+                }
+            }
+            else
+            {
+                var sites=game.Of(work.Side).Sites;
+                for (int i=sites.Count-1;i>=0;i--)
+                {
+                    var site=sites[i];
+                    if (site.Type!=work.Type || site.Position!=work.Start || site.Host!=work.Building || site.Lost) continue;
+                    body=siteBodies[MatchRules.IndexOf(work.Side)][i];
+                    break;
+                }
+            }
+            if (!body) return;
+            // Picking and stove mouths use the finished root, even on this first frame.
+            for (int i=0;i<body.childCount;i++)
+            {
+                var part=body.GetChild(i);
+                if (part.TryGetComponent<MeshRenderer>(out var mesh) && mesh.enabled)
+                    SeatCourse(part,.018f,dt);
+            }
+            CourseLanded(work,body.position,true);
+        }
 
         // The imported shell isn't readable in the player. Share one attachment
         // per faction, parented before scaling, team paint and preview tint.
@@ -73,6 +182,7 @@ namespace Siltline
             readonly List<(int on,int off)> courses=new(Pieces);
             List<Tile> surveyTiles;
             readonly List<int> indices=new(Pieces*36);
+            Vector3[] moving;
             Material paint;
             internal Material Paint => paint ? paint : (paint=Resources.Load<Material>("Field/Materials/VehicleWorks"));
 
@@ -83,9 +193,11 @@ namespace Siltline
                 readonly List<(Renderer part,int on,int off)> original=new(4);
                 readonly (int on,int off)[] spans;
                 readonly List<int> indices;
+                readonly Vector3[] rest, scratch;
+                readonly List<(int piece,float age)> rising;
                 int shown=-1, next;
 
-                internal Build(ConstructionKit kit,Transform body,Renderer[] parts)
+                internal Build(ConstructionKit kit,Transform body,Renderer[] parts,bool animate=false)
                 {
                     if (parts!=null)
                         foreach (var part in parts)
@@ -99,7 +211,15 @@ namespace Siltline
 
                     spans=kit.courses.ToArray();
                     indices=kit.indices;
-                    Mesh=kit.Part("Work in place",true);
+                    if (animate)
+                    {
+                        rest=kit.points.ToArray();
+                        rising=new(spans.Length);
+                        if (kit.moving==null || kit.moving.Length<rest.Length)
+                            kit.moving=new Vector3[Mathf.Max(Pieces*Vertices,rest.Length)];
+                        scratch=kit.moving;
+                    }
+                    Mesh=kit.Part("Work in place",true,animate);
                     Mesh.RecalculateBounds();
                     var obj=new GameObject(Mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
                     obj.transform.SetParent(body,false);
@@ -117,24 +237,77 @@ namespace Siltline
                     return shown>=on;
                 }
 
-                // Only the index list changes, and only when a piece goes in
-                // or comes off the pile. SetTriangles copies the shared scratch
-                // list; the vertices, normals, UVs and bounds stay put.
-                internal void Show(float progress)
+                // A preview, supply change or first sight of an existing site
+                // shows the current state immediately, without replaying work.
+                internal void Show(float progress) => Show(progress,-1);
+
+                internal Vector3? Show(float progress,float dt,FieldView view=null)
                 {
                     int step=Mathf.FloorToInt(100*Mathf.Clamp01(progress));
-                    if (step>=shown && step<next) return;
+                    if (step>=shown && step<next) return Settle(dt);
+                    int previous=shown;
+                    if (rising==null || step<previous) dt=-1;
                     shown=step;
                     next=101;
-                    foreach (var (part,on,off) in original) Toggle(part,Visible(on,off));
+                    foreach (var (part,on,off) in original)
+                    {
+                        bool active=Visible(on,off);
+                        Toggle(part,active);
+                        if (active && dt>0 && on>previous && (previous>=0 || progress==0))
+                            view?.SeatCourse(part.transform,on==0 ? .24f : .027f,dt);
+                    }
                     indices.Clear();
                     for (int i=0;i<spans.Length;i++)
                     {
                         if (!Visible(spans[i].on,spans[i].off)) continue;
+                        if (dt>0 && previous>=0 && spans[i].on>previous) rising.Add((i,0));
                         Faces(indices,i*Vertices,(i+1)*Vertices);
                     }
                     Mesh.SetTriangles(indices,0,false);
                     Toggle(Panels,indices.Count>0);
+                    return Settle(dt);
+                }
+
+                // Only moving pieces touch the position stream. Restoring the
+                // authored coordinates at landing also makes a reverse seek exact.
+                Vector3? Settle(float dt)
+                {
+                    if (dt==0 || rising==null || rising.Count==0) return null;
+                    const float duration=.16f;
+                    Vector3? landed=null;
+                    int first=rest.Length,end=0;
+                    foreach (var (piece,_) in rising)
+                    {
+                        first=Mathf.Min(first,piece*Vertices);
+                        end=Mathf.Max(end,(piece+1)*Vertices);
+                    }
+                    System.Array.Copy(rest,first,scratch,first,end-first);
+                    for (int i=rising.Count-1;i>=0;i--)
+                    {
+                        var (piece,age)=rising[i];
+                        int start=piece*Vertices;
+                        bool visible=spans[piece].on<=shown && shown<spans[piece].off;
+                        age+=dt;
+                        if (!visible || dt<0 || age>=duration)
+                        {
+                            if (visible && dt>=0) landed=(rest[start]+rest[start+7])*.5f;
+                            rising.RemoveAt(i);
+                            continue;
+                        }
+                        rising[i]=(piece,age);
+                        float bottom=rest[start].y,top=bottom;
+                        for (int j=start+1;j<start+8;j++)
+                        {
+                            bottom=Mathf.Min(bottom,rest[j].y);
+                            top=Mathf.Max(top,rest[j].y);
+                        }
+                        float left=1-age/duration;
+                        float tuck=Mathf.Min(.74f,.38f/Mathf.Max(.01f,top-bottom))*left*left*left;
+                        for (int j=start;j<start+Vertices;j++)
+                            scratch[j].y-=(rest[j].y-bottom)*tuck;
+                    }
+                    Mesh.SetVertexBufferData(scratch,first,first,end-first,0,MeshUpdateFlags.DontRecalculateBounds);
+                    return landed;
                 }
             }
 
@@ -147,10 +320,24 @@ namespace Siltline
                 }
             }
 
-            Mesh Part(string name,bool changing)
+            static readonly VertexAttributeDescriptor[] streams={
+                new(VertexAttribute.Position),new(VertexAttribute.Normal,stream:1),
+                new(VertexAttribute.Tangent,dimension:4,stream:2),new(VertexAttribute.TexCoord0,dimension:2,stream:3)
+            };
+
+            Mesh Part(string name,bool changing,bool animate=false)
             {
                 var mesh=new Mesh { name=name };
                 if (changing) mesh.MarkDynamic();
+                if (animate)
+                {
+                    mesh.SetVertexBufferParams(points.Count,streams);
+                    mesh.SetVertexBufferData(points,0,0,points.Count,0);
+                    mesh.SetVertexBufferData(normals,0,0,normals.Count,1);
+                    mesh.SetVertexBufferData(tangents,0,0,tangents.Count,2);
+                    mesh.SetVertexBufferData(uv,0,0,uv.Count,3);
+                    return mesh;
+                }
                 mesh.SetVertices(points);
                 mesh.SetNormals(normals);
                 mesh.SetTangents(tangents);
@@ -168,7 +355,7 @@ namespace Siltline
                 ResetParts();
                 if (repair!=null) Shore(repair);
                 else Layout(body.name,faction);
-                return new Build(this,body,parts);
+                return new Build(this,body,parts,true);
             }
 
             void Block(int on,Tile tile,float x,float y,float z,float w,float h,float d,int off=Clad) =>

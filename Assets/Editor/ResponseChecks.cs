@@ -245,6 +245,57 @@ namespace Siltline.Editor
             truck.Team.Isolated=false;
             for (int i=0;i<flight.FlightTicks;++i) game.Tick();
             if (truck.Injuries==0) throw new InvalidOperationException("Redacting a launch prevented physical damage");
+            Reloads(game,target);
+        }
+
+        static void Reloads(Skirmish game,Person target)
+        {
+            var team=game.StageCheck(1,Role.Line,new Vector2(240,410));
+            var p=team.Leader;
+            int tick=game.Ticks;
+            p.Ammo=1;
+            if (!p.SpendRound()) throw new InvalidOperationException("Last rifle round unavailable");
+            p.Cycle(tick,25,0,target);
+            tick+=200;
+            p.AdvanceReload(tick);
+            if (p.Ammo!=0 || p.PersonalFeed.Loaded!=0 || p.Burst!=0)
+                throw new InvalidOperationException("An empty rifle reloaded without ammunition");
+            int stock=team.Reserve;
+            game.Distribute(game.Company);
+            if (p.Ready(tick)) throw new InvalidOperationException("A dry volunteer became ready before starting a reload");
+            p.AdvanceReload(tick);
+            int due=p.PersonalFeed.ReloadUntil;
+            if (due<=tick || p.Ready(due-1) || p.Ammo==0 || team.Reserve+p.Ammo!=stock)
+                throw new InvalidOperationException("Dry rifle skipped its reload or created ammunition");
+            game.Distribute(game.Company);
+            p.AdvanceReload(due-1);
+            if (p.PersonalFeed.Loaded!=0 || p.PersonalFeed.ReloadUntil!=due)
+                throw new InvalidOperationException("A top-up changed the active reload");
+            p.AdvanceReload(due);
+            if (!p.Ready(due) || p.PersonalFeed.Loaded!=p.Ammo || team.Reserve+p.Ammo!=stock)
+                throw new InvalidOperationException("Missing paid rifle rounds after reload");
+
+            int loaded=p.PersonalFeed.Loaded;
+            game.Distribute(game.Company);
+            if (p.Ammo<=loaded || p.PersonalFeed.Loaded!=loaded)
+                throw new InvalidOperationException("The truck topped up a magazine in use");
+            uint lan=game.LanFingerprint();
+            ulong state=game.StateHash();
+            --p.PersonalFeed.Loaded;
+            if (lan==game.LanFingerprint() || state==game.StateHash())
+                throw new InvalidOperationException("Magazine divergence went unnoticed");
+            ++p.PersonalFeed.Loaded;
+            var mode=p.PersonalFeed.Mode;
+            p.PersonalFeed.Mode=FireMode.Dump;
+            if (lan==game.LanFingerprint() || state==game.StateHash())
+                throw new InvalidOperationException("Fire mode divergence went unnoticed");
+            p.PersonalFeed.Mode=mode;
+            ++p.PersonalFeed.Fired;
+            if (lan==game.LanFingerprint() || state==game.StateHash())
+                throw new InvalidOperationException("Recoil divergence went unnoticed");
+            --p.PersonalFeed.Fired;
+            if (lan!=game.LanFingerprint() || state!=game.StateHash())
+                throw new InvalidOperationException("Restoring the magazine did not restore both hashes");
         }
 
         static void CheckSight(Battlefield map,Vector2 a,Vector2 b,float height,bool clear)

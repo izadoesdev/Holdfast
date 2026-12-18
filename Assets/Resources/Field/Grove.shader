@@ -124,6 +124,7 @@ Shader "Siltline/Grove"
                     UseAlphaPremultiply(),UseClearCoat() || UseClearCoatMap(),ReceiveShadows(),
                     IsSurfaceTypeTransparent(),UseEnvironmentReflections());
                 color.rgb+=TransmittedSun(input.uv,data,surface);
+                color.rgb+=surface.albedo*FlashLight(data.positionWS,data.normalWS);
                 color.rgb=GroundShade(color.rgb,TransformObjectToWorld(float3(0,0,0)).xz);
                 color.rgb=ClampExposed(data.preExposureMultiplier*BlendDistanceFog(color.rgb,input.positionCS));
                 color.rgb=ValleyMist(color.rgb,data.positionWS);

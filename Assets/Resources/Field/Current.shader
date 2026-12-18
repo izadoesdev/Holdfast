@@ -145,6 +145,7 @@ Shader "Siltline/Alder River"
                 half3 light=SampleMainLightCookie(v.world)*l.shadowAttenuation;
                 half3 fill=.54*SkyFill()+.31*light*l.color*saturate(l.direction.y);
                 water*=fill;
+                half3 normal=half3(0,1,0);
                 if (nearWater>0)
                 {
                     // Keep the current and wakes intact below the reflection.
@@ -152,7 +153,7 @@ Shader "Siltline/Alder River"
                     float2 drops=RainTilt(xy,t,SurfaceWeather(xy).r*(1-bank));
                     tilt+=drops;
                     glint*=1-saturate(4*length(drops));
-                    half3 normal=normalize(float3(tilt.x,1,tilt.y));
+                    normal=normalize(float3(tilt.x,1,tilt.y));
                     half3 eye=GetWorldSpaceNormalizeViewDir(v.world);
                     half horizon=1-saturate(dot(eye,normal));
                     half fresnel=.032h+.86h*Pow4(horizon);
@@ -176,6 +177,7 @@ Shader "Siltline/Alder River"
                 half sheen=(.22+.78*nearWater)*v.sunPath*(1-bank);
                 water+=l.color*.31*light*(glint*glint*(.21+.24*nearWater+1.12*sheen)
                     +sheen*.13*smoothstep(.17,.5,wave));
+                water+=FlashLight(v.world,normal)*(.07h+.18h*glint)*(1-.6h*bank);
                 water=GroundShade(water,v.world.xz);
                 return half4(ValleyMist(MixFog(water,v.fog),v.world),1);
             }

@@ -83,9 +83,14 @@ namespace Siltline
         sealed class Preview
         {
             public string Model;
-            public Transform Body;
+            public Transform Body,Visual;
+            public Vector3 Scale;
             public Renderer[] Parts;
             public bool? Valid;
+            public bool Locked;
+            public float Settle, Fade;
+            public Color From, Paint;
+            public BlueprintMotion Motion;
             public (Vector2 at,Quaternion turn,float stretch,int cuts) Placement;
         }
         readonly Dictionary<string,Preview> ghosts = new Dictionary<string,Preview>();
@@ -504,7 +509,7 @@ namespace Siltline
                 }
             }
             contactScenery.Sync(game.Map);
-            yield return "Mustering the company";
+            yield return "Preparing units";
             // Warm the active factions for the current roster. Replays bind retired
             // roles on demand through the same prefab and uniform caches.
             clock.Restart();
@@ -525,7 +530,7 @@ namespace Siltline
                     }
                 }
                 if (clock.ElapsedMilliseconds<9) continue;
-                yield return "Mustering the company";
+                yield return "Preparing units";
                 clock.Restart();
             }
             inbound=Create(Profile.Roster[(int)Role.Hauler],1,0);
@@ -595,7 +600,7 @@ namespace Siltline
                 return (StationReady+stacks*.05f,1);
             }
 
-            internal Build Station(Transform body,Faction faction=Faction.Frontier)
+            internal Build Station(Transform body,Faction faction=Faction.Frontier,bool animate=false)
             {
                 const int ready=(int)(100*StationReady);
                 bool rigid=faction==Faction.Union;
@@ -685,7 +690,7 @@ namespace Siltline
                         Box(step,Tile.Hazard,x,y+.015f,z+s*.23f,strapWidth,.34f,.044f);
                 }
                 CacheSurfaces((Works.Outpost,faction,false),ready);
-                return new Build(this,body,null);
+                return new Build(this,body,null,animate);
             }
 
             // The station and conversion signs use their final construction courses.
@@ -2863,16 +2868,21 @@ namespace Siltline
                 lines.Clear();
                 Lay(line.type,line.a,line.b,1,lines,PaintSide(line.side));
             }
-            int active=Projects(game.Own);
+            // Work pauses with the field, but a fast match still gives each course time to land.
+            float step=dt>0 ? Time.unscaledDeltaTime : 0;
+            SettleSites(step);
+            int active=Projects(game.Own,step);
             if (RevealEnemies)
                 foreach (var enemy in game.Armies)
-                    if (enemy!=game.Own) active+=Projects(enemy);
+                    if (enemy!=game.Own) active+=Projects(enemy,step);
             // New jobs are already in the dictionary, even on a same-tick replacement.
             if (active==construction.Count) return;
             foreach (var (work,project) in construction)
                 if (project.LastPass!=wearPass) finished.Add(work);
             foreach (var work in finished)
             {
+                if (!work.Line && work.Progress>=1 && ShowWork(work,RevealEnemies,game.Viewer))
+                    FinishSite(work,construction[work],step);
                 construction[work].Clear();
                 construction.Remove(work);
             }
@@ -2880,7 +2890,7 @@ namespace Siltline
             Debug.Assert(construction.Count==active);
         }
 
-        int Projects(Force owner)
+        int Projects(Force owner,float dt)
         {
             int active=0;
             foreach (var work in owner.Works)
@@ -2891,7 +2901,7 @@ namespace Siltline
                 else if (project.LastPass==wearPass) continue;
                 project.LastPass=wearPass;
                 ++active;
-                Advance(work,project);
+                Advance(work,project,dt);
             }
             return active;
         }
@@ -3207,7 +3217,7 @@ namespace Siltline
             if (work.Type==Works.Outpost)
             {
                 project.PostArcs=body.childCount;
-                project.Main=kit.Station(body,faction);
+                project.Main=kit.Station(body,faction,animate:true);
             }
             else project.Main=kit.Assemble(body,parts,faction:faction);
             project.Main.Panels.sharedMaterial=Team(kit.Paint,PaintSide(work.Side));
@@ -3215,28 +3225,31 @@ namespace Siltline
         }
 
         // Each course follows the amount of work completed.
-        void Advance(Assignment work,Project project)
+        void Advance(Assignment work,Project project,float dt)
         {
             float progress=work.Progress;
-            if (progress==project.Shown) return;
-            project.Shown=progress;
             if (work.Line)
             {
+                if (progress==project.Shown) return;
+                project.Shown=progress;
                 LayPath(work,project);
                 return;
             }
-            if (work.Type==Works.Outpost)
+            if (work.Type==Works.Outpost && progress!=project.Shown)
             {
                 int shown=Mathf.CeilToInt(project.PostArcs*Mathf.Min(1,progress*1.7f));
                 for (int i=0;i<project.PostArcs;i++)
                 {
                     var arc=project.Body.GetChild(i).gameObject;
-                    if (arc.activeSelf!=(i<shown)) arc.SetActive(i<shown);
+                    if (arc.activeSelf==(i<shown)) continue;
+                    arc.SetActive(i<shown);
+                    if (i<shown && project.Shown>=0) SeatCourse(arc.transform,.38f,dt);
                 }
-                project.Main.Show(progress*ConstructionKit.StationReady);
-                return;
             }
-            project.Main.Show(progress);
+            project.Shown=progress;
+            float stage=work.Type==Works.Outpost ? progress*ConstructionKit.StationReady : progress;
+            if (project.Main.Show(stage,dt,this) is Vector3 local)
+                CourseLanded(work,project.Body.TransformPoint(local),false);
         }
 
         // Ghost runs before the marks. Both read the same resolved segment verdicts.
@@ -3244,6 +3257,9 @@ namespace Siltline
 
         public void Ghost(Blueprint plan,Vector2 at,List<Vector2> path,float yaw,bool valid)
         {
+            float dt=Time.unscaledDeltaTime;
+            bool linked=pendingFrame && (pendingFrame.Fitted || pendingFrame.UsingPlot ||
+                pendingFrame.From.Attached || pendingFrame.To.Attached || pendingFrame.AccessLength>0);
             validSegments.Clear();
             LineObstructions.Clear();
             if (!valid && plan is { Line:true } && path is { Count:>1 } && game.BuildError(plan.Type)==null &&
@@ -3257,15 +3273,44 @@ namespace Siltline
                 // Only an outpost seats its children on the excavated surface.
                 bool post=plan.Type==Works.Outpost;
                 var placement=(point,turn,stretch,post ? game.Map.Cuts.Count : 0);
-                // Hiding keeps the pose. A new preview's zero quaternion never matches a rotation.
-                if (!preview.Placement.Equals(placement))
+                bool changed=activate || !preview.Placement.Equals(placement);
+                bool locked=allowed && linked;
+                if (changed) preview.Body.SetPositionAndRotation(position,turn);
+                if (plan.Line)
                 {
-                    preview.Body.SetPositionAndRotation(position,turn);
-                    if (plan.Line) preview.Body.localScale=new Vector3(1,1,stretch);
-                    if (post) SeatPost(preview.Body);
-                    preview.Placement=placement;
+                    // Keep both ends of the segment joined even on a sloping bend.
+                    if (activate) preview.Settle=.09f;
+                    if (changed || preview.Settle>0)
+                    {
+                        if (!activate) preview.Settle=Mathf.Max(0,preview.Settle-dt);
+                        float remaining=preview.Settle/.09f;
+                        preview.Body.localScale=new Vector3(1,1-.48f*remaining*remaining*remaining,stretch);
+                    }
                 }
-                Tint(preview,allowed);
+                else
+                {
+                    bool quarter=!activate && changed && Mathf.Abs(Quaternion.Angle(preview.Placement.turn,turn)-90)<.5f;
+                    bool snap=allowed && (locked && !preview.Locked || quarter);
+                    if (activate) preview.Settle=0;
+                    else if (snap) preview.Settle=.11f;
+                    if (changed || preview.Motion.Moving || preview.Settle>0)
+                    {
+                        // The placement root stays at the order, including on the click frame.
+                        ref var motion=ref preview.Motion;
+                        motion.Follow(point,yaw,dt,activate);
+                        var visual=preview.Visual;
+                        var scale=preview.Scale;
+                        if (!snap) preview.Settle=Mathf.Max(0,preview.Settle-dt);
+                        scale.y*=1+.035f*Mathf.SmoothStep(0,1,preview.Settle/.11f);
+                        visual.localScale=scale;
+                        if (motion.Moving)
+                            visual.SetPositionAndRotation(motion.Point.World(game.Map.Natural(motion.Point)),Quaternion.Euler(0,motion.Yaw,0));
+                        else visual.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
+                        if (post) SeatPost(visual);
+                    }
+                }
+                preview.Placement=placement;
+                Tint(preview,allowed,locked,activate,dt);
                 Debug.Assert(!activate || preview.Body.position.Ground()==point &&
                     preview.Body.forward==turn*Vector3.forward && preview.Valid==allowed);
             }
@@ -3321,6 +3366,12 @@ namespace Siltline
                 if (!ghosts.TryGetValue(plan.Model,out ghost))
                 {
                     ghost = Translucent(plan.Model);
+                    // The child can glide without displacing the surveyed footprint.
+                    ghost.Visual=ghost.Body;
+                    ghost.Scale=ghost.Visual.localScale;
+                    ghost.Body=new GameObject(plan.Model).transform;
+                    ghost.Body.SetParent(root,false);
+                    ghost.Visual.SetParent(ghost.Body,false);
                     foreach (var r in ghost.Parts) if (Stage(r.name)) r.enabled = false;
                     ghosts.Add(plan.Model,ghost);
                 }
@@ -3335,11 +3386,34 @@ namespace Siltline
             activePieces=count;
         }
 
+        // Vehicle arrival indicators retain their immediate order verdict.
         void Tint(Preview preview,bool valid)
         {
             if (preview.Valid == valid) return;
             preview.Valid=valid;
-            ghostTint.SetColor("_BaseColor",valid ? new Color(.32f,.99f,.72f,.51f) : new Color(1,.29f,.19f,.51f));
+            PaintPreview(preview,valid ? new Color(.32f,.99f,.72f,.51f) : new Color(1,.29f,.19f,.51f));
+        }
+
+        void Tint(Preview preview,bool valid,bool locked,bool activate,float dt)
+        {
+            if (!activate && preview.Valid==valid && preview.Locked==locked && preview.Fade>=1) return;
+            if (activate || preview.Valid!=valid || preview.Locked!=locked)
+            {
+                preview.Valid=valid;
+                preview.Locked=locked;
+                preview.From=preview.Paint;
+                preview.Fade=activate ? 1 : 0;
+            }
+            var target=!valid ? new Color(.90f,.36f,.30f,.55f) :
+                locked ? new Color(.39f,.79f,.59f,.57f) : new Color(.84f,.87f,.69f,.53f);
+            preview.Fade=Mathf.Min(1,preview.Fade+dt/.09f);
+            preview.Paint=Color.Lerp(preview.From,target,Mathf.SmoothStep(0,1,preview.Fade));
+            PaintPreview(preview,preview.Paint);
+        }
+
+        void PaintPreview(Preview preview,Color color)
+        {
+            ghostTint.SetColor("_BaseColor",color);
             ghostTint.SetTexture(WearMap,Texture2D.whiteTexture);
             ghostTint.SetTexture(WearNormal,Texture2D.normalTexture);
             foreach (var r in preview.Parts) r.SetPropertyBlock(ghostTint);

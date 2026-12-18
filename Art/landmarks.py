@@ -5,7 +5,7 @@ from random import Random
 import numpy as np
 
 from district import Building, ORIGIN, box, canvas, porch_light
-from interior import UPPER, solid
+from interior import Room, UPPER, solid
 from mesh import rotation
 
 
@@ -309,6 +309,43 @@ def salt_bench(m):
         jar(m,(i-1)*.62,0,-.43,.83-i*.114,"clay" if i!=1 else "bag")
 
 
+def court_wall(m,long=False):
+    # The tall return screens the approach. The low end covers a crouched
+    # soldier but leaves the lane open at standing rifle height.
+    end,z,back=(3.6,1.04,-1.66) if long else (1.9,.44,-.94)
+    x=.43-end
+    m.wall_path=[(x,back-.46),(x,z),(end,z)]
+    m.block((0,.15,z),(2*end,.74,.72),"brick",.06)
+    m.block(((x+.27)/2,1.34,z),(.27-x,1.64,.51),"plaster")
+    m.block(((x+.27)/2,2.22,z),(.27-x,.12,.65),"brick",.04,top="cream")
+    m.block(((end+.27)/2,.733,z),(end-.27,.426,.52),"plaster")
+    m.block(((end+.27)/2,1.013,z),(end-.27,.134,.64),"clay",.04)
+    m.block((x,.744,(back+z)/2),(.58,1.86,z-back),"plaster")
+    m.block((x,1.742,(back+z)/2),(.68,.136,z-back),"brick")
+    for u,v,h in ((x,z,2.35),(.27,z,2.31),(x,back,1.86)):
+        m.block((u,h/2-.1,v),(.58,h+.2,.82),"cream",.056)
+        m.block((u,h+.069,v),(.68,.138,.92),"crete",.076)
+    for i in range(-1,2):
+        m.block(((x+.27)/2+.34*i,1.83,z),(.14,.14,.56),"brick",rot=rotation(z=45))
+    if long:
+        m.block((end-.32,.52,z),(.61,1.26,.76),"brick",.032,top="cream")
+        for i in range(6):
+            m.block((x+.56+i*.47,1.12,z),(.39,.19,.532),"clay")
+
+
+def kiln_stack(m):
+    # Bonded courses of drying brick, stepped down at the loading end.
+    for i in range(4):
+        bottom=.55*i
+        for j in range(3 if i<2 else 2):
+            z=.073*((i+j)%3-1)
+            x=1.12*(j-1)+(.043 if i%2 else -.043)
+            m.block((x,bottom+.25,z),(1.116,.52,2.17-.14*i),"brick",.042,top="clay")
+        if i==3: break
+        for z in (-.62,.62):
+            m.block((0 if i==0 else -.56,bottom+.53,z),(3.46 if i==0 else 2.34,.04,.19),"log")
+
+
 # Enterable bazaar buildings. streets.py owns the wall openings, stair and
 # cutaway meshes. Each arch springs between two adjacent firing positions.
 def arch(m,x,y,z,width,rise,tile):
@@ -327,23 +364,26 @@ def arch(m,x,y,z,width,rise,tile):
 
 def trim(m,p,damaged):
     hall=p.lot=="Hangar"
-    span=p.front
+    # Add bays on wide facades. Door, windows and individual arches stay at street scale.
+    wings=max(1,round(p.front/3))
+    span=p.front/wings
     spring,rise=(2.34,1.11) if p.sliding else (2.05,.71)
     beam=spring+rise+.17
     # Terrace masonry must stay within the narrower 10 cm sight margin.
     z=-p.z+(.07 if p.terrace else -.91 if hall else -.18)
     depth=1.32 if hall else 1.06
     tile="cream" if p.wall=="plaster" else "plaster"
-    for i in (-1,0,1):
-        if damaged and i>0: continue
+    for i in range(-wings,wings+1):
+        if damaged and i==wings: continue
         x=i*span
         arch(m,x,spring,z,span-.31,rise,tile)
         m.block((x,beam+.058,(z-p.z)/2-.09),(span,.116,-p.z-z+.44),"timber",top="brick")
         if i or not hall:
-            shade(m,x,beam+.148,z-.15,span-.022,depth,"red" if i else "straw",.41)
-    for i in (-1.5,-.5,.5,1.5):
-        if damaged and i>1: continue
-        x=span*i
+            cloth="fabric" if wings==2 and abs(i)==1 else "red" if i else "straw"
+            shade(m,x,beam+.148,z-.15,span-.022,depth,cloth,.41)
+    for i in range(-wings-1,wings+1):
+        if damaged and i==wings: continue
+        x=span*(i+.5)
         solid(m,(x,(beam-.16)/2,z),(.31,beam+.16,.34),tile)
         m.block((x,.188,z),(.423,.46,.433),"brick",.049)
         m.block((x,spring-.099,z),(.435,.198,.426),"plaster",.046)
@@ -353,7 +393,7 @@ def trim(m,p,damaged):
         m.block((s*p.x,.54,loss/2),(.086,.27,2*p.z-loss),"brick")
         m.block((s*p.x,p.split-.12 if p.upper else p.top-.18,loss/2),(.119,.165,2*p.z-.36-loss),"timber")
         # A second row of stalls faces the service court. Leave the rear breach clear.
-        x=s*span
+        x=s*p.front
         shade(m,x,3.03,p.z,2.39,-1.12,"fabric" if p.sliding else "straw",.28)
         for j in (-1,1):
             u=x+j*1.12
@@ -363,6 +403,20 @@ def trim(m,p,damaged):
             for end in (-1,1):
                 if loss and end<0: continue
                 m.block((s*(p.x+.12),2.56,end*bay*p.z),(.39,.14,1.47),"timber")
+        if wings>1:
+            # Deep returns at the corners and between the four side sashes.
+            h=(p.split if p.upper else p.top)-.04
+            for i in range(-2,3):
+                if loss and i==-2: continue
+                at=(s*(p.x-.052),h/2,i*(p.z-.24)/2)
+                m.block(at,(.27,h,.42),"plaster")
+                m.block((at[0],.48,at[2]),(.303,.96,.53),"crete")
+            if p.name=="DryingHall":
+                for i in range(-2,3):
+                    if damaged and i>0 and s<0: continue
+                    m.block((i*span,4.54,s*(p.z+.04)),(1.83,.96,.094),"night")
+                    for j in range(-2,3):
+                        m.block((i*span,4.54+j*.183,s*(p.z+.14)),(1.98,.085,.23),"wood",rot=rotation(s*22))
     if not damaged:
         m.block((0,2.77,p.z+.06),(.98,.135,.22),"log")
         for w,h,v,tile in ((.96,1.98,.05,"rug"),(.82,1.8,.069,"straw"),(.68,1.68,.086,"red")):
@@ -380,10 +434,11 @@ def upper(m,p,damaged):
                 m.block((x+j*.79,h,-p.z-.153),(.396,.067,.058),"log")
         m.block((x,5.468,-p.z-.27),(2.29,.114,.72),"timber")
         m.block((x,4.04,-p.z-.192),(2.19,.144,.49),"brick")
+    beams=max(7,round(p.x/.72))
     for side in (-1,1):
-        for i in range(-6,7):
-            if damaged and side<0 and i>3: continue
-            m.block((p.x*i/7,5.6,side*(p.z+.118)),(.14,.166,.584),"log")
+        for i in range(1-beams,beams):
+            if damaged and side<0 and i>beams-4: continue
+            m.block((p.x*i/beams,5.6,side*(p.z+.118)),(.14,.166,.584),"log")
         for bay in p.bays:
             for end in (-1,1):
                 m.block((side*(p.x+.174),5.466,end*bay*p.z),(.51,.126,1.52),"timber")
@@ -394,18 +449,20 @@ def upper(m,p,damaged):
         m.block((0,4.44+i*.484,-p.z-.083),(.33,.33,.024),"cream",rot=rotation(z=45))
 
 
-def cupola(m,x,y,z,r,h,tile):
+def cupola(m,x,y,z,r,h,tile,parapet=.9):
     # Fluted masonry over a ventilated drum, with a finial at the crown.
     m.pipe((x,y,z),(x,y+h*.27,z),r*.96,"brick",n=16)
     m.pipe((x,y+h*.21,z),(x,y+h*.28,z),r*1.026,"straw",n=16)
     profile=[(.27,1),(.46,.966),(.63,.82),(.78,.56),(.89,.24),(.91,.065)]
     m.lathe((x,y,z),(x,y+h,z),[(a,b*r) for a,b in profile],tile,24)
-    # Crossed courses follow the narrowing dome above the common parapet.
+    # Only the raised dome needs a course across the exposed drum.
+    spans=((.95,.34),(.7,.7),(.34,.95)) if not parapet else ((.9,.46),(.46,.9))
     for (a,b),(c,d) in zip(profile,profile[1:]):
-        low=y+.9 if a==profile[0][0] else max(y+a*h,y+.9)
+        low=y+parapet if a==profile[0][0] else y+max(a*h,parapet)
         if low>=y+c*h: continue
         radius=r*(b+d)*.5
-        for u,v in ((radius*.9,radius*.46),(radius*.46,radius*.9)):
+        for w,l in spans:
+            u,v=radius*w,radius*l
             m.partitions.append(((x-u,low,z-v),(x+u,y+c*h,z+v)))
     for i in range(12):
         u,v=cos(i*pi/6),sin(i*pi/6)
@@ -414,8 +471,75 @@ def cupola(m,x,y,z,r,h,tile):
     m.pipe((x,y+.9*h,z),(x,y+h,z),r*.098,"straw",tip=.022,n=8)
 
 
+def exchange_roof(m,p,y):
+    # A raised crossing between two wind towers. The drum, shafts and caps
+    # go into the same masonry survey as the ribs of the bazaar dome.
+    solid(m,(0,y+.93,0),(8.42,1.86,8.42),"plaster")
+    solid(m,(0,y+1.95,0),(8.81,.18,8.81),"brick")
+    cupola(m,0,y+2.04,0,4.04,p.height-y-2.04,"roof",parapet=0)
+    for s in (-1,1):
+        x,z=s*(p.x-1.89),1.86-p.z
+        top=p.height-1.68
+        solid(m,(x,(y+top-.4)/2,z),(2.42,top-y-.4,2.42),"plaster")
+        for h,width,tile in ((top-3.23,2.72,"brick"),(top-.3,2.68,"timber"),(top-.1,2.94,"cream")):
+            solid(m,(x,h,z),(width,.2,width),tile)
+        for t in (-1,1):
+            for i in (-1,0,1):
+                m.block((x+i*.69,top-1.71,z+t*1.211),(.49,2.39,.035),"night")
+                m.block((x+t*1.211,top-1.71,z+i*.69),(.035,2.39,.49),"night")
+        for j in range(-4,5):
+            m.block((j*.889,y+1.34,s*4.21),(.58,.76,.047),"vent")
+            m.block((s*4.21,y+1.34,j*.889),(.047,.76,.58),"vent")
+        for at in (0,3.64):
+            cupola(m,x,y,at,1.525,2.39,"cream")
+
+
+def vaults(m,p,y):
+    # Three vented drying aisles. Each narrowing course follows the same
+    # arch in the roof mesh and the collision survey.
+    depth=p.z-.42
+    for i in (-1,0,1):
+        x=i*(2*p.x-.64)/3
+        radius=(p.x-.62)/3
+        crown=p.height-.94-abs(i)*.68
+        spring=y+.53
+        section=[(spring+(crown-spring)*sin(j*pi/16),max(.46,radius*cos(j*pi/16))) for j in range(9)]
+        m.hull([(h,2*r,2*depth,0,x,0) for h,r in [(y,radius)]+section],"clay" if i else "plaster")
+        for (lo,a),(hi,b) in zip(section,section[1:]):
+            r=(a+b)/2
+            m.partitions.append(((x-r,lo,-depth),(x+r,hi,depth)))
+        for j in range(-3,4):
+            z=j*(depth-.07)/3
+            arc=[(x-r,h,z) for h,r in section]+[(x+r,h,z) for h,r in reversed(section)]
+            m.tube(arc,.067,"cream" if i else "brick",5)
+        # Louvred ridge over each steam vent.
+        length=depth*1.54
+        solid(m,(x,crown+.35,0),(.78,.7,length),"vent")
+        solid(m,(x,crown+.82,0),(1.31,.24,length+.45),"roof")
+        for j in range(-6,7):
+            m.block((x,crown+.38,j*length/12),(.874,.716,.103),"timber")
+        for s in (-1,1):
+            m.pipe((x,spring+.69,s*depth),(x,spring+.69,s*(depth+.12)),.47,"cream",cap="trim",n=12)
+            for j in (-1,0,1):
+                m.block((x+j*.21,spring+.69,s*(depth+.137)),(.049,.87,.07),"timber")
+
+
 def roof(m,p,damaged):
     if p.terrace:
+        if p.name=="CustomsHouse":
+            # Both shade frames stand well back from the stair and watch posts.
+            for s in (-1,1):
+                x,z=s*(p.x-2.72),p.z-1.27
+                for u in (-1.65,1.65):
+                    for v in (0,-2.48):
+                        h=p.deck+.46 if damaged else p.height+.13*v
+                        m.pipe((x+u,p.deck,z+v),(x+u,h,z+v),.081,"log",n=6)
+                if not damaged:
+                    m.block((x,p.height-.06,z),(3.68,.12,.13),"wood")
+                    shade(m,x,p.height,z,3.64,2.48,"rug" if s>0 else "fabric",.32)
+                for j in (-1,0,1):
+                    m.block((x+j*.88,p.deck+.355,z-.63),(.81,.71,.89),"crate")
+            return
         # Shade the rear service corner, away from the stair and four roof posts.
         for x in (1.06,3.13):
             for z in (1,2.81):
@@ -440,11 +564,28 @@ def roof(m,p,damaged):
             m.block((s*(p.x-.23),y+.472,t*(p.z-.23)),(.53,.947,.53),"plaster",.047,top="cream")
     if damaged:
         rng=Random(sum(map(ord,p.name)))
+        if p.name=="SaltExchange":
+            for s in (-1,1):
+                m.block((s*(p.x-1.89),y+.34,1.86-p.z),(2.42,.68,2.42),"plaster",.14,top="brick")
+            # The fallen ribs leave a broken ring below the surviving parapet.
+            for i in range(20):
+                if i in (3,4,8,14,15,16): continue
+                a=i*pi/10
+                h=rng.uniform(.19,.73)
+                m.block((3.66*cos(a),y+h/2,3.66*sin(a)),(.48,h,1.14),"brick",.06,
+                        rot=rotation(y=-18*i),top="crete")
+        elif p.name=="DryingHall":
+            for i in (-3,-1,1,3):
+                m.block((i*(2*p.x-.64)/6,y+.28,.34*i),(.39,.56,p.z*1.46),"brick",top="plaster")
         for i in (-1,0,1):
             m.block((i*.83,y+.116,.26*i),(.18,.23,p.z*1.38),"log",rot=rotation(y=rng.randrange(-45,45)))
-        for i in range(19):
+        for i in range(max(19,round(.8*p.x*p.z))):
             m.block((rng.uniform(-p.x+.8,p.x-.8),y+.128,rng.uniform(-p.z+.8,p.z-.8)),
                     (.536,.238,.368),("brick","plaster","cream")[i%3],rot=rotation(14,37*i))
+    elif p.name=="SaltExchange":
+        exchange_roof(m,p,y)
+    elif p.name=="DryingHall":
+        vaults(m,p,y)
     elif p.name=="GrandBazaar":
         cupola(m,0,y,0,2.96,p.height-y,"red")
         for s in (-1,1):
@@ -476,7 +617,51 @@ def detail(m,p):
 
 def furnish(m,p,level):
     y=UPPER if level else p.floor
+    # Keep the perimeter route, stair hall and door clear on both floors.
+    a,b=p.x-1.44,p.z-1.46
+    room=Room(m,(),level,y,(-a,-b,a,b),(0,-p.z),[((-.84,-b,.84,b),"aisle")])
+    rng=Random(sum(map(ord,p.name))+level)
     for s in (-1,1):
+        if p.name=="DryingHall":
+            x=s*(2*p.x-.64)/6
+            for i in range(-2,3):
+                z=i*(b-.9)/2
+                room.claim((x-.2,z-.2,x+.2,z+.2),"vault pier")
+                solid(m,(x,(p.top+y)/2,z),(.39,p.top-y,.39),"plaster")
+                if not i: continue
+                rack=x+s*1.81
+                room.claim((rack-1.03,z-.86,rack+1.03,z+.86),"drying rack")
+                for j in range(3):
+                    m.block((x+s*(1.19+j*.62),y+.38,z),(.58,.76,1.49),"crate")
+                m.block((rack,y+.82,z),(2.06,.12,1.72),"wood")
+                for j in (-1,0,1):
+                    jar(m,rack+j*.67,y+.88,z,rng.uniform(.6,.88),"bag" if i%2 else "clay")
+            room.barrels((rack-1,-.31,rack+1,.31),"wood")
+            continue
+        if p.name in ("SaltExchange","CustomsHouse"):
+            # Counting desks between the pillars, freight below, ledgers above.
+            x=s*p.x*.48
+            room.rug((x-1.46,-b+.14,x+1.46,b-.14),"fabric" if p.terrace else "rug")
+            for i in (-1,0,1):
+                z=i*(p.z-2.13)
+                head=p.top if level else p.split
+                room.claim((x-.32,z-.32,x+.32,z+.32),"column")
+                solid(m,(x,(y+head)/2,z),(.44,head-y,.44),"brick")
+                m.block((x,y+.15,z),(.64,.3,.64),"crete")
+                m.block((x,head-.186,z),(.76,.37,.76),"wood")
+            for j in (-1,1):
+                z=j*(p.z-2.13)/2
+                room.cabinet((x-.48,z-1.26,x+.48,z+1.26),.8,"timber","plank")
+                room.chair(x-s*.96,z,"+x" if s>0 else "-x")
+                for k,tile in enumerate(("canvas","rug","cream"),-1):
+                    m.pipe((x-.36,y+.991,z+k*.71),(x+.36,y+.991,z+k*.71),.15,tile,cap="wood",n=8)
+            u=s*(a-.86)
+            if level:
+                room.shelves((u-.27,-1.2,u+.27,1.2),1.47,rng,3)
+            else:
+                room.crates((u-.73,-1.28,u+.73,-.43),rng)
+                room.sacks((u-.31,.24,u+.31,1.87),rng)
+            continue
         x=s*p.x*.425
         m.block((x,y+.421,0),(.92,.842,2.38),"timber",top="plank")
         for i in range(-1,2):
@@ -601,7 +786,8 @@ def models():
     glasshouse(m.joint("Glasshouse",ORIGIN),m.joint("Panes",ORIGIN))
     for name,build in (("Granary",grain_store),("Market",market),("ClockHall",clock_hall),
                        ("SpiceStall",lambda part: stall(part,False)),("RugStall",lambda part: stall(part,True)),
-                       ("SaltBench",salt_bench),
+                       ("SaltBench",salt_bench),("CourtWall",court_wall),
+                       ("YardWall",lambda part: court_wall(part,True)),("KilnStack",kiln_stack),
                        ("Swan",swan)):
         build(m.joint(name,ORIGIN))
     yield m

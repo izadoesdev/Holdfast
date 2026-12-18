@@ -23,6 +23,7 @@ namespace Siltline
         public string name = null;
         public float[] intact = null, damaged = null, floors = null, rooms = null, bags = null, boards = null;
         public int[] vertices = null, faces = null, impact = null;
+        public Vector2[] wallPath = null;
     }
 
     // The art bake puts neighbouring triangles together. All instances of
@@ -33,11 +34,13 @@ namespace Siltline
         internal readonly (Vector3 a,Vector3 b,Vector3 c,Vector3 normal)[] Triangles;
         internal readonly Vector3 Low,High;
         internal readonly CoverMesh Shell;
+        internal readonly Vector2[] WallPath;
         readonly int[] impact;
         internal CoverMaterial Material(int face) => impact==null ? CoverMaterial.None : (CoverMaterial)impact[face];
 
         internal CoverMesh(Masonry model,CoverMesh shell=null)
         {
+            WallPath=model.wallPath;
             var v=model.vertices;
             Vector3 Vertex(int i)
             {

@@ -8472,6 +8472,18 @@ namespace Siltline
                     game.HasRally && game.Rally==rally && hud.Inset==0 ? null : "Base inspection changed deployment");
                 if (site!=depot)
                 {
+                    if (site==forward)
+                    {
+                        var previous=f.Queue[^1];
+                        int count=f.Queue.Count, people=f.Personnel;
+                        float balance=f.Supplies;
+                        yield return Click(mouse,hud.ControlCenter(Action.AddSupplyTruck,id));
+                        Require(f.Queue.Count==count+1 && f.Queue[^1].Source==home && f.Queue[^1].Destination==forward &&
+                            f.Depot==depot && game.HasRally && game.Rally==rally ? null : "Supplying a base changed deployment or missed its route");
+                        yield return CancelRow(Action.AddSupplyTruck,id);
+                        Require(f.Queue.Count==count && f.Queue[^1]==previous && f.Supplies==balance && f.Personnel==people ?
+                            null : "Supply refund cancelled a manual truck or kept its cost");
+                    }
                     yield return Click(mouse,hud.ControlCenter(Action.Muster,id));
                     Require(f.Depot==site && !game.HasRally ? null : "Explicit muster did not switch the base and clear rally");
                 }
@@ -8525,11 +8537,12 @@ namespace Siltline
             Point(mouse,new Vector2(8,24));
             yield return null;
             Save(lens,target,"SitePaused");
-            Require(!hud.HasPanelControl(Action.SupplyPost,siteId) &&
+            Require(!hud.HasPanelControl(Action.SupplyPost,siteId) && !hud.HasPanelControl(Action.AddSupplyTruck,siteId) &&
                 hud.HasPanelControl(Action.MapLayer,(int)MapLayer.Supply) ?
                 null : "Paused road still offers dispatch or hides the supply map");
             yield return Click(mouse,hud.ControlCenter(Action.Route,siteId));
-            Require(forward.Priority==Urgency.Normal && hud.HasPanelControl(Action.SupplyPost,siteId) ?
+            Require(forward.Priority==Urgency.Normal && hud.HasPanelControl(Action.SupplyPost,siteId) &&
+                hud.HasPanelControl(Action.AddSupplyTruck,siteId) ?
                 null : "Resuming the road did not restore dispatch");
             yield return Click(mouse,hud.ControlCenter(Action.Buy,truck));
             var other=f.Queue[^1];

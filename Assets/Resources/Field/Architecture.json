@@ -20,6 +20,9 @@
     { "name": "GrandBazaar", "label": "Grand bazaar", "family": "bazaar", "lot": "Hangar", "x": 5.16, "z": 4.04, "top": 5.75, "height": 9.86, "wall": "plaster", "upper": true, "display": 1.84 },
     { "name": "Caravanserai", "label": "Caravanserai", "family": "bazaar", "lot": "Hangar", "x": 5.1, "z": 4.14, "top": 4.12, "height": 7.38, "wall": "cream", "sliding": true, "display": 1.66 },
     { "name": "MerchantHouse", "label": "Merchant’s house", "family": "bazaar", "lot": "Mill", "x": 3.78, "z": 3.26, "top": 5.75, "height": 8.14, "wall": "cream", "upper": true, "terrace": true },
-    { "name": "SaltArcade", "label": "Salt arcade", "family": "bazaar", "lot": "Farm", "x": 3.58, "z": 3.12, "top": 3.56, "height": 5.18, "wall": "plaster", "display": 1.52 }
+    { "name": "SaltArcade", "label": "Salt arcade", "family": "bazaar", "lot": "Farm", "x": 3.58, "z": 3.12, "top": 3.56, "height": 5.18, "wall": "plaster", "display": 1.52 },
+    { "name": "SaltExchange", "label": "Salt exchange", "family": "bazaar", "lot": "Hangar", "x": 9.1, "z": 6.35, "top": 5.75, "height": 14.4, "wall": "cream", "upper": true, "display": 1.96 },
+    { "name": "DryingHall", "label": "Drying hall", "family": "bazaar", "lot": "Hangar", "x": 8.5, "z": 7.4, "top": 5.45, "height": 9.25, "wall": "brick", "sliding": true, "display": 1.64 },
+    { "name": "CustomsHouse", "label": "Customs house", "family": "bazaar", "lot": "Hangar", "x": 8, "z": 6, "top": 5.75, "height": 8.38, "wall": "plaster", "upper": true, "terrace": true, "display": 1.72 }
   ]
 }

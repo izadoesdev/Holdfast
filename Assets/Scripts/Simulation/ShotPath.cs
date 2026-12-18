@@ -486,7 +486,16 @@ namespace Siltline
                 {
                     // The slits recess into the earth return in Art/works.py.
                     float k=Blueprint.ModelScale(b.Model), back=BunkerBack*k, face=BunkerFace*k;
-                    if (Box(b,-h.x,-1,-h.y,h.x,top,back) ||
+                    float rear=-h.y;
+                    if (b.LinkedEntrance)
+                    {
+                        // Recess only the rear doorway. Keep a solid return behind the firing ports.
+                        float jamb=.54f*k, throat=rear+.45f;
+                        if (Box(b,-h.x,-1,rear,-jamb,top,throat) || Box(b,jamb,-1,rear,h.x,top,throat) ||
+                            Box(b,-jamb,.923f,rear,jamb,top,throat)) return;
+                        rear=throat;
+                    }
+                    if (Box(b,-h.x,-1,rear,h.x,top,back) ||
                         Box(b,-h.x,-1,back,h.x,.68f,face) ||
                         Box(b,-h.x,.88f,back,h.x,top,face)) return;
                     float left=-h.x;

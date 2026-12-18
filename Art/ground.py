@@ -888,7 +888,7 @@ def farmyards(props,n,home=HOME,routes=ROADS,bridges=BRIDGES,channel=river):
         r=prop["radius"]
         pad.polygon(pixels([center+r*(a*side+b*front) for a,b in
                      [(-1,-1),(1,-1),(1.1,.91),(.48,1.55),(-.61,1.5),(-1.1,.84)]]),215)
-        if name in ("Cistern","Ruin"): continue
+        if name in ("Cistern","Ruin") or prop.get("variety") in ("CourtWall","YardWall","KilnStack"): continue
         door=center+front*r
         delta=roads-door
         # Never cut back through the facade to reach a closer road behind it.

@@ -583,6 +583,29 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(clip); }
         }
 
+        static void PlacementSounds()
+        {
+            double snap=0,turn=0;
+            Check(FieldAudio.Detent(1,ref snap) && !FieldAudio.Detent(1.02,ref snap) &&
+                FieldAudio.Detent(1.02,ref turn) && !FieldAudio.Detent(1.06,ref turn) &&
+                FieldAudio.Detent(1.13,ref snap),"a noisy edge chattered, swallowed a turn or never rearmed");
+            foreach (FoleyTone tone in Enum.GetValues(typeof(FoleyTone)))
+            {
+                if (tone<FoleyTone.Tab) continue;
+                var clip=FieldFoley.Make(tone);
+                try
+                {
+                    var pcm=new float[clip.samples];
+                    Check(clip.GetData(pcm,0),"unreadable "+tone);
+                    float peak=0;
+                    foreach (float s in pcm) peak=Mathf.Max(peak,Mathf.Abs(s));
+                    Check(peak>.02f && peak<1 && pcm[0]==0 && Mathf.Abs(pcm[^1])<.001f,
+                        tone+" clipped, fell silent or lost its fade");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(clip); }
+            }
+        }
+
         static void WaterLoop(AudioClip clip)
         {
             try
@@ -696,6 +719,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            PlacementSounds();
             // FieldAudio decodes every clip at startup. Numbered takes are checked separately.
             var loops=VehicleLibrary.Field.SelectMany(v=>new[]{v.Engine,v.RunningGear}).ToHashSet();
             loops.UnionWith(new[]{"Fire","Hydraulic","Turret"});

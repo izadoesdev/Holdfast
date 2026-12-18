@@ -10,6 +10,41 @@ namespace Siltline
     // A round leaving the field through open air has no landing effect.
     public enum Strike { Ground, Wall, Person, Armor, Pass }
 
+    internal enum FireMode : byte { Measured, Single, FollowUp, Rapid, Dump, Grazing, Suppress }
+
+    // The load is part of personal Ammo. A shared belt limits barrel use,
+    // while each crew member still pays for their own rounds.
+    internal struct Magazine
+    {
+        internal int Loaded, ReloadUntil;
+        internal FireMode Mode;
+        internal int Fired;
+        internal float Accuracy => Mode==FireMode.Dump && Fired>3 ? 1/(1+.32f*(Fired-3)) : 1;
+
+        internal static (int capacity,int swap) Size(Role role,bool gun) =>
+            gun ? (60,100) : role is Role.Sniper or Role.Scout ? (10,60) : (30,48);
+
+        internal int Reload(int tick,int swap,bool dry)
+        {
+            Loaded=0;
+            ReloadUntil=dry ? -1 : tick+swap;
+            return tick+swap;
+        }
+
+        internal void Advance(int tick,int stock,Role role,bool gun)
+        {
+            // A mortar mission or a different post can also draw from this stock.
+            if (Loaded>stock) Loaded=stock;
+            if (Loaded>0) return;
+            var (capacity,swap)=Size(role,gun);
+            if (stock==0) { ReloadUntil=-1; return; }
+            if (ReloadUntil<0) ReloadUntil=tick+swap;
+            if (tick<ReloadUntil) return;
+            Loaded=Mathf.Min(capacity,stock);
+            ReloadUntil=0;
+        }
+    }
+
     // The core knocks people off their feet. Fragments and pressure travel
     // farther. Heavier rounds hit harder close in without extending the
     // fragment envelope beyond the air strike's friendly clearance.
@@ -565,6 +600,102 @@ namespace Siltline
         internal static int BurstPause(int pause,float distance,float roll) =>
             (int)((pause+(int)(roll*PauseVariation))*(1+Mathf.Max(0,distance-30)/50));
 
+        internal Magazine PersonalFeed, PostBelt;
+        ref Magazine Feed
+        {
+            get
+            {
+                if (Emplacement is { } mount) return ref mount.GunBelt;
+                if (Gunner && MemberRole!=Role.Guard) return ref PostBelt;
+                return ref PersonalFeed;
+            }
+        }
+
+        internal void AdvanceReload(int tick)
+        {
+            if (Burst>0 && tick>=FireUntil) BreakBurst(tick);
+            if (PersonalFeed.ReloadUntil!=0 || PersonalFeed.Loaded>Ammo || MemberRole==Role.Mortar && Ammo==0)
+                PersonalFeed.Advance(tick,Ammo,MemberRole,MemberRole==Role.Guard);
+            if (PostBelt.ReloadUntil!=0 || PostBelt.Loaded>Ammo) PostBelt.Advance(tick,Ammo,MemberRole,true);
+            if (Emplacement is { } mount && mount.GunBelt.ReloadUntil!=0)
+                mount.GunBelt.Advance(tick,mount.GunStock,MemberRole,true);
+        }
+
+        FireMode SelectFire(Person enemy,int tick,float distance,bool gun,bool suppressing)
+        {
+            if (suppressing) return FireMode.Suppress;
+            bool moving=enemy.Velocity.sqrMagnitude>.25f;
+            if (gun) return distance>45 && moving ? FireMode.Grazing : FireMode.Measured;
+            if (Ammo<Refill) return FireMode.Single;
+            if (MemberRole is Role.Sniper or Role.Scout)
+                return distance<18 ? FireMode.FollowUp : FireMode.Measured;
+            bool covered=enemy.AtPost || enemy.InTrench || enemy.Sheltered || enemy.Stance==Stance.Prone;
+            bool careful=Temper==Disposition.Careful;
+            bool alarmed=tick<glanceUntil || Strain>=.4f && !Pinned;
+            if (distance<18 || distance<=24 && (alarmed || Temper==Disposition.Impulsive || enemy.InTrench || enemy.AtPost))
+                return FireMode.Dump;
+            if (covered && (careful || Experience>=Profile.Grades[2].xp) || distance>60 && careful)
+                return FireMode.Single;
+            if (distance<=45 && !careful &&
+                (moving || enemy.Exposed || !covered && (tick<enemy.FireUntil || Temper==Disposition.Impulsive)))
+                return FireMode.Rapid;
+            return FireMode.Measured;
+        }
+
+        internal FireMode Cycle(int tick,float distance,float roll,Person enemy,bool suppressing=false)
+        {
+            bool gun=MemberRole==Role.Guard || Gunner;
+            var mount=Emplacement;
+            int stock=mount?.GunStock ?? Ammo;
+            ref var feed=ref Feed;
+            var (capacity,swap)=Magazine.Size(MemberRole,gun);
+            if (feed.Loaded==0) feed.Loaded=Mathf.Min(capacity,stock+1);
+            int burst=mount?.GunBurst ?? Burst;
+            if (burst==0 || suppressing!=(feed.Mode==FireMode.Suppress))
+            {
+                feed.Mode=SelectFire(enemy,tick,distance,gun,suppressing);
+                feed.Fired=0;
+                if (mount==null) burst=0;
+            }
+            var (count,pause)=Cadence(MemberRole,gun,distance>45);
+            int interval=BurstInterval;
+            switch (feed.Mode)
+            {
+                case FireMode.Single: count=1; break;
+                case FireMode.FollowUp: count=2; interval=5; break;
+                case FireMode.Grazing: count=5; pause=42; break;
+                case FireMode.Rapid: count=3+(int)(roll*3); interval=2; pause=23; break;
+                case FireMode.Suppress: count=gun ? 12 : 5; interval=gun ? BurstInterval : 2; pause=24; break;
+                case FireMode.Dump:
+                    count=Strain>=.4f || Temper==Disposition.Impulsive ? feed.Loaded : 15;
+                    interval=2;
+                    break;
+            }
+            if (burst==0) burst=count;
+            ++feed.Fired;
+            feed.Loaded=Mathf.Min(feed.Loaded-1,stock);
+            burst=Mathf.Min(burst-1,feed.Loaded);
+            FireUntil=tick+FireGestureTicks;
+            NextRound=tick+(burst>0 ? interval : BurstPause(pause,distance,roll));
+            if (feed.Loaded==0 || burst==0 && feed.Mode==FireMode.Dump)
+                NextRound=Mathf.Max(NextRound,feed.Reload(tick,swap,stock==0));
+            if (mount!=null)
+            {
+                mount.GunBurst=burst;
+                mount.GunReadyAt=NextRound;
+            }
+            else Burst=burst;
+            return feed.Mode;
+        }
+
+        internal void BreakBurst(int tick)
+        {
+            // Losing sight after a long burst still costs a change. Keep unfired rounds.
+            if (Burst>0 && PersonalFeed.Mode==FireMode.Dump && PersonalFeed.Fired>=6)
+                NextRound=Mathf.Max(NextRound,PersonalFeed.Reload(tick,Magazine.Size(MemberRole,false).swap,Ammo==0));
+            Burst=PersonalFeed.Fired=PostBelt.Fired=0;
+        }
+
         internal bool SpendRound()
         {
             if (Ammo<=0) return false;
@@ -650,7 +781,7 @@ namespace Siltline
             if (Duty!=Duty.Moving || !OnMarch || InPassage || pendingFoot ||
                 Team.Overwatch || MovingAway(tick) || TrenchDuty) return false;
             if (tick<FireUntil || tick<ThrowUntil) return true;
-            if (!CanShoot || Ammo==0 || Pinned || tick+(Launcher ? KneelTicks : 4)<NextRound) return false;
+            if (!CanShoot || Ammo==0 || Pinned || tick+(Launcher ? KneelTicks : 4)<RoundAt) return false;
             if (tick<pauseUntil) return true;
             if (tick<moveUntil) return false;
             pauseUntil=tick+30;
@@ -692,9 +823,19 @@ namespace Siltline
                     (other.Position-Position).sqrMagnitude<16) other.StartleTick=tick;
         }
 
+        internal Structure Emplacement => OnGun && Gunner ? Building : null;
         internal Structure MountedNest => Building?.Model=="MGNest" && Gunner ? Building : null;
-        int RoundAt => MountedNest is { } nest ? Mathf.Max(NextRound,nest.GunReadyAt) : NextRound;
-        internal int ActiveBurst => MountedNest?.GunBurst ?? Burst;
+        int RoundAt
+        {
+            get
+            {
+                int reload=Feed.ReloadUntil;
+                // A dry soldier can still throw a grenade. New stock must wait for the change.
+                if (reload<0 && Ammo>0) return int.MaxValue;
+                return Mathf.Max(Mathf.Max(NextRound,reload),Emplacement?.GunReadyAt ?? 0);
+            }
+        }
+        internal int ActiveBurst => Emplacement?.GunBurst ?? Burst;
         internal bool Ready(int tick) => tick>=readyAt && tick>=RoundAt && tick>=ThrowUntil && tick>=DiveUntil;
         internal const float ArmorRadius=90;
         Vector2 armorAt;
@@ -736,15 +877,18 @@ namespace Siltline
             if (Team.ForcedTarget.HasValue) return false;
             if (Team.SuppressionOrdered) return true;
             if (!Team.CanSuppress || Pinned || !contact.Team.Stats.Human) return false;
-            if (ActiveBurst>0) return Suppressing(tick);
+            var mount=Emplacement;
+            bool continuing=(mount?.GunBurst ?? Burst)>0;
+            if (continuing && Feed.Mode!=FireMode.Suppress) return false;
 
             int pressured=0;
             foreach (var member in Team.People)
             {
-                if (member.Suppressing(tick)) return false;
+                if (member!=this && member.Suppressing(tick) && (mount==null || member.Emplacement!=mount)) return false;
                 if (member.UnderPressure) ++pressured;
             }
             if (!CanVolunteer(pressured)) return false;
+            if (continuing) return true;
 
             // Compare only people who could take this turn. Waiting on an unavailable
             // volunteer would leave a gap when the squad is short handed.
@@ -923,7 +1067,8 @@ namespace Siltline
                 }
                 else readyAt=Mathf.Min(readyAt,tick+delay);
             }
-            steadyTicks=Burst=0;
+            steadyTicks=0;
+            BreakBurst(tick);
             Target=target;
         }
 
@@ -1230,7 +1375,7 @@ namespace Siltline
             DiveGoal=end;
             DiveUntil=Mathf.Max(DiveUntil,tick+DiveTicks);
             NextRound=Mathf.Max(NextRound,DiveUntil+6);
-            Burst=0;
+            BreakBurst(tick);
             FireUntil=Mathf.Min(FireUntil,tick);
             Velocity=Vector2.zero;
             Stance=Stance.Prone;
@@ -1714,6 +1859,7 @@ namespace Siltline
             {
                 if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
                 if (p.Team.Stats==Profile.Runner) continue;
+                if (p.Team.Stats.Human) p.AdvanceReload(Ticks);
                 p.Cover(Ticks);
                 p.Track(Map,Ticks,this);
                 if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;
@@ -1726,6 +1872,11 @@ namespace Siltline
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
                 bool suppressing=p.ShouldSuppress(enemy,Ticks);
+                if (suppressing && p.Burst>0 && p.PersonalFeed.Mode==FireMode.Dump)
+                {
+                    p.BreakBurst(Ticks);
+                    if (!p.Ready(Ticks)) continue;
+                }
                 if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
@@ -1941,26 +2092,20 @@ namespace Siltline
             bool guard=p.MemberRole==Role.Guard || p.Gunner;
             bool sniper=p.MemberRole==Role.Sniper && !p.Gunner;
             bool scout=sniper || p.Team.Role==Role.Scout;
-            // Machine gunners fire long bursts close in and short ones at range.
-            var cadence=Person.Cadence(p.MemberRole,guard,distance>45);
-            var gun=p.Team.Vehicle?.Gun;
-            int burst=p.ActiveBurst;
-            if (burst==0) burst=launcher ? 1 : heavy ? gun.Burst : cadence.burst;
-            // Each burst at a distant target is aimed, so it comes more slowly.
-            int pause=Person.BurstPause(cadence.pause,distance,Roll());
-            // A refill starts a new burst, even when the old load ended partway through one.
-            burst=Mathf.Min(burst-1,p.Ammo);
-            p.NextRound=Ticks+(burst>0 ? (heavy ? gun.IntervalTicks : Person.BurstInterval) :
-                tank ? gun.ReloadTicks+(int)(Roll()*gun.ReloadSpread) : launcher ? 100 : pause);
-            if (p.MountedNest is { } mount)
+            float pauseRoll=Roll();
+            var mode=FireMode.Measured;
+            if (!heavy && !launcher) mode=p.Cycle(Ticks,distance,pauseRoll,enemy,suppressing);
+            else
             {
-                // A relief crew inherits the barrel's pause and burst, and brings its own aim and ammunition.
-                mount.GunBurst=burst;
-                mount.GunReadyAt=p.NextRound;
+                var gun=p.Team.Vehicle?.Gun;
+                if (p.Burst==0) p.Burst=launcher ? 1 : gun.Burst;
+                p.Burst=Mathf.Min(p.Burst-1,p.Ammo);
+                p.NextRound=Ticks+(p.Burst>0 ? gun.IntervalTicks :
+                    tank ? gun.ReloadTicks+(int)(Roll()*gun.ReloadSpread) : launcher ? 100 :
+                    Person.BurstPause(33,distance,pauseRoll));
             }
-            else p.Burst=burst;
             if (launcher) p.Launched(Ticks,enemy.Aperture);
-            else p.FireUntil=Ticks+Person.FireGestureTicks;
+            else if (heavy) p.FireUntil=Ticks+Person.FireGestureTicks;
             p.SuppressiveBurst=suppressing;
             if (suppressing) p.LastSuppression=Ticks;
             float chance;
@@ -2003,6 +2148,7 @@ namespace Siltline
             if (enemy.Stance==Stance.Prone) chance*=.51f;
             if (enemy.Velocity.sqrMagnitude>.25f || enemy.DiveUntil>Ticks) chance*=.8f;
             // The order trades accuracy for pressure but never grants immunity.
+            if (mode==FireMode.Dump) chance*=p.PersonalFeed.Accuracy;
             bool hit=Roll()<chance*(suppressing ? .2f : 1);
             var start=DirectPoint(p);
             var impact=DirectPoint(enemy);
@@ -2066,7 +2212,7 @@ namespace Siltline
                 QueueFlight(shot,enemy,wall,head,destination,intended,path.Time,p.Range,atWindow ? enemy.Building : null,p,recipient);
                 enemy.NoticeFire(Map,p,Ticks);
             }
-            else Impact(shot,recipient,wall,head,suppressing);
+            else Impact(shot,recipient,wall,head,mode);
             return shot;
         }
 
@@ -2142,8 +2288,9 @@ namespace Siltline
             round.wall=path.Wall ?? (strike==Strike.Person ? round.window : null);
         }
 
-        internal void Impact(in Shot shot,Person enemy,Structure wall,bool head,bool suppressing=false)
+        internal void Impact(in Shot shot,Person enemy,Structure wall,bool head,FireMode mode=FireMode.Measured)
         {
+            bool suppressing=mode==FireMode.Suppress;
             bool heavy=shot.Weapon is Weapon.Cannon or Weapon.Autocannon;
             var charge=shot.Charge;
             bool guard=shot.Weapon==Weapon.Machinegun, sniper=shot.Sniper;
@@ -2151,10 +2298,17 @@ namespace Siltline
             var from=shot.Muzzle.Ground();
             var aim=(impact.Ground()-from).normalized;
             bool hit=shot.Hit;
-            // Ordinary wall strikes chip the shell. A direct hit on an
-            // occupant does not also take a bite out of the structure.
-            if (!suppressing && wall!=null && (heavy || !hit))
-                Damage(wall,charge==BlastCharge.Tank ? .16f : heavy ? .049f : .0002f,impact.Ground());
+            // Only an explosive round damages the room on a clean hit through a window.
+            if (!suppressing && wall!=null && (charge!=null || !hit))
+            {
+                float damage=shot.Weapon switch
+                {
+                    Weapon.Cannon => charge==BlastCharge.Tank ? .16f : .049f,
+                    Weapon.Autocannon => .015f,
+                    _ => .0002f
+                };
+                Damage(wall,damage,impact.Ground());
+            }
             if (hit && enemy.Mobile && !enemy.Team.Isolated)
             {
                 bool hull=!enemy.Team.Stats.Human;
@@ -2184,7 +2338,7 @@ namespace Siltline
                 Explode(charge,impact,wall,hit ? enemy : null,shot.Muzzle,screen:enemy);
                 return;
             }
-            float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : .116f;
+            float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : mode==FireMode.Dump ? .19f : .116f;
             const float reach=4;
             // A near miss still affects the contact. Count it only once, even
             // when the contact also falls inside the impact area.
@@ -2234,21 +2388,35 @@ namespace Siltline
                     { cluster=true; break; }
                 if (!cluster) return false;
             }
-            foreach (var active in live)
-                if (active.round.Side==p.Team.Side && DistanceSquared(active.round.Landing.Ground(),at)<81) return false;
-            foreach (var mate in people)
-                if (mate.Team.Side==p.Team.Side && !mate.Team.Isolated && !mate.Team.Safe && !mate.Aboard &&
-                    DistanceSquared(mate.Position,at)<25) return false;
+            if (!Clear(at)) return false;
             float angle=Roll()*Mathf.PI*2;
             at=Map.Size.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
-            LaunchGrenade(p,enemy,at);
+            var round=GrenadeFlight(p,enemy,at,out var building);
+            // The arc can clip a wall or settle on a different floor after scatter.
+            if (!Clear(round.Landing.Ground())) return false;
+            LaunchGrenade(p,at,round,building);
             return true;
+
+            bool Clear(Vector2 point)
+            {
+                foreach (var active in live)
+                    if (active.round.Side==p.Team.Side && DistanceSquared(active.round.Landing.Ground(),point)<81) return false;
+                foreach (var mate in people)
+                    if (mate.Team.Side==p.Team.Side && !mate.Team.Isolated && !mate.Team.Safe && !mate.Aboard &&
+                        DistanceSquared(mate.Position,point)<25) return false;
+                return true;
+            }
         }
 
         internal void LaunchGrenade(Person p,Person enemy,Vector2 at)
         {
-            p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
             var round=GrenadeFlight(p,enemy,at,out var building);
+            LaunchGrenade(p,at,round,building);
+        }
+
+        void LaunchGrenade(Person p,Vector2 at,Grenade round,Structure building)
+        {
+            p.Team.NextAreaEvent=Ticks+400+KeyDelay(p);
             Witnesses spotted=default;
             foreach (var (side,picture) in pictures)
             {
@@ -2268,7 +2436,7 @@ namespace Siltline
             p.ThrowUntil=Ticks+Grenade.Flight;
             p.NextThrow=Ticks+260+p.Key%65;
             p.NextRound=Ticks+26;
-            p.Burst=0;
+            p.BreakBurst(Ticks);
         }
 
         internal Grenade GrenadeFlight(Person thrower,Person enemy,Vector2 at,out Structure building)
@@ -2358,7 +2526,7 @@ namespace Siltline
         internal void Blast(Grenade round,Structure building)
         {
             var at=round.Landing.Ground();
-            Damage(building,.045f,at);
+            Damage(building,.02f,at);
             if (building==null) DamageFreight(at);
             Explode(BlastCharge.Grenade,round.Landing,building);
         }
@@ -2413,13 +2581,15 @@ namespace Siltline
                 float body=floor+(!human ? 1.5f : p.Stance==Stance.Prone ? .37f : p.AtPost && !p.Ducked ? 1.02f : .8f);
                 // Use the same raised or resting torso as a direct shot across the trench lip.
                 if (human && room==null && Map.CutWeight(p.Position)>1.09f) body=floor+BodyHeight(Map,p,Ticks);
+                else if (human && room?.Model=="Outpost")
+                    body=floor+TorsoHeight(true,p.Ducked ? Stance.Prone : p.Exposed ? Stance.Stand : p.Stance);
                 float dy=impact.y-body;
                 float distance2=d2+dy*dy;
                 if (warningUntil.HasValue ? distance2>reach2 : distance2>=reach2) continue;
                 // Landing and burst test the same physical openings against current cover and occupants.
                 if (warningUntil is int until)
                 {
-                    if (!human || !OpenToBlast(p,room,body)) continue;
+                    if (!human || OpenToBlast(p,room,body)==BlastPath.Blocked) continue;
                     // Smoke hides the warning without stopping fragments or pressure.
                     if (Map.Smoke.Count>0 && !Map.ClearSmoke(p.AtPost ? DirectPoint(p) :
                         p.Position.World(floor+p.Team.Stats.Eye),impact)) continue;
@@ -2445,7 +2615,7 @@ namespace Siltline
                 return false;
             }
 
-            bool OpenToBlast(Person p,Structure room,float body)
+            BlastPath OpenToBlast(Person p,Structure room,float body)
             {
                 var end=p.Position.World(body);
                 if (room!=null)
@@ -2453,26 +2623,22 @@ namespace Siltline
                     // A nest, ruin or trench ring has no enclosed room. Its surviving
                     // walls can screen a burst inside the footprint, even at the same post.
                     bool open=OpenPosition(room);
-                    // A bomb can break into the top room. The deck below still shields the next.
+                    // Keep the real impact height. A surviving roof or floor can stop the burst.
                     if (!open && room==building && overhead && room.Contains(at))
                     {
-                        if (!room.CanAdapt) return false;
-                        if (room.TwoStorey)
-                        {
-                            // A hatch can land the burst partway down the stairs.
-                            float deck=room.HasTerrace ? Structure.RoofLevel : Structure.Upstairs;
-                            if (origin.y<Map.Natural(room.Center)+room.Floor+deck)
-                                return !ShotPath.Crosses(Map,room,origin,end);
-                            if (p.Lift<deck) return false;
-                        }
-                        return !ShotPath.Crosses(Map,room,at.World(body),end);
+                        if (!room.CanAdapt || CrossesHull(end) || ShotPath.Crosses(Map,room,origin,end))
+                            return BlastPath.Blocked;
+                        float deck=room.HasTerrace ? Structure.RoofLevel : Structure.Upstairs;
+                        if (room.TwoStorey && p.Lift<deck && origin.y>=Map.Natural(room.Center)+room.Floor+deck)
+                            return BlastPath.Blocked;
+                        return BlastPath.SameBay;
                     }
                     bool raised=p.AtPost && !p.Ducked && p.Stance!=Stance.Prone && room.HasPort(p.Post);
                     // A guard in the hall can be exposed through a breached door without occupying a firing port.
                     bool inHall=room.CanAdapt && !p.AtPost;
                     // Facing still limits warnings. Fragments can enter through an open rear.
                     if (room!=building && !inHall && room.Model!="Outpost" && (!open || warningUntil.HasValue) &&
-                        (!raised || room.Model!="Bunker" && !room.Faces(p.Post,at))) return false;
+                        (!raised || room.Model!="Bunker" && !room.Faces(p.Post,at))) return BlastPath.Blocked;
                     // A lookout can be exposed through a narrow slot even when the torso is below it.
                     if (raised && room.Model=="Bunker")
                     {
@@ -2484,11 +2650,44 @@ namespace Siltline
                     else if (raised && (room.CanAdapt || room.Model=="MGNest" && room.Faces(p.Post,at))) end=DirectPoint(p);
                 }
                 var start=FragmentStart(end);
-                if (room!=null && ShotPath.Crosses(Map,room,start,end)) return false;
-                if (CrossesHull(end)) return false;
-                if (room!=null && room==building && room.FixedDeck) return true;
-                return BlastLine(start,end,sourceRoom,room);
+                if (room!=null && ShotPath.Crosses(Map,room,start,end)) return BlastPath.Blocked;
+                if (CrossesHull(end)) return BlastPath.Blocked;
+                if (!(room!=null && room==building && room.FixedDeck) && !BlastLine(start,end,sourceRoom,room))
+                    return BlastPath.Blocked;
+                return FragmentCover(p,room,impact);
             }
+        }
+
+        internal enum BlastPath : byte { Blocked, Slit, Lip, Window, Rest, SameBay }
+
+        // Only classify partial exposure after the trace has cleared the actual opening.
+        internal BlastPath FragmentCover(Person p,Structure room,Vector3 impact)
+        {
+            var at=impact.Ground();
+            if (room?.Model=="Bunker") return BlastPath.Slit;
+            if (room?.Model=="MGNest")
+            {
+                // Project the clear ray down onto the horseshoe to distinguish its open rear.
+                float low=Map.Natural(room.Center)+room.Floor+.37f;
+                if (ShotPath.Crosses(Map,room,at.World(low),p.Position.World(low)))
+                    return p.Ducked ? BlastPath.Lip : BlastPath.Rest;
+            }
+            else if (room?.CanAdapt==true)
+            {
+                if (room.Contains(at))
+                    return BlastPath.SameBay;
+                return room.Fortification>=Structure.Fortified ? BlastPath.Window : BlastPath.Rest;
+            }
+            else if (room==null || room.Model=="Outpost")
+            {
+                bool cover=Map.Sheltered(p.Position,out bool floor);
+                if (floor)
+                    return impact.y<Map.Natural(at) && TrenchWalk.OnFloor(Map,at,p.Position) ?
+                        BlastPath.SameBay : BlastPath.Lip;
+                if ((cover || p.Sheltered) && Person.Screens(Map,p.Position,at))
+                    return p.Sheltered ? BlastPath.Lip : BlastPath.Rest;
+            }
+            return BlastPath.SameBay;
         }
 
         // Only exempt a footprint from the terrain trace after testing the actual walls.
@@ -2497,7 +2696,7 @@ namespace Siltline
             Map.ClearViewAt(origin.Ground(),origin.y,end.Ground(),end.y,from:source,into:room);
 
         void BlastPerson(BlastCharge charge,Vector2 at,Person p,float distance,Vector2 away,
-            bool clear=true,bool direct=false,bool head=false)
+            BlastPath path=BlastPath.SameBay,bool direct=false,bool head=false)
         {
             float d=Mathf.Max(1.2f,distance);
             float impulse=Mathf.Max(0,1-distance/charge.Core);
@@ -2505,28 +2704,31 @@ namespace Siltline
             float fraction=distance/charge.PressureRadius;
             bool light=charge==BlastCharge.Autocannon;
             float pressure=light ? .47f*(1-fraction*fraction) : (1.5f+.5f*impulse)*(1-fraction);
+            bool clear=path!=BlastPath.Blocked;
             p.Suppress(at,clear ? pressure : pressure*.2f,Ticks);
             if (!light && distance<25) p.Team.Spacing=Mathf.Min(1,p.Team.Spacing+.25f);
             if (!clear || distance>charge.FragmentRadius) return;
 
             // Sample posture before the pressure front knocks the person flat.
-            float exposure=inside ? .5f :
-                p.Stance==Stance.Prone || p.DiveUntil>Ticks ? .26f : p.Stance==Stance.Crouch ? .66f : 1;
-            if (!inside)
+            float posture=p.Ducked || p.Stance==Stance.Prone || p.DiveUntil>Ticks ? .26f :
+                inside ? .5f : p.Stance==Stance.Crouch ? .66f : 1;
+            float exposure=path switch
             {
-                // A blast can land on the defended side of the bags or in the same cut.
-                bool cover=Map.Sheltered(p.Position,out bool floor);
-                bool screened=floor ? Map.CutWeight(at)<Battlefield.TrenchFloor :
-                    (cover || p.Sheltered) && Person.Screens(Map,p.Position,at);
-                if (screened)
-                {
-                    if (cover) exposure=Mathf.Min(exposure,d<3 ? .5f : .06f);
-                    if (p.Sheltered) exposure*=.4f;
-                }
+                BlastPath.Slit => .012f,
+                BlastPath.Lip => .024f,
+                BlastPath.Window => .04f,
+                BlastPath.Rest => .06f,
+                _ => posture
+            };
+            // An occupied opening fills more of the blast as the burst approaches its mouth.
+            if (path is BlastPath.Rest or BlastPath.Window && p.AtPost && p.Building.CanAdapt && p.Building.HasPort(p.Post))
+            {
+                float width=2*p.Building.PortHalfWidth(p.Post);
+                float gap=DistanceSquared(at,p.Building.Port(p.Post));
+                exposure=Mathf.Lerp(exposure,posture,width*width/Mathf.Max(.01f,gap));
             }
-            // One draw chooses a miss, a wound or a disabling wound. Cover
-            // can only improve the outcome for the same draw.
-            float strength=charge.Fragments+charge.Shock*impulse;
+            // Pressure still knocks exposed bodies down. Only an unscreened burst adds shock to wounds.
+            float strength=charge.Fragments+(path==BlastPath.SameBay ? charge.Shock*impulse : 0);
             float chance=1-Mathf.Exp(-exposure*strength/(d*d));
             float roll=direct ? 0 : Roll();
             if (direct || roll<chance)
@@ -2536,7 +2738,7 @@ namespace Siltline
             }
             // An indoor loss may already have been moved to the door.
             if (impulse>0 && (!inside || p.Mobile))
-                p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(exposure),Ticks,this);
+                p.KnockDown(Map,away,impulse*charge.Scale*.62f*Mathf.Sqrt(posture),Ticks,this);
         }
 
         void BlastVehicle(BlastCharge charge,Vector3 origin,Person p,float distance,Vector3 end,Structure source)

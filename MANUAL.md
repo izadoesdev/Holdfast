@@ -9,7 +9,7 @@ This manual covers the development build and [Holdfast 1.3.1 for Mac](README.md#
 | Win a battle | [Objectives](#objectives-and-modes) · [Town scoring](#town-control) · [Capture a base](#base-capture) |
 | Give an order | [Select and move](#selecting-and-moving) · [Fire](#fire-orders) · [Mortars](#mortars) · [Reaper Drone](#reaper-drone) |
 | Find someone | [Camera](#camera) · [Squad reports](#watching-the-units) · [Transport](#carrying-infantry) |
-| Spend a delivery | [Factions](#factions) · [Recruit](#recruiting) · [Prices](#unit-prices) · [Send a truck](#supply) |
+| Spend a delivery | [Factions](#factions) · [Recruit](#recruiting) · [Prices](#unit-prices) · [Order a supply truck](#supply) · [Send a truck](#truck-routes) |
 | Hold ground | [Trenches](#building-and-digging) · [Outposts](#outposts) · [Building entrances](#contested-entrances) · [Medbays](#medbays-and-replacements) |
 | Understand a delay | [Orders and reports](#reports-and-the-radio-log) · [Rival commander](#reports-and-decisions) · [Control map](#map-views) |
 | Adjust the game | [Settings](#settings) · [Diagnostics](#match-diagnostics) · [Update](#desktop-updates) |
@@ -177,7 +177,7 @@ or hold the gate until time runs out.
 
 ### Base capture
 
-To raid another base, select infantry and right-click the enemy yard. A raid
+To capture a base, select infantry and right-click the enemy base. A raid
 halts recruitment there while capture progresses. An unopposed FOB falls in
 20 seconds. With defenders present, attackers need at least twice as many
 people in the yard. Exactly two to one takes a minute. More attackers take
@@ -199,8 +199,10 @@ The market sits at the centre of the map, on the northwest corner of **E4**.
 To bypass it, follow the northern road through **Quarry (C2)** or the
 southern road through **Kilns (F5)**.
 
-You can enter 88 buildings within 135 m of the market centre. Only positions
-inside the four marked blocks count toward town control.
+You can enter 91 buildings within 135 m of the market centre. Look for the
+domed salt exchange to the north, the drying hall to the south and the customs
+house overlooking the east road. Only positions inside the four marked blocks
+count toward town control.
 Right-click a town name to spread your squads across its blocks. Right-click
 a spot on the ground for a precise destination.
 
@@ -364,10 +366,12 @@ for each as it enters the queue.
 
 An incapacitated occupant keeps their seat but cannot cover a shift.
 If nobody in a requested team can serve, the base orders relief when
-there are enough free seats. Recovery before dispatch refunds that order.
+there are enough free seats. If the team recovers before help leaves the base,
+you get a refund.
 The base replaces requested teams at full cost. **Cancel request** ends
 an unpaid request. **Stop & refund** cancels a queued team and returns the
-people and supplies. **Stop cover** ends replacements and recalls the team the base sent.
+people and supplies. **Stop replacements** (**Stop cover** on Mac 1.3.1)
+ends replacements and recalls the team the base sent.
 It leaves teams you sent yourself in place. Giving a requested team another
 order also ends replacements. Sending your own team of the same type
 refunds a queued order. Hold keeps the seats and stops post duties.
@@ -385,10 +389,11 @@ Incapacitated people need someone to carry them.
 
 **Request medic team** trains a squad at the FOB and sends it to the medbay.
 The order waits through shortages and replaces lost teams at normal cost.
-Cancel training for a refund. Cancelling a dispatch stops the trip, including
-retries on a blocked route. A medic already treating someone finishes care.
-Giving the squad a direct order ends automatic cover. A medbay works without
-a dedicated squad.
+Cancel training for a refund. Once the medics leave, cancelling stops the
+trip and any attempts to find another route. Medics finish any treatment in progress.
+Choose **Release team** (**End automatic cover** on Mac 1.3.1) to stop
+automatic replacements and free the squad for other orders. Giving the
+squad a direct order also stops replacements. A medbay works without a dedicated squad.
 
 Each person has a route, condition and local observations. Medics carry
 casualties to the nearest reachable clinic or FOB entrance. If the way
@@ -399,8 +404,9 @@ A cross marks the unit. Its card shows how many are hurt.
 The radio log groups casualty reports by unit. Medics can still report a recovery after
 the unit's final roll call. Death is permanent. After recovery
 and reporting, a depleted foot unit can take a replacement after 10 quiet
-seconds together at an active, supplied FOB. A capture in progress or a recent enemy report near the FOB
-interrupts the muster. A new assignment starts a fresh countdown. When a
+seconds together at an active, supplied FOB. A capture in progress or a
+recent enemy report near the FOB interrupts the countdown. A new
+assignment starts a fresh countdown. When a
 replacement is next in line to lead, the acting leader stays in charge
 until the two are within four metres for two quiet seconds.
 Each replacement costs one person and the unit's per-member
@@ -408,8 +414,9 @@ supply cost rounded up. Replacing one member of an infantry squad costs 17 suppl
 
 ## Recruiting
 
-Press **R** for **Recruit**. Click a card or press its number on the open
-tab. Hover to check the price and people needed.
+Choose **Recruit** for infantry and vehicles or **Support** for trucks and
+ambulances. Press **R** to cycle through Infantry, Vehicles and Support.
+Click a card or press its number on the open tab. Hover to check the cost.
 
 | Number | Infantry | Vehicles | Support |
 |---|---|---|---|
@@ -424,7 +431,7 @@ tab. Hover to check the price and people needed.
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
 
-A squad costs 100 supplies and six people. Dispatch takes 16 seconds
+A squad costs 100 supplies and six people. Training takes 16 seconds
 plus travel time. Free Towns uses the second name where two are listed.
 See the [Free Towns roster](#free-towns).
 
@@ -436,10 +443,11 @@ Cancel automatic staffing at the outpost or medbay that requested it. Press **G*
 and click land to set a rally point for arrivals. Press **G** again to
 clear it.
 
-Each forward operating base (FOB) takes four orders and works through them
-in sequence. Separate bases recruit in parallel. Choose **Muster here** to
-switch where new orders go. The rally point clears. Existing orders stay
-at their original base. If an exit stays blocked or housing runs out,
+Each forward operating base (FOB) can queue four orders. It prepares one
+at a time. Other bases can work at the same time. Click a friendly FOB and
+choose [**Deploy new units here**](#supply) to change where new units
+start. Switching clears the rally point. Queued units
+still deploy at their original base. If an exit stays blocked or housing runs out,
 the base retries for 30 seconds, then refunds the order. A captured base
 refunds unfinished orders.
 
@@ -454,7 +462,7 @@ to afford a tank at 1:00.
 
 A **Bunkhouse** costs 60 supplies and two people and adds four slots.
 Converting a house costs 30 supplies and one person for the same capacity.
-A forward base adds four slots and its own dispatch queue. It sends teams
+A forward base adds four slots and its own order queue. It sends teams
 out from its perimeter. Each outpost adds one slot.
 
 If you lose your last excavator at capacity, you can still order one under
@@ -543,6 +551,24 @@ views never changes placement, spotting or scoring.
 
 ## Supply
 
+**To keep a forward base supplied**, click its name and choose **Add supply truck**
+in the development build. The main base prepares a truck for 90 supplies,
+two people and one unit slot. It delivers to the base you clicked, waits when
+the base is full and makes more trips as stores run low. Your deployment base
+and rally point stay the same. Right-click the row to refund the last truck
+still queued for that base.
+
+**Send truck** assigns a truck you already own. At the main base, choose
+**Upgrade convoy** for more frequent deliveries from the map edge.
+
+**For a truck you direct yourself**, choose **Support → Supply truck** or open
+**Support** and press **1**. It starts at your active base and follows your
+rally point. To change that base, choose **Deploy new units here**.
+
+**On Mac 1.3.1**, buy a truck under **Support**, then select it and right-click
+the forward base to start repeat deliveries. **Muster here** changes where
+new units deploy and clears your rally point.
+
 Click **Supplies** for the supply map, **People** to recruit, **Slots** for
 the unit roster when enabled or **Delivery** to find your main base.
 
@@ -550,12 +576,6 @@ Click a friendly **FOB** or **outpost** name in the field to see its
 reported stores and deliveries. Each order shows the supplies and
 people it needs. Hover over the row for details.
 Press **Esc** to close the panel.
-
-Inspecting a **FOB** leaves your rally point and orders alone. Choose
-**Muster here** to switch bases and clear the rally point. Click a vehicle
-to order it. Right-click its row to
-cancel the last matching order at that base. At your main FOB, a
-**Convoy truck** shortens the interval between supply deliveries.
 
 **Delivery** shows the countdown, supplies and recruits on the next truck. After the first delivery,
 trucks arrive every 45 seconds until you [upgrade the convoy](#unit-prices).
@@ -596,7 +616,7 @@ runner can carry the report while the radio is down.
 Open **Map → Supply**. Right-clicks here issue no field orders. Click a
 depot label to inspect it without changing deliveries.
 The first row shows the most urgent request
-without a truck. Choose **Send** to dispatch an available truck. Select
+without a truck. Choose **Send** to assign an available truck. Select
 **Trucks** to see what each vehicle carries, where it is going and why
 it stopped. Select a truck to see its current route.
 
@@ -617,9 +637,10 @@ can still use a paused route.
 
 ### Truck routes
 
-Choose **Send truck** on a unit or outpost to start a repeating delivery.
-**Stand by** assigns a truck now and shows what it is waiting for. Click
-the assigned truck’s name to inspect the route. Your supply truck starts
+Choose **Send truck** on a unit, forward base or outpost to start a repeating
+delivery. If the driver needs to wait, choose **Assign truck** (**Assign**
+on Mac 1.3.1) to reserve the truck now. Click the assigned truck’s name
+(**Route** on Mac 1.3.1) to inspect the route. Your supply truck starts
 with 360 stores. The base chooses a free truck and pickup automatically.
 To send a specific truck, select it and right-click a friendly team or
 supply destination on the field.
@@ -1187,6 +1208,7 @@ cards. **Num** means the numeric keypad.
 - **The field is still.** Close the guide or menu. Check the pause indicator and press **Space** to resume. Changing speed alone keeps the game paused.
 - **A number picks the wrong thing.** Close Build or Recruit with **Esc** before choosing a unit. To order a card, open the panel with **Z** or **R** and look for numbers.
 - **R turns a building.** Press **Esc** to leave placement, then **R** to recruit.
-- **A squad won't arrive.** Check free people, supplies, unit slots and the dispatch queue. Let the clock run and keep the entrance clear.
+- **I can't add a supply truck.** Choose **Resume road** if the route is paused. Check the main base’s queue, supplies, people and unit slots. [See truck orders for your version](#supply).
+- **A squad won't arrive.** Check free people, supplies, unit slots and the order queue. Let the clock run and keep the base exit clear.
 - **The interface disappeared.** Press **F2**. If only **Units** is missing, turn on **Settings → Interface → Unit roster**.
 - **The host is missing.** Check the version and local network access on every computer. Enter the address shown on the host's screen and choose **Join**.

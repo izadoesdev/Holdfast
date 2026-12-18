@@ -34,6 +34,7 @@ namespace Siltline.Editor
             LocalInfantry();
             PartialPickup();
             Automatic();
+            BaseTruckOrder();
             PartialLoad();
             EmptyTransfer();
             LostPickup();
@@ -1090,6 +1091,54 @@ namespace Siltline.Editor
             Debug.Log($"Automatic supply at tick {game.Ticks}: {progress.FreightSummary}");
             Require(progress.BothSidesHauled,$"missed a working supply route: {progress.BattleFreight}");
             progress.Require();
+        }
+
+        static void BaseTruckOrder()
+        {
+            var map=Vale.Load();
+            map.props=Array.Empty<Vale.Prop>();
+            Array.Clear(map.levels,0,map.levels.Length);
+            var game=new Skirmish(map);
+            var f=game.Company;
+            f.Personnel=8;
+            f.Supplies=500;
+            var point=f.Yard+Vector2.right*60;
+            game.Complete(new Assignment { Type=Works.ForwardBase, Side=1, Start=point, End=point });
+            var site=f.Sites[1];
+            site.Target=0;
+            var order=BattleOrder.AddSupplyTruck(site);
+            game.SetPriority(site,Urgency.Paused);
+            Require(!order.Apply(game).Ok && !BattleOrder.AddSupplyTruck(f.Sites[0]).Apply(game).Ok &&
+                f.Queue.Count==0 && f.Supplies==500 && f.Personnel==8,"Invalid supply order spent resources");
+            game.SetPriority(site,Urgency.Normal);
+            Require(order.Apply(game).Ok,"Could not order after reopening the road");
+            site.Lost=true;
+            game.Tick();
+            Require(f.Queue.Count==0 && f.Reserved==0 && f.Supplies==500 && f.Personnel==8,"Lost destination kept the truck order");
+            site.Lost=false;
+            Advance(game,1);
+            int next=game.Groups.Count;
+            Require(game.SetRally(f.Yard+Vector2.up*70) && order.Apply(game).Ok,"Could not order after recapture");
+            for (int i=0;i<30*Production.TicksPerSecond && game.Groups.Count==next;i++) game.Tick();
+            Require(game.Groups.Count==next+1 && f.Reserved==0 && game.HasRally,"Truck failed to deploy or cleared the rally point");
+            var truck=game.Groups[next];
+            var team=game.Sections(1)[next];
+            var line=game.SupplyFor(truck);
+            Require(line?.Destination==site && line.Source==f.Sites[0] && !team.ExitRally.HasValue &&
+                !game.AvailableTruck(truck) && team.MembersInTransit,"Truck left the yard without its dedicated route");
+            // Stay below automatic freight's minimum and force a return to the yard for the second load.
+            site.Target=team.Reserve=20;
+            for (int refill=1;refill<=2;refill++)
+            {
+                site.Ammo=0;
+                for (int i=0;i<90*Production.TicksPerSecond && site.Ammo<site.Goal;i++) game.Tick();
+                Require(site.Ammo==site.Goal && line.Delivered==refill*site.Goal && game.SupplyFor(truck)==line,
+                    $"FOB refill {refill} stopped at {site.Ammo}, truck {team.Position} / {line.Status}");
+                Advance(game,1);
+                Require(line.Wait==SupplyWait.Stocked,"Truck did not wait at the stocked FOB");
+            }
+            game.CancelSupply(truck);
+            Require(game.SupplyFor(truck)==null,"Detached truck kept its automatic assignment");
         }
 
         static void PartialLoad()

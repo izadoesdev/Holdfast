@@ -22,7 +22,7 @@ namespace Siltline
         internal bool Active => running && Available;
         internal bool Finished => confirmationLeft>0 && Available;
         internal string Confirmation => HasSkipped ? "Skipped steps saved. Retry from F1 → Training." :
-            Towns ? "Training complete. Keep the lead to score." : "Training complete. Keep playing.";
+            Towns ? "Training complete. Hold towns to score." : "Training complete. Keep playing.";
         internal string BattleResult { get; private set; }
         internal bool HasSkipped => mask>>16!=0;
         internal bool LearningBuild => Active && Lesson==Step.Build;
@@ -107,7 +107,7 @@ namespace Siltline
 
         internal string Title(int step) => (Step)step switch
         {
-            Step.Look => "Find your bearings",
+            Step.Look => "Move the camera",
             Step.Select => "Pick a squad",
             Step.Move => "Give a move order",
             Step.Recruit => "Recruit a squad",

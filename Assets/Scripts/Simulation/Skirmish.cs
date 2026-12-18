@@ -919,11 +919,12 @@ namespace Siltline
                 foreach (var job in f.Queue)
                 {
                     Mix(job.Stats.OrderId); Mix(job.Left); Mix(job.Cost); Mix(f.Sites.IndexOf(job.Source));
-                    Mix(f.Sites.IndexOf(job.Outpost));
+                    Mix(f.Sites.IndexOf(job.Destination));
                 }
                 foreach (var w in f.Works)
                 {
                     Mix(w.Ticket); Mix((int)w.Type); Real(w.Done); Mix(w.Dug);
+                    Mix(w.Sappers?.Id ?? -1); Mix(w.LeadHand?.Key ?? -1); Mix(w.SecondHand?.Key ?? -1);
                     Mix(w.StalledSince); Mix(w.ResumeAt); Mix(w.Contested ? 1 : 0);
                     foreach (var p in w.Path) { Real(p.x); Real(p.y); }
                 }
@@ -976,10 +977,17 @@ namespace Siltline
             {
                 Real(b.Integrity); Real(b.PendingDamage); Mix(b.Inside); Mix(b.Fortification);
                 Real(b.BreakOrigin.x); Real(b.BreakOrigin.y);
-                if (b.Model=="MGNest") { Mix(b.GunReadyAt); Mix(b.GunBurst); }
+                if (b.HasFixedGun)
+                {
+                    Mix(b.GunReadyAt); Mix(b.GunBurst);
+                    var belt=LanHash.Start;
+                    belt.Add(b.GunBelt);
+                    Mix(unchecked((int)belt.Value));
+                }
                 Mix(b.PostLostAt?.Length ?? 0);
                 if (b.PostLostAt!=null)
                     foreach (int lost in b.PostLostAt) Mix(lost);
+                if (b.CrewWork) { Mix(b.LinkedEntrance ? 1 : 0); Real(b.Door.x); Real(b.Door.y); Real(b.DoorLift); }
             }
             foreach (var p in people)
             {
@@ -987,7 +995,11 @@ namespace Siltline
                 Mix((int)p.Health); Mix((int)p.Duty); Real(p.Strain); Mix(p.Grenades); Mix(p.LastOrder);
                 Mix((int)p.Kit.Load); Mix((int)p.Kit.Issued); Mix(p.Kit.Spent ? 1 : 0);
                 Mix(p.Ammo); Mix(p.BlastAmmo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
+                var fire=LanHash.Start;
+                fire.FireControl(p);
+                Mix(unchecked((int)fire.Value));
                 Mix(unchecked((int)p.ReactionFingerprint(Ticks)));
+                Mix(p.GrenadeCoverUntil);
                 Real(p.Aid); Mix(unchecked((int)p.AidFingerprint(Ticks)));
                 if (p.ReturnTo is { } care)
                 {

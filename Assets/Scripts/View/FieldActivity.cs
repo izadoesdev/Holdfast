@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Siltline
@@ -5,6 +6,18 @@ namespace Siltline
     public sealed partial class FieldView
     {
         internal FieldFoley Foley;
+
+        partial void CourseLanded(Assignment work,Vector3 at,bool complete)
+        {
+            if (complete)
+            {
+                float radius=work.Building?.Radius ?? work.Plan.Radius;
+                effects.SiteComplete(at,radius,work.Type);
+                Foley?.ConstructionComplete(at,work.Type);
+            }
+            else if (work.Excavating)
+                effects.CourseDust(at,work.Type);
+        }
 
         [System.Flags]
         internal enum Beat : ushort
@@ -18,7 +31,7 @@ namespace Siltline
             public int Frame;
             public float Depth, Inhale;
             public Beat Pending;
-            public bool Soil, AudibleStride;
+            public bool Soil, AudibleStride, Building;
         }
 
         // Half-open intervals: pause on the contact frame, wrap a clip or skip
@@ -66,6 +79,7 @@ namespace Siltline
                 f.Opacity>.5f && (pose.Position-f.Point).sqrMagnitude<1.44f;
             beat.Frame=Time.frameCount;
             beat.Pending=Beat.None;
+            beat.Building=pose.BuildingWork;
             if (seen && dt>0 && Foley is { Breathing:true } && groundBlend>0 && f.MotionDetail.Effort>.08f &&
                 !f.Hit.Fallen && f.Hit.Contact<=0 && !f.Shouldered && f.MotionDetail.Detail>0)
             {
@@ -248,6 +262,9 @@ namespace Siltline
                 case Beat.Handle: volume=.65f; break;
                 case Beat.Press: volume=.37f; break;
             }
+            if (f.Action.Building && f.LastRoom<0 && beat is Beat.Knock or Beat.Handle)
+                effects.CraftDust(at,beat==Beat.Knock ? FieldEffects.Sawdust : FieldEffects.Silt,
+                    game.Ticks+tickFraction,f.Contact.Detail*f.Opacity*.56f);
             Foley?.Offer(tone,at,volume*f.Opacity,f.Phase);
         }
 
@@ -296,6 +313,144 @@ namespace Siltline
 
     public sealed partial class FieldEffects
     {
+        internal static readonly Color Sawdust=new(.74f,.51f,.26f), Silt=new(.62f,.48f,.32f);
+        static Color SiteDust(Works type) => type switch
+        {
+            Works.ForwardBase or Works.Bunkhouse or Works.Clinic or Works.Outpost=>Sawdust,
+            Works.Bunker or Works.TankTraps=>new Color(.55f,.51f,.44f),
+            _=>Silt
+        };
+
+        // Retain each observed line for one update. Finish removes it in the tick
+        // that cuts the last metre, before the next render can see the job list.
+        readonly List<(Assignment work,int dug)> lineProgress=new(16);
+
+        internal static bool Advanced(Assignment work,int viewer,int before,int now) =>
+            work.Side==viewer && before>=0 && now-before<=Production.TicksPerSecond &&
+            work.LastWorkTick>before && work.LastWorkTick<=now;
+
+        // Mesh courses land before the field camera and the current effect clock are available.
+        readonly List<(Vector3 at,float radius,Color tint,bool complete)> landings=new(16);
+        internal void CourseDust(Vector3 at,Works type) => landings.Add((at,0,SiteDust(type),false));
+        public void SiteCommit(Vector3 at,float radius) => landings.Add((at,radius,Silt,false));
+        public void SiteComplete(Vector3 at,float radius,Works type) => landings.Add((at,radius,SiteDust(type),true));
+
+        void SiteActivity(Skirmish game,FieldView field,in AirView air)
+        {
+            foreach (var (at,radius,tint,complete) in landings)
+            {
+                if (!air.Contains(at,radius+1)) continue;
+                if (radius>0) SettleSite(at,radius,tint,complete,game.Ticks);
+                else CraftDust(at,tint,game.Ticks,1);
+            }
+            landings.Clear();
+            if (game.Ticks==firedThrough) return;
+            foreach (var (work,dug) in lineProgress)
+            {
+                if (!Advanced(work,game.Viewer,firedThrough,game.Ticks)) continue;
+                if (work.Type==Works.Trench)
+                {
+                    for (int metre=dug;metre<work.Dug;metre++)
+                    {
+                        float end=Mathf.Min(metre+1,work.Length);
+                        var point=work.Along((metre+end)*.5f);
+                        var at=GroundPoint(map,point);
+                        if (Particles<=0 || !air.Contains(at,2)) continue;
+                        var along=(work.Along(end)-work.Along(metre)).normalized;
+                        Excavate(at,along,work.LastWorkTick,metre);
+                    }
+                }
+                else if (work.Excavating && work.LastWorkTick/8>firedThrough/8)
+                {
+                    var at=GroundPoint(map,work.Focus);
+                    if (air.Contains(at,1)) CraftDust(at,SiteDust(work.Type),work.LastWorkTick,.84f);
+                }
+                if (work.Progress<1) continue;
+                var finish=GroundPoint(map,work.End);
+                if (air.Contains(finish,2))
+                    SettleSite(finish,work.Plan.Radius,SiteDust(work.Type),true,work.LastWorkTick);
+                field.Foley?.ConstructionComplete(finish,work.Type);
+            }
+            lineProgress.Clear();
+            foreach (var work in game.WorksInProgress)
+                if (work.Line) lineProgress.Add((work,work.Dug));
+        }
+
+        // Independently seed each contact. A different view or frame rate must
+        // neither move the next handful of soil nor advance the combat sequence.
+        uint SiteSeed(Vector3 at,int tick)
+        {
+            uint previous=noise;
+            noise=unchecked((uint)(tick*73856093 ^ Mathf.RoundToInt(at.x*32)*19349663 ^
+                Mathf.RoundToInt(at.z*32)*83492791))|1u;
+            return previous;
+        }
+
+        internal static Vector3 BankThrow(Vector3 start,Vector3 end,float seconds) =>
+            (end-start)/seconds+Vector3.up*(4.9f*seconds);
+
+        void Excavate(Vector3 floor,Vector2 along,int tick,int metre)
+        {
+            if (along==Vector2.zero || InRiver(floor)) return;
+            var outward=Vector2.Perpendicular(along)*((metre&1)==0 ? 1 : -1);
+            var bank=floor.Ground()+outward*(Blueprint.Of(Works.Trench).Radius*.88f);
+            if (!map.Size.Inside(bank) || map.Bridge(bank)) return;
+            var rim=GroundPoint(map,bank);
+            if (InRiver(rim)) return;
+            uint previous=SiteSeed(floor,tick);
+            var start=floor+Vector3.up*.86f;
+            var dust=SurfaceDust(bank,tick,Soil(.57f));
+            var earth=Color.Lerp(new Color(.14f,.092f,.047f),new Color(.36f,.226f,.105f),dust.a*1.75f);
+            for (int i=0;i<5;i++)
+            {
+                float flight=.48f+.16f*Noise();
+                var target=rim+along.World(0)*(.67f*(Noise()-.5f))+outward.World(0)*(.37f*(Noise()-.5f));
+                Clod(start,BankThrow(start,target,flight),tick,floor.y,.026f+.046f*Noise(),earth,.48f,Kind.Clump);
+            }
+            if (dust.a>HalfAlphaStep)
+            {
+                Cloud(start,outward.World(.57f)*1.7f,tick,.68f,.18f,.61f,2.3f,dust);
+                Cloud(rim,outward.World(.64f),tick+.5f/Skirmish.Step,.9f,.21f,.64f,2.6f,dust);
+            }
+            noise=previous;
+        }
+
+        internal void CraftDust(Vector3 at,Color tint,float tick,float strength)
+        {
+            if (Particles<=0 || strength<=0 || !map.Size.Inside(at.Ground()) || InRiver(at)) return;
+            tint.a=.36f*strength;
+            tint=SurfaceDust(at.Ground(),tick,tint);
+            if (tint.a<=HalfAlphaStep) return;
+            uint previous=SiteSeed(at,(int)tick);
+            Cloud(at+Vector3.up*.05f,Spread()*.52f+Vector3.up*.48f,tick,.57f,.11f,.45f,2.5f,tint);
+            noise=previous;
+        }
+
+        void SettleSite(Vector3 at,float radius,Color tint,bool complete,float tick)
+        {
+            if (Particles<=0 || radius<=0 || !map.Size.Inside(at.Ground())) return;
+            uint previous=SiteSeed(at,(int)tick);
+            int count=complete ? 12 : 8;
+            float turn=Noise()*2*Mathf.PI;
+            for (int i=0;i<count;i++)
+            {
+                var dir=Turn(turn+i*(2*Mathf.PI/count));
+                var spot=at.Ground()+dir*(radius*(.68f+.19f*Noise()));
+                if (!map.Size.Inside(spot) || map.Bridge(spot)) continue;
+                var foot=GroundPoint(map,spot);
+                if (InRiver(foot)) continue;
+                tint.a=complete ? .43f : .29f;
+                var dust=SurfaceDust(spot,tick,tint);
+                if (dust.a<=HalfAlphaStep) continue;
+                float size=Mathf.Clamp(radius*.13f,.14f,.54f);
+                ref var puff=ref Add(Kind.Dust,foot,dir.World(.32f)*(1.1f+Noise()),tick,
+                    complete ? .9f : .54f,size,dust);
+                puff.Grow=size*1.65f;
+                puff.Drag=3;
+            }
+            noise=previous;
+        }
+
         // Wet ground sounds like the riverbank. Moisture binds loose grit
         // but a boot can still turn up a clod of wet turf.
         internal (FoleyTone sound,float scuff) Footfall(Vector2 foot,FoleyTone surface,float phase)

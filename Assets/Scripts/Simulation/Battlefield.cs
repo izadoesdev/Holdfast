@@ -479,14 +479,27 @@ namespace Siltline
                     continue;
                 }
                 if (prop.radius<0) continue;
-                bool solid=PlaceCover(prop);
+                var mesh=PlaceCover(prop);
+                if (mesh?.WallPath is {Length:>1} path)
+                {
+                    // Wall slots let infantry hug either face and round the end of the return.
+                    Vector2 At(Vector2 v) => Footprint.ToWorld(new Vector2(-v.x,v.y)*prop.size,prop.Point,prop.yaw);
+                    for (int i=1;i<path.Length;i++)
+                    {
+                        var a=At(path[i-1]);
+                        var b=At(path[i]);
+                        Routes.Wall(a,b);
+                        BlockStrip(a,b,2.1f,Travel.Wheel);
+                    }
+                    continue;
+                }
                 if (prop.radius > 0)
                 {
-                    BlockSite(prop.Point,prop.radius,prop.radius > 2 ? 4.6f : 1.15f,solid || Structure.Enterable(prop.model));
+                    BlockSite(prop.Point,prop.radius,prop.radius > 2 ? 4.6f : 1.15f,mesh!=null || Structure.Enterable(prop.model));
                     continue;
                 }
                 bool rock = prop.model == "Stone";
-                BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size,solid);
+                BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size,mesh!=null);
             }
             // The two search sites stand on the outer relays.
             Structures.Add(new Structure(0,"Farm","Well House",layout.relays[0],12,3.6f,Routes));
@@ -531,7 +544,7 @@ namespace Siltline
                 Routes.Scenery(at,1.1f,Travel.Foot,remove);
                 Routes.Scenery(at,2.23f,Travel.Wheel,remove);
                 if (remove) Fell(prop);
-                else if (!PlaceCover(prop)) MarkCanopy(prop);
+                else if (PlaceCover(prop)==null) MarkCanopy(prop);
             }
             else if (prop.model=="SplitRail")
             {
@@ -653,15 +666,15 @@ namespace Siltline
             internal Vector3 Normal(Vector3 n) => (x*n.x+y*n.y+z*n.z).normalized;
         }
 
-        bool PlaceCover(Vale.Prop prop)
+        CoverMesh PlaceCover(Vale.Prop prop)
         {
-            if (prop.size<=0 || Architecture.Cover(prop) is not { } mesh) return false;
+            if (prop.size<=0 || Architecture.Cover(prop) is not { } mesh) return null;
             float ground=prop.model=="Stone" || Tree(prop.model) ? RootHeight(prop.Point) : Natural(prop.Point);
             var material=prop.model=="Cistern" || prop.variety=="Granary" ? CoverMaterial.Metal :
                 Tree(prop.model) || prop.model=="Stores" || prop.variety is "RugStall" or "SpiceStall" ?
                 CoverMaterial.Timber : CoverMaterial.Stone;
             AddCover(new Scenery(mesh,prop.Point.World(ground),Quaternion.Euler(0,prop.yaw,0),Vector3.one*prop.size,material));
-            return true;
+            return mesh;
         }
 
         internal void AddService(Site site,Faction faction,bool main=false)
@@ -1791,16 +1804,21 @@ namespace Siltline
             BlockLine(type,a,b);
         }
 
-        internal void BlockLine(Works type,Vector2 a,Vector2 b)
+        void BlockStrip(Vector2 a,Vector2 b,float clearance,Travel mode)
         {
             int steps = Mathf.Max(1, Mathf.CeilToInt((b-a).magnitude*4));
             for (int i = 0; i <= steps; ++i)
             {
                 var p = Vector2.Lerp(a, b, i/(float)steps);
                 if (!Size.Inside(p, .5f)) continue;
-                if (type == Works.Wire) { Routes.Block(p, .8f, Travel.Foot); continue; }
-                Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.9f, Travel.Wheel);
+                Routes.Block(p,clearance,mode);
             }
+        }
+
+        internal void BlockLine(Works type,Vector2 a,Vector2 b)
+        {
+            if (type==Works.Wire) BlockStrip(a,b,.8f,Travel.Foot);
+            else BlockStrip(a,b,type==Works.TankTraps ? 1.5f : 1.9f,Travel.Wheel);
             if (type is not (Works.Sandbags or Works.TankTraps)) return;
             var span=b-a;
             float unit=SegmentLength(type);

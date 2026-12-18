@@ -205,16 +205,17 @@ namespace Siltline
 
         int IssueOrder(Section s,Intent intent,Vector2 at,string text,Tasking task,
             Structure building=null,Vector2[] posts=null,StaffRequest staffing=null,
-            MovePurpose purpose=MovePurpose.Other)
+            MovePurpose purpose=MovePurpose.Other,bool sap=false)
         {
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
             record.Boarding=null;
+            if (record.PendingWork?.Sappers==s) record.PendingWork.Sappers=null;
             record.PendingWork=null;
             // A change of assignment releases the standing purchase immediately.
             // A task performed at the current post keeps that assignment.
             bool mission=intent==Intent.Mission;
-            bool keepsPost=mission && s.Garrison!=null && s.Accepted.Building==s.Garrison.Id;
+            bool keepsPost=(mission || sap) && s.Garrison!=null && s.Accepted.Building==s.Garrison.Id;
             if (!keepsPost && record.Staffing!=staffing) record.Staffing?.Cancel();
             if (intent is not (Intent.Supply or Intent.SupplyWait)) SetSupply(s,null);
             s.ExitPost=null;
@@ -269,7 +270,7 @@ namespace Siltline
                 Intent.Garrison => Tasking.Building, Intent.Work => Tasking.Work,
                 Intent.Hold or Intent.SupplyWait => Tasking.Hold, _ => run ? Tasking.Run : Tasking.Move
             };
-            int serial=IssueOrder(s,intent,at,text,task,building,posts,staffing,purpose);
+            int serial=IssueOrder(s,intent,at,text,task,building,posts,staffing,purpose,sap:work?.Sappers==s);
             record.PendingWork=work;
             var payload=new LanHash(RadioEvent.Order);
             payload.Add(work?.Ticket ?? -1);
@@ -286,11 +287,28 @@ namespace Siltline
             }
             network.Send(s,Supported(s),payload,() =>
             {
-                if (!ReceiveOrder(s,record,serial,network,building:building)) return;
+                if (!ReceiveOrder(s,record,serial,network,building:building))
+                {
+                    if (work?.Sappers==s) work.Sappers=null;
+                    return;
+                }
                 s.Respond("Copy: "+text.ToLowerInvariant(),OrderReply.Acknowledged);
                 s.Work=work;
                 var post=building;
-                if (finishCare)
+                if (work?.Sappers==s)
+                {
+                    if (!SapHand(s,work.Start,out work.LeadHand,out work.SecondHand))
+                    {
+                        s.Respond("Cannot reach trench",OrderReply.Unreachable);
+                        CancelJob(work);
+                    }
+                    else
+                    {
+                        s.Destination=work.Start;
+                        foreach (var member in s.People) member.BeginSap(Map,Ticks,serial);
+                    }
+                }
+                else if (finishCare)
                 {
                     // End the dispatch for everyone, retaining the current patient
                     // and replacing the destination they would resume after care.
@@ -642,7 +660,7 @@ namespace Siltline
             s = null;
             string error = CheckRecruit(f,role,false,null,out var order).Error;
             if (error != null) return error;
-            if (!FindBay(f,role,out Vector2 entry)) return "No open muster space. Select another base.";
+            if (!FindBay(f,role,out Vector2 entry)) return "No room to deploy. Clear the base exit or choose another base.";
             f.Supplies-=order.cost;
             f.Personnel-=order.staff;
             s = Muster(f,role,entry,f.Depot.Name);
@@ -663,23 +681,32 @@ namespace Siltline
             return Mathf.CeilToInt(plan.RequiredWork(length)/plan.DirectRate);
         }
 
+        const float HandRate=1.25f;
         public int BuildSeconds(Works type,float length,Group crew,Vector2 at)
         {
             var plan=Blueprint.Of(type);
+            if (type==Works.Trench && CanSap(crew))
+            {
+                float work=plan.RequiredWork(length);
+                if (SapHand(Team(crew),at,out _,out var second) && second!=null)
+                    work-=Mathf.Max(0,work-2*plan.Work)*.5f;
+                return Mathf.CeilToInt(work/HandRate);
+            }
             var f=crew==null ? Own : Of(crew.Side);
             return Mathf.CeilToInt(plan.RequiredWork(length)/WorkRate(f,plan,at));
         }
 
-        public string BuildError(Works type, Group selected = null) => BuildError(Own,type);
+        public string BuildError(Works type, Group selected = null) =>
+            CheckBuild(Own,type,type==Works.Trench && CanSap(selected)).Error;
 
         internal string BuildError(Force f, Works type) => CheckBuild(f,type).Error;
 
-        internal OrderCheck CheckBuild(Force f,Works type)
+        internal OrderCheck CheckBuild(Force f,Works type,bool sap=false)
         {
             var plan=Blueprint.Of(type);
             if (Winner!=0) return new OrderCheck("Battle over");
             if (!plan.Placeable) return new OrderCheck("Choose a building to fortify");
-            if (!HasExcavator(f)) return new OrderCheck(NoExcavator);
+            if (!sap && !HasExcavator(f)) return new OrderCheck(NoExcavator);
             int minimum=plan.Line && type!=Works.Trench ? plan.Cost*3 : plan.Cost;
             var cost=OrderCheck.Cost(f,minimum,plan.Staff);
             if (!cost.Success) return cost;
@@ -865,6 +892,8 @@ namespace Siltline
                 foreach (var site in side.Sites)
                     if (!site.Lost && Overlaps(site.Position,site.Yaw,site.Plan))
                         return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
+            bool gun=type is Works.MGNest or Works.Bunker;
+            if (gun && Map.CutWeight(at)>.45f) return "A trench is in the way";
             float hw = plan.Width*.5f+.4f, hd = plan.Depth*.5f+.4f;
             var right=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
             var forward=Vector2.Perpendicular(right);
@@ -880,7 +909,9 @@ namespace Siltline
                 // structure for a name at each rejected footprint.
                 if (clearGrowth ? !Map.Routes.Buildable(p) : !Map.Routes.Free(p,Travel.Foot))
                     return clearGrowth ? Blocker(f,p) : "Obstructed";
-                if (Map.CutWeight(p) > .45f) return "A trench is in the way";
+                // Only the exterior padding at the rear doorway may overlap an existing apron.
+                bool entrance=gun && z<-plan.Depth*.5f && Mathf.Abs(x)<=TrenchBanks.StepWidth;
+                if (!entrance && Map.CutWeight(p)>.45f) return "A trench is in the way";
                 if (DeliveryLane(p,.2f)) return "Leave the delivery road open";
                 float h = Map.Natural(p);
                 if (h < low) low = h;
@@ -990,6 +1021,7 @@ namespace Siltline
         {
             var plan=Blueprint.Of(type);
             bool cut=type==Works.Trench;
+            var entrance=cut && Map.CutWeight(a)>=Battlefield.TrenchFloor ? RingSpur(f,a,b) : null;
             int steps=Mathf.Max(1,Mathf.CeilToInt(leg/.8f));
             for (int k=0;k<=steps;k++)
             {
@@ -1003,7 +1035,7 @@ namespace Siltline
                 if (DeliveryLane(p,0)) return "Leave the delivery road open";
                 foreach (var side in sides)
                     foreach (var site in side.Sites)
-                        if (!site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,cut ? plan.Width*.5f : .6f))
+                        if (site!=entrance && !site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,cut ? plan.Width*.5f : .6f))
                             return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
                 foreach (var job in f.Works)
                     if (!job.Line && job.Building==null && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,cut ? plan.Width*.5f : .4f))
@@ -1022,20 +1054,23 @@ namespace Siltline
 
         // Selections and shift never replace a unit's field orders.
         public string Commission(Works type,Vector2 at,List<Vector2> path,float yaw,IList<Group> builders=null,bool queue=false,
-            int side=1,TrenchShape shape=TrenchShape.Drawn) =>
-            Commission(Of(side),type,at,path,yaw,builders,queue,shape).Error;
+            int side=1,TrenchShape shape=TrenchShape.Drawn,bool sap=false) =>
+            Commission(Of(side),type,at,path,yaw,builders,queue,shape,sap).Error;
 
         internal OrderCheck Commission(Force f,Works type,Vector2 at,List<Vector2> path,float yaw,IList<Group> crews=null,
-            bool queue=false,TrenchShape shape=TrenchShape.Drawn)
+            bool queue=false,TrenchShape shape=TrenchShape.Drawn,bool sap=false)
         {
             var plan=Blueprint.Of(type);
-            var result=CheckBuild(f,type);
+            if (sap && (type!=Works.Trench || crews is not { Count:1 } || crews[0]?.Side!=f.Side || !CanSap(crews[0])))
+                return new OrderCheck("Select one squad in a trench or outpost");
+            var detail=sap ? crews[0] : null;
+            var result=CheckBuild(f,type,sap);
             if (!result.Success) return result;
             List<Vector2> route=null;
             if (plan.Line)
             {
                 // Only buildings keep an access preview during commission. Lines can reuse its buffer.
-                result=CheckLine(f,type,path,out route,out _,out _,staffAccess,shape:shape);
+                result=CheckLine(f,type,path,out route,out _,out _,staffAccess,shape:shape,sappers:detail);
                 if (!result.Success) return result;
             }
             else
@@ -1049,6 +1084,7 @@ namespace Siltline
                 job.Path.AddRange(route);
                 job.Measure();
             }
+            if (sap) job.Sappers=Team(detail);
             Book(f,job,crews,queue);
             return default;
         }
@@ -1061,6 +1097,11 @@ namespace Siltline
             f.Personnel -= job.Staff;
             f.AddWork(job);
             if (job.Building==null && job.Type!=Works.Trench) Clear(f,job);
+            if (job.Sappers!=null)
+            {
+                Transmit(job.Sappers,Intent.Work,job.Start,"Extend trench",work:job);
+                return;
+            }
             // A squad joins only on an explicit help order. Placing a blueprint preserves its current orders.
             if (selection is { Count:1 } && selection[0].Role==Role.Mole) Help(job,selection,queue);
             DispatchExcavator(job);
@@ -1252,6 +1293,7 @@ namespace Siltline
 
         internal string ExcavatorStatus(Assignment job)
         {
+            if (job.Sappers!=null) return job.Excavating ? "Digging by hand" : "Moving to trench face";
             if (job.Excavating) return "Working";
             if (job.RetryAt>Ticks) return "Approach blocked";
             foreach (var g in Desk(job.Side).Units)
@@ -1351,6 +1393,11 @@ namespace Siltline
         static void StopWork(Section crew)
         {
             if (crew.Work==null) return;
+            if (crew.Work.Sappers==crew)
+            {
+                crew.Work.Sappers=null;
+                crew.Work.LeadHand=crew.Work.SecondHand=null;
+            }
             crew.Work=null;
             foreach (var p in crew.People)
                 if (p.Duty==Duty.Working) p.Duty=p.Inside ? Duty.Holding : Duty.Waiting;
@@ -1366,6 +1413,7 @@ namespace Siltline
                 if (g.Side!=job.Side || !Orderable(g) || g.Role!=Role.Mole && !g.Stats.Human) continue;
                 var crew=Team(g);
                 if (crew.Work==job || g.PendingWork==job) { sent=true; continue; }
+                if (job.Sappers!=null && g.Role!=Role.Mole) continue;
                 if (queue && (crew.Work!=null || g.PendingWork!=null)) continue;
                 if (g.Role==Role.Mole) sent|=DispatchExcavator(job,crew);
                 else
@@ -1379,6 +1427,7 @@ namespace Siltline
 
         bool DispatchExcavator(Assignment job,Section selected=null)
         {
+            if (selected==null && job.Sappers!=null) return false;
             var best=selected;
             float distance=float.MaxValue;
             var units=Desk(job.Side).Units;
@@ -1441,6 +1490,96 @@ namespace Siltline
             return true;
         }
 
+        internal bool CanSap(Group g)
+        {
+            if (g==null || g.Role is not (Role.Line or Role.Guard) || !Orderable(g) || g.Pending || g.Busy)
+                return false;
+            foreach (var member in g.Reports)
+                if (member.CanReport && Map.CutWeight(member.Position)>=Battlefield.TrenchFloor) return true;
+            return false;
+        }
+
+        bool SapHand(Section team,Vector2 start,out Person lead,out Person second)
+        {
+            lead=second=null;
+            if (team.Isolated || team.Wiped || !team.Leader.Mobile) return false;
+            if (team.Garrison!=null && (team.Garrison.Service is not { Type:Works.Outpost, Lost:false } post ||
+                post.Side!=team.Side || team.Garrison.Collapsed)) return false;
+            foreach (var p in team.People)
+            {
+                if (!p.Mobile || p.Health!=Condition.Fit || p.Helper!=null || p.TravelPending ||
+                    (team.Garrison!=null ? !p.AtPost || p.Building!=team.Garrison : p.Building!=null) ||
+                    !trenchPaths.Plan(Map,p.Position,start,null)) continue;
+                float d=DistanceSquared(p.Position,start);
+                if (lead==null || d<DistanceSquared(lead.Position,start)) { second=lead; lead=p; }
+                else if (second==null || d<DistanceSquared(second.Position,start)) second=p;
+            }
+            return lead!=null;
+        }
+
+        void StandDownSappers(Assignment job)
+        {
+            var team=job.Sappers;
+            if (team.Work!=job)
+            {
+                var record=Desk(team.Side).Units[team.Id];
+                if (record.PendingWork==job) record.PendingWork=null;
+                job.Sappers=null;
+                return;
+            }
+            var lead=job.LeadHand;
+            var second=job.SecondHand;
+            StopWork(team);
+            var ring=team.Garrison;
+            if (ring?.Service is not { Lost:false } post || post.Side!=team.Side || ring.Collapsed)
+            {
+                EndApproach(team);
+                return;
+            }
+            team.Accepted.Kind=Intent.Garrison;
+            team.Destination=ring.Door;
+            foreach (var p in team.People)
+                if ((p==lead || p==second) && p.Mobile && !p.Inside) p.Hold(Map,ring,team.LastOrder);
+        }
+
+        void Sap(Section team,Assignment job)
+        {
+            static bool Available(Person p) => p is { Mobile:true, Health:Condition.Fit or Condition.Exhausted };
+            bool lead=Available(job.LeadHand);
+            if (team.Wiped || team.Isolated || team.Safe || team.Garrison is { Collapsed:true } ||
+                team.Garrison?.Service is Site post && (post.Lost || post.Side!=team.Side) ||
+                !lead && !Available(job.SecondHand))
+            {
+                StandDownSappers(job);
+                return;
+            }
+            var face=job.Along(job.Dug);
+            team.Destination=face;
+            Dig(job.LeadHand,.45f);
+            // Don't send two people to the same spot before the first metre opens up.
+            if (job.Dug>=2 || !lead) Dig(job.SecondHand,lead ? 1.45f : .45f);
+            job.Excavating=job.Helpers>0;
+
+            void Dig(Person p,float behind)
+            {
+                if (p==null || !p.Mobile) return;
+                if (p.Duty==Duty.Working) p.Duty=Duty.Waiting;
+                if (job.Stalled || p.Inside || p.Health!=Condition.Fit || p.Pinned || p.UnderFire(Ticks) ||
+                    p.DiveUntil>Ticks || p.Helper!=null || !p.HasTeamOrder) return;
+                var station=job.Along(Mathf.Max(0,job.Dug-behind));
+                if (DistanceSquared(p.Position,station)>.7f*.7f || !TrenchWalk.OnFloor(Map,p.Position,station))
+                {
+                    if (!p.TravelPending && p.Duty==Duty.Waiting && (p.Goal!=station || Ticks%Production.TicksPerSecond==0))
+                        p.Accept(Map,station,team.LastOrder);
+                    return;
+                }
+                if (p.TravelPending || p.Duty!=Duty.Waiting) return;
+                p.Duty=Duty.Working;
+                p.TurnOnFoot(job.Focus-p.Position);
+                ++job.Helpers;
+            }
+        }
+
         void Assist(Section team,Assignment w)
         {
             float reach=w.Line ? w.Plan.Width*.5f+2.2f : 3+(w.Building?.Radius ?? 0);
@@ -1477,7 +1616,8 @@ namespace Siltline
                 var group=Desk(job.Side).Units[team.Id];
                 if (group.PendingWork==job) group.PendingWork=null;
                 if (team.Work!=job) continue;
-                EndApproach(team);
+                if (job.Sappers==team) StandDownSappers(job);
+                else EndApproach(team);
                 team.Respond(completed ? job.Label+" complete" : "Job cancelled");
                 team.NextReport=Ticks;
             }
@@ -1552,9 +1692,16 @@ namespace Siltline
             var teams=Teams(f.Side);
             foreach (var team in teams)
                 if (team.Role==Role.Mole && team.Work is Assignment job)
+                {
                     job.Excavating=Operate(team,job);
+                    if (job.Excavating && job.Sappers!=null) StandDownSappers(job);
+                }
             foreach (var team in teams)
-                if (team.Stats.Human && team.Work is Assignment job) Assist(team,job);
+                if (team.Stats.Human && team.Work is Assignment job)
+                {
+                    if (job.Sappers==team) Sap(team,job);
+                    else if (job.Sappers==null) Assist(team,job);
+                }
             for (int i=0;i<f.Works.Count;)
             {
                 var w=f.Works[i];
@@ -1571,7 +1718,8 @@ namespace Siltline
             bool trench=w.Type==Works.Trench;
             if (w.Done==0 && !trench) Map.ClearGrowth(w,Ticks);
             // Six helpers add 60% to one machine. Extra squads cannot multiply a single bucket.
-            double rate=WorkRate(f,w.Plan,w.Start)*(1+.1*System.Math.Min(6,w.Helpers));
+            double rate=w.Sappers!=null ? HandRate*w.Helpers :
+                WorkRate(f,w.Plan,w.Start)*(1+.1*System.Math.Min(6,w.Helpers));
             w.Completed+=rate/Production.TicksPerSecond;
             if (w.Type==Works.Sandbags && w.Progress<1)
             {

@@ -152,13 +152,13 @@ namespace Siltline
             var source=Game.SupplyPickup(site,group);
             if (source==null) return ("No pickup",null,Join("A friendly FOB or depot is needed for pickup.",total));
             var driver=Game.SupplyTruck(source,site,group);
-            if (driver==null) return ("No free truck",null,Join("No free truck. Open Supply to choose another route.",total));
+            if (driver==null) return ("No free truck",null,Join(Skirmish.NoFreeTruckHelp,total));
             DisplayedDispatch=true;
             var trip=Shipment(site,group,source,driver);
             if (trip.wait!=null)
-                return ("Stand by",trip.reason,Join("Assign ",driver.Call," · ",Join(trip.wait,total)));
+                return ("Assign truck",trip.reason,Join("Assign ",driver.Call," now. ",Join(trip.wait,total)));
             string task=site==null?" to follow this group.":Join(" to keep ",site.Name," stocked.");
-            return ("Send truck",null,Join("Send ",driver.Call,task,Join(" Refills at ",source.Name,".",total)));
+            return ("Send truck",null,Join("Send ",driver.Call,task,Join(" Reloads at ",source.Name,".",total)));
         }
 
         Color32 PointTint(SupplyPoint p) => p.Stock<0 || p.Paused?quiet:p.Truck?amber:p.Low?accent:p.Site!=null?calm:ice;
@@ -669,7 +669,7 @@ namespace Siltline
             return Join(g.Call," · ",report.State,report.Cargo<0?null:Phrase(" · {0} aboard",report.Cargo));
         }
 
-        string FleetSummary() => fleet.Count==0?"No field trucks":
+        string FleetSummary() => fleet.Count==0?"No supply trucks":
             Join(Phrase("Trucks · {0} free",available),Phrase(" · {0} manual",manual),Phrase(" · {0} busy",fleet.Count-available-manual));
 
         string ServiceText(SupplyPoint p,bool includeRunner=true)
@@ -793,7 +793,7 @@ namespace Siltline
             return selected && manual>0 ? new("Choose truck",Action.SupplyStep,Trucks) : default;
         }
 
-        string NoFreeTruck => manual>0 ? "Select a truck to dispatch" : TruckOrderPending ? "Waiting for host" :
+        string NoFreeTruck => manual>0 ? "Choose a truck to send" : TruckOrderPending ? WaitingForHost :
             truckOrder!=null ? Join("Truck · ",truckWait) : truckWait??(fleet.Count==0?"No trucks yet":"All trucks busy");
 
         string PeopleCount(int count) => count==1 ? "1 person" : Phrase("{0} people",count);
@@ -828,7 +828,7 @@ namespace Siltline
             }
             if (truckOrder==null)
             {
-                string label=Join("Order truck · ",truckWait??truckPrice);
+                string label=truckWait==null ? Join("Order supply truck · ",truckPrice) : Join("Supply truck · ",truckWait);
                 string hint=truckBase==null ? truckWait : Join(truckBase.Name," / ",truckPrice,
                     truckWait==null ? " / 1 unit slot" : Join(" / ",truckWait));
                 StationButton(r,label,Action.SupplyOrder,0,truckWait==null?ice:quiet,hint);
@@ -1074,7 +1074,7 @@ namespace Siltline
             if (count==0)
             {
                 if (list.Count==0)
-                    Text(routeStep==Trucks?"No field trucks yet":"Waiting for reports",
+                    Text(routeStep==Trucks?"No supply trucks yet":"Waiting for reports",
                         r.center.x,r.y+24,16,quiet,Type.Heavy,Align.Center,max:r.width-8);
                 return;
             }

@@ -278,9 +278,9 @@ namespace Siltline
         string ObjectiveDetail(MatchRules rules,Vale layout) => rules.Mode switch
         {
             BattleMode.TownControl=>Town.CaptureRule,
-            BattleMode.Holdout=>"Three pickups. Cover the stopped truck with infantry.",
+            BattleMode.Holdout=>"Three pickup windows. Guard the truck on foot.",
             BattleMode.Breakthrough=>"Hold one block in Quarry, Salt Market or Kilns.",
-            _=>Phrase("A forward base buys {0}s to retake headquarters.",Force.RallySeconds)
+            _=>Phrase("A forward base gives you {0}s to retake headquarters.",Force.RallySeconds)
         };
 
         string FirstOrder(MatchRules rules) => rules.Mode switch
@@ -288,7 +288,7 @@ namespace Siltline
             BattleMode.TownControl=>"Select two squads. Right-click a town name.",
             BattleMode.Holdout=>BriefingSide==1 ? "Bring infantry and a supply truck into West Wells." : "Block the road from West Wells to Alder.",
             BattleMode.Breakthrough=>BriefingSide==1 ? "Leave a squad on your route to East Gate." : "Defend the eastern streets of East Gate.",
-            _=>"Right-click a rival yard to send infantry."
+            _=>"Select infantry and right-click an enemy base."
         };
 
         string ModeTip(MatchRules rules) => rules.Mode switch
@@ -296,7 +296,7 @@ namespace Siltline
             BattleMode.TownControl=>Phrase("Two fit soldiers in one squad hold a block in {0}s.",Town.Seconds),
             BattleMode.Holdout=>BriefingSide==1 ? "Stop within 20 m of Alder to deliver a group." : "Prevent two deliveries to Alder.",
             BattleMode.Breakthrough=>BriefingSide==1 ? "Run or use the truck. Unload before crossing." : "Cut the route behind advancing squads.",
-            _=>Phrase("Infantry take an empty yard in {0}s. Raids halt recruits.",Site.CaptureSeconds)
+            _=>Phrase("Infantry capture an undefended base in {0}s.",Site.CaptureSeconds)
         };
 
         // Use the printed survey while the real terrain is still being built.
@@ -453,10 +453,10 @@ namespace Siltline
         {
             ("Highlights",28,Art(Works.Outpost).picture,"The streets of Red Salt",
                 Town.CaptureRule,
-                "Squads hold their cover through sustained fire.",
-                "Excavators build and dig. Any infantry can help."),
-            ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Outpost runners",
-                "Hire a runner at an outpost without using a unit slot.",
+                "Infantry fire in bursts and reload between magazines.",
+                "Extend trenches and connect bunkers to your line."),
+            ("Supply",Insignia(Role.Hauler),Picture(Role.Hauler),"Supply your front line",
+                "Buy a truck at a forward base to keep it supplied.",
                 $"Runners use trenches and carry up to {Skirmish.RunnerLoad} supplies.",
                 $"Soldiers refill within {Skirmish.InfantryReach} m of a stocked supply site."),
             ("Free Towns",30,Picture(Profile.FieldBus),"Lead the Free Towns",
@@ -466,7 +466,7 @@ namespace Siltline
             ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
                 "Unopposed infantry take a base in 20 seconds.",
                 "Outnumber defenders two to one to take it in a minute.",
-                "Retake the yard to get recruitment moving again."),
+                "Drive enemies out of your base to resume recruitment."),
             ("LAN",27,Art(Works.Relay).picture,"Co-op, teams or free-for-all",
                 "Up to four players can share armies or fight independently.",
                 "The host picks each faction. AI runs unclaimed armies.",
@@ -1392,7 +1392,7 @@ namespace Siltline
                 ("Shift+Right-click","Run to a destination"),
                 ("Alt+Right-click","Fortify / mortar mission"),
                 ("X","Hold position"),
-                ("G","Set or clear rally point"),
+                ("G","Set or clear a rally point"),
             }),
             ("Buildings and work",new[] {
                 ("Click","Send inside, fortify or adapt"),
@@ -1403,7 +1403,7 @@ namespace Siltline
             ("Build and recruit",new[] {
                 ("Z","Build / cycle Base and Defence"),
                 ("Z then 3",$"Bunkhouse for {Blueprint.Of(Works.Bunkhouse).Slots} more slots"),
-                ("R","Recruit / cycle tabs / close"),
+                ("R","Infantry, Vehicles, Support, close"),
                 ("1-9","Choose a numbered card"),
                 ("Right-click","Cancel matching recruit order"),
                 ("T","Drag a trench or click both ends"),
@@ -1495,8 +1495,8 @@ namespace Siltline
             Tip("Look around","Pan with WASD, zoom with the wheel and turn with Q/E. Home shows your base.");
             Tip("Give an order","Click a squad or drag a box. Right-click to move. Portraits only inspect.",
                 FirstOrder(rules));
-            Tip("Supplies and recruits","Supplies opens the supply map. Delivery shows your main base.",
-                "Soldiers refill within 35 m. Hire runners at outposts to bring supplies.");
+            Tip("Keep a base supplied","Click a forward base and choose "+AddSupplyTruck+" for repeat deliveries.",
+                "Use Send truck to assign one you own. Upgrade the convoy at your main base.");
             Tip("Build","Press Z, choose a card and click a green site. Check the cost and time.",
                 "An excavator builds. Right-click a job with infantry to help.");
             Tip("Draw a trench","Press T and drag. As drawn follows your hand. Try Straight or Zigzag.",

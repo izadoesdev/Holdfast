@@ -78,6 +78,7 @@ namespace Siltline
         {
             var h=Skirmish.LanHash.Start;
             h.Add(pinned);
+            if (tick<glanceUntil) h.Add(glanceUntil);
             if (relief>=0) { h.Add(relief); h.Add(reliefOrder); }
             if (tick<alarmUntil)
             {
@@ -186,10 +187,11 @@ namespace Siltline
                 h.Add(b.Integrity); h.Add(b.PendingDamage); h.Add(b.BreakOrigin); h.Add(b.DoorFreeAt);
                 // Rounding can hide a change of floor plan or which side of a doorway broke.
                 h.Add(b.Stage);
-                if (b.Model=="MGNest") { h.Add(b.GunReadyAt); h.Add(b.GunBurst); }
+                if (b.HasFixedGun) { h.Add(b.GunReadyAt); h.Add(b.GunBurst); h.Add(b.GunBelt); }
                 h.Add(b.PostLostAt?.Length ?? 0);
                 if (b.PostLostAt!=null)
                     foreach (int lost in b.PostLostAt) h.Add(lost);
+                if (b.CrewWork) { h.Add(b.LinkedEntrance); h.Add(b.Door); h.Add(b.DoorLift); }
                 if (b.CanAdapt) h.Add(b.DoorRemains);
                 if (!Crewed(b)) continue;
                 // A HUD query can materialize the default crew record.
@@ -283,6 +285,15 @@ namespace Siltline
             public void Add(uint v) => Value=unchecked((Value^v)*16777619u);
             public void Add(int v) => Add(unchecked((uint)v));
             public void Add(bool v) => Add(v ? 1 : 0);
+            public void Add(in Magazine feed)
+            {
+                Add(feed.Loaded); Add(feed.ReloadUntil); Add((int)feed.Mode); Add(feed.Fired);
+            }
+            public void FireControl(Person p)
+            {
+                Add(p.NextRound); Add(p.Burst); Add(p.FireUntil); Add(p.LastSuppression); Add(p.SuppressiveBurst);
+                Add(p.PersonalFeed); Add(p.PostBelt);
+            }
             public void Add(float v) => Add(Mathf.RoundToInt(v*1024));
             public void Add(Vector2 v) { Add(Mathf.RoundToInt(v.x*32)); Add(Mathf.RoundToInt(v.y*32)); }
             public void Add(Vector3 v) { Add(v.Ground()); Add(Mathf.RoundToInt(v.y*32)); }
@@ -318,13 +329,14 @@ namespace Siltline
                 {
                     Add(job.Ticket); Add(job.Stats.OrderId); Add(job.Left); Add(job.Cost); Add(job.Staff); Add(job.Fleet);
                     Add(job.Waiting); Add(job.BlockedSince); Add(job.Gate); Add(job.Request!=null);
-                    SiteRef(f,job.Source); SiteRef(f,job.Outpost);
+                    SiteRef(f,job.Source); SiteRef(f,job.Destination);
                 }
                 Add(f.Works.Count);
                 foreach (var w in f.Works)
                 {
                     Add(w.Ticket); Add((int)w.Type); Exact(w.Start); Exact(w.End); Add(System.BitConverter.SingleToInt32Bits(w.Yaw)); Add(w.Building?.Id ?? -1);
-                    Add(w.Paid); Add(w.Staff); Add(w.Dug); Add(w.Laid); Add(w.Length);
+                    Add(w.Paid); Add(w.Staff); Add(w.Dug);
+                    Add(w.Sappers?.Id ?? -1); Add(w.LeadHand?.Key ?? -1); Add(w.SecondHand?.Key ?? -1); Add(w.Laid); Add(w.Length);
                     long work=System.BitConverter.DoubleToInt64Bits(w.Completed);
                     Add((uint)work); Add((uint)(work>>32));
                     Add(w.Contested); Add(w.StalledSince); Add(w.ResumeAt); Add(w.RetryAt); JobRef(f,w.AccessFor);
@@ -511,9 +523,10 @@ namespace Siltline
                 Add(p.ThreatenedKey); Add(p.ThreatUntil); Add(p.PendingArmorDamage);
                 Contact(p.Seen); Contact(p.Heard);
                 Add(p.NextCheck); Add(p.NextBroadcast); Add(p.Sheltered); Add(p.InTrench); Add(p.Ducked); Add(p.Exposed); Add(p.GrenadeCoverUntil);
-                Add(p.FireUntil); Add(p.MortarFireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow); Add(p.NextRound); Add(p.Burst);
+                Add(p.MortarFireUntil); Add(p.ThrowUntil); Add(p.DiveUntil); Add(p.NextThrow);
+                FireControl(p);
                 if (tick<p.DiveUntil) Add(p.DiveGoal);
-                Add(p.Ammo); Add(p.BlastAmmo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent); Add(p.LastSuppression); Add(p.SuppressiveBurst);
+                Add(p.Ammo); Add(p.BlastAmmo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent);
                 Add((int)p.Posting); Add((int)p.Errand); Add(p.ErrandStock); Add(p.ErrandAt); Add(p.Carry);
                 if (p.Errand!=RunnerLeg.None) Add(p.ErrandOrder);
                 if (p.Posting==PostDuty.None && p.Errand==RunnerLeg.None) return;

@@ -329,7 +329,8 @@ def scenery_survey(model):
             if name=="Ruin":
                 name="SiteRuin"
         elif name not in ("Stone","Scree","Ledge","Cistern","Stores","ClockHall","Granary",
-                        "RugStall","SpiceStall","SaltBench","Aspen0","Aspen1","Copper","TankTraps"):
+                        "RugStall","SpiceStall","SaltBench","CourtWall","YardWall","KilnStack",
+                        "Aspen0","Aspen1","Copper","TankTraps"):
             continue
         points, faces, impact = {}, [], []
         for i,face in enumerate(part.faces[:getattr(part,"trunk_end",None)]):
@@ -362,6 +363,8 @@ def scenery_survey(model):
         row=dict(name=name,vertices=vertices.ravel().tolist(),faces=np.array(faces)[order].ravel().tolist())
         if impact:
             row["impact"]=[impact[i] for i in order]
+        if hasattr(part,"wall_path"):
+            row["wallPath"]=[dict(x=x,y=z) for x,z in part.wall_path]
         changes.append(row)
     write_survey(changes)
 

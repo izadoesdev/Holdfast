@@ -324,8 +324,10 @@ namespace Siltline
 
         static bool RescueLeg(Duty duty) => duty is Duty.Assisting or Duty.Carrying;
 
+        internal bool Sapping => Team.Work is Assignment job && (job.LeadHand==this || job.SecondHand==this);
+
         bool ExactFootStop(Vector2 point,Duty next) =>
-            RescueLeg(next) || next==Duty.Moving && point==Goal && OwnPost;
+            RescueLeg(next) || next==Duty.Moving && point==Goal && (OwnPost || Sapping);
 
         void BlockedFootStop(Vector2 point,Duty next)
         {
@@ -1083,7 +1085,8 @@ namespace Siltline
             if (Strain>0) Strain=Mathf.Max(0,Strain-.18f*Skirmish.Step);
             // A reserved route can include long pauses for traffic or handovers.
             bool restingFeet=!Walking || Velocity.sqrMagnitude<.01f;
-            if (!restingFeet)
+            if (Duty==Duty.Working && Sapping) Fatigue=Mathf.Min(1,Fatigue+.014f*Skirmish.Step);
+            else if (!restingFeet)
             {
                 float effort=Running ? .037f : .0063f;
                 Fatigue=Mathf.Min(1,Fatigue+Skirmish.Step*effort);

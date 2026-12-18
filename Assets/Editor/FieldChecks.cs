@@ -4630,15 +4630,24 @@ namespace Siltline.Editor
 
                 // Sample uninterrupted personal endurance separately so no
                 // particular sharing order, carrier or roadside depot masks it.
+                var shooter=Array.Find(s.People,p=>p.MemberRole==role && p.Temper!=Disposition.Impulsive) ?? s.Leader;
+                var target=game.StageCheck(-1,Role.Line,s.Position+Vector2.right*20).Leader;
                 foreach (int range in new[]{20,60,90})
                 {
-                    var (count,pause)=Person.Cadence(role,role==Role.Guard,range>45);
                     var times=new float[trials];
                     for (int i=0;i<times.Length;i++)
                     {
                         int tick=0;
-                        for (int n=1;n<load;n++)
-                            tick+=n%count==0 ? Person.BurstPause(pause,range,(float)rng.NextDouble()) : Person.BurstInterval;
+                        shooter.Ammo=load;
+                        shooter.PersonalFeed=default;
+                        shooter.NextRound=shooter.Burst=0;
+                        while (shooter.Ammo>0)
+                        {
+                            tick=shooter.NextRound;
+                            shooter.AdvanceReload(tick);
+                            Require(shooter.Ready(tick) && shooter.SpendRound(),"personal load stalled");
+                            shooter.Cycle(tick,range,(float)rng.NextDouble(),target);
+                        }
                         times[i]=tick*Skirmish.Step;
                     }
                     Array.Sort(times);

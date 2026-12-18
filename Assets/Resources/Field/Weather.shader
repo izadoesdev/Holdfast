@@ -38,6 +38,7 @@ Shader "Siltline/Wind"
                 half4 tint:COLOR;
                 half3 flash:TEXCOORD2;
                 float3 planeWS:TEXCOORD3;
+                half detail:TEXCOORD4;
             };
             Varying Vert(float3 position:POSITION,float4 uv:TEXCOORD0,half4 tint:COLOR)
             {
@@ -46,13 +47,15 @@ Shader "Siltline/Wind"
                 // A wall through its middle must leave the near half visible.
                 float3 view=TransformWorldToView(position);
                 o.eye=-view.z;
-                view.z+=max(0,uv.z);
+                o.detail=uv.z>0 ? abs(uv.x-saturate(uv.x)) : 0;
+                if (uv.z>0) uv.x=saturate(uv.x);
+                view.z+=max(0,uv.z)*o.detail;
                 o.clip=mul(UNITY_MATRIX_P,float4(view,1));
                 if (uv.z<0) o.clip.z=UNITY_NEAR_CLIP_VALUE*o.clip.w;
                 o.uv=uv;
                 o.tint=tint;
                 o.planeWS=position;
-                o.flash=uv.z!=0 ? 0 : FlashLight(position,half3(0,0,0));
+                o.flash=uv.z<0 || o.detail>=1 ? 0 : FlashLight(position,half3(0,0,0));
                 o.tint.a*=BorderVisibility(position.xz);
                 return o;
             }
@@ -86,6 +89,24 @@ Shader "Siltline/Wind"
                 float chord=1-dot(q,q);
                 if (chord<=0 || i.tint.a==0) return 0;
                 float reach=sqrt(chord);
+                bool impact=i.uv.w<0;
+                float3 phase=float3(.081,-.27,.12)*(impact ? -1-i.uv.w : i.uv.w);
+                float3 frequency=impact ? float3(.58,.4,.58) : float3(.52,.52,.52);
+                half4 shell=0;
+                UNITY_BRANCH if (i.detail<1)
+                {
+                    // One lit envelope for small or distant parcels. Low quality
+                    // never fetches scene depth, even when the puff fills the view.
+                    float3 dome=mul((float3x3)UNITY_MATRIX_I_V,float3(q,reach));
+                    half4 field=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,
+                        dome*frequency*.72+phase,0);
+                    half sun=saturate(.5h+.5h*dot(dome+(field.gba-.5h)*2.6h,_MainLightPosition.xyz));
+                    half beam=lerp(.56h,1.46h,sun)*saturate(_MainLightColor.r*.43h);
+                    half density=saturate(chord+(field.r-.5h)*(impact ? .95h : .56h));
+                    half opacity=smoothstep(0,.75h,density)*saturate(chord*4)*i.tint.a;
+                    shell=half4(i.tint.rgb*(SkyFill()*(.55h+.59h*beam)+i.flash*2),opacity);
+                    if (i.detail<=0) return shell;
+                }
                 float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
                 float end=min(reach,(scene-i.eye)/i.uv.z);
                 if (end<=-reach) return 0;
@@ -93,11 +114,6 @@ Shader "Siltline/Wind"
                 float z=reach-(.5+.35*(InterleavedGradientNoise(i.clip.xy,0)-.5))*stepLength;
                 float3 p=mul((float3x3)UNITY_MATRIX_I_V,float3(q,z));
                 float3 advance=mul((float3x3)UNITY_MATRIX_I_V,float3(0,0,-1))*stepLength;
-                // DrawColumn packs impact phase as -1-phase. Stretch those
-                // eddies vertically in world space as they roll up the column.
-                bool impact=i.uv.w<0;
-                float3 phase=float3(.081,-.27,.12)*(impact ? -1-i.uv.w : i.uv.w);
-                float3 frequency=impact ? float3(.58,.4,.58) : float3(.52,.52,.52);
                 // Stronger turbulence opens gaps through the core. A steeper
                 // radial falloff keeps the surviving folds inside the soft rim.
                 float radial=impact ? 2.05 : 1.36;
@@ -139,7 +155,8 @@ Shader "Siltline/Wind"
                     sun+=sunStep;
                 }
                 float alpha=1-through;
-                if (alpha<=0) return 0;
+                shell.a*=(1-i.detail)*smoothstep(-reach,0,end);
+                if (alpha<=0) return shell;
                 // Positive z is towards the eye. Sample at the light-weighted
                 // depth of the visible chord, never on the wall behind it.
                 float3 world=i.planeWS-GetViewForwardDir()*(i.uv.z*lightDepth/max(light,1e-7));
@@ -155,7 +172,17 @@ Shader "Siltline/Wind"
                 half forward=Pow4(saturate(.5+.5*dot(GetViewForwardDir(),_MainLightPosition.xyz)));
                 half3 rim=half3(.38,.29,.19)*relief*beam*(1-alpha)*(.42+1.7*forward);
                 half3 flash=FlashLight(world,half3(0,0,0));
-                return half4(i.tint.rgb*(SkyFill()*(fill+beam)+flash*3)+rim,alpha);
+                half3 lit=i.tint.rgb*(SkyFill()*(fill+beam)+flash*3)+rim;
+                float thick=alpha*i.detail;
+                return half4(lerp(shell.rgb,lit,thick/max(shell.a+thick,.00001)),shell.a+thick);
+            }
+
+            // Wien ratios for 650, 550 and 450 nm, white balanced at 6500 K.
+            half3 Blackbody(float heat)
+            {
+                float kelvin=900+4200*heat*heat;
+                float2 gb=exp2(float2(5806,14193)*(1.0/6500-rcp(kelvin)));
+                return half3(.056,.042,.033)*SkyFill()*(1-heat)+half3(1,gb)*(8*heat*heat);
             }
 
             half4 Frag(Varying i):SV_Target
@@ -185,13 +212,21 @@ Shader "Siltline/Wind"
                 }
                 // Fade the hot core where it meets a body or wall. Keep the
                 // depth test so the flash never bleeds through solid cover.
-                UNITY_BRANCH if (i.uv.w<0)
+                bool fire=i.uv.w<-1;
+                float softness=-i.uv.w-(fire ? 2 : 0);
+                UNITY_BRANCH if (softness>.01)
                 {
                     float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
-                    cloud*=smoothstep(0,-i.uv.w,scene-i.eye);
+                    cloud*=smoothstep(0,softness,scene-i.eye);
                 }
                 half alpha=i.tint.a*cloud;
                 if (alpha==0) discard;
+                UNITY_BRANCH if (fire)
+                {
+                    float2 q=i.uv.xy*2-1;
+                    float heat=saturate(i.tint.r-.69*dot(q,q)+.32*(cloud-.8));
+                    return half4(Blackbody(heat),alpha);
+                }
                 // Keep sparks and hot flashes emissive as the air darkens.
                 half hot=smoothstep(.6,1,max(i.tint.r,max(i.tint.g,i.tint.b)));
                 return half4(i.tint.rgb*lerp(SkyFill()+i.flash,1,hot),alpha);

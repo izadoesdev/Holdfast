@@ -116,20 +116,20 @@ namespace Siltline
 
         public static readonly Profile[] Roster =
         {
-            new Profile("Infantry", "Six people under a single order.", Travel.Foot, 6, 100, 2.65f),
+            new Profile("Infantry", "Six soldiers move together, capture bases and hold town blocks.", Travel.Foot, 6, 100, 2.65f),
             new Profile("Scouts", "Small, mobile team.", Travel.Foot, 3, 75, 3.37f),
-            new Profile("Medics", "Leave formation to assist people in distress.", Travel.Foot, 3, 65, 2.72f),
+            new Profile("Medics", "Treat nearby wounded soldiers and carry those who cannot walk.", Travel.Foot, 3, 65, 2.72f),
             new Profile("Engineers", "", Travel.Foot, 4, 70, 2.46f),
             new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 120, 2.28f),
-            new Profile("Carrier", "Fast ground liaison. Can drive over trenches.", Travel.Wheel, 1, 150,crew:2,seats:6),
+            new Profile("Carrier", "Move infantry quickly across the map, even over trenches.", Travel.Wheel, 1, 150,crew:2,seats:6),
             new Profile("Excavator", "Builds every structure and digs trenches. Order infantry to help at the work site.", Travel.Wheel, 1, 100),
-            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked FOB.", Travel.Wheel,1,90,crew:2,cargo:360,seats:12),
+            new Profile("Supply truck", "Park to refill nearby units. Reload at a stocked base or depot.", Travel.Wheel,1,90,crew:2,cargo:360,seats:12),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,110,crew:3,seats:4),
             new Profile("Workshop", "", Travel.Wheel,1,145,crew:2,seats:4),
             new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,120,2.48f),
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,330,crew:4),
             new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,240,crew:3,cargo:120,seats:8),
-            new Profile("Swift relay", "Fast mobile relay.", Travel.Wheel,1,175,crew:2,relay:35,seats:6),
+            new Profile("Swift relay", "Drive near your units to speed up orders and reports.", Travel.Wheel,1,175,crew:2,relay:35,seats:6),
             new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,160,1.95f),
             new Profile("Specialists", "", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
@@ -138,7 +138,7 @@ namespace Siltline
         };
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
-        internal static readonly Profile FieldBus=new("Branik Command","Park to raise the mast.",Travel.Wheel,1,
+        internal static readonly Profile FieldBus=new("Branik Command","Park to extend radio coverage for nearby units.",Travel.Wheel,1,
             Roster[(int)Role.Hauler].Cost,crew:Roster[(int)Role.Hauler].Personnel,cargo:90,relay:50,seats:18) { Family=Role.Hauler, Model="FieldBus" };
         // An outpost hires its own courier. It shares the infantry rig, never a combat slot.
         internal static readonly Profile Runner=new("Runner","Outpost supplies and reports",Travel.Foot,1,25,3.15f)
@@ -238,14 +238,14 @@ namespace Siltline
 
         public static readonly Blueprint[] Catalog =
         {
-            new Blueprint(Works.Trench, "Trench", "Cut", "Dig fighting cover along the marked line. Costs time only.",
+            new Blueprint(Works.Trench, "Trench", "Cut", "Drag a line for your excavator to dig. Trenches cost no supplies.",
                 true, 0, 0, 5, 3.3f, 0, line: true),
             new Blueprint(Works.ForwardBase, "Forward base", "Command",
-                "Dispatch units here. Adds a supply road and better comms.",
+                "Choose this base for new units. Adds a supply road and improves radio coverage.",
                 false, 120, 4, 120, 12, 10, slots: 4, scale: .8f, stockGoal: 720),
-            new Blueprint(Works.Clinic, "Medbay", "Clinic", "Treats nearby wounded out of fire. Request medics from the FOB to bring casualties here.",
+            new Blueprint(Works.Clinic, "Medbay", "Clinic", "Treats wounded soldiers out of danger. Request medics to bring them here.",
                 false, 65, 2, 72, 9, 7, scale: .78f),
-            new Blueprint(Works.Fortify, "Fortify", "Frame", "Sandbag and shore a building.",
+            new Blueprint(Works.Fortify, "Fortify", "Frame", "Reinforce a building with sandbags.",
                 true, Structure.Price, 0, 48, 0, 0),
             new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
                 true, 60, 0, 96, 5, 4, scale: .8f),
@@ -259,11 +259,11 @@ namespace Siltline
                 true, 3, 0, 2.4f, 2.4f, 0, line: true),
             new Blueprint(Works.Depot,"Supply depot","Depot","Receives ammo by truck and refills nearby units.",
                 false,70,2,84,10,8,stockGoal:480),
-            new Blueprint(Works.Relay,"Radio station","Relay","Speeds company messages in radio range.",
+            new Blueprint(Works.Relay,"Radio station","Relay","Speeds up orders and reports for nearby units.",
                 false,50,1,64,6,5,scale:.7f),
-            new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Houses additional units.",
+            new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Increases the number of units you can recruit.",
                 false,60,2,76,9,6,slots:4,scale:.78f),
-            new Blueprint(Works.Outpost,"Outpost","Outpost","Trench ring linked to a supply FOB. Choose teams now. The FOB trains and replaces them.",
+            new Blueprint(Works.Outpost,"Outpost","Outpost","Build a trench ring. Your base trains and replaces any teams you request.",
                 true,60,0,90,11,11,slots:1,stockGoal:240),
         };
     }
@@ -809,7 +809,9 @@ namespace Siltline
         public bool Stalled => StalledSince>=0;
         internal int CancelAt => StalledSince+Production.RefundSeconds*Production.TicksPerSecond;
         internal int ResumeAt, StalledSince=-1;
-        // One physical machine per site. Assistants only contribute while it works.
+        // A sap detail holds its watch assignment while up to two members dig.
+        internal Section Sappers;
+        internal Person LeadHand, SecondHand;
         internal int RetryAt;
         public bool Excavating { get; internal set; }
         public int Helpers { get; internal set; }

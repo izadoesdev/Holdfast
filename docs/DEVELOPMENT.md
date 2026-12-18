@@ -266,7 +266,8 @@ zip -X -j -FS Site/brand/holdfast-brand.zip Site/brand/cover.jpg Site/brand/icon
 ## Red Salt terrain
 
 `Assets/Resources/Field/RedSalt.json` holds the survey layout. The expanded
-towns add 25 streets and 150 enterable buildings across the district.
+towns add 25 streets and 157 enterable buildings. Six roadside settlements
+add another 12 enterable buildings between the towns and Salt Market.
 `RedSaltHeights.bytes` beside it stores elevations in signed `Int16`
 centimetres. Keep both outputs together when regenerating the terrain.
 

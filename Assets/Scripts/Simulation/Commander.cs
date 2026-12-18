@@ -1095,6 +1095,24 @@ namespace Siltline
                 var toward=own.Size.Mirror(home)-at;
                 if (toward.sqrMagnitude<1) toward=ahead;
                 yaw=Mathf.Atan2(toward.x,toward.y)*Mathf.Rad2Deg;
+                // Keep the firing arc toward the enemy when a nearby ring can support this gun.
+                float setback=Blueprint.Of(type).Depth*.5f+TrenchHub.Apron;
+                float best=setback*setback;
+                foreach (var site in own.Sites)
+                {
+                    if (site.Lost || site.Type!=Works.Outpost || site.Host==null || site.Host.Collapsed) continue;
+                    var hub=new TrenchHub(site.Plan,site.Position,site.Yaw,own.Side);
+                    for (int i=0;i<hub.Faces;i++)
+                    {
+                        var facingOut=hub.Normal(i);
+                        if (Vector2.Dot(facingOut,toward.normalized)<.9f) continue;
+                        var spot=hub.Port(i)+facingOut*setback;
+                        float gap=(spot-at).sqrMagnitude;
+                        if (gap>=best) continue;
+                        best=gap;
+                        yaw=Mathf.Atan2(facingOut.x,facingOut.y)*Mathf.Rad2Deg;
+                    }
+                }
             }
             else if (fortifying>=0 && type==Works.Outpost) yaw+=180;
             return Direction.Build(type,at,yaw);
