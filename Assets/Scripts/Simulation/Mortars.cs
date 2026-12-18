@@ -66,7 +66,8 @@ namespace Siltline
     internal sealed partial class Section
     {
         // The tube is laid from this tick on; packed for the march while negative.
-        internal int LaidAt=-1, PackUntil, VolleySpent;
+        internal int LaidAt=-1, PackUntil, VolleySpent, VolleyReset;
+        internal Vector2 MountFacing;
         internal Vector2 Baseplate, Lay;
         internal FireMission Mission;
         internal bool CanFireMortar => !HoldFire && !ForcedTarget.HasValue;
@@ -396,7 +397,7 @@ namespace Siltline
         {
             if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
                 Desk(s.Side).Units[s.Id].Issued!=s.LastReceived) return;
-            s.NextMortar=Ticks+40+s.Id%7;
+            if (!Profile.Battery(s.Role)) s.NextMortar=Ticks+40+s.Id%7;
             if (MortarTarget(s,out var point,reportsReady)) Call(s,point,false);
             reportsReady=true;
         }
@@ -426,7 +427,8 @@ namespace Siltline
             var mission=s.Mission;
             if (mission==null)
             {
-                if (Ticks<s.NextMortar) return;
+                // Stagger report checks without making a ready gun appear to reload.
+                if (Ticks<s.NextMortar || (Ticks+s.Id)%40!=0) return;
                 s.Baseplate=p.Position;
                 FindMission(s,ref reportsReady);
                 return;
@@ -439,19 +441,28 @@ namespace Siltline
                 return;
             }
             var bearing=line.normalized;
-            if (s.LaidAt<0 || (s.Baseplate-p.Position).sqrMagnitude>.01f ||
-                Vector2.Angle(s.Lay,bearing)>(s.Role==Role.Badger ? 90 : 25))
+            // Measure from the original deployment. Small corrections cannot
+            // walk the arc around the vehicle without packing up.
+            if (s.LaidAt>=0 && ((s.Baseplate-p.Position).sqrMagnitude>.01f ||
+                Vector2.Angle(s.MountFacing,bearing)>(s.Role==Role.Badger ? 90 : 25)))
             {
-                // Packing and setting up again costs time even under repeated point orders.
-                if (s.LaidAt>=0) s.PackUntil=Ticks+s.Stats.PackTicks;
+                s.LaidAt=-1;
+                s.PackUntil=Ticks+s.Stats.PackTicks;
+                return;
+            }
+            if (s.LaidAt<0)
+            {
                 s.Baseplate=p.Position;
-                s.LaidAt=Mathf.Max(Ticks,s.PackUntil)+s.Stats.SetTicks;
+                s.MountFacing=bearing;
+                s.LaidAt=Ticks+s.Stats.SetTicks;
             }
             s.Lay=bearing;
             if (Ticks<s.LaidAt || Ticks<s.NextMortar) return;
             if (p.Ammo==0) { s.Mission=null; Radio(s,"Out of rounds",true); return; }
 
             int count=s.Stats.MissionRounds;
+            if (Ticks>=s.VolleyReset) s.VolleySpent=0;
+            mission.Rounds=Mathf.Min(mission.Rounds,Mathf.Min(count-s.VolleySpent,p.Ammo));
             bool rockets=s.Role==Role.Branik;
             var aim=mission.Target+mission.Offset;
             Vector2 landing;
@@ -459,7 +470,7 @@ namespace Siltline
             else if (rockets)
             {
                 // One pair either side of the road, with gaps in the pattern.
-                int slot=count-mission.Rounds;
+                int slot=s.VolleySpent;
                 float across=(slot switch { 0=>-3,1=>1,2=>-1,_=>3 })*RocketWidth/8;
                 float along=(slot<2 ? -1 : 1)*RocketDepth/4;
                 landing=aim+Vector2.Perpendicular(bearing)*(across+Gauss()*1.5f)+bearing*(along+Gauss()*1.5f);
@@ -484,12 +495,8 @@ namespace Siltline
             ++s.VolleySpent;
             bool end=s.VolleySpent==count;
             int delay=rockets ? (s.VolleySpent==2 ? 60 : 12) : s.Role==Role.Sokol ? 90 : 48;
-            if (end)
-            {
-                delay=(rockets ? 95 : s.Role==Role.Sokol ? 50 : 35)*Production.TicksPerSecond;
-                s.VolleySpent=0;
-            }
-            s.NextMortar=Ticks+delay;
+            s.VolleyReset=Ticks+(rockets ? 95 : s.Role==Role.Sokol ? 50 : 35)*Production.TicksPerSecond;
+            s.NextMortar=end ? s.VolleyReset : Ticks+delay;
             if (--mission.Rounds>0 && !end && p.Ammo>0) return;
             mission.Rounds=0;
             s.Mission=null;

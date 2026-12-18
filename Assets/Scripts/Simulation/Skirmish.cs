@@ -970,7 +970,8 @@ namespace Siltline
                     Mix(s.LaidAt); Mix(s.NextMortar);
                     if (Profile.Battery(s.Role))
                     {
-                        Mix(s.PackUntil); Mix(s.VolleySpent);
+                        Mix(s.PackUntil); Mix(s.VolleySpent); Mix(s.VolleyReset);
+                        Real(s.MountFacing.x); Real(s.MountFacing.y);
                         Real(s.Baseplate.x); Real(s.Baseplate.y); Real(s.Lay.x); Real(s.Lay.y);
                     }
                     if (s.ResumeOnMission) Mix(-5);

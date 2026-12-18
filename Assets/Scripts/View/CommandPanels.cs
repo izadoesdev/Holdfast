@@ -1754,11 +1754,12 @@ namespace Siltline
                     team.HoldFire ? "Holding fire" :
                     team.ForcedTarget.HasValue ? "Crew targeting with rifles" :
                     rounds==0 ? "Out of rounds" :
-                    !battery && g.Holding ? "Automatic orders paused" :
+                    g.Holding && mission==null ? "Automatic orders paused" :
+                    battery && team.NextMortar>Game.Ticks && team.VolleySpent==g.Stats.MissionRounds ?
+                        Phrase("Reloading  /  {0}s",SecondsUntil(team.NextMortar)) :
                     mission?.Effect==true ? Phrase("Firing  /  {0} left in mission",mission.Rounds) :
                     mission!=null ? "Aiming" :
-                    battery ? team.NextMortar>Game.Ticks ? Phrase("Reloading  /  {0}s",SecondsUntil(team.NextMortar)) :
-                        "Sets up on order" :
+                    battery ? team.LaidAt<0 ? "Sets up on order" : "Ready" :
                     team.NextMortar>Game.Ticks ? Phrase("Ready  /  Next report check in {0}s",SecondsUntil(team.NextMortar)) :
                     "Ready  /  Checking reports";
                 string reach=MissionReach(g.Stats);
