@@ -135,6 +135,28 @@ namespace Siltline.Editor
                 fromEast.Add(b);
                 summary+=$" {town.Name} {a:F0}/{b:F0}m";
             }
+            void Survey(int index,int block,float[] xs,float[] zs)
+            {
+                var town=game.Towns[index];
+                string result="APPROACH "+town.Name;
+                foreach (float x in xs)
+                foreach (float z in zs)
+                {
+                    var spot=town.Center+new Vector2(x,z);
+                    if (town.BlockAt(spot)!=block || !map.Routes.Free(spot,Travel.Foot)) continue;
+                    int other=town.Approach(game.Groups[0],1<<block,false);
+                    var first=game.Groups[0].Position;
+                    bool leads=(spot-first).sqrMagnitude<(town.BlockCenter(other)-first).sqrMagnitude;
+                    var at=game.Groups[leads ? 0 : 1].Position;
+                    if (!map.Routes.Plan(at,spot,Travel.Foot,path)) continue;
+                    float distance=0;
+                    foreach (var p in path) { distance+=Vector2.Distance(at,p); at=p; }
+                    result+=$" [{x},{z} {(leads?1:2)} {distance:F2}{(map.OnRoad(spot)?" road":"")}]";
+                }
+                Debug.Log(result);
+            }
+            Survey(1,3,new[]{-3.5f,-4.5f,-5.5f,-7.5f,-6.5f,-8.5f,-9.5f},new[]{-6.5f,-8.5f,-10.5f,-12.5f,-9.5f,-7.5f,-5.5f});
+            Survey(2,2,new[]{21.5f,22.5f,20.5f,23.5f},new[]{-19.5f,-20.5f,-18.5f,-17.5f});
             Require(Mathf.Abs(fromWest[0]-fromEast[4])<=8 && Mathf.Abs(fromWest[1]-fromEast[3])<=5 &&
                 Mathf.Abs(fromWest[2]-fromEast[2])<=4,"uneven opening routes:"+summary+legs);
             Require(Mathf.Abs(fromWest[3]-fromEast[1])<=10 && Mathf.Abs(fromWest[4]-fromEast[0])<=25 &&
