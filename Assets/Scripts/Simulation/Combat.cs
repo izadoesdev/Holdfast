@@ -57,6 +57,8 @@ namespace Siltline
         internal readonly int WallId;
         internal readonly CoverMaterial Material;
         internal readonly Vector3 ImpactNormal, Bend;
+        // Derivative of ShotPath.At at contact, including a clipped rocket arc.
+        internal Vector3 ImpactTangent => Impact-Muzzle-Bend;
         internal readonly bool Anchored, DepartureOnly;
         internal readonly int Restart;
         internal readonly float Progress;
