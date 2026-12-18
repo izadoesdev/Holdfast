@@ -112,7 +112,20 @@ namespace Siltline
             ImpactDirection = direction.normalized;
         }
         public Duty Duty;
-        public float Strain, Fatigue, Aid;
+        public float Fatigue, Aid;
+        float strain;
+        bool pinned;
+        public float Strain
+        {
+            get => strain;
+            set
+            {
+                // A short lull between rounds shouldn't stand a pinned soldier back up.
+                strain=value;
+                pinned=value>=(pinned ? .6f : .7f);
+            }
+        }
+        public bool Pinned => pinned && Mobile;
         public bool Sheltered;
         internal bool InTrench;
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;

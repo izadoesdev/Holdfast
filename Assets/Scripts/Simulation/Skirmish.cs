@@ -986,7 +986,7 @@ namespace Siltline
                 Mix((int)p.Health); Mix((int)p.Duty); Real(p.Strain); Mix(p.Grenades); Mix(p.LastOrder);
                 Mix((int)p.Kit.Load); Mix((int)p.Kit.Issued); Mix(p.Kit.Spent ? 1 : 0);
                 Mix(p.Ammo); Mix(p.BlastAmmo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
-                Real(p.Aid); Mix(unchecked((int)p.AidFingerprint(Ticks)));
+                Real(p.Aid); Mix(unchecked((int)p.ConditionFingerprint(Ticks)));
                 if (p.ReturnTo is { } care)
                 {
                     Mix(care.Site==null ? -1 : p.Team.Company.Sites.IndexOf(care.Site));

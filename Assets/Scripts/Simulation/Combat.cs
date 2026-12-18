@@ -486,7 +486,7 @@ namespace Siltline
         internal int ThreatenedKey=-1, ThreatUntil;
         internal const int ThreatMemory=180;
         internal Weapon ImpactWeapon;
-        internal int FlinchTick = -1000, StartleTick = -1000;
+        internal int FlinchTick = -1000, LastImpact = -1000, StartleTick = -1000;
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
         internal const int ContactInterval=12, ContactMemory=ContactInterval*2;
@@ -562,7 +562,6 @@ namespace Siltline
         }
 
         public bool Dragging;
-        public bool Pinned => Strain>=.7f && Mobile;
         public Vector2 Aperture => AtPost ? Building.Window(Post) : Position;
         Battlefield sightMap;
         Vector2 sightPoint;
@@ -686,7 +685,7 @@ namespace Siltline
         internal bool Ready(int tick) => tick>=readyAt && tick>=RoundAt && tick>=ThrowUntil && tick>=DiveUntil;
         internal const float ArmorRadius=90;
         Vector2 armorAt;
-        int armorUntil, pressureUntil, lowUntil, glanceUntil;
+        int armorUntil, pressureUntil, bearingUntil, lowUntil, glanceUntil;
 
         // A snapshot, never a link to a unit moving in fog. Radio transit
         // consumes the same short memory as a personal sighting.
@@ -950,12 +949,19 @@ namespace Siltline
         public void Suppress(Vector2 from,float amount,int tick)
         {
             if (!Mobile || !Team.Stats.Human) return;
-            // One visible startle per cluster of nearby impacts. A second
-            // impact during recovery must not restart the same gesture.
-            if (amount>.056f+.005f*(Key&7) && tick-FlinchTick>22+(Key&15)) FlinchTick=tick;
+            // Stay braced through a burst. Only a lull rearms the startle.
+            if (amount>.056f+.005f*(Key&7))
+            {
+                if (tick-LastImpact>22+(Key&15)) FlinchTick=tick;
+                LastImpact=tick;
+            }
             Strain=Mathf.Clamp01(Strain+amount*(Sheltered ? .38f : Stance==Stance.Prone ? .74f : 1));
             if (amount<=.01f && tick<pressureUntil) return;
-            danger=from;
+            // Nearby shooters sustain one bearing. Crossfire adds pressure but
+            // can't pull a soldier back across the open on every other round.
+            if (tick>=bearingUntil || amount>.01f && tick>=pressureUntil) danger=from;
+            if ((from-danger).sqrMagnitude<=.16f*(danger-Position).sqrMagnitude)
+                bearingUntil=tick+ContactInterval;
             alarmUntil=tick+66;
             if (amount>.01f)
             {
@@ -973,8 +979,8 @@ namespace Siltline
                 // the original sighting has faded. It cannot renew that sighting.
                 if (tick<lowUntil) lowUntil=pressureUntil;
             }
-            if (!Walking && !Inside && patient==null && (from-Position).sqrMagnitude>.1f)
-                face=(from-Position).normalized;
+            if (!Walking && !Inside && patient==null && (danger-Position).sqrMagnitude>.1f)
+                face=(danger-Position).normalized;
         }
 
         public void Wound(bool severe,int tick=-1,int damage=1)
@@ -1133,7 +1139,7 @@ namespace Siltline
                 face=(end-Position).normalized;
                 return;
             }
-            FlinchTick=tick;
+            FlinchTick=LastImpact=tick;
         }
 
         // Leave room for the leading shoulder and hands, especially against
