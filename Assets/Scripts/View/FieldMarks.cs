@@ -26,7 +26,6 @@ namespace Siltline
         readonly List<Vector2> banks=new(128);
         (int start,int end) footprint, previousFootprint;
         (Blueprint,Vector2,float,int) sampledPlot;
-        Vector3[] corners=new Vector3[128];
         int ringCount, previousRings, ringCuts, previousCuts;
         int lineCount, previousLines;
         int stripCount, previousStrips;
@@ -85,13 +84,14 @@ namespace Siltline
             for (int i=0;i<4;i++) colors.Add(color);
         }
 
+        // A boundary triangle can already be higher than the duckboards.
+        internal static float CutSurface(Battlefield map,Vector2 point) =>
+            Mathf.Max(map.DugHeight(point),map.RootHeight(point,Battlefield.BoardLevel));
+
         // Match the triangles the camera sees, including the half-metre cut grid.
         Vector3 Drape(Vector2 point,bool uncut=false)
         {
-            // A boundary triangle can already be higher than the duckboards.
-            float y=!uncut && field.NearExcavation(point,1)
-                ? Mathf.Max(field.DugHeight(point),field.RootHeight(point,Battlefield.BoardLevel))
-                : field.RootHeight(point);
+            float y=!uncut && field.NearExcavation(point,1) ? CutSurface(field,point) : field.RootHeight(point);
             return point.World(y+.065f);
         }
 
@@ -396,21 +396,25 @@ namespace Siltline
             var first=Corner(0);
             float remaining=job==null ? -1 : job.Progress*(post ? count*Vector2.Distance(first,Corner(1)) :
                 2*(plan.Width+plan.Depth));
+            bool gun=job==null && plan.Type is (Works.MGNest or Works.Bunker);
             var last=first;
             for (int i=1;i<=count;i++)
             {
                 var next=i==count ? first : Corner(i);
-                WorkEdge(last,next,color,ref remaining);
+                // Keep the uphill keyline above short crests, even at oblique yaw.
+                if (gun) Trace(last,next,color,pen,step:.25f);
+                else WorkEdge(last,next,color,ref remaining);
                 last=next;
             }
             float front=plan.Garrison ? 1 : -1;
             float reach=Mathf.Max(.92f,pen*5);
             var tip=Local(0,front*(z+reach));
             for (int side=-1;side<=1;side+=2)
-                Trace(Local(side*reach*.72f,front*z),tip,color,pen*1.35f);
+                Trace(Local(side*reach*.72f,front*z),tip,color,pen*1.35f,step:gun ? .25f : .7f);
         }
 
         const int FanSteps=20;
+        internal static readonly Color GunWash=new(clear.r,clear.g,clear.b,.15f);
         readonly Vector2[] rays=new Vector2[FanSteps+1];
         readonly float[] rayReach=new float[FanSteps+1];
         readonly List<(Battlefield.Scenery shape,bool lost)> roofs=new(8);
@@ -447,17 +451,68 @@ namespace Siltline
             return false;
         }
 
+        // Long wedges span up to 15 m between adjacent traces. Subdivide the
+        // paint only, preserving both the exact shot limits and the bank holes.
+        void PlotBand(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color color)
+        {
+            float width2=Mathf.Max((b-a).sqrMagnitude,(d-c).sqrMagnitude);
+            var mid=(a+d)*.5f;
+            bool cut=width2<=4 && field.NearExcavation(mid,3);
+            if (width2>(cut ? .25f*.25f : 4))
+            {
+                var ab=(a+b)*.5f;
+                var cd=(c+d)*.5f;
+                PlotBand(a,ab,c,cd,color);
+                PlotBand(ab,b,cd,d,color);
+            }
+            else if (cut) SurfaceBand(a,b,c,d,color,true);
+            else
+            {
+                var p=Drape(a,true);
+                var q=Drape(d,true);
+                // A ridge or hollow can cross the diagonal even on undug land.
+                if ((d-a).sqrMagnitude>.5f && Mathf.Abs(Drape(mid,true).y-(p.y+q.y)*.5f)>.04f)
+                {
+                    var ab=(a+b)*.5f;
+                    var cd=(c+d)*.5f;
+                    var ac=(a+c)*.5f;
+                    var bd=(b+d)*.5f;
+                    var center=(ab+cd)*.5f;
+                    PlotBand(a,ab,ac,center,color);
+                    PlotBand(ab,b,center,bd,color);
+                    PlotBand(ac,center,c,cd,color);
+                    PlotBand(center,bd,cd,d,color);
+                }
+                else Quad(p,Drape(b,true),q,Drape(c,true),color);
+            }
+        }
+
+        // Structure.Layout, PortHeight and NestMuzzle in model space. Creating a
+        // real Structure here would mark its footprint on the routing grid.
+        internal static bool TryGunOrigin(Battlefield map,TrenchHub hub,out Vector3 origin)
+        {
+            bool nest=hub.Plan.Type==Works.MGNest;
+            var port=hub.Center-hub.Normal(0)*((nest ? 1.85f : 1.84f)*hub.Plan.Scale);
+            origin=port.World(map.Natural(hub.Center)+(nest ? 1.295f : .78f));
+            return origin.y>map.ImpactFloor(port) && origin.y>map.DugHeight(port);
+        }
+
         void GunPreview(Blueprint plan,Vector2 at,float yaw)
         {
             var hub=new TrenchHub(plan,at,yaw,play.Game.Viewer);
             var wing=Vector2.Perpendicular(hub.Normal(0));
+            bool valid=play.Invalid==null;
             for (int side=-1;side<=1;side+=2)
-                Line(hub.Approach(0)+wing*side,hub.Sill(0),pen*1.3f,ivory);
+                Trace(hub.Approach(0)+wing*side,hub.Sill(0),valid ? ivory : risk,pen*1.3f);
+            if (!valid) return;
 
-            // Structure.Layout, PortHeight and NestMuzzle in model space. Creating a
-            // real Structure here would mark its footprint on the routing grid.
             bool nest=plan.Type==Works.MGNest;
-            var port=at-hub.Normal(0)*((nest ? 1.85f : 1.84f)*plan.Scale);
+            if (!TryGunOrigin(field,hub,out var from))
+            {
+                Blocked(from.Ground());
+                return;
+            }
+            var port=from.Ground();
             float range=Person.RangeAgainstInfantry(Role.Line,gunner:true);
             var key=(plan,at,yaw,field.SightRevision,field.Cuts.Count,field.Sandbags.Count);
             bool cached=SurveyRoofs(port,range) && gunPlot.Equals(key);
@@ -465,13 +520,12 @@ namespace Siltline
             {
                 gunPlot=key;
                 float half=nest ? 90 : Mathf.Atan2(.32f*plan.Scale,Structure.PortSetback)*Mathf.Rad2Deg;
-                var from=port.World(field.Natural(at)+(nest ? 1.295f : .78f));
                 for (int i=0;i<=FanSteps;i++)
                 {
                     var ray=Footprint.ToWorld(Vector2.up,Vector2.zero,yaw+half*(2f*i/FanSteps-1));
                     rays[i]=ray;
                     var target=port+ray*range;
-                    var to=target.World(field.Natural(field.Size.Clamp(target))+Profile.Roster[(int)Role.Line].Eye);
+                    var to=target.World(field.ImpactFloor(field.Size.Clamp(target))+Profile.Roster[(int)Role.Line].Eye);
                     // Pick traces public terrain and shells without mobile hulls or live services.
                     var hit=ShotPath.Pick(field,from,to);
                     foreach (var (roof,_) in roofs)
@@ -485,27 +539,24 @@ namespace Siltline
                 }
             }
 
-            var wash=clear;
-            wash.a=.15f;
             int start=VertexCount;
             if (cached && previousFan.end>previousFan.start)
-                Replay(previousFan.start,previousFan.end,wash);
+                Replay(previousFan.start,previousFan.end,GunWash);
             else
             {
                 // Stop each wedge at the shorter ray. Never paint through a corner
                 // just because the next sample clears it.
-                var origin=Drape(port);
                 for (int i=1;i<=FanSteps;i++)
                 {
-                    var a=origin;
-                    var b=origin;
+                    var a=port;
+                    var b=port;
                     float limit=Mathf.Min(rayReach[i-1],rayReach[i]);
-                    for (float d=0;d<limit;d+=4)
+                    for (float d=0;d<limit;d+=2)
                     {
-                        float end=Mathf.Min(d+4,limit);
-                        var c=Drape(port+rays[i-1]*end);
-                        var e=Drape(port+rays[i]*end);
-                        Quad(a,b,e,c,wash);
+                        float end=Mathf.Min(d+2,limit);
+                        var c=port+rays[i-1]*end;
+                        var e=port+rays[i]*end;
+                        PlotBand(a,b,c,e,GunWash);
                         a=c;
                         b=e;
                     }
@@ -518,7 +569,7 @@ namespace Siltline
                 if (limit<.1f) continue;
                 var left=port+rays[i-1]*limit;
                 var right=port+rays[i]*limit;
-                Trace(left,right,limit<range ? amber : clear,stroke,step:4);
+                Trace(left,right,limit<range ? amber : clear,stroke,step:1.5f);
                 if (i==1 || i==FanSteps) Line(port,i==1 ? left : right,stroke,clear,Mathf.CeilToInt(limit/4));
             }
         }
@@ -611,54 +662,38 @@ namespace Siltline
             wash.a=plan.Type==Works.Outpost ? .48f : .43f;
             var shape=(plan,play.BuildPoint,play.BuildYaw,field.Cuts.Count);
             int start=VertexCount;
-            // Only the samples survive a frame where other marks took the mesh.
-            bool same=sampledPlot.Equals(shape);
-            if (same && previousFootprint.end>previousFootprint.start)
+            if (sampledPlot.Equals(shape) && previousFootprint.end>previousFootprint.start)
                 Replay(previousFootprint.start,previousFootprint.end,wash);
-            else FillGround(plan,wash,!same);
+            else FillGround(plan,wash);
             sampledPlot=shape;
             footprint=(start,VertexCount);
-            Debug.Assert(VertexCount-start==4*(plan.Type==Works.Outpost ? Skirmish.PostRingSides :
-                Mathf.CeilToInt(plan.Width)*Mathf.CeilToInt(plan.Depth)));
         }
 
-        void FillGround(Blueprint plan,Color wash,bool sample)
+        void FillGround(Blueprint plan,Color wash)
         {
-            // The ring is a strip one quad wide, with its first row repeated at the seam.
-            bool post=plan.Type==Works.Outpost;
-            int nx=post ? 1 : Mathf.CeilToInt(plan.Width);
-            int nz=post ? Skirmish.PostRingSides : Mathf.CeilToInt(plan.Depth);
-            if (nx==0 || nz==0) return;
-            int stride=nx+1, count=stride*(nz+1);
-            if (corners.Length<count) corners=new Vector3[count];
-            if (sample && post)
+            if (plan.Type==Works.Outpost)
             {
                 float half=Blueprint.Of(Works.Trench).Width/3;
-                for (int i=0;i<nz;i++)
+                var last=Skirmish.PostRingPoint(play.BuildPoint,play.BuildYaw,Skirmish.PostRingSides-1);
+                var edge=(last-play.BuildPoint).normalized*half;
+                for (int i=0;i<Skirmish.PostRingSides;i++)
                 {
                     var p=Skirmish.PostRingPoint(play.BuildPoint,play.BuildYaw,i);
-                    var edge=(p-play.BuildPoint).normalized*half;
-                    corners[2*i]=Drape(p-edge);
-                    corners[2*i+1]=Drape(p+edge);
+                    var next=(p-play.BuildPoint).normalized*half;
+                    PlotBand(last-edge,last+edge,p-next,p+next,wash);
+                    last=p;
+                    edge=next;
                 }
-                corners[count-2]=corners[0];
-                corners[count-1]=corners[1];
+                return;
             }
-            else if (sample)
-            {
-                for (int z=0;z<=nz;z++)
-                for (int x=0;x<=nx;x++)
-                    corners[z*stride+x]=Drape(Footprint.ToWorld(new Vector2(
-                        (x/(float)nx-.5f)*plan.Width,(z/(float)nz-.5f)*plan.Depth),play.BuildPoint,play.BuildYaw));
-            }
-            Debug.Assert(sample || corners[0].Equals(Drape(corners[0].Ground())) &&
-                corners[count-1].Equals(Drape(corners[count-1].Ground())));
+            int nx=Mathf.CeilToInt(plan.Width), nz=Mathf.CeilToInt(plan.Depth);
+            var right=Footprint.ToWorld(Vector2.right,Vector2.zero,play.BuildYaw);
+            var forward=Vector2.Perpendicular(right);
+            Vector2 Corner(int x,int z) => play.BuildPoint+right*((x/(float)nx-.5f)*plan.Width)+
+                forward*((z/(float)nz-.5f)*plan.Depth);
             for (int z=0;z<nz;z++)
             for (int x=0;x<nx;x++)
-            {
-                int i=z*stride+x;
-                Quad(corners[i],corners[i+1],corners[i+stride+1],corners[i+stride],wash);
-            }
+                PlotBand(Corner(x,z),Corner(x+1,z),Corner(x,z+1),Corner(x+1,z+1),wash);
         }
 
         void CourseLines(List<Vector2> path,Color color)
@@ -1004,6 +1039,7 @@ namespace Siltline
             {
                 treadRevision=play.View.Trenches.TreadRevision;
                 previousLines=previousRings=0;
+                previousFan=previousFootprint=default;
             }
             previousStrips=stripCount;
             ringCount=lineCount=stripCount=retained=0;

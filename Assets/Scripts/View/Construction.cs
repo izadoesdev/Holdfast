@@ -10,38 +10,42 @@ namespace Siltline
         readonly Dictionary<Faction,Mesh> commandRoofs=new();
         partial void CourseLanded(Assignment work,Vector3 at,bool complete);
 
-        internal struct BlueprintMotion
-        {
-            public Vector2 Point;
-            public float Yaw;
-            public bool Moving;
-            Vector2 velocity;
-            float spin;
+        // The muzzle, occupants and shot tests all use the level bed at the
+        // centre. Backfill below it instead of lifting or pitching the weapon.
+        readonly Dictionary<Blueprint,Mesh> foundations=new();
 
-            public void Follow(Vector2 at,float yaw,float dt,bool entering)
-            {
-                if (entering || dt<=0 || dt>=.12f)
-                {
-                    this=new BlueprintMotion { Point=at,Yaw=yaw };
-                    return;
-                }
-                // Exact critically damped step, 98% settled in 40 ms. A camera
-                // jump must never drag a ghost across the intervening plots.
-                const float rate=146;
-                var delta=Point-at;
-                if (delta.sqrMagnitude>1)
-                {
-                    delta=delta.normalized;
-                    velocity=Vector2.zero;
-                }
-                var drive=velocity+rate*delta;
-                float decay=Mathf.Exp(-rate*dt);
-                Point=at+(delta+dt*drive)*decay;
-                velocity=(velocity-rate*dt*drive)*decay;
-                Yaw=Mathf.SmoothDampAngle(Yaw,yaw,ref spin,.026f,Mathf.Infinity,dt);
-                Moving=(Point-at).sqrMagnitude>1e-8f || Mathf.Abs(Mathf.DeltaAngle(Yaw,yaw))>.01f;
-                if (!Moving) this=new BlueprintMotion { Point=at,Yaw=yaw };
-            }
+        float FillDepth(Transform body,Blueprint plan)
+        {
+            // All vertices of the survey faces under the rotated pad fall inside
+            // these bounds. The rear passage has its own cut and steps.
+            var center=body.position;
+            var right=body.right;
+            var span=new Vector2(Mathf.Abs(right.x),Mathf.Abs(right.z));
+            var half=(span*plan.Width+new Vector2(span.y,span.x)*plan.Depth)*.5f;
+            var lo=Vector2Int.FloorToInt(center.Ground()-half);
+            var hi=Vector2Int.CeilToInt(center.Ground()+half);
+            float low=center.y;
+            for (int z=lo.y;z<=hi.y;z++)
+            for (int x=lo.x;x<=hi.x;x++)
+                low=Mathf.Min(low,game.Map.Natural(new Vector2(x,z)));
+            return center.y-low;
+        }
+
+        Renderer Backfill(Transform body,Blueprint plan,bool preview=false)
+        {
+            float depth=preview ? 1 : FillDepth(body,plan);
+            if (depth<=0) return null;
+            if (!foundations.TryGetValue(plan,out var mesh))
+                foundations.Add(plan,mesh=kit.Foundation(plan));
+            var part=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+            part.transform.SetParent(body,false);
+            part.transform.localScale=new Vector3(1,depth,1);
+            part.GetComponent<MeshFilter>().sharedMesh=mesh;
+            var renderer=part.GetComponent<MeshRenderer>();
+            renderer.SetShaderUserValue(Scenery);
+            renderer.sharedMaterial=preview ? faded : kit.Paint;
+            if (preview) renderer.shadowCastingMode=ShadowCastingMode.Off;
+            return renderer;
         }
 
         // Keep the surveyed footprint fixed. Only the rendered part changes height.
@@ -348,6 +352,27 @@ namespace Siltline
             void ResetParts()
             {
                 points.Clear(); normals.Clear(); tangents.Clear(); uv.Clear(); courses.Clear();
+            }
+
+            // Unit depth, in the same unscaled model space as the staked pad.
+            // Leave the rear steps open up to the indoor route at the doorway.
+            internal Mesh Foundation(Blueprint plan)
+            {
+                ResetParts();
+                float x=plan.Width*.5f/plan.Scale, z=plan.Depth*.5f/plan.Scale;
+                float door=Trenchworks.LandingHalfWidth/plan.Scale, inset=.45f/plan.Scale;
+                float bevel=plan.Type==Works.MGNest ? .88f : .3f;
+                Block(0,Tile.Earth,0,-.5f,inset*.5f,door*2,1,2*z-inset);
+                int first=points.Count;
+                for (int side=-1;side<=1;side+=2)
+                    Block(0,Tile.Earth,side*(x+door)*.5f,-.5f,0,x-door,1,2*z);
+                for (int i=first;i<points.Count;i++)
+                {
+                    var p=points[i];
+                    if (Mathf.Abs(p.x)>door+.01f) p.z-=Mathf.Sign(p.z)*bevel;
+                    points[i]=p;
+                }
+                return EndDistrict("Packed earth");
             }
 
             internal Build Assemble(Transform body,Renderer[] parts,Structure repair=null,Faction faction=Faction.Union)

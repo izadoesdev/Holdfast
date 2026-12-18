@@ -3650,6 +3650,83 @@ namespace Siltline
             for (int i=0;i<40;i++) { Point(mouse,Screen(house.Center)); yield return null; }
             Require(field.Invalid!=null && field.Invalid!=Skirmish.OutsideArea ? null : "Nest on a farmhouse: "+field.Invalid);
             Save(lens,target,"PlaceRefused");
+            var match=field.transform.Find("Match");
+            var marks=match.Find("Orders").GetComponent<MeshFilter>().sharedMesh;
+            Require(!marks.colors.Contains(FieldMarks.GunWash) ? null : "Refused nest showed a firing fan");
+
+            void CheckNest(bool slope)
+            {
+                var at=field.BuildPoint;
+                var nest=match.Cast<Transform>().Single(t=>t.gameObject.activeInHierarchy &&
+                    t.name==field.Plan.Model && t.position.Ground()==at);
+                var muzzle=nest.TransformPoint(new Vector3(0,1.295f,1.85f));
+                var mount=new TrenchHub(field.Plan,at,field.BuildYaw,game.Viewer);
+                Require(field.Invalid==null && FieldMarks.TryGunOrigin(game.Map,mount,out var origin) &&
+                    Vector3.Distance(muzzle,origin)<.001f ? null : $"Nest moved off its firing port at {at} / {field.Invalid}");
+                if (slope)
+                {
+                    var fill=nest.Find("Packed earth").GetComponent<Renderer>();
+                    float low=game.Map.RootHeight(at-field.Rig.North*1.2f);
+                    Require(fill.enabled && fill.bounds.min.y<=low && low<nest.position.y-.06f &&
+                        Mathf.Abs(fill.bounds.max.y-nest.position.y)<.001f ? null : "Nest lost its downhill footing");
+                }
+                var colors=marks.colors;
+                var vertices=marks.vertices;
+                bool fan=false;
+                for (int i=0;i<colors.Length;i++)
+                {
+                    if (colors[i]!=FieldMarks.GunWash) continue;
+                    var p=vertices[i];
+                    fan|=Vector2.Distance(p.Ground(),muzzle.Ground())<.002f;
+                    Require(Vector2.Dot(p.Ground()-muzzle.Ground(),nest.forward.Ground())>=-.001f &&
+                        p.y>=game.Map.DugHeight(p.Ground()) ? null : $"Fan left the barrel or ground at {p}");
+                }
+                Require(fan ? null : "No firing sector at the visible barrel");
+            }
+
+            var yard=game.Map.TrenchHubs[0];
+            for (int face=0;face<yard.Faces;face++)
+            {
+                var raw=yard.Port(face)+yard.Normal(face)*(field.Plan.Depth*.5f+TrenchHub.Apron+.4f);
+                field.Rig.Center(raw);
+                Point(mouse,Screen(raw));
+                yield return null;
+                if (field.From.Attached && field.Invalid==null) break;
+            }
+            Require(field.From.Attached && field.Fitted ? null : "No rear socket snap on the base");
+            CheckNest(false);
+            Save(lens,target,"PlaceNestSnap");
+
+            // The yard is graded flat. Find a real rise near the farmhouse,
+            // with the downhill face towards the lens and both bearings legal.
+            Vector2? hill=null;
+            for (int r=14;r<=28 && !hill.HasValue;r+=2)
+            for (int i=0;i<96;i++)
+            {
+                var p=Footprint.ToWorld(Vector2.up*r,house.Center,i*3.75f);
+                var across=field.Rig.North*1.2f;
+                float bed=game.Map.Natural(p);
+                if (game.Map.RootHeight(p-across)>bed-.09f || game.Map.RootHeight(p+across)<bed+.09f ||
+                    game.CheckWork(Works.MGNest,p,p,yaw:heading)!=null ||
+                    game.CheckWork(Works.MGNest,p,p,yaw:heading+90)!=null) continue;
+                hill=p;
+                break;
+            }
+            Require(hill.HasValue ? null : "No sloping gun plot");
+            field.Rig.Center(hill.Value);
+            Point(mouse,Screen(hill.Value));
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.V));
+            yield return null;
+            CheckNest(true);
+            Save(lens,target,"PlaceNestSlope");
+            float beforeTurn=field.BuildYaw;
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(
+                UnityEngine.InputSystem.Key.V,UnityEngine.InputSystem.Key.R));
+            yield return null;
+            Require(Mathf.Abs(Mathf.DeltaAngle(beforeTurn,field.BuildYaw)-90)<.01f ? null : "Missed the gun turn");
+            CheckNest(true);
+            Save(lens,target,"PlaceNestTurn");
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState());
             field.Act(Action.Back);
 
             var a=game.FindSite(game.Company,Works.Bunker,squad.Position,0,6) ?? squad.Position;

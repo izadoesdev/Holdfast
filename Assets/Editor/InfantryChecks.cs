@@ -2408,16 +2408,6 @@ namespace Siltline.Editor
 
         static void ConstructionMotion()
         {
-            var pose=new FieldView.BlueprintMotion();
-            pose.Follow(Vector2.zero,350,.01f,true);
-            pose.Follow(Vector2.right,80,.01f,false);
-            Check(pose.Point.x is >0 and <1 && Mathf.DeltaAngle(350,pose.Yaw) is >0 and <90,
-                "preview jumped or took the long turn");
-            for (int i=1;i<4;i++) pose.Follow(Vector2.right,80,.01f,false);
-            Check(Vector2.Distance(pose.Point,Vector2.right)<.025f,"preview trailed the cursor");
-            pose.Follow(Vector2.up,27,.01f,true);
-            Check(!pose.Moving && pose.Point==Vector2.up && pose.Yaw==27,"pooled preview carried a turn");
-
             var site=new GameObject("Clinic");
             FieldView.ConstructionKit.Build build=null;
             try

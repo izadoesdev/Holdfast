@@ -79,6 +79,10 @@ namespace Siltline.Editor
                     Raise(Works.Outpost,home,0);
                 }
                 var hub=new TrenchHub(plan,center,90,1,host:gun);
+                var port=type==Works.MGNest ? gun.NestMuzzle : gun.Port(1);
+                Require(FieldMarks.TryGunOrigin(map,hub,out var origin) &&
+                    Vector3.Distance(origin,port.World(gun.Foundation+gun.Floor+gun.PortHeight(1)))<.001f,
+                    "linked firing fan moved off the level gun deck");
                 Require(gun.LinkedEntrance && gun.Door==foot && !game.PortOpen(hub,2) &&
                     map.CutWeight(center)<=.45f && TrenchWalk.OnFloor(map,post.Sill(1),foot) &&
                     new TrenchWalk().Plan(map,post.Sill(0),gun.Door,null),"gun severed the ring or accepted a front port");
@@ -111,7 +115,14 @@ namespace Siltline.Editor
             }
             Require(linked,"no reachable gun socket outside the main FOB footprint");
 
+            // A crest right at the muzzle must hide the sector. Turning the
+            // same level emplacement away from it restores the firing lane.
+            int crest=33*(layout.Size.Width+1)+32;
+            layout.levels[crest]=layout.levels[crest+layout.Size.Width+1]=160;
             var bank=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
+            TrenchHub OnSlope(float yaw) => new(Blueprint.Of(Works.MGNest),new Vector2(32,32),yaw,1);
+            Require(!FieldMarks.TryGunOrigin(bank.Map,OnSlope(0),out _) &&
+                FieldMarks.TryGunOrigin(bank.Map,OnSlope(180),out _),"buried muzzle or turn recovery");
             var join=bank.Company.Yard+new Vector2(18,20);
             bank.Map.Excavate(join-Vector2.up*3,join);
             bank.Map.Excavate(join,join+Vector2.up*3);

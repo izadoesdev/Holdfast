@@ -83,15 +83,14 @@ namespace Siltline
         sealed class Preview
         {
             public string Model;
-            public Transform Body,Visual;
-            public Vector3 Scale;
+            public Transform Body;
+            public Renderer Fill;
             public Renderer[] Parts;
             public bool? Valid;
             public bool Locked;
             public float Settle, Fade;
             public Color From, Paint;
-            public BlueprintMotion Motion;
-            public (Vector2 at,Quaternion turn,float stretch,int cuts) Placement;
+            public (Vector3 at,Quaternion turn,float stretch,int cuts) Placement;
         }
         readonly Dictionary<string,Preview> ghosts = new Dictionary<string,Preview>();
         readonly Dictionary<string,List<Preview>> ghostLines=new();
@@ -975,6 +974,12 @@ namespace Siltline
             // The two search sites keep their unclaimed paint.
             var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
             var b = new Building { Data = data, Body = body };
+            if (data.HasFixedGun)
+            {
+                var plan=Blueprint.Of(data.Model=="MGNest" ? Works.MGNest : Works.Bunker);
+                if (Backfill(body,plan) is Renderer fill)
+                    b.Shells.Add(fill);
+            }
             char furnishing = data.Plan!=null ? '0' : (char)('0'+(data.Id*7+data.Id/3)%3);
             // Pick a matched intact/damaged pair once. Alternate roofs never
             // enter the shell list, so cuts and collapse can't resurrect them.
@@ -3220,7 +3225,11 @@ namespace Siltline
                 project.PostArcs=body.childCount;
                 project.Main=kit.Station(body,faction,animate:true);
             }
-            else project.Main=kit.Assemble(body,parts,faction:faction);
+            else
+            {
+                if (work.Type is Works.MGNest or Works.Bunker) Backfill(body,work.Plan);
+                project.Main=kit.Assemble(body,parts,faction:faction);
+            }
             project.Main.Panels.sharedMaterial=Team(kit.Paint,PaintSide(work.Side));
             return project;
         }
@@ -3273,10 +3282,20 @@ namespace Siltline
                 if (activate) preview.Body.gameObject.SetActive(true);
                 // Only an outpost seats its children on the excavated surface.
                 bool post=plan.Type==Works.Outpost;
-                var placement=(point,turn,stretch,post ? game.Map.Cuts.Count : 0);
+                var placement=(position,turn,stretch,post ? game.Map.Cuts.Count : 0);
                 bool changed=activate || !preview.Placement.Equals(placement);
                 bool locked=allowed && linked;
-                if (changed) preview.Body.SetPositionAndRotation(position,turn);
+                if (changed)
+                {
+                    preview.Body.SetPositionAndRotation(position,turn);
+                    if (post) SeatPost(preview.Body);
+                }
+                if (preview.Fill && (changed || preview.Valid!=allowed))
+                {
+                    float depth=allowed ? FillDepth(preview.Body,plan) : 0;
+                    Toggle(preview.Fill,depth>0);
+                    if (depth>0) preview.Fill.transform.localScale=new Vector3(1,depth,1);
+                }
                 if (plan.Line)
                 {
                     // Keep both ends of the segment joined even on a sloping bend.
@@ -3288,30 +3307,11 @@ namespace Siltline
                         preview.Body.localScale=new Vector3(1,1-.48f*remaining*remaining*remaining,stretch);
                     }
                 }
-                else
-                {
-                    bool quarter=!activate && changed && Mathf.Abs(Quaternion.Angle(preview.Placement.turn,turn)-90)<.5f;
-                    bool snap=allowed && (locked && !preview.Locked || quarter);
-                    if (activate) preview.Settle=0;
-                    else if (snap) preview.Settle=.11f;
-                    if (changed || preview.Motion.Moving || preview.Settle>0)
-                    {
-                        // The placement root stays at the order, including on the click frame.
-                        ref var motion=ref preview.Motion;
-                        motion.Follow(point,yaw,dt,activate);
-                        var visual=preview.Visual;
-                        var scale=preview.Scale;
-                        if (!snap) preview.Settle=Mathf.Max(0,preview.Settle-dt);
-                        scale.y*=1+.035f*Mathf.SmoothStep(0,1,preview.Settle/.11f);
-                        visual.localScale=scale;
-                        if (motion.Moving)
-                            visual.SetPositionAndRotation(motion.Point.World(game.Map.Natural(motion.Point)),Quaternion.Euler(0,motion.Yaw,0));
-                        else visual.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
-                        if (post) SeatPost(visual);
-                    }
-                }
+                // Snap feedback belongs in the tint. Interpolating or stretching
+                // the model would put its barrel off the firing fan on click.
+                bool quarter=!plan.Line && !activate && changed && Mathf.Abs(Quaternion.Angle(preview.Placement.turn,turn)-90)<.5f;
                 preview.Placement=placement;
-                Tint(preview,allowed,locked,activate,dt);
+                Tint(preview,allowed,locked,activate,dt,quarter);
                 Debug.Assert(!activate || preview.Body.position.Ground()==point &&
                     preview.Body.forward==turn*Vector3.forward && preview.Valid==allowed);
             }
@@ -3362,22 +3362,19 @@ namespace Siltline
             if (activePieces>0) TrimLine(0);
             if (!show || plan.Line) return;
             bool entering=ghost==null;
-            if (entering)
+            if (entering && !ghosts.TryGetValue(plan.Model,out ghost))
             {
-                if (!ghosts.TryGetValue(plan.Model,out ghost))
-                {
-                    ghost = Translucent(plan.Model);
-                    // The child can glide without displacing the surveyed footprint.
-                    ghost.Visual=ghost.Body;
-                    ghost.Scale=ghost.Visual.localScale;
-                    ghost.Body=new GameObject(plan.Model).transform;
-                    ghost.Body.SetParent(root,false);
-                    ghost.Visual.SetParent(ghost.Body,false);
-                    foreach (var r in ghost.Parts) if (Stage(r.name)) r.enabled = false;
-                    ghosts.Add(plan.Model,ghost);
-                }
+                ghost = Translucent(plan.Model);
+                if (plan.Type is Works.MGNest or Works.Bunker) ghost.Fill=Backfill(ghost.Body,plan,preview:true);
+                foreach (var r in ghost.Parts) if (Stage(r.name)) r.enabled = false;
+                ghosts.Add(plan.Model,ghost);
             }
-            PlacePreview(ghost,at.World(game.Map.Natural(at)),Quaternion.Euler(0,yaw,0),entering,valid);
+            // A refused drop into a trench has no foundation. Follow the visible
+            // boards there. A legal rear connection still seats on the level bed.
+            float height=game.Map.Natural(at);
+            if (!valid && plan.Type!=Works.Outpost && game.Map.NearExcavation(at,1))
+                height=Trenches.TryTread(at,out float top) ? top : FieldMarks.CutSurface(game.Map,at);
+            PlacePreview(ghost,at.World(height),Quaternion.Euler(0,yaw,0),entering,valid);
             Debug.Assert(ghost.Body.gameObject.activeSelf && ghost.Body.position.Ground()==at);
         }
 
@@ -3395,15 +3392,17 @@ namespace Siltline
             PaintPreview(preview,valid ? new Color(.32f,.99f,.72f,.51f) : new Color(1,.29f,.19f,.51f));
         }
 
-        void Tint(Preview preview,bool valid,bool locked,bool activate,float dt)
+        void Tint(Preview preview,bool valid,bool locked,bool activate,float dt,bool quarter)
         {
-            if (!activate && preview.Valid==valid && preview.Locked==locked && preview.Fade>=1) return;
-            if (activate || preview.Valid!=valid || preview.Locked!=locked)
+            if (!activate && preview.Valid==valid && preview.Locked==locked && preview.Fade>=1 && !quarter) return;
+            if (activate || preview.Valid!=valid || preview.Locked!=locked || quarter)
             {
+                bool instant=activate || preview.Valid!=valid;
                 preview.Valid=valid;
                 preview.Locked=locked;
                 preview.From=preview.Paint;
-                preview.Fade=activate ? 1 : 0;
+                preview.Fade=instant ? 1 : 0;
+                if (!instant && valid && (locked || quarter)) preview.From.a=.72f;
             }
             var target=!valid ? new Color(.90f,.36f,.30f,.55f) :
                 locked ? new Color(.39f,.79f,.59f,.57f) : new Color(.84f,.87f,.69f,.53f);
@@ -3418,6 +3417,7 @@ namespace Siltline
             ghostTint.SetTexture(WearMap,Texture2D.whiteTexture);
             ghostTint.SetTexture(WearNormal,Texture2D.normalTexture);
             foreach (var r in preview.Parts) r.SetPropertyBlock(ghostTint);
+            if (preview.Fill) preview.Fill.SetPropertyBlock(ghostTint);
         }
 
         Preview Translucent(string model)
@@ -4780,6 +4780,7 @@ namespace Siltline
             construction.Clear();
             if (postPreview) Object.Destroy(postPreview);
             foreach (var roof in commandRoofs.Values) Object.Destroy(roof);
+            foreach (var mesh in foundations.Values) Object.Destroy(mesh);
             footing.Dispose();
             foreach (var piece in casualtyParts.Values) Object.Destroy(piece);
             ClearDoors();
