@@ -2045,10 +2045,18 @@ namespace Siltline
             if (f==null || slot<0) return tip;
             var samples=f.Departures ??= new (int,Vector3)[Shot.RetentionTicks+1];
             ref var saved=ref samples[shot.Tick%samples.Length];
-            if (!sampleTip && saved.Stamp==shot.Tick+1) tip=saved.Point;
-            else if (!FiringPoint(f,out tip)) tip=saved.Stamp==shot.Tick+1 ? saved.Point : shot.Muzzle;
-            if (saved.Stamp!=shot.Tick+1) saved=(shot.Tick+1,tip);
-            return Departure(shot,saved.Point,ref tip);
+            bool recorded=saved.Stamp==shot.Tick+1;
+            bool posed=(sampleTip || !recorded) && FiringPoint(f,out tip);
+            if (!posed) tip=recorded ? saved.Point : shot.Muzzle;
+            if (!recorded) saved=(shot.Tick+1,tip);
+            var barrel=tip;
+            var launch=Departure(shot,saved.Point,ref tip);
+            // Cover near the target can anchor the tracer even with a clear rifle.
+            // The flash may follow recoil on this side of cover, never through it.
+            if (sampleTip && posed && shot.Anchored && !shot.Travelling && f.Shown && f.LastRoom<0 &&
+                barrel!=tip && Vector3.Dot(shot.Impact-barrel,shot.Impact-shot.Muzzle)>0 &&
+                ShotPath.First(game.Map,tip,barrel).Passed) tip=barrel;
+            return launch;
         }
 
         // A witnessed launch survives loss of sight. Never sample the hidden pose.

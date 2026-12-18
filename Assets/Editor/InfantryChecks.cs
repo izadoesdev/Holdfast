@@ -2139,6 +2139,17 @@ namespace Siltline.Editor
                         view.LaunchPoint(reverse,null,out var flash)==frozen && Vector2.Dot(flash.Ground()-spot,lane)>.4f,
                         $"rifle, grips or flash missed the reversed shot at frame {i}");
                 }
+                var barrel=FieldView.PropTip(Role.Line,gun);
+                var lowLine=barrel-Vector3.up*.2f-lane.World(0)*.3f;
+                Shot AnchoredRifle(float distance) => new Shot(lowLine,lowLine+lane.World(0)*distance,
+                    reverse.Side,reverse.Tick,false,true,Weapon.Rifle,Strike.Wall,reverse.Shooter,
+                    slot:reverse.Slot,path:new ShotPath { Anchored=true });
+                var anchored=AnchoredRifle(12);
+                Check(view.LaunchPoint(anchored,null,out var anchoredFlash)==view.LaunchPoint(anchored) &&
+                    anchoredFlash==barrel && view.LaunchPoint(anchored)!=barrel,
+                    "distant cover pulled a clear flash off the recoiling rifle or moved its tracer");
+                view.LaunchPoint(AnchoredRifle(.1f),null,out var earlyWall);
+                Check(earlyWall==lowLine,"a flash reached beyond a point-blank obstruction");
 
                 // Two crews in the same view exchange which tube is laid during a paused zoom.
                 var battery=center+Vector2.down*40;
