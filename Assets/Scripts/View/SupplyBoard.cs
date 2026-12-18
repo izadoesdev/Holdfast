@@ -45,7 +45,7 @@ namespace Siltline
             public string Name => Site?.Name??Group?.Call;
             public Vector2 Position => Site?.Position??Group.Position;
             public Action Command => Site!=null?Action.SupplySite:Action.SupplyUnit;
-            public int Icon => Site!=null?Glyph(Site.Type):Insignia(Group.Role);
+            public int Icon => Site!=null?Glyph(Site.Type):Insignia(Group);
             public bool Same(SupplyPoint p) => Site==p.Site && Group==p.Group;
 
             public SupplyPoint(Site site,Group group,int id,int stock,int goal,int inbound,SupplyLine service,SupplyRun road=null,int assigned=0)

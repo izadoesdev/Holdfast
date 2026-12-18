@@ -150,8 +150,8 @@ namespace Siltline
             var r=new Rect(cx-215,8,430,teams>2 ? 74 : 54);
             System.Span<int> rates=stackalloc int[teams];
             var (winner,seconds)=Game.TownForecast(rates);
-            var surface=Fade(ink,.88f);
-            Shade(r,Fade(slate,.86f),surface,vertical:true);
+            var surface=ink;
+            Shade(r,slate,surface,vertical:true);
 
             // Register the fold target below the flags so its centre is always reachable.
             var strip=new Rect(r.x,r.yMax,r.width,teams>2 ? 24 : 40);

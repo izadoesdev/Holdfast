@@ -652,7 +652,7 @@ namespace Siltline
                     Tag(play.Message,new Vector2((w-Side)*.5f,bottom-22),paper,16);
                 }
                 if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
-                VoteStrip((w-Side)*.5f,SupplyOpen ? SurveyTop+6 : 0);
+                VoteStrip(ObjectiveCenter,HeaderBottom);
                 Performance();
                 return;
             }
