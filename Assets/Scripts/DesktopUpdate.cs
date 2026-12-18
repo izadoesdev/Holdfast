@@ -397,6 +397,7 @@ namespace Siltline
             catch (Exception e)
             {
                 if (active!=request) return;
+                if (fixture && !download) Debug.LogWarning("Release lookup failed in the update check: "+e);
                 if (download && e is ArchiveBusy)
                 {
                     // No bytes changed here. Resume can reuse the same trusted offer.
