@@ -99,12 +99,20 @@ namespace Siltline
         internal static Vector2 YardPad(Vector2 site,Vector2 yard) =>
             yard + new Vector2(3*Mathf.Sign(site.x-yard.x+.001f),-12);
 
-        public SupplyRun(Battlefield map,Vector2 site,Vector2 yard)
+        readonly Skirmish game;
+
+        internal static SupplyRun Dispatch(Skirmish game,Vector2 site,Vector2 yard) =>
+            game.Map.Routes.LoadingPad(YardPad(site,yard),game) is Vector2 pad ?
+                new SupplyRun(pad,site,yard,game) : null;
+
+        public SupplyRun(Battlefield map,Vector2 site,Vector2 yard) :
+            this(map.Routes.LoadingPad(YardPad(site,yard)) ??
+                throw new System.InvalidOperationException("No free loading pad"),site,yard,null) { }
+
+        SupplyRun(Vector2 pad,Vector2 site,Vector2 yard,Skirmish game) : this(pad)
         {
-            Driver=new RoadUser(null,this);
-            home = map.Routes.LoadingPad(YardPad(site,yard));
+            this.game=game;
             baseCenter=site;
-            Position = Previous = Base = home;
             PreviousFacing=Facing=site.x<yard.x ? Vector2.left : Vector2.right;
         }
 
@@ -140,12 +148,14 @@ namespace Siltline
         {
             if (ReplacementRemaining>0 && --ReplacementRemaining>0) return;
             // Never materialize through a parked vehicle or a newly built wall.
-            if (!roads.Nearest(home,Travel.Wheel,out var pad,8)) return;
-            foreach (var user in roads.Traffic)
-                if (user!=Driver && (user.At-pad).sqrMagnitude<36) return;
+            var pad=home;
+            if (!roads.Free(pad,Travel.Wheel) || roads.InTrench(pad)) return;
             var facing=baseCenter.x<pad.x ? Vector2.left : Vector2.right;
+            if (game!=null && game.HullBlocked(Role.Hauler,pad,pad,facing,this)) return;
+            foreach (var user in roads.Traffic)
+                if (user!=Driver && Routes.Overlap(Role.Hauler,pad,facing,user.Chassis,user.At,user.Facing)) return;
             if (!roads.WreckClear(Driver,pad,facing)) return;
-            Position=Previous=home=pad;
+            Position=Previous=pad;
             PreviousFacing=Facing=facing;
             wheels=default;
             State=Freight.Loading;
@@ -158,6 +168,7 @@ namespace Siltline
         const float ReturnApproach=60;
         internal bool NeedsNewPad(Routes roads)
         {
+            if (Wrecked) return ReplacementRemaining==0 && game!=null && (game.Ticks-DamageTick)%20==1;
             // A disconnected pickup can still be free. Try another immediately,
             // then at the usual interval if all alternatives were occupied.
             if (State==Freight.Blocked)

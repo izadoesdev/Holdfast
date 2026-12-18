@@ -163,12 +163,12 @@ namespace Siltline
         static Vector2 ForwardPad(Force f,Site source) =>
             source.Position+(f.Sites[0].Position-source.Position).normalized*12;
 
-        Vector2 Pad(Force f,SupplyRun run,Site source)
+        Vector2? Pad(Force f,SupplyRun run,Site source)
         {
             if (source==f.Sites[0]) return run.Base;
             foreach (var entry in pads)
                 if (entry.run==run && entry.source==source) return entry.pad;
-            var pad=Map.Routes.LoadingPad(ForwardPad(f,source));
+            if (Map.Routes.LoadingPad(ForwardPad(f,source),this) is not Vector2 pad) return null;
             pads.Add((run,source,pad));
             return pad;
         }
@@ -311,11 +311,18 @@ namespace Siltline
                 run.Destination=null;
                 return;
             }
+            if (Pad(f,run,best.Parent) is not Vector2 pad)
+            {
+                run.Idle=true;
+                run.Destination=null;
+                run.Reason="Waiting for a free loading pad";
+                return;
+            }
             run.Source=best.Parent;
             run.Destination=best;
             run.Reason=linking ? $"Opening road to {best.Name}" : $"To {best.Name}: stores low";
             Bays(f,best,run.Bays);
-            run.Retarget(Pad(f,run,best.Parent),best.Position);
+            run.Retarget(pad,best.Position);
             if (!run.AtHome) return;
             var source=best.Parent;
             run.Cargo=Mathf.Max(0,Mathf.Min(Load,Mathf.Min(source.Ammo-Floor(f,source),want)));
@@ -347,7 +354,7 @@ namespace Siltline
                 if (run.Seen<0) { run.Seen=Ticks; continue; }
                 // Construction closes a pad immediately. Give parked traffic
                 // a chance to clear before moving the loading reservation.
-                bool covered=!Map.Routes.Free(run.Home,Travel.Wheel);
+                bool covered=!Map.Routes.Free(run.Home,Travel.Wheel) || Map.Routes.InTrench(run.Home);
                 if (covered || run.NeedsNewPad(Map.Routes))
                 {
                     var oldPad=run.Home;
@@ -355,11 +362,13 @@ namespace Siltline
                     // When construction removes ground, search from its edge.
                     var origin=covered ? oldPad :
                         oldPad==run.Base || run.Source==null ? SupplyRun.YardPad(site.Position,f.Yard) : ForwardPad(f,run.Source);
-                    var replacement=Map.Routes.LoadingPad(origin,run);
-                    for (int k=0;k<pads.Count;++k)
-                        if (pads[k].run==run && pads[k].pad==oldPad)
-                            pads[k]=(run,pads[k].source,replacement);
-                    run.ReplacePad(replacement);
+                    if (Map.Routes.LoadingPad(origin,this,run) is Vector2 replacement)
+                    {
+                        for (int k=0;k<pads.Count;++k)
+                            if (pads[k].run==run && pads[k].pad==oldPad)
+                                pads[k]=(run,pads[k].source,replacement);
+                        run.ReplacePad(replacement);
+                    }
                 }
                 var old=run.State;
                 bool review=(Ticks+i)%10==0;

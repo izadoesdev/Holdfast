@@ -625,7 +625,7 @@ namespace Siltline
 
         // Runs from one yard must not all park on the same loading pad.
         readonly List<Vector2> pads = new();
-        internal Vector2 LoadingPad(Vector2 origin,SupplyRun replacing=null)
+        internal Vector2? LoadingPad(Vector2 origin,Skirmish game=null,SupplyRun replacing=null)
         {
             // Adjacent loading spots need a turning circle between them.
             // At the old spacing a parked truck could stop its neighbour
@@ -633,7 +633,7 @@ namespace Siltline
             int spacing=Mathf.CeilToInt(2*WheelSteer.TruckRadius);
             int exit=Mathf.CeilToInt(WheelSteer.TruckRadius+SupplyRun.DockReach);
             int radius=spacing*4;
-            if (!Nearest(origin,Travel.Wheel,out var first,radius)) return replacing?.Home ?? first;
+            if (!Nearest(origin,Travel.Wheel,out var first,radius)) return null;
             var from=first;
             bool divert=false;
             Vector2? fallback=null, alternate=null;
@@ -641,20 +641,15 @@ namespace Siltline
             {
                 // Tick moves a displaced truck to the nearest free cell.
                 // A wreck's replacement starts at the new pickup instead.
-                if (!replacing.Wrecked && !Nearest(replacing.Position,Travel.Wheel,out from)) return replacing.Home;
-                if (Free(replacing.Home,Travel.Wheel))
-                {
-                    fallback=replacing.Home;
-                    divert=true;
-                }
+                if (!replacing.Wrecked && !Nearest(replacing.Position,Travel.Wheel,out from)) return null;
+                if (Free(replacing.Home,Travel.Wheel)) divert=true;
                 else if (!Reachable(from,first,Travel.Wheel))
                 {
                     // The closest edge of a new footprint can be cut off.
                     // Search the truck's side and prefer its nearest approach.
-                    if (!NearestReachable(from,origin,Travel.Wheel,out first,radius)) return replacing.Home;
+                    if (!NearestReachable(from,origin,Travel.Wheel,out first,radius)) return null;
                     divert=true;
                 }
-                pads.Remove(replacing.Home);
             }
             for (int r=0;r<=radius && !alternate.HasValue;r+=spacing)
             for (int y=-r;y<=r;y+=spacing)
@@ -664,8 +659,10 @@ namespace Siltline
                 var pad=first+new Vector2(x,y);
                 if (!Free(pad,Travel.Wheel) || InTrench(pad)) continue;
                 bool taken=false;
-                foreach (var p in pads) if ((pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
-                if (taken || divert && (pad==replacing.Home || BayTaken(pad,replacing,replacing.Driver))) continue;
+                foreach (var p in pads)
+                    if (p!=replacing?.Home && (pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
+                if (taken || pad==replacing?.Home || BayTaken(pad,replacing,replacing?.Driver) ||
+                    game!=null && game.HullBlocked(Role.Hauler,pad,pad,Vector2.right,replacing)) continue;
                 if (!Reachable(from,pad,Travel.Wheel)) continue;
                 // Prefer a through lane or a corner. A tighter spot can
                 // still serve a new or covered pickup on the same road.
@@ -685,12 +682,16 @@ namespace Siltline
                         alternate=pad;
                     continue;
                 }
-                pads.Add(pad);
-                return pad;
+                return Claim(pad);
             }
-            var last=alternate??fallback??replacing?.Home??first;
-            pads.Add(last);
-            return last;
+            return (alternate??fallback) is Vector2 last ? Claim(last) : null;
+
+            Vector2 Claim(Vector2 chosen)
+            {
+                if (replacing!=null) pads.Remove(replacing.Home);
+                pads.Add(chosen);
+                return chosen;
+            }
         }
 
         // Back out of a single lane if necessary, then wait on its shoulder.
@@ -724,6 +725,11 @@ namespace Siltline
             Role.Mole => new Vector2(2.40f,1.53f),
             _ => new Vector2(2.93f,1.21f)
         };
+
+        // Half extents enclosing both poses, including the overhang on reverse legs.
+        internal static Vector2 Sweep(Role role,Vector2 axis,Vector2 leg) =>
+            WreckSize(role)+.5f*new Vector2(Mathf.Abs(Vector2.Dot(axis,leg)),
+                Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(axis),leg)));
 
         // Signed separation along the best of the four hull axes. A
         // negative gap also tells an already trapped driver which way is out.

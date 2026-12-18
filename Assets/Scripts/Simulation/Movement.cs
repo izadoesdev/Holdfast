@@ -1102,6 +1102,12 @@ namespace Siltline
 
     internal sealed partial class Person
     {
+        internal static Vector2 MusterFacing(Profile stats,int id,int key)
+        {
+            float angle=stats.Human ? key*2.37f : id*1.81f;
+            return new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+        }
+
         internal const int WreckTicks = 75*20;
         internal bool Scrapped;
         internal bool WreckExpired(int tick) => !Team.Stats.Human && Health==Condition.Dead &&

@@ -1242,7 +1242,8 @@ namespace Siltline.Editor
             var depot=game.Prebuild(Works.Depot);
             Require(depot!=null,"No depot for the empty transfer");
             var run=depot.Run;
-            var pad=game.Map.Routes.LoadingPad(run.Base);
+            var pad=game.Map.Routes.LoadingPad(run.Base,game) ??
+                throw new InvalidOperationException("No second loading pad");
             run.Retarget(pad,depot.Position);
             for (int t=0;t<30*Production.TicksPerSecond && !run.AtHome;t++) game.Tick();
             Require(run.AtHome && run.Home==pad && pad!=run.Base && run.Source==null && run.Cargo==0 && run.Deliveries==0,

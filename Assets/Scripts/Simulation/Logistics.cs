@@ -85,6 +85,9 @@ namespace Siltline
         public bool Reserved(Vector2 p,float pad) =>
             Battlefield.DistanceToLine(p,gate,bay)<pad+2.25f;
 
+        internal bool Reserved(Vector2 center,Vector2 axis,Vector2 half) =>
+            Routes.Gap(Routes.Sweep(Role.Hauler,approach,bay-gate),approach,half,axis,(gate+bay)*.5f-center)<=0;
+
         // Integrate smoothstep on the two ramps. Each still covers half
         // the cruise distance in that time, preserving the delivery schedule.
         static float TravelProgress(int elapsed)
@@ -112,7 +115,7 @@ namespace Siltline
                 visible ? Vector2.Lerp(terminus,bay,TravelProgress(TravelTicks+UnloadTicks-left)) : terminus;
             // Hold the schedule as well as the cab. No credit while blocked,
             // and no jump ahead to catch up when the spur opens again.
-            Blocked=offline || visible && game!=null && game.WreckInWay(Role.Hauler,next,next,approach);
+            Blocked=offline || visible && game!=null && game.HullBlocked(Role.Hauler,Position,next,approach,delivery:this);
             if (Blocked) return false;
 
             ++tick;
@@ -152,6 +155,7 @@ namespace Siltline
         internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
+        internal readonly List<Site> AwaitingTruck=new();
         // A delayed cancellation must never consume the next item in the same slot.
         internal int LastTicket;
         internal void AddWork(Assignment job)
@@ -411,36 +415,41 @@ namespace Siltline
 
         public Site Producer(Works type) => Own.Producer(type);
 
-        // Combat can leave a wreck after the traffic snapshot, just before
-        // production. Check current hulls on both sides, including lost loads.
-        internal bool WreckInWay(Role role,Vector2 from,Vector2 to,Vector2 facing,float radius=0)
+        // Production and deliveries happen after motion and combat. Read current
+        // poses across all armies, including trucks placed earlier in this tick.
+        internal bool HullBlocked(Role role,Vector2 from,Vector2 to,Vector2 facing,
+            SupplyRun replacing=null,DeliverySchedule delivery=null,bool wrecksOnly=false,float radius=0)
         {
-            bool Blocks(Role chassis,Vector2 at,Vector2 axis)
-            {
-                if (radius==0 && from==to) return Routes.Overlap(role,from,facing,chassis,at,axis);
-                // Sweep the whole exit leg, including both overhangs. Foot
-                // sections and unaligned muster plots reserve their usual pad.
-                var leg=to-from;
-                var size=radius>0 ? Vector2.one*radius : Routes.WreckSize(role);
-                var wreck=Routes.WreckSize(chassis);
-                float yaw=Vector2.SignedAngle(leg==Vector2.zero ? facing : leg,Vector2.right);
-                return Footprint.Overlap((from+to)*.5f,yaw,leg.magnitude+2*size.x,2*size.y,
-                    at,Vector2.SignedAngle(axis,Vector2.right),2*wreck.x,2*wreck.y,0);
-            }
+            var center=(from+to)*.5f;
+            var half=Routes.Sweep(role,facing,to-from);
+            if (radius>0) half+=Vector2.one*radius-Routes.WreckSize(role);
+            bool Blocks(Role other,Vector2 point,Vector2 axis) =>
+                Routes.Gap(half,facing,Routes.WreckSize(other),axis,center-point)<=0;
+
             foreach (var p in vehicles)
-                if (p.Health==Condition.Dead && !p.Team.Safe && !p.Recovered && !p.WreckExpired(Ticks) &&
+                if ((!wrecksOnly || p.Health==Condition.Dead) && p.HullPresent(Ticks) &&
                     Blocks(p.Team.Role,p.Position,p.Facing)) return true;
             foreach (var side in sides)
+            {
+                var spur=side.Inbound;
+                if (!wrecksOnly && (delivery==null ? spur.Reserved(center,facing,half) :
+                    spur!=delivery && spur.Visible && Blocks(Role.Hauler,spur.Position,spur.Direction))) return true;
                 foreach (var site in side.Sites)
-                    if (!site.Lost && site.Run is { Wrecked:true } run && Map.Routes.Free(run.Position,Travel.Wheel) &&
+                    if (!site.Lost && site.Run is { } run && run!=replacing && (!wrecksOnly || run.Wrecked) &&
+                        (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)) &&
                         Blocks(Role.Hauler,run.Position,run.Facing)) return true;
+            }
             return false;
         }
+
+        internal bool WreckInWay(Role role,Vector2 from,Vector2 to,Vector2 facing,float radius=0) =>
+            HullBlocked(role,from,to,from==to ? facing : (to-from).normalized,wrecksOnly:true,radius:radius);
 
         internal bool FindBay(Force f,Role role,out Vector2 at,Vector2? muster=null)
         {
             var profile=Profile.Roster[(int)role];
             var origin=muster ?? f.Depot.Position;
+            var facing=Person.MusterFacing(profile,Teams(f.Side).Count,people.Count);
             float radius=profile.Members>=6 ? 4.3f : profile.Travel==Travel.Wheel ? 3.6f : 2.54f;
             for (int i=0;i<220;i++)
             {
@@ -457,8 +466,9 @@ namespace Siltline
                         if ((at-p.Position).sqrMagnitude<room*room) { available=false; break; }
                     if (!available) break;
                 }
-                if (available && !Underfoot(f,at,radius) &&
-                    !WreckInWay(role,at,at,Vector2.right,profile.Human ? radius : Routes.WreckSize(role).magnitude)) return true;
+                if (!available || Underfoot(f,at,radius)) continue;
+                if (profile.Human ? !WreckInWay(role,at,at,Vector2.right,radius) :
+                    !HullBlocked(role,at,at,facing)) return true;
             }
             at=origin;
             return false;
@@ -611,7 +621,7 @@ namespace Siltline
                 site.Host=w.Building;
                 w.Building.Service=site;
             }
-            if (w.Type==Works.Depot) site.Run=new SupplyRun(Map,site.Position,f.Yard);
+            if (w.Type==Works.Depot) DispatchTruck(f,site);
             if (site.Node) { site.Reported=0; site.ReportedAt=Ticks; }
             f.Sites.Add(site);
             if (!w.Conversion) Map.AddService(site,f.Faction);
@@ -643,7 +653,7 @@ namespace Siltline
             string[] names = f.Side > 0 ? new[]{ "Birch","Cedar","Drift","Elm","Fern" } : new[]{ "Briar","Gorse","Heath","Ivy","Juniper" };
             site.Name = "FOB "+(sides.Length>2 ? MatchRules.TeamName(f.Side)+" "+(f.Built+1)
                 : names[Mathf.Min(f.Built-1,names.Length-1)]);
-            site.Run = new SupplyRun(Map,site.Position,f.Yard);
+            DispatchTruck(f,site);
             foreach (var member in Teams(f.Side))
             {
                 member.Radio = f.NetworkTier;
@@ -676,6 +686,12 @@ namespace Siltline
             }
         }
 
+        void DispatchTruck(Force f,Site site)
+        {
+            site.Run=SupplyRun.Dispatch(this,site.Position,f.Yard);
+            if (site.Run==null) f.AwaitingTruck.Add(site);
+        }
+
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
@@ -689,6 +705,12 @@ namespace Siltline
                 string people=recruits>0 ? $"  +{recruits} personnel" : "";
                 desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{supplies} supplies{people}  /  ammo stocked",
                     position:f.Sites[0].Position);
+            }
+            if (f.AwaitingTruck.Count!=0 && Ticks%10==0 && !f.Sites[0].Lost)
+            {
+                var first=f.AwaitingTruck[0];
+                f.AwaitingTruck.RemoveAt(0);
+                if (!first.Lost) DispatchTruck(f,first);
             }
             SupplyTrucks(f);
             Produce(f);

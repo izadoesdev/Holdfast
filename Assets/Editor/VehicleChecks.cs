@@ -26,6 +26,7 @@ namespace Siltline.Editor
             FiniteLoads();
             LastBurst();
             Reports();
+            OpeningFreight();
             Traffic(game);
             YardLeg();
             UnloadingBay();
@@ -855,6 +856,45 @@ namespace Siltline.Editor
                     !new PersonReport(carrier.Leader,game.Ticks+Production.TicksPerSecond).Transferring,
                     $"{role} transfer report and visible activity disagree");
             }
+        }
+
+        static void OpeningFreight()
+        {
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,teamCount:4));
+            int due=DeliverySchedule.First*Production.TicksPerSecond;
+            foreach (var army in game.Armies)
+            {
+                var trip=army.Inbound;
+                for (int t=0;t<due;++t)
+                {
+                    trip.Advance(game);
+                    Require(!trip.Blocked,"opening vehicles blocked "+army.Side);
+                    foreach (var team in game.Teams(army.Side))
+                        if (team.Stats.Travel==Travel.Wheel)
+                            Require(!Routes.Overlap(Role.Hauler,trip.Position,trip.Direction,
+                                team.Role,team.Leader.Position,team.Leader.Facing),"opening delivery clipped "+team.Call);
+                }
+                Require(trip.Deliveries==1,"missed opening handover");
+            }
+            var parked=game.Teams(-1)[2].Leader;
+            var run=game.Company.Inbound;
+            parked.Position=run.Position+run.Direction*7;
+            parked.Facing=run.Direction;
+            Require(!run.Advance(game) && run.Blocked && run.Speed==0,"ignored parked opponent overhang");
+            parked.Position=game.Map.Opposite;
+            run.Advance(game);
+            Require(!run.Blocked,"departing truck stayed blocked after clearance");
+
+            var roads=game.Map.Routes;
+            var origin=game.Company.Yard;
+            Vector2? pad=null;
+            for (int n=0;n<=81;n++)
+            {
+                pad=roads.LoadingPad(origin,game);
+                if (!pad.HasValue) break;
+            }
+            Require(!pad.HasValue && SupplyRun.Dispatch(game,origin,origin+new Vector2(3,12))==null,
+                "exhausted yard handed out an occupied pad");
         }
 
         static void Traffic(Skirmish game)
