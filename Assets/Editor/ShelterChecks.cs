@@ -215,6 +215,52 @@ namespace Siltline.Editor
             for (int t=2;t<=12;t++) shaken.Step(map,t);
             Require(shaken.Duty==Duty.SeekingShelter && map.Sheltered(shaken.Destination,out floor) && floor,
                 "Kept walking to a cleared tree instead of the new floor");
+            // Watch an exposed soldier through an extended burst and then a real change of flank.
+            for (int sample=0;sample<7;sample++)
+            {
+                var at=new Vector2(120,120+sample*40);
+                var p=Walker(14+sample,at);
+                var onRight=at+Vector2.right*26;
+                var onLeft=at-Vector2.right*26;
+                p.Facing=Vector2.right;
+                if (sample<3)
+                    foreach (int sign in new[]{-1,1})
+                    {
+                        var wall=at+Vector2.right*(sign*5);
+                        map.Fence(Works.Sandbags,wall-Vector2.up*5,wall+Vector2.up*5);
+                    }
+                if (sample==4) p.Strain=.72f;
+                if (sample==5 || sample==6) Require(p.Accept(map,at+Vector2.up*30,1),"Opening march failed");
+                int changes=0,poses=0,starts=0,flips=0;
+                float turn=0,walked=0;
+                string trace="";
+                for (int t=1;t<=240;t++)
+                {
+                    p.Previous=p.Position;
+                    var old=p.Destination;
+                    var facing=p.Facing;
+                    var pose=p.Stance;
+                    bool pinned=p.Pinned, moving=p.Velocity.sqrMagnitude>.01f;
+                    if ((t-1)%3==0)
+                    {
+                        var from=sample switch {
+                            0 or 4 => onRight,
+                            2 or 5 => onRight+Vector2.up*((t%2==1 ? 1 : -1)*3),
+                            _ => t%2==1 || t>180 ? onRight : onLeft
+                        };
+                        p.Suppress(from,sample==4 ? .0365f : .15f,t);
+                    }
+                    p.Step(map,t);
+                    if (p.Destination!=old) changes++;
+                    if (pose!=p.Stance) poses++;
+                    if (moving!=(p.Velocity.sqrMagnitude>.01f)) starts++;
+                    if (pinned!=p.Pinned) flips++;
+                    turn+=Vector2.Angle(facing,p.Facing);
+                    walked+=Vector2.Distance(p.Previous,p.Position);
+                    if (t%60==0) trace+=$" [{t} at {p.Position-at} to {p.Destination-at} {p.Duty} shelter {p.Sheltered} angle {turn:F1}°]";
+                }
+                Debug.Log($"INCOMING {sample}: destinations {changes}, stances {poses}, stop/start {starts}, pin changes {flips}, total turn {turn:F1}, distance {walked:F1} m{trace}");
+            }
             WatchGround(vale);
             Debug.Log("Shelter checks passed");
         }
