@@ -47,7 +47,7 @@ namespace Siltline
             Across=Width/Side;
             Down=Height/Side;
             Blocks=Across*Down;
-            neighbour=new[] { Parts, Across*Parts, -Parts, -Across*Parts };
+            neighbour=new[] { 1, Across, -1, -Across };
             int count=Width*Height;
             blocked=new byte[count];
             fixedMask=new byte[count];
@@ -1476,6 +1476,11 @@ namespace Siltline
 
         int BlockOf(int cell) => cell/Width/Side*Across+cell%Width/Side;
 
+        // Most blocks have one piece. Put those first pieces side by side
+        // so long routes read consecutive weights, links and search records.
+        int Piece(int block,int slot) => block+slot*Blocks;
+        int PieceBlock(int node) => node<Blocks ? node : node%Blocks;
+
         // The block next to `b` going east, north, west or south (0-3), or -1 at the edge.
         int Beside(int b, int dir) => dir switch
         {
@@ -1552,7 +1557,7 @@ namespace Siltline
                 dirty.Add(b);
             }
 
-            internal int Node(int cell) => grid.BlockOf(cell)*Parts+part[cell]-1;
+            internal int Node(int cell) => grid.Piece(grid.BlockOf(cell),part[cell]-1);
             internal bool Open(int cell) => part[cell] != 0;
             internal int Area(int cell) => part[cell] == 0 ? 0 : area[Node(cell)];
 
@@ -1625,7 +1630,7 @@ namespace Siltline
                     }
                 }
                 parts[b] = (byte)Mathf.Min(n,Parts);
-                for (int k = 0; k < Parts; ++k) { size[k] = tight[k] = 0; weight[b*Parts+k] = 100; }
+                for (int k = 0; k < parts[b]; ++k) { size[k] = tight[k] = 0; weight[grid.Piece(b,k)] = 100; }
                 if (mask != (int)Travel.Wheel) return;
                 for (int y = y0; y < y0+Side; ++y)
                 for (int x = x0; x < x0+Side; ++x)
@@ -1635,18 +1640,17 @@ namespace Siltline
                     ++size[k];
                     if (grid.Tight(blocked,cell,x)) ++tight[k];
                 }
-                for (int k = 0; k < parts[b]; ++k) weight[b*Parts+k] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
+                for (int k = 0; k < parts[b]; ++k) weight[grid.Piece(b,k)] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
 
             void Join(int b,int dir,int other,ref bool keepLabels)
             {
                 int back = (dir+2)%4;
-                int outgoing=b*Parts*4+dir, incoming=other*Parts*4+back;
                 bool single=parts[b]==1 && parts[other]==1;
                 // The flood stack is idle while joining. Collect this side's
                 // new masks there so the old graph can be compared exactly.
                 for (int k = 0; k < parts[b]; ++k) stack[k] = 0;
-                for (int k = 0; k < parts[other]; ++k) touch[incoming+k*4] = 0;
+                for (int k = 0; k < parts[other]; ++k) touch[grid.Piece(other,k)*4+back] = 0;
                 int x0 = b%grid.Across*Side, y0 = b/grid.Across*Side;
                 for (int i = 0; i < Side; ++i)
                 {
@@ -1660,14 +1664,15 @@ namespace Siltline
                     int there = here+(dir switch { 0 => 1, 1 => grid.Width, 2 => -1, _ => -grid.Width });
                     if (part[here] == 0 || part[there] == 0) continue;
                     stack[part[here]-1] |= 1 << (part[there]-1);
-                    touch[incoming+(part[there]-1)*4] |= (ushort)(1 << (part[here]-1));
+                    touch[grid.Piece(other,part[there]-1)*4+back] |= (ushort)(1 << (part[here]-1));
                     if (single) break;
                 }
                 for (int k = 0; k < parts[b]; ++k)
                 {
-                    ref ushort links=ref touch[outgoing+k*4];
+                    int node=grid.Piece(b,k);
+                    ref ushort links=ref touch[node*4+dir];
                     if (keepLabels && links!=stack[k])
-                        keepLabels=SameAreas(b*Parts+k,dir,other,links,stack[k]);
+                        keepLabels=SameAreas(node,dir,other,links,stack[k]);
                     links=(ushort)stack[k];
                 }
             }
@@ -1680,7 +1685,7 @@ namespace Siltline
                 for (int j=0,bits=before^after;bits!=0;++j,bits>>=1)
                 {
                     if ((bits&1)==0) continue;
-                    int next=other*Parts+j;
+                    int next=grid.Piece(other,j);
                     if (area[node]!=area[next]) return false;
                     if ((after & (1<<j))!=0) continue;
                     // A lost link needs a path around either side of this block
@@ -1695,18 +1700,18 @@ namespace Siltline
             {
                 int bits=touch[node*4+first];
                 if (bits==0) return 0;
-                int other=node/Parts*Parts+grid.neighbour[first];
+                int other=grid.PieceBlock(node)+grid.neighbour[first];
                 if (bits==1) return touch[other*4+second];
                 int reach=0;
                 for (int j=0;bits!=0;++j,bits>>=1)
-                    if ((bits&1)!=0) reach|=touch[(other+j)*4+second];
+                    if ((bits&1)!=0) reach|=touch[grid.Piece(other,j)*4+second];
                 return reach;
             }
 
             internal int Diagonal(int node,int h,int v)
             {
-                if (node%Parts!=0) return Through(node,h,v)|Through(node,v,h);
-                int block=node/Parts;
+                if (node>=grid.Blocks) return Through(node,h,v)|Through(node,v,h);
+                int block=node;
                 if (!cornersReady[block])
                 {
                     for (int x=0;x<=2;x+=2)
@@ -1726,13 +1731,11 @@ namespace Siltline
                 for (int b = 0; b < grid.Blocks; ++b)
                 for (int k = 0; k < parts[b]; ++k)
                 {
-                    int seed = b*Parts+k;
-                    if (Visited(seed)) continue;
-                    Flood(seed,++label,-1);
+                    if ((visited[b] & (1 << k))==0) Flood(grid.Piece(b,k),++label,-1);
                 }
             }
 
-            bool Visited(int node) => (visited[node/Parts] & (1 << (node%Parts)))!=0;
+            bool Visited(int node) => (visited[grid.PieceBlock(node)] & (1 << (node/grid.Blocks)))!=0;
 
             internal bool Connected(ReadOnlySpan<int> starts,ReadOnlySpan<int> ends,bool flood,out int first,out int last)
             {
@@ -1761,13 +1764,13 @@ namespace Siltline
 
             void Flood(int seed,int label,int target)
             {
-                visited[seed/Parts] |= (ushort)(1 << (seed%Parts));
+                visited[grid.PieceBlock(seed)] |= (ushort)(1 << (seed/grid.Blocks));
                 if (seed==target) return;
-                int top = 0, goal = target/Parts;
+                int top = 0, goal = grid.PieceBlock(target);
                 stack[top++] = seed;
                 while (top > 0)
                 {
-                    int node = stack[--top], block = node/Parts;
+                    int node = stack[--top], block = grid.PieceBlock(node);
                     int lastDir = 3;
                     if (target < 0) area[node] = label;
                     else
@@ -1783,16 +1786,17 @@ namespace Siltline
                         int dir = (lastDir-i)&3;
                         int bits = touch[node*4+dir];
                         if (bits == 0) continue;
-                        int other = block*Parts+grid.neighbour[dir];
-                        ref ushort seen = ref visited[other/Parts];
+                        int other = block+grid.neighbour[dir];
+                        ref ushort seen = ref visited[other];
                         bits &= ~seen;
                         if (bits == 0) continue;
                         seen |= (ushort)bits;
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
                             if ((bits & 1) != 0)
                             {
-                                if (other+j==target) return;
-                                stack[top++] = other+j;
+                                int next=grid.Piece(other,j);
+                                if (next==target) return;
+                                stack[top++] = next;
                             }
                     }
                 }
@@ -1912,7 +1916,7 @@ namespace Siltline
                     y = guideY;
                     return;
                 }
-                int b = node / Parts;
+                int b = grid.PieceBlock(node);
                 x = b % grid.Across * Side + Side / 2;
                 y = b / grid.Across * Side + Side / 2;
             }
@@ -1950,14 +1954,14 @@ namespace Siltline
                     // guide never settled fall back to the straight line, and a long
                     // search would flood the ground about its start.
                     if (node == guideStart) guideStop = guideFloor + Side * 20;
-                    int first = node / Parts * Parts, cost = guide.Nodes[node].Cost;
+                    int first = grid.PieceBlock(node), cost = guide.Nodes[node].Cost;
                     for (int dir = 0; dir < 4; ++dir)
                     {
                         int bits = layer.touch[node * 4 + dir];
                         if (bits == 0) continue;
                         int other = first+grid.neighbour[dir];
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
-                            if ((bits & 1) != 0) GuideReach(other + j, node, cost, Side*10);
+                            if ((bits & 1) != 0) GuideReach(grid.Piece(other,j), node, cost, Side*10);
                     }
                     // Diagonal neighbours, through either block beside both.
                     for (int h = 0; h <= 2; h += 2)
@@ -1966,7 +1970,7 @@ namespace Siltline
                             int reach=layer.Diagonal(node,h,v);
                             int corner=first+grid.neighbour[h]+grid.neighbour[v];
                             for (int j = 0; reach != 0; ++j, reach >>= 1)
-                                if ((reach & 1) != 0) GuideReach(corner + j, node, cost, Side*14);
+                                if ((reach & 1) != 0) GuideReach(grid.Piece(corner,j), node, cost, Side*14);
                         }
                 }
                 return true;

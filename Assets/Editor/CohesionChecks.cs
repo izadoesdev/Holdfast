@@ -785,6 +785,22 @@ namespace Siltline.Editor
             goal=new Vector2(6.5f,27.5f);
             Compare(fresh,clear,Travel.Wheel);
 
+            // Along the north edge the entire drive goes through the second
+            // piece of each split block. Its first piece has no way inside.
+            int top=nav.Size.Height;
+            var gate=new Vector2(67.5f,top-4.5f);
+            for (int x=0;x<96;x++)
+                nav.Scenery(new Vector2(x+.5f,gate.y),0,Travel.Wheel,false);
+            for (int y=1;y<=4;y++) nav.Block(new Vector2(95.5f,top-y+.5f),0,Travel.Wheel);
+            start=new Vector2(4.5f,top-2.5f);
+            goal=new Vector2(90.5f,start.y);
+            nav.Block(new Vector2(39.5f,start.y),0,Travel.Wheel);
+            Plan(nav,Travel.Wheel,path);
+            var outside=gate-Vector2.up*2;
+            Check(!nav.Reachable(start,outside,Travel.Wheel),"a split block joined parallel roads");
+            nav.Scenery(gate,0,Travel.Wheel,true);
+            Check(nav.Reachable(start,outside,Travel.Wheel),"a new opening missed the second road");
+
             // Two exits from the corner, one per block. Each can bypass the
             // other, but shutting both in one edit must isolate the corner.
             start=new Vector2(1.5f,3.5f);
