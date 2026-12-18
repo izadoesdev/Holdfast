@@ -347,6 +347,9 @@ namespace Siltline.Editor
                     {
                         var nav=game.Map.Routes;
                         string nearby="";
+                        foreach (var road in nav.Traffic)
+                            if (road!=p.Driver && road.Parked && (road.At-p.Position).sqrMagnitude<32*32)
+                                nearby+=$", {road.Name} at {road.At} facing {road.Facing} bay {road.DeliveryBay}";
                         foreach (var cab in nav.Deliveries)
                             if ((p.Position-cab.Position).sqrMagnitude<20*20)
                             {
