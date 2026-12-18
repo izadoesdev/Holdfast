@@ -2,6 +2,7 @@
 extern alias Imported;
 #endif
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -48,7 +49,8 @@ namespace Siltline
         public Vector2 home;
         public Vector2[] relays;
         public float[] middle, halfWidth;
-        public int[] bridges, levels;
+        public int[] bridges;
+        [NonSerialized] public int[] levels;
         public string roads;
         public District Id { get; private set; }
         public FieldSize Size => FieldSize.Standard;
@@ -95,15 +97,22 @@ namespace Siltline
             // JsonUtility only recognizes nested Prop records registered during import.
             var data=JsonUtility.FromJson<Imported::Siltline.Vale>(survey.text);
             var map=new Vale { home=data.home, relays=data.relays, middle=data.middle, halfWidth=data.halfWidth,
-                bridges=data.bridges, levels=data.levels, roads=data.roads, props=Array.ConvertAll(data.props,
+                bridges=data.bridges, roads=data.roads, props=Array.ConvertAll(data.props,
                     p=>new Prop { model=p.model,variety=p.variety,x=p.x,z=p.z,size=p.size,yaw=p.yaw,radius=p.radius }) };
 #else
             var map=JsonUtility.FromJson<Vale>(survey.text);
 #endif
             map.Id=id;
-            if (map.levels?.Length!=(map.Size.Width+1)*(map.Size.Height+1) ||
-                map.middle?.Length!=0 || map.halfWidth?.Length!=0 || map.bridges?.Length!=0)
+            if (map.middle?.Length!=0 || map.halfWidth?.Length!=0 || map.bridges?.Length!=0)
                 throw new InvalidOperationException("Wrong terrain dimensions in "+path);
+            var heights=Resources.Load<TextAsset>(path+"Heights");
+            int count=(map.Size.Width+1)*(map.Size.Height+1);
+            if (!heights || heights.dataSize!=count*sizeof(short))
+                throw new InvalidOperationException("Missing or incorrectly sized terrain heights for "+path);
+            var samples=heights.GetData<short>();
+            map.levels=new int[count];
+            for (int i=0;i<count;i++)
+                map.levels[i]=BitConverter.IsLittleEndian ? samples[i] : BinaryPrimitives.ReverseEndianness(samples[i]);
             return map;
         }
 
