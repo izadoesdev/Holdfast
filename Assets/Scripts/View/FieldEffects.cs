@@ -298,7 +298,7 @@ namespace Siltline
                 if (map.Layout.Winter) Snow(air,AirCenter(camera,7,pixel),time,right,up,wildlife);
                 else
                 {
-                    if (air.Height<20) Washing(camera,time);
+                    if (air.Height<20) Washing(camera,time,field);
                     if (air.Height<14) Seeds(air,AirCenter(camera,0,pixel),time,right,up);
                 }
             }
@@ -474,12 +474,12 @@ namespace Siltline
 
         // Washing is strung between two wall brackets. The pins stay on the
         // sagging line; the loose hems move with the same gust as nearby grass.
-        void Washing(Camera camera,float time)
+        void Washing(Camera camera,float time,FieldView field)
         {
             float opacity=1-Mathf.InverseLerp(13,20,camera.orthographicSize);
             foreach (var house in map.Structures)
             {
-                if (house.Model!="Farm" || house.Damaged || house.Fortification>0 || house.Id%4==3) continue;
+                if (house.Model!="Farm" || house.Fortification>0 || house.Id%4==3 || !field.LowerWallIntact(house)) continue;
                 var origin=house.Center.World(map.Natural(house.Center)+2.68f);
                 var rotation=Quaternion.Euler(0,house.Yaw,0);
                 var outward=rotation*Vector3.left*(house.Id%3==1 ? -1 : 1);
