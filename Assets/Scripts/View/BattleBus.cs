@@ -169,6 +169,8 @@ namespace Siltline
             internal void Mix(float[] data,int channels,int rate,Reverb room=null) =>
                 Playing=RenderBlock(data,channels,rate,room);
 
+            internal float FilterHz;
+
             internal bool RenderBlock(float[] data,int channels,int rate,Reverb room)
             {
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -185,7 +187,9 @@ namespace Siltline
                 float pan=Pan, gain=Gain, pitch=Pitch;
                 float left=gain*Mathf.Sqrt(1-pan),right=gain*Mathf.Sqrt(1+pan);
                 float smooth=1f-Mathf.Exp(-1f/(.004f*rate));
-                float filter=1f-Mathf.Exp(-6.283185f*Cutoff/rate);
+                float target=Cutoff;
+                FilterHz=first ? target : FieldAcoustics.SmoothCutoff(FilterHz,target,frames/(float)rate);
+                float filter=1f-Mathf.Exp(-6.283185f*FilterHz/rate);
                 bool live=Render(ref direct,Sound,Loop ? 1 : Sound.Trim*Mathf.Sqrt(1-Perspective));
                 if (Far!=null) live|=Render(ref distant,Far,Far.Trim*Mathf.Sqrt(Perspective));
                 return live;
@@ -271,7 +275,7 @@ namespace Siltline
         }
 
         static readonly Dictionary<AudioClip,Sound> library=new();
-        enum Op { Create, Start, Stop, Retime, ResetMix }
+        enum Op { Create, Start, Stop, Retime, Cut, ResetMix }
         readonly object gate=new();
         List<(Op op,Channel channel,Voice voice,float remaining)> pending=new(128), batch=new(128);
         Channel firstChannel, lastChannel;
@@ -344,6 +348,11 @@ namespace Siltline
             lock (gate) pending.Add((Op.Retime,channel,null,remaining));
         }
 
+        internal void ListenerCut()
+        {
+            lock (gate) pending.Add((Op.Cut,null,null,0));
+        }
+
         internal void ResetMix()
         {
             // Drop the old tail after the queued stops, before any new sounds.
@@ -367,10 +376,17 @@ namespace Siltline
                     lastChannel=channel;
                     continue;
                 }
-                if (op==Op.ResetMix)
+                if (op is Op.ResetMix or Op.Cut)
                 {
                     room.Clear();
-                    limiter=1;
+                    if (op==Op.ResetMix) limiter=1;
+                    else
+                        for (var c=firstChannel;c!=null;c=c.Next)
+                            if (c.Active is Voice old)
+                            {
+                                old.Return=default;
+                                old.FilterHz=0;
+                            }
                     continue;
                 }
                 var v=channel.Active;

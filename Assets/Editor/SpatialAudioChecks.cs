@@ -102,6 +102,20 @@ namespace Siltline.Editor
                 direct.Cursor=cursor*rate;
                 direct.Pitch=2;
                 Compare();
+                Check(voice.Source.FilterHz>980 && voice.Source.FilterHz<3100,"wall cutoff jumped across the block");
+                var pending=bus.Create();
+                var fresh=bus.Create();
+                var wall=new FieldAcoustics.Path { Echo=.12f, Delay=.01f };
+                bus.StartVoice(pending,take,.15f,0,false,path:wall,send:1);
+                bus.ListenerCut();
+                bus.StartVoice(fresh,take,.15f,0,false,path:wall,send:1);
+                voice.Cutoff=4200;
+                bus.Mix(actual,2);
+                Check(voice.Source.FilterHz==4200,"camera cut kept the previous filter");
+                Check(pending.Playing && !pending.Started && pending.Source.Return.Scatter==0 &&
+                    fresh.Source.Return.Scatter>0,"camera cut replayed a former wall or erased a new one");
+                bus.StopVoice(pending);
+                bus.StopVoice(fresh);
                 bus.StopVoice(voice);
                 bus.Mix(actual,2);
                 Check(!voice.Playing && Array.TrueForAll(actual,x=>x==0),"stopped voice leaked into the next block");
@@ -131,6 +145,29 @@ namespace Siltline.Editor
                 tip==hit.Impact && Mathf.Abs(y-near.y)<.001f,"late flyby lost the confirmed arc or swept past the wall");
         }
 
+        static void Market(Battlefield map)
+        {
+            // A dense block followed by a live overlay used to exhaust the wall list.
+            var market=new FieldAcoustics();
+            market.Reset(map);
+            var yard=new System.Collections.Generic.List<Site> { new Site { Type=Works.ForwardBase,
+                Position=new Vector2(410,847), Side=1 } };
+            foreach (int x in new[]{410,412,410})
+            {
+                var focus=new Vector2(x,820);
+                market.Listen(map,focus,Vector2.right,7,false,yard);
+                var point=focus+Vector2.right*2;
+                var low=point.World(map.Natural(point)+.1f);
+                float clear=market.Trace(low).Gain;
+                var middle=focus+Vector2.right;
+                map.Defences.Add((Works.Sandbags,middle-Vector2.up,middle+Vector2.up,1));
+                market.Listen(map,focus,Vector2.right,7,false,yard);
+                Check(market.TileCount==81920 && market.PanelCount>96 && market.Trace(low).Gain<clear,
+                    "dense market dropped a late sandbag panel");
+                map.Defences.RemoveAt(map.Defences.Count-1);
+            }
+        }
+
         static void ListenerResume()
         {
             bool paused=AudioListener.pause;
@@ -141,6 +178,7 @@ namespace Siltline.Editor
             try
             {
                 var game=new Skirmish(Vale.Load());
+                Market(game.Map);
                 var lens=host.AddComponent<Camera>();
                 lens.enabled=false;
                 var rig=new FieldCamera(lens,game.Map);
@@ -774,6 +812,9 @@ namespace Siltline.Editor
             ear.Listen(map,farm.Center,axis,7,false);
             var partition=ear.Trace(Local(1.8f,0).World(1.84f));
             var upstairs=ear.Trace(farm.Center.World(1.84f+Structure.Upstairs));
+            float slab=map.Natural(farm.Center)+farm.Floor+Structure.Upstairs;
+            Check(Mathf.Abs(ear.Trace(farm.Center.World(slab-.001f)).Gain-
+                ear.Trace(farm.Center.World(slab+.001f)).Gain)<.01f,"floor crossing snapped the filter");
             Check(hall.Gain>.95f && partition.Gain<.7f && upstairs.Gain<.7f,"partition, passage or floor lost");
 
             float side=farm.Half.x+2;
@@ -786,6 +827,10 @@ namespace Siltline.Editor
             Returns(reflection,48000);
             var beyond=Local(-side,0).World(1.38f);
             var intact=ear.Trace(beyond);
+            farm.Fortification=Structure.Fortified;
+            ear.Listen(map,beside,axis,7,false);
+            Check(ear.PathsChanged && ear.Trace(beyond).Gain<intact.Gain,"stationary ear missed fortification");
+            farm.Fortification=0;
             farm.Integrity=.2f;
             ear.Listen(map,beside,axis,7,false);
             var damaged=ear.Trace(beyond);
