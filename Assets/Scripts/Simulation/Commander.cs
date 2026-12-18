@@ -1212,16 +1212,10 @@ namespace Siltline
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder)
             {
-                // Replace exposed crews only once the reported armour has an answer.
-                if (sawArmor>0)
-                {
-                    // A launcher across the map cannot protect a threatened construction crew.
-                    bool covered=false;
-                    if (reportedTown>=0 && townMatch)
-                        foreach (var g in desk.Units)
-                            if (LauncherReady(g) && towns[reportedTown].Contains(g.Position)) { covered=true; break; }
-                    Need(Role.AntiArmor,townMatch && reportedTown>=0 && !covered ? 2 : 1);
-                }
+                // A second foot team would have to cross the same field of fire.
+                // Back the first launcher with armour when a vehicle controls a town.
+                if (sawArmor>0) Need(Role.AntiArmor);
+                if (townMatch && reportedTown>=0) Need(Role.Tank);
                 if (own.Serials[(int)Role.Mole]>0) Need(Role.Mole);
                 // The first truck staffs a full squad. Preserve the next loads
                 // for three pairs of sections on a five-town map before buying vehicles.
