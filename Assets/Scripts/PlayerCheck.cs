@@ -1689,13 +1689,15 @@ namespace Siltline
                 yield return Drag(mouse,Overhead(hauler.Position),pan);
                 Require(game.SupplyFor(hauler)==assigned && !hud.HasPanelControl(Action.QuickSupply,0)?
                     null:"A missed drop changed the truck route");
-                Point(mouse,Overhead(hauler.Position),0,true);
+                Point(mouse,hud.ControlCenter(Action.SupplyUnit,hauler.Id),0,true);
                 yield return null;
-                Point(mouse,Overhead(sniper.Position),0,true);
+                // Overlapping pins are displaced and linked back to their ground position.
+                var recipient=hud.ControlCenter(Action.SupplyUnit,sniper.Id);
+                Point(mouse,recipient,0,true);
                 yield return null;
                 yield return null;
                 Save(lens,target,"SupplyDrag");
-                Point(mouse,Overhead(sniper.Position));
+                Point(mouse,recipient);
                 yield return null;
                 yield return null;
                 Require(game.SupplyFor(hauler)==assigned && hud.HasPanelControl(Action.QuickSupply,0)?
@@ -8488,7 +8490,7 @@ namespace Siltline
             }
             foreach (int side in new[]{-1,1})
             {
-                yield return Dock(side,field.View.Anchor(hidden).Ground(),80);
+                yield return Dock(side,patch,80);
                 var at=lens.WorldToScreenPoint(field.View.Anchor(hidden));
                 Require(hud.Station==home && !hud.Exposed(at) ? null :
                     $"Truck at {at} missed station edge {side}, station {hud.Station?.Name}, lens {lens.pixelRect}");
