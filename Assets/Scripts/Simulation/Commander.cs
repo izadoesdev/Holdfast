@@ -1312,11 +1312,15 @@ namespace Siltline
             bool build=due && room && !needsPost && (reserve is not Role unit || next.Type==Works.Trench ||
                 next.Type==Works.ForwardBase && sawArmor==0 ||
                 Blueprint.Of(next.Type).Staff==0 && own.Supplies>=budget+own.UnitCost(unit));
+            bool canFortify=townMatch && !build && tick>=retryConstruction;
+            bool defendFirst=canFortify && !needSlots && casualties==0 && Ready(Works.ForwardBase);
             if (needsPost && tick>=buildRetry && room && own.Supplies>=Blueprint.Of(PostType).Cost)
             {
                 placingPost=true;
                 Orders.Add(BuildOrder(PostType,objective+side*7));
             }
+            // Secure a forward town before sending its excavator back for an optional refit.
+            else if (defendFirst && TownWorks(reserve)) { }
             // One early bunkhouse makes room while the excavator moves forward.
             else if (room && !build && !needsPost && (!holdForBase || casualties>0 || needSlots && !Ready(Works.Bunkhouse)) &&
                 Refit(reserve,casualties,needSlots)) { }
@@ -1332,7 +1336,7 @@ namespace Siltline
                 ExpandServices(minutes,full,hasArmour)) { }
             // A gun pit costs no recruits. Keep the next unit's full price
             // aside even when its personnel are still on the next truck.
-            else if (townMatch && !build && tick>=retryConstruction && TownWorks(reserve)) { }
+            else if (canFortify && !defendFirst && TownWorks(reserve)) { }
             else if (build && own.Supplies>=budget && own.Personnel>=Blueprint.Of(next.Type).Staff)
             {
                 fortifying=flag;
