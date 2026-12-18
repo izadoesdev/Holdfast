@@ -2766,13 +2766,13 @@ namespace Siltline
                     $"leader {near} RG={patch:F6} site {site.Position} RG={hidden:F6}");
                 Canvas.ForceUpdateCanvases();
                 float alpha=field.View.DisplayedAlpha(scout.Key,out _);
-                bool dot=field.Picture.TryGetValue(scout.Key,out var contact);
+                bool dot=field.Picture.TryGetValue(scout.Key,out var sighting);
                 bool marker=hud.HasPanelControl(Action.Enemy,index);
                 Require(field.Paused && state==game.StateHash() && !site.Seen &&
                     !game.Headquarters.KnownBases.ContainsKey(index) && !game.Headquarters.Contacts.ContainsKey(scout.Key) ?
                     null : "Changing fog changed the simulation or shared intelligence");
                 Require(field.View.InSight.Contains(scout.Key)==reveal && alpha==(reveal?1:0) &&
-                    marker==reveal && dot==reveal && (!dot || contact.At==game.Ticks && contact.Position==scout.Position) ?
+                    marker==reveal && dot==reveal && (!dot || sighting.At==game.Ticks && sighting.Position==scout.Position) ?
                     null : $"Fog pass {pass} alpha={alpha} dot={dot} base={marker}");
                 if (pass!=0) Save(lens,target,reveal?"FogOff":"FogOn");
             }
