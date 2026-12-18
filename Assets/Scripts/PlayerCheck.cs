@@ -365,18 +365,18 @@ namespace Siltline
                     // The freight road passes the hall. Infantry approach through the south gate.
                     var truck=battle.StageCheck(1,Role.Hauler,crossing+new Vector2(-22,-1));
                     var foot=battle.StageCheck(1,Role.Line,crossing+new Vector2(2,-11));
-                    // Let the arriving squads light their street before the camera rolls.
                     int staged=battle.Ticks;
                     for (int i=0;i<60 && battle.Ticks==staged;i++) yield return null;
                     Require(battle.Ticks>staged ? null : "Salt Market clock did not start");
-                    field.Act(Action.Pause);
-                    yield return SettleSurvey(field);
-                    field.Act(Action.Pause);
                     var start=truck.Position;
                     Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) ? null : "Freight road blocked");
                     // Start the tracking shot on actual movement, after the driver's radio delay.
                     for (int i=0;i<360 && truck.Position.x<start.x+.5f;i++) yield return null;
                     Require(truck.Position.x>=start.x+.5f ? null : $"Market truck never departed {start}");
+                    // The driver's first report can arrive after the opening survey.
+                    field.Act(Action.Pause);
+                    yield return SettleSurvey(field);
+                    field.Act(Action.Pause);
                     Require(battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ? null : "South gate blocked");
                     Time.captureFramerate=30;
                     market.StartSound();
