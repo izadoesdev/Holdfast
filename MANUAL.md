@@ -12,7 +12,7 @@ Choose **Deploy** or press **Enter**. After a battle, **Enter** starts a
 rematch. **New battle** opens setup. **Local multiplayer** supports up to
 four desktop players on the same build.
 
-**Mac 1.3.0** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Siltline/releases/download/v1.3.0/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. On an existing Mac installation, choose **Updates** from the title screen, then **Download** and **Install and restart**. Everyone in a LAN match needs the same version.
+**Mac 1.3.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Siltline/releases/download/v1.3.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. If you have Mac 1.2.1 or 1.3.0, quit the game first and replace the old copy. Those versions cannot check for updates. Use **Updates** on the title screen for future releases.
 
 **Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac.
 

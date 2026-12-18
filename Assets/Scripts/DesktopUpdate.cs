@@ -397,7 +397,7 @@ namespace Siltline
             catch (Exception e)
             {
                 if (active!=request) return;
-                if (fixture && !download) Debug.LogWarning("Release lookup failed in the update check: "+e);
+                if (fixture && !download) Debug.LogWarning("Release lookup failed: "+e.GetBaseException().GetType().Name);
                 if (download && e is ArchiveBusy)
                 {
                     // No bytes changed here. Resume can reuse the same trusted offer.
@@ -446,6 +446,11 @@ namespace Siltline
 
         async Task<Asset[]> Process(Request request,Asset selected)
         {
+            // SaveRanges bounds concurrency. Unity's native Mac player throws on MaxConnectionsPerServer.
+            using var client=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) {
+                Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=1024*1024
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Siltline-Updater");
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
             if (fixture)
             {
@@ -455,12 +460,6 @@ namespace Siltline
                     return Candidates(File.ReadAllText(PlayerCheck.Value("-update-metadata")),request);
             }
 #endif
-            using var client=new HttpClient(new HttpClientHandler {
-                AllowAutoRedirect=false, UseCookies=false, MaxConnectionsPerServer=RangeCount
-            }) {
-                Timeout=TimeSpan.FromSeconds(15), MaxResponseContentBufferSize=1024*1024
-            };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("Siltline-Updater");
             if (selected!=null)
             {
                 await Fetch(client,selected,request);

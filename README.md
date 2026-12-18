@@ -7,9 +7,11 @@ Choose the objective before deploying. [VISION.md](VISION.md) describes the wide
 
 ## Play
 
-[Download Holdfast 1.3.0 for Mac](https://github.com/izadoesdev/Siltline/releases/download/v1.3.0/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization. Already playing on Mac? Choose **Updates** on the title screen, then **Download** and **Install and restart**.
+[Download Holdfast 1.3.1 for Mac](https://github.com/izadoesdev/Siltline/releases/download/v1.3.1/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization.
 
-For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The guide below covers Mac 1.3.0.
+**Upgrading from Mac 1.2.1 or 1.3.0?** Quit the game and use the disk image to replace your old copy. Those versions cannot check for updates. Version 1.3.1 restores update checks from the title screen.
+
+For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The guide below covers Mac 1.3.1.
 
 Choose **Learn to play** to take your first town with two squads in a guided solo battle.
 **F1 → Training** lets you resume or retry skipped steps. See [Your first battle](MANUAL.md#your-first-battle).
@@ -69,7 +71,7 @@ turn on automatic downloads. The menu shows transfer speed, estimated time
 remaining and automatic retries. If the connection stays down, resume later.
 The updater checks for an existing verified download first. Otherwise it
 chooses the fewest remaining bytes across a patch, the compressed full
-game and the ZIP. Starting with 1.2.1, the updater can fetch three parts
+game and the ZIP. The updater can request up to three parts
 at a time from GitHub's download servers. It falls back to one stream if
 the connection cannot handle separate ranges. A pause keeps the contiguous
 part saved on disk. The complete download must match its SHA-256 digest.
@@ -484,9 +486,8 @@ image and update are prepared. Matching uploads stay in place. Inspect
 the draft if an existing file has a different checksum.
 
 The previous ZIP also tells the packager which files the installed updater
-can rebuild. Players on 1.2.1 can reuse the two large resource files.
-Once the new helper is installed, later updates can also reuse the engine,
-game library, audio and metadata. A missing or modified local file triggers
+can rebuild. Starting with 1.3.1, the updater can reuse unchanged resource
+files, engine, game library, audio and metadata. A missing or modified local file triggers
 the full download before the app is replaced.
 
 <details>
