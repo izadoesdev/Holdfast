@@ -315,13 +315,13 @@ def write_survey(changes):
 
 def scenery_survey(model):
     """Keep the solid faces of the near mesh, in model millimetres. No rig or LOD in the simulation."""
-    if model.name not in ("Landmark","Stone","Stores","Cistern","Aspen0","Aspen1"):
+    if model.name not in ("Landmark","Stone","Stores","Cistern","Aspen0","Aspen1","TankTraps"):
         return
     changes = []
     for part in model.parts:
         name = part.name.removeprefix(model.name+"_")
         if name not in ("Stone","Scree","Ledge","Cistern","Stores","ClockHall","Granary",
-                        "RugStall","SpiceStall","SaltBench","Aspen0","Aspen1","Copper"):
+                        "RugStall","SpiceStall","SaltBench","Aspen0","Aspen1","Copper","TankTraps"):
             continue
         points, faces = {}, []
         for i,face in enumerate(part.faces[:getattr(part,"trunk_end",None)]):

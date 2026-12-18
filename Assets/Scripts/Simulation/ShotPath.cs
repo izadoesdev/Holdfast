@@ -200,26 +200,27 @@ namespace Siltline
         {
             start=shape.Local(a);
             delta=shape.Local(b)-start;
-            float lift=Bend.y;
-            Bend.y/=shape.Scale;
-            bool hit=Faces(shape.Mesh,Bend.Equals(Vector3.zero));
-            Bend.y=lift;
-            if (hit && !anyHit)
-                Normal=(shape.X*Normal.x+shape.Z*Normal.z).World(Normal.y);
+            var curve=Bend;
+            Bend=shape.Direction(curve);
+            // Bound the curve about its chord in all three local axes. A
+            // pitched obstacle sees some of the vertical lift along its length.
+            var margin=Vector3.one*.0002f+Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
+            bool hit=Faces(shape.Mesh,margin);
+            Bend=curve;
+            if (hit && !anyHit) Normal=shape.Normal(Normal);
             return hit;
         }
 
-        bool Faces(CoverMesh mesh,bool straight)
+        bool Faces(CoverMesh mesh,Vector3 margin)
         {
-            var lo=mesh.Low-Vector3.one*.0002f;
-            var hi=mesh.High+Vector3.one*.0002f;
-            if (straight ? !StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z) :
-                !Intersects(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z,out _,out _)) return false;
+            var lo=mesh.Low-margin;
+            var hi=mesh.High+margin;
+            if (!StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)) return false;
             if (mesh.Left!=null)
             {
-                bool left=Faces(mesh.Left,straight);
+                bool left=Faces(mesh.Left,margin);
                 if (left && anyHit) return true;
-                return Faces(mesh.Right,straight) || left;
+                return Faces(mesh.Right,margin) || left;
             }
             var f=mesh.Triangles;
             bool hit=false;
@@ -680,7 +681,7 @@ namespace Siltline
             const float margin=.0001f;
             var n=Vector3.Cross(c-a,d-a).normalized;
             float k=Bend.x!=0 || Bend.z!=0 ? -Acceleration : 0;
-            var bend=new Vector3(delta.x*k,Bend.y,delta.z*k);
+            var bend=b==null ? Bend : new Vector3(delta.x*k,Bend.y,delta.z*k);
             float gap=Vector3.Dot(a-start,n), rise=Vector3.Dot(delta+bend,n), curve=Vector3.Dot(bend,n);
             float first,second;
             if (curve==0)

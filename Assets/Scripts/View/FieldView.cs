@@ -3074,27 +3074,13 @@ namespace Siltline
             }
         }
 
-        static float Segment(Works type) => type == Works.Sandbags ? 2 : 4;
-
-        // Fit each model between the same two ground contacts in the ghost,
-        // the growing wall and its permanent replacement.
-        (Vector3 at,Quaternion turn,float stretch) SegmentPose(Vector2 center,Vector2 along,float length,float unit)
-        {
-            var half=along*(length*.5f);
-            var a=center-half;
-            var b=center+half;
-            var start=a.World(game.Map.RootHeight(a));
-            var end=b.World(game.Map.RootHeight(b));
-            return ((start+end)*.5f,Quaternion.LookRotation(end-start),(end-start).magnitude/unit);
-        }
-
         // Keep the start of the live section planted as the head moves. Only
         // the last section and any newly reached ones need placement.
         void LayPath(Assignment work,Project project)
         {
             var path=work.Path;
             var into=project.Segments;
-            float unit=Segment(work.Type), remaining=work.VisibleMetres;
+            float unit=Battlefield.SegmentLength(work.Type), remaining=work.VisibleMetres;
             int index = 0;
             for (int i=1; i<path.Count && remaining>0; ++i)
             {
@@ -3112,7 +3098,7 @@ namespace Siltline
                     if (index+k==into.Count) into.Add(Make(work.Plan.Model,PaintSide(work.Side),out _,scenery:true));
                     var piece=into[index+k];
                     var at=a+along*(k*span+laid*.5f);
-                    var pose=SegmentPose(at,along,laid,unit);
+                    var pose=game.Map.SegmentPose(at,along,laid,unit);
                     piece.SetPositionAndRotation(pose.at,pose.turn);
                     piece.localScale=new Vector3(1,1,pose.stretch);
                 }
@@ -3126,7 +3112,7 @@ namespace Siltline
         {
             var plan = Blueprint.Of(type);
             float length = (b-a).magnitude;
-            int count = Mathf.Max(1,Mathf.RoundToInt(length/Segment(type)));
+            int count = Mathf.Max(1,Mathf.RoundToInt(length/Battlefield.SegmentLength(type)));
             int shown = Mathf.FloorToInt(count*share+.001f);
             if (length<.001f) return;
             var along = (b-a)/length;
@@ -3134,7 +3120,7 @@ namespace Siltline
             {
                 var at = a+along*((i+.5f)*length/count);
                 var piece = Make(plan.Model,side,out _,scenery:true);
-                var pose=SegmentPose(at,along,length/count,Segment(type));
+                var pose=game.Map.SegmentPose(at,along,length/count,Battlefield.SegmentLength(type));
                 piece.SetPositionAndRotation(pose.at,pose.turn);
                 piece.localScale = new Vector3(1,1,pose.stretch);
                 into.Add(piece);
@@ -3245,7 +3231,7 @@ namespace Siltline
                     TrimLine(0);
                     ghostLine=pieces;
                 }
-                float unit=Segment(plan.Type);
+                float unit=Battlefield.SegmentLength(plan.Type);
                 int index = 0;
                 for (int i = 1; i < path.Count; ++i)
                 {
@@ -3261,7 +3247,7 @@ namespace Siltline
                         if (index >= ghostLine.Count) ghostLine.Add(Translucent(plan.Model));
                         var piece = ghostLine[index];
                         var p = a+along*((k+.5f)*leg/count);
-                        var pose=SegmentPose(p,along,leg/count,unit);
+                        var pose=game.Map.SegmentPose(p,along,leg/count,unit);
                         PlacePreview(piece,pose.at,pose.turn,index>=activePieces,allowed,pose.stretch);
                     }
                 }

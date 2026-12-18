@@ -115,8 +115,8 @@ namespace Siltline
             model!=null && models.TryGetValue(model,out var plan) ? plan : null;
 
         internal static Masonry Shell(string model) => shells.TryGetValue(model,out var shell) ? shell : null;
-        internal static CoverMesh Cover(Vale.Prop prop) =>
-            scenery.TryGetValue(string.IsNullOrEmpty(prop.variety) ? prop.model : prop.variety,out var mesh) ? mesh : null;
+        internal static CoverMesh Cover(string model) => scenery.TryGetValue(model,out var mesh) ? mesh : null;
+        internal static CoverMesh Cover(Vale.Prop prop) => Cover(string.IsNullOrEmpty(prop.variety) ? prop.model : prop.variety);
 
         internal static void Populate(Vale map)
         {

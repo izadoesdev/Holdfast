@@ -83,6 +83,20 @@ namespace Siltline.Editor
             Lane(left,right,true,"tree trunk");
             map.ClearGrowth(new Assignment {Type=Works.Bunkhouse,Start=tree.Point},1);
             Lane(left,right,false,"cleared tree");
+
+            // One stretched pair of steel obstacles on the diagonal through the market.
+            var center=map.Size.Center;
+            var axis=new Vector2(.8f,.6f);
+            var pose=map.SegmentPose(center,axis,5,Battlefield.SegmentLength(Works.TankTraps));
+            var arm=pose.at+pose.turn*new Vector3(0,.754f,pose.stretch);
+            var side=pose.turn*Vector3.right;
+            Lane(arm-side,arm+side,false,"open road");
+            map.Fence(Works.TankTraps,center-axis*2.5f,center+axis*2.5f);
+            Lane(arm-side,arm+side,true,"steel beam");
+            var gap=pose.at+pose.turn*(Vector3.up*.754f);
+            Lane(gap-side,gap+side,false,"between the two steel obstacles");
+            Require(ShotPath.Toss(map,arm-side,arm+side,Vector3.up*6).Passed,
+                "an arcing round stopped on air above a tank trap");
         }
 
         static void Openings()

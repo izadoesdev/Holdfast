@@ -580,41 +580,48 @@ namespace Siltline
         internal readonly struct Scenery
         {
             internal readonly CoverMesh Mesh;
-            internal readonly Vector2 Center,X,Z,Extent;
-            internal readonly float Ground,Scale,Radius;
+            internal readonly Vector2 Center,Extent;
+            internal readonly float Top,Radius;
+            readonly Vector3 origin,x,y,z;
 
-            internal Scenery(Vale.Prop prop,CoverMesh mesh,float ground)
+            internal Scenery(CoverMesh mesh,Vector3 at,Quaternion turn,Vector3 scale)
             {
                 Mesh=mesh;
-                Center=prop.Point;
-                Scale=prop.size;
-                Ground=ground;
-                float angle=prop.yaw*Mathf.Deg2Rad;
-                X=new Vector2(-Mathf.Cos(angle),Mathf.Sin(angle));
-                Z=new Vector2(X.y,-X.x);
-                var half=Vector2.Max(-mesh.Low.Ground(),mesh.High.Ground())*Scale;
-                Radius=half.magnitude+.002f;
-                Extent=new Vector2(Mathf.Abs(X.x)*half.x+Mathf.Abs(Z.x)*half.y,
-                    Mathf.Abs(X.y)*half.x+Mathf.Abs(Z.y)*half.y)+Vector2.one*.002f;
+                origin=at;
+                Center=at.Ground();
+                // Art coordinates mirror X. Steel defences also pitch and stretch along the road.
+                var right=turn*Vector3.left;
+                var up=turn*Vector3.up;
+                var forward=turn*Vector3.forward;
+                x=right/scale.x;
+                y=up/scale.y;
+                z=forward/scale.z;
+                var r=Vector3.Scale(Vector3.Max(-mesh.Low,mesh.High),scale);
+                var half=Vector3.Max(right,-right)*r.x+Vector3.Max(up,-up)*r.y+Vector3.Max(forward,-forward)*r.z;
+                Extent=half.Ground()+Vector2.one*.002f;
+                Radius=Extent.magnitude;
+                Top=at.y+half.y+.002f;
             }
-            internal Vector3 Local(Vector3 p)
-            {
-                var offset=p.Ground()-Center;
-                return new Vector3(Vector2.Dot(offset,X),p.y-Ground,Vector2.Dot(offset,Z))/Scale;
-            }
+            internal Vector3 Local(Vector3 p) => Direction(p-origin);
+            internal Vector3 Direction(Vector3 v) => new(Vector3.Dot(x,v),Vector3.Dot(y,v),Vector3.Dot(z,v));
+            internal Vector3 Normal(Vector3 n) => (x*n.x+y*n.y+z*n.z).normalized;
         }
 
         bool PlaceCover(Vale.Prop prop)
         {
             if (prop.size<=0 || Architecture.Cover(prop) is not { } mesh) return false;
             float ground=prop.model=="Stone" || Tree(prop.model) ? RootHeight(prop.Point) : Natural(prop.Point);
-            var shape=new Scenery(prop,mesh,ground);
+            AddCover(new Scenery(mesh,prop.Point.World(ground),Quaternion.Euler(0,prop.yaw,0),Vector3.one*prop.size));
+            return true;
+        }
+
+        void AddCover(in Scenery shape)
+        {
             int id=scenery.Count;
             scenery.Add(shape);
             propReach=Mathf.Max(propReach,shape.Radius);
-            (propCells[SightBlock((int)prop.x,(int)prop.z)]??=new List<int>()).Add(id);
+            (propCells[SightBlock((int)shape.Center.x,(int)shape.Center.y)]??=new List<int>()).Add(id);
             CoverCells(shape,id,true);
-            return true;
         }
 
         void Fell(Vale.Prop prop)
@@ -637,7 +644,7 @@ namespace Siltline
         {
             var low=shape.Center-shape.Extent;
             var high=shape.Center+shape.Extent;
-            var wall=add ? new[]{((Structure)null,shape.Ground+shape.Scale*shape.Mesh.High.y+.002f,~id,(TrenchBanks.Cut)null)} : null;
+            var wall=add ? new[]{((Structure)null,shape.Top,~id,(TrenchBanks.Cut)null)} : null;
             for (int z=Mathf.Max(0,(int)low.y);z<=high.y && z<Height;z++)
             for (int x=Mathf.Max(0,(int)low.x);x<=high.x && x<Width;x++)
             {
@@ -1658,6 +1665,20 @@ namespace Siltline
             return a + d*t;
         }
 
+        internal static float SegmentLength(Works type) => type == Works.Sandbags ? 2 : 4;
+
+        // Fit each model between the same two ground contacts in the ghost,
+        // the growing wall and its permanent replacement.
+        internal (Vector3 at,Quaternion turn,float stretch) SegmentPose(Vector2 center,Vector2 along,float length,float unit)
+        {
+            var half=along*(length*.5f);
+            var a=center-half;
+            var b=center+half;
+            var start=a.World(RootHeight(a));
+            var end=b.World(RootHeight(b));
+            return ((start+end)*.5f,Quaternion.LookRotation(end-start),(end-start).magnitude/unit);
+        }
+
         // Only scenery rails can be vaulted. Both sides of a wall offer cover.
         public void Fence(Works type, Vector2 a, Vector2 b, int side = 1)
         {
@@ -1675,11 +1696,25 @@ namespace Siltline
                 if (type == Works.Wire) { Routes.Block(p, .8f, Travel.Foot); continue; }
                 Routes.Block(p, type == Works.TankTraps ? 1.5f : 1.9f, Travel.Wheel);
             }
-            if (type != Works.Sandbags) return;
+            if (type is not (Works.Sandbags or Works.TankTraps)) return;
             var span=b-a;
-            int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/2));
+            float unit=SegmentLength(type);
+            int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/unit));
             float half=span.magnitude/(2*count);
             var axis=span.normalized;
+            if (type==Works.TankTraps)
+            {
+                if (span.magnitude<.001f) return;
+                var steel=Architecture.Cover(Blueprint.Of(type).Model);
+                for (int i=0;i<count;i++)
+                {
+                    var center=a+axis*((i+.5f)*2*half);
+                    if (!Size.Inside(center)) continue;
+                    var pose=SegmentPose(center,axis,2*half,unit);
+                    AddCover(new Scenery(steel,pose.at,pose.turn,new Vector3(1,1,pose.stretch)));
+                }
+                return;
+            }
             // Include the full barrel clearance radius, rounded out for distant endpoints.
             var pad=Vector2.one*(half+BagMargin+.01f);
             for (int i=0;i<count && a!=b;i++)
