@@ -1078,6 +1078,9 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             var fob=game.Prebuild(Works.ForwardBase);
             Require(fob!=null,"No room for a forward base");
+            var run=fob.Run;
+            Require(run!=null && run.Home==SupplyRun.YardPad(fob.Position,game.Company.Yard),
+                $"Opening vehicles displaced the first pickup to {run?.Home} for the FOB at {fob.Position}");
             float opening=game.Supplies;
             void Tick()
             {
@@ -1086,6 +1089,9 @@ namespace Siltline.Editor
                 if (game.Inbound.Deliveries>trips) opening+=supplies;
             }
             float FreightIncome() => game.Supplies-opening;
+            string trace="";
+            void TraceTrip() => trace+=$" [{game.Seconds:F0}s {run.State} {run.Position} facing {run.Facing} next {run.RoadTarget} bay {run.Bay} "+
+                $"still {run.Driver.Still} behind {run.Driver.Behind?.At} walker {run.Driver.HeldBy?.Position} cargo {run.Cargo} {run.Reason}]";
             fob.Target=0;
             for (int t=0;t<DeliverySchedule.First*Production.TicksPerSecond && fob.Run.State!=Freight.Outbound;t++) Tick();
             Require(fob.Run.State==Freight.Outbound && fob.Run.Cargo==0,"No empty opening trip");
@@ -1098,9 +1104,13 @@ namespace Siltline.Editor
             game.CancelSupply(game.Groups[2]);
             driver.Reserve=driver.Capacity;
             fob.Target=0;
-            for (int t=game.Ticks;t<90*Production.TicksPerSecond;t++) Tick();
-            Require(fob.Run.Linked && fob.Run.Idle && FreightIncome()==0,
-                "Opening an empty supply road must establish the link without earning supplies");
+            for (int t=game.Ticks;t<90*Production.TicksPerSecond;t++)
+            {
+                Tick();
+                if (game.Ticks%200==0) TraceTrip();
+            }
+            Require(run.Linked && run.Idle && FreightIncome()==0,
+                $"Empty trip to {fob.Position} from {run.Home} ended linked {run.Linked}, idle {run.Idle}, income {FreightIncome()}:{trace}");
             fob.Target=29;
             for (int t=0;t<Production.TicksPerSecond;t++) Tick();
             Require(fob.Run.Idle && fob.Run.Cargo==0 && fob.Ammo==0,
@@ -1109,13 +1119,11 @@ namespace Siltline.Editor
             var stop=new FieldView.FreightStop();
             int landings=0, deliveredAt=-1;
             bool received=false, heard=false;
-            var run=fob.Run;
-            string trace="";
+            trace="";
             for (int i=0;i<90*Production.TicksPerSecond;i++)
             {
                 Tick();
-                if (i%200==0) trace+=$" [{i/20}s {run.State} {run.Position} facing {run.Facing} next {run.RoadTarget} bay {run.Bay} "+
-                    $"still {run.Driver.Still} behind {run.Driver.Behind?.At} walker {run.Driver.HeldBy?.Position} cargo {run.Cargo} {run.Reason}]";
+                if (i%200==0) TraceTrip();
                 if (deliveredAt<0 && fob.Ammo>0) deliveredAt=game.Ticks;
                 if (!heard && fob.Reported>0)
                 {
