@@ -1527,6 +1527,7 @@ namespace Siltline
                 Require(post.Runners.fetching>0 && f.Queue.Count==0 ? null :
                     $"Staffed outpost never sent a runner: stock {post.Ammo}/{post.Goal}, problem {post.Runners.problem}");
                 for (int i=0;i<4;i++) yield return null;
+                Require(hud.HasPanelControl(Action.LocateTeam,post.Courier.Team.Id) ? null : "No way to locate the runner");
                 Save(lens,target,"OutpostRunners");
                 foreach (var role in new[]{Role.Medic,Role.Mortar})
                 {

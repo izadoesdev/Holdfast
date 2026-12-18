@@ -384,11 +384,8 @@ namespace Siltline.Editor
             var post=game.Sites[^1];
             var door=post.Host.Door;
             var pickup=center+Vector2.right*42;
-            var runner=new Section(100,1,Role.Line,"Runner",door,-1,map,1000).Leader;
-            runner.Position=runner.Previous=door;
-            runner.Team.Garrison=post.Host;
-            runner.PostedAt=post;
-            runner.Posting=PostDuty.Runner;
+            Check(game.HireRunner(post)==null,"outpost could not hire its own runner");
+            var runner=post.Courier;
             runner.ErrandOrder=runner.Team.LastOrder=1;
             runner.Errand=RunnerLeg.Leaving;
             Check(nav.OpenSegment(door,pickup,Travel.Foot) && runner.Accept(map,pickup,1),"runner refused a clear trip");
@@ -424,10 +421,10 @@ namespace Siltline.Editor
             }
             Walk(pickup);
             runner.Errand=RunnerLeg.Returning;
-            Check(runner.Hold(map,post.Host,1),"runner refused the return trip");
+            Check(runner.Accept(map,door,1),"runner refused the return trip");
             nav.Scenery(crossing,1.5f,Travel.Foot,false);
             Walk(door);
-            Check(runner.Inside,"runner did not enter the outpost");
+            Check(!runner.Inside && runner.Team.Garrison==null && !runner.Walking,"runner took a firing post");
         }
 
         static void ConstructionCrossing(Vale flat)

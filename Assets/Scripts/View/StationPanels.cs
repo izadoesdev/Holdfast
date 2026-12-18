@@ -95,7 +95,7 @@ namespace Siltline
                 StationRow(row,"Runner",hired?Action.Block:Action.HireRunner,0,
                     hired || price.Success ? Join(capacity,Phrase(". Uses trenches to reach stocked bases within {0} m.",Skirmish.RunnerReach)) : price.Error,
                     runner.Cost,hired?0:runner.Personnel,hired?trip??"Ready at the outpost":price.Error??capacity,
-                    hired?"Hired":"Hire",hired || price.Success,missing:price.Missing);
+                    hired?"Hired":"Hire",hired || price.Success,hired?Game.OwnGroups[Station.Courier.Team.Id]:null,price.Missing);
                 row.y+=pitch;
                 foreach (var role in Skirmish.WatchRoles)
                 {
@@ -402,9 +402,10 @@ namespace Siltline
         {
             var trip=post.Runners;
             if (trip.problem!=null) return trip.problem;
-            if (trip.carry>0) return Phrase("Runner bringing {0} supplies",trip.carry);
-            if (trip.fetching>0) return Join("Runner going to ",trip.source.Name);
-            if (trip.returning>0) return "Runner returning";
+            bool trench=post.Courier?.FollowingTrench==true;
+            if (trip.carry>0) return Phrase(trench?"Runner in trench · {0} supplies":"Runner bringing {0} supplies",trip.carry);
+            if (trip.fetching>0) return Join(trench?"Trench to ":post.Courier?.ErrandTo==null?"Report to ":"Runner going to ",trip.source.Name);
+            if (trip.returning>0) return trench?"Returning in trench":"Runner returning";
             return null;
         }
 

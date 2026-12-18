@@ -1456,16 +1456,18 @@ namespace Siltline.Editor
             home.Ammo=0;
             Require(game.HireRunner(post)==null,"Runner hire refused");
             Advance(game,3);
-            Require(post.Runners==default && post.Ammo==0,"A runner set out without a stocked source");
+            bool WaitingForStock() => post.Courier.Errand==RunnerLeg.None && post.Ammo==0 &&
+                post.Runners is { fetching:0, returning:0, carry:0, problem:not null };
+            Require(WaitingForStock(),"An empty pickup was dispatched or left unexplained");
             home.Ammo=200;
             Advance(game,3);
             Require(post.Runners.fetching==1 && post.Runners.source==home,"restocking did not start a supply trip");
-            for (int t=0;t<300*20 && post.Runners!=default;++t)
+            for (int t=0;t<300*20 && post.Courier.Errand!=RunnerLeg.None;++t)
             {
                 home.Ammo=0;
                 game.Tick();
             }
-            Require(post.Runners==default && post.RunnerStores==0 && post.Ammo==0,"an empty pickup repeated or created supplies");
+            Require(WaitingForStock() && post.RunnerStores==0,"an empty pickup repeated or created supplies");
             home.Ammo=200;
             Advance(game,3);
             Require(post.Runners.fetching==1,"runner did not retry after restocking");

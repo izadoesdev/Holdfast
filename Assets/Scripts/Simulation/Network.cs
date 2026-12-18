@@ -885,9 +885,11 @@ namespace Siltline
                 if (runner.Errand==RunnerLeg.None && runner.Health==Condition.Fit && !runner.InCare && !runner.TravelPending)
                 {
                     // A supply trip also delivers the report. A paused road stops trucks only.
-                    Site source=post.Ammo<post.Goal && !Contested(desk,post,Ticks) &&
-                        post.Ammo+Pending(f,post)<post.Goal ? RunnerSource(f,post) : null;
+                    bool shortfall=post.Ammo<post.Goal && post.Ammo+Pending(f,post)<post.Goal;
+                    bool unsafePost=shortfall && Contested(desk,post,Ticks);
+                    var source=shortfall && !unsafePost ? RunnerSource(f,post) : null;
                     if (source!=null || report) StartErrand(runner,post,source);
+                    else if (shortfall) post.Runners.problem=unsafePost ? "Outpost contested" : "No safe pickup in range";
                 }
                 post.Runners.carry=runner.Carry;
                 if (runner.Errand==RunnerLeg.Returning) post.Runners.returning=1;
@@ -896,7 +898,7 @@ namespace Siltline
                     post.Runners.fetching=1;
                     post.Runners.source=runner.ErrandTo ?? post.Parent;
                 }
-                post.Runners.problem=runner.Mobile ? runner.ErrandProblem : "Runner needs help";
+                post.Runners.problem??=runner.Mobile ? runner.ErrandProblem : "Runner needs help";
             }
         }
 
@@ -931,7 +933,7 @@ namespace Siltline
                 else if (!p.TravelPending && !p.InCare) ReturnRunner(p);
                 return;
             }
-            if (to==null || to.Lost || to.Side!=f.Side || haul && FightingAt(desk,post,to)!=null)
+            if (to==null || !ServiceOpen(to) || to.Side!=f.Side || haul && FightingAt(desk,post,to)!=null)
             {
                 ReturnRunner(p,Contested(desk,post,Ticks) ? "Outpost contested" : "Pickup unavailable");
                 return;
@@ -1029,12 +1031,12 @@ namespace Siltline
         Site RunnerSource(Force f,Site post)
         {
             Site best=null;
-            float near=RunnerReach*RunnerReach;
+            float near=float.PositiveInfinity;
             foreach (var s in f.Sites)
             {
-                if (s.Lost || s.Side!=f.Side || s.Type is not (Works.ForwardBase or Works.Depot)) continue;
+                if (!ServiceOpen(s) || s.Side!=f.Side || s.Type is not (Works.ForwardBase or Works.Depot)) continue;
                 float d=(s.Position-post.Position).sqrMagnitude;
-                if (d>=near || Mathf.Min(Known(f,s),s.Ammo)<=Floor(f,s) || Contested(Desk(f.Side),s,Ticks)) continue;
+                if (d>RunnerReach*RunnerReach || d>=near || Mathf.Min(Known(f,s),s.Ammo)<=Floor(f,s) || Contested(Desk(f.Side),s,Ticks)) continue;
                 near=d;
                 best=s;
             }
