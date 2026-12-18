@@ -3682,6 +3682,9 @@ namespace Siltline
                         p.y>=game.Map.DugHeight(p.Ground()) ? null : $"Fan left the barrel or ground at {p}");
                 }
                 Require(fan ? null : "No firing sector at the visible barrel");
+                var renderer=match.Find("Orders").GetComponent<MeshRenderer>();
+                var reach=vertices.Where((p,i)=>colors[i]==FieldMarks.GunWash).Max(p=>Vector2.Distance(muzzle.Ground(),p.Ground()));
+                Debug.Log($"NEST at {at}, muzzle {muzzle}, reach {reach}, vertices {marks.vertexCount}, tris {marks.GetIndexCount(0)/3}, bounds {renderer.bounds}, active {renderer.enabled} layer {renderer.gameObject.layer}, visible {renderer.isVisible}, material {renderer.sharedMaterial.shader.name} wash {FieldMarks.GunWash}");
             }
 
             var yard=game.Map.TrenchHubs[0];
@@ -3719,6 +3722,15 @@ namespace Siltline
             yield return null;
             CheckNest(true);
             Save(lens,target,"PlaceNestSlope");
+            for (int i=0;i<4;i++) yield return null;
+            CheckNest(true);
+            Save(lens,target,"PlaceNestHeld");
+            var paint=match.Find("Orders").GetComponent<MeshRenderer>();
+            paint.enabled=false;
+            Save(lens,target,"PlaceNestBare");
+            paint.enabled=true;
+            marks.RecalculateBounds();
+            Save(lens,target,"PlaceNestBounds");
             float beforeTurn=field.BuildYaw;
             UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard,new UnityEngine.InputSystem.LowLevel.KeyboardState(
                 UnityEngine.InputSystem.Key.V,UnityEngine.InputSystem.Key.R));
