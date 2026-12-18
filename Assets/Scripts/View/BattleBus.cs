@@ -142,6 +142,7 @@ namespace Siltline
             internal volatile bool Playing, Started;
             internal bool Loop;
             internal int Delay;
+            internal long Arrival;
             // An intermediate perspective shares one onset, pan, pitch and
             // lifetime. Only the overlap region needs the second PCM stream.
             internal Sound Far;
@@ -280,6 +281,8 @@ namespace Siltline
         List<(Op op,Channel channel,Voice voice,float remaining)> pending=new(128), batch=new(128);
         Channel firstChannel, lastChannel;
         int rate;
+        long nextFrame;
+        internal long SampleClock => System.Threading.Volatile.Read(ref nextFrame);
         Reverb room;
         internal volatile bool MuteReturns;
         float limiter=1;
@@ -323,7 +326,7 @@ namespace Siltline
             StartVoice(channel,Decode(clip),delay,seek,loop);
 
         internal void StartVoice(Channel channel,Sound sound,float delay,float seek,bool loop,
-            Sound distant=null,float perspective=0,FieldAcoustics.Path path=default,float send=0)
+            Sound distant=null,float perspective=0,FieldAcoustics.Path path=default,float send=0,long emitted=-1)
         {
             var v=channel.Prepare();
             v.Sound=sound;
@@ -332,7 +335,7 @@ namespace Siltline
             if (send>0) v.Return=new Send(path,send,rate);
             v.Loop=loop;
             v.Seek=seek;
-            v.Delay=Mathf.RoundToInt(delay*rate);
+            v.Arrival=(emitted<0 ? SampleClock : emitted)+Mathf.RoundToInt(delay*rate);
             v.Playing=true;
             lock (gate) pending.Add((Op.Start,channel,v,0));
         }
@@ -392,11 +395,20 @@ namespace Siltline
                 var v=channel.Active;
                 if (op!=Op.Retime)
                 {
+                    if (op==Op.Start) voice.Delay=(int)System.Math.Max(0,voice.Arrival-nextFrame);
                     channel.Active=voice;
                     if (v!=null) v.Playing=false;
                     continue;
                 }
                 if (v?.Sound.Samples==null) continue;
+                remaining-=v.Delay/(float)rate;
+                if (remaining<=0)
+                {
+                    channel.Active=null;
+                    v.Playing=false;
+                    ++Finished;
+                    continue;
+                }
                 float cursor=v.Started?(float)(v.Cursor/v.Sound.Rate):v.Seek;
                 var timing=FieldAudio.RushTiming(v.Sound.Length,cursor,remaining);
                 v.Pitch=timing.pitch;
@@ -433,6 +445,8 @@ namespace Siltline
             System.Array.Clear(data,0,data.Length);
             if (Suspended || rate<=0) return;
             Drain();
+            // One clock for all layers. Paused blocks consume no propagation time.
+            System.Threading.Volatile.Write(ref nextFrame,nextFrame+data.Length/channels);
             var returns=MuteReturns ? null : room;
             if (returns==null) room.Clear();
             for (var channel=firstChannel;channel!=null;channel=channel.Next)

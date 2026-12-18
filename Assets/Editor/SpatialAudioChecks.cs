@@ -122,6 +122,27 @@ namespace Siltline.Editor
                 bus.StartVoice(voice,take,0,take.Length-.01f,false);
                 bus.Mix(actual,2);
                 Check(!voice.Playing && bus.Finished==1,"the mixer did not retire just the completed tail");
+
+                // Publish the second layer a block later, with the same event clock.
+                voice.Pitch=fresh.Pitch=1;
+                long emission=bus.SampleClock;
+                float delay=FieldAudio.TravelDelay(343);
+                bus.StartVoice(voice,take,delay,0,false,emitted:emission);
+                bus.Mix(actual,2);
+                bus.StartVoice(fresh,take,delay,0,false,emitted:emission);
+                bus.Suspended=true;
+                bus.Mix(actual,2);
+                bus.Suspended=false;
+                for (int i=1;i<20;i++) bus.Mix(actual,2);
+                Check(bus.SampleClock==emission+rate && !voice.Started && !fresh.Started,
+                    "long path sounded early or advanced during pause");
+                bus.Mix(actual,2);
+                Check(voice.Started && fresh.Started && voice.Source.Cursor==fresh.Source.Cursor &&
+                    voice.Source.Cursor==frames,"distant layers missed their shared DSP frame");
+                bus.StartVoice(pending,take,.6f,0,false);
+                bus.Retime(pending,.01f);
+                bus.Mix(actual,2);
+                Check(!pending.Playing,"a pending warning played after the public blast");
             }
             finally { UnityEngine.Object.DestroyImmediate(host); }
         }
@@ -690,12 +711,20 @@ namespace Siltline.Editor
             foreach (float speed in new[]{.5f,1,2,3,4})
                 Check(Mathf.Abs(FieldAudio.WarningTicks(speed)*Skirmish.Step/speed-1.6f)<.001f,
                     "incoming cue ends before impact at "+speed+"x");
-            var away=FieldAudio.BlastMix(.009f,550,.9f,10);
-            Check(away.gain>.7f && away.delay==0,"camera cut dropped or delayed the blast");
-            var toward=FieldAudio.BlastMix(1.2f,10,.09f,230);
-            Check(toward.gain==1.2f && toward.delay>.59f,"zoom-in detached the blast from the delayed rush");
-            var unpaired=FieldAudio.BlastMix(.12f,230,0,0);
-            Check(unpaired.gain==.12f && unpaired.delay>.59f,"unheard rush changed distant blast");
+            var rush=new FieldAudio.Heard { Gain=.9f, Delay=FieldAudio.TravelDelay(10) };
+            var away=FieldAudio.BlastMix(.009f,550,rush);
+            Check(away.gain>.7f && away.delay==10/343f,"camera cut dropped or delayed the blast");
+            rush.Gain=.09f;
+            rush.Delay=FieldAudio.TravelDelay(686);
+            var toward=FieldAudio.BlastMix(1.2f,10,rush);
+            Check(toward.gain==1.2f && toward.delay==2,"zoom-in detached the blast from the delayed rush");
+            var unpaired=FieldAudio.BlastMix(.12f,514.5f,default);
+            Check(unpaired.gain==.12f && unpaired.delay==1.5f,"unheard rush changed distant blast");
+            rush.Distant=true;
+            rush.Delay=.6f;
+            Check(FieldAudio.BlastMix(1,10,rush,true)==FieldAudio.BlastMix(1,686,rush,true) &&
+                FieldAudio.BlastMix(1,686,rush).delay==2 && FieldAudio.BlastMix(1,10,rush).delay==10/343f,
+                "hidden blast exposed its range or a witnessed impact kept the anonymous delay");
             foreach (float remaining in new[]{.12f,.4f,1.2f,4.8f})
             {
                 var timing=FieldAudio.RushTiming(1.6f,.4f,remaining);

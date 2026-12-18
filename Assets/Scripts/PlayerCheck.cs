@@ -5484,7 +5484,7 @@ namespace Siltline
                         break;
                 }
             }
-            yield return Recording("Distant",840,0,lens,target,Score);
+            yield return Recording("Distant",840+Mathf.CeilToInt(30*FieldAudio.TravelDelay((far-near).magnitude+8)),0,lens,target,Score);
             Debug.Log($"DISTANT {(far-near).magnitude:F0} m: requested {audio.Requested-before}, scheduled {audio.Scheduled}, rendered {audio.Rendered}, peak overlap {audio.PeakOverlap}");
             // 26 shots each with a report, passing sound and impact, plus
             // two coincident launches, two warnings and two matching bursts.
