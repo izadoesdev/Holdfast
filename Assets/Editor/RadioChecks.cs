@@ -443,11 +443,15 @@ namespace Siltline.Editor
 
                 // Casualties are told by the unit with how many, and answered.
                 calm=net.Serial;
-                squad.People[2].Wound(false);
+                var casualty=squad.People.FirstOrDefault(p=>p.Mobile && p.Health==Condition.Fit);
+                Check(casualty!=null,"no fit soldier left for the casualty report: "+Describe(fight));
+                Debug.Log($"EXCHANGE at {game.Ticks}: {string.Join(", ",squad.People.Select(p=>p.Health))}, wounded {group.Wounded}, chose {casualty.Slot}, earlier {Describe(fight)}");
+                casualty.Wound(false,game.Ticks);
+                Check(casualty.Health==Condition.Injured,"failed to inflict a fresh wound");
                 Run(120);
                 var wounded=Of(squad).FindAll(c => c.Serial>calm);
                 Check(wounded.Exists(c => c.Say is Say.ManDown or Say.Wounded or Say.Losses or Say.Killed),
-                    "a wounded man was never called in: "+Describe(wounded));
+                    $"no call for a new wound in slot {casualty.Slot}, reported {group.Wounded}: {Describe(wounded)}");
                 Run(600);
                 Check(heard.Exists(h => h.speaker=="Squad 01" && h.caption.StartsWith("Squad One.")),
                     "the squad never identified itself again: "+Transcript(heard));
