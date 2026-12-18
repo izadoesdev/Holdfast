@@ -1290,7 +1290,7 @@ namespace Siltline.Editor
             for (int i=0;i<2400 && run.State!=Freight.Outbound;i++) game.Tick();
             Require(run.State==Freight.Outbound && run.Source==yard && run.Destination==depot && run.Cargo>0 &&
                 yard.Ammo+run.Cargo==ExpectedYard()+load && run.Deliveries==0,
-                "Truck failed to take another trip from the yard");
+                $"Truck failed to take another trip from the yard: {run.State} at {run.Position}, {run.Source?.Name} to {run.Destination?.Name}, cargo {run.Cargo}, delivered {run.Deliveries}, balance {yard.Ammo}+{run.Cargo} vs {ExpectedYard()}+{load}");
         }
 
         // A paused road gets no trucks; resuming it brings stores.

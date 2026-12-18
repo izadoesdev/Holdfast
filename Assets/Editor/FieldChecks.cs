@@ -4408,6 +4408,9 @@ namespace Siltline.Editor
                 Advance(g,3);
                 Require(g.Personnel==DeliverySchedule.FirstRecruits && g.Supplies==190 && house.Service==null,"conversion refund");
                 Require(g.Adapt(house,type)==null && house.Service==null,"conversion must take time");
+                var job=g.WorksInProgress[0];
+                for (int t=0;t<90*Production.TicksPerSecond && job.Done==0;t++) g.Tick();
+                Require(job.Done>0,"no excavator reached "+house.Name+" "+WorkTrace(g,g.Company));
                 for (int t=0;t<1200 && house.Service==null;t++) g.Tick();
                 Require(house.Service!=null && house.Service.Type==type && house.Service.Host==house,$"failed to fit {type} in {house.Name} {WorkTrace(g,g.Company)}");
                 Require(g.Map.Routes.Free(house.Door,Travel.Foot) && house.Capacity>0,"blocked entrance");

@@ -1225,6 +1225,7 @@ namespace Siltline
 
         internal string ExcavatorStatus(Assignment job)
         {
+            if (job.Excavating) return "Working";
             if (job.RetryAt>Ticks) return "Approach blocked";
             foreach (var g in Desk(job.Side).Units)
                 if (g.Role==Role.Mole && g.Ready && (g.PendingWork==job || Team(g).Work==job))
@@ -1242,6 +1243,25 @@ namespace Siltline
         static float FaceDistance(Assignment job,Vector2 at) => job.Line ?
             Vector2.Distance(at,job.Along(job.Metres)) : job.Away(at)-(job.Building?.Radius ?? 0);
 
+        // A reachable tile can still put the tracks on a guard or across a parked truck.
+        // Only use friendly positions when choosing a shoulder, never unseen enemies.
+        bool ClearWorkLane(Section machine,Vector2 pad)
+        {
+            var start=Vector2.MoveTowards(pad,machine.Position,12);
+            foreach (var team in Teams(machine.Side))
+            {
+                if (team==machine || team.Safe) continue;
+                foreach (var person in team.People)
+                {
+                    if (!person.Mobile || person.Inside || person.Walking || DistanceSquared(pad,person.Position)>18*18) continue;
+                    float room=team.Stats.Human ? 2 : Routes.WreckSize(team.Role).x+2;
+                    if (Battlefield.DistanceToLine(person.Position,start,pad)<room ||
+                        DistanceSquared(person.Position,pad)<3*3) return false;
+                }
+            }
+            return true;
+        }
+
         // Park off the footprint. For a moving cut, reach a few metres ahead
         // along its shoulder, going round obstructions on the normal wheel map.
         bool WorkPad(Assignment job,Section machine,out Vector2 pad)
@@ -1258,6 +1278,7 @@ namespace Siltline
             }
             if (direction.sqrMagnitude<.01f) direction=Vector2.right;
             direction.Normalize();
+            Vector2? fallback=null;
             for (int i=0;i<12;i++)
             {
                 float angle=(i%2==0 ? -i/2 : (i+1)/2)*Mathf.PI/6;
@@ -1268,10 +1289,12 @@ namespace Siltline
                 float reach=FaceDistance(job,pad);
                 if (reach<2.8f || reach>ExcavatorReach-.4f || job.Line && job.Away(pad)<2.6f ||
                     WreckInWay(Role.Mole,pad,pad,-axis)) continue;
-                return true;
+                if (ClearWorkLane(machine,pad)) return true;
+                fallback??=pad;
             }
-            pad=from;
-            return false;
+            // In a crowded yard the normal traffic solver can still find a way round.
+            pad=fallback??from;
+            return fallback.HasValue;
         }
 
         Vector2 HelperSpot(Assignment job,Person member,int index)
@@ -1354,7 +1377,16 @@ namespace Siltline
         bool Operate(Section team,Assignment job)
         {
             var p=team.Leader;
-            if (!p.Mobile || team.Isolated || team.Wiped || p.TravelPending || !p.HasTeamOrder) return false;
+            if (!p.Mobile || team.Isolated || team.Wiped || !p.HasTeamOrder) return false;
+            if (p.TravelPending)
+            {
+                // A squad can arrive after dispatch. Change the approach without moving it.
+                if (Ticks%Production.TicksPerSecond==0 && p.Driver is { Still:>=60 } &&
+                    DistanceSquared(p.Position,p.Goal)<18*18 && !ClearWorkLane(team,p.Goal) &&
+                    WorkPad(job,team,out var other) && DistanceSquared(other,p.Goal)>1 &&
+                    p.Accept(Map,other,team.LastOrder)) team.Destination=other;
+                return false;
+            }
             var reach=FaceDistance(job,p.Position);
             if (reach>ExcavatorReach || reach<2.5f)
             {

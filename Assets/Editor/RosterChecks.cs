@@ -387,7 +387,7 @@ namespace Siltline.Editor
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
             var game=new Skirmish(flat);
-            var team=game.StageCheck(1,Role.Drone,new Vector2(320,200));
+            var team=game.StageCheck(1,Role.Drone,flat.home+(game.Map.Size.Mirror(flat.home)-flat.home)*.5f);
             for (int i=0;i<80;i++) game.Tick();
             game.AdvancePoseClock(); // Refresh the spatial index without moving the drone.
             var point=team.DronePoint;
@@ -414,7 +414,7 @@ namespace Siltline.Editor
             Require(FogSees(edge) && !FogSees(outside),"Smoke visibility missed the drone boundary");
             Require(game.DroneSees(team,hidden) && FogSees(hidden),"Blocked contact was never in view");
             game.Map.BlockSite(hidden.Position-flank*8,3);
-            Require(!game.DroneSees(team,hidden) && !FogSees(hidden),"Drone saw through cover at range");
+            Require(!game.DroneSees(team,hidden) && !FogSees(hidden),$"Drone saw through cover at range {point} to {hidden.Position}, sight {game.DroneSees(team,hidden)}, fog {FogSees(hidden)}");
 
             var desk=game.Headquarters;
             var radio=new Radio(desk,team.Position);
