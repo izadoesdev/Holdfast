@@ -2520,6 +2520,15 @@ namespace Siltline
                     break;
                 }
             }
+            // On the first checkpoint retry, keep a local reserve at the crossroads
+            // instead of recalling a forward squad to swap places with it.
+            if (canStart && stopRetries>0 && secured==0 && holder!=null && !AtHome(holder.Position) && !lightDuty.Contains(holder.Id))
+                for (int i=0;i<available.Count;i++)
+                    if (AtHome(available[i].Position))
+                    {
+                        (holder,available[i])=(available[i],holder);
+                        break;
+                    }
             // Routine staffing can wait for a quiet report. A section briefly
             // stationary in a fight is not idle. Urgent recalls and recovery
             // are handled above and player orders never pass through here.
