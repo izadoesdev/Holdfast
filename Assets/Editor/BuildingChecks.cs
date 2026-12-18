@@ -82,18 +82,21 @@ namespace Siltline.Editor
             Lane(a+Vector3.up,b+Vector3.up,CoverMaterial.None,"open trading window");
             // Sweep through the frame, shelf and opening from both sides. Sight can stop early,
             // but it must agree with the shot that finds the closest surface.
-            var booth=new Battlefield.Scenery(Architecture.Cover(stall),At(stall,0,0,0),
-                Quaternion.Euler(0,stall.yaw,0),Vector3.one*stall.size,CoverMaterial.Timber);
-            for (int i=-16;i<=16;i++)
-            for (int j=2;j<=26;j++)
-            for (int rise=0;rise<=1;rise++)
+            foreach (var prop in new[]{stall,Array.Find(vale.props,p=>p.variety=="SpiceStall")})
             {
-                var start=At(stall,i*.1f,j*.1f,-1.8f);
-                var end=At(stall,i*.1f+.17f,j*.1f+.25f*rise,.4f);
-                if (i<0) (start,end)=(end,start);
-                var shot=new ShotPath { Time=1 };
-                Require(ShotPath.Crosses(booth,start,end)==shot.Trace(booth,start,end),
-                    $"Sight and impact disagree through market stall at {i}, {j}, rise {rise}");
+                var booth=new Battlefield.Scenery(Architecture.Cover(prop),At(prop,0,0,0),
+                    Quaternion.Euler(0,prop.yaw,0),Vector3.one*prop.size,CoverMaterial.Timber);
+                for (int i=-16;i<=16;i++)
+                for (int j=2;j<=26;j++)
+                for (int rise=0;rise<=1;rise++)
+                {
+                    var start=At(prop,i*.1f,j*.1f,-1.8f);
+                    var end=At(prop,i*.1f+.17f,j*.1f+.25f*rise,.4f);
+                    if (i<0) (start,end)=(end,start);
+                    var shot=new ShotPath { Time=1 };
+                    Require(ShotPath.Crosses(booth,start,end)==shot.Trace(booth,start,end),
+                        $"Sight and impact disagree through {prop.variety} at {i}, {j}, rise {rise}");
+                }
             }
             Lane(At(stall,1.58f,1.9f,-1.7f),At(stall,1.58f,1.9f,-1),CoverMaterial.Timber,"canopy post");
             Lane(At(stall,0,4,0),At(stall,0,1.4f,0),CoverMaterial.None,"cloth awning");

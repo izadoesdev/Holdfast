@@ -252,9 +252,9 @@ namespace Siltline
         bool Faces(CoverMesh mesh,Vector3 margin)
         {
             bool hit=false;
-            var nodes=mesh.Nodes;
             var faces=mesh.Triangles;
             bool sight=anyHit && Bend.Equals(Vector3.zero);
+            var nodes=sight ? mesh.SightNodes : mesh.Nodes;
             bool oblique=sight && Mathf.Abs(delta.x)>=Parallel && Mathf.Abs(delta.y)>=Parallel && Mathf.Abs(delta.z)>=Parallel;
             var inverse=oblique ? new Vector3(1/delta.x,1/delta.y,1/delta.z) : default;
             for (int index=0;index<nodes.Length;)
@@ -269,7 +269,7 @@ namespace Siltline
                 }
                 for (int i=node.first;i<node.end;i++)
                 {
-                    ref readonly var face=ref faces[i];
+                    ref readonly var face=ref faces[sight ? mesh.SightFaces[i] : i];
                     if (sight)
                     {
                         // Visibility needs just one crossing, with the same plane and edge tests as a shot.
