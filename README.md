@@ -7,9 +7,9 @@ Choose the objective before deploying. [VISION.md](VISION.md) describes the wide
 
 ## Play
 
-[Download Holdfast 1.2.1 for Mac](https://github.com/izadoesdev/Siltline/releases/download/v1.2.1/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization. On Mac 1.2.0, use **Updates** on the title screen.
+[Download Holdfast 1.3.0 for Mac](https://github.com/izadoesdev/Siltline/releases/download/v1.3.0/Holdfast-Mac.dmg) for Apple silicon or Intel. Open the disk image and drag **Holdfast** to Applications. The app is ad hoc signed and has no Apple notarization. Already playing on Mac? Choose **Updates** on the title screen, then **Download** and **Install and restart**.
 
-For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The guide below describes the local overhaul, which is newer than these public builds.
+For Windows or a LAN group mixing Mac and Windows, use [1.2.0 on all computers](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0). Extract the ZIP and open **Siltline.app** or **Siltline.exe**. The guide below covers Mac 1.3.0.
 
 Choose **Learn to play** to take your first town with two squads in a guided solo battle.
 **F1 → Training** lets you resume or retry skipped steps. See [Your first battle](MANUAL.md#your-first-battle).
