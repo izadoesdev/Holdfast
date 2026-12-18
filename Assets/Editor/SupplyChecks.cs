@@ -1353,6 +1353,7 @@ namespace Siltline.Editor
             Require(game.PostGroup(post,Role.Line)==game.Groups[infantry.Id] &&
                 game.SetPostRequest(post,Role.Line,false)==null && game.Groups[infantry.Id].Target==post.Host.Id &&
                 game.Company.Queue.Count==0,"turning off the watch redirected a manual team or bought duplicate infantry");
+            Require(game.Posted(post,PostDuty.Runner)==0 && game.HireRunner(post)==null,"Hire a separate radio runner");
             Require(game.Posted(post,PostDuty.Observer)==1 && game.Posted(post,PostDuty.Runner)==1,
                 $"duties: observers {game.Posted(post,PostDuty.Observer)}, runners {game.Posted(post,PostDuty.Runner)}");
             game.Jam(post,600);
@@ -1386,7 +1387,19 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             var (post,team)=RunnerPost(game,stocked:false);
             var home=game.Sites[0];
+            var f=game.Company;
+            int count=f.Count, number=f.Enlisted;
+            while (f.Count<f.Slots) game.StageCheck(1,Role.Sniper,f.Yard+Vector2.up*(f.Count*5));
+            float supplies=f.Supplies;
+            int staff=f.Personnel;
+            Require(game.HireRunner(post)==null && f.Count==f.Slots && f.Enlisted==number+f.Slots-count &&
+                f.Supplies==supplies-Profile.Runner.Cost && f.Personnel==staff-1 && f.Queue.Count==0,
+                "Hiring the runner at capacity displaced a squad or charged the wrong price");
             int groups=game.Groups.Count;
+            var courier=post.Courier;
+            Require(courier!=null && !game.CanOrder(game.Groups[courier.Team.Id]) && game.HireRunner(post)!=null &&
+                post.Courier==courier && f.Supplies==supplies-Profile.Runner.Cost && f.Personnel==staff-1 && f.Enlisted==number+f.Slots-count,
+                "Duplicate runner, combat order or second charge");
             for (int t=0;t<30*20 && post.Runners.fetching==0;t++) game.Tick();
             Require(post.Runners.fetching==1 && post.Runners.source==home && post.Ammo==0,
                 "A staffed outpost did not send a runner to the stocked FOB");
@@ -1395,9 +1408,9 @@ namespace Siltline.Editor
             {
                 int shelf=home.Ammo, landed=game.Inbound.Deliveries;
                 game.Tick();
-                int carried=0;
-                foreach (var p in team.People) carried+=p.Carry;
-                Require(post.RunnerCarry==carried,"Reported load disagrees with the posted team's cargo");
+                int carried=courier.Carry;
+                Require(post.RunnerCarry==carried && Array.TrueForAll(team.People,p=>p.Carry==0 && p.Errand==RunnerLeg.None),
+                    "Reported load disagrees with the hired runner or pulled a guard off duty");
                 if (carried<=taken) continue;
                 Require(post.Runners.returning==1 && post.Ammo==0 && carried<=Skirmish.RunnerLoad,
                     $"Runner picked up {carried}, post already has {post.Ammo}");
@@ -1405,11 +1418,11 @@ namespace Siltline.Editor
                     $"{home.Name} gave up {shelf-home.Ammo} for a load of {carried}");
                 taken=carried;
             }
-            Require(taken>0 && post.RunnerStores==taken && post.Ammo>0 && post.Ammo<=taken && post.RunnerCarry==0,
+            Require(taken==Skirmish.RunnerLoad && post.RunnerStores==taken && post.Ammo>0 && post.Ammo<=taken && post.RunnerCarry==0,
                 $"carried {taken}, handed in {post.RunnerStores}, stock {post.Ammo}: {post.Runners}");
             Advance(game,3);
             Require(game.Groups.Count==groups && game.Company.Queue.Count==0 && post.Runners.fetching==1,
-                "Another shortage failed to send an occupant back or bought a team");
+                "A new shortage failed to dispatch the same runner or bought a team");
         }
 
         static void RunnerOrders()
@@ -1420,20 +1433,14 @@ namespace Siltline.Editor
             var group=game.Groups[team.Id];
             Advance(game,20);
             Require(post.Runners==default && post.RunnerStores==0,"A stocked post sent a runner");
-            // An accepted halt takes priority before the next outpost review.
-            while (game.Ticks%20!=7) game.Tick();
-            game.Stop(group);
-            for (int i=0;i<100 && !team.Holding;i++) game.Tick();
-            Require(team.Holding && team.Leader.Inside && team.Leader.PostedAt==post,
-                "missed the gap between radio delivery and the outpost review");
             post.Ammo=0;
-            Advance(game,2);
-            Require(post.Runners==default,"runner accepted a stale posting after Hold");
+            Advance(game,3);
+            Require(post.Runners==default && post.Courier==null && Array.TrueForAll(team.People,
+                p=>p.Posting!=PostDuty.Runner && p.Errand==RunnerLeg.None),"Outpost borrowed a defender");
             home.Ammo=0;
-            Require(game.Garrison(group,post.Host),"reposting after Hold refused");
-            Advance(game,5);
-            Require(team.Leader.PostedAt==post && post.Runners==default && post.Ammo==0,
-                "a runner set out without a stocked source");
+            Require(game.HireRunner(post)==null,"Runner hire refused");
+            Advance(game,3);
+            Require(post.Runners==default && post.Ammo==0,"A runner set out without a stocked source");
             home.Ammo=200;
             Advance(game,3);
             Require(post.Runners.fetching==1 && post.Runners.source==home,"restocking did not start a supply trip");
@@ -1447,49 +1454,53 @@ namespace Siltline.Editor
             Advance(game,3);
             Require(post.Runners.fetching==1,"runner did not retry after restocking");
             Require(game.Move(group,post.Host.Door+Vector2.right*14),"posted team refused a move");
-            Advance(game,3);
-            Require(post.Runners==default,"an ordered team kept running");
-            foreach (var p in team.People) Require(p.ErrandTo==null && p.Errand==RunnerLeg.None && p.PostedAt==null,"a runner ignored the order");
+            Advance(game,5);
+            Require(post.Courier.Errand!=RunnerLeg.None && Array.TrueForAll(team.People,
+                p=>p.Errand==RunnerLeg.None && p.PostedAt==null),"Moving the guard cancelled the runner or left a defender behind");
+            for (int t=0;t<300*20 && post.RunnerStores==0;t++) game.Tick();
+            Require(post.RunnerStores==Skirmish.RunnerLoad,"Runner required a squad to unload");
         }
 
         static void RunnerHandover()
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            var (post,team)=RunnerPost(game,stocked:true);
-            var group=game.Groups[team.Id];
+            var (_,post)=Network(game,f,PostRoster.Empty);
+            game.SetPriority(post,Urgency.Paused);
+            f.Sites[0].Ammo=400;
+            var sniper=game.StageCheck(1,Role.Sniper,post.Host.Door+Vector2.right*4);
+            Require(game.Garrison(game.Groups[sniper.Id],post.Host),"Sniper posting refused");
+            post.Ammo=post.Goal+Skirmish.RunnerLoad;
             Advance(game,20);
+            Require(game.HireRunner(post)==null && sniper.Leader.Inside,"Sniper post missing");
+            var courier=post.Courier;
             game.Jam(post,90);
             post.NextReport=game.Ticks;
             Advance(game,1);
-            var courier=Array.Find(team.People,p=>p.Errand!=RunnerLeg.None && p.ErrandTo==null);
-            Require(courier!=null && post.Runners.fetching==0,"report not dispatched by the posted courier");
-            post.Ammo=post.Goal-6;
-            Advance(game,1);
-            Require(post.Runners.fetching==1,"report mistaken for inbound stores");
-            for (int t=0;t<180*20 && post.RunnerCarry==0;++t) game.Tick();
+            Require(courier.Errand!=RunnerLeg.None && courier.ErrandTo==null,"No courier with the radio cut");
+            post.Ammo=0;
+            for (int t=0;t<300*20 && post.RunnerCarry==0;++t)
+            {
+                game.Tick();
+                Require(Array.TrueForAll(sniper.People,p=>p.Errand==RunnerLeg.None && p.Carry==0),
+                    "A sniper was used as a second runner");
+            }
             int load=post.RunnerCarry;
-            Require(load>0,"second runner never picked up stores");
-            // Another delivery covers demand while the runner is on the way back.
+            Require(load>0 && courier.Carry==load,"Hired runner did not switch from reports to supplies");
             post.Ammo=post.Goal+Skirmish.RunnerLoad;
             post.JamUntil=0;
-            for (int t=0;t<180*20 && (post.Runners!=default || courier.Errand!=RunnerLeg.None);++t) game.Tick();
+            for (int t=0;t<180*20 && courier.Errand!=RunnerLeg.None;++t) game.Tick();
             Require(post.RunnerStores==load && post.Runners==default && courier.Errand==RunnerLeg.None,
-                "Runner abandoned a load or courier failed to return");
-            courier.Health=Condition.Injured;
+                "Runner abandoned cargo after a second delivery");
+            int count=f.Count;
             post.Ammo=0;
+            f.Sites[0].Ammo=400;
+            for (int t=0;t<180*20 && post.RunnerCarry==0;++t) game.Tick();
+            Require(courier.Carry>0,"No load to test an interruption");
+            courier.Health=Condition.Dead;
             Advance(game,2);
-            Require(courier.Errand==RunnerLeg.None && post.Runners.fetching==1,
-                "injured runner prevented a fit replacement");
-            var spot=game.FindSite(f,Works.Outpost,post.Position+Vector2.up*35,0,14);
-            Require(spot.HasValue,"second post blocked");
-            game.Complete(new Assignment { Type=Works.Outpost, Side=f.Side, Start=spot.Value, End=spot.Value });
-            var next=f.Sites[f.Sites.Count-1];
-            Require(game.Garrison(group,next.Host) && game.Move(group,post.Host.Door+Vector2.right*14),
-                "could not supersede a transfer");
-            Advance(game,5);
-            Require(Array.TrueForAll(team.People,p=>p.PostedAt==null && p.Errand==RunnerLeg.None) &&
-                post.Runners.fetching==0 && post.RunnerCarry==0,"superseded transfer left someone posted");
+            Require(f.Count==count && post.RunnerStores==load && post.Courier==null && courier.Carry==0 &&
+                game.HireRunner(post)==null && post.Courier!=courier && f.Count==count,"Runner loss cost a unit or credited undelivered stock");
         }
 
         static void PostOrders()

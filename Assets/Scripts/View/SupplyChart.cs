@@ -277,7 +277,7 @@ namespace Siltline
             for (int i=0;i<3;i++) Block(350+i*10,cy-2,6,4,ice);
             Text("Selected",384,cy,15,paper,Type.Heavy);
             ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
-                Join(Phrase("Sites supply within {0} m",Game.Own.ResupplyReach),
+                Join(Phrase("Infantry {0} m",Skirmish.InfantryReach),Phrase(", reserves and vehicles {0} m",Game.Own.ResupplyReach),
                     Phrase(", parked trucks {0} m",Game.Own.TruckReach),Phrase(", parked IFVs {0} m.",Game.Own.IfvReach)));
             ViewToggle(new Rect(594,cy-15,108,30),0,"All labels",allLabels,"Show names and reserves for healthy groups too");
             float room=strip.width>=980 && fleet.Count>0?920:774;
@@ -581,7 +581,11 @@ namespace Siltline
             if (showCoverage)
             {
                 foreach (var stop in stops)
-                    if (stop.Site!=null && stop.Stock>0) SupplyRange(stop.Position,Game.Own.ResupplyReach);
+                    if (stop.Site!=null && stop.Stock>0 && Skirmish.ServiceOpen(stop.Site))
+                    {
+                        SupplyRange(stop.Position,Skirmish.InfantryReach);
+                        SupplyRange(stop.Position,Game.Own.ResupplyReach);
+                    }
                     else if (stop.Group is { Role:Role.IFV, ActiveOrder:false } && stop.Stock>0) SupplyRange(stop.Position,Game.Own.IfvReach);
                 foreach (var vehicle in fleet)
                     if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Own.TruckReach);

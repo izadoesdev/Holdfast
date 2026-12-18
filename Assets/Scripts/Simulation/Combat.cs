@@ -1496,7 +1496,7 @@ namespace Siltline
                 }
                 foreach (var team in Teams(side))
                 {
-                    if (team.Isolated || team.Safe) continue;
+                    if (team.Isolated || team.Safe || team.Stats==Profile.Runner) continue;
                     int start=count;
                     Vector2 min=default,max=default;
                     foreach (var p in team.People)
@@ -1675,6 +1675,7 @@ namespace Siltline
             foreach (var p in people)
             {
                 if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
+                if (p.Team.Stats==Profile.Runner) continue;
                 p.Cover(Ticks);
                 p.Track(Map,Ticks,this);
                 if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;

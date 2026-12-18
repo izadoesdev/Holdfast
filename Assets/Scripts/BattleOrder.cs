@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike,
-        ForceTarget, HoldFire, FireAtWill, Board, Unload
+        ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner
     }
 
     internal struct Receipt
@@ -146,6 +146,7 @@ namespace Siltline
                 case Request.CancelWork: game.Cancel(work); break;
                 // A teammate may have changed other teams on this ticket in transit.
                 case Request.Watch: result.Error=game.SetWatch(work,work.Watch.With(Watch,Flag)); break;
+                case Request.HireRunner: result.Error=game.HireRunner(Site); break;
                 case Request.PostTeam: result.Error=game.SetPostRequest(Site,(Role)Value,Flag); break;
                 case Request.Medic: result.Error=game.SetMedbayRequest(Site,Flag); break;
                 case Request.Care: result.Error=game.SendToCare(Unit,Site); break;
@@ -320,6 +321,7 @@ namespace Siltline
                         Shape is not (TrenchShape.Drawn or TrenchShape.Zigzag)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
+                case Request.HireRunner: return Site is { Type:Works.Outpost } && Unit==null && Teams.Count==0;
                 case Request.PostTeam: return Site!=null && Skirmish.IsWatchRole((Role)Value);
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;

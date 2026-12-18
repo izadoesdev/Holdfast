@@ -140,7 +140,7 @@ namespace Siltline
         internal readonly FieldSize Size;
         public bool FreeTowns => Faction==Faction.FreeTowns;
         internal bool Offers(Role role) => (uint)role<Profile.Roster.Length && !Profile.Retired(role);
-        internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : Offers(model.Family);
+        internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : model!=Profile.Runner && Offers(model.Family);
         internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
@@ -798,7 +798,7 @@ namespace Siltline
                     int defenders=0, attackers=0, attacker=0;
                     foreach (var p in people)
                     {
-                        if (!p.Mobile || p.Team.Isolated || !p.Team.Stats.Human || p.Duty==Duty.Evacuated || p.Recovered) continue;
+                        if (!p.Mobile || p.Team.Isolated || !p.Team.Stats.Human || p.Team.Stats==Profile.Runner || p.Duty==Duty.Evacuated || p.Recovered) continue;
                         float d = (p.Position-site.Position).sqrMagnitude;
                         if (p.Team.Side == f.Side) { if (d < (site.Lost ? reach*reach : guard*guard)) ++defenders; }
                         else if (d < (site.Lost ? guard*guard : reach*reach))

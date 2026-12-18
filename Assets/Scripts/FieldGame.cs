@@ -15,7 +15,7 @@ namespace Siltline
         Regroup, LocateStray,
         Menu, Setup, Options, Leave, Main, Quit, Deploy, ChangeMode, Duration, Stock, Rival, District, TownGoal,
         SettingsPage, SetPreference, Defaults, Preset, CycleResolution, CycleRefresh, Route, Man, Town, TownLabel,
-        Reinforce, Fortify, UndoPoint, DismissHouse, Adapt, PostTeam, PlanWatch, WatchPreset,
+        Reinforce, Fortify, UndoPoint, DismissHouse, Adapt, PostTeam, HireRunner, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
         DigIn, RosterPage, Outpost, OccupyTrench, AimMission, FindDrone,
@@ -1281,7 +1281,7 @@ namespace Siltline
 
         internal Receipt Order(BattleOrder order)
         {
-            bool staffing=order.Kind is Request.Watch or Request.Medic;
+            bool staffing=order.Kind is Request.Watch or Request.Medic or Request.HireRunner;
             if (staffing && hud.StationPending) return new Receipt { Error=FieldHud.WaitingForHost };
             trenchSelection.Clear();
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
@@ -2139,7 +2139,7 @@ namespace Siltline
         {
             if (action==Action.Training) { Train(id); return; }
             if (action is (Action.Buy or Action.Fleet or Action.CancelProduction or
-                Action.PostTeam or Action.Route or Action.SupplyPost) && hud.Station!=null)
+                Action.PostTeam or Action.HireRunner or Action.Route or Action.SupplyPost) && hud.Station!=null)
             {
                 if (hud.StationPending) { Notify(FieldHud.WaitingForHost); return; }
                 if (!hud.StationAvailable || action==Action.Buy && Game.Own.Depot!=hud.Station ||
@@ -2673,6 +2673,10 @@ namespace Siltline
                     break;
                 case Action.Fleet:
                     Result(Order(new(Request.Fleet)).Error,$"Convoy truck ordered / {Production.ConvoySeconds}s at {Game.Sites[0].Name}");
+                    break;
+                case Action.HireRunner:
+                    if (hud.Outpost is Site runnerPost)
+                        Result(Order(new(Request.HireRunner){Site=runnerPost}).Error,$"Runner hired at {runnerPost.Name}");
                     break;
                 case Action.WatchPreset:
                 case Action.PostTeam:

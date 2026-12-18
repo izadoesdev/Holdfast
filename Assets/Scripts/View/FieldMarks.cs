@@ -624,7 +624,11 @@ namespace Siltline
                 var color=inactive?quiet:
                     site.Run?.State==Freight.Blocked || Siltline.Site.LowSupply(stores,site.Goal)?risk:sage;
                 Ring(site.Position,site.Plan.Radius+1,stroke*2,color,inactive?3:0);
-                if (stores>0) Ring(site.Position,game.Own.ResupplyReach,stroke,ivory,3);
+                if (stores>0 && Skirmish.ServiceOpen(site))
+                {
+                    Ring(site.Position,game.Own.ResupplyReach,stroke,ivory,3);
+                    Ring(site.Position,Skirmish.InfantryReach,stroke,sage,3);
+                }
                 if (site.Parent is { Lost:false }) Dashes(site.Parent.Position,site.Position,stroke*1.8f,color);
                 if (site.Run is { Idle:false } run)
                 {

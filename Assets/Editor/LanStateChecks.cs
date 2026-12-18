@@ -451,6 +451,18 @@ namespace Siltline.Editor
             Commit(following);
             Commit(following,BattleOrder.Stale);
             Balance(0);
+
+            var post=host.Prebuild(Works.Outpost);
+            Require(post!=null && guest.Prebuild(Works.Outpost)!=null,"runner station unavailable");
+            int count=f.Count;
+            var hire=new BattleOrder(Request.HireRunner){Site=post};
+            Commit(hire);
+            uint hired=host.LanFingerprint();
+            Commit(hire,"Runner already assigned");
+            Require(hired==host.LanFingerprint() && f.Count==count && f.Personnel==staff-1 &&
+                f.Supplies==stock-Profile.Runner.Cost && post.Courier!=null,"duplicate or mischarged runner order");
+            for (int i=0;i<200;i++) { host.Tick(); guest.Tick(); }
+            Require(host.LanFingerprint()==guest.LanFingerprint(),"runner movement diverged");
         }
 
         static void DelayedRefund(Skirmish game)

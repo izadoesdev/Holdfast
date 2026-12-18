@@ -24,7 +24,7 @@ namespace Siltline
         internal string Model { get; private set; }
         internal string RivalModel { get; private set; }
         internal string FreeModel { get; private set; }
-        internal string NameFor(bool freeTowns) => !freeTowns ? Name : Family switch
+        internal string NameFor(bool freeTowns) => !freeTowns || this==Runner ? Name : Family switch
         {
             Role.Line => "Volunteers", Role.Medic => "Rescue crew",
             Role.Guard => "Town guard", Role.Drone => "Survey crew",
@@ -67,7 +67,7 @@ namespace Siltline
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
         internal int ReplacementCost => (Cost+Members-1)/Members;
-        public int StockLimit(int members) => Human ? members*12 : Cargo;
+        public int StockLimit(int members) => this==Runner ? 0 : Human ? members*12 : Cargo;
         internal int PersonalStores { get; private set; }
         internal int RoundCost => Family is Role.Tank or Role.AntiArmor ? 6 : 1;
         internal int BlastCapacity => Family==Role.Tank ? PersonalStores/2 : 0;
@@ -140,8 +140,11 @@ namespace Siltline
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
         internal static readonly Profile FieldBus=new("Branik Command","Park to raise the mast.",Travel.Wheel,1,
             Roster[(int)Role.Hauler].Cost,crew:Roster[(int)Role.Hauler].Personnel,cargo:90,relay:50,seats:18) { Family=Role.Hauler, Model="FieldBus" };
+        // An outpost hires its own courier. It shares the infantry rig, never a combat slot.
+        internal static readonly Profile Runner=new("Runner","Outpost supplies and reports",Travel.Foot,1,25,3.15f)
+            { Family=Role.Line, Model="Line" };
         internal static Profile[] SharedOrders => Roster;
-        internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus }.ToArray();
+        internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus, Runner }.ToArray();
 
         static Profile()
         {
@@ -154,7 +157,7 @@ namespace Siltline
                     profile.Family=(Role)i;
                     profile.Model=profile.Family.ToString();
                 }
-                if (profile.Human || Armored(profile.Family))
+                if (profile!=Runner && (profile.Human || Armored(profile.Family)))
                     profile.PersonalStores=Person.StartingStores(profile.Family);
                 profile.RivalModel="Rival"+profile.Model;
                 profile.FreeModel="Free"+profile.Model;
@@ -612,7 +615,7 @@ namespace Siltline
         }
 
         public int LostAt { get; internal set; }=-1;
-        public bool Archived(int tick) => LostAt>=0 && tick-LostAt>=200;
+        public bool Archived(int tick) => Stats==Profile.Runner || LostAt>=0 && tick-LostAt>=200;
         public int Present { get; internal set; }
         public float LinkSeconds { get; internal set; }
         public bool EnRoute { get; internal set; }
@@ -627,7 +630,7 @@ namespace Siltline
         internal int LastFireReport = -100000;
         internal bool RecentFire(int now) => now-LastFireReport<160;
         internal bool UnderFire, PinnedDown;
-        public bool Ready => Present > 0 && !Safe;
+        public bool Ready => Present > 0 && !Safe && Stats!=Profile.Runner;
         internal bool Surrendered { get; set; }
         // Last received damage report, not the live actor behind a delayed link.
         internal int Hull => Stats.Human || people==null || Dead>0 ? 0 :
@@ -952,6 +955,7 @@ namespace Siltline
         // Outposts: radio cut until this tick (jammed or the mast hit).
         internal int JamUntil;
         internal int NextReport;
+        internal Person Courier;
         // Only loads in hand count toward deliveries.
         internal (int fetching,int returning,int carry,Site source,string problem) Runners;
         public int RunnerCarry => Runners.carry;

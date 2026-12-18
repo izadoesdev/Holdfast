@@ -179,7 +179,7 @@ namespace Siltline
         readonly List<int[]> rows=new();
 
         internal static bool CanHold(Person p) => p.Mobile && p.Health==Condition.Fit &&
-            p.Team.Stats.Human && p.Team.Side!=0 && !p.Team.Isolated && p.Team.Party<0 &&
+            p.Team.Stats.Human && p.Team.Stats!=Profile.Runner && p.Team.Side!=0 && !p.Team.Isolated && p.Team.Party<0 &&
             p.Duty!=Duty.Evacuated && !p.Recovered;
 
         internal void Sample(List<Person> people)

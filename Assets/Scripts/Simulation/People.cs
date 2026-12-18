@@ -199,7 +199,7 @@ namespace Siltline
             float angle = team.Stats.Human ? key*2.37f : team.Id*1.81f;
             Facing = new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
             NextCheck = key%6;
-            Grenades = team.Role switch { Role.Line or Role.Guard => 2, Role.Scout => 1, _ => 0 };
+            Grenades = team.Stats==Profile.Runner ? 0 : team.Role switch { Role.Line or Role.Guard => 2, Role.Scout => 1, _ => 0 };
             NextThrow = 34 + key*17%73;
         }
 
@@ -633,7 +633,7 @@ namespace Siltline
                 TrenchWalk.OnFloor(map,helper,casualty));
 
         internal bool AvailableForAid(int tick) =>
-            Team.Stats.Human && Team.Party<0 && Team.Work==null && Team.Garrison==null &&
+            Team.Stats.Human && Team.Stats!=Profile.Runner && Team.Party<0 && Team.Work==null && Team.Garrison==null &&
             Building==null && !Inside && patient==null && Helper==null && Health==Condition.Fit &&
             Mobile && HasTeamOrder && tick>=DiveUntil && !Stalled && !resumeAfterAid &&
             (Duty==Duty.Waiting || (Team.Role==Role.Medic && Duty==Duty.Moving)) &&

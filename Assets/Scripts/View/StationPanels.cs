@@ -42,7 +42,7 @@ namespace Siltline
             new Rect(0,0,stationPanel.x,h);
 
         const int StationTop=144, StationFoot=48;
-        int StationRows => Outpost!=null ? Skirmish.WatchRoles.Length : Station==Game.Sites[0] ? 2 : 1;
+        int StationRows => Outpost!=null ? Skirmish.WatchRoles.Length+1 : Station==Game.Sites[0] ? 2 : 1;
 
         void MeasureStation()
         {
@@ -87,6 +87,16 @@ namespace Siltline
             var row=new Rect(x-9,r.y+StationTop,right-x+18,pitch);
             if (Outpost!=null)
             {
+                var runner=Profile.Runner;
+                bool hired=Station.Courier!=null;
+                var price=Game.RunnerQuote(Station);
+                string capacity=Phrase("{0} supplies per trip · No unit slot",Skirmish.RunnerLoad);
+                string trip=RunnerStatus(Station);
+                StationRow(row,"Runner",hired?Action.Block:Action.HireRunner,0,
+                    hired || price.Success ? Join(capacity,Phrase(". Uses trenches to reach stocked bases within {0} m.",Skirmish.RunnerReach)) : price.Error,
+                    runner.Cost,hired?0:runner.Personnel,hired?trip??"Ready at the outpost":price.Error??capacity,
+                    hired?"Hired":"Hire",hired || price.Success,missing:price.Missing);
+                row.y+=pitch;
                 foreach (var role in Skirmish.WatchRoles)
                 {
                     StationTeam(row,role);
@@ -217,7 +227,7 @@ namespace Siltline
             Production refund=null)
         {
             // A newly reported team must not turn part of the order target into Find.
-            if (Outpost!=null)
+            if (Outpost!=null && action!=Action.HireRunner)
             {
                 row.width-=52;
                 if (team is { ReportedAt:>=0, LostAt:<0, Safe:false })
@@ -392,12 +402,9 @@ namespace Siltline
         {
             var trip=post.Runners;
             if (trip.problem!=null) return trip.problem;
-            if (trip.fetching>0 && trip.returning>0)
-                return Join(Phrase("{0} heading out, ",trip.fetching),Phrase("{0} returning",trip.returning));
             if (trip.carry>0) return Phrase("Runner bringing {0} supplies",trip.carry);
-            if (trip.fetching>0) return trip.fetching==1 ? Join("Runner going to ",trip.source.Name) :
-                Phrase("{0} runners collecting supplies",trip.fetching);
-            if (trip.returning>0) return trip.returning==1 ? "Runner returning" : Phrase("{0} runners returning",trip.returning);
+            if (trip.fetching>0) return Join("Runner going to ",trip.source.Name);
+            if (trip.returning>0) return "Runner returning";
             return null;
         }
 

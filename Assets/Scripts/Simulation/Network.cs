@@ -71,7 +71,7 @@ namespace Siltline
     {
         internal const int Load = 120, RadioReach = 150;
         // What one person carries on foot, and how far a runner will walk for it.
-        public const int RunnerLoad = 12, RunnerReach = 260;
+        public const int RunnerLoad = Load/2, RunnerReach = 260;
         public static int Capacity(PostDuty duty) => duty switch
         {
             PostDuty.Gunner => 2, PostDuty.Soldier => 3, PostDuty.Runner => 1, PostDuty.Observer => 1, _ => 0
@@ -773,9 +773,33 @@ namespace Siltline
             return n;
         }
 
-        static readonly PostDuty[] heavy = { PostDuty.Gunner, PostDuty.Soldier, PostDuty.Runner, PostDuty.Observer };
-        static readonly PostDuty[] eyes = { PostDuty.Observer, PostDuty.Runner, PostDuty.Soldier, PostDuty.Gunner };
-        readonly Dictionary<Site,List<Section>> postTeams=new();
+        internal OrderCheck RunnerQuote(Site post)
+        {
+            if (Winner!=0) return new OrderCheck("Battle over");
+            if (!AvailablePost(post)) return new OrderCheck("Outpost unavailable");
+            if (post.Courier!=null) return new OrderCheck("Runner already assigned");
+            if (post.Capture>0 || Contested(post)) return new OrderCheck("Outpost contested");
+            return OrderCheck.Cost(Of(post.Side),Profile.Runner.Cost,Profile.Runner.Personnel);
+        }
+
+        internal string HireRunner(Site post)
+        {
+            var check=RunnerQuote(post);
+            if (!check.Success) return check.Error;
+            if (!Map.Routes.Nearest(post.Host.Door,Travel.Foot,out var entry,3)) return "Outpost entrance blocked";
+            var f=Of(post.Side);
+            f.Supplies-=Profile.Runner.Cost;
+            f.Personnel-=Profile.Runner.Personnel;
+            var runner=Add(f.Side,Profile.Runner,post.Name+" runner",entry).Leader;
+            runner.Posting=PostDuty.Runner;
+            runner.PostedAt=post;
+            post.Courier=runner;
+            return null;
+        }
+
+        static readonly PostDuty[] heavy = { PostDuty.Gunner, PostDuty.Soldier, PostDuty.Observer };
+        static readonly PostDuty[] eyes = { PostDuty.Observer, PostDuty.Soldier, PostDuty.Gunner };
+        readonly Dictionary<Site,int> watchStrength=new();
 
         void Outposts(Force f)
         {
@@ -788,31 +812,25 @@ namespace Siltline
 
             // Headquarters reserves seats at issue. Local duties follow the
             // accepted order, so a superseded transfer never touches them.
-            foreach (var roster in postTeams.Values) roster.Clear();
+            watchStrength.Clear();
             foreach (var team in Teams(f.Side))
             {
+                if (team.Stats==Profile.Runner) continue;
                 var post=team.Garrison?.Service;
                 if (team.Wiped || post==null || post.Type!=Works.Outpost || post.Lost ||
                     post.Side!=f.Side || team.Accepted.Building!=team.Garrison.Id) post=null;
-                if (post!=null)
-                {
-                    if (!postTeams.TryGetValue(post,out var roster)) postTeams.Add(post,roster=new());
-                    roster.Add(team);
-                }
                 string posted=null;
                 foreach (var p in team.People)
                 {
-                    if (p.PostedAt==post) continue;
-                    if (p.PostedAt is Site previous)
+                    if (post!=null && p.Mobile)
                     {
-                        p.Posting=PostDuty.None;
-                        p.PostedAt=null;
-                        p.EndErrand();
-                        if (p.Carry>0 && previous.Lost && team.Accepted.Kind==Intent.Garrison &&
-                            (team.Garrison==null || team.Garrison==previous.Host)) Stranded(f,p,previous);
+                        watchStrength.TryGetValue(post,out int count);
+                        watchStrength[post]=count+1;
                     }
-                    if (post==null || p.Health==Condition.Dead) continue;
+                    if (p.PostedAt==post) continue;
+                    p.Posting=PostDuty.None;
                     p.PostedAt=post;
+                    if (post==null || p.Health==Condition.Dead) continue;
                     p.Posting=PostDuty.Soldier;
                     var order=team.Role is Role.Guard or Role.AntiArmor ? heavy : eyes;
                     foreach (var duty in order)
@@ -829,70 +847,58 @@ namespace Siltline
                     ReportStock(f,post);
                 }
                 if (post.Type!=Works.Outpost) continue;
-                if (post.Lost) { post.Runners=default; continue; }
-                if (PlayerSide(f.Side) && post.Host?.Service==post && !post.Host.Collapsed)
+                var runner=post.Courier;
+                post.Runners=default;
+                if (runner!=null && (post.Lost || post.Host is not { Collapsed:false } || runner.Health==Condition.Dead || runner.Recovered))
+                {
+                    runner.EndErrand();
+                    runner.PostedAt=null;
+                    runner.Posting=PostDuty.None;
+                    post.Courier=null;
+                    if (runner.Health==Condition.Dead || runner.Recovered)
+                    {
+                        if (runner.Carry!=0) LoseCarry(runner,desk,post.Name);
+                        desk.LogAt(Ticks,post.Name+" needs a new runner",true,post.Position);
+                    }
+                    else Stranded(f,runner,post);
+                    runner=null;
+                }
+                if (post.Lost || post.Host==null || post.Host.Collapsed) continue;
+                if (PlayerSide(f.Side) && post.Host.Service==post)
                 {
                     var crew=CrewOf(post.Host);
                     if (crew.Auto)
                         foreach (var request in crew.Watch) Provision(post,request);
                 }
-                if (!postTeams.TryGetValue(post,out var roster) || roster.Count==0) { post.Runners=default; continue; }
-                int manned=0, carry=0;
-                Person runner=null, trip=null, available=null;
-                // Teams and their member slots follow muster order, including replacements.
-                foreach (var team in roster)
-                foreach (var p in team.People)
-                {
-                    if (p.PostedAt!=post) continue;
-                    if (p.Health==Condition.Dead)
-                    {
-                        if (p.Carry>0) LoseCarry(p,desk,post.Name);
-                        p.EndErrand();
-                        continue;
-                    }
-                    if (p.Mobile)
-                    {
-                        ++manned;
-                        if (p.Posting==PostDuty.Runner && (runner==null || p.Errand!=RunnerLeg.None)) runner=p;
-                        if (p.Errand!=RunnerLeg.None) Errand(f,p,desk);
-                        else if (p.Carry>0 && p.Inside && p.Building==post.Host) HandIn(p,post);
-                    }
-                    carry+=p.Carry;
-                    if (p.ErrandTo!=null) trip=p;
-                    else if (p.Health==Condition.Fit && p.Inside && p.Building==post.Host && p.Errand==RunnerLeg.None &&
-                        p.Carry==0 && OnPostDuty(p,post) && (available==null || RunnerRank(p.Posting)<RunnerRank(available.Posting)))
-                        available=p;
-                }
-                post.Runners=default;
-                post.Runners.carry=carry;
+                watchStrength.TryGetValue(post,out int manned);
                 // Rations and medical stores: one a quarter-minute for every three posted.
                 if (Ticks%300<20 && manned>0) post.Ammo=Mathf.Max(0,post.Ammo-(manned+2)/3);
-                if (manned>0 && Ticks>=post.NextReport)
+                bool report=false;
+                if ((manned>0 || runner!=null) && Ticks>=post.NextReport)
                 {
                     post.NextReport=Ticks+600;
                     if (RadioUp(f,post)) ReportStock(f,post,4);
-                    else if (runner!=null && runner.Errand==RunnerLeg.None && runner.Carry==0 && post.Parent!=null && OnPostDuty(runner,post))
-                        StartErrand(runner,post,null);
+                    else report=post.Parent is { Lost:false };
                 }
-                // Reports have first call on the courier. A road pause only stops trucks.
-                if (trip==null && available?.Errand==RunnerLeg.None && post.Ammo<post.Goal && AvailablePost(f,post) &&
-                    post.Ammo+Pending(f,post)<post.Goal && !Contested(desk,post,Ticks) && RunnerSource(f,post) is Site source)
+                if (runner==null) continue;
+                if (runner.Mobile && runner.Errand!=RunnerLeg.None) Errand(f,runner,desk);
+                if (runner.Errand==RunnerLeg.None && runner.Health==Condition.Fit && !runner.InCare && !runner.TravelPending)
                 {
-                    trip=available;
-                    StartErrand(trip,post,source);
+                    // A supply trip also delivers the report. A paused road stops trucks only.
+                    Site source=post.Ammo<post.Goal && !Contested(desk,post,Ticks) &&
+                        post.Ammo+Pending(f,post)<post.Goal ? RunnerSource(f,post) : null;
+                    if (source!=null || report) StartErrand(runner,post,source);
                 }
-                if (trip==null) continue;
-                if (trip.Errand==RunnerLeg.Returning) post.Runners.returning=1;
-                else { post.Runners.fetching=1; post.Runners.source=trip.ErrandTo; }
-                post.Runners.problem=trip.Mobile ? trip.ErrandProblem : "Runner needs help";
+                post.Runners.carry=runner.Carry;
+                if (runner.Errand==RunnerLeg.Returning) post.Runners.returning=1;
+                else if (runner.Errand!=RunnerLeg.None)
+                {
+                    post.Runners.fetching=1;
+                    post.Runners.source=runner.ErrandTo ?? post.Parent;
+                }
+                post.Runners.problem=runner.Mobile ? runner.ErrandProblem : "Runner needs help";
             }
         }
-
-        // The outpost roster refreshes once a second. A newer order can revoke
-        // the posting before that refresh, even while everyone is still inside.
-        bool OnPostDuty(Person p,Site post) => p.PostedAt==post && p.Mobile && p.HasTeamOrder &&
-            p.Team.Garrison==post.Host && p.Team.Accepted.Building==post.Host.Id &&
-            !p.Team.AwaitingOrder(Desk(p.Team.Side).Units[p.Team.Id]);
 
         void StartErrand(Person p,Site post,Site source)
         {
@@ -913,39 +919,33 @@ namespace Siltline
             var post=p.PostedAt;
             bool haul=p.ErrandTo!=null;
             var to=p.ErrandTo ?? post.Parent;
-            if (to==null || p.LastOrder!=p.ErrandOrder) { p.EndErrand(); return; }
             if (p.Errand==RunnerLeg.Returning)
             {
-                if (p.Inside && p.Building==post.Host)
+                // Outpost staff never occupy a firing port or displace a garrison.
+                var door=post.Host.Door;
+                if (DistanceSquared(p.Position,door)<=9 && Map.Routes.OpenSegment(p.Position,door,Travel.Foot))
                 {
                     HandIn(p,post);
                     p.EndErrand();
                 }
-                else if (p.Building==null)
-                {
-                    if (haul) ReturnRunner(p);
-                    else p.EndErrand();
-                }
+                else if (!p.TravelPending && !p.InCare) ReturnRunner(p);
                 return;
             }
-            if (haul && (to.Lost || to.Side!=f.Side || FightingAt(desk,post,to)!=null))
+            if (to==null || to.Lost || to.Side!=f.Side || haul && FightingAt(desk,post,to)!=null)
             {
-                ReturnRunner(p,Contested(desk,post,Ticks) ? "Outpost contested" : $"{to.Name} unavailable");
+                ReturnRunner(p,Contested(desk,post,Ticks) ? "Outpost contested" : "Pickup unavailable");
                 return;
             }
             if (p.Errand==RunnerLeg.Leaving)
             {
-                if (p.Inside) { p.LeaveRoom(Map); return; }
                 if (Map.Routes.Nearest(to.Position+(post.Position-to.Position).normalized*(to.Plan.Yard+3),Travel.Foot,out var door,8) &&
                     p.Accept(Map,door,p.LastOrder)) p.Errand=RunnerLeg.Outbound;
-                else if (haul) ReturnRunner(p,$"No route to {to.Name}");
-                else p.EndErrand();
+                else ReturnRunner(p,$"No route to {to.Name}");
                 return;
             }
             if (Ticks-p.ErrandAt>3600)
             {
-                if (haul) ReturnRunner(p,$"No route to {to.Name}");
-                else p.EndErrand();
+                ReturnRunner(p,$"No route to {to.Name}");
                 return;
             }
             if ((p.Position-to.Position).sqrMagnitude>(to.Plan.Yard+6)*(to.Plan.Yard+6)) return;
@@ -967,7 +967,7 @@ namespace Siltline
         void ReturnRunner(Person p,string reason=null)
         {
             p.Errand=RunnerLeg.Returning;
-            p.ErrandProblem=p.Hold(Map,p.PostedAt.Host,p.LastOrder) ? reason : "Entrance blocked";
+            p.ErrandProblem=p.Accept(Map,p.PostedAt.Host.Door,p.LastOrder) ? reason : "Entrance blocked";
         }
 
         static void HandIn(Person p,Site post)
@@ -983,10 +983,7 @@ namespace Siltline
             p.Carry=0;
         }
 
-        // Released with a load in hand (the outpost fell, or the team was
-        // ordered elsewhere). An order is obeyed first; with none, the load
-        // goes back to the nearest friendly site. Nothing is credited until
-        // the person is actually there.
+        // After losing a post, its runner takes any cargo back to a friendly shelf.
         void Stranded(Force f,Person p,Site post)
         {
             if (!p.Mobile) return;
@@ -1003,22 +1000,28 @@ namespace Siltline
                 p.Accept(Map,door,p.LastOrder);
         }
 
-        // Loads carried by people no longer posted: handed in at any friendly
-        // site they reach, lost if they die with it.
         void LooseCarry(Force f,CommandPost desk)
         {
             foreach (var p in people)
             {
-                if (p.Carry==0 || p.PostedAt!=null || Of(p.Team.Side)!=f) continue;
-                if (p.Health==Condition.Dead) { LoseCarry(p,desk,p.Team.Call); continue; }
+                if (p.Team.Stats!=Profile.Runner || p.PostedAt!=null || p.Team.Company!=f || p.Team.Safe) continue;
+                if (!p.Mobile)
+                {
+                    if (p.Carry!=0 && (p.Health==Condition.Dead || p.Recovered)) LoseCarry(p,desk,p.Team.Call);
+                    continue;
+                }
                 foreach (var s in f.Sites)
                 {
                     if (s.Lost || s.Capture>0 || !s.Node || (s.Position-p.Position).sqrMagnitude>(s.Plan.Yard+6)*(s.Plan.Yard+6)) continue;
                     s.Ammo+=p.Carry;
-                    desk.LogAt(Ticks,$"{s.Name} / {p.Carry} stores handed in by {p.Team.Call}");
+                    desk.LogAt(Ticks,$"{p.Team.Call} returned to {s.Name} with {p.Carry} stores");
                     p.Carry=0;
+                    ++f.Personnel;
+                    p.Team.Safe=true;
+                    RadioFor(f.Side).Report(p.Team,Supported(p.Team));
                     break;
                 }
+                if (!p.Team.Safe && !p.TravelPending) Stranded(f,p,null);
             }
         }
 
@@ -1037,10 +1040,5 @@ namespace Siltline
             }
             return best;
         }
-
-        static int RunnerRank(PostDuty duty) => duty switch
-        {
-            PostDuty.Runner => 0, PostDuty.Soldier => 1, PostDuty.Observer => 2, _ => 3
-        };
     }
 }

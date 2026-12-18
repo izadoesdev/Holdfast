@@ -78,7 +78,7 @@ namespace Siltline
             const int radius=20;
             foreach (var s in Teams(f.Side))
             {
-                if (!s.Stats.Human || s.Party>=0) continue;
+                if (!s.Stats.Human || s.Party>=0 || s.Stats==Profile.Runner) continue;
                 var g=desk.Units[s.Id];
                 int cost=s.Stats.ReplacementCost;
                 var vacancy=s.Riding==null && g.Boarding==null && !s.Wiped && !s.Safe && !s.Isolated && g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost

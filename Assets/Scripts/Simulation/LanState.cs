@@ -325,7 +325,7 @@ namespace Siltline
                     Add(site.Lost); Add(site.Claimant); Add(site.Capture); Add(site.ReportedTo); Add(site.PendingReports); Add(site.Ammo);
                     Add(site.Reported); Add(site.ReportedAt); Add(site.JamUntil); Add(site.NextReport);
                     Add((int)site.Priority); Add(site.Target); SiteRef(f,site.Parent);
-                    Add(site.RunnerStores);
+                    Add(site.RunnerStores); Add(site.Courier?.Key ?? -1);
                     var run=site.Run;
                     Add(run!=null);
                     if (run==null) continue;
@@ -498,6 +498,7 @@ namespace Siltline
                 if (tick<p.DiveUntil) Add(p.DiveGoal);
                 Add(p.Ammo); Add(p.BlastAmmo); Add(p.Grenades); Add((int)p.Kit.Issued); Add(p.Kit.Spent); Add(p.LastSuppression); Add(p.SuppressiveBurst);
                 Add((int)p.Posting); Add((int)p.Errand); Add(p.ErrandStock); Add(p.ErrandAt); Add(p.Carry);
+                if (p.Errand!=RunnerLeg.None) Add(p.ErrandOrder);
                 if (p.Posting==PostDuty.None && p.Errand==RunnerLeg.None) return;
                 SiteRef(p.Team.Company,p.PostedAt); SiteRef(p.Team.Company,p.ErrandTo);
             }

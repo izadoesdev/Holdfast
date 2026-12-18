@@ -731,7 +731,7 @@ namespace Siltline
         {
             if (InBaseArea(f,p)) return true;
             foreach (var team in Teams(f.Side))
-                if (!team.Safe && !team.Isolated && !team.Wiped && team.Leader.Mobile &&
+                if (!team.Safe && !team.Isolated && !team.Wiped && team.Stats!=Profile.Runner && team.Leader.Mobile &&
                     DistanceSquared(team.Leader.Position,p) < PresenceReach*PresenceReach) return true;
             return false;
         }

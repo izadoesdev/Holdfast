@@ -178,16 +178,17 @@ namespace Siltline.Editor
                 source.Ammo+site.Ammo!=stock || carrier.Leader.Walking)
                 throw new InvalidOperationException($"Supply shuttle {line.Status} at {carrier.Position} delivered {line.Delivered}/{site.Goal}");
 
-            // The group walks out of range of both depots. The truck has to
-            // reload and follow its new position without replacing that order.
-            var team=game.StageCheck(1,Role.Line,center);
+            // Keep even the trailing riflemen outside both depots' personal issue range.
+            // The truck has to reload and follow without replacing that order.
+            var start=center+Vector2.up*28;
+            var team=game.StageCheck(1,Role.Line,start);
             var group=SupplyChecks.EmptyGroup(game,team);
             error=game.AssignSupply(truck,source,target:group);
             if (error!=null) throw new InvalidOperationException(error);
             line=game.SupplyFor(truck);
             if (game.AssignSupply(truck,source,source)==null || line!=game.SupplyFor(truck))
                 throw new InvalidOperationException("Rejected order replaced a working supply line");
-            var goal=center+Vector2.up*20;
+            var goal=start+Vector2.up*20;
             if (!game.Move(group,goal)) throw new InvalidOperationException("Infantry move refused");
             bool AtHalt() => !team.Leader.TravelPending && Vector2.Distance(team.Position,goal)<3;
             for (int t=0;t<400 && !AtHalt();t++) game.Tick();

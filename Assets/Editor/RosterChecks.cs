@@ -19,11 +19,11 @@ namespace Siltline.Editor
             f.Supplies=500;
             foreach (var model in Profile.Orders)
             {
-                bool excluded=Profile.Retired(model.Family);
+                bool excluded=model==Profile.Runner || Profile.Retired(model.Family);
                 if (excluded)
                 {
                     uint before=game.LanFingerprint();
-                    Require(!f.Offers(model.Family) && game.Enqueue(model)!=null && game.LanFingerprint()==before,
+                    Require(!f.Offers(model) && game.Enqueue(model)!=null && game.LanFingerprint()==before,
                         "Restricted district order accepted or charged for "+model.Name);
                 }
                 else

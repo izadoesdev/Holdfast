@@ -207,8 +207,7 @@ namespace Siltline
             var team = new Section(teams.Count,side,stats,call,at,party,Map,people.Count,order,f.Faction,Ticks);
             team.Company=f;
             team.Radio = f.NetworkTier;
-            ++f.Count;
-            ++f.Enlisted;
+            if (stats!=Profile.Runner) { ++f.Count; ++f.Enlisted; }
             teams.Add(team);
             if (team.Role==Role.Drone) Picture(side)?.Drones.Add(team);
             people.AddRange(team.People);
@@ -222,7 +221,7 @@ namespace Siltline
                 foreach (var person in team.People)
                     person.Accept(Map,person.Position+leg,person.LastOrder);
             }
-            desk.Register(team,PlayerSide(side) ? f.Enlisted : 0);
+            desk.Register(team,PlayerSide(side) && stats!=Profile.Runner ? f.Enlisted : 0);
             desk.Units[team.Id].Radio = team.Radio;
             desk.Receive(new RollCall(team,Ticks,FieldStation(team)),Ticks);
             team.NextReport=Ticks+4+team.Id%13;
@@ -404,6 +403,14 @@ namespace Siltline
             if (s.Riding!=null) return;
             if (s.Role==Role.Drone) StepDrone(s,radio);
             if (s.Isolated || s.Safe || s.Wiped) return;
+            if (s.Stats==Profile.Runner)
+            {
+                var p=s.Leader;
+                if (p.Health is Condition.Injured or Condition.Unable && !p.UnderFire(Ticks)) BaseCare(s.Company,p);
+                p.Step(Map,Ticks);
+                if (s.NextReport<=Ticks) radio.Report(s,Supported(s));
+                return;
+            }
             if (Planner(s.Company)!=null && s.Stats.Human && s.Party<0 && (Ticks+s.Id)%5==0 && CheckSurrender(s)) return;
             if (s.InboundOrder) FinishArrival(s);
             if (!s.Stats.Human && !s.Leader.Mobile)
@@ -629,7 +636,7 @@ namespace Siltline
         void Retire(Section s,Radio radio)
         {
             s.Wiped=!s.Surrendered;
-            --Of(s.Side).Count;
+            if (s.Stats!=Profile.Runner) --Of(s.Side).Count;
             s.Respond(s.Surrendered ? "Surrendered" : s.Stats.Human ? "No survivors" : "Destroyed");
             radio.Report(s,Supported(s));
         }

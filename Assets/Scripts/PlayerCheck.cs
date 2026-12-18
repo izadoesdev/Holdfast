@@ -1506,7 +1506,11 @@ namespace Siltline
                 Require(hud.ControlCenter(Action.PostTeam,(int)Role.Line)==infantryOrder ?
                     null : "Adding the team locator shifted its order button");
                 Save(lens,target,"OutpostStaffed");
-                // A manned outpost below its goal sends a runner by itself.
+                Require(post.Courier==null && game.Posted(post,PostDuty.Runner)==0 ? null : "A defender was sent for supplies");
+                int active=f.Count;
+                yield return Click(mouse,hud.ControlCenter(Action.HireRunner,0));
+                Require(post.Courier!=null && f.Count==active && game.Posted(post,PostDuty.Runner)==1 ? null :
+                    "Runner hire used a squad slot or failed to recruit a courier");
                 for (int i=0;i<60*Production.TicksPerSecond && post.Runners.fetching==0;i++) game.Tick();
                 Require(post.Runners.fetching>0 && f.Queue.Count==0 ? null :
                     $"Staffed outpost never sent a runner: stock {post.Ammo}/{post.Goal}, problem {post.Runners.problem}");

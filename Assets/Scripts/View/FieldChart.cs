@@ -948,7 +948,7 @@ namespace Siltline
             {
                 var post=Game.Sites[id];
                 hint=Join(title," / ",StockReport(post),RunnerStatus(post) is string info ?
-                    Join(" / ",info) : " / Request teams");
+                    Join(" / ",info) : post.Courier==null ? " / Hire a runner or request teams" : " / Runner ready");
             }
             else if (over && action==Action.Enemy && target.Contains(mouse)) hint=SiteAction(EnemySite(id));
             else if (over && action is Action.WorkSite or Action.PlanWatch)
