@@ -1360,7 +1360,9 @@ namespace Siltline.Editor
             var rival=game.Rival;
             rival.Personnel=1;
             Require(other!=null,"missing caravanserai");
-            game.StageCheck(rival.Side,Role.Line,other.Door);
+            // The two doorways face one another within close-contact distance.
+            // Secure the caravanserai from the east road before applying damage.
+            game.StageCheck(rival.Side,Role.Line,game.Towns[2].Center+Vector2.right*47);
             var depot=game.Adapt(other,Works.Depot,side:rival.Side);
             Require(depot==null,$"{other.Name} depot: {depot}");
             var partial=rival.Works[0];
@@ -1369,8 +1371,10 @@ namespace Siltline.Editor
 
             first.Integrity=next.Integrity=other.Integrity=.25f;
             game.Tick();
+            var fort=game.WorkAt(first.Center);
             Require(conversion!=null && game.WorkAt(next.Center)==conversion && conversion.Done>0 &&
-                game.WorkAt(first.Center)?.Done>0 && game.Personnel==0,"direct work failed to progress");
+                fort?.Done>0 && game.Personnel==0,
+                $"clinic {conversion?.Done}, fort {fort?.Done}, contested {conversion?.Contested}/{fort?.Contested}, staff {game.Personnel}");
             foreach (var group in game.Groups)
                 Require(group.Issued==0,"construction commandeered "+group.Call);
             first.PendingDamage=next.PendingDamage=other.PendingDamage=.004f;
