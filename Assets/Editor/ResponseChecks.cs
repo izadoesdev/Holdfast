@@ -228,17 +228,23 @@ namespace Siltline.Editor
             var truck=game.StageCheck(-1,Role.Hauler,at+Vector2.right*40).Leader;
             truck.Team.Isolated=true;
             var flight=game.StageShot(gun,truck);
-            if (flight.Bend==default) throw new InvalidOperationException("Missing physical rocket arc");
+            for (int i=0;i<16 && flight.Strike!=Strike.Armor;++i) flight=game.StageShot(gun,truck);
+            if (!flight.Hit || flight.Strike!=Strike.Armor || flight.Bend==default || flight.ImpactNormal==default)
+                throw new InvalidOperationException("Missing physical rocket contact");
             foreach (int side in new[]{-1,2})
             {
                 game.Viewer=side;
-                var report=game.Shots[0];
+                var report=game.Shots[^1];
                 if (report.Seen || report.Shooter>=0 || report.Slot>=0 || report.Muzzle!=report.Impact ||
-                    report.Bend!=default || report.ImpactTangent!=default ||
-                    (side==-1 ? report.Impact!=flight.Impact || report.LandingTick!=flight.LandingTick :
+                    report.Bend!=default || report.ImpactTangent!=-report.ImpactNormal ||
+                    (side==-1 ? report.Impact!=flight.Impact || report.ImpactNormal!=flight.ImpactNormal ||
+                        report.LandingTick!=flight.LandingTick :
                         !report.DepartureOnly || report.Impact!=default))
                     throw new InvalidOperationException("An unseen rocket exposed its origin or lost a witnessed impact");
             }
+            truck.Team.Isolated=false;
+            for (int i=0;i<flight.FlightTicks;++i) game.Tick();
+            if (truck.Injuries==0) throw new InvalidOperationException("Redacting a launch prevented physical damage");
         }
 
         static void CheckSight(Battlefield map,Vector2 a,Vector2 b,float height,bool clear)

@@ -57,8 +57,8 @@ namespace Siltline
         internal readonly int WallId;
         internal readonly CoverMaterial Material;
         internal readonly Vector3 ImpactNormal, Bend;
-        // Derivative of ShotPath.At at contact, including a clipped rocket arc.
-        internal Vector3 ImpactTangent => Impact-Muzzle-Bend;
+        // With no visible trajectory, fit impact marks along the witnessed face.
+        internal Vector3 ImpactTangent => Impact.Equals(Muzzle) ? -ImpactNormal : Impact-Muzzle-Bend;
         internal readonly bool Anchored, DepartureOnly;
         internal readonly int Restart;
         internal readonly float Progress;
@@ -2080,7 +2080,7 @@ namespace Siltline
             });
 
             // A bystander can see one end without learning the other end.
-            var report=seen ? shot : new Shot(shot,aim);
+            var report=seen && (shot.Seen || shot.Strike!=Strike.Pass) ? shot : new Shot(shot,aim);
             return shot.Seen ? report : new Shot(report);
         }
 
