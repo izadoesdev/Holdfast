@@ -322,6 +322,12 @@ namespace Siltline.Editor
                     "a pivot left the contact at the previous corner");
                 rig.FacingStep=Vector2.zero;
                 Check(!rig.Rolling && rig.PatchStep(corner.x,corner.z)==Vector2.zero,"a stopped wheel still swept the ground");
+                float street=FieldEffects.TrackDust(1,6,true,Color.clear);
+                Check(street>FieldEffects.TrackDust(1,1,true,Color.clear) &&
+                    street==FieldEffects.TrackDust(1,-6,true,Color.clear) &&
+                    street<FieldEffects.TrackDust(1,6,false,Color.clear) &&
+                    FieldEffects.TrackDust(1,6,true,Color.green)==0 && FieldEffects.TrackDust(0,6,false,Color.clear)==0,
+                    "dust ignored the road, wet ground, reversing or a stopped wheel");
             }
             finally { UnityEngine.Object.DestroyImmediate(copy); }
         }

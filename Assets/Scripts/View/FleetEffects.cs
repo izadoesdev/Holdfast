@@ -168,6 +168,10 @@ namespace Siltline
         // spray and winter powder keep their own surface response.
         internal static float LooseDust(Color weather) => 1-Mathf.SmoothStep(0,1,weather.g*2);
 
+        // Fast tyres lift more dust from the hard-packed streets until rain binds it.
+        internal static float TrackDust(float strength,float speed,bool road,Color weather) =>
+            strength*LooseDust(weather)*(road ? Mathf.Lerp(.34f,.72f,Mathf.Abs(speed)/6) : 1);
+
         // A parked chassis still loads the ground. Release the dust once,
         // at the two contact strips, so it stays behind when the hull moves.
         void SettleDust(FieldView.VehicleRig rig,float tick,bool heavy)
@@ -206,8 +210,8 @@ namespace Siltline
             if (map.Bridge(v.Point.Ground())) strength=0;
             // Zoom controls drawing, not which contacts happened. A paused
             // close-up can reveal the same spray that left the tyre at range.
-            float detail=Mathf.InverseLerp(24,12,size);
-            float main=Mathf.InverseLerp(36,24,size);
+            float detail=Mathf.InverseLerp(30,16,size);
+            float main=Mathf.InverseLerp(45,25,size);
             var aft=v.Frame*Vector3.forward;
             for (int s=-1;s<=1;s+=2)
             {
@@ -220,15 +224,16 @@ namespace Siltline
                     // Stagger births in simulation time. Once released the
                     // puff has no link to the next turn or stop of the tyre.
                     ref var puff=ref rig.Dust[(s<0 ? 0 : 4)+i];
-                    bool front=i==2;
-                    float life=front ? .38f : .76f;
+                    bool leading=i==2;
+                    float life=leading ? .38f : .95f;
                     float age=Mathf.Repeat(clock+(i*.41f+s*.17f)*life,life);
                     if (age<rig.SampleStep && strength>0)
                     {
-                        var contact=v.PatchAt(s*rig.Track,front ? rig.Front : rig.Rear,age);
+                        float axle=leading!=(speed<0) ? rig.Front : rig.Rear;
+                        var contact=v.PatchAt(s*rig.Track,axle,age);
                         var at=contact.Ground();
                         bool road=map.OnRoad(at);
-                        if (map.Bridge(at) || front && road) continue;
+                        if (map.Bridge(at) || leading && road) continue;
                         contact.y=map.Elevation(at);
                         puff.Wet=contact.y<0 && map.Shore(at)<1.28f;
                         puff.Powder=map.Layout.Winter && !puff.Wet && !road && map.CutWeight(at)<.1f;
@@ -236,9 +241,13 @@ namespace Siltline
                         puff.Origin=contact+side*(s*.14f);
                         puff.Drift=side*(s*(.34f+scrub*.23f))+along*.16f;
                         if (puff.Powder) puff.Drift+=along*(.21f*Mathf.Abs(speed))+side*(s*.32f);
-                        puff.Strength=strength*(front ? .61f : 1)*(road && !puff.Wet ? .34f : 1);
+                        puff.Strength=strength*(leading ? .61f : 1);
                         puff.Born=rig.LastPhase-age;
-                        if (!puff.Wet && !puff.Powder) puff.Strength*=LooseDust(ContactWeather(at,puff.Born));
+                        if (!puff.Wet && !puff.Powder)
+                        {
+                            puff.Strength=TrackDust(puff.Strength,speed,road,ContactWeather(at,puff.Born));
+                            puff.Drift+=along*(Mathf.Min(10,Mathf.Abs(speed))*.09f);
+                        }
                         rig.DustUntil=Mathf.Max(rig.DustUntil,puff.Born+life);
                     }
                     float fade=i==0 ? main : detail;
@@ -249,6 +258,11 @@ namespace Siltline
                     var p=puff.Origin+puff.Drift*t+Wind*(t*t*.61f);
                     p.y+=.1f+t*(puff.Wet ? .72f : .47f);
                     float opacity=puff.Strength*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f*fade;
+                    if (!puff.Wet && !puff.Powder)
+                    {
+                        r+=.32f*t;
+                        opacity*=1+t;
+                    }
                     var tint=puff.Wet ? new Color(.69f,.82f,.86f,opacity) :
                         puff.Powder ? new Color(.83f,.91f,1,opacity*1.48f) : Soil(opacity);
                     if (puff.Wet) Puff(p,right*r,up*(r*.91f),tint);
