@@ -86,10 +86,10 @@ namespace Siltline
         }
 
         // Match the triangles the camera sees, including the half-metre cut grid.
-        Vector3 Drape(Vector2 point)
+        Vector3 Drape(Vector2 point,bool uncut=false)
         {
             // A boundary triangle can already be higher than the duckboards.
-            float y=field.NearExcavation(point,1)
+            float y=!uncut && field.NearExcavation(point,1)
                 ? Mathf.Max(field.DugHeight(point),field.RootHeight(point,Battlefield.BoardLevel))
                 : field.RootHeight(point);
             return point.World(y+.065f);
@@ -293,18 +293,27 @@ namespace Siltline
 
         void Ring(Vector2 center,float radius,float width,Color color,int gap=0,float limit=float.PositiveInfinity)
         {
-            var directions=radius>12 ? wideRing : SmallRing;
             radius=Mathf.Min(radius,limit);
             if (radius<=0) return;
             width=Mathf.Min(radius*.5f,Mathf.Max(width,2*groundPixel));
             float halo=Mathf.Min(radius*.75f,Mathf.Max(width+2*groundPixel,width*1.4f));
             radius=Mathf.Min(radius,limit-halo*.5f);
             Debug.Assert(radius>halo*.5f && radius+halo*.5f<=limit+.0001f);
-            RingLayer(center,radius,halo,ink,gap,directions);
-            RingLayer(center,radius,width,color,gap,directions);
+            float outer=radius+halo*.5f;
+            bool cut=field.NearExcavation(center,Mathf.CeilToInt(outer)+1);
+            var directions=radius>12 ? wideRing : SmallRing;
+            // At district zoom a contact grows in metres but stays tiny on screen.
+            // Keep the dash pattern and all bank crossings at their original resolution.
+            if (radius>12 && gap==0 && !cut && outer<=48*pixel)
+            {
+                directions=outer<=20*pixel ? farRing : nearRing;
+                Debug.Assert(outer*(1-Mathf.Cos(Mathf.PI/(directions.Length-1)))<=pixel*.25f);
+            }
+            RingLayer(center,radius,halo,ink,gap,directions,cut);
+            RingLayer(center,radius,width,color,gap,directions,cut);
         }
 
-        void RingLayer(Vector2 center,float radius,float width,Color color,int gap,Vector2[] directions)
+        void RingLayer(Vector2 center,float radius,float width,Color color,int gap,Vector2[] directions,bool cut)
         {
             var shape=(center,radius,width,gap,directions.Length);
             int start=VertexCount;
@@ -317,12 +326,29 @@ namespace Siltline
             else
             {
                 float outer=radius+width*.5f, inner=radius-width*.5f;
+                var a=center+directions[0]*outer;
+                var b=center+directions[0]*inner;
+                var left=cut ? default : Drape(a,uncut:true);
+                var right=cut ? default : Drape(b,uncut:true);
                 for (int i=1;i<directions.Length;i++)
                 {
-                    if (gap!=0 && i%gap==0) continue;
-                    var a=directions[i-1];
-                    var b=directions[i];
-                    SurfaceBand(center+a*outer,center+a*inner,center+b*outer,center+b*inner,color,true);
+                    var c=center+directions[i]*outer;
+                    var d=center+directions[i]*inner;
+                    bool draw=gap==0 || i%gap!=0;
+                    if (cut)
+                    {
+                        if (draw) SurfaceBand(a,b,c,d,color,true);
+                        a=c;
+                        b=d;
+                    }
+                    else
+                    {
+                        var nextLeft=Drape(c,uncut:true);
+                        var nextRight=Drape(d,uncut:true);
+                        if (draw) Quad(left,right,nextRight,nextLeft,color);
+                        left=nextLeft;
+                        right=nextRight;
+                    }
                 }
             }
             if (ringCount==rings.Count) rings.Add(default);
