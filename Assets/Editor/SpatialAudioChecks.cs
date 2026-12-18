@@ -259,9 +259,9 @@ namespace Siltline.Editor
                 var outside=farm.ToWorld(new Vector2(1.5f,-4));
                 var source=inside.World(game.Map.Natural(farm.Center)+farm.Floor+1.38f);
                 audio.Ear=new FieldAcoustics();
-                void Move(Vector2 focus,bool mix=true)
+                void Move(Vector2 focus,bool mix=true,float span=7)
                 {
-                    rig.Frame(focus,7);
+                    rig.Frame(focus,span);
                     audio.Ear.Listen(game.Map,rig.SoundFocus,rig.SoundRight,rig.SoundSpan,false);
                     Listen(false,mix);
                 }
@@ -299,6 +299,15 @@ namespace Siltline.Editor
                 Check(report.Pan>0 && report.Cursor>cursor && audio.Scheduled==scheduled,
                     "resumed on the old side or restarted the report");
 
+                // Compare a zoom through the wall with a fresh approach at that same zoom.
+                Move(outside,mix:false,span:28);
+                float close=report.Cutoff;
+                Move(outside,mix:false,span:42);
+                float zoomed=report.Cutoff;
+                Move(inside,mix:false,span:42);
+                Move(outside,mix:false,span:42);
+                Check(zoomed!=close && report.Cutoff==zoomed && audio.Scheduled==scheduled,
+                    "zoom changed the wall path or restarted a report");
                 Move(outside);
                 float intact=report.Cutoff;
                 farm.Integrity=.2f;

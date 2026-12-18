@@ -317,7 +317,7 @@ namespace Siltline
 
         // Reuse the fall contact mesh. Height fades the contact at heel lift,
         // knee release and push-off; no dark oval follows a raised limb.
-        void ShadeSupport(Figure f)
+        void ShadeSupport(Figure f,bool probeBank)
         {
             var surface=f.Fall.Surface;
             float amount=f.Opacity*f.Contact.Detail*footing.Contrast;
@@ -340,8 +340,8 @@ namespace Siltline
 
             void Boot(Leg leg)
             {
-                var foot=leg.boot.position;
-                Sole(leg,foot);
+                leg.boot.GetPositionAndRotation(out var foot,out var angle);
+                Sole(leg,foot,angle);
                 // A clip can change while the knee is still lifting. Follow
                 // the fitted pad through the whole transfer in either direction.
                 var knee=leg.knee.position;
@@ -354,16 +354,20 @@ namespace Siltline
                     Shadow(leg.hip.position,knee,.183f,.114f,.49f*f.Flat);
             }
 
-            void Sole(Leg leg,Vector3 ankle)
+            void Sole(Leg leg,Vector3 ankle,Quaternion angle)
             {
                 // Follow the two pads of the fitted sole, including toe flex.
                 // The ankle joint sits well above the heel during push-off.
-                var angle=leg.boot.rotation;
                 var front=angle*new Vector3(0,.885f,.466f);
                 var bottom=ankle-angle*new Vector3(0,-.466f,.885f)*(.092f*scale);
                 var heel=bottom-front*(.06f*scale);
-                var toe=leg.toe ? leg.toe.position+leg.toe.rotation*new Vector3(0,.052f,-.032f)*scale :
-                    bottom+front*(.164f*scale);
+                Vector3 toe;
+                if (leg.toe)
+                {
+                    leg.toe.GetPositionAndRotation(out toe,out var toeTurn);
+                    toe+=toeTurn*new Vector3(0,.052f,-.032f)*scale;
+                }
+                else toe=bottom+front*(.164f*scale);
                 var mid=(heel+toe)*.5f;
                 // Probe inside the ends of the shoe. The downhill overhang
                 // should neither select the next step nor shade the riser.
@@ -380,13 +384,16 @@ namespace Siltline
                 }
                 else
                 {
-                    float floor=surface.Floor(mid);
-                    // The raised bridge planks affect projection only. The
-                    // legs plant on the deck. Don't query new trench work
-                    // while drawing a fading sighting.
-                    float support=f.LastRoom<0 && !HeldContact(f) ? surface.WalkFloor(mid,out _) : floor;
-                    at.y=support+(f.LastRoom<0 ? Footing.BoardLift(game.Map,mid.Ground()) : 0);
-                    tread=at.y>floor+.01f;
+                    // Only trench support or raised bridge planks can lift the shadow off the floor.
+                    float lift=f.LastRoom<0 ? Footing.BoardLift(game.Map,mid.Ground()) : 0;
+                    float support=0;
+                    if (probeBank || lift>0)
+                    {
+                        float floor=surface.Floor(mid);
+                        support=probeBank ? surface.WalkFloor(mid,out _) : floor;
+                        at.y=support+lift;
+                        tread=at.y>floor+.01f;
+                    }
                     if (!tread) { rear=heel; fore=toe; }
                     back=tread ? support : surface.Floor(rear);
                     tip=tread ? support : surface.Floor(fore);

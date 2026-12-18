@@ -44,7 +44,8 @@ namespace Siltline
         {
             public int Users;
             public long Revision;
-            public float Gain, Pan, Through, Cutoff;
+            public FieldAcoustics.Path Acoustic;
+            public float Gain, Pan, Cutoff;
         }
 
         sealed class Playing
@@ -64,7 +65,7 @@ namespace Siltline
                 Pan=pan;
             }
         }
-        (Vector2 focus,float span,Vector2 right) lastListener;
+        (Vector2 focus,float span,Vector2 right,bool detailed) lastListener;
         Vector2 listenerRight;
         float heightSq, panWidth, lastVolume;
         readonly List<Playing> playing=new();
@@ -637,8 +638,10 @@ namespace Siltline
             if (now>heardTo) VehicleLosses(rig,now);
             heardTo = now;
             Requested+=heard.Count;
-            bool retrace=cut || Ear is { PathsChanged:true } ||
-                !lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
+            bool geometry=cut || Ear is { PathsChanged:true } || !lastListener.focus.Equals(rig.SoundFocus);
+            bool retrace=geometry || lastListener.span!=rig.SoundSpan;
+            bool detailed=Ear is { Detailed:true };
+            bool zoomOnly=!geometry && detailed && lastListener.detailed;
             bool turned=!lastListener.right.Equals(listenerRight);
             // A pause without a move should also hold a crossfade halfway through.
             cut|=mixer.Suspended && (retrace || turned || lastEffects!=EffectsVolume);
@@ -654,7 +657,7 @@ namespace Siltline
             Fire(rig,burning,dt,cut);
             Radio();
             bool changed=retrace || turned || CombatVolume!=lastVolume;
-            lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight);
+            lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight,detailed);
             lastVolume=CombatVolume;
             lastEffects=EffectsVolume;
             if (retrace) ++revision;
@@ -662,7 +665,7 @@ namespace Siltline
             {
                 var p=playing[i];
                 if (!changed && p.Settled) continue;
-                FollowListener(rig,p,time,dt,retrace && i<continuing,turned && i<continuing,cut);
+                FollowListener(rig,p,time,dt,retrace && i<continuing,turned && i<continuing,cut,zoomOnly);
             }
             UpdateMachines(dt,cut);
             skipped=false;
@@ -787,6 +790,7 @@ namespace Siltline
                 if (!direct.TryGetValue(origin,out p.Path))
                 {
                     p.Path=sparePaths.Count>0 ? sparePaths.Pop() : new Direct();
+                    p.Path.Acoustic=item.Path;
                     direct.Add(origin,p.Path);
                 }
                 ++p.Path.Users;
@@ -1108,7 +1112,7 @@ namespace Siltline
         internal static float ListenerScale(float gain,float original,bool protectedCue) =>
             Mathf.Clamp(gain/Mathf.Max(.001f,original),protectedCue ? .8f : 0,1);
 
-        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool retrace,bool turned,bool cut)
+        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool retrace,bool turned,bool cut,bool zoomOnly)
         {
             ref var sound=ref p.Cue;
             var voice=p.Voice;
@@ -1123,15 +1127,19 @@ namespace Siltline
                 if (target.Revision!=revision)
                 {
                     var (gain,center,distance,ground)=Place(rig,sound.At);
-                    var path=sound.Lane==Incoming ? default : Trace(sound.At,sound.Elevation);
+                    // Zoom changes the mix, but the ray still crosses the same banks and walls.
+                    if (sound.Lane!=Incoming)
+                    {
+                        if (zoomOnly) Ear.ApplyZoom(ref target.Acoustic);
+                        else target.Acoustic=Trace(sound.At,sound.Elevation);
+                    }
                     target.Revision=revision;
                     target.Gain=gain;
                     target.Pan=center;
-                    target.Through=path.Gain;
-                    target.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),path.Cutoff);
+                    target.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),target.Acoustic.Cutoff);
                 }
                 voice.Cutoff=target.Cutoff;
-                p.Aim(target.Gain,target.Pan,target.Through);
+                p.Aim(target.Gain,target.Pan,target.Acoustic.Gain);
             }
             else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
             if ((retrace || turned) && sound.Lane==Pass) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);

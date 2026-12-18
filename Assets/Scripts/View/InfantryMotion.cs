@@ -1116,10 +1116,12 @@ namespace Siltline
                 if (landing!=Beat.None && Continuous && detail>0 && f.Opacity>.5f) f.Action.Pending|=landing;
             }
 
-            public bool Place(Figure f,bool right,float side,ref Vector3 goal,ref Quaternion rotation)
+            public bool Place(Figure f,bool right,float side,ref Vector3 goal,ref Quaternion rotation) =>
+                Place(f,right,side,ref goal,ref rotation,f.Body.position);
+
+            public bool Place(Figure f,bool right,float side,ref Vector3 goal,ref Quaternion rotation,Vector3 origin)
             {
                 if (!right) leftSide=side;
-                var origin=f.Body.position;
                 goal-=Shift;
                 if (launch>0 && (right ? 1 : -1)!=pushFoot) goal.y+=.045f*launch*f.Stature;
                 if (Pivoting)
@@ -1329,8 +1331,9 @@ namespace Siltline
             public void Apply(Figure f,Transform chest,Transform neck,float weight)
             {
                 if (mass==0 || weight<=0) return;
-                var lever=chest.rotation*new Vector3(0,.18f,.11f+.15f*mass)*f.Stature;
-                var lag=back.Follow(chest.position+lever,f.Feet.Course*f.Speed,2.55f-.9f*mass,elapsed);
+                chest.GetPositionAndRotation(out var position,out var rotation);
+                var lever=rotation*new Vector3(0,.18f,.11f+.15f*mass)*f.Stature;
+                var lag=back.Follow(position+lever,f.Feet.Course*f.Speed,2.55f-.9f*mass,elapsed);
                 elapsed=0; // A held sighting can reapply this pose without another sample.
 
                 // The straps take up the slack. Rotate above the planted
@@ -1338,7 +1341,7 @@ namespace Siltline
                 var pull=Vector3.ClampMagnitude(lag,.078f*f.Stature)*(.44f*mass*weight);
                 if (pull.sqrMagnitude<1e-8f) return;
                 var gaze=neck.rotation;
-                chest.rotation=Quaternion.FromToRotation(lever,lever+pull)*chest.rotation;
+                chest.rotation=Quaternion.FromToRotation(lever,lever+pull)*rotation;
                 neck.rotation=gaze;
             }
         }
@@ -1691,7 +1694,7 @@ namespace Siltline
         internal static bool FitChain(Transform root,Transform middle,Vector3 tip,Vector3 target,
             Vector3 up=default,float pad=0,float contact=0,Vector3 pole=default,float rest=0,bool leg=false)
         {
-            var a=root.position;
+            root.GetPositionAndRotation(out var a,out var rootTurn);
             var b=middle.position;
             var upper=b-a;
             var lower=tip-b;
@@ -1728,7 +1731,7 @@ namespace Siltline
             var swivel=priorAxis.sqrMagnitude>1e-8f && hingeAxis.sqrMagnitude>1e-8f ?
                 Quaternion.LookRotation(hingeAxis,joint)*Quaternion.Inverse(Quaternion.LookRotation(priorAxis,upper)) :
                 Quaternion.FromToRotation(upper,joint);
-            root.rotation=swivel*root.rotation;
+            root.rotation=swivel*rootTurn;
             middle.rotation=Quaternion.FromToRotation(swivel*lower,axis*reach-joint)*middle.rotation;
             return true;
         }
