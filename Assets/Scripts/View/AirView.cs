@@ -325,12 +325,11 @@ namespace Siltline
         {
             var air=Game.Own.Air;
             bool ready=air.OnStation(Game.Ticks);
-            string label=air.Active ? Join("Support  ",FlightTime(ready ? air.Remaining(Game.Ticks) :
-                air.UntilReady(Game.Ticks))) : "Support";
-            TopButton(cell,label,Action.Support,ready ? "Reaper Drone on station   /   Y opens the view" :
-                air.Active ? "Reaper Drone en route" : tabs[SupportTab].help);
-            if (air.Active)
-                Block(cell.x+6,cell.yMax-3,cell.width-12,2,ready ? amber : quiet);
+            string clock=air.Active ? FlightTime(ready ? air.Remaining(Game.Ticks) : air.UntilReady(Game.Ticks)) : null;
+            bool open=OpenPanel==Action.Support;
+            CommandIcon(cell,Insignia(Role.Drone),Action.Support,open ? "Close   Esc" :
+                ready ? "Reaper Drone on station   /   Y opens the view" :
+                air.Active ? "Reaper Drone en route" : Join("Support   /   ",tabs[SupportTab].help),open || ready,clock);
         }
 
         // The vehicle grid, numbers and queue stay put as a flight changes state.

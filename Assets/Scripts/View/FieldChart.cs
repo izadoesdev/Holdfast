@@ -1870,7 +1870,7 @@ namespace Siltline
                         return (play.Dragging ? "Release to build  ·  Hold V for free placement" :
                             "Click to finish  ·  C pins a corner  ·  Hold V for free placement",undo);
                     return (play.Dragging ? "Release to build" : "Drag or click both ends  ·  C pins a corner",
-                        "Hold V for free placement  ·  Shift or Repeat chains lines");
+                        "V for free placement  ·  Shift to repeat");
                 }
                 if (play.Sappers!=null)
                     return (play.Dragging ? "Release to extend by hand" : "Drag from cover or click the end",
@@ -1881,7 +1881,7 @@ namespace Siltline
                     return (length>0 ? "Release to dig" : action,play.DiggingIn ? "Hold Shift to dig again" : "Hold Shift to continue from this end");
                 if (play.Linking) return (play.Shape==TrenchShape.Drawn ? "Click to finish  ·  V pins a corner" : action,undo);
                 return (action,play.Shape==TrenchShape.Drawn && !play.DiggingIn ?
-                    "V pins a corner  ·  Shift or Repeat chains ends" : "Join a trench, outpost or forward base");
+                    "V pins a corner  ·  Shift to repeat" : "Join a trench, outpost or forward base");
             }
 
             if (play.Conversion!=null)
@@ -1934,7 +1934,7 @@ namespace Siltline
         {
             strip=default;
             if (play.Mode!=Tool.Build) return card.width>0 ? card.y-26 : h-40;
-            float width=Mathf.Min(1020,w-Side-24);
+            float width=Mathf.Min(play.Plan.Line && play.Construction!=Works.Trench ? 580 : 714,w-Side-24);
             strip=new Rect((w-Side-width)*.5f,h-(play.Prefs.Stats.Enabled ? 94 : 70),width,58);
             return strip.y;
         }
@@ -1944,34 +1944,51 @@ namespace Siltline
             TopPlate(box);
             Hitbox(box,Action.Block);
             Block(box.x+4,box.y,box.width-8,2,PlacementBlocked ? accent : keyline);
-            float right=box.xMax-6;
-            void Button(string name,Action command,float width,string tip,bool active=false,int id=0)
+            Portrait(Art(play.Construction).picture,box.x+6,box.y+6,46);
+            float right=box.xMax-48;
+            CommandIcon(new Rect(right,box.y+7,44,44),15,Action.Back,play.BuildPending ?
+                "Leave placement. The order has already been sent." : play.Linking ?
+                "Esc cancels placement. Right-click removes one point." : "Esc or right-click cancels placement");
+            void Button(string name,Action command,float width,string tip,bool active=false)
             {
-                var cell=new Rect(right-width,box.y+7,width,44);
-                bool hot=Hitbox(cell,command,tip,id);
-                ControlFace(cell,hot,active);
-                Text(name,cell.center.x,cell.center.y,16,active?ground:hot?white:paper,Type.Heavy,Align.Center,max:width-8);
-                right-=width+4;
+                right-=width;
+                OrderLink(new Rect(right,box.y+7,width,44),name,command,tip,active);
             }
-            Button("Cancel  Esc",Action.Back,94,play.BuildPending ? "Leave placement. The order has already been sent." :
-                play.Linking ? "Esc cancels placement. Right-click removes one point." : "Esc or right-click cancels placement");
             if (!play.BuildPending)
             {
-                if (play.Sappers==null) Button("Repeat",Action.RepeatBuild,82,"Keep placing after each order or hold Shift",play.RepeatBuild);
+                if (play.Sappers==null) Button("Repeat",Action.RepeatBuild,68,"Keep placing after each order or hold Shift",play.RepeatBuild);
                 if (play.Plan.Line && play.Linking)
-                    Button("Undo",Action.UndoPoint,62,"Remove the last point   Right-click or Backspace");
+                    Button("Undo",Action.UndoPoint,54,"Remove the last point   Right-click or Backspace");
                 if (play.Construction==Works.Trench && !play.DiggingIn)
                 {
-                    void Shape(TrenchShape shape,string name,string tip) =>
-                        Button(name,Action.TrenchShape,box.width<900 ? 76 : 92,tip,play.Shape==shape,(int)shape);
-                    Shape(TrenchShape.Zigzag,"Zigzag","Bend the line along your route");
-                    Shape(TrenchShape.Straight,"Straight","Join the first and last point directly");
-                    Shape(TrenchShape.Drawn,"As drawn","Trace your stroke or pin corners with V");
+                    void Shape(TrenchShape shape,string tip,float first,float last)
+                    {
+                        right-=46;
+                        var cell=new Rect(right,box.y+7,46,44);
+                        bool hot=Hitbox(cell,Action.TrenchShape,tip,(int)shape);
+                        if (hot) Paint(cell,raised);
+                        bool active=play.Shape==shape;
+                        var tint=active?amber:paper;
+                        var c=cell.center;
+                        var a=c+new Vector2(-5,first);
+                        var b=c+new Vector2(5,last);
+                        Stroke(c+Vector2.left*15,a,3,tint);
+                        Stroke(a,b,3,tint);
+                        Stroke(b,c+Vector2.right*15,3,tint);
+                        if (active) Block(cell.x+4,cell.yMax-2,38,2,amber);
+                    }
+                    Shape(TrenchShape.Zigzag,"Zigzag   /   Bend along the route",-7,7);
+                    Shape(TrenchShape.Straight,"Straight   /   Join the endpoints directly",0,0);
+                    Shape(TrenchShape.Drawn,"As drawn   /   Follow your stroke or pin corners with V",-7,-7);
                 }
                 else if (!play.Plan.Line)
                 {
-                    Button("Fit nearby",Action.FitNearby,92,"Click the green site or hold C to preview",play.FitNearby);
-                    if (!PlanningWatch) Button("Find open ground",Action.FindGround,138,"Show a clear site near a base");
+                    Button("Fit nearby",Action.FitNearby,82,"Click the green site or hold C to preview",play.FitNearby);
+                    if (!PlanningWatch)
+                    {
+                        right-=48;
+                        CommandIcon(new Rect(right,box.y+7,48,44),18,Action.FindGround,"Find open ground near a base");
+                    }
                 }
             }
             var (action,help)=PlacementGuide(length);
@@ -1979,8 +1996,8 @@ namespace Siltline
             else if (quote!=null) help=quote;
             else if (!play.Dragging && !PlacementBlocked && play.PriorityMessage && play.Message!=null)
                 help=play.Message;
-            Text(action,box.x+14,box.y+18,17,PlacementBlocked?accent:white,Type.Heavy,max:right-box.x-20);
-            Text(help,box.x+14,box.y+40,15,ice,max:right-box.x-20);
+            Text(action,box.x+60,box.y+18,17,PlacementBlocked?accent:white,Type.Heavy,max:right-box.x-66);
+            Text(help,box.x+60,box.y+40,15,ice,max:right-box.x-66);
         }
 
         // The pointer can be far from a snapped end. Keep the whole projected

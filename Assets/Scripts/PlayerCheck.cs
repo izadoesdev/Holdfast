@@ -9082,13 +9082,25 @@ namespace Siltline
                     var center=hud.ControlCenter(action,id);
                     Require(hud.Hit(center,out _)==(action,id)?null:$"Covered {action} {id}");
                 }
+                void CheckStrip(Action first,params Action[] rest)
+                {
+                    CheckButton(first,0);
+                    var last=hud.ControlCenter(first);
+                    foreach (var action in rest)
+                    {
+                        CheckButton(action,0);
+                        var next=hud.ControlCenter(action);
+                        Require(next.x>last.x && Mathf.Abs(next.y-last.y)<1 ? null : $"Compact {action} left the command strip");
+                        last=next;
+                    }
+                }
+                CheckStrip(Action.Build,Action.Support,Action.Chart,Action.Traffic);
+                CheckStrip(Action.ForceTarget,Action.HoldFire,Action.DigIn,Action.OccupyTrench,Action.Regroup,Action.LocateStray);
                 CheckButton(Action.ToggleRoster,0);
                 CheckButton(Action.ToggleUnit,0);
                 CheckButton(Action.ToggleScore,0);
-                CheckButton(Action.Build,0);
                 CheckButton(Action.Halt,0);
                 CheckButton(Action.Posture,-1);
-                CheckButton(Action.OccupyTrench,0);
                 Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) && hud.HasPanelControl(Action.Map,0)
                     ? null : "Hidden unit controls over the field");
                 Save(lens,small,"CompactField");

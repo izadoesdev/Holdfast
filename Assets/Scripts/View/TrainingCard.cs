@@ -96,7 +96,7 @@ namespace Siltline
                         bool open=OpenPanel==Action.Recruit;
                         if (open) GuideMark(Action.Tab,2);
                         else GuideMark(Action.Recruit);
-                        return (open ? "Choose the Infantry tab." : "Open Recruit to add more infantry.",
+                        return (open ? "Choose the Infantry tab." : "Select the people icon to recruit.",
                             status,"Open infantry",Action.Tab,2);
                     }
                     if (quote.result.Success) GuideMark(Action.Buy,(int)Role.Line);

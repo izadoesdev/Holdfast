@@ -6,7 +6,7 @@ Several agent sessions work on this game at once. For a release, gather all impl
 
 Holdfast is a hyperrealistic warfare RTS. Keep scale, weight, motion, sight, sound and environmental reactions consistent across the game. Prefer effects that follow the visible action and its surroundings over canned spectacle. Preserve legibility at gameplay zoom.
 
-Keep common actions on the selection. Show squad members directly, reuse visible information as controls and remove duplicate tabs or intermediate clicks. Keep inspection separate from issuing an order.
+Keep the field in view. Prefer icons, portraits and visual indicators to always-visible explanations and separate buttons. Put names and shortcuts in hover help. Keep common actions on the selection. Show squad members directly, reuse visible information as controls and remove duplicate tabs or intermediate clicks. Keep inspection separate from issuing an order.
 
 Before adding a player ability, place it in the existing progression and economy. Compare its cost with other choices, play through the opening from both sides, and check how it interacts with faction rosters, counterplay, visibility, destroyed units and the field controls.
 

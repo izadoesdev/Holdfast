@@ -7,7 +7,7 @@ namespace Siltline
     {
         // One destination owns the drawer. Site inspections and placement
         // derive their title from the active tool instead of a second toggle.
-        const int DockWidth=336, BarHeight=52, NavRow=40, DrawerTop=BarHeight+2*NavRow;
+        const int DockWidth=336, BarHeight=52, NavRow=40, DrawerTop=BarHeight+NavRow;
         Action page;
         Group detailGroup;
         internal Action OpenPanel => Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost :
@@ -394,20 +394,16 @@ namespace Siltline
             Quad(new(left,bottom-cut),new(right,bottom-cut),new(right-cut,bottom),new(left+cut,bottom),tint,default);
         }
 
-        void TopButton(Rect cell,string label,Action action,string help)
+        void CommandIcon(Rect cell,int icon,Action action,string help,bool active=false,string value=null)
         {
-            bool active=OpenPanel==action;
-            if (active) help="Close   Esc";
             bool hot=Hitbox(cell,action,help);
-            var face=new Rect(cell.x+4,cell.center.y-16,cell.width-8,32);
-            TopPlate(face,hot);
-            Text(label,face.center.x,face.center.y,15,hot?white:paper,
-                active?Type.Heavy:Type.Book,Align.Center,max:face.width-6);
-            if (active) Block(face.center.x-16,face.yMax-2,32,2,amber);
+            if (hot || active) Paint(new Rect(cell.x+2,cell.y+2,cell.width-4,cell.height-4),raised);
+            if (active) Block(cell.x+6,cell.yMax-3,cell.width-12,2,amber);
+            float x=cell.center.x-(value==null ? 0 : (Length(value,15,Type.Heavy)+5)*.5f);
+            Icon(icon,x-11,cell.center.y-11,22,active?amber:hot?white:paper);
+            if (value!=null) Text(value,x+16,cell.center.y,15,white,Type.Heavy,max:cell.xMax-x-18);
         }
 
-        // Inset only the ink. The entire reserved edge still catches clicks,
-        // and controls stay under the pointer as the drawers change.
         void FieldBar()
         {
             float x=w-DockWidth;
@@ -416,30 +412,34 @@ namespace Siltline
             ResourcesBar();
             if (page==Action.ToggleScore) Objective();
             else ScoreSummary(ObjectiveCenter);
-            Playback(new Rect(x+5,6,DockWidth-72,BarHeight-12));
-            TopButton(new Rect(w-64,6,64,BarHeight-12),"Menu",Action.Menu,
-                play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
 
-            var nav=new Rect(x,BarHeight,DockWidth,2*NavRow);
+            // Keep the entire strip under the pointer when a drawer opens.
+            var nav=new Rect(x,BarHeight,DockWidth,NavRow);
             Hitbox(nav,Action.Block);
-            // Keep every destination in the same place, even with a flight
-            // in progress or a pinned overlay. Only Support needs a clock.
+            TopPlate(new Rect(x,8,DockWidth-6,DrawerTop-8));
+            Playback(new Rect(x,8,DockWidth-54,BarHeight-8));
+            CommandIcon(new Rect(w-54,8,48,BarHeight-8),31,Action.Menu,
+                play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
+            Block(x+6,BarHeight-1,DockWidth-18,1,keyline);
+
             float left=x;
-            void Link(float width,string label,Action action,string help)
+            void Link(int width,int icon,Action action,string help,string value=null)
             {
-                TopButton(new Rect(left,nav.y,width,NavRow),label,action,help);
+                bool active=OpenPanel==action;
+                CommandIcon(new Rect(left,nav.y,width,NavRow),icon,action,
+                    active && action is not (Action.Build or Action.Recruit) ? "Close   Esc" : help,active,value);
                 left+=width;
             }
             if (play.Prefs.Roster.Enabled)
-                Link(84,Phrase("Units ({0})",rosterUnits.Count),Action.ToggleRoster,"Select a unit   /   Select again to locate it");
-            else Link(84,"Home",Action.LocateBase,"Go to your main base   Home");
-            Link(60,"Build",Action.Build,"Build structures and defences   /   Z cycles categories");
-            Link(76,"Recruit",Action.Recruit,TurnsBuilding?"Open Recruit   /   R turns the building":"Order units and vehicles   /   R cycles categories");
-            SupportButton(new Rect(left,nav.y,nav.xMax-left,NavRow));
-            left=x;
-            nav.y+=NavRow;
-            Link(DockWidth/2,"Map   M",Action.Chart,"District, control and supply maps   M");
-            Link(DockWidth/2,"Radio   L",Action.Traffic,"Report history   L   /   Next alert   N   /   Return   Shift+N");
+                Link(64,0,Action.ToggleRoster,"Units   /   Select again to locate",Number(rosterUnits.Count));
+            else Link(64,10,Action.LocateBase,"Go to your main base   Home");
+            Link(46,6,Action.Build,"Build structures and defences   /   Z cycles categories");
+            Link(46,12,Action.Recruit,TurnsBuilding?"Open Recruit   /   R turns the building":"Recruit units and vehicles   /   R cycles categories");
+            var support=new Rect(left,nav.y,82,NavRow);
+            SupportButton(support);
+            left=support.xMax;
+            Link(46,28,Action.Chart,"Map   M   /   District, control and supply");
+            Link(46,27,Action.Traffic,"Radio   L   /   Next alert   N   /   Return   Shift+N");
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
                 var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
@@ -452,49 +452,29 @@ namespace Siltline
         {
             var f=Game.Own;
             int used=Game.Count+f.Reserved;
-            void Stock(float start,float size,string label,string value,int icon,Color32 tint,string help,
-                Action action,string link,int id=0)
+            void Stock(float start,float size,int icon,string value,Color32 tint,Action action,string help,int id=0)
             {
                 var r=new Rect(start,8,size,BarHeight-8);
-                float left=start+6,right=r.xMax-5;
                 if (play.Mode!=Tool.Select) action=Action.Block;
-                bool hot=Hitbox(r,action,help,id);
-                if (hot && action!=Action.Block)
-                {
-                    hint=Join(OpenPanel==action?"Close ":"",link,"  /  ",help);
-                    Paint(r,raised);
-                }
-                if (action!=Action.Block) Text(">",right,40,16,focusGold,Type.Heavy,Align.Right);
-                Text(label,left,40,13,hot?focusGold:paper,Type.Heavy,max:right-left-11);
-                if (icon>=0)
-                {
-                    Icon(icon,left,12,18,ice);
-                    left+=21;
-                }
-                Text(value,left,21,19,tint,Type.Heavy,max:right-left);
+                if (Hitbox(r,action,help,id) && action!=Action.Block) Paint(r,raised);
+                if (start>8) Block(start,r.y+10,1,r.height-20,keyline);
+                Icon(icon,start+8,r.center.y-10,20,ice);
+                Text(value,start+34,r.center.y,18,tint,Type.Heavy,max:size-40);
             }
             string load=Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
                 Phrase(" / Then every {0}s",Game.Inbound.Interval));
-            Stock(8,89,"SUPPLIES",Number((int)Game.Supplies),11,white,load,
-                Action.MapLayer,"Supply map",(int)MapLayer.Supply);
-            Stock(97,74,"PEOPLE",Number(Game.Personnel),12,white,
-                Join(load,Phrase(" / At {0} people in reserve, trucks bring supplies only",DeliverySchedule.Reserve)),
-                Action.Recruit,"Recruit");
-            Stock(171,75,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
-                Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
-                    used>=Game.Slots ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)),
-                play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,"Units");
+            Stock(8,88,11,Number((int)Game.Supplies),white,Action.MapLayer,
+                Join("Supplies   /   Supply map   /   ",load),(int)MapLayer.Supply);
+            Stock(96,72,12,Number(Game.Personnel),white,Action.Recruit,
+                Join("People   /   Recruit   /   ",load,Phrase(" / At {0} people in reserve, trucks bring supplies only",DeliverySchedule.Reserve)));
+            Stock(168,98,32,Pair(used,Game.Slots),used>=Game.Slots?accent:white,
+                play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,
+                Join(Phrase("Unit slots   /   {0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
+                    used>=Game.Slots ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
             var (hold,clock)=DeliveryTiming;
-            var cell=new Rect(246,8,StockWidth-246,BarHeight-8);
-            bool active=play.Mode==Tool.Select;
-            if (Hitbox(cell,active?Action.Delivery:Action.Block,Join("Find main base  /  ",hold??load)) && active) Paint(cell,raised);
-            Text("Delivery",252,20,14,paper,Type.Heavy);
-            Text(clock,369,20,15,hold==null?white:accent,Type.Heavy,Align.Right,max:59);
-            Icon(11,252,32,15,ice);
-            Text(Phrase("+{0}",f.NextSupplies),271,40,15,white,Type.Heavy);
-            Icon(12,317,32,15,ice);
-            Text(Phrase("+{0}",f.NextRecruits),335,40,15,white,Type.Heavy);
-            if (active) Text(">",369,40,14,focusGold,Type.Heavy,Align.Right);
+            Stock(266,StockWidth-266,9,clock,hold==null?white:accent,Action.Delivery,Join("Delivery   /   Find main base   /   ",hold??load));
+            Block(176,BarHeight-5,82,2,steel);
+            Block(176,BarHeight-5,82*Mathf.Clamp01((float)used/Mathf.Max(1,Game.Slots)),2,used>=Game.Slots?accent:ice);
         }
 
         string PauseHint => !play.Lan.Active ? (play.Paused ? "Resume   Space" : "Pause   Space") :
@@ -521,14 +501,8 @@ namespace Siltline
         void Playback(Rect bar)
         {
             bool paused=play.Paused;
-            var pause=new Rect(bar.x,bar.y,90,bar.height);
-            bool hot=Hitbox(pause,Action.Pause,PauseHint);
-            TopPlate(new Rect(pause.x,pause.y+4,pause.width-2,pause.height-8),hot);
-            var tint=paused?amber:white;
-            Icon(paused?13:14,pause.x+6,pause.center.y-9,18,tint);
-            Text(paused?"Resume":"Pause",pause.x+28,pause.center.y,15,tint,Type.Heavy,max:pause.width-34);
-            var track=new Rect(pause.xMax+4,bar.y,bar.width-pause.width-4,bar.height);
-            TopPlate(new Rect(track.x,track.y+4,track.width,track.height-8));
+            CommandIcon(new Rect(bar.x,bar.y,48,bar.height),paused?13:14,Action.Pause,PauseHint,paused);
+            var track=new Rect(bar.x+48,bar.y,bar.width-48,bar.height);
             float pitch=track.width/(FieldGame.MaxSpeed+1);
             for (int step=0;step<=FieldGame.MaxSpeed;step++)
             {
@@ -1111,7 +1085,7 @@ namespace Siltline
             // The roster now occupies the drawer, leaving the bar across the top.
             roster=new Rect(0,0,w,BarHeight);
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
-                companyHidden?2*NavRow+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
+                companyHidden?NavRow+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
             card = default;
             fireOrder=null;
             DisplayedCare=null;
@@ -1403,14 +1377,16 @@ namespace Siltline
             return p.Building>=0 ? Join(pose," / inside") : p.Sheltered ? Join(pose," / cover") : pose;
         }
 
-        const float DigWidth=82, OccupyWidth=70, OrderHeight=34;
+        const float OrderHeight=38;
         bool squadControls;
         (bool hold,bool suppress,Sighting? target)? fireOrder;
         bool mixedFire;
         int orderableUnits, awaitingReplies;
         int seats,passengers,inboundSeats;
         int? stanceChoice; // Auto is -1, a mixed selection has no highlighted choice.
-        const float TrenchWidth=DigWidth+OccupyWidth;
+        // A marked target or mixed selection needs its own status line.
+        bool FireRow => fireOrder is { } order &&
+            (!squadControls || mixedFire || order.target.HasValue || order.suppress);
 
         void MeasureSelection(Group first)
         {
@@ -1473,7 +1449,7 @@ namespace Siltline
             if (ShowMembers) height+=MemberHeight;
             if (support) height+=SupportHeight;
             if (seats>0) height+=OrderHeight;
-            if (fireOrder.HasValue) height+=OrderHeight;
+            if (FireRow) height+=OrderHeight;
             card=new Rect(0,h-height,width,height);
         }
 
@@ -1499,7 +1475,7 @@ namespace Siltline
                 PassengerOrders(new Rect(r.x,r.y,r.width,OrderHeight));
                 r.yMin+=OrderHeight;
             }
-            if (fireOrder is { } order)
+            if (FireRow && fireOrder is { } order)
             {
                 FireOrders(new Rect(r.x,r.y,r.width,OrderHeight),order.hold,order.suppress,order.target);
                 r.yMin+=OrderHeight;
@@ -1508,7 +1484,6 @@ namespace Siltline
             {
                 var row=new Rect(r.x,r.y,r.width,OrderHeight);
                 PanelPlate(row,ink);
-                TrenchOrders(new Rect(row.x,row.y,TrenchWidth,row.height));
                 SquadOrders(row);
                 r.yMin+=OrderHeight;
             }
@@ -1574,18 +1549,8 @@ namespace Siltline
             bool picking=play.Mode==Tool.ForceTarget;
             bool shared=!mixedFire && !picking;
             PanelPlate(row,ink);
-            var key=new Rect(row.x,row.y,119,row.height);
-            Paint(key,slate);
-            OrderLink(key,"Force target   P",Action.ForceTarget,"Press P, then left-click a visible enemy. In Select mode, right-click one directly.",
-                picking || shared && !hold && target.HasValue);
-            key=new Rect(key.xMax+2,row.y,95,row.height);
-            Paint(key,slate);
-            OrderLink(key,"Hold fire   /",Action.HoldFire,"Toggle hold fire without stopping movement   [/]",shared && hold);
-            key=new Rect(key.xMax+2,row.y,148,row.height);
-            Paint(key,slate);
-            OrderLink(key,"Fire at will   Shift+P",Action.FireAtWill,"Clear the target and resume automatic fire without changing movement   Shift+P",
-                shared && !hold && !suppress && !target.HasValue);
-            string state=picking ? "Pick an enemy" : mixedFire ? "Mixed orders" : hold ? "Holding fire" :
+            var key=FireControls(row,hold,shared && !hold && target.HasValue);
+            string state=picking ? "Pick an enemy" : mixedFire ? "Mixed orders" : hold ? null :
                 suppress ? "Suppressing" : "Automatic";
             if (shared && target is Sighting seen)
             {
@@ -1598,47 +1563,51 @@ namespace Siltline
             Text(state,key.xMax+10,row.center.y,14,picking || mixedFire ? amber : ice,Type.Heavy,max:row.xMax-key.xMax-16);
         }
 
-        void TrenchOrders(Rect r)
+        Rect FireControls(Rect row,bool hold,bool marked)
         {
-            Paint(r,Fade(paper,.10f));
-            bool sap=play.SelectedSappers!=null;
-            OrderLink(new Rect(r.x,r.y,DigWidth,r.height),sap ? "Extend" : "Dig in",Action.DigIn,
-                sap ? "Drag from this trench to dig by hand. Select an excavator for faster work." :
-                "Click for a short trench or drag to draw one.",play.DiggingIn,Glyph(Works.Trench));
-            OrderLink(new Rect(r.x+DigWidth,r.y,OccupyWidth,r.height),"Occupy",Action.OccupyTrench,
-                "Click a trench to take cover. Auto stance shares watch with nearby squads.",play.Mode==Tool.Occupy);
+            var aim=new Rect(row.x,row.y,44,row.height);
+            CommandIcon(aim,18,Action.ForceTarget,"Force target   P   /   Click a visible enemy",marked || play.Mode==Tool.ForceTarget);
+            var key=new Rect(aim.xMax,row.y,88,row.height);
+            if (!hold || mixedFire)
+                OrderLink(key,"Hold fire",Action.HoldFire,"Hold fire without stopping movement   /",false);
+            if (hold || mixedFire || marked || fireOrder?.suppress==true)
+            {
+                if (!hold || mixedFire) key.x+=key.width;
+                OrderLink(key,hold && !mixedFire ? "Holding fire" : "Fire at will",Action.FireAtWill,
+                    "Fire at will   /   Resume automatic fire and clear the target   Shift+P",hold && !mixedFire);
+            }
+            return key;
         }
 
-        void OrderLink(Rect r,string label,Action action,string tip,bool active,int icon=-1)
+        void OrderLink(Rect r,string label,Action action,string tip,bool active)
         {
             if (Hitbox(r,action,tip)) Paint(r,raised);
             if (active) Block(r.x,r.yMax-2,r.width,2,amber);
             var tint=active?amber:white;
-            if (icon>=0)
-            {
-                Icon(icon,r.x+8,r.center.y-10,20,tint);
-                r.xMin+=24;
-            }
             Text(label,r.center.x,r.center.y,15,tint,Type.Heavy,Align.Center,max:r.width-8);
         }
 
         void SquadOrders(Rect row)
         {
-            // Keep the stance selector in place even when Suppress is unavailable.
-            var key=new Rect(row.x+TrenchWidth+10,row.y,78,row.height);
+            if (!FireRow && fireOrder is { } order)
+                row.xMin=FireControls(row,order.hold,false).xMax+4;
+            var key=new Rect(row.x,row.y,46,row.height);
+            Block(key.x,key.y+8,1,key.height-16,keyline);
+            bool sap=play.SelectedSappers!=null;
+            CommandIcon(key,Glyph(Works.Trench),Action.DigIn,sap ? "Extend   /   Drag from the trench to dig by hand" :
+                "Dig in   /   Click for a short trench or drag to draw one",play.DiggingIn);
+            key.x+=key.width;
+            CommandIcon(key,4,Action.OccupyTrench,"Occupy   /   Click a trench to take cover",play.Mode==Tool.Occupy);
+            key.x+=key.width;
             if (Game.SuppressionOrdered(play.Selection) is bool active)
-            {
-                TextLink(key,"Suppress",Action.Suppress,0,active?amber:paper,active ? "Return to automatic suppression" :
-                    "Squads decide automatically. Click to have everyone suppress at reduced accuracy.");
-                if (active) Block(key.x,key.yMax-2,key.width,2,amber);
-            }
-            key=new Rect(key.xMax,row.y,82,row.height);
-            TextLink(key,"Regroup   C",Action.Regroup,0,paper,"Regroup selected squads   C");
-            key=new Rect(key.xMax,row.y,70,row.height);
-            TextLink(key,"Locate   J",Action.LocateStray,0,paper,"Find the farthest member   J");
-
-            row.xMin=key.xMax+10;
-            Paint(row,ink);
+                CommandIcon(key,Insignia(Role.Guard),Action.Suppress,active ? "Return to automatic suppression" :
+                    "Suppress   /   Fire more often at reduced accuracy",active);
+            key.x+=key.width;
+            CommandIcon(key,1,Action.Regroup,"Regroup selected squads   C");
+            key.x+=key.width;
+            CommandIcon(key,24,Action.LocateStray,"Locate the farthest member   J");
+            row.xMin=key.xMax+4;
+            Block(row.x,row.y+8,1,row.height-16,keyline);
             var choice=new Rect(row.x,row.y,row.width/4,row.height);
             void Option(string label,int id,string tip)
             {
@@ -2179,15 +2148,13 @@ namespace Siltline
             if (!g.Pending && g.ReportedAt<0) return "Awaiting first report";
             int ticks=g.Pending?Game.Ticks-g.OrderedAt:g.ReceivedAt-g.ReportedAt;
             int tenths=Mathf.Max(0,(ticks*10+Production.TicksPerSecond/2)/Production.TicksPerSecond);
-            return Join(g.Pending?"Waiting ":"Last report took ",Number(tenths/10),".",Phrase("{0}s",tenths%10));
+            return Join(g.Pending?"Waiting ":"Delay ",Number(tenths/10),".",Phrase("{0}s",tenths%10));
         }
 
         void RadioSwitch(Rect r)
         {
-            bool hot=Hitbox(r,Action.RadioRange,"Blue rings speed messages. Broken rings need a link or a parked bus.");
-            ControlFace(r,hot,RadioRange);
-            Text(RadioRange?"Radio range · On":"Radio range · Off",r.center.x,r.center.y,14,
-                RadioRange?ink:radioBlue,Type.Heavy,Align.Center,max:r.width-8);
+            CommandIcon(r,27,Action.RadioRange,RadioRange ? "Hide radio range" :
+                "Show radio range   /   Broken rings need a link or parked bus",RadioRange,"Radio range");
         }
 
         void SquadRadio(Rect row,Group g)
@@ -2275,7 +2242,8 @@ namespace Siltline
             name.width-=60;
             if (single)
             {
-                Icon(Insignia(g),r.x+12,r.center.y-13,26,UnitTint(g));
+                Portrait(Picture(g.Stats),r.x+3,r.center.y-21,42);
+                Block(r.x,r.y+4,3,r.height-8,UnitTint(g));
                 string health=g.Stats.Human ?
                     Join(g.Wounded>0?Phrase("{0} hurt  ",g.Wounded):"",g.Dead>0?Phrase("{0} KIA",g.Dead):"") :
                     Join("Hull ",Pair(g.Hull,Profile.Durability(g.Role)));
@@ -2318,13 +2286,13 @@ namespace Siltline
                 Text(Join(Phrase("{0} units",count),"  ·  ",state),name.x+8,name.y+36,15,
                     awaitingReplies>0?amber:ice,max:name.width-16);
             }
-            if (orderableUnits>0) TextLink(hold,"Hold   X",Action.Halt,0,paper,
-                single && Game.SupplyFor(g)!=null ? "Stop and end the supply route   X" : "Hold position   X");
+            if (orderableUnits>0) CommandIcon(hold,19,Action.Halt,
+                single && Game.SupplyFor(g)!=null ? "Stop and end the supply route   X" : "Hold position   X",value:"Hold");
         }
 
         Force ScoreArmy(int slot) => slot==0 ? Game.Own : RivalAt(slot-1);
 
-        float ScoreWidth => Mathf.Min(620,w-DockWidth-StockWidth-12);
+        float ScoreWidth => Mathf.Min(Game.Rules.Towns || Game.Rules.Deadline>0 || page==Action.ToggleScore ? 620 : 392,w-DockWidth-StockWidth-12);
         float HeaderBottom => BarHeight+(Game.Rules.Towns?34:4);
         static readonly string[] shortTowns={"Wells","Quarry","Market","Kilns","Gate"};
 
@@ -2385,7 +2353,7 @@ namespace Siltline
             var score=new Rect(bar.x,8,bar.width-(clock?100:0),BarHeight-8);
             TopPlate(score,hot);
             float mid=score.center.x;
-            string details="BASES";
+            string details=null;
             if (rules.Towns)
             {
                 if (hot) hint=Join(Objective(rules,Game.Map.Layout),"   /   Show objective details");
@@ -2405,21 +2373,37 @@ namespace Siltline
                     task=lost ? "Retake headquarters" : Game.Sites[0].Capture>0 ? "Defend headquarters" :
                         rules.TeamCount>2 ? "Be the last army in command" : "Seize the rival headquarters";
                     details=lost ? Phrase("RESERVE  {0}s",Game.Own.CommandLeft(Game.Ticks)) :
-                        Game.Sites[0].Capture>0 ? Phrase("{0}% OVERRUN",Mathf.RoundToInt(Game.Sites[0].Capture*100)) : "HEADQUARTERS";
+                        Game.Sites[0].Capture>0 ? Phrase("{0}% OVERRUN",Mathf.RoundToInt(Game.Sites[0].Capture*100)) : null;
                 }
                 if (hot) hint=ObjectiveDetail(rules,Game.Map.Layout);
-                Text(task,mid,21,15,white,Type.Heavy,Align.Center,max:score.width-24);
+                if (details==null)
+                {
+                    Icon(20,score.x+14,score.center.y-10,20,amber);
+                    Text(task,mid+12,score.center.y,16,white,Type.Heavy,Align.Center,max:score.width-54);
+                }
+                else
+                {
+                    Text(task,mid,21,15,white,Type.Heavy,Align.Center,max:score.width-24);
+                    Text(details,mid,40,14,ice,Type.Heavy,Align.Center,max:score.width-12);
+                }
             }
-            if (!rules.Towns)
-                Text(Join(details,"   v"),mid,40,14,ice,Type.Heavy,Align.Center,max:score.width-12);
             if (clock)
             {
                 var timer=new Rect(score.xMax+6,score.y,94,score.height);
                 TopPlate(timer,hot);
                 int seconds=timed?(rules.Deadline-Game.Ticks+19)/20:Game.Ticks/20;
                 string time=timed || elapsed ? TownTime(Mathf.Max(0,seconds)) : Clock(showSeconds:false);
-                Text(time,timer.center.x,21,19,timed && seconds<=60?accent:white,Type.Mono,Align.Center,max:82);
-                Text(timed?"TIME LEFT":elapsed?"ELAPSED":"LOCAL TIME",timer.center.x,40,13,ice,Type.Heavy,Align.Center,.45f);
+                if (timed || elapsed)
+                {
+                    Text(time,timer.center.x,21,19,timed && seconds<=60?accent:white,Type.Mono,Align.Center,max:82);
+                    Text(timed?"TIME LEFT":"ELAPSED",timer.center.x,40,13,ice,Type.Heavy,Align.Center,.45f);
+                }
+                else
+                {
+                    if (hot && timer.Contains(mouse)) hint="Local time";
+                    Icon(23,timer.x+9,timer.center.y-9,18,ice);
+                    Text(time,timer.xMax-9,timer.center.y,18,white,Type.Mono,Align.Right,max:54);
+                }
             }
         }
 
@@ -2452,8 +2436,9 @@ namespace Siltline
         void Objective()
         {
             float cx=ObjectiveCenter;
-            var close=new Rect(cx-64,objectiveBounds.yMax-40,128,34);
-            TopButton(close,"Close   Esc",Action.Back,"Return to the field");
+            var close=new Rect(cx-22,objectiveBounds.yMax-40,44,34);
+            TopPlate(close);
+            CommandIcon(close,15,Action.Back,"Return to the field   Esc");
             if (Game.Rules.Towns) { TownBoard(cx); return; }
             var r = new Rect(cx-200,12,400,54+ExtraObjectiveRow);
             Hitbox(r,Action.Block);

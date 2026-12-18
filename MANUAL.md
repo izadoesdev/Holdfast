@@ -84,6 +84,9 @@ medical patch and Survey crews carry a controller.
 
 ## Your first battle
 
+The upper-right strip shows the unit roster, build tools, recruiting, support,
+map and radio from left to right. Hover over an icon for its name and shortcut.
+
 **Learn to play** starts Town Control on Easy. You have two six-person squads,
 a loaded supply truck and an excavator. Free Towns calls its squads **Volunteers**.
 
@@ -574,8 +577,9 @@ still queued for that base.
 **Support** and press **1**. It starts at your active base and follows your
 rally point. To change that base, choose **Deploy new units here**.
 
-Click **Supplies** for the supply map, **People** to recruit, **Slots** for
-the unit roster when enabled or **Delivery** to find your main base.
+At the top left, click the crate for the supply map, the people to recruit,
+the tent for unit slots and the roster, or the truck to find your main base.
+Hover over the truck to see what the next delivery brings.
 
 Click a friendly **FOB** or **outpost** name in the field to see its
 reported stores and deliveries. Each order shows the supplies and
