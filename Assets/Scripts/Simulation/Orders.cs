@@ -726,13 +726,15 @@ namespace Siltline
             return false;
         }
 
+        static bool CanSupportWork(Section team) =>
+            team.Stats!=Profile.Runner && !team.Isolated && !team.Wiped && team.Leader.Mobile;
+
         // Where our people are: a base area, or within reach of any unit on the ground.
         internal bool Present(Force f, Vector2 p)
         {
             if (InBaseArea(f,p)) return true;
             foreach (var team in Teams(f.Side))
-                if (!team.Safe && !team.Isolated && !team.Wiped && team.Stats!=Profile.Runner && team.Leader.Mobile &&
-                    DistanceSquared(team.Leader.Position,p) < PresenceReach*PresenceReach) return true;
+                if (CanSupportWork(team) && DistanceSquared(team.Leader.Position,p)<PresenceReach*PresenceReach) return true;
             return false;
         }
 
@@ -782,7 +784,7 @@ namespace Siltline
                 if (ServiceOpen(site) && BaseReach(site)>0) Consider(site.Position,BaseReach(site),site.Name);
             if (!plan.NeedsBase)
                 foreach (var team in Teams(Viewer))
-                    if (!team.Isolated && !team.Wiped && team.Leader.Mobile) Consider(team.Leader.Position,PresenceReach,OwnGroups[team.Id].Call);
+                    if (CanSupportWork(team)) Consider(team.Leader.Position,PresenceReach,OwnGroups[team.Id].Call);
             return (center,reach,name,name==null ? 0 : Mathf.Max(0,Mathf.FloorToInt(best)+1));
         }
 

@@ -384,7 +384,9 @@ namespace Siltline.Editor
             var post=game.Sites[^1];
             var door=post.Host.Door;
             var pickup=center+Vector2.right*42;
-            Check(game.HireRunner(post)==null,"outpost could not hire its own runner");
+            game.Company.Personnel=1;
+            string error=game.HireRunner(post);
+            Check(error==null,"outpost could not hire its own runner: "+error);
             var runner=post.Courier;
             runner.ErrandOrder=runner.Team.LastOrder=1;
             runner.Errand=RunnerLeg.Leaving;
@@ -420,6 +422,8 @@ namespace Siltline.Editor
                     "runner missed the bend or the door: "+runner.Trace(nav));
             }
             Walk(pickup);
+            Check(!game.Present(game.Company,pickup) && game.NearestArea(Blueprint.Of(Works.Trench),pickup).gap>0,
+                "runner falsely extended the build area");
             runner.Errand=RunnerLeg.Returning;
             Check(runner.Accept(map,door,1),"runner refused the return trip");
             nav.Scenery(crossing,1.5f,Travel.Foot,false);
