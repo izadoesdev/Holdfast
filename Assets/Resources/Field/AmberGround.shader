@@ -8,7 +8,7 @@ Shader "Siltline/Amber ground"
         _Straw ("Straw", 2D) = "gray" {}
         _Loam ("Loam", 2D) = "gray" {}
         _Shingle ("Shingle", 2D) = "gray" {}
-        _Cover ("Cover", 2D) = "gray" {}
+        _Cover ("Gravel weight", 2D) = "gray" {}
         _Canopy ("Canopy", 2D) = "black" {}
         [HideInInspector] _ClearedCrowns ("Cleared trees", 2D) = "black" {}
         _FieldTime ("Wind clock", Float) = 0
@@ -122,27 +122,12 @@ Shader "Siltline/Amber ground"
                 half earth = max(dug,ground.a);
                 if (distant < 1)
                 {
-                    // Cover is linear data. Keep row phase in float even on mobile GPUs.
-                    float4 cover = SAMPLE_TEXTURE2D(_Cover,sampler_BaseMap,uv);
-                    float bearing = round(cover.a*255)*.25;
-                    float angle = radians(floor(bearing)-32);
+                    float cover = SAMPLE_TEXTURE2D(_Cover,sampler_BaseMap,uv).r;
+                    // Red Salt's loam scan has a single bearing and no furrows.
+                    const float angle = radians(-24.0);
                     float2 axis = float2(cos(angle),sin(angle));
                     float2 local = float2(dot(xy,axis),dot(xy,axis.yx*float2(-1,1)));
-                    float phase = local.x * 3.25-frac(bearing);
-                    float footprint = fwidth(phase);
-                    half resolved = 1-smoothstep(.22,.52,footprint);
-                    // Let the drill wander a few centimetres. Change depth at
-                    // the zero crossing so neighbouring rows meet without a step.
                     half clods = Slow(xy/3.1);
-                    phase += (clods-.5)*.18;
-                    half row = frac(sin(floor(phase+.25)*127.1)*43758.55);
-                    half depth = (.74h+.52h*row)*saturate(10*abs(clods-row)-.1h);
-                    // A steeper ridge face. Fade it and the row-to-row depth first.
-                    float face, ridge;
-                    sincos(phase*TWO_PI,face,ridge);
-                    half fineRows = 1-smoothstep(.12,.25,footprint);
-                    half profile = ridge*(1+.42*face*fineRows);
-                    half furrow = profile*lerp(.88h,depth,fineRows)*resolved*cover.b;
                     // Each tile has a mean reflectance of ~0.25 after sRGB decoding.
                     half3 grass = SAMPLE_TEXTURE2D(_Pasture,sampler_Pasture,xy/2.51).rgb;
                     // Closing in, the sward gains contrast around its mean, so
@@ -150,19 +135,18 @@ Shader "Siltline/Amber ground"
                     half close = 1-smoothstep(16,46,unity_OrthoParams.y);
                     half3 sward = SAMPLE_TEXTURE2D_LOD(_Pasture,sampler_Pasture,float2(.5,.5),10).rgb;
                     grass = max(0,sward+(grass-sward)*(1+.75h*close));
-                    // Roads and yards break the loam scan's tread marks into
-                    // sharp-edged patches; drilled fields keep them on the row axis.
-                    half mix = smoothstep(.4,.6,clods)*(1-saturate(cover.b*6));
+                    // Break the loam scan's tread marks into sharp-edged patches.
+                    half mix = smoothstep(.4,.6,clods);
                     half3 loam = Untiled(TEXTURE2D_ARGS(_Loam,sampler_Pasture),local/2.17,mix);
                     half3 gravel = SAMPLE_TEXTURE2D(_Shingle,sampler_Pasture,xy/3.13).rgb;
                     // Break up soft map boundaries with the actual blades and
                     // stone edges, keeping fully covered texels unchanged.
                     half soil = saturate(ground.a + ground.a*(1-ground.a)*(loam.r-grass.g)*2.4h);
-                    half stones = saturate(cover.g + cover.g*(1-cover.g)*(gravel.r-.24h)*3);
+                    half stones = saturate(cover + cover*(1-cover)*(gravel.r-.24h)*3);
                     half3 detail = (.16h + .25h*loam.g + .12h*clods)*half3(1,.97,.92);
                     detail = lerp(detail,loam,soil);
                     detail = lerp(detail,gravel,stones);
-                    albedo = ground.rgb * (4.12h + .73h*furrow)*detail;
+                    albedo = ground.rgb * 4.12h * detail;
                     // The grain breaks up only the close edge. The distant blend
                     // must reach the same brush mask when the scans drop out.
                     half cut = smoothstep(_CutBlend.x,_CutBlend.y,i.dirtFog.x*(.84h+.64h*loam.g));
@@ -170,9 +154,8 @@ Shader "Siltline/Amber ground"
                     earth=lerp(max(cut,lerp(soil,1,stones)),earth,distant);
                     if (reliefWeight>0)
                     {
-                        // Digging removes the old furrows, paving and ruts with the turf.
-                        float relief = detail.g*lerp(.036,.054,stones)
-                                     + furrow*.012 + ground.g*.085 - soil*.023;
+                        // Digging removes paving and ruts with the turf.
+                        float relief = detail.g*lerp(.036,.054,stones) + ground.g*.085 - soil*.023;
                         n=ReliefNormal(n,xy,lerp(relief,loam.g*.036,cut),reliefWeight);
                         if (weather.b>0)
                         {
@@ -183,7 +166,7 @@ Shader "Siltline/Amber ground"
                             // Only the water level moves. Tyres sample the same
                             // stationary hollows before the fine grain is added.
                             half bed=SAMPLE_TEXTURE2D_LOD(_FieldWeather,sampler_LinearRepeat,xy*_RainRetention.w,0).a;
-                            bed+=.84*(loam.g-.25)+(1-cut)*(.52*(ground.g-.25)+.13*stones+.1*furrow);
+                            bed+=.84*(loam.g-.25)+(1-cut)*(.52*(ground.g-.25)+.13*stones);
                             half level=_RainRetention.z*weather.b;
                             pool=earth*retention*reliefWeight*saturate(4*weather.b)
                                 *(1-smoothstep(level-.046,level+.046,bed));

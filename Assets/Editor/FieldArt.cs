@@ -308,6 +308,38 @@ namespace Siltline.Editor
             return mat;
         }
 
+        static Texture2D PrepareCover()
+        {
+            const string path = Folder + "RedSaltCover.png";
+            var cover = Load<Texture2D>(path);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            // A legacy RGBA bake has solid red, so importing it as R8 would gravel the whole map.
+            if (importer.DoesSourceTextureHaveAlpha())
+                throw new InvalidOperationException($"Rebake the grayscale gravel mask: {path}");
+            var settings = new TextureImporterSettings();
+            importer.ReadTextureSettings(settings);
+            var desktop = importer.GetPlatformTextureSettings("Standalone");
+            if (settings.textureType != TextureImporterType.SingleChannel ||
+                settings.singleChannelComponent != TextureImporterSingleChannelComponent.Red ||
+                settings.sRGBTexture || !settings.mipmapEnabled ||
+                !desktop.overridden || desktop.format != TextureImporterFormat.R8)
+            {
+                settings.textureType = TextureImporterType.SingleChannel;
+                settings.singleChannelComponent = TextureImporterSingleChannelComponent.Red;
+                settings.sRGBTexture = false;
+                settings.mipmapEnabled = true;
+                importer.SetTextureSettings(settings);
+                desktop.overridden = true;
+                desktop.format = TextureImporterFormat.R8;
+                importer.SetPlatformTextureSettings(desktop);
+                importer.SaveAndReimport();
+                cover = Load<Texture2D>(path);
+            }
+            if (cover.format != TextureFormat.R8 || cover.isDataSRGB || cover.mipmapCount <= 1)
+                throw new InvalidOperationException($"Expected a linear R8 gravel mask with mipmaps: {path}");
+            return cover;
+        }
+
         static void PrepareGround()
         {
             // Resolve all authored maps before changing Meadow. Cover and the
@@ -315,7 +347,7 @@ namespace Siltline.Editor
             var maps = new[]
             {
                 ("_BaseMap", PrepareTexture("RedSaltGround")), ("_Grit", PrepareTexture("Grit")),
-                ("_Canopy", PrepareTexture("RedSaltCanopy")), ("_Cover", Load<Texture2D>(Folder + "RedSaltCover.png")),
+                ("_Canopy", PrepareTexture("RedSaltCanopy")), ("_Cover", PrepareCover()),
                 ("_Pasture", Load<Texture2D>(Folder + "Pasture.png")), ("_Straw", Load<Texture2D>(Folder + "Straw.png")),
                 ("_Loam", Load<Texture2D>(Folder + "Loam.png")), ("_Shingle", Load<Texture2D>(Folder + "Shingle.png"))
             };

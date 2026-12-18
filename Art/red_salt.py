@@ -512,8 +512,8 @@ def surface(lots,props,h,salt,dune,rng):
     plan=atlas.resize((SPAN,SPAN),Image.Resampling.BOX).crop((32,NORTH-H,32+W,NORTH))
     atlas.putalpha(image(255*earth))
     atlas.save(OUT/"RedSaltGround.png")
-    ground.cover_map("RedSaltCover.png",2048,np.ones_like(earth),saturate(gravel),
-                     np.zeros_like(earth),np.full_like(earth,4*(32-24)),folder=OUT)
+    # Gravel is the only varying cover weight on Red Salt.
+    image(saturate(gravel)*255).resize((2048,2048),Image.Resampling.BOX).save(OUT/"RedSaltCover.png")
     ground.far_cover(props,"RedSaltCanopy.png",folder=OUT)
     return plan
 
