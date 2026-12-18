@@ -1778,6 +1778,21 @@ namespace Siltline.Editor
             Check(source.Health==Condition.Dead && source.PendingArmorDamage==0 && source.DamageTick==game.Ticks,
                 "rear rocket failed to finish the tank on contact");
 
+            foreach (var role in new[]{Role.Warden,Role.IFV,Role.AFV})
+            {
+                var duel=new Skirmish(flat);
+                var light=duel.StageCheck(1,role,at).Leader;
+                light.Facing=Vector2.up;
+                var rocket=duel.StageHullHit(light,Weapon.Launcher,Vector2.up);
+                duel.Tick();
+                Check(light.PendingArmorDamage==7 && !light.LethalHitPending,role+" lost frontal protection");
+                light.Facing=Vector2.right;
+                while (duel.Ticks<rocket.LandingTick-1) duel.Tick();
+                Check(light.LethalHitPending && light.Injuries==0,role+" failed to reserve an exposed side hit");
+                duel.Tick();
+                Check(light.Health==Condition.Dead && light.PendingArmorDamage==0,role+" failed to settle a side hit");
+            }
+
             ChangingCover(flat,at);
             TurningHull(flat,at);
             CommittedFire(flat,at);

@@ -290,7 +290,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            f.Supplies=500;
+            f.Supplies=2*f.UnitCost(Role.Mortar);
             f.Personnel=30;
             Require(game.Enqueue(Role.Mortar)==null,"Dispatch fixture");
             game.Tick();

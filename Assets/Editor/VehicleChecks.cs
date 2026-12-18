@@ -43,8 +43,8 @@ namespace Siltline.Editor
                 var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:faction));
                 var f=game.Company;
                 f.Personnel=40;
-                f.Supplies=900;
                 var role=model.Family;
+                f.Supplies=f.UnitCost(role)+model.Cost;
                 int start=f.Count, cost=f.UnitCost(role), staff=f.Personnel;
                 float cash=f.Supplies;
                 Require(game.Enqueue(role)==null && game.Enqueue(model)==null && f.Queue.Count==2 &&

@@ -127,11 +127,13 @@ namespace Siltline.Editor
             foreach (var (role,foe,gap,cross) in new[]{
                 (Role.AntiArmor,Role.Tank,42,false),(Role.AntiArmor,Role.Tank,42,true),
                 (Role.AntiArmor,Role.Tank,70,true),(Role.AntiArmor,Role.IFV,42,false),
+                (Role.AntiArmor,Role.IFV,42,true),(Role.AntiArmor,Role.IFV,70,true),
                 (Role.Tank,Role.IFV,42,false),(Role.Guard,Role.Line,42,false),
                 (Role.Sniper,Role.Guard,42,false),(Role.Sniper,Role.Guard,70,false),
-                (Role.Line,Role.Sniper,20,false)})
+                (Role.Sniper,Role.Guard,120,false),(Role.Line,Role.Sniper,20,false)})
             {
-                int wins=0,trades=0,losses=0,unresolved=0,exchanges=0;
+                int wins=0,trades=0,losses=0,unresolved=0,exchanges=0,ownDown=0,enemyDown=0;
+                bool pair=cross && foe==Role.Tank;
                 for (int trial=0;trial<Trials;trial++)
                 foreach (int side in new[]{1,-1})
                 {
@@ -139,7 +141,8 @@ namespace Siltline.Editor
                     game.StageEncounter(trial*1021);
                     var team=game.StageCheck(side,role,Spot(side));
                     var target=game.StageCheck(-side,foe,Spot(side,gap));
-                    var flank=cross ? game.StageCheck(side,role,Spot(side,gap,gap)) : null;
+                    if (cross && !pair) target.Leader.Facing=Vector2.up*side;
+                    var flank=pair ? game.StageCheck(side,role,Spot(side,gap,gap)) : null;
                     if (flank!=null)
                         foreach (var p in flank.People) p.Facing=Vector2.down*side;
                     bool fired=false;
@@ -151,17 +154,21 @@ namespace Siltline.Editor
                                 flank!=null && Near(flank,shot.Muzzle))) fired=true;
                     }
                     if (fired) exchanges++;
-                    static bool Out(Section s) => s==null || !Array.Exists(s.People,p=>p.Mobile);
-                    bool lost=Out(team) && Out(flank);
-                    if (Out(target)) { if (lost) trades++; else wins++; }
+                    static int Active(Section s) => Array.FindAll(s.People,p=>p.Mobile).Length;
+                    int survivors=Active(team)+(flank==null?0:Active(flank));
+                    int enemies=Active(target);
+                    ownDown+=team.People.Length+(flank?.People.Length ?? 0)-survivors;
+                    enemyDown+=target.People.Length-enemies;
+                    bool lost=survivors==0;
+                    if (enemies==0) { if (lost) trades++; else wins++; }
                     else if (lost) losses++;
                     else unresolved++;
                 }
                 if (exchanges==0) throw new InvalidOperationException($"No engagement: {role} vs {foe} at {gap} m");
                 var unit=Profile.Roster[(int)role];
                 var enemy=Profile.Roster[(int)foe];
-                int n=cross?2:1;
-                report.AppendLine().Append($"{n} {role} {n*unit.Cost}/{n*unit.Personnel} vs {foe} {enemy.Cost}/{enemy.Personnel} at {gap}m: {wins}/{trades}/{losses}/{unresolved}, fired {exchanges}");
+                int n=pair?2:1;
+                report.AppendLine().Append($"{n} {role} {n*unit.Cost}/{n*unit.Personnel} vs {foe} {enemy.Cost}/{enemy.Personnel} at {gap}m {(pair?"crossfire":cross?"side":"front")}: {wins}/{trades}/{losses}/{unresolved}, fired {exchanges}, down {ownDown}/{enemyDown}");
             }
             return report.ToString();
         }

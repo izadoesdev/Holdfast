@@ -1334,6 +1334,7 @@ namespace Siltline.Editor
             pair.StageCheck(1,Role.Line,post.Position);
             post.Capture=1f/Site.CaptureSeconds;
             Advance(pair,1);
+            pair.Company.Supplies=pair.Company.UnitCost(Role.Line);
             pair.Company.Personnel=Profile.Roster[(int)Role.Line].Personnel;
             Require(!post.Lost && pair.Sites[stopIndex]==post && pair.CanSupplyTo(stopIndex) &&
                 pair.Enqueue(Role.Line,post:post)==null && pair.Company.Queue[^1].Source==source,

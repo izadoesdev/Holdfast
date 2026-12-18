@@ -1109,7 +1109,10 @@ namespace Siltline.Editor
             for (int i=0;i<DeliverySchedule.Period*Production.TicksPerSecond;i++) game.Tick();
             Require(f.Inbound.Deliveries==2 && f.Personnel==DeliverySchedule.FirstRecruits+DeliverySchedule.Recruits &&
                 f.Supplies==initial+2*DeliverySchedule.Stores,"Free Towns follow-up delivery");
-            Require(game.Enqueue(Role.Tank)==null,"standard armour unavailable after resupply");
+            Require(game.RecruitError(Role.Tank)!=null && game.RecruitError(Role.AntiArmor)==null,
+                "armour and its cheaper counter opened together");
+            for (int i=0;i<2*DeliverySchedule.Period*Production.TicksPerSecond;i++) game.Tick();
+            Require(f.Inbound.Deliveries==4 && game.Enqueue(Role.Tank)==null,"standard armour unavailable after resupply");
             game.CancelProduction(0);
             Require(game.Enqueue(Role.AntiArmor)==null,"could not order district AT team after refund");
             for (int i=0;i<120*Production.TicksPerSecond && f.Queue.Count>0;i++) game.Tick();

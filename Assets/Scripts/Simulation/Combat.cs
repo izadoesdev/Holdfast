@@ -87,11 +87,14 @@ namespace Siltline
         // Measure the incoming bearing against the hull, independent of turret traverse.
         static byte Flank(Weapon weapon,Person plate,Vector3 muzzle,Vector3 impact)
         {
-            if (weapon!=Weapon.Launcher || plate?.Team.Role!=Role.Tank) return 0;
+            if (weapon!=Weapon.Launcher || plate==null || !Profile.Armored(plate.Team.Role)) return 0;
             var incoming=(muzzle-impact).Ground();
             float dot=Vector2.Dot(plate.Facing,incoming);
-            if (2*dot*dot<incoming.sqrMagnitude) return 3;
-            return dot<0 ? (byte)6 : (byte)0;
+            bool side=2*dot*dot<incoming.sqrMagnitude;
+            if (!side && dot>=0) return 0;
+            // Light armour protects the front. An exposed side can lose the hull in one hit.
+            if (plate.Team.Role!=Role.Tank) return 5;
+            return side ? (byte)3 : (byte)6;
         }
 
         internal bool SameArmorDamage(in ShotPath path) => flank==Flank(Weapon,path.Contact,Muzzle,path.Point);

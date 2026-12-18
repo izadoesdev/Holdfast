@@ -2309,6 +2309,7 @@ namespace Siltline.Editor
             var spot=game.FindSite(game.Company,Works.Bunker,line.Position,0,10);
             Require(spot.HasValue,"Missing defence plot");
             var at=spot.Value;
+            game.Company.Supplies=Skirmish.Price(Works.Bunker);
             PlotClearance(game,at);
             Require(game.Commission(Works.Bunker,at,at)==null && !line.Pending,
                 "Construction commandeered a squad");
@@ -2320,7 +2321,8 @@ namespace Siltline.Editor
             Require(work.Done>0 && work.Excavating && work.Helpers==0,"unassisted excavator did not start");
 
             const int tick=13*60*20;
-            var own=new Force(-1,vale.home,"Test",0){ Supplies=350,Personnel=30 };
+            var own=new Force(-1,vale.home,"Test",0){ Personnel=30 };
+            own.Supplies=own.UnitCost(Role.Tank);
             own.Works.Add(new Assignment { Side=-1,Type=Works.Bunker,Start=at });
             own.Works.Add(new Assignment { Side=-1,Type=Works.Outpost,Start=at+Vector2.up*12 });
             var desk=new CommandPost();

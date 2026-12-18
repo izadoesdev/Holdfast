@@ -1056,8 +1056,12 @@ namespace Siltline.Editor
                     if (i==3)
                         Require(saver.Supplies==parked+banked && saver.NextRecruits==0,
                             "unmustered marksmen stopped occupying reserve seats");
+                    // The 34s marksman order finishes after the next truck has loaded.
                     if (i==4)
-                        Require(saver.Personnel==DeliverySchedule.Reserve && saver.Supplies==parked+banked+partial,
+                        Require(saver.Personnel==DeliverySchedule.Reserve-2 && saver.Supplies==parked+2*banked &&
+                            saver.NextRecruits==2 && saver.NextSupplies==partial,"pending order changed a packed load");
+                    if (i==5)
+                        Require(saver.Personnel==DeliverySchedule.Reserve && saver.Supplies==parked+2*banked+partial,
                             "partial load did not refill the reserve");
                     if (i==0)
                     {
