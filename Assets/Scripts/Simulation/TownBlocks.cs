@@ -105,7 +105,7 @@ namespace Siltline
                         Vector2.zero,new(-4,36),new(-12,57),new(0,62),new(8,59),new(45,2),new(30,-1));
                     Plot("Smithy",new(11,-25),
                         Vector2.zero,new(30,-1),new(45,2),new(47,-8),new(42,-31),new(33,-55),new(25,-58),new(13,-58),new(5,-36));
-                    Plot("Old ruins",new(-4,-4),
+                    Plot("Old ruins",new(-7.5f,-12.5f),
                         Vector2.zero,new(5,-36),new(13,-58),new(-1,-57),new(-41,-44),new(-50,-25),new(-57,2));
                     break;
                 case 2: // Salt Market
@@ -113,7 +113,7 @@ namespace Siltline
                         Vector2.zero,new(-18,0),new(-36,-5),new(-46,-10),new(-58,-21),new(-53,20),new(-38,54),new(-15,37),new(-7,28),new(-2,18));
                     Plot("Merchants’ row",new(7,25),
                         Vector2.zero,new(-2,18),new(-7,28),new(-15,37),new(-38,54),new(-33,62),new(-25,65),new(55,27),new(58,19),new(57,15),new(47,8),new(30,2));
-                    Plot("Caravanserai",new(20.5f,-20.5f),
+                    Plot("Caravanserai",new(20.5f,-17.5f),
                         Vector2.zero,new(30,2),new(47,8),new(57,15),new(45,-31),new(28,-55),new(17,-44),new(7,-29),new(3,-18));
                     Plot("South arcades",new(-3,-23),
                         Vector2.zero,new(3,-18),new(7,-29),new(17,-44),new(28,-55),new(23,-62),new(15,-65),new(-55,-30),new(-58,-21),new(-46,-10),new(-36,-5),new(-18,0));
