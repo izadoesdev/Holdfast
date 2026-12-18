@@ -409,9 +409,42 @@ namespace Siltline.Editor
             Sight(false);
         }
 
+        static void CheckCourses(Battlefield map,Structure house)
+        {
+            var index=new Dictionary<float[],ShotPath.Course[]>(map.Courses);
+            Require(index[house.Shell.intact][0].Skip>0,"missing masonry tree");
+            void Compare(Vector3 a,Vector3 b)
+            {
+                int panel=0,flatPanel=0;
+                bool blocked=ShotPath.Crosses(map,house,a,b,ref panel);
+                var hit=ShotPath.First(map,a,b);
+                map.Courses.Clear();
+                bool flat=ShotPath.Crosses(map,house,a,b,ref flatPanel);
+                var other=ShotPath.First(map,a,b);
+                foreach (var entry in index) map.Courses.Add(entry.Key,entry.Value);
+                Require(blocked==flat && panel==flatPanel && hit.Wall==other.Wall && hit.Time==other.Time &&
+                    hit.Point.Equals(other.Point) && hit.Normal.Equals(other.Normal) && hit.Material==other.Material,
+                    $"indexed wall changed the first contact from {a} to {b} at stage {house.Stage}");
+            }
+
+            foreach (var (health,fort) in new[]{(1f,0),(1f,Structure.Fortified),(.49f,0),(0f,0),(1f,0)})
+            {
+                house.Integrity=health;
+                house.Fortification=fort;
+                for (int i=-8;i<=8;i++)
+                {
+                    var a=house.ToWorld(new Vector2(i*.55f,-8)).World(1.45f);
+                    var b=house.ToWorld(new Vector2(i*.55f,8)).World(i%2==0 ? 1.45f : 5);
+                    Compare(a,b);
+                    Compare(b,a);
+                }
+            }
+        }
+
         static void SteepAngles()
         {
             var (map,house)=WatchHouse();
+            CheckCourses(map,house);
             int revision=map.SightRevision;
             house.Integrity=.9f;
             Require(map.SightRevision==revision,"surface damage changed a sight line");

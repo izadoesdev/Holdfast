@@ -289,6 +289,14 @@ namespace Siltline.Editor
             CheckSight(map,a,b,1.5f,true);
             CheckSight(map,new Vector2(20,245.49998f),b,1.5f,false);
 
+            // Cross several empty blocks, then just graze (128,320) after construction.
+            a=new Vector2(16,306);
+            b=new Vector2(176,326);
+            CheckSight(map,a,b,1.5f,true);
+            map.BlockSite(new Vector2(128.5f,319.5f),.2f);
+            CheckSight(map,a,b,1.5f,true);
+            CheckSight(map,new Vector2(16,305.99997f),b,1.5f,false);
+
             // A falling diagonal only touches the corner. Moving it uphill
             // crosses a short piece of the cell between the old samples.
             a=new Vector2(40,210);

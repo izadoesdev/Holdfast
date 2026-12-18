@@ -827,7 +827,7 @@ namespace Siltline
         internal readonly struct Course
         {
             internal readonly Vector3 Low,High;
-            internal readonly int End;
+            internal readonly int End,Skip;
 
             internal Course(float[] boxes,int first)
             {
@@ -846,6 +846,15 @@ namespace Siltline
                 Low=lo;
                 High=hi;
                 End=i;
+                Skip=0;
+            }
+
+            internal Course(in Course left,in Course right,int skip)
+            {
+                Low=Vector3.Min(left.Low,right.Low);
+                High=Vector3.Max(left.High,right.High);
+                End=right.End;
+                Skip=skip;
             }
         }
 
@@ -862,12 +871,17 @@ namespace Siltline
             if (straight && map.Courses.TryGetValue(blocks,out var courses) && courses!=null)
             {
                 int first=0;
-                foreach (var course in courses)
+                for (int i=0;i<courses.Length;)
                 {
+                    ref readonly var course=ref courses[i++];
                     var lo=course.Low;
                     var hi=course.High;
-                    if ((course.End==first+6 || StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)) &&
-                        BlockRange(b,blocks,first,course.End,anyHit)) return true;
+                    if (course.End==first+6 || StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z))
+                    {
+                        if (course.Skip!=0) continue; // Descend in source order.
+                        if (BlockRange(b,blocks,first,course.End,anyHit)) return true;
+                    }
+                    else if (course.Skip!=0) i=course.Skip;
                     first=course.End;
                 }
                 return false;
