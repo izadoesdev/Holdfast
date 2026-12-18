@@ -113,6 +113,7 @@ namespace Siltline
         Vector2Int root;
         Vector2 origin;
         PostSearch activePosts;
+        bool obstructed;
 
         internal static bool OnFloor(Battlefield map,Vector2 from,Vector2 to)
         {
@@ -152,7 +153,10 @@ namespace Siltline
         }
 
         internal static bool Open(Battlefield map,Vector2 from,Vector2 to,RoadUser obstacle=null,Vector2? body=null) =>
-            OnFloor(map,from,to) && map.Routes.OpenSegment(from,to,Travel.Foot) &&
+            OnFloor(map,from,to) && Clear(map,from,to,obstacle,body);
+
+        static bool Clear(Battlefield map,Vector2 from,Vector2 to,RoadUser obstacle,Vector2? body) =>
+            map.Routes.OpenSegment(from,to,Travel.Foot) &&
             (obstacle==null || !obstacle.BlocksStep(from,to)) &&
             (!body.HasValue || ClearsBody(from,to,body.Value));
 
@@ -160,6 +164,7 @@ namespace Siltline
         {
             // Movement and route drawing can borrow this same walk between previews.
             activePosts=null;
+            obstructed=false;
             origin=at;
             root=Vector2Int.RoundToInt(at*SamplesPerMetre);
             frontier.Clear();
@@ -181,7 +186,12 @@ namespace Siltline
                 var near=key+new Vector2Int(x*stride,y*stride);
                 if (parent.ContainsKey(near)) continue;
                 var end=Point(near);
-                if (floorOnly ? !OnFloor(map,point,end) : !Open(map,point,end,obstacle,body)) continue;
+                if (!OnFloor(map,point,end)) continue;
+                if (!floorOnly && !Clear(map,point,end,obstacle,body))
+                {
+                    obstructed=true;
+                    continue;
+                }
                 parent.Add(near,key);
                 frontier.Enqueue(near);
             }
@@ -231,6 +241,9 @@ namespace Siltline
                 return Passage.Separate;
             // Only a gap in the excavation permits a crossing over open ground.
             if (!map.Routes.Free(to,Travel.Foot) || OnFloor(map,from,to)) return Passage.Blocked;
+            // With no obstructed edges the failed walk exhausted the entire floor.
+            // Shared searches can still have untested joins from another walker.
+            if (posts==null && !obstructed && map.Routes.Free(from,Travel.Foot)) return Passage.Separate;
             var floor=posts?.Floor ?? this;
             if (posts==null || !posts.FloorStarted)
             {
@@ -268,7 +281,12 @@ namespace Siltline
             float join=body.HasValue ? Skirmish.BodyGap+1f/SamplesPerMetre : Battlefield.TrenchFloorRadius;
             while (Next(map,out var key,out var point,obstacle,body))
             {
-                if ((point-from).sqrMagnitude>join*join || !Open(map,from,point,obstacle,body)) continue;
+                if ((point-from).sqrMagnitude>join*join || !OnFloor(map,from,point)) continue;
+                if (!Clear(map,from,point,obstacle,body))
+                {
+                    obstructed=true;
+                    continue;
+                }
                 if (path!=null) Trace(map,from,key,path,obstacle,body);
                 return true;
             }
