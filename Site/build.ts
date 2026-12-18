@@ -2,18 +2,28 @@
 // The site is self-contained. Configure the static host to serve 404.html on misses.
 import { createHash } from "node:crypto"
 import { stripTypeScriptTypes } from "node:module"
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { demonstrations, intelligence } from "./ai.ts"
 import { redSalt, mapImage, opening, guide, modes, pitch, systems, examples, groups, related, type Chapter, type SystemId } from "./guide.ts"
 
 const out = join(import.meta.dirname, "../Builds/Site")
-mkdirSync(out, { recursive: true })
-for (const file of ["brand", "media", "site.css"]) {
-  cpSync(join(import.meta.dirname, file), join(out, file), {
-    recursive: true,
-    filter: source => source !== join(import.meta.dirname, "media/scenes"),
-  })
+// Builds/Site belongs exclusively to this generator. Removed pages and assets must
+// disappear on the next build, even when the previous build used a different manifest.
+const kit = ["insignia.svg", "wordmark.svg", "icon-180.png", "icon-512.png", "cover.jpg", "holdfast-brand.zip"]
+const media = ["OFL.txt", "barlow-500.woff2", "barlow-700.woff2", "ambience.mp3", "radio.mp3", "convoy.mp3", "red-salt.webp"]
+for (const chapter of [guide, modes, ...systems]) {
+  media.push(`field/${chapter.id}.avif`, `field/${chapter.id}.webp`)
+  if (chapter !== guide && chapter !== modes) media.push(`field/${chapter.id}-thumb.webp`)
+}
+const assets = ["site.css", ...kit.map(file => "brand/" + file), ...media.map(file => "media/" + file)]
+for (const name of assets) {
+  const file = statSync(join(import.meta.dirname, name))
+  if (!file.isFile() || !file.size) throw new Error(`Missing or empty site asset: ${name}`)
+}
+rmSync(out, { recursive: true, force: true })
+for (const name of assets) {
+  mkdirSync(join(out, name, ".."), { recursive: true })
+  copyFileSync(join(import.meta.dirname, name), join(out, name))
 }
 
 const client = readFileSync(join(import.meta.dirname, "site.ts"), "utf8")
@@ -23,12 +33,12 @@ function asset(name: string) {
   const version = createHash("sha256").update(readFileSync(join(out, name))).digest("hex").slice(0, 12)
   return `/${name}?v=${version}`
 }
+const brand = Object.fromEntries(kit.map(name => [name, asset("brand/" + name)]))
 const stylesheet = asset("site.css")
 const script = asset("site.js")
 
 const symbols = {
   next: "M3 12h17m-7-7 7 7-7 7",
-  down: "M12 3v17m-7-7 7 7 7-7",
   left: "m15 5-7 7 7 7",
   right: "m9 5 7 7-7 7",
   close: "M5 5l14 14M5 19 19 5",
@@ -43,13 +53,14 @@ function icon(name: keyof typeof symbols) {
 }
 
 const paths = [
-  ["/", "Overview"], ["/#ai", "Game AI"], ["/guide/", guide.title], ["/game-modes/", modes.title],
-  ["/systems/", "Systems"], ["/districts/", redSalt.name],
+  ["/guide/", "First battle"], ["/lan/", "Set up LAN"], ["/game-modes/", "How to win"],
+  ["/systems/", "Field guide"], ["/districts/", redSalt.name],
 ]
-const logo = `<a class="logo" href="/" aria-label="Siltline home"><img src="/brand/insignia.svg" width="38" height="41" alt=""><img src="/brand/wordmark.svg" width="119" height="23" alt="Siltline"></a>`
+const logo = `<a class="logo" href="/" aria-label="Holdfast home"><img src="${brand["insignia.svg"]}" width="44" height="44" alt=""><img src="${brand["wordmark.svg"]}" width="142" height="23" alt="Holdfast"></a>`
 const brandLink = '<a href="/brand/">Brand kit</a>'
+const releases = '<a href="https://github.com/izadoesdev/Siltline/releases">Releases</a>'
 const close = `<button class="close" aria-label="Close">${icon("close")}</button>`
-const mapPicture = `<picture><img src="${mapImage}" width="${redSalt.width}" height="${redSalt.height}" alt="${redSalt.landscape}"></picture>`
+const mapPicture = `<picture><img src="${asset(mapImage.slice(1))}" width="${redSalt.width}" height="${redSalt.height}" alt="${redSalt.landscape}"></picture>`
 const stripTags = (value: string) => value.replace(/<[^>]*>/g, "")
 
 function render(url: string, title: string, summary: string, body: string) {
@@ -58,23 +69,26 @@ function render(url: string, title: string, summary: string, body: string) {
     const active = url === path || (path === "/systems/" && url.startsWith(path))
     return `<a href="${path}"${active ? ' aria-current="page"' : ''}>${text}</a>`
   }).join("")
-  const pageTitle = home ? "Siltline — Single-player real-time strategy" : `${title} — Siltline`
+  const pageTitle = home ? "Holdfast — Real-time strategy on Red Salt" : `${title} — Holdfast`
   const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0f181d">
+  <meta name="theme-color" content="#181613">
   <title>${pageTitle}</title>
   <meta name="description" content="${stripTags(summary)}">
   <meta property="og:title" content="${pageTitle}">
   <meta property="og:description" content="${stripTags(summary)}">
-  <meta property="og:image" content="/brand/cover.jpg">
+  <meta property="og:image" content="${brand["cover.jpg"]}">
+  <meta property="og:image:alt" content="Holdfast infantry and a supply truck crossing Salt Market">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" type="image/svg+xml" href="/brand/insignia.svg">
-  <link rel="apple-touch-icon" href="/brand/icon-180.png">
-  ${home ? `<link rel="preload" as="image" type="image/avif" href="/media/field/movement.avif" fetchpriority="high">` : ""}
+  <link rel="icon" type="image/svg+xml" href="${brand["insignia.svg"]}">
+  <link rel="apple-touch-icon" href="${brand["icon-180.png"]}">
+  ${home ? `<link rel="preload" as="image" type="image/avif" href="${asset("media/field/movement.avif")}" fetchpriority="high">` : ""}
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-700.woff2">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/media/barlow-500.woff2">
   <link rel="stylesheet" href="${stylesheet}">
@@ -84,17 +98,17 @@ function render(url: string, title: string, summary: string, body: string) {
   <a class="skip" href="#main">Skip to content</a>
   <header>
     ${logo}
-    <nav aria-label="Main" id="menu">${nav}${brandLink}</nav>
+    <nav aria-label="Main" id="menu">${nav}${releases}</nav>
     <div class="tools">
       <button id="sound" aria-label="Ambient sound" aria-pressed="false" title="Enable ambient sound">
         <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Sound off</span>
       </button>
       <button id="toggle" aria-label="Menu" aria-expanded="false" aria-controls="menu">${icon("menu")}${icon("close")}</button>
     </div>
-    <audio src="/media/valley.mp3" loop preload="none"></audio>
+    <audio src="/media/ambience.mp3" loop preload="none"></audio>
   </header>
   <main id="main">${body}</main>
-  <footer>${logo}<a href="/#ai">Game AI</a><a href="/systems/">All systems</a>${brandLink}</footer>
+  <footer>${logo}<a href="/systems/">Field guide</a>${brandLink}${releases}</footer>
   <div role="status" id="status"></div>
 </body></html>`
   const file = url === "/404.html" ? "404.html" : join(url, "index.html")
@@ -103,64 +117,55 @@ function render(url: string, title: string, summary: string, body: string) {
   writeFileSync(target, html)
 }
 
-function film() {
-  const films = [
-    { file: "first-light", title: "First Light", description: "At dawn a tank passes a soldier. A squad runs down the road. A soldier dives as the ground erupts behind him. A medic carries a teammate out of the field." },
-    { file: "cinematic", title: "Gameplay trailer", description: "A soldier falls in a firefight. Another pauses for a cigarette. Shells hit the road, leaving blood in the dirt. A medic carries a wounded soldier away as tanks exchange fire." },
-  ].map(({ file, ...details }) => ({
-    ...details,
-    src: asset(`media/${file}.mp4`),
-    poster: asset(`media/${file}.webp`),
-    captions: asset(`media/${file}.vtt`),
-  }))
-  const [first] = films
-  return `<button id="watch" aria-haspopup="dialog"><span class="play"></span>Watch trailer</button>
-    <dialog aria-label="Siltline trailers">${close}
-      <div class="films" role="group" aria-label="Choose a film">
-        ${films.map((film, i) => `<button aria-pressed="${i === 0}" data-film="${film.src}" data-poster="${film.poster}" data-captions="${film.captions}" data-description="${film.description}">${film.title}</button>`).join("")}
-      </div>
-      <video controls playsinline preload="none" poster="${first.poster}" src="${first.src}" aria-label="${first.title}" aria-describedby="film">
-        <track kind="captions" srclang="en" label="English" src="${first.captions}">
-      </video>
-      <p id="film" class="sr">${first.description}</p>
-      <p class="fallback" hidden>Video couldn’t load. <a href="/systems/">Explore the systems</a></p>
-    </dialog>`
-}
-render("/", "Siltline", pitch, `
-  <div class="hero">
-  <div class="landscapes" aria-hidden="true">
-    <div class="scene current">${fieldImage(systems.find(s => s.id === "movement")!)}</div>
-    <div class="weather"></div>
-  </div>
-  <section class="intro">
-    <h1><img src="/brand/wordmark.svg" width="523" height="100" alt="Siltline"></h1>
-    <p>${pitch}</p>
-    <div class="actions"><a class="band" href="#ai"><span>See the AI in action</span><span>See the AI</span>${icon("down")}</a>${film()}</div>
-  </section>
-  <div class="atlas">
-    <a class="location" href="/districts/#${redSalt.id}">
-      <span>${redSalt.name}<small>${redSalt.season} <b>/</b> 2027</small></span>${icon("map")}
-    </a>
-  </div>
-  </div>
-  ${intelligence}
-  <section class="closing">
-    ${fieldImage(systems.find(s => s.id === "buildings")!)}
-    <div>
-      <h2>Give your first order</h2>
-      <p>In Town Control, hold towns to earn points. Reach 4,500 with a lead to win at the default goal.</p>
-      <div class="actions">
-        <a class="band" href="/guide/">Try the first minute ${icon("next")}</a>
-        <a href="/game-modes/">All game modes</a>
-      </div>
+render("/", "Holdfast", pitch, `
+  <section class="hero">
+    ${fieldImage(systems.find(s => s.id === "movement")!)}
+    <div class="intro">
+      <h1>Command your squads across Red Salt</h1>
+      <p>${pitch}</p>
+      <div class="actions"><a class="band" href="/guide/">First battle guide</a><a class="outline" href="/lan/">Set up LAN</a></div>
+      <p class="version">Guide for Mac 1.3.1 · ${releases}</p>
     </div>
-  </section>`)
+    <a class="location" href="/districts/">${icon("map")} Explore Red Salt</a>
+  </section>
+  <section class="feature">
+    ${fieldImage(systems.find(s => s.id === "buildings")!)}
+    <div><h2>Choose between recruiting six more soldiers and staffing buildings.</h2>
+      <a class="band" href="/guide/#delivery">Try the first delivery</a>
+      <a href="/systems/logistics/">How supplies work</a>
+    </div>
+  </section>
+  <div id="ai">${links("Command decisions", ["orders", "people", "recovery", "commander"])}</div>
+  ${pager("/game-modes/", "How to win", "/systems/", "All systems")}`)
+
+render("/lan/", "Set up LAN", "Host or join a Holdfast battle with two to four players on the same local network.", `
+  <article class="directory lan">
+    <h1>Set up LAN</h1>
+    <p class="lead">Use the same desktop build on two to four computers on the same local network. Browser play is solo only.</p>
+    <div class="pair">
+      <section><h2>Host a game</h2><ol>
+        <li>Open <strong>Local multiplayer</strong> and choose <strong>Set up game</strong>.</li>
+        <li>Choose the rules and select <strong>Host game</strong>. Check who controls each army. AI takes empty armies.</li>
+        <li>Once all guests are ready, select <strong>Start battle</strong>. Leaving as host ends the match.</li>
+      </ol></section>
+      <section><h2>Join a game</h2><ol>
+        <li>Open <strong>Local multiplayer</strong>. Select the host’s game or press <kbd>F5</kbd> to scan again.</li>
+        <li>For a direct connection, ask the host to choose <strong>Copy address</strong>. Paste it and choose <strong>Join</strong>.</li>
+        <li>Check your army and press <strong>Ready</strong>. Check again after any change to teams or rules.</li>
+      </ol></section>
+    </div>
+    <div class="notes">
+      <section><h2>Choose teams</h2><p>Co-op shares orders and supplies. Split teams divides players between two armies. Free-for-all gives each player an army. For three or four armies, use Town Control or Conquest.</p></section>
+      <section><h2>Can’t find the host?</h2><p>Check the build on each computer and allow local network access. The game uses TCP 47621 and discovery uses UDP 47621. If the host sees “This computer only”, check the network and copy the new address.</p></section>
+      <section><h2>Pause or reconnect</h2><p>Opening a menu leaves the battle running. Press <kbd>Space</kbd> to request a pause. A majority must agree. Guests can choose <strong>Reconnect</strong> after a disconnect.</p></section>
+    </div>
+  </article>${pager("/guide/", "First battle", "/game-modes/", "How to win")}`)
 
 function fieldImage(chapter: Chapter) {
   const wide = chapter.id === "movement" || chapter.id === "buildings"
   const prices = chapter.id === "recruitment" || chapter.id === "outposts"
-  return `<picture${prices ? " data-prices" : ""}><source type="image/avif" srcset="/media/field/${chapter.id}.avif">
-    <img width="${wide ? 1920 : 1440}" height="${wide ? 1080 : 900}" src="/media/field/${chapter.id}.webp" alt="${chapter.scene}">
+  return `<picture${prices ? " data-prices" : ""}><source type="image/avif" srcset="${asset(`media/field/${chapter.id}.avif`)}">
+    <img width="${wide ? 1920 : 1440}" height="${wide ? 1080 : 900}" src="${asset(`media/field/${chapter.id}.webp`)}" alt="${chapter.scene}">
   </picture>`
 }
 
@@ -172,7 +177,7 @@ function zoom(image: string, label: string) {
 function entry(id: SystemId) {
   const chapter: Chapter = systems.find(s => s.id === id)!
   return `<a href="/systems/${id}/">
-    <img width="120" height="75" src="/media/field/${id}-thumb.webp" alt="">
+    <img width="120" height="75" loading="lazy" src="${asset(`media/field/${id}-thumb.webp`)}" alt="">
     <span><strong>${chapter.title}</strong><small>${stripTags(chapter.intro)}</small></span>${icon("right")}
   </a>`
 }
@@ -196,14 +201,15 @@ render("/guide/", guide.title, guide.intro, `
   <article class="lesson">
     <h1>Your first minute</h1>
     <p class="lead">${guide.intro}</p>
-    <div class="exercise" data-opening='${JSON.stringify(opening)}'>
+    <noscript><p>The interactive exercise needs JavaScript. <a href="#instructions">Read the first orders</a> or <a href="/systems/logistics/">check delivery times</a>.</p></noscript>
+    <div class="exercise" id="delivery" data-opening='${JSON.stringify(opening)}'>
       <div class="board">
         <div class="map">
           ${mapPicture}
           <svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
             <line x1="${home.x}" y1="${height-home.y}" x2="${firstX}" y2="${height-firstY}" vector-effect="non-scaling-stroke"/>
           </svg>
-          ${towns.map(([name,x,y],i) => `<button style="left:${100*x/width}%;top:${100*(height-y)/height}%" data-town="${name}" data-x="${x}" data-y="${height-y}" aria-label="${name}" title="${name}" aria-pressed="${i===0}"></button>`).join("")}
+          ${towns.map(([name,x,y],i) => `<button style="left:${100*x/width}%;top:${100*(height-y)/height}%" data-town="${name}" data-x="${x}" data-y="${height-y}" aria-label="${name}" title="${name}" aria-pressed="${i===0}"><span>${name}</span></button>`).join("")}
         </div>
         <div class="allocation" hidden>
           ${fieldImage(systems.find(s=>s.id==="logistics")!)}
@@ -248,19 +254,17 @@ render("/guide/", guide.title, guide.intro, `
       </div>
     </div>
   </article>
-  <section class="basics"><div><h2>How to play</h2></div>
+  <section class="basics" id="instructions"><div><h2>How to play</h2></div>
     <div class="start"><div class="notes">${notes(guide)}</div>${fieldImage(guide)}</div></section>
   ${pager("/", "Overview", "/game-modes/", "How to win")}`)
 
 function spread(chapter: Chapter, extra: string, footer: string) {
-  const demo = demonstrations.find(([, , id]) => id === chapter.id)
   const prefix = chapter === modes ? "/" : "/systems/"
   render(`${prefix}${chapter.id}/`, chapter.title, chapter.intro, `
     <article class="spread">
       <div class="chapter">
         <h1>${chapter.title}</h1>
         <p class="lead">${chapter.intro}</p>
-        ${demo ? `<a class="return-ai" href="/#${demo[0]}">${icon("left")} AI in action · ${demo[1]}</a>` : ""}
         <div class="notes">${notes(chapter)}</div>
       </div>
       <div class="illustration">
@@ -301,7 +305,7 @@ spread(modes, `
   <section class="score">
     <h2>One minute of Town Control</h2>
     <p>You hold two towns and your rival holds two. What happens at Salt Market?</p>
-    <div><span>Blue</span><meter aria-label="Blue points" min="0" max="300" value="180"></meter><b>+180</b></div>
+    <div><span>You</span><meter aria-label="Your points" min="0" max="300" value="180"></meter><b>+180</b></div>
     <div><span>Rival</span><meter aria-label="Rival points" min="0" max="300" value="120"></meter><b>+120</b></div>
     ${choice("Your third town", [
       ["Lead 2–1", "You hold the bazaar and caravanserai. A fight on the fourth street leaves your lead intact. You gain 60 points on your rival."],
@@ -324,10 +328,9 @@ for (const chapter of systems) {
 
 const systemsIntro = "Follow <a href='/systems/orders/'>an order</a> from your map to the people in the field, or see how <a href='/systems/logistics/'>a delivery</a> changes what you can build."
 render("/systems/", "Systems", systemsIntro, `
-  <div class="directory"><h1>Systems</h1>
+  <div class="directory"><h1>Field guide</h1>
     <p class="lead">${systemsIntro}</p>
     <nav class="topics" aria-label="Explore systems">
-      <a href="/#ai">AI in action ${icon("next")}</a>
       ${groups.map(([title],i)=>`<a href="#topic-${i}">${title}</a>`).join("")}
     </nav>
     ${groups.map(([title, ids],i)=>`<div id="topic-${i}">${links(title,ids)}</div>`).join("")}
@@ -339,24 +342,25 @@ render("/districts/", redSalt.name, redSalt.description, `
       <h1>${redSalt.name}</h1>
       <p class="lead">${redSalt.description}</p>
       <div class="notes">
-        <section><h2>Starting bases</h2><p>In solo play you start at FOB Alder in the southwest. FOB Thorn is in the northeast.</p></section>
-        <section><h2>Five towns</h2><p>Each has four blocks. Select two squads and right-click a town beside the score to spread them across its streets. Left-click to look there.</p></section>
+        <section><h2>Starting positions</h2><p>FOB Alder is in the southwest and FOB Thorn in the northeast. In Breakthrough, Alder’s three squads start near Salt Market.</p></section>
+        <section><h2>Salt Market</h2><p>Troops can enter 88 buildings within 135 m of the market centre. Check the block boundaries on the map before choosing a garrison.</p></section>
+        <section><h2>Five towns</h2><p>Each has four blocks. In Town Control, select two squads and right-click a town beside the score to spread them across its streets. Left-click to look there.</p></section>
       </div>
     </div>
     <div class="illustration">${zoom(mapPicture, "Red Salt map")}</div>
   </article>${pager("/systems/", "All systems", "/guide/", "Your first minute")}`)
 
-render("/brand/", "Brand kit", "Siltline logos, colors and cover artwork.", `
+render("/brand/", "Brand kit", "Download the Holdfast crest, wordmark, icons and Red Salt cover.", `
   <div class="directory brand">
-    <h1>Brand kit</h1>
-    <img class="banner" src="/brand/cover.jpg" width="1200" height="630" alt="Siltline cover artwork at dawn">
-    <div class="swatches">${["#FFBE58","#F7F3E7","#85CEEA","#25323A","#0F181D"].map(color => `<span style="--sample:${color}">${color}</span>`).join("")}</div>
-    <div class="downloads"><a class="band" href="/brand/siltline.zip" download>Download brand kit ${icon("download")}</a>
-      <span>Barlow Semi Condensed · Medium / Bold</span></div>
+    <div class="downloads"><h1>Brand kit</h1><a class="band" href="${brand["holdfast-brand.zip"]}" download>Download all ${icon("download")}</a></div>
+    <a class="banner" href="${brand["cover.jpg"]}" download><img src="${brand["cover.jpg"]}" width="1280" height="640" alt="Download the Holdfast cover for Red Salt, 1280 × 640 JPEG"></a>
     <div class="marks">
-      ${[["insignia.svg","Insignia"], ["wordmark.svg","Wordmark"], ["icon-512.png","App icon"]].map(([file, label]) =>
-        `<a href="/brand/${file}" download><span><img src="/brand/${file}" alt=""></span>${label} · ${file.split(".")[1].toUpperCase()} ${icon("download")}</a>`).join("")}
+      ${[["insignia.svg","Crest · SVG"], ["wordmark.svg","Wordmark · SVG"], ["icon-512.png","Icon · 512 px"], ["icon-180.png","Icon · 180 px"]].map(([file, label]) =>
+        `<a href="${brand[file]}" download><span><img src="${brand[file]}" alt=""></span>${label} ${icon("download")}</a>`).join("")}
     </div>
+    <h2>Interface colours</h2>
+    <div class="swatches">${["#181613","#F7F3E7","#BEB5A4","#FFBE58","#FF923F","#62E1CD","#FF8388","#897964"].map(color => `<span style="--sample:${color}">${color}</span>`).join("")}</div>
+    <p>Barlow Semi Condensed · Medium and Bold · <a href="/media/OFL.txt">Font licence</a></p>
   </div>`)
 
 render("/404.html","Page not found","We couldn’t find the page you were looking for.",`

@@ -1,24 +1,20 @@
-# HOLDFAST / 2027
+# Holdfast
 
-**Build a company from one field base. Give orders to groups; let people handle the details.**
+[Player manual](MANUAL.md) · [Development](docs/DEVELOPMENT.md)
 
-You begin at FOB Alder with one engineering crew and one excavator.
-Town Control also gives you an infantry squad. The field
-belongs to you before any story objective starts. The scheduled delivery truck
-is the only thing with a standing travel assignment. Nobody recruits, builds,
-or decides to cross the district on the player's behalf.
+## Command on Red Salt
 
-The first meaningful choice is whether to spend the arrivals on a squad,
-specialists, a vehicle or another base. Every new base gives the whole company
-more capacity. Better communications reach everyone automatically as the
-network grows. No individual upgrade shopping and no compulsory countdown.
+In Town Control you start with a forward operating base, two six-person
+infantry squads, a loaded supply truck and an excavator. The first delivery can staff
+a third squad. Spend two people on a bunkhouse and that squad must wait.
+The nearest idle excavator digs while the infantry keep moving. A radio
+order can call soldiers back to help at the trench.
 
-Once you opt into Low Water, you ask a squad to bring two stranded crews
-home. A voice reports that one person has fallen behind. The last report
-from the mill is already old. You can wait, send help, or change the assignment. What
-you cannot do is pause, zoom in and discover everything the opposing commander knows.
-After the operation you should be able to reconstruct what *actually* happened, what
-each commander thought had happened, and why those accounts diverged.
+The player chooses what the company should do. Each person chooses how
+to get there, what they can see and when a teammate needs help. The
+interface must show the difference between an order leaving headquarters,
+a squad carrying it out and a report arriving back. Players should be
+able to explain a lost street even when the last report was wrong.
 
 ## The experience
 
@@ -32,42 +28,34 @@ each commander thought had happened, and why those accounts diverged.
 - **Information has provenance.** A report has a source, an observation time and a
   receipt time. A stale report is still useful history. It is never a live tracking
   device. A newer sighting cannot be overwritten by an old message arriving late.
-- **One world, two accounts.** A commander can know the landscape, its own operation
+- **Each army has its own account.** A commander can know the landscape, its own operation
   brief and reports delivered to its staff. An opponent changing position out of
   contact must not change the commander's decision. Both sides live with mistakes.
 - **Consequence over spectacle.** The ground remembers excavation and construction.
   The company remembers absences, fatigue and unfinished work. Success is measured in
   completed assignments and people returned, not accumulated kills or coloured circles.
 
-## Optional operation: Low Water
+## One district, four objectives
 
-Alder Reach, a fictional farming district, late summer 2027. Two work parties have missed
-their return window. The relief company must reach them and bring them back before
-the road closes. The resident force has orders to keep the district under its control.
-The two locations are part of the initial brief, not a live feed of anyone's location.
+[Red Salt](MANUAL.md#finding-your-way-across-red-salt) puts competing demands
+on the same roads, buildings and people. In Town Control, a third squad
+can break a street tie. In Conquest that squad could defend headquarters
+while a forward base keeps recruitment going. In Holdout the player must
+decide when a supply truck can leave its route to evacuate people from
+West Wells. In Breakthrough a squad holding a route open may be the only
+one available to reinforce the crossing.
 
-The mission clock begins only after an explicit launch from the briefing.
-Keep pause with planning and time acceleration: the player
-is responsible for the quality of decisions, not how quickly they can click.
-
-| | Relief company | Resident command |
-|---|---|---|
-| Priority | Find both parties and return them to camp | Maintain presence until the window closes |
-| Character | Mobile, specialist-heavy, limited materiel | Local, patient, reluctant to abandon responsibilities |
-| Initiative | A group can finish a rescue without constant input | Groups continue assigned duties when reports go quiet |
-| Friction | Balancing welfare, engineering work and communications | Committing scarce staff to uncertain reports |
-| Difficulty lever | Starting condition, time, equipment and staff experience | Quality of judgment and organization, never access to hidden state |
-
-An example of the intended tension: a party has started home, but its escort is
-still regrouping. An engineer has nearly finished a shelter. Do you interrupt the
-work? An order revoking an assignment also has to travel. A good interface makes
-this uncertainty intelligible without giving away the answer.
+A player may inspect any known destination without changing a unit’s orders.
+Keep urgent reports and their ages visible. Show what each action will cost,
+why a command is blocked and what would make it available. Keep the action
+on the object it affects. The camera, minimap and reports must use the
+same names for the same places.
 
 ## The field should explain the game
 
 Watch a section with the interface hidden. It should still be possible to tell when
 somebody is struggling, why the others have slowed, what is being built, and whether
-the yard has received a delivery. Use the following tests for new features:
+the yard has received a delivery. Check each new feature against these decisions.
 
 - **A person can interrupt the plan.** Someone who falls behind is a person another
   member can go back for. Assistance takes the helper out of formation. A medic is
@@ -80,8 +68,8 @@ the yard has received a delivery. Use the following tests for new features:
   change the available shelter and access.
 - **The economy is something you can follow.** Start at the people unloading a truck
   and trace the delivery back to the yard. If the vehicle never arrives, the post
-  should not receive a free shipment. Construction advances through real labour.
-- **Delay belongs in information, not animation.** Known friendly bodies move smoothly.
+  should not receive a free shipment. Construction costs and time should be visible at the site.
+- **Make delays legible.** Known friendly bodies move smoothly.
   Headquarters records, opposing sightings and acknowledgements can fall behind.
   A slow radio must never look like a low frame rate.
 
@@ -102,24 +90,24 @@ doesn't return should change what the next morning feels like.
    job, seek shelter, tend a casualty or regroup while waiting for the next order.
 4. **Communications.** Orders, acknowledgements and observations are timestamped.
    Equipment, staff condition, separation, service availability and competing messages
-   affect delivery. Upgrades improve service; they cannot create information.
+   affect delivery. Upgrades can speed delivery of existing reports.
 5. **Command.** Human and computer commanders work from their own records. The
    computer commander has priorities, a working plan and reasons for revising it.
    Its interface must not take a world object, list of opposing units or live enemy
    objective state. The map, tooltips, particles and audio obey the same boundary.
-6. **Debrief.** On completion only, allow a synchronized replay of the world, the
-   two command pictures and a selected person's account. It should explain a defeat
+6. **Future debrief.** After a battle, a synchronized replay should compare the world, the
+   separate command pictures and a selected person's account. It should explain a defeat
    better than a scoreboard could.
 
 ## Roles and progression
 
-Line personnel, scouts, engineers, medics and machine gunners share the same human model.
+Infantry, marksmen, mortar crews, medics and machine gunners share the same human model.
 Their differences come from training, responsibilities, equipment and team composition.
 Add leaders, radio operators, drivers, crews, mechanics, supply personnel and relief
 specialists as the underlying responsibilities become playable. A vehicle should
 eventually be a place people occupy rather than a separate kind of person.
 
-Armoured transport, excavators and supply trucks should change what the company
+Armoured transports, ambulances and supply trucks should change what the company
 can accomplish, what it costs and what gets reported. Vehicles need available
 crews, work sites need labour. No free stream of replacement
 troops. Progression should provide better organization, communications, transport,
@@ -131,10 +119,9 @@ recovery and construction options, with limited capacity to take all of them.
   irregular silhouettes, quiet identifying patches, dust and material wear. Remove
   oversized logos, turquoise paint, exaggerated helmets and toy-like faction colours.
 - Ground every scene in a lived-in place. Follow the drainage of the land, vehicle
-  tracks, orchard rows, utility buildings, weathered timber, changing soil and scattered
-  possessions. Use restrained daylight and atmospheric depth, not a board-game palette.
-- Let the player read the scene at three scales: a command map, the group in its
-  surroundings, and a close human view. At distance each group must have an
+  tracks, market awnings, courtyards, salt flats, changing soil and scattered
+  possessions. Use restrained daylight and atmospheric depth.
+- Let the player read the scene on the command map, at group scale and up close. At distance each group must have an
   identifiable symbol, unique name, activity and destination. The map should
   help a player answer "who is going where?" in one glance.
   Avoid permanent health bars, score ribbons and floating icons over every person.
@@ -142,25 +129,14 @@ recovery and construction options, with limited capacity to take all of them.
   Give interrupted work, injuries, help and acknowledgement distinct cues. Provide
   reduced motion, UI scaling, remappable controls and redundant shape/text cues.
 
-## Scope gates
+## What to preserve as the game grows
 
-**First playable:** one relief mission, two private command pictures, one opposing
-general, individual movement and condition, delayed dispatches, a communications
-choice, persistent excavation, support sites and a legible end state. Prove that an
-unseen change cannot affect the opposing plan and that a delayed report can mislead
-both sides. No claim of simulating real-world equipment.
-
-**Next playable:** named leaders and succession, crew seats, actual boarding and
-transport, group-local conversations, disconnected groups with standing orders,
-partial and contradictory reports, an after-action timeline and saves. Make the
-resident side independently playable with its own brief, tools and outcomes.
-
-**Campaign:** persistent personnel histories, replacements, changing weather and
-ground conditions, a linked set of original districts and consequences that carry
-between days. Add scenarios about evacuation, restoring access, resupply and withdrawal.
-
-**Only after the single-player loop works:** profile larger companies, separate
-high-frequency simulation work from presentation, and consider cooperative command
-and multiplayer. Each participant must receive only their own authorized picture.
-No network work, giant tech tree or thousand-person performance promise is a
-prerequisite for making one difficult decision feel real.
+- **Current battles.** Keep all three factions playable in solo and LAN.
+  Two to four players can share an army or compete. Every commander must
+  work from public objectives and reports available to that army.
+- **Future work.** Explore named leaders, group-local conversations,
+  contradictory reports, an after-action timeline and saved games. Check
+  whether each addition helps a player understand a choice or a consequence.
+- **Campaign direction.** Persistent personnel histories, changing weather
+  and damaged roads could link future operations. The loss of a truck or
+  the return of a veteran should change the next day’s decisions.

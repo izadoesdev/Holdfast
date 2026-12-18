@@ -2,6 +2,7 @@ const menuButton = document.querySelector<HTMLButtonElement>("#toggle")!
 const header = document.querySelector("header")!
 function menu(open: boolean) {
   menuButton.setAttribute("aria-expanded", String(open))
+  if (open) header.querySelector<HTMLAnchorElement>("#menu a")!.focus()
 }
 
 menuButton.addEventListener("click", () => menu(menuButton.getAttribute("aria-expanded") !== "true"))
@@ -37,7 +38,7 @@ for (const image of document.querySelectorAll<HTMLImageElement>("picture img")) 
 
 const sound = document.querySelector<HTMLButtonElement>("#sound")!
 const ambience = document.querySelector<HTMLAudioElement>("header audio")!
-const sample = document.querySelector<HTMLMediaElement>("main audio, dialog video")
+const sample = document.querySelector<HTMLAudioElement>("main audio")
 sample?.addEventListener("play", () => ambience.pause())
 sample?.addEventListener("pause", () => {
   if (enabled && !document.hidden) playAmbience()
@@ -102,55 +103,15 @@ document.addEventListener("visibilitychange", () => {
 
 const dialog = document.querySelector("dialog")
 if (dialog) {
-  const video = dialog.querySelector("video")
-  const videoError = () => {
-    if (!video) return
-    video.hidden = true
-    dialog.querySelector<HTMLElement>(".fallback")!.hidden = false
-  }
-  video?.addEventListener("error", videoError)
-  function playFilm(player: HTMLVideoElement) {
-    if (player.error) player.load()
-    player.hidden = false
-    dialog!.querySelector<HTMLElement>(".fallback")!.hidden = true
-    player.play().catch(error => {
-      if (error.name === "NotSupportedError" && player.error) videoError()
-    })
-  }
-  const films = dialog.querySelectorAll<HTMLButtonElement>("[data-film]")
-  for (const button of films) {
-    button.addEventListener("click", () => {
-      if (!video) return
-      if (button.getAttribute("aria-pressed") !== "true") {
-        for (const film of films) film.setAttribute("aria-pressed", String(film === button))
-        video.poster = button.dataset.poster!
-        video.setAttribute("aria-label", button.textContent!)
-        dialog.querySelector("#film")!.textContent = button.dataset.description!
-        video.querySelector("track")!.src = button.dataset.captions!
-        video.src = button.dataset.film!
-      }
-      playFilm(video)
-    })
-  }
-  document.querySelector(".zoom, #watch")!.addEventListener("click", () => {
+  document.querySelector(".zoom")!.addEventListener("click", () => {
     dialog.showModal()
-    if (!video) {
-      const detail = dialog.querySelector(".detail")!
-      // On narrow screens the price panel sits outside a centered crop.
-      detail.scrollLeft = (detail.scrollWidth - detail.clientWidth) * (detail.querySelector("[data-prices]") ? 1 : 0.5)
-      return
-    }
-    playFilm(video)
+    const detail = dialog.querySelector(".detail")!
+    // On narrow screens the price panel sits outside a centered crop.
+    detail.scrollLeft = (detail.scrollWidth - detail.clientWidth) * (detail.querySelector("[data-prices]") ? 1 : 0.5)
   })
   dialog.querySelector(".close")!.addEventListener("click", () => dialog.close())
   dialog.addEventListener("click", event => {
     if (event.target === dialog) dialog.close()
-  })
-  dialog.addEventListener("close", () => {
-    if (video) {
-      video.pause()
-      video.currentTime = 0
-    }
   })
 }
 
@@ -165,21 +126,6 @@ if (options) options.addEventListener("change", event => {
     meter.nextElementSibling!.textContent = "+" + meter.value
   }
 })
-
-const hero = document.querySelector(".hero")
-if (hero) {
-  new IntersectionObserver(([entry]) => {
-    hero.classList.toggle("away", !entry.isIntersecting)
-  }).observe(hero)
-  const particles = hero.querySelector(".weather")!
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    for (let i = 0; i < 62; i++) {
-      const mote = document.createElement("i")
-      mote.style.cssText = `left:${Math.random()*100}%;top:${Math.random()*100}%;--size:${Math.random()*2.5+1}px;--speed:${Math.random()*6+4}s;--offset:-${Math.random()*10}s`
-      particles.append(mote)
-    }
-  }
-}
 
 // A worked example of Town Control with standard deliveries on Red Salt.
 function walkthrough(lesson: Element) {
@@ -240,6 +186,8 @@ function walkthrough(lesson: Element) {
     }
   }
 
+  if (location.hash === "#delivery") advance(1)
+
   lesson.addEventListener("click", event => {
     const action = event.target instanceof Element && event.target.closest("button")?.dataset.action
     switch (action) {
@@ -264,107 +212,3 @@ function walkthrough(lesson: Element) {
 
 const exercise = document.querySelector(".exercise")
 if (exercise) walkthrough(exercise)
-
-for (const group of document.querySelectorAll("#ai [role=group]")) {
-  const buttons = group.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")
-  for (const button of buttons) {
-    button.addEventListener("click", () => {
-      for (const option of buttons) {
-        const selected = option === button
-        option.setAttribute("aria-pressed", String(selected))
-        document.getElementById(option.getAttribute("aria-controls")!)!.hidden = !selected
-      }
-    })
-  }
-}
-
-const roster = document.querySelector(".cast")
-if (roster) {
-  const inspecting = document.getElementById("profiles")!
-  const names = roster.querySelectorAll<HTMLButtonElement>("[data-name]")
-  const switchMode = () => {
-    const example = inspecting.hidden === true
-    roster.querySelector<HTMLElement>(".profiles")!.hidden = example
-    roster.querySelector<HTMLElement>(".volunteers")!.hidden = !example
-    const selected = roster.querySelector<HTMLElement>("[data-helper][aria-pressed=true]")!
-    for (const name of names) {
-      name.disabled = example
-      name.classList.toggle("volunteer", example && name.dataset.name === selected.dataset.helper)
-    }
-  }
-  document.querySelector(".toggle-mode")!.addEventListener("click", switchMode)
-  roster.querySelector(".views")!.addEventListener("click", switchMode)
-}
-
-// Silent game captures run once when in view. Keep explicit pauses across scrolls.
-function recording(frame: Element) {
-  const movie = frame.querySelector("video")!
-  const control = frame.querySelector<HTMLButtonElement>(".playback")!
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)")
-  let paused = false
-  let visible = false
-  function update() {
-    control.classList.toggle("playing", !movie.paused)
-    control.setAttribute("aria-label", movie.error ? "Retry clip" : movie.ended ? "Replay clip" : movie.paused ? "Play clip" : "Pause clip")
-  }
-  function play() {
-    movie.play().catch(update)
-  }
-  function sync() {
-    if (!visible || document.hidden || dialog?.open) movie.pause()
-    else if (!paused && !reduced.matches && !movie.ended && !movie.error) play()
-  }
-  for (const event of ["play", "pause", "ended", "error"]) movie.addEventListener(event, update)
-  control.addEventListener("click", () => {
-    paused = !movie.paused && !movie.error
-    if (paused) movie.pause()
-    else {
-      if (movie.error) movie.load()
-      play()
-    }
-  })
-  reduced.addEventListener("change", () => reduced.matches ? movie.pause() : sync())
-  document.addEventListener("visibilitychange", sync)
-  dialog?.addEventListener("toggle", sync)
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting && entry.intersectionRatio >= .25
-    sync()
-  }, {threshold: .25}).observe(frame)
-}
-for (const frame of document.querySelectorAll(".recording")) recording(frame)
-
-const minutes = document.querySelector<HTMLInputElement>("#elapsed")
-if (minutes) {
-  const time = minutes.closest<HTMLElement>(".memory-panel")!
-  const influence = time.querySelector("output")!
-  // Staff.Record discounts an outcome over ten minutes. The strip has one frame per minute.
-  const showMinute = () => {
-    const value = minutes.valueAsNumber
-    time.style.setProperty("--minute", String(value))
-    influence.value = (100 - value * 10) + "%"
-    const when = value === 0 ? "Now" : value + (value === 1 ? " minute later" : " minutes later")
-    minutes.setAttribute("aria-valuetext", when + ", " + influence.value + " influence remaining")
-  }
-  minutes.addEventListener("input", showMinute)
-  showMinute()
-}
-
-const chapters = document.querySelector<HTMLElement>(".chapters")
-if (chapters) {
-  const sections = document.querySelectorAll<HTMLElement>("#ai section")
-  const links = chapters.querySelectorAll('a[href^="#"]:not([href="#main"])')
-  const visible = new Set<Element>()
-  const observer = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) visible.add(entry.target)
-      else visible.delete(entry.target)
-    }
-    const active = [...sections].find(section => visible.has(section))
-    if (!active) return
-    for (const link of links) {
-      if (link.getAttribute("href") === "#" + active.id) link.setAttribute("aria-current","location")
-      else link.removeAttribute("aria-current")
-    }
-  }, {rootMargin:"-20% 0px -40% 0px"})
-  for (const section of sections) observer.observe(section)
-}

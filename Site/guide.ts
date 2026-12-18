@@ -1,4 +1,4 @@
-export const pitch = "Capture and hold towns on Red Salt. Every soldier has a personality, and in modes like Conquest, the rival AI remembers its mistakes."
+export const pitch = "Take streets, dig trenches and keep squads supplied in solo RTS battles or LAN with up to four players."
 
 export const redSalt = {
   id: "red-salt", name: "Red Salt", season: "High Desert",
@@ -40,13 +40,13 @@ export const guide: Chapter = {
 
 export const modes: Chapter = {
   id: "game-modes", title: "Game modes",
-  scene: "New battle with Red Salt, four victory conditions and three factions.",
+  scene: "Red Salt setup showing the four modes and the orders for taking separate town blocks.",
   intro: "Choose between four victory conditions before you deploy.",
   notes: [
     ["Town Control", "Each town has four blocks. Hold at least two and lead the town to earn one point per second. Reach the goal with a lead to win. The default is 4,500."],
     ["Conquest", "Take the enemy headquarters. If yours falls, another base gives you 90 seconds to retake it. The last army in command wins."],
-    ["Holdout", "Stop a free supply truck and a guard on foot in West Wells. Bring two of the three groups home to Alder. Thorn can intercept them on the road."],
-    ["Breakthrough", "Hold a block in Quarry, Salt Market or Kilns. Get two squads on foot into East Gate’s eastern streets while that route is open. Thorn can cut the route or stop the crossing."],
+    ["Holdout", "Stop a regular supply truck and a fit guard on foot in West Wells. Clear the truck’s route, passengers and boarding orders. After the pickup report, stop within 20 m of FOB Alder. Bring home two groups out of three. Thorn can intercept them."],
+    ["Breakthrough", "Hold a block in Quarry, Salt Market or Kilns. Get two squads into East Gate’s eastern streets while the route is open. Each needs two fit soldiers on foot there at the same time. Thorn can cut the route or stop the crossing."],
   ],
 }
 
@@ -58,12 +58,13 @@ export const systems = [
     notes: [
       ["Selecting units", "Click one unit in a mixed selection to pick it alone. <kbd>Tab</kbd> selects mobile units without posted or reserved duties. Click a portrait to inspect, press <kbd>I</kbd> to follow or <kbd>F</kbd> to return."],
       ["Squad orders", "Choose Suppress or a stance on the squad card. Auto lets soldiers choose their own stance. <kbd>X</kbd> holds position, while <kbd>/</kbd> holds fire."],
+      ["Mortar orders", "Choose Pick target and click the field or map. The crew aims at your mark even if the enemy moves. Without an observer the rounds spread farther apart. Find target stays available until the last shell lands or you issue another order."],
       ["Seen and heard", "Click a portrait to see when that person last saw something and when they heard about it. Another squad can confirm a report only if it recently saw the same person or vehicle."],
       ["What reaches your map", "A squad report can include older check-ins from individual people. A late sighting can’t overwrite a newer one."],
       ["Acknowledgment", "Group orders appear gold until acknowledged. Press <kbd>L</kbd> to open the radio log."],
       ["Command map", "Press <kbd>M</kbd> to view the latest reports. Old sightings stay where reported, become question marks and eventually disappear."],
       ["When the radio fails", "A runner can carry an outpost’s stock report back on foot."],
-      ["After the battle", "Compare the reports each commander received in the two radio logs."],
+      ["After the battle", "Compare the reports each commander received in the radio logs."],
     ],
   },
   {
@@ -112,7 +113,7 @@ export const systems = [
       ["Facing and fit", "Drag to face a building. Use <kbd>Q</kbd> or <kbd>E</kbd> to turn, <kbd>R</kbd> for a quarter turn and <kbd>V</kbd> for free placement. Use <kbd>C</kbd> for the suggested site or turn on Fit nearby."],
       ["Draw a trench", "Press <kbd>T</kbd> and drag over clear ground. As drawn follows your hand. Straight joins the ends. Zigzag adds bends. Release on green."],
       ["Adjust the line", "You can also click both ends. In As drawn, <kbd>V</kbd> pins a bend and <kbd>Backspace</kbd> or Undo point removes one. Repeat or <kbd>Shift</kbd> chains clicked ends. Cancel, <kbd>Esc</kbd> or right-click exits."],
-      ["Taking cover", "Dig in on the squad card places a short trench with one click. To use a finished trench, choose Occupy or right-click it with infantry selected."],
+      ["Taking cover", "Choose Dig in on the squad card, then click the ground for a short trench or drag to draw one. To use a finished trench, choose Occupy or right-click it with infantry selected."],
       ["Cancel work", "Leave placement and point at unfinished work. Press <kbd>Delete</kbd> or <kbd>Backspace</kbd> to cancel it."],
       ["Move on", "Place trenches, defences and forward bases in a base area or within 30 m of a unit. It can leave once you place the order. Keep control of buildings during repairs or conversions. After 30 seconds of interrupted work, unused supplies return automatically."],
       ["Infantry help", "Select any infantry squad and right-click an unfinished job. Each soldier at work adds 10% speed, up to 60%. Work stops if the excavator leaves."],
@@ -129,7 +130,7 @@ export const systems = [
     notes: [
       ["Building services", "Click a building to fit a medbay, supply depot, radio station or bunkhouse. Each needs one person and half the usual supplies, rounded up. A collapse cancels work and redirects people on the way."],
       ["Structural damage", "As condition falls below 75%, 50% and 25%, positions nearest the original damage close and their occupants move out."],
-      ["Repairs", "Click a building for Fortify or Repair and fortify, both 35 supplies. <kbd>Alt</kbd>+right-click fortifies directly. To occupy it with infantry, choose Send inside or right-click."],
+      ["Repairs", "Click a building for Fortify or Repair and fortify, both 35 supplies. Deselect all mortars before using <kbd>Alt</kbd>+right-click to fortify. Any selected mortar turns the shortcut into a fire order. To occupy it with infantry, choose Send inside or right-click."],
     ],
   },
   {
@@ -189,7 +190,7 @@ export const systems = [
       ["Shared rules", "The rival commander pays the same prices and receives deliveries on the same schedule."],
       ["Town Control", "The commander spreads squads across streets, arranges relief and sends a third squad to break a tie."],
       ["Difficulty", "Easy, Regular and Veteran change how quickly the commander reacts and how often it reviews its plans."],
-      ["Limited information", "Like you, the rival makes decisions from its own reports and public objectives. Compare both sides’ last seven dispatches after a battle."],
+      ["Limited information", "Like you, the rival makes decisions from its own reports and public objectives. Compare each army’s last seven dispatches after a battle."],
       ["Past results", "In base modes, up to 24 outcomes shape the rival’s decisions near each objective. Failures carry more weight than successes and their influence fades over ten game minutes."],
     ],
   },

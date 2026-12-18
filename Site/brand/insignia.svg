@@ -1,4 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 108" fill="#ffbe58">
-  <title>Siltline</title>
-  <path d="M0 24 50 0l50 24V36H78L50 22 12 41H0ZM0 48h41l18-7h41v19H59l-18 7H0ZM0 72h22l28 14 38-19h12v17l-50 24L0 84Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Holdfast</title>
+  <path fill="#081B21" d="M0 0h1024v1024H0z"/>
+  <g fill="#FFF8E9">
+    <polygon points="231,130 292,130 292,203 347,203 347,130 408,130 408,720 231,632"/>
+    <polygon points="792,130 731,130 731,203 676,203 676,130 615,130 615,720 792,632"/>
+    <rect x="408" y="370" width="208" height="142"/>
+  </g>
+  <g fill="#FF923F">
+    <polygon points="102,331 187,289 187,610 102,568"/>
+    <polygon points="921,331 836,289 836,610 921,568"/>
+    <ellipse cx="511.5" cy="243.5" rx="69.0" ry="69.0"/>
+  </g>
+  <g fill="#62E1CD">
+    <polygon points="102,620 512,823 921,620 921,714 512,917 102,714"/>
+  </g>
 </svg>
