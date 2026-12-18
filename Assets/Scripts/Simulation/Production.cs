@@ -175,6 +175,10 @@ namespace Siltline
             return true;
         }
 
+        // Housing needs an excavator. Allow one paid replacement even if housing was lost.
+        internal bool ReplacesExcavator(Force f,Role role,bool dispatch=false) =>
+            role==Role.Mole && !HasExcavator(f) && (dispatch || !f.Queue.Exists(job=>job.Role==Role.Mole));
+
         internal OrderCheck CheckRecruit(Force f,Role role,bool fleet,Site post,
             out (Site source,bool waiting,int cost,int staff) order)
         {
@@ -198,10 +202,11 @@ namespace Siltline
             var profile=Profile.Roster[(int)role];
             order=(source,depth>0,fleet?TruckPrice(f):profile.Cost,fleet?3:profile.Personnel);
             if (depth>=Production.QueueLimit) return new OrderCheck(post!=null ? "FOB queue full" : source.Name+" queue full");
-            if (!fleet && f.Count+f.Reserved>=f.Slots)
-                return new OrderCheck(post!=null ? "Needs a unit slot" : "Build a forward base or bunkhouse for more units");
+            if (!fleet && f.Count+f.Reserved>=f.Slots && !ReplacesExcavator(f,role))
+                return new OrderCheck(post!=null ? "Needs a unit slot" :
+                    $"Build a bunkhouse for {f.SiteSlots(Works.Bunkhouse)} more slots");
             // Only convoy orders report a supply shortage before a personnel shortage.
-            if (fleet && f.Supplies<order.cost) return new OrderCheck("Insufficient supplies",MissingResource.Supplies);
+            if (fleet) return OrderCheck.Cost(f,order.cost,order.staff);
             var staffing=OrderCheck.Cost(f,0,order.staff);
             return staffing.Success ? OrderCheck.Cost(f,order.cost) : staffing;
         }
@@ -306,7 +311,7 @@ namespace Siltline
                 }
                 else
                 {
-                    bool needsSlot=f.Count>=f.Slots;
+                    bool needsSlot=f.Count>=f.Slots && !ReplacesExcavator(f,item.Role,dispatch:true);
                     if (needsSlot || !TryExit(f,item,out var leg))
                     {
                         item.NeedsSlot=needsSlot;

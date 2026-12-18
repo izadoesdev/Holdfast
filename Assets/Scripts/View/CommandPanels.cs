@@ -886,6 +886,8 @@ namespace Siltline
             string name=fleet?"Convoy truck":f.UnitName(unit);
             queued.TryGetValue((unit,fleet),out var entry);
             var last=entry.last;
+            bool replacement=full && Game.ReplacesExcavator(f,role);
+            if (replacement) full=false;
             var (check,source,depth,price,staff,complete)=RecruitQuote(unit,full,fleet,last!=null);
             bool reserved=last!=null && fleet;
             int seconds=fleet?Production.ConvoySeconds:Skirmish.Duration(role);
@@ -900,7 +902,7 @@ namespace Siltline
                 string action=check.Error ??
                     (fleet ? "Click to upgrade the convoy" : Join("Click to queue at ",source.Name));
                 string extra=last!=null ? Join("Right-click refunds last at ",BaseLabel(last.Source)," · ",RefundAmount(last)) :
-                    fleet ? "Uses no unit slot" : "Uses 1 unit slot";
+                    fleet ? "Uses no unit slot" : replacement ? "One replacement allowed at capacity" : "Uses 1 unit slot";
                 OrderHelp(name,schedule,description,action,extra,blocked);
             }
             // The card quotes the next click. Existing work keeps its own clock,

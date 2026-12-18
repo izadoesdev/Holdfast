@@ -268,6 +268,8 @@ The nearest idle excavator comes to build, or select a specific machine first.
 Right-click unfinished work with infantry to help. Each soldier at the site
 adds 10% speed up to 60%. Work pauses if the excavator leaves. A replacement
 costs 100 supplies and one person under **Recruit → Vehicles**.
+If you lose your last excavator, you can replace it even at the unit limit.
+It still counts as a unit, so build housing before ordering more troops.
 **Base** offers a forward base, outpost,
 bunkhouse and medbay. A bunkhouse adds four slots and an outpost adds one.
 **Defence** offers

@@ -1048,6 +1048,30 @@ namespace Siltline.Editor
                     $"{faction} mustered {buyer.Count-opening} of {orders.Length} with {buyer.Slots} slots");
                 Require(saver.Personnel==DeliverySchedule.Reserve && saver.NextRecruits==0,"idle recruits kept growing");
                 results.Add($"{faction} {buyer.Count}/{buyer.Slots}, {buyer.Supplies} supplies, {buyer.Personnel} people");
+
+                // A medic takes the last slot after the only excavator is destroyed.
+                game.Sections(1)[3].Leader.Health=Condition.Dead;
+                Advance(game,DeliverySchedule.Period);
+                Require(buyer.Count==buyer.Slots-1 && game.Enqueue(Role.Medic)==null,"lost excavator did not free its slot");
+                Advance(game,DeliverySchedule.Period);
+                float money=buyer.Supplies;
+                int people=buyer.Personnel, cost=buyer.UnitCost(Role.Mole);
+                Require(buyer.Count==buyer.Slots && money>=2*cost && people>=2 && game.BuildError(Works.Bunkhouse)!=null,
+                    $"{faction} recovery setup: {buyer.Count}/{buyer.Slots}, {money} supplies, {people} people");
+                var planner=new Commander(buyer,vale.relays);
+                planner.Think(game.Headquarters,game.Ticks);
+                Require(planner.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==Role.Mole),
+                    "commander left the army without a builder at capacity");
+                Require(game.Enqueue(Role.Mole)==null && buyer.Supplies==money-cost && buyer.Personnel==people-1 &&
+                    game.Enqueue(Role.Mole)!=null && buyer.Reserved==1,"replacement price or duplicate order");
+                game.CancelProduction(0);
+                Require(buyer.Supplies==money && buyer.Personnel==people && buyer.Reserved==0 && game.Enqueue(Role.Mole)==null,
+                    "cancelled replacement was not refunded or could not be ordered again");
+                Advance(game,Skirmish.Duration(Role.Mole));
+                Require(buyer.Count==buyer.Slots+1 && buyer.Queue.Count==0 && game.BuildError(Works.Bunkhouse)==null &&
+                    game.Enqueue(Role.Mole)!=null && game.Enqueue(Role.Medic)!=null,"emergency dispatch failed or bypassed the limit twice");
+                Require(game.Prebuild(Works.Bunkhouse)!=null && game.Enqueue(Role.Medic)==null,
+                    "housing did not reopen recruitment after a full-roster recovery");
             }
             return string.Join(" / ",results);
         }

@@ -21,8 +21,9 @@ namespace Siltline
 
         public static OrderCheck Cost(Force f,int supplies,int staff=0)
         {
-            if (f.Supplies<supplies) return new OrderCheck($"Need {supplies-(int)f.Supplies} more supplies",MissingResource.Supplies);
-            if (f.Personnel<staff) return new OrderCheck($"Need {staff-f.Personnel} more personnel",MissingResource.Personnel);
+            int stock=supplies-(int)f.Supplies, people=staff-f.Personnel;
+            if (stock>0) return new OrderCheck(stock==1 ? "Need 1 more supply" : $"Need {stock} more supplies",MissingResource.Supplies);
+            if (people>0) return new OrderCheck(people==1 ? "Need 1 more person" : $"Need {people} more people",MissingResource.Personnel);
             return default;
         }
     }

@@ -223,8 +223,12 @@ namespace Siltline.Editor
             var f=game.Company;
             var forward=game.Prebuild(Works.ForwardBase);
             Require(forward!=null,"No forward FOB");
-            f.Supplies=1500;
+            f.Supplies=game.FleetPrice-1;
             f.Personnel=1;
+            var shortLoad=game.CheckRecruit(f,Role.Hauler,true,null,out _);
+            Require(shortLoad.Missing==MissingResource.Supplies && game.Enqueue(Role.Hauler,true)==shortLoad.Error &&
+                f.Supplies==game.FleetPrice-1 && f.Queue.Count==0,"unfunded convoy was charged or hid its shortage");
+            f.Supplies=1500;
             var convoy=game.CheckRecruit(f,Role.Hauler,true,null,out var bill);
             Require(convoy.Missing==MissingResource.Personnel && convoy.Error==OrderCheck.Cost(f,bill.cost,bill.staff).Error,
                 "Convoy did not account for available personnel");

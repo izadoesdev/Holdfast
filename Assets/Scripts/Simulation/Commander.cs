@@ -1183,6 +1183,18 @@ namespace Siltline
             // Save across deliveries. If the main yard is lost, use the remaining stock.
             bool Eligible(Role role) => own.Offers(role) && tick>=purchaseAfter[(int)role] &&
                 (!own.Sites[0].Lost || own.Personnel>=Profile.Roster[(int)role].Personnel && own.Supplies>=own.UnitCost(role));
+            void Recruit(Role role)
+            {
+                if (depot!=own.DeploymentBase) Orders.Add(Direction.Base(depot));
+                Orders.Add(Direction.Recruit(role));
+            }
+            if (full && depot>=0 && roster[(int)Role.Mole]==0 && own.Serials[(int)Role.Mole]>0)
+            {
+                var machine=Profile.Roster[(int)Role.Mole];
+                if (Eligible(Role.Mole) && OrderCheck.Cost(own,machine.Cost,machine.Personnel).Success)
+                    Recruit(Role.Mole);
+                return;
+            }
             // Field a carrier before saving for heavier armour.
             Role? vehicle=null;
             if (towns.Count==0 && canOrder && line>=2 && guard>0)
@@ -1363,8 +1375,7 @@ namespace Siltline
                     int alternate=ReinforcementBase(blockedArmourExit);
                     if (alternate>=0) depot=alternate;
                 }
-                if (depot!=own.DeploymentBase) Orders.Add(Direction.Base(depot));
-                Orders.Add(Direction.Recruit(recruit.Value));
+                Recruit(recruit.Value);
             }
         }
 

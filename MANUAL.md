@@ -300,6 +300,10 @@ You start with 12 unit slots. A **Bunkhouse** costs 60 supplies and two
 people and adds four slots. Converting a house costs 30 supplies and one
 person for the same capacity. A forward base adds four slots and its own
 dispatch queue. Each outpost adds one slot.
+
+If you lose your last excavator at capacity, you can still order one under
+**Recruit → Vehicles** for 100 supplies and one person. It counts toward
+your total. Build housing to reopen regular recruitment.
 [Compare unit prices](README.md#unit-prices).
 
 ## Reports and the radio log
