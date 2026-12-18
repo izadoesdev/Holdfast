@@ -1022,10 +1022,14 @@ namespace Siltline.Editor
                 Frame(farm.Center);
                 var survivorRig=BodyAt(view.Member(group,survivor.Slot));
                 var hipsAfterFall=Array.Find(survivorRig.GetComponentsInChildren<Transform>(),t=>t.name=="Hips");
+                var beforeFall=hipsAfterFall.position;
                 survivor.ResolveInjury(game.Map,true,1,game.Ticks,Vector2.right);
                 Frame(farm.Center);
-                Check(survivor.Health==Condition.Unable && survivor.Inside && hipsAfterFall.position.y>=floor-.15f,
-                    "injury ejected a living casualty");
+                Check(survivor.Health==Condition.Unable && survivor.Inside,
+                    $"injury ejected casualty {survivor.Key}, {survivor.Health}, inside {survivor.Inside}");
+                Check(hipsAfterFall.position.y>=floor-.15f,
+                    $"casualty {survivor.Key} hips {beforeFall} to {hipsAfterFall.position} below roof {floor}, "+
+                    $"lift {survivor.Lift}, rig {survivorRig.position}, anchor {view.Member(group,survivor.Slot)}");
                 survivor.Eject(game.Map,entryTick);
                 outside=survivor.Position.World(game.Map.Elevation(survivor.Position));
                 Frame(survivor.Position,0);
