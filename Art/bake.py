@@ -407,9 +407,10 @@ def bake():
             groups.append(group)
             if stage and m.name in hud.PORTRAITS:
                 rendered.extend(portrait(scene,group,sheet,stage=stage))
-            elif stage and (m.name in hud.FREE_EDITOR or hasattr(m,"portrait_folder")):
-                target = getattr(m,"portrait_folder",hud.PORTRAIT_DIR)
-                free_rendered.extend(portrait(scene,group,free_sheet,target,stage=stage))
+            elif stage and m.name in hud.FREE_EDITOR:
+                free_rendered.extend(portrait(scene,group,free_sheet,stage=stage))
+            elif stage and hasattr(m,"portrait_folder"):
+                portrait(scene,group,folder=m.portrait_folder,stage=stage)
             group.hide_render = True
             print(triangles(group), flush=True)
         if chosen is None:

@@ -888,8 +888,11 @@ namespace Siltline.Editor
                 var image=Resources.Load<Texture2D>("Field/"+name);
                 Require(meadow && image && meadow.GetTexture(slot)==image,"missing or stale terrain layer: "+name);
             }
-            var sheet=Resources.Load<Texture2D>("Field/Print_Free");
-            Require(Resources.Load<Texture2D>("Field/Print").width==2048 && sheet.width==2768,"missing HUD sheets");
+            var sheet=Resources.Load<Texture2D>("Field/Print");
+            var glyphs=Resources.Load<Texture2D>("Field/Glyphs");
+            Require(sheet && sheet.width==2048 && sheet.height==4096 && sheet.mipmapCount>1,"missing shared HUD art");
+            Require(glyphs && glyphs.width==2048 && glyphs.height==576 && glyphs.mipmapCount==1 &&
+                glyphs.format==TextureFormat.R8,"HUD lettering must be a single R8 mask");
             // The unused district transport meshes remain part of the art library.
             foreach (var model in new[]{"DistrictBus","Logger","Passenger","Freight","Shunter"})
             {

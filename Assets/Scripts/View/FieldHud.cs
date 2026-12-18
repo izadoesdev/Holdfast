@@ -4,11 +4,15 @@ using UnityEngine.UI;
 
 namespace Siltline
 {
-    // A single transparent canvas mesh. The letterforms, insignia, rendered
-    // portraits and map all share the same texture and hit-test coordinates.
+    // One canvas mesh. Ink reads the glyph masks above the color atlas.
     public sealed partial class FieldHud : Graphic
     {
-        [System.Serializable] sealed class Metrics { public float[] book, heavy, numbers; }
+        [System.Serializable] sealed class Metrics
+        {
+            public float[] book, heavy, numbers;
+            public int[] freeCards, freeHeads;
+            public int iconTop, musterTop;
+        }
         // Mono uses Barlow’s tabular figures so the changing digits stay aligned.
         enum Type { Book, Heavy, Mono }
         enum Align { Left, Center, Right }
@@ -41,6 +45,7 @@ namespace Siltline
         int indexedVertices;
         Texture2D sheet;
         Material printMaterial;
+        Metrics layout;
         float[][] widths;
         readonly List<(Rect rect,Action action,int id,int displayedKey)> hits = new(96);
         Group drawnUnit;
@@ -49,9 +54,7 @@ namespace Siltline
         public float Inset { get; private set; }
         // Only the HUD clips the exposed field, including the footprint on the map.
         internal Rect FieldViewport => new(0,0,1-Inset,1);
-        // The Free Towns sheet extends the shared sheet on the right.
-        float sheetWidth;
-        const float SheetHeight = 4096;
+        const int sheetWidth=2048, SheetHeight=4096;
         float w, h;
         Vector2 mouse;
         Rect chart;
@@ -92,25 +95,22 @@ namespace Siltline
             rect.pivot = Vector2.up;
             rect.offsetMin = rect.offsetMax = Vector2.zero;
             graphic.raycastTarget = false;
-            graphic.UsePortraits(game.Setup.FreeTowns);
+            graphic.sheet=Resources.Load<Texture2D>("Field/Print");
+            graphic.sheet.filterMode=FilterMode.Trilinear;
+            graphic.sheet.mipMapBias=-.76f;
             graphic.printMaterial = new Material(Resources.Load<Shader>("Field/Ink"));
+            graphic.printMaterial.SetTexture("_Glyphs",Resources.Load<Texture2D>("Field/Glyphs"));
             graphic.material = graphic.printMaterial;
-            var data = JsonUtility.FromJson<Metrics>(Resources.Load<TextAsset>("Field/Widths").text);
-            graphic.widths = new[] { data.book,data.heavy,data.numbers };
+            graphic.LoadLayout();
             graphic.play = game;
             graphic.SetMaterialDirty();
             return graphic;
         }
 
-        void UsePortraits(bool freeTowns)
+        void LoadLayout()
         {
-            var next=Resources.Load<Texture2D>(freeTowns ? "Field/Print_Free" : "Field/Print");
-            if (sheet==next) return;
-            sheet=next;
-            sheetWidth=sheet.width;
-            sheet.filterMode=FilterMode.Trilinear;
-            sheet.mipMapBias=-.76f;
-            SetMaterialDirty();
+            layout=JsonUtility.FromJson<Metrics>(Resources.Load<TextAsset>("Field/Widths").text);
+            widths=new[] { layout.book,layout.heavy,layout.numbers };
         }
 
         protected override void OnDestroy()
@@ -330,17 +330,21 @@ namespace Siltline
         void Icon(int i,float x,float y,float size,Color32 tint) =>
             Paint(new Rect(x,y,size,size),tint,i >= 80 ? new Rect((i-79)*64,576,64,64) :
                 i < 32 ? new Rect((i%8)*128,640+(i/8)*128,128,128) :
-                new Rect(((i-32)%8)*128,2732+((i-32)/8)*128,128,128));
+                new Rect(((i-32)%8)*128,layout.iconTop+((i-32)/8)*128,128,128));
         void Dot(Vector2 p,float size,Color32 tint,bool ring = false) =>
             Paint(new Rect(p.x-size/2,p.y-size/2,size,size),tint,new Rect(ring?1847:1697,647,134,134));
-        static Rect PortraitSource(int slot) => new(8+slot%8*254,1196+slot/8*254,236,236);
+        Rect PortraitSource(int slot)
+        {
+            if (Game.Own.FreeTowns) slot=layout.freeCards[slot];
+            return new Rect(8+slot%8*254,1196+slot/8*254,236,236);
+        }
         void Portrait(int slot,float x,float y,float size,float alpha = 1) =>
             Paint(new Rect(x,y,size,size),new Color(1,1,1,alpha),PortraitSource(slot));
 
         // Art/hud.py reads this order after the 95 printable ASCII slots.
         const string ExtraGlyphs = "°·×–’•…→−";
         const int GlyphStride = 56;
-        const int GlyphColumns = 2048/GlyphStride; // Both sheets share the same lettering block.
+        const int GlyphColumns = sheetWidth/GlyphStride;
 
         static int Index(char c)
         {

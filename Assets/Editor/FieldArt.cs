@@ -68,7 +68,7 @@ namespace Siltline.Editor
         public static void Prepare()
         {
             // Builds can run without CheckArt. Reject old bakes before shipping both copies.
-            foreach (var name in new[] { "Icons", "Chart", "SnowChart", "Portraits" })
+            foreach (var name in new[] { "Icons", "Chart", "SnowChart", "Portraits", "Print_Free" })
                 if (Resources.LoadAll<Texture2D>("Field/" + name).Length != 0)
                     throw new InvalidOperationException($"Loose HUD source in player resources: {name}");
             // Older art bakes can put entire retired surveys back in Resources.
@@ -77,8 +77,8 @@ namespace Siltline.Editor
                 "BasinCover.png", "SnowCover.png" })
                 if (System.IO.File.Exists(Folder + file))
                     throw new InvalidOperationException($"Remove retired survey asset before building: {Folder}{file}");
-            foreach (string image in new[] { "Print", "Print_Free" })
-                PrepareTexture(image);
+            PrepareTexture("Print");
+            PrepareTexture("Glyphs");
             PrepareGround();
             var wear = PrepareTexture("Wear");
             var glazing = Load<Shader>(Folder + "Glazing.shader");
@@ -211,14 +211,15 @@ namespace Siltline.Editor
             bool alpha = !normal && !ground && image is not ("RedSaltCanopy" or "Grit");
             bool cutout = atlas && !normal;
             var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
-            bool hud = image is "Print" or "Print_Free";
-            var compression = hud
-                ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
+            bool print = image == "Print", glyphs = image == "Glyphs";
+            if (glyphs) alpha = false;
+            var compression = glyphs ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
+            bool changed = (print || glyphs) && PreparePrint(importer, glyphs);
             if ((npot && importer.npotScale != scale) || importer.maxTextureSize < size ||
                 importer.anisoLevel != 4 || importer.alphaIsTransparency != alpha || importer.textureCompression != compression ||
                 (normal && importer.textureType != TextureImporterType.NormalMap) ||
                 (cutout && (!importer.mipMapsPreserveCoverage || importer.alphaTestReferenceValue != .5f)) ||
-                (hud && (importer.mipMapsPreserveCoverage || !importer.ignoreMipmapLimit)))
+                changed)
             {
                 if (normal) importer.textureType = TextureImporterType.NormalMap;
                 if (npot) importer.npotScale = scale;
@@ -231,14 +232,38 @@ namespace Siltline.Editor
                     importer.mipMapsPreserveCoverage = true;
                     importer.alphaTestReferenceValue = .5f;
                 }
-                if (hud)
-                {
-                    importer.mipMapsPreserveCoverage = false;
-                    importer.ignoreMipmapLimit = true;
-                }
                 importer.SaveAndReimport();
             }
             return Load<Texture2D>(path);
+        }
+
+        static bool PreparePrint(TextureImporter importer, bool glyphs)
+        {
+            var settings = new TextureImporterSettings();
+            importer.ReadTextureSettings(settings);
+            var type = glyphs ? TextureImporterType.SingleChannel : TextureImporterType.Default;
+            var desktop = importer.GetPlatformTextureSettings("Standalone");
+            var format = glyphs ? TextureImporterFormat.R8 : TextureImporterFormat.BC7;
+            if (settings.textureType == type && settings.sRGBTexture == !glyphs &&
+                settings.mipmapEnabled == !glyphs && !settings.mipMapsPreserveCoverage &&
+                settings.wrapMode == TextureWrapMode.Clamp &&
+                (glyphs ? settings.singleChannelComponent == TextureImporterSingleChannelComponent.Red : importer.ignoreMipmapLimit) &&
+                desktop.overridden && desktop.format == format && desktop.maxTextureSize >= 4096)
+                return false;
+
+            settings.textureType = type;
+            settings.sRGBTexture = !glyphs;
+            settings.mipmapEnabled = !glyphs;
+            settings.mipMapsPreserveCoverage = false;
+            settings.wrapMode = TextureWrapMode.Clamp;
+            if (glyphs) settings.singleChannelComponent = TextureImporterSingleChannelComponent.Red;
+            importer.SetTextureSettings(settings);
+            if (!glyphs) importer.ignoreMipmapLimit = true;
+            desktop.overridden = true;
+            desktop.format = format;
+            desktop.maxTextureSize = 4096;
+            importer.SetPlatformTextureSettings(desktop);
+            return true;
         }
 
         // Model art contract: an FBX material slot named N uses Models/N.png (albedo, alpha
