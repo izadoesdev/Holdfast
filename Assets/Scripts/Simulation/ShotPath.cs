@@ -227,18 +227,35 @@ namespace Siltline
             return hit;
         }
 
+        // A sight ray crosses many internal nodes in a single model frame.
+        // Reuse reciprocals there, allowing for rounding in [0,1]. Leaves
+        // still use the same exact interval as bullets, including edge ties.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool MayCross(Vector3 lo,Vector3 hi,Vector3 inverse)
+        {
+            var a=Vector3.Scale(lo-start,inverse);
+            var b=Vector3.Scale(hi-start,inverse);
+            var near=Vector3.Min(a,b);
+            var far=Vector3.Max(a,b);
+            float enter=Mathf.Max(0,Mathf.Max(near.x,Mathf.Max(near.y,near.z)));
+            float leave=Mathf.Min(1,Mathf.Min(far.x,Mathf.Min(far.y,far.z)));
+            return enter<=leave+.000001f;
+        }
+
         bool Faces(CoverMesh mesh,Vector3 margin)
         {
             bool hit=false;
             var nodes=mesh.Nodes;
             var faces=mesh.Triangles;
             bool sight=anyHit && Bend.Equals(Vector3.zero);
+            bool oblique=sight && Mathf.Abs(delta.x)>=Parallel && Mathf.Abs(delta.y)>=Parallel && Mathf.Abs(delta.z)>=Parallel;
+            var inverse=oblique ? new Vector3(1/delta.x,1/delta.y,1/delta.z) : default;
             for (int index=0;index<nodes.Length;)
             {
                 ref readonly var node=ref nodes[index++];
                 var lo=node.low-margin;
                 var hi=node.high+margin;
-                if (!StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z))
+                if (oblique && node.end==0 ? !MayCross(lo,hi,inverse) : !StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z))
                 {
                     index=node.next;
                     continue;
@@ -390,10 +407,15 @@ namespace Siltline
             else Normal=(face==0 ? axis : Vector2.Perpendicular(axis)).World(0)*-Mathf.Sign(delta[face]);
         }
 
+        // Keep the IL2CPP class-initialization check out of every ray clip.
+        static class Fixtures
+        {
+            internal static readonly (Vector2 at,Vector2 axis,float half)[] Rim=NestRim();
+            internal static readonly Vector3[] Timber=Rafter();
+        }
+
         // Art/works.py nest: four courses along eight chords. Join only the
         // shared ends of the bags so the two rear ends stay open.
-        static readonly (Vector2 at,Vector2 axis,float half)[] nestRim=NestRim();
-
         static (Vector2,Vector2,float)[] NestRim()
         {
             var runs=new (Vector2,Vector2,float)[8];
@@ -414,10 +436,25 @@ namespace Siltline
 
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
         {
-            if (b.Model=="Outpost") return; // Open trench ring.
+            var shell=b.Shell;
+            if (shell==null && b.Model=="Outpost") return; // Open trench ring.
             float ground=b.SightMap==map ? b.Foundation : map.Natural(b.Center);
             start=b.ToLocal(from.Ground()).World(from.y-ground);
             delta=b.ToLocal(to.Ground()).World(to.y-ground)-start;
+            if (shell==null || b.Collapsed)
+            {
+                TraceEmplacement(b,from,to,ground);
+                return;
+            }
+            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact) ||
+                Blocks(map,b,shell.floors) || Blocks(map,b,shell.rooms) ||
+                b.Fortification>0 && Blocks(map,b,shell.bags) ||
+                b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards)) return;
+            DoorAndRoof(b,shell);
+        }
+
+        void TraceEmplacement(Structure b,Vector3 from,Vector3 to,float ground)
+        {
             var h=b.Half;
             if (b.Collapsed || !b.CanAdapt)
             {
@@ -428,7 +465,7 @@ namespace Siltline
                     const float rim=4*.271f;
                     if (!Intersects(-h.x,0,-h.y,h.x,rim,h.y,out _,out _)) return;
                     float width=Battlefield.BagHalfWidth*Blueprint.Of(Works.MGNest).Scale;
-                    foreach (var run in nestRim)
+                    foreach (var run in Fixtures.Rim)
                     {
                         var axis=(b.ToWorld(run.axis)-b.Center).normalized;
                         if (!OrientedBox(from,to,b.ToWorld(run.at),axis,ground,run.half,width,rim,b)) continue;
@@ -457,16 +494,12 @@ namespace Siltline
                 return;
             }
 
-            var shell=b.Shell;
-            if (shell==null)
-            {
-                Box(b,-h.x,-1,-h.y,h.x,b.WallHeight,h.y);
-                return;
-            }
-            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact) ||
-                Blocks(map,b,shell.floors) || Blocks(map,b,shell.rooms) ||
-                b.Fortification>0 && Blocks(map,b,shell.bags) ||
-                b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards)) return;
+            Box(b,-h.x,-1,-h.y,h.x,b.WallHeight,h.y);
+        }
+
+        void DoorAndRoof(Structure b,Masonry shell)
+        {
+            var h=b.Half;
             if (b.DoorRemains)
             {
                 // EntryDoor: the sliding leaves have a firing sash in each half.
@@ -668,8 +701,6 @@ namespace Siltline
         }
 
         // The last timber rests diagonally on the broken corner (Art/district.py ruin).
-        static readonly Vector3[] rafter=Rafter();
-
         static Vector3[] Rafter()
         {
             var a=new Vector3(-2.81f,3.198f,2.37f);
@@ -695,7 +726,7 @@ namespace Siltline
                 if (Box(b,-3.0615f,y-.0975f,2.3595f-k*1.56f,-2.7385f,y+.0975f,2.5205f-k*1.56f)) return;
             }
             if (Box(b,-3.0315f,2.9f,2.2215f,-2.5285f,3.128f,2.6305f)) return;
-            var r=rafter;
+            var r=Fixtures.Timber;
             var span=r[4];
             if (Panel(b,r[0],r[1],r[2],r[3])) return;
             if (Panel(b,r[0]+span,r[1]+span,r[2]+span,r[3]+span)) return;
@@ -852,6 +883,8 @@ namespace Siltline
             return false;
         }
 
+        const float Parallel=.000001f;
+
         // Course rejection and sight need only a non-empty interval, never a face.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool StraightBox(float x0,float y0,float z0,float x1,float y1,float z1)
@@ -866,7 +899,7 @@ namespace Siltline
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool Clip(float a,float d,float low,float high,int axis,ref float enter,ref float leave,ref int face)
         {
-            if (d>-.000001f && d<.000001f) return a>=low && a<=high;
+            if (d>-Parallel && d<Parallel) return a>=low && a<=high;
             float near=(low-a)/d, far=(high-a)/d;
             if (near>far) (near,far)=(far,near);
             if (near>=enter) { enter=near; face=axis; }
