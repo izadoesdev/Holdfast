@@ -74,7 +74,7 @@ namespace Siltline
 
     internal sealed partial class Person
     {
-        internal uint ConditionFingerprint(int tick)
+        internal uint ReactionFingerprint(int tick)
         {
             var h=Skirmish.LanHash.Start;
             h.Add(pinned);
@@ -82,7 +82,14 @@ namespace Siltline
             {
                 h.Add(alarmUntil); h.Add(pressureUntil); h.Add(bearingUntil); h.Add(danger);
             }
-            // A drop-off can precede the first aid credit. Only active retries affect the next assignment.
+            return h.Value;
+        }
+
+        // A drop-off can precede the first aid credit. Only active retries affect
+        // the next assignment, even if nobody has pruned the list yet.
+        internal uint AidFingerprint(int tick)
+        {
+            var h=Skirmish.LanHash.Start;
             h.Add(NeedsPickup);
             h.Add(needsInjuryRest);
             h.Add(resumeAfterAid);
@@ -488,7 +495,8 @@ namespace Siltline
                 Add((int)p.Health); Add((int)p.Duty); Add((int)p.Stance); Add(p.Injuries); Add(p.Bleeding);
                 Add(p.Strain); Add(p.Fatigue); Add(p.Aid); Add(p.Experience); Add(p.RestUntil); Add(p.Recovered);
                 Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Add(p.DamageTick);
-                Add(p.ConditionFingerprint(tick));
+                Add(p.ReactionFingerprint(tick));
+                Add(p.AidFingerprint(tick));
                 if (p.ReturnTo is { } care)
                 {
                     SiteRef(p.Team.Company,care.Site);
