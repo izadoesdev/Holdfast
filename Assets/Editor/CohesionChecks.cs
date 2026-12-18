@@ -251,7 +251,9 @@ namespace Siltline.Editor
             Check(game.PlanOccupation(selected,reported.Position-rise,posts)==2 &&
                 game.OccupyTrench(selected,posts,false),"failed to issue a crossing");
             game.UpdateCourse(reported);
+            Check(!map.MayShareFloor(closed-rise,closed),"detached cuts shared a floor region");
             map.Excavate(bend+rise*2,bend+rise*3);
+            Check(map.MayShareFloor(closed-rise,closed),"the new cut failed to join both floor regions");
             game.UpdateCourse(reported);
             var previous=reported.Position;
             foreach (var point in reported.Course)

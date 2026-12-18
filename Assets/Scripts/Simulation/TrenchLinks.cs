@@ -109,15 +109,11 @@ namespace Siltline
     {
         internal const int SamplesPerMetre=4;
         readonly Queue<Vector2Int> frontier=new();
-        readonly Dictionary<int,Vector2Int> parent=new();
-        readonly List<Vector2Int> blockedEdges=new();
+        readonly Dictionary<Vector2Int,Vector2Int> parent=new();
         Vector2Int root;
         Vector2 origin;
         PostSearch activePosts;
-        bool blockedJoin;
-
-        // Quarter-metre map coordinates and their immediate neighbours fit in signed 16 bits.
-        static int Index(Vector2Int key) => (key.y<<16) | (key.x&0xffff);
+        bool obstructed;
 
         static bool DipsBelowFloor(float a,float mid,float b)
         {
@@ -173,14 +169,13 @@ namespace Siltline
         {
             // Movement and route drawing can borrow this same walk between previews.
             activePosts=null;
-            blockedEdges.Clear();
-            blockedJoin=false;
+            obstructed=false;
             origin=at;
             root=Vector2Int.RoundToInt(at*SamplesPerMetre);
             frontier.Clear();
             parent.Clear();
             frontier.Enqueue(root);
-            parent.Add(Index(root),root);
+            parent.Add(root,root);
         }
 
         Vector2 Point(Vector2Int key) => key==root ? origin : (Vector2)key/SamplesPerMetre;
@@ -199,9 +194,8 @@ namespace Siltline
             {
                 if (x==0 && y==0) continue;
                 var near=key+new Vector2Int(x*stride,y*stride);
-                int index=Index(near);
-                if (parent.ContainsKey(index)) continue;
-                var end=(Vector2)near/SamplesPerMetre;
+                if (parent.ContainsKey(near)) continue;
+                var end=Point(near);
                 if (adjacent)
                 {
                     float b=map.CutWeight(end);
@@ -211,10 +205,10 @@ namespace Siltline
                 else if (!OnFloor(map,point,end)) continue;
                 if (!floorOnly && !Clear(map,point,end,obstacle,body))
                 {
-                    blockedEdges.Add(near);
+                    obstructed=true;
                     continue;
                 }
-                parent.Add(index,key);
+                parent.Add(near,key);
                 frontier.Enqueue(near);
             }
             return true;
@@ -248,7 +242,7 @@ namespace Siltline
             for (int x=low.x;x<=high.x;x++)
             {
                 var key=new Vector2Int(x,y);
-                if (!parent.ContainsKey(Index(key))) continue;
+                if (!parent.ContainsKey(key)) continue;
                 var point=Point(key);
                 if ((point-from).sqrMagnitude<=radius*radius &&
                     (floorOnly ? OnFloor(map,from,point) : Open(map,from,point))) return true;
@@ -258,21 +252,18 @@ namespace Siltline
 
         internal Passage PassageTo(Battlefield map,Vector2 from,Vector2 to,List<Vector2> path,PostSearch posts=null)
         {
+            // An occupied destination must still stop the order, even across a gap.
+            if (!map.MayShareFloor(from,to) && map.Routes.Free(to,Travel.Foot)) return Passage.Separate;
             if (Plan(map,from,to,path,posts:posts)) return Passage.Clear;
             if (map.CutWeight(from)<Battlefield.TrenchFloor || map.CutWeight(to)<Battlefield.TrenchFloor)
                 return Passage.Separate;
             // Only a gap in the excavation permits a crossing over open ground.
             if (!map.Routes.Free(to,Travel.Foot) || OnFloor(map,from,to)) return Passage.Blocked;
+            // With no obstructed edges the failed walk exhausted the entire floor.
+            // Shared searches can still have untested joins from another walker.
+            if (posts==null && !obstructed && map.Routes.Free(from,Travel.Foot)) return Passage.Separate;
             var floor=posts?.Floor ?? this;
-            if (posts==null && map.Routes.Free(from,Travel.Foot))
-            {
-                // The failed walk tested every reachable join. Continue past its blocked edges
-                // for connectivity only. Shared walks need independent joins for each walker.
-                if (blockedJoin) return Passage.Blocked;
-                foreach (var key in blockedEdges)
-                    if (parent.TryAdd(Index(key),root)) frontier.Enqueue(key);
-            }
-            else if (posts==null || !posts.FloorStarted)
+            if (posts==null || !posts.FloorStarted)
             {
                 floor.Begin(to);
                 if (posts!=null) posts.FloorStarted=true;
@@ -311,7 +302,7 @@ namespace Siltline
                 if ((point-from).sqrMagnitude>join*join || !OnFloor(map,from,point)) continue;
                 if (!Clear(map,from,point,obstacle,body))
                 {
-                    blockedJoin=true;
+                    obstructed=true;
                     continue;
                 }
                 if (path!=null) Trace(map,from,key,path,obstacle,body);
@@ -326,7 +317,7 @@ namespace Siltline
             var point=Point(key);
             while (key!=root)
             {
-                key=parent[Index(key)];
+                key=parent[key];
                 var next=Point(key);
                 if (!Open(map,from,next,obstacle,body))
                 {

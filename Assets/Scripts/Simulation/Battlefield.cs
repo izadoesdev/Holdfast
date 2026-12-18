@@ -1903,6 +1903,32 @@ namespace Siltline
             return true;
         }
 
+        // A floor point needs a brush corner within the cut radius for walking.
+        // Include the whole half-metre cell. Overlapping boxes still need an exact walk.
+        readonly List<Bounds> floorRegions=new();
+
+        void ExtendFloor(Vector2 a,Vector2 b)
+        {
+            var pad=Vector2.one*(TrenchFloorRadius+.51f);
+            var region=new Bounds();
+            region.SetMinMax(Vector2.Min(a,b)-pad,Vector2.Max(a,b)+pad);
+            for (int i=floorRegions.Count-1;i>=0;i--)
+            {
+                if (!region.Intersects(floorRegions[i])) continue;
+                region.Encapsulate(floorRegions[i]);
+                floorRegions.RemoveAt(i);
+                i=floorRegions.Count; // The enlarged box may bridge earlier cuts.
+            }
+            floorRegions.Add(region);
+        }
+
+        internal bool MayShareFloor(Vector2 from,Vector2 to)
+        {
+            foreach (var region in floorRegions)
+                if (region.Contains(from) && region.Contains(to)) return true;
+            return false;
+        }
+
         public void Excavate(Vector2 a, Vector2 b)
         {
             Dig(a,b);
@@ -1914,6 +1940,7 @@ namespace Siltline
             NextSightRevision();
             hasExcavation = true;
             Cuts.Add((a, b));
+            ExtendFloor(a,b);
             Routes.Trench(a,b);
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-5);
             int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-5);
