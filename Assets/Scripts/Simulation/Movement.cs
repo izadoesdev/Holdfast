@@ -202,7 +202,10 @@ namespace Siltline
     {
         internal Vector2 At, Forward, Facing, Target;
         internal bool Moving;
-        internal Role Chassis => vehicle?.Team.Role ?? Role.Hauler;
+        internal Role Chassis => vehicle?.Team.Role switch
+        {
+            Role.Branik or Role.Sokol or null=>Role.Hauler, Role.Badger=>Role.IFV, _=>vehicle.Team.Role
+        };
         internal bool Wreck => vehicle!=null ? vehicle.Health==Condition.Dead : truck.Wrecked;
         Battlefield map;
         internal float? TruckLoad => truck!=null ? truck.Payload :
@@ -1169,7 +1172,8 @@ namespace Siltline
         internal bool CanStepAside(int tick) => Mobile && !TravelPending && Building==null &&
             (Duty is Duty.Waiting or Duty.Holding) && HasTeamOrder &&
             !Team.Holding && !Team.InboundOrder && Team.Work==null && Team.Supply==null &&
-            tick>=Team.TransferUntil && !TrenchDuty;
+            tick>=Team.TransferUntil && !TrenchDuty && tick>=Team.PackUntil &&
+            !(Team.LaidAt>=0 && Profile.Battery(Team.Role));
         int stall, tailCursor = -1, stalledAt, retries;
         Duty heldDuty;
         Vector2 progressGoal;
@@ -2055,6 +2059,7 @@ namespace Siltline
 
         void TravelStep(Battlefield map,int tick)
         {
+            if (tick<Team.PackUntil) { Velocity=Vector2.zero; return; }
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
             if (!trenchRoute && Walking && (Duty==Duty.Moving && OwnPost ||

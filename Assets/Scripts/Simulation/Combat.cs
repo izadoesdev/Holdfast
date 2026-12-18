@@ -51,6 +51,8 @@ namespace Siltline
         internal static readonly BlastCharge Autocannon=new(scale:.3f,core:1.5f,fragments:2,radius:3.5f,reach:4,severity:.32f);
         internal static readonly BlastCharge Grenade=new(scale:1,core:2,fragments:5,radius:4.5f,reach:8,severity:.87f);
         internal static readonly BlastCharge Mortar=new(scale:1.4f,core:6,fragments:81,radius:40,reach:55,severity:.6f);
+        internal static readonly BlastCharge Howitzer=new(scale:1.7f,core:6,fragments:72,radius:32,reach:44,severity:.68f);
+        internal static readonly BlastCharge Rocket=new(scale:1.15f,core:3,fragments:18,radius:13,reach:20,severity:.4f);
         internal static readonly BlastCharge Tank=new(scale:1.85f,core:7,fragments:81,radius:40,reach:55,severity:.75f,shock:280);
         internal static readonly BlastCharge Hellfire=new(scale:3.25f,core:14,fragments:216,radius:45,reach:65,severity:1,shock:720);
 
@@ -759,7 +761,7 @@ namespace Siltline
         // The longest shot each will take. Hits fall off steeply with distance
         // (see Shoot), so fire beyond close range mostly keeps heads down.
         internal const float AntiArmorRange=75, SniperRange=190, ArmorRange=VehicleLibrary.ArmorRange;
-        public float Range => Profile.Armored(MemberRole) ? Team.Vehicle.Gun.Range :
+        public float Range => Profile.Armored(MemberRole) ? Team.Vehicle.Gun?.Range ?? 0 :
             Launcher ? AntiArmorRange : RangeAgainstInfantry(MemberRole,Gunner);
 
         // A reported infantry slot can cover a lane only with its own direct weapon.
@@ -1884,7 +1886,7 @@ namespace Siltline
             foreach (var p in people)
             {
                 if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
-                if (p.Team.Stats==Profile.Runner) continue;
+                if (p.Team.Stats==Profile.Runner || Profile.Battery(p.Team.Role)) continue;
                 if (p.Team.Stats.Human) p.AdvanceReload(Ticks);
                 p.Cover(Ticks);
                 p.Track(Map,Ticks,this);
@@ -2567,7 +2569,8 @@ namespace Siltline
             var origin=impact;
             if (building!=null && struck!=null && muzzle.HasValue)
                 origin=Vector3.MoveTowards(impact,muzzle.Value,.1f);
-            bool overhead=charge==BlastCharge.Mortar || charge==BlastCharge.Hellfire;
+            bool overhead=charge==BlastCharge.Mortar || charge==BlastCharge.Hellfire ||
+                charge==BlastCharge.Howitzer || charge==BlastCharge.Rocket;
             if (overhead) origin.y+=.01f;
             // Backing up along a grazing shot can clear a timber return or the next bag.
             bool onCover=struck==null && (building!=null ? muzzle.HasValue :
@@ -2770,7 +2773,8 @@ namespace Siltline
 
         void BlastVehicle(BlastCharge charge,Vector3 origin,Person p,float distance,Vector3 end,Structure source)
         {
-            bool armored=Profile.Armored(p.Team.Role);
+            bool openRoof=p.Team.Role==Role.Badger && (p.Team.LaidAt>=0 || Ticks<p.Team.PackUntil);
+            bool armored=Profile.Armored(p.Team.Role) && !openRoof;
             if (charge==BlastCharge.Autocannon && armored) return;
             float range=charge==BlastCharge.Grenade || charge==BlastCharge.Autocannon ? charge.FragmentRadius :
                 armored ? 2.5f : 8;

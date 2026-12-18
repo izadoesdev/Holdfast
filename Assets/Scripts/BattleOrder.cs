@@ -123,7 +123,7 @@ namespace Siltline
                     break;
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
                 case Request.Suppress: result.Suppressing=game.ToggleSuppression(Teams); accepted=result.Suppressing!=null; break;
-                case Request.Mission: result.Error=game.FireMission(Unit,Point); break;
+                case Request.Mission: result.Error=game.FireMission(Unit,Point,Flag); break;
                 case Request.Board: result.Error=game.Board(Unit,Target); break;
                 case Request.Unload: result.Error=game.Unload(Unit); break;
                 case Request.Garrison: accepted=game.Garrison(Unit,House); break;
@@ -304,7 +304,7 @@ namespace Siltline
             if (!(Mathf.Abs(Yaw)<100000) || (Kind!=Request.Commission && Kind!=Request.Occupy && Path!=null)) return false;
             switch (Kind)
             {
-                case Request.Mission: return Unit?.Role==Role.Mortar;
+                case Request.Mission: return Unit!=null && Profile.Indirect(Unit.Role) && (!Flag || Unit.Stats.CanScreen);
                 case Request.Move: case Request.Hold:
                 case Request.Detach: return Unit!=null;
                 case Request.ForceTarget: return Teams.Count>0 && Value>=0;

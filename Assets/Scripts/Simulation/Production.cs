@@ -102,7 +102,8 @@ namespace Siltline
     {
         public int Ammo, BlastAmmo;
         internal bool LastBlast;
-        internal bool NeedsVehicleAmmo => !Team.Stats.Human && Ammo<Team.Stats.PersonalStores;
+        internal bool NeedsVehicleAmmo => !Team.Stats.Human && Ammo<Team.Stats.PersonalStores &&
+            (!Profile.Battery(Team.Role) || Team.Mission==null);
 
         internal int ReloadVehicle(ref int stores,int amount)
         {
@@ -124,6 +125,9 @@ namespace Siltline
         // Conventional infantry carry about three minutes at close cadence.
         internal static int StartingStores(Role role)
         {
+            if (role==Role.Badger) return 24;
+            if (role==Role.Sokol) return 12;
+            if (role==Role.Branik) return 4;
             if (role==Role.Mortar) return 48;
             if (role==Role.AntiArmor) return 8;
             if (Profile.Armored(role)) return VehicleLibrary.For(Profile.Roster[(int)role],Faction.Union).Gun.Capacity;
@@ -152,7 +156,7 @@ namespace Siltline
             Role.Medic => 9,
             Role.Line or Role.Ambulance => 16, Role.Mortar => 20,
             Role.Guard => 21, Role.Sniper => 34,
-            Role.Warden => 32,
+            Role.Warden => 32, Role.Badger=>35, Role.Sokol=>44, Role.Branik=>40,
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 

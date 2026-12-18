@@ -20,7 +20,8 @@ namespace Siltline.Editor
             f.Supplies=budget;
             foreach (var model in Profile.Orders)
             {
-                bool excluded=model==Profile.Runner || Profile.Retired(model.Family);
+                bool excluded=model==Profile.Runner || Profile.Retired(model.Family) ||
+                    model.Family is Role.Badger or Role.Sokol;
                 if (excluded)
                 {
                     uint before=game.LanFingerprint();
@@ -1101,18 +1102,19 @@ namespace Siltline.Editor
                 data.Position=0;
                 using var reader=new BinaryReader(data);
                 bool retired=role is Role.Scout or Role.Specialist or Role.Engineer or Role.Workshop;
-                Require(Profile.Retired(role)==retired && f.Offers(profile)!=retired,"Wrong recruitment status: "+role);
+                bool unavailable=retired || role is Role.Sokol or Role.Branik;
+                Require(Profile.Retired(role)==retired && f.Offers(profile)!=unavailable,"Wrong recruitment status: "+role);
                 try
                 {
                     var order=BattleOrder.Read(reader,game);
-                    Require(!retired && Profile.Orders[order.Value]==profile,"Wrong recruit on the wire: "+role);
+                    Require(!unavailable && Profile.Orders[order.Value]==profile,"Wrong recruit on the wire: "+role);
                 }
-                catch (InvalidDataException) when (retired) { }
-                if (!retired) continue;
+                catch (InvalidDataException) when (unavailable) { }
+                if (!unavailable) continue;
                 uint before=game.LanFingerprint();
                 Require(!f.Offers(role) && game.RecruitError(role)!=null && game.Enqueue(profile)!=null &&
                     !request.Apply(game).Ok && game.Deploy(f,role,out _)!=null && game.LanFingerprint()==before,
-                    "A retired unit was accepted or its refusal changed the battle: "+role);
+                    "An unavailable unit was accepted or its refusal changed the battle: "+role);
             }
             var line=Profile.Roster[(int)Role.Line];
             Require(line.Members==6 && line.Cost<f.UnitCost(Role.AntiArmor) && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");

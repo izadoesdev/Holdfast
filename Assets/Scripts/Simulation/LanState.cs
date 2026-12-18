@@ -236,6 +236,7 @@ namespace Siltline
             {
                 var round=shells[flight.index];
                 h.Add(round.Side); h.Add(round.Explosion); h.Add(round.Landing); h.Add(round.Adjusting);
+                h.Add((int)round.Source); h.Add(round.Smoke);
                 h.Add(flight.crew.Id); h.Add(flight.crew.Mission==flight.mission);
             }
             return h.Value;
@@ -492,13 +493,14 @@ namespace Siltline
                     Add((int)line.Wait);
                     SiteRef(f,line.WaitSite); Add(line.WaitGroup?.Id ?? -1); Add(line.ClearAt); Point(line.Anchor);
                 }
-                if (s.Role!=Role.Mortar) return;
+                if (!Profile.Indirect(s.Role)) return;
+                Add(s.PackUntil); Add(s.VolleySpent);
                 Add(s.LaidAt); Add(s.Baseplate); Add(s.Lay); Add(s.NextMortar); Add(s.MissionOrder); Add(s.ResumeOnMission);
                 Add(s.OrderedPoint); Point(s.PendingAssignment);
                 var mission=s.Mission;
                 Add(mission!=null);
                 if (mission==null) return;
-                Add(mission.Target); Add(mission.Offset); Add(mission.Effect); Add(mission.Ordered);
+                Add(mission.Target); Add(mission.Offset); Add(mission.Effect); Add(mission.Ordered); Add(mission.Smoke); Add(mission.Serial);
                 Add(mission.Rounds); Add(mission.Adjusted); Add(mission.Lost); Add(mission.Spotting);
             }
 

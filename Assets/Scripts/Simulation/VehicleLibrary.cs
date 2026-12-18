@@ -233,7 +233,7 @@ namespace Siltline
         public static float TruckBrake(float load) => WheelBrake/(1+.12f*load);
         public static int Durability(Role role) => role switch
         {
-            Role.Tank=>20, Role.Warden or Role.IFV=>12, Role.AFV=>9, _=>1
+            Role.Tank=>20, Role.Warden or Role.IFV=>12, Role.AFV=>9, Role.Badger=>8, _=>1
         };
 
         // Same role, same road and combat envelope across the two armies.
@@ -285,8 +285,10 @@ namespace Siltline
             return result;
         }
 
+        // Same tracked running gear and collision markers, with the IFV turret removed.
+        static readonly VehicleSpec badger=new("IFV",6.4f,default,null,.73f,1.28f,1.255f,48,26,engine:"EngineBlower");
         public static VehicleSpec For(string model) => models[model];
         public static VehicleSpec For(Profile profile,Faction faction) =>
-            For(profile==Profile.FieldBus ? profile.FreeModel : profile.ModelFor(faction));
+            profile.Family==Role.Badger ? badger : For(profile==Profile.FieldBus ? profile.FreeModel : profile.ModelFor(faction));
     }
 }

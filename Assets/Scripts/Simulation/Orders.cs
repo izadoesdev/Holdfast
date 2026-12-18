@@ -97,7 +97,7 @@ namespace Siltline
             return true;
         }
 
-        internal bool CanDirectFire(Group g) => Orderable(g) && (g.Stats.Human || Profile.Armored(g.Role));
+        internal bool CanDirectFire(Group g) => Orderable(g) && (g.Stats.Human || Profile.Armored(g.Role) && !Profile.Battery(g.Role));
 
         // Fire controls and stance take effect locally, route orders on receipt.
         static void CancelWatch(Section team)
@@ -255,6 +255,11 @@ namespace Siltline
             CancelWatch(s);
             s.LastOrder=serial;
             s.Accepted=record.Details;
+            if (Profile.Battery(s.Role) && record.Order!=Intent.Mission && s.LaidAt>=0)
+            {
+                s.PackUntil=Ticks+s.Stats.PackTicks;
+                s.LaidAt=-1;
+            }
             s.Mission=null;
             return true;
         }

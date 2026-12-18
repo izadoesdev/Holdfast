@@ -882,7 +882,7 @@ namespace Siltline
             else delay=hidden ? AnonymousDelay : TravelDelay(ground);
             var sound=new Heard
             {
-                Sound=incoming ? "MortarIncoming" : "MortarBlast",
+                Sound=incoming ? "MortarIncoming" : round.Smoke ? "Thud" : "MortarBlast",
                 Lane=incoming ? Incoming : Blast, Round=round.AudioId,
                 Elevation=hit && !hidden ? round.Landing.y : null,
                 Path=hit && !hidden ? Trace(at,round.Landing.y,reflect:true) : default,

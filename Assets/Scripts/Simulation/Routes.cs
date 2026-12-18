@@ -863,10 +863,10 @@ namespace Siltline
         // the two skins and variants. Moving parts do not reserve the lane.
         internal static Vector2 WreckSize(Role role) => role switch
         {
-            Role.Hauler => new Vector2(4.27f,1.49f),
+            Role.Hauler or Role.Sokol or Role.Branik => new Vector2(4.27f,1.49f),
             Role.Tank => new Vector2(4.13f,2.05f),
             Role.Warden => new Vector2(3.97f,1.67f),
-            Role.IFV => new Vector2(3.57f,1.74f),
+            Role.IFV or Role.Badger => new Vector2(3.57f,1.74f),
             Role.AFV => new Vector2(3.11f,1.33f),
             Role.Mole => new Vector2(2.40f,1.53f),
             _ => new Vector2(2.93f,1.21f)

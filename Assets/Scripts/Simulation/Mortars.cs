@@ -10,18 +10,21 @@ namespace Siltline
         public readonly Vector3 Muzzle, Landing;
         public readonly int Side, Tick, Flight;
         internal readonly int AudioId;
-        internal readonly bool HeardClose;
+        internal readonly bool HeardClose, Smoke;
+        internal readonly Role Source;
         // Whether the company sees the tube fire, and the burst.
         public readonly bool Launch, Burst;
         // An adjusting round is fired alone and watched; fire for effect follows.
         public readonly bool Adjusting;
         public int Explosion => Tick+Flight;
         // The Reaper publishes its shell only at impact, after tracking the contact.
-        internal BlastCharge Charge => Flight==0 ? BlastCharge.Hellfire : BlastCharge.Mortar;
+        internal BlastCharge Charge => Flight==0 ? BlastCharge.Hellfire :
+            Source==Role.Sokol ? BlastCharge.Howitzer : Source==Role.Branik ? BlastCharge.Rocket : BlastCharge.Mortar;
 
         internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting,int audioId=0,
-            bool heardClose=false)
+            bool heardClose=false,Role source=Role.Mortar,bool smoke=false)
         {
+            Source=source; Smoke=smoke;
             Muzzle=muzzle; Landing=landing; Side=side; Tick=tick; Flight=flight;
             Launch=launch; Burst=burst; Adjusting=adjusting; HeardClose=heardClose;
             AudioId=audioId;
@@ -30,7 +33,7 @@ namespace Siltline
         internal Shell Seen(bool burst,Vector3? landing=null,bool heardClose=false)
         {
             var point=landing ?? Landing;
-            return new Shell(Flight==0 ? point : Muzzle,point,Side,Tick,Flight,Launch,burst,Adjusting,AudioId,heardClose);
+            return new Shell(Flight==0 ? point : Muzzle,point,Side,Tick,Flight,Launch,burst,Adjusting,AudioId,heardClose,Source,Smoke);
         }
 
         // The vacuum arc through both ends, rising to its apex at the right time.
@@ -48,7 +51,7 @@ namespace Siltline
     internal sealed class FireMission
     {
         public Vector2 Target, Offset;
-        public bool Effect, Ordered;
+        public bool Effect, Ordered, Smoke;
         public int Serial, Rounds, Adjusted, Lost, Spotting=-1;
     }
 
@@ -63,7 +66,7 @@ namespace Siltline
     internal sealed partial class Section
     {
         // The tube is laid from this tick on; packed for the march while negative.
-        internal int LaidAt=-1;
+        internal int LaidAt=-1, PackUntil, VolleySpent;
         internal Vector2 Baseplate, Lay;
         internal FireMission Mission;
         internal bool CanFireMortar => !HoldFire && !ForcedTarget.HasValue;
@@ -77,6 +80,7 @@ namespace Siltline
         {
             get
             {
+                if (Profile.Battery(Role)) return Leader.Mobile ? Leader.Ammo : 0;
                 int count=0;
                 foreach (var p in People)
                     if (p.Mobile) count+=p.Ammo/Skirmish.RoundCost;
@@ -132,7 +136,8 @@ namespace Siltline
                     var s=records[index];
                     return s.Side==side || s.Launch && s.Burst ? s :
                         new Shell(s.Launch ? s.Muzzle : default,s.Burst ? s.Landing : default,s.Side,s.Tick,
-                            s.Flight,s.Launch,s.Burst,s.Adjusting,s.AudioId,s.HeardClose);
+                            s.Flight,s.Launch,s.Burst,s.Adjusting,s.AudioId,s.HeardClose,
+                            s.Launch || s.Burst ? s.Source : Role.Mortar,s.Burst && s.Smoke);
                 }
             }
             public IEnumerator<Shell> GetEnumerator() { for (int i=0;i<Count;i++) yield return this[i]; }
@@ -168,7 +173,7 @@ namespace Siltline
 
         internal (Vector2? point,bool ordered,int lastImpact) MissionDisplay(Group g)
         {
-            if (g.Side!=Viewer || g.Role!=Role.Mortar) return default;
+            if (g.Side!=Viewer || !Profile.Indirect(g.Role)) return default;
             var s=Team(g);
             if (s.SendingMission(g)) return (s.OrderedPoint,true,0);
             if (s.Mission is { } active) return (active.Target,active.Ordered,0);
@@ -187,6 +192,15 @@ namespace Siltline
         static string RangeError(float range) =>
             range<MortarMinimum ? tooClose : range>MortarMaximum ? "Out of range" : null;
 
+        static string RangeError(Profile stats,float range) => range<stats.MinRange ?
+            (stats.Family==Role.Mortar ? tooClose : $"Too close: {stats.MinRange:F0} m minimum") :
+            range>stats.MaxRange ? "Out of range" : null;
+
+        internal const float RocketWidth=32, RocketDepth=12;
+        static float WarningRadius(Role role) => DangerClose+(role==Role.Branik ?
+            .5f*Mathf.Sqrt(RocketWidth*RocketWidth+RocketDepth*RocketDepth) : 0);
+        internal bool MissionDanger(Group g,Vector2 point) => Near(point,g.Side,WarningRadius(g.Role));
+
         // The outpost is an open ring. Its assigned places replace the
         // team's usual formation, and the team keeps its post while working.
         static bool InRing(Section team) =>
@@ -196,29 +210,30 @@ namespace Siltline
         internal string MissionError(Group g,Vector2 at)
         {
             if (!Orderable(g)) return "Unable";
-            if (g.Role!=Role.Mortar) return "Not a mortar team";
+            if (!Profile.Indirect(g.Role)) return "No indirect weapon";
             if (Team(g).AvailableRounds==0) return "Out of rounds";
             at=Map.Size.Clamp(at);
-            if (RangeError((at-g.Position).magnitude) is string error) return error;
+            if (RangeError(g.Stats,(at-g.Position).magnitude) is string error) return error;
             var s=Team(g);
             if (s.Garrison!=null && !InRing(s)) return "Leave the building first";
             return null;
         }
 
         // A fire mission ordered on a point. It travels by radio like any order.
-        public string FireMission(Group g,Vector2 at)
+        public string FireMission(Group g,Vector2 at,bool smoke=false)
         {
             var error=MissionError(g,at);
             if (error!=null) return error;
             var s=Team(g);
-            Call(s,Map.Size.Clamp(at),true);
+            if (smoke && !s.Stats.CanScreen) return "No smoke rounds";
+            Call(s,Map.Size.Clamp(at),true,smoke);
             return null;
         }
 
         // An ordered mission is an order: it halts the team where it stands and
         // supersedes what came before. The crew's own calls on reported contacts
         // carry no order number and lapse if any order or mission overtakes them.
-        void Call(Section s,Vector2 at,bool ordered)
+        void Call(Section s,Vector2 at,bool ordered,bool smoke=false)
         {
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
@@ -226,7 +241,7 @@ namespace Siltline
             if (ordered)
             {
                 s.OrderedPoint=at;
-                serial=s.MissionOrder=IssueOrder(s,Intent.Mission,at,"Fire mission",Tasking.Fire);
+                serial=s.MissionOrder=IssueOrder(s,Intent.Mission,at,smoke ? "Smoke screen" : "Fire mission",Tasking.Fire);
             }
             else
             {
@@ -236,7 +251,7 @@ namespace Siltline
             var network=RadioFor(s.Side);
             s.NextMortar=Mathf.Max(s.NextMortar,Ticks+1);
             var payload=new LanHash(RadioEvent.Mission);
-            payload.Add(serial); payload.Add(at); payload.Add(ordered);
+            payload.Add(serial); payload.Add(at); payload.Add(ordered); payload.Add(smoke);
             network.Send(s,Supported(s),payload,() =>
             {
                 if (!ordered)
@@ -249,16 +264,16 @@ namespace Siltline
                 {
                     if (!ReceiveOrder(s,record,serial,network,s.AvailableRounds>0)) return;
                     if (s.ResumeOnMission) s.DirectFire(Ticks);
-                    s.Destination=s.Leader.Position;
+                    s.Destination=s.Leader.BrakePoint(Map.Routes);
                     s.Heading=Vector2.zero;
                     if (!InRing(s)) foreach (var p in s.People)
-                        if (p.Mobile) p.Accept(Map,p.Position,serial);
+                        if (p.Mobile) p.Accept(Map,s.Stats.Human ? p.Position : s.Destination,serial);
                 }
                 // The mission order stores the range ring's centre in Destination.
                 // Only a march can move the crew clear of that firing position.
                 var origin=s.LaidAt<0 ? s.Position : s.Baseplate;
                 float range=(at-origin).magnitude;
-                if (RangeError(range) is string error &&
+                if (RangeError(s.Stats,range) is string error &&
                     (!ordered || s.LaidAt<0 || (origin-record.Destination).sqrMagnitude>StationRadiusSquared))
                 {
                     if (!ordered) return;
@@ -270,7 +285,9 @@ namespace Siltline
                 // a large error shared by the whole volley.
                 float uncertainty=ordered ? 1+.001f*range : 7+.006f*range;
                 float angle=Roll()*Mathf.PI*2;
-                s.Mission=new FireMission { Target=at, Ordered=ordered, Serial=serial,
+                bool immediate=smoke || Profile.Battery(s.Role);
+                s.Mission=new FireMission { Target=at, Ordered=ordered, Serial=serial, Smoke=smoke,
+                    Effect=immediate, Rounds=!immediate ? 0 : s.Role==Role.Mortar ? 3 : s.Stats.MissionRounds,
                     Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*uncertainty*(.7f+Roll()*.8f) };
                 s.Respond("Copy: fire mission",OrderReply.Acknowledged);
                 network.Report(s,Supported(s));
@@ -293,11 +310,24 @@ namespace Siltline
                 var round=shells[index];
                 // Match the normal-speed audio cue. Keep the 14-tick dive active through impact.
                 int remaining=round.Explosion-Ticks;
-                if (remaining==Mathf.Min(32,round.Flight-1)) Incoming(round,false);
-                if (remaining==12) Incoming(round,true);
+                if (!round.Smoke)
+                {
+                    int warning=Profile.Battery(round.Source) ? 120 : 32;
+                    if (remaining==Mathf.Min(warning,round.Flight-1)) Incoming(round,false);
+                    if (remaining==12) Incoming(round,true);
+                }
                 if (Ticks<round.Explosion) continue;
                 ResolveBurst(index);
-                if (round.Adjusting && crew.Mission==mission) Spot(crew,mission,round);
+                if (crew.Mission==mission)
+                {
+                    if (round.Adjusting) Spot(crew,mission,round);
+                    else if (!round.Smoke && round.Source is Role.Sokol or Role.Badger &&
+                        Observed(crew,round.Landing.Ground()))
+                    {
+                        mission.Offset*=.35f;
+                        ++mission.Adjusted;
+                    }
+                }
                 inbound.RemoveAt(i);
             }
             foreach (var f in sides)
@@ -305,6 +335,7 @@ namespace Siltline
                 bool reportsReady=false;
                 foreach (var s in Teams(f.Side))
                     if (s.Role==Role.Mortar) Mortar(s,ref reportsReady);
+                    else if (Profile.Battery(s.Role)) Battery(s,ref reportsReady);
             }
         }
 
@@ -324,6 +355,11 @@ namespace Siltline
                 bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side);
                 picture.Shells[index]=picture.Shells[index].Seen(spotted,point,!spotted && Near(at,side,MortarHearing));
             }
+            if (round.Smoke)
+            {
+                Map.AddSmoke(landing,Ticks,round.Side);
+                return;
+            }
             // Only the hull actually struck takes the penetrating hit. The wreck
             // can still shield nearby troops from the blast.
             if (round.Charge==BlastCharge.Hellfire && hull!=null)
@@ -335,6 +371,128 @@ namespace Siltline
         {
             for (int j=0;j<inbound.Count;j++)
                 if (inbound[j].index>removed) inbound[j]=(inbound[j].index-1,inbound[j].crew,inbound[j].mission);
+        }
+
+        internal static (float aft,float height,float length,float elevation) BatteryMount(Role role) => role switch
+        {
+            Role.Badger=>(.44f,3.45f,1.55f,65f),
+            Role.Sokol=>(1.65f,3.08f,4.4f,35f),
+            Role.Branik=>(1.48f,3.55f,2.7f,35f),
+            _=>throw new System.ArgumentOutOfRangeException(nameof(role))
+        };
+
+        internal static Vector3 BatteryMuzzle(Person p,Battlefield map,Vector2 bearing)
+        {
+            var (aft,height,length,elevation)=BatteryMount(p.Team.Role);
+            float angle=elevation*Mathf.Deg2Rad;
+            // Ammo has already been debited, so the rails empty from 3 to 0.
+            float lateral=p.Team.Role==Role.Branik ? (p.Ammo-1.5f)*.46f : 0;
+            return (p.Position-p.Facing*aft+bearing*(length*Mathf.Cos(angle))+Vector2.Perpendicular(bearing)*lateral)
+                .World(map.Natural(p.Position)+.026f+height+length*Mathf.Sin(angle));
+        }
+
+        void FindMission(Section s,ref bool reportsReady)
+        {
+            if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
+                Desk(s.Side).Units[s.Id].Issued!=s.LastReceived) return;
+            s.NextMortar=Ticks+40+s.Id%7;
+            if (MortarTarget(s,out var point,reportsReady)) Call(s,point,false);
+            reportsReady=true;
+        }
+
+        bool ClearMission(Section s,FireMission mission,Vector2 aim,Vector2 landing)
+        {
+            if (mission.Ordered) return true;
+            float radius=WarningRadius(s.Role);
+            if (!Near(mission.Target,s.Side,radius) && !Near(aim,s.Side,radius) &&
+                !Near(landing,s.Side,DangerClose)) return true;
+            Radio(s,"Cancelled, friendlies nearby",false);
+            s.Mission=null;
+            s.NextMortar=Ticks+200;
+            return false;
+        }
+
+        static Vector2 ScreenPoint(Vector2 at,Vector2 bearing,int left,int count) =>
+            at+Vector2.Perpendicular(bearing)*((count+1)*.5f-left)*6;
+
+        void Battery(Section s,ref bool reportsReady)
+        {
+            if (s.Safe || s.Isolated || s.Party>=0) return;
+            var p=s.Leader;
+            if (!p.Mobile) { s.Mission=null; s.LaidAt=-1; return; }
+            if (p.TravelPending || Ticks<s.PackUntil || !s.CanFireMortar ||
+                s.MissionOrder>s.LastReceived && s.SendingMission(Desk(s.Side).Units[s.Id])) return;
+            var mission=s.Mission;
+            if (mission==null)
+            {
+                if (Ticks<s.NextMortar) return;
+                s.Baseplate=p.Position;
+                FindMission(s,ref reportsReady);
+                return;
+            }
+            var line=mission.Target-p.Position;
+            if (RangeError(s.Stats,line.magnitude) is string error)
+            {
+                Radio(s,error,false);
+                s.Mission=null;
+                return;
+            }
+            var bearing=line.normalized;
+            if (s.LaidAt<0 || (s.Baseplate-p.Position).sqrMagnitude>.01f ||
+                Vector2.Angle(s.Lay,bearing)>(s.Role==Role.Badger ? 90 : 25))
+            {
+                // Packing and setting up again costs time even under repeated point orders.
+                if (s.LaidAt>=0) s.PackUntil=Ticks+s.Stats.PackTicks;
+                s.Baseplate=p.Position;
+                s.LaidAt=Mathf.Max(Ticks,s.PackUntil)+s.Stats.SetTicks;
+            }
+            s.Lay=bearing;
+            if (Ticks<s.LaidAt || Ticks<s.NextMortar) return;
+            if (p.Ammo==0) { s.Mission=null; Radio(s,"Out of rounds",true); return; }
+
+            int count=s.Stats.MissionRounds;
+            bool rockets=s.Role==Role.Branik;
+            var aim=mission.Target+mission.Offset;
+            Vector2 landing;
+            if (mission.Smoke) landing=ScreenPoint(mission.Target,bearing,mission.Rounds,count);
+            else if (rockets)
+            {
+                // One pair either side of the road, with gaps in the pattern.
+                int slot=count-mission.Rounds;
+                float across=(slot switch { 0=>-3,1=>1,2=>-1,_=>3 })*RocketWidth/8;
+                float along=(slot<2 ? -1 : 1)*RocketDepth/4;
+                landing=aim+Vector2.Perpendicular(bearing)*(across+Gauss()*1.5f)+bearing*(along+Gauss()*1.5f);
+            }
+            else
+            {
+                float spread=mission.Adjusted>0 ? (s.Role==Role.Sokol ? 2.6f : 4) : 7;
+                landing=aim+bearing*(spread*Gauss())+Vector2.Perpendicular(bearing)*(.65f*spread*Gauss());
+            }
+            landing=Map.Size.Clamp(landing);
+            if (!ClearMission(s,mission,aim,landing)) return;
+            --p.Ammo;
+            p.MortarFireUntil=Ticks+Person.FireGestureTicks;
+            Witnesses shown=default;
+            foreach (var (side,picture) in pictures)
+                if (side==s.Side || Visible(p,side)) shown.Add(side);
+            float angle=BatteryMount(s.Role).elevation*Mathf.Deg2Rad;
+            float seconds=Mathf.Max(6.2f,Mathf.Sqrt(2*line.magnitude*Mathf.Tan(angle)/Shell.Gravity));
+            QueueShell(s,mission,BatteryMuzzle(p,Map,bearing),landing,Mathf.RoundToInt(seconds/Step),shown);
+
+            // The chassis owns the firing cycle. Retargeting and resupply cannot reset it.
+            ++s.VolleySpent;
+            bool end=s.VolleySpent==count;
+            int delay=rockets ? (s.VolleySpent==2 ? 60 : 12) : s.Role==Role.Sokol ? 90 : 48;
+            if (end)
+            {
+                delay=(rockets ? 95 : s.Role==Role.Sokol ? 50 : 35)*Production.TicksPerSecond;
+                s.VolleySpent=0;
+            }
+            s.NextMortar=Ticks+delay;
+            if (--mission.Rounds>0 && !end && p.Ammo>0) return;
+            mission.Rounds=0;
+            s.Mission=null;
+            Radio(s,p.Ammo==0 ? "Out of rounds" : "Last round away",p.Ammo==0);
         }
 
         void Mortar(Section s,ref bool reportsReady)
@@ -391,11 +549,7 @@ namespace Siltline
             if (s.MissionOrder>s.LastReceived && s.SendingMission(Desk(s.Side).Units[s.Id])) return;
             if (s.Mission==null)
             {
-                if (s.Holding || s.PendingAssignment.HasValue || s.AvailableRounds==0 ||
-                    Desk(s.Side).Units[s.Id].Issued!=s.LastReceived) return;
-                s.NextMortar=Ticks+40+s.Id%7;
-                if (MortarTarget(s,out var point,reportsReady)) Call(s,point,false);
-                reportsReady=true;
+                FindMission(s,ref reportsReady);
                 return;
             }
             var mission=s.Mission;
@@ -433,21 +587,15 @@ namespace Siltline
                 s.NextMortar=Ticks+400;
                 return;
             }
-            // Friendlies can arrive during setup or between rounds.
-            if (!mission.Ordered && (Near(mission.Target,s.Side,DangerClose) || Near(aim,s.Side,DangerClose)))
-            {
-                Radio(s,"Cancelled, friendlies nearby",false);
-                s.Mission=null;
-                s.NextMortar=Ticks+200;
-                return;
-            }
-            bearer.Ammo-=RoundCost;
             // Without a spotter, spread individual shots around the pin
             // instead of moving the whole group to the next street.
             float spread=2+.004f*range;
             if (mission.Ordered && mission.Adjusted==0) spread*=1.5f;
             float along=spread*Gauss(), across=.5f*spread*Gauss();
-            var landing=Map.Size.Clamp(aim+bearing*along+Vector2.Perpendicular(bearing)*across);
+            var landing=Map.Size.Clamp(mission.Smoke ? ScreenPoint(mission.Target,bearing,mission.Rounds,3) :
+                aim+bearing*along+Vector2.Perpendicular(bearing)*across);
+            if (!ClearMission(s,mission,aim,landing)) return;
+            bearer.Ammo-=RoundCost;
             int flight=Mathf.RoundToInt(seconds/Step);
             tubeUntil=gunner.MortarFireUntil=Ticks+Person.FireGestureTicks;
             RefreshPose();
@@ -480,7 +628,7 @@ namespace Siltline
             int audioId=++nextAudioId;
             foreach (var (side,picture) in pictures)
                 picture.Shells.Add(new Shell(muzzle,point,s.Side,Ticks,flight,
-                    shown.Includes(side),false,!mission.Effect,audioId));
+                    shown.Includes(side),false,!mission.Effect,audioId,source:s.Role,smoke:mission.Smoke));
             inbound.Add((shells.Count-1,s,mission));
             return shells[^1];
         }
@@ -666,7 +814,7 @@ namespace Siltline
             {
                 var c=mortarReports[i];
                 float range=(c.position-s.Baseplate).magnitude;
-                if (range<MortarMinimum+5 || range>MortarMaximum-20) continue;
+                if (range<s.Stats.MinRange+5 || range>s.Stats.MaxRange-20) continue;
                 float score=c.score;
                 // Even the oldest eligible report starts above zero. Add each neighbor in grid order.
                 if (score==0)
@@ -687,11 +835,12 @@ namespace Siltline
                     c.score=score;
                     mortarReports[i]=c;
                 }
-                if (score<=best || Near(c.position,s.Side,DangerClose)) continue;
+                if (score<=best || Profile.Battery(s.Role) && score<1.5f ||
+                    Near(c.position,s.Side,WarningRadius(s.Role))) continue;
                 bool taken=false;
                 foreach (var team in Teams(s.Side))
                 {
-                    if (team==s || team.Role!=Role.Mortar) continue;
+                    if (team==s || !Profile.Indirect(team.Role)) continue;
                     var record=Desk(team.Side).Units[team.Id];
                     var assigned=team.SendingMission(record) ? team.OrderedPoint : team.Mission?.Target ?? team.PendingAssignment;
                     if (assigned.HasValue && DistanceSquared(assigned.Value,c.position)<30*30) { taken=true; break; }
@@ -711,8 +860,9 @@ namespace Siltline
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
-                if (p.Team.Isolated || !p.Mobile || !p.Team.Stats.Human) continue;
-                if (p.Inside && (!p.AtPost || p.Building.Model is not ("Outpost" or "MGNest"))) continue;
+                if (p.Team.Isolated || !p.Mobile) continue;
+                bool exposed=p.Team.Stats.Human && (!p.Inside || p.AtPost && p.Building.Model is "Outpost" or "MGNest");
+                if (!exposed && (react || !Profile.Battery(round.Source))) continue;
                 float d=DistanceSquared(p.Position,at);
                 if (d>22*22) continue;
                 if (!react) Desk(p.Team.Side).Incoming(p.Team,Ticks);
@@ -735,7 +885,8 @@ namespace Siltline
         void Burst(Vector3 landing,Structure building,BlastCharge charge)
         {
             var at=landing.Ground();
-            if (building!=null) Damage(building,charge==BlastCharge.Hellfire ? .24f : .14f,at);
+            if (building!=null) Damage(building,charge==BlastCharge.Hellfire ? .24f :
+                charge==BlastCharge.Howitzer ? .20f : charge==BlastCharge.Rocket ? .05f : .14f,at);
             else DamageFreight(at);
             Explode(charge,landing,building);
         }

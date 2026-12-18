@@ -4060,6 +4060,74 @@ namespace Siltline.Editor
         // Check the 60 mm tube's limits and flight, then measure all six impacts
         // for effect with and without an observer. Fragments hurt people standing
         // in the open far more than people lying flat.
+        static void MobileFire(Vale flat,Faction faction,Role role,bool smoke)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
+            var stats=Profile.Roster[(int)role];
+            var crew=game.StageCheck(1,role,new Vector2(260,300));
+            var group=game.Groups[crew.Id];
+            var gun=crew.Leader;
+            var target=gun.Position+Vector2.right*320;
+            if (smoke) game.StageCheck(1,Role.Line,target);
+            for (int i=0;i<4;i++) game.Tick();
+            Require(game.MissionError(group,group.Position+Vector2.right*(stats.MinRange-1))!=null &&
+                game.MissionError(group,group.Position+Vector2.right*(stats.MaxRange+1))!=null,
+                role+" accepted a shot beyond its envelope");
+            if (!stats.CanScreen)
+                Require(game.FireMission(group,target,true)!=null && !group.Pending,role+" accepted smoke");
+            Require(!smoke || game.MissionDanger(group,target),"screen fixture lost the nearby friendly squad");
+            var order=new BattleOrder(Request.Mission,group,flag:smoke) { Point=target };
+            int start=game.Ticks;
+            Require(LanStateChecks.Transfer(game,game,order).Apply(game).Ok,role+" radio order failed");
+            int expected=role==Role.Mortar ? 3 : stats.MissionRounds;
+            int fired=0,impacts=0,first=-1,last=-1;
+            var initial=gun.Ammo;
+            for (int t=0;t<1800 && impacts<expected;t++)
+            {
+                game.Tick();
+                foreach (var shot in game.Shells)
+                {
+                    if (shot.Source!=role || shot.Side!=1) continue;
+                    if (shot.Tick==game.Ticks)
+                    {
+                        Require(shot.Smoke==smoke && shot.Launch && !shot.Adjusting,role+" wrong payload");
+                        if (first<0) first=game.Ticks;
+                        last=game.Ticks;
+                        ++fired;
+                    }
+                    if (shot.Explosion==game.Ticks && shot.Burst) ++impacts;
+                }
+            }
+            Require(first-start>=stats.SetTicks && fired==expected && impacts==expected,
+                $"{role} fired {fired}, landed {impacts}, first at {first-start}");
+            if (smoke)
+                Require(game.Map.Smoke.Count==expected && !game.Map.ClearSmoke(
+                    (target-Vector2.right*12).World(1),(target+Vector2.right*12).World(1)),
+                    role+" failed to cut sight through the crossing");
+            if (!Profile.Battery(role)) return;
+            Require(!Town.CanHold(gun) && !game.CanDirectFire(group) && gun.Ammo==initial-fired &&
+                crew.NextMortar>game.Ticks && crew.Mission==null,role+" bypassed its firing cycle");
+            int cost=fired*stats.RoundCost, stock=cost-1;
+            Require(gun.ReloadVehicle(ref stock,cost)==cost-stats.RoundCost && gun.Ammo==initial-1 &&
+                stock==stats.RoundCost-1,role+" paid for a partial round");
+            ++stock;
+            Require(gun.ReloadVehicle(ref stock,cost)==stats.RoundCost && stock==0 && gun.Ammo==initial,
+                role+" failed to restore its last round");
+            int ready=crew.NextMortar;
+            Require(game.FireMission(group,target)==null,role+" could not queue next mission");
+            for (int t=0;t<100;t++) game.Tick();
+            Require(gun.Ammo==initial && crew.NextMortar==ready && crew.Mission!=null,role+" reset cooldown by retargeting");
+            Require(game.Move(group,gun.Position+Vector2.right*30),role+" could not break off");
+            for (int t=0;t<200 && crew.PackUntil<=game.Ticks;t++) game.Tick();
+            Require(crew.Mission==null && crew.PackUntil>game.Ticks,role+" skipped packing");
+            var position=gun.Position;
+            while (game.Ticks+1<crew.PackUntil) game.Tick();
+            Require(gun.Position==position,role+" drove with the mount deployed");
+            for (int t=0;t<160;t++) game.Tick();
+            Require((gun.Position-position).sqrMagnitude>4,role+" never left the firing position");
+            Debug.Log($"{role} fired {fired} in {(last-first)*Skirmish.Step:F1} s, {cost} stores to replace, packed and moved");
+        }
+
         static string Mortars(Vale vale)
         {
             Require(!Skirmish.Ballistics(60,out _,out _,out _),"a 60 mm round fired inside its 70 m minimum");
@@ -4073,6 +4141,10 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
+            MobileFire(flat,Faction.Union,Role.Badger,true);
+            MobileFire(flat,Faction.Frontier,Role.Sokol,false);
+            MobileFire(flat,Faction.FreeTowns,Role.Branik,false);
+            MobileFire(flat,Faction.Union,Role.Mortar,true);
             (int adjusting,int effect,float worst,float mean,int first,float impact,float volley,int close,float drift,float nearest) Mission(
                 Vale layout,Vector2 from,Vector2 to,bool observed=false,Faction faction=Faction.Union,bool deployed=false)
             {

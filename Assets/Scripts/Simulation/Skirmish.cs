@@ -966,12 +966,28 @@ namespace Siltline
                         hash.Contact(priority);
                         Mix(unchecked((int)hash.Value));
                     }
-                    if (s.Role!=Role.Mortar) continue;
+                    if (!Profile.Indirect(s.Role)) continue;
                     Mix(s.LaidAt); Mix(s.NextMortar);
+                    if (Profile.Battery(s.Role))
+                    {
+                        Mix(s.PackUntil); Mix(s.VolleySpent);
+                        Real(s.Baseplate.x); Real(s.Baseplate.y); Real(s.Lay.x); Real(s.Lay.y);
+                    }
                     if (s.ResumeOnMission) Mix(-5);
                     if (s.PendingAssignment is Vector2 job) { Real(job.x); Real(job.y); }
-                    if (s.Mission!=null) { Real(s.Mission.Offset.x); Real(s.Mission.Offset.y); Mix(s.Mission.Rounds); }
+                    if (s.Mission is { } mission)
+                    {
+                        Real(mission.Target.x); Real(mission.Target.y);
+                        Real(mission.Offset.x); Real(mission.Offset.y); Mix(mission.Rounds);
+                        Mix(mission.Smoke ? 1 : 0); Mix(mission.Adjusted); Mix(mission.Serial);
+                    }
                 }
+            }
+            foreach (var flight in inbound)
+            {
+                var round=shells[flight.index];
+                Mix(round.Side); Mix(round.Explosion); Mix((int)round.Source); Mix(round.Smoke ? 1 : 0);
+                Real(round.Landing.x); Real(round.Landing.z);
             }
             foreach (var b in Structures)
             {

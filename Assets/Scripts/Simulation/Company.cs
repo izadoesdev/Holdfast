@@ -6,7 +6,8 @@ namespace Siltline
     public enum Role
     {
         Line=0, Scout=1, Medic=2, Engineer=3, Guard=4, Warden=5, Mole=6, Hauler=7, Ambulance=8,
-        Workshop=9, AntiArmor=10, Tank=11, IFV=12, AFV=13, Sniper=14, Specialist=15, Mortar=16, Drone=17
+        Workshop=9, AntiArmor=10, Tank=11, IFV=12, AFV=13, Sniper=14, Specialist=15, Mortar=16, Drone=17,
+        Badger=18, Sokol=19, Branik=20
     }
     public enum Works { Trench, ForwardBase, Clinic, Fortify, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
@@ -45,7 +46,7 @@ namespace Siltline
             _ => Name
         };
         // Infantry share a rig and swap uniforms. Vehicles use a complete faction model.
-        internal string ModelFor(Faction faction) => Human ? Model : SkinFor(faction);
+        internal string ModelFor(Faction faction) => Battery(Family) ? RivalModel : Human ? Model : SkinFor(faction);
         internal string SkinFor(Faction faction) => faction switch
         {
             Faction.Frontier => RivalModel,
@@ -69,7 +70,35 @@ namespace Siltline
         internal int ReplacementCost => (Cost+Members-1)/Members;
         public int StockLimit(int members) => this==Runner ? 0 : Human ? members*12 : Cargo;
         internal int PersonalStores { get; private set; }
-        internal int RoundCost => Family is Role.Tank or Role.AntiArmor ? 6 : 1;
+        internal int RoundCost => Family switch
+        {
+            Role.Badger=>10, Role.Sokol=>20, Role.Branik=>30, Role.Tank or Role.AntiArmor=>6, _=>1
+        };
+        internal static bool Battery(Role role) => role is Role.Badger or Role.Sokol or Role.Branik;
+        internal static bool Indirect(Role role) => role==Role.Mortar || Battery(role);
+        internal static Role FireSupport(Faction faction) => faction switch
+        {
+            Faction.Frontier=>Role.Sokol, Faction.FreeTowns=>Role.Branik, _=>Role.Badger
+        };
+        internal bool CanScreen => Family is Role.Badger or Role.Mortar;
+        internal float MinRange => Family switch
+        {
+            Role.Badger=>90, Role.Sokol=>230, Role.Branik=>215, _=>Skirmish.MortarMinimum
+        };
+        internal float MaxRange => Family switch
+        {
+            Role.Badger=>440, Role.Sokol=>450, Role.Branik=>435, _=>Skirmish.MortarMaximum
+        };
+        internal int MissionRounds => Family switch
+        {
+            Role.Badger or Role.Branik=>4, Role.Sokol=>3, _=>Skirmish.EffectRounds
+        };
+        internal int SetTicks => Family switch
+        {
+            Role.Badger or Role.Branik=>12*Production.TicksPerSecond, Role.Sokol=>16*Production.TicksPerSecond,
+            _=>Skirmish.LayTicks
+        };
+        internal int PackTicks => (Family==Role.Badger ? 7 : 8)*Production.TicksPerSecond;
         internal int BlastCapacity => Family==Role.Tank ? PersonalStores/2 : 0;
         public float Speed { get; private set; }
         public readonly Travel Travel;
@@ -87,7 +116,7 @@ namespace Siltline
             _ => this
         };
 
-        public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV;
+        public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV or Role.Badger;
         public static int Durability(Role role) => VehicleLibrary.Durability(role);
         public float Eye => Human ? 1.59f : 2.24f;
 
@@ -134,7 +163,10 @@ namespace Siltline
             new Profile("Specialists", "", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,270,2.3f),
-            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move.", Travel.Foot,2,180,2.8f)
+            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move.", Travel.Foot,2,180,2.8f),
+            new Profile("Badger M81","Tracked mortar. Fire four bombs or lay smoke.",Travel.Wheel,1,425,crew:4),
+            new Profile("Sokol 122","Truck howitzer. Fires three shells at one position.",Travel.Wheel,1,545,crew:5),
+            new Profile("Branik Four","Rocket flatbed. Fires two pairs across a road.",Travel.Wheel,1,490,crew:3)
         };
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
@@ -143,7 +175,7 @@ namespace Siltline
         // An outpost hires its own courier. It shares the infantry rig, never a combat slot.
         internal static readonly Profile Runner=new("Runner","Outpost supplies and reports",Travel.Foot,1,40,3.15f)
             { Family=Role.Line, Model="Line" };
-        internal static Profile[] SharedOrders => Roster;
+        internal static readonly Profile[] SharedOrders;
         internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus, Runner }.ToArray();
 
         static Profile()
@@ -155,14 +187,23 @@ namespace Siltline
                 if (i<Roster.Length)
                 {
                     profile.Family=(Role)i;
-                    profile.Model=profile.Family.ToString();
+                    profile.Model=profile.Family switch
+                    {
+                        Role.Badger=>"IFV", Role.Sokol or Role.Branik=>"Hauler", _=>profile.Family.ToString()
+                    };
                 }
-                if (profile!=Runner && (profile.Human || Armored(profile.Family)))
+                if (profile!=Runner && (profile.Human || Armored(profile.Family) || Battery(profile.Family)))
                     profile.PersonalStores=Person.StartingStores(profile.Family);
                 profile.RivalModel="Rival"+profile.Model;
                 profile.FreeModel="Free"+profile.Model;
+                if (Battery(profile.Family))
+                    profile.RivalModel=profile.FreeModel=profile.Family switch
+                    {
+                        Role.Sokol=>"RivalHauler", Role.Branik=>"FreeHauler", _=>profile.Model
+                    };
                 if (!profile.Human) profile.Speed=VehicleLibrary.For(profile,Faction.Union).Speed;
             }
+            SharedOrders=System.Array.FindAll(Roster,p=>!Battery(p.Family));
         }
     }
 

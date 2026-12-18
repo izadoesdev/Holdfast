@@ -258,7 +258,7 @@ namespace Siltline
                 {
                     var shell=shells[i];
                     float age=(tick-shell.Explosion)*Skirmish.Step;
-                    if (!shell.Burst || age<0 || age>=4 || !game.AirSeesPoint(shell.Landing+Vector3.up)) continue;
+                    if (shell.Smoke || !shell.Burst || age<0 || age>=4 || !game.AirSeesPoint(shell.Landing+Vector3.up)) continue;
                     bool own=shell.Flight==0 && shell.Side==game.Viewer && shell.Tick==air.Impact;
                     var center=shell.Landing+Vector3.up*.38f;
                     if (own && age<FlashLife)

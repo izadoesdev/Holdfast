@@ -1646,7 +1646,7 @@ namespace Siltline
             {
                 var round=shells[i];
                 if (events.Launch(round.Tick) && ShowsTube(game,view,round)) Thump(camera,round);
-                if (events.Burst(round,view.RevealEnemies))
+                if (!round.Smoke && events.Burst(round,view.RevealEnemies))
                     Blast(camera,round.Landing,round.Explosion,ShellSize(round),round.Charge.PressureRadius,
                         hellfire:round.Charge==BlastCharge.Hellfire);
             }
@@ -3424,7 +3424,7 @@ namespace Siltline
                     Illuminate(camera,shell.Muzzle+along*.27f,26*fade*fade);
                 }
                 float age=BurstAge(shell.Explosion,game.Ticks,tick);
-                if ((!shell.Burst && !view.RevealEnemies) || age<0 || age>=FlashLife) continue;
+                if (shell.Smoke || (!shell.Burst && !view.RevealEnemies) || age<0 || age>=FlashLife) continue;
                 Illuminate(camera,shell.Landing+Vector3.up*.8f,BlastEnergy(ShellSize(shell),age));
             }
         }
