@@ -19,9 +19,10 @@ namespace Siltline
         internal float AirSpan { get; private set; }
         internal float AirTick => Game.Ticks+remainder/Skirmish.Step;
         internal float AirProgress => Mathf.Clamp01((AirTick-Game.Own.Air.Arrival)/Sortie.Duration);
-        const float AirClose=18, AirWide=88, StationSpan=68;
+        // Leave a sixth of the picture above and below the orbit for the readouts.
+        const float AirClose=18, AirWide=3*VehicleLibrary.DroneRadius, StationSpan=68;
         internal float AirMagnification => AirWide/AirSpan;
-        internal float AirZoomFraction => Mathf.InverseLerp(AirWide,AirClose,AirSpan);
+        internal float AirZoomFraction => Mathf.Log(AirMagnification)/Mathf.Log(AirWide/AirClose);
         void LensSound()
         {
             // Entering the feed or changing glass briefly closes the exposure.
@@ -153,9 +154,9 @@ namespace Siltline
 
         void ZoomAir(float factor,Vector2 anchor)
         {
-            centering=false;
             airGoal=Mathf.Clamp(airGoal*factor,AirClose,AirWide);
-            airAnchor=anchor;
+            centering=airGoal==AirWide;
+            airAnchor=centering ? default : anchor;
         }
 
         // One circuit per station. Counter-rotate the picture to hold the field bearing.

@@ -6266,6 +6266,12 @@ namespace Siltline
             yield return null;
             Require(field.AirSelection<0 && field.View.DisplayedAlpha(truck.Key,out _)==0 ?
                 null : "Lost contact lingered while paused");
+            truck.Previous=truck.Position=game.Own.Air.Station+Vector2.left*(VehicleLibrary.DroneRadius-1);
+            for (int i=0;i<15;i++) field.Act(Action.AirZoom,125);
+            for (int i=0;i<40;i++) yield return null;
+            Require(hud.HasContactMark(truck.Key) && (rig.SoundFocus-game.Own.Air.Station).sqrMagnitude<.01f ?
+                null : "Full Reaper view missed a contact at the edge of the station");
+            Save(lens,target,"AirStation");
             truck.Previous=truck.Position=at;
             yield return null;
             Require(field.View.DisplayedAlpha(truck.Key,out _)==1 ? null : "Paused contact did not return");
