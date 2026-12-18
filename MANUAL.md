@@ -2,7 +2,7 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers the development build and [Holdfast 1.3.1 for Mac](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
+This manual covers [Holdfast 1.4.0 for Mac](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
 
 | I want to… | Start here |
 | --- | --- |
@@ -18,20 +18,20 @@ This manual covers the development build and [Holdfast 1.3.1 for Mac](README.md#
 
 Choose **Learn to play** for a guided solo battle.
 **Play** starts the battle shown on the title screen. Choose **Change battle**
-(**Single player** on Mac 1.3.1) to set faction, mode, supplies and difficulty.
+to set faction, mode, supplies and difficulty.
 Choose **Deploy** or press **Enter**. After a battle, **Enter** starts a
 rematch. **New battle** opens setup. **Local multiplayer** supports up to
 four desktop players on the same build.
 
 ### Desktop updates
 
-**Mac 1.3.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.3.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. Mac versions through 1.3.1 need a manual upgrade. When a newer version is available on the [releases page](https://github.com/izadoesdev/Holdfast/releases/latest), quit Holdfast and replace your copy with the new one.
+**Mac 1.4.0** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy. Use **Updates** for future versions.
 
 **Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Holdfast/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac.
 
 For browser play, follow the [web instructions](Tools/Web-README.md).
 
-**Updates in the development build** — On Mac and Windows the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready.
+**Updates** — When a new version is available, the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready.
 You can leave the menu while the download continues, or pause and resume it
 later. The game retries short interruptions automatically. If it pauses,
 choose **Resume download** when you're back online. The updater counts what
@@ -125,15 +125,14 @@ trench counts. Hold a neutral block for **20 seconds**. Enemy blocks take
 20 seconds to neutralize first. A contested block stops paying. Empty blocks
 can keep paying for **45 seconds**.
 
-Each town earns **one point per second**. In the development build,
-**one block** is enough when friendly ground surrounds the entire town.
+Each town earns **one point per second**.
+**One block** is enough when friendly ground surrounds the entire town.
 Hold **two blocks and the lead** if any approach is unclaimed, if a rival
 holds or challenges another block, or if enemy or contested ground reaches
 within 30 m of the town. Check **Map → Control** for the current requirement.
 
 If the front reaches a town you hold with one block, you keep that block
 but stop scoring. Take a second block or secure the approaches to resume.
-Mac 1.3.1 always requires two blocks and the lead.
 
 A 2–1 lead pays even during a fight on the fourth street.
 At 2–2, send another squad to contest a rival block. Reach the point goal
@@ -303,13 +302,13 @@ For a red outline, read the reason and move the plan. **Find open ground**
 moves the camera without placing anything. Leave the delivery road clear.
 
 Drag to set a building’s facing, turn with **Q** or **E**, or press **R** for
-a quarter turn. Hold **V** for free placement. Use **C** for the suggested
+a quarter turn. **Shift+wheel** turns the plan in smaller steps. Hold **V** for free placement. Use **C** for the suggested
 clear site or turn on **Fit nearby**.
 
 **Send help.** Select any infantry squad and right-click the unfinished
 site. The order goes by radio. Each soldier at work adds 10% speed, up to
-60%. They can help with trenches, construction and repairs only while the
-excavator works. If it leaves, select another and right-click the job.
+60%. If the excavator leaves, the crew waits. Select another excavator
+and right-click the job to resume work.
 Order a replacement under **Recruit → Vehicles → 5**.
 
 **Draw a trench.** Press **T** and drag. **As drawn** follows your hand,
@@ -322,7 +321,7 @@ You can also click the start and end. In **As drawn**, the default,
 press **V** to pin a bend at the pointer before placing the trench.
 **Backspace** or **Undo point** removes one point. Hold **Shift** or use
 **Repeat** to keep placing. With clicks, the last end becomes the next start.
-**Cancel**, **Esc** or right-click leaves the tool. To cancel work already
+**Right-click** undoes a bend or cancels the current stroke first. **Esc** exits. To cancel work already
 placed, leave the tool, point at the unfinished work and press **Delete**
 or **Backspace**.
 
@@ -330,6 +329,16 @@ Each excavator digs one trench at a time at 2 m per second before help.
 Choose **Dig in** on the squad card, then click the ground for a short
 trench or drag to draw one.
 For a finished trench, use **Occupy** or right-click it with infantry selected.
+
+**Extend from cover.** Select a rifle or guard squad inside a finished
+trench, choose **Extend** and drag from the trench to dig by hand.
+At a staffed outpost, choose **By hand**. An excavator digs faster.
+
+**Build defences.** Open **Defence** for a three-person **MG nest** or
+five-person **Bunker**. Snap its rear entrance to a trench or an outpost
+to give the crew a covered way in. The fan previews the firing arc.
+When drawing sandbags, wire or tank traps, press **C** to pin a corner.
+Hold **V** to bypass snapping. **Backspace** removes the last corner.
 
 **Repair, fortify or adapt.** Click a building and choose **Fortify** or
 **Repair and fortify** for 35 supplies. Deselect all mortars before using
@@ -370,7 +379,7 @@ there are enough free seats. If the team recovers before help leaves the base,
 you get a refund.
 The base replaces requested teams at full cost. **Cancel request** ends
 an unpaid request. **Stop & refund** cancels a queued team and returns the
-people and supplies. **Stop replacements** (**Stop cover** on Mac 1.3.1)
+people and supplies. **Stop replacements**
 ends replacements and recalls the team the base sent.
 It leaves teams you sent yourself in place. Giving a requested team another
 order also ends replacements. Sending your own team of the same type
@@ -391,7 +400,7 @@ Incapacitated people need someone to carry them.
 The order waits through shortages and replaces lost teams at normal cost.
 Cancel training for a refund. Once the medics leave, cancelling stops the
 trip and any attempts to find another route. Medics finish any treatment in progress.
-Choose **Release team** (**End automatic cover** on Mac 1.3.1) to stop
+Choose **Release team** to stop
 automatic replacements and free the squad for other orders. Giving the
 squad a direct order also stops replacements. A medbay works without a dedicated squad.
 
@@ -537,7 +546,7 @@ stays claimed when a unit leaves. If both sides leave a contested area,
 the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
 marks friendly ground, coral marks enemy ground and amber marks contested
 ground. Neutral ground has no control color. Each town block shows its own
-status. In the development build, friendly ground stays clear of fog even
+status. Friendly ground stays clear of fog even
 when you hide the colors.
 
 Field overlays appear only in select mode. Use **Keep control visible**
@@ -551,8 +560,8 @@ views never changes placement, spotting or scoring.
 
 ## Supply
 
-**To keep a forward base supplied**, click its name and choose **Add supply truck**
-in the development build. The main base prepares a truck for 90 supplies,
+**To keep a forward base supplied**, click its name and choose **Add supply truck**.
+The main base prepares a truck for 90 supplies,
 two people and one unit slot. It delivers to the base you clicked, waits when
 the base is full and makes more trips as stores run low. Your deployment base
 and rally point stay the same. Right-click the row to refund the last truck
@@ -564,10 +573,6 @@ still queued for that base.
 **For a truck you direct yourself**, choose **Support → Supply truck** or open
 **Support** and press **1**. It starts at your active base and follows your
 rally point. To change that base, choose **Deploy new units here**.
-
-**On Mac 1.3.1**, buy a truck under **Support**, then select it and right-click
-the forward base to start repeat deliveries. **Muster here** changes where
-new units deploy and clears your rally point.
 
 Click **Supplies** for the supply map, **People** to recruit, **Slots** for
 the unit roster when enabled or **Delivery** to find your main base.
@@ -638,9 +643,8 @@ can still use a paused route.
 ### Truck routes
 
 Choose **Send truck** on a unit, forward base or outpost to start a repeating
-delivery. If the driver needs to wait, choose **Assign truck** (**Assign**
-on Mac 1.3.1) to reserve the truck now. Click the assigned truck’s name
-(**Route** on Mac 1.3.1) to inspect the route. Your supply truck starts
+delivery. If the driver needs to wait, choose **Assign truck** to reserve the truck now. Click the assigned truck’s name
+to inspect the route. Your supply truck starts
 with 360 stores. The base chooses a free truck and pickup automatically.
 To send a specific truck, select it and right-click a friendly team or
 supply destination on the field.
@@ -715,6 +719,11 @@ See [what the rival knows](#reports-and-decisions).
 
 ### Fire orders
 
+Riflemen carry 30-round magazines, marksmen use 10 rounds and machine
+guns use 60-round belts. Reloads take 2.4, 3 and 5 seconds respectively.
+At close range, infantry can fire rapidly at the cost of accuracy. A
+relief gunner takes over the remaining belt at a fixed gun.
+
 Select one or more units and **right-click a visible enemy soldier or vehicle**
 to make it their only target. For a precise pick, press **P** or choose
 **Force target**, then left-click. A miss in this mode keeps the picker open
@@ -740,8 +749,8 @@ the sighting expires or the target is visibly down. A new move clears the mark.
 ### Spotting and range
 
 Units observe and fire on their own. The map can lag behind events.
-On Mac 1.3.1, bright ground shows where your troops could see a standing
-person in the open. In the development build, the field and map also stay
+Bright ground shows where your troops could see a standing
+person in the open. The field and map also stay
 bright on [friendly ground](#map-views). When ground becomes contested or
 changes hands, fog returns to the parts nobody can see. The Reaper camera
 uses its own view. Cover can still hide enemies or block a shot on bright ground.
@@ -974,9 +983,9 @@ starting FOB. You cannot place a station or order a strike inside it.
 **450 supplies**.
 
 The clock beside **Support** counts down the **30 seconds** to arrival,
-then **105 seconds** on station (**90 seconds** on Mac 1.3.1). Choose **Open view**
+then **105 seconds** on station. Choose **Open view**
 in **Support** or press **Y** when it arrives. Each flight includes one strike.
-In the development build, a direct Hellfire hit destroys even a tank.
+A direct Hellfire hit destroys even a tank.
 The blast can disable a tightly grouped
 squad in the open. Walls and vehicle wrecks can shield nearby troops.
 **Esc** returns to the field and **Y** reopens the picture at no extra cost.
@@ -1029,7 +1038,7 @@ or **Golden hour** for a fixed look.
 - **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
   at the title or during a match to see enemy units and bases live on the field and map.
   With fog on, cooler shading marks ground outside your [field of view](#spotting-and-range).
-  In the development build, friendly ground stays clear.
+  Friendly ground stays clear.
   Finding a new enemy site still requires a sighting within 80 m and a delivered report.
   The setting saves locally. Both sides keep their normal sight, targeting and radio reports.
 
@@ -1168,11 +1177,12 @@ cards. **Num** means the numeric keypad.
 | B / H | Build | Place a forward base or medbay. |
 | T | Build | Drag a trench or click both ends. Release on green. |
 | V | As drawn | Pin a point at the pointer before placing the trench. |
-| Backspace | Drawing a trench | Undo one point. |
-| Esc / Right-click | Placement | Cancel the preview. |
+| Backspace / Right-click | Drawing a line | Undo the last corner or stroke. |
+| Esc | Placement | Cancel the preview. |
 | Q / E / Drag | Placing a building | Hold a key to rotate or drag to set the direction. |
 | R | Placing a building | Turn 90 degrees. |
-| C | Placement preview | Use the suggested clear site. |
+| C | Placement preview | Pin a defence corner or use the suggested building site. |
+| Shift+Wheel | Placing a building | Turn in smaller steps. |
 | V | Placement preview | Hold for free building placement. |
 | Shift | Placing work | Repeat the plan. Clicked trench ends chain together. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
@@ -1208,7 +1218,7 @@ cards. **Num** means the numeric keypad.
 - **The field is still.** Close the guide or menu. Check the pause indicator and press **Space** to resume. Changing speed alone keeps the game paused.
 - **A number picks the wrong thing.** Close Build or Recruit with **Esc** before choosing a unit. To order a card, open the panel with **Z** or **R** and look for numbers.
 - **R turns a building.** Press **Esc** to leave placement, then **R** to recruit.
-- **I can't add a supply truck.** Choose **Resume road** if the route is paused. Check the main base’s queue, supplies, people and unit slots. [See truck orders for your version](#supply).
+- **I can't add a supply truck.** Choose **Resume road** if the route is paused. Check the main base’s queue, supplies, people and unit slots. [See truck orders](#supply).
 - **A squad won't arrive.** Check free people, supplies, unit slots and the order queue. Let the clock run and keep the base exit clear.
 - **The interface disappeared.** Press **F2**. If only **Units** is missing, turn on **Settings → Interface → Unit roster**.
 - **The host is missing.** Check the version and local network access on every computer. Enter the address shown on the host's screen and choose **Join**.

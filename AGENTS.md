@@ -1,6 +1,6 @@
 # Working on Holdfast
 
-Several agent sessions work on this game at once. Integrate only the work in scope for the current release.
+Several agent sessions work on this game at once. For a release, gather all implemented work from the active sessions, integrate it, and build and verify that combined revision before publishing unless the user explicitly limits the scope.
 
 ## Direction
 

@@ -124,7 +124,7 @@ render("/", "Holdfast", pitch, `
       <h1>Command your squads across Red Salt</h1>
       <p>${pitch}</p>
       <div class="actions"><a class="band" href="/guide/">First battle guide</a><a class="outline" href="/lan/">Set up LAN</a></div>
-      <p class="version">Guide for Mac 1.3.1 · ${releases}</p>
+      <p class="version">Guide for Mac 1.4.0 · ${releases}</p>
     </div>
     <a class="location" href="/districts/">${icon("map")} Explore Red Salt</a>
   </section>
