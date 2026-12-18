@@ -1212,10 +1212,11 @@ namespace Siltline
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder)
             {
-                // A second foot team would have to cross the same field of fire.
-                // Back the first launcher with armour when a vehicle controls a town.
+                // Once a launcher has deployed, back it with armour. Repeatedly
+                // replacing the team on the same exposed approach spends the tank budget.
+                if (townMatch && reportedVehicle is { Still:true } && own.Serials[(int)Role.AntiArmor]>0)
+                    Need(Role.Tank);
                 if (sawArmor>0) Need(Role.AntiArmor);
-                if (townMatch && reportedTown>=0) Need(Role.Tank);
                 if (own.Serials[(int)Role.Mole]>0) Need(Role.Mole);
                 // The first truck staffs a full squad. Preserve the next loads
                 // for three pairs of sections on a five-town map before buying vehicles.
@@ -1339,7 +1340,7 @@ namespace Siltline
             }
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
-            if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,townMatch?145:125-18*atTeams);
+            if (reserve!=Role.Tank && atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,townMatch?145:125-18*atTeams);
             if (reserve.HasValue)
             {
                 Offer(reserve.Value,121);

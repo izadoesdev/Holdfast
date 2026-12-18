@@ -148,6 +148,7 @@ namespace Siltline
                 return (report.State,report.Waiting?amber:calm);
             }
             if (stop.Covered) return (stop.Inbound>0?"Supplies inbound":"Truck at pickup",calm);
+            if (Station.Runners.fetching>0 && Station.Courier?.ErrandTo!=null) return ("Runner dispatched",calm);
             return stop.Missing==0 ? ("Stocked",calm) : ("Waiting",amber);
         }
 
