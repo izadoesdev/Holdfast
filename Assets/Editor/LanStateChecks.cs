@@ -306,14 +306,18 @@ namespace Siltline.Editor
 
             var armor=new Skirmish(flat,rules.With(supplies:Sortie.Price));
             Dispatch(armor,station);
-            var tank=armor.StageCheck(-1,Role.Tank,station).Leader;
-            var nearbyTank=armor.StageCheck(-1,Role.Tank,station+Vector2.right*9).Leader;
-            Require(new BattleOrder(Request.Strike,value:tank.Key){Ticket=armor.Own.Air.Ticket}.Apply(armor).Ok,
+            var tank=armor.StageCheck(-1,Role.Tank,station+Vector2.up*80).Leader;
+            var nearbyTank=armor.StageCheck(-1,Role.Tank,tank.Position+Vector2.right*9).Leader;
+            Require(armor.StrikeError(armor.Own,tank.Key,out bool danger)==null && !danger &&
+                new BattleOrder(Request.Strike,value:tank.Key){Ticket=armor.Own.Air.Ticket}.Apply(armor).Ok,
                 "could not designate tank");
+            armor.Map.BlockSite(tank.Position-Vector2.up*8,3);
+            armor.StageCheck(1,Role.Hauler,tank.Position+Vector2.right*24);
             for (int i=1;i<Sortie.Delay;i++) armor.Tick();
             Require(tank.Injuries==0,"tank already damaged before impact");
             armor.Tick();
-            Require(tank.Health==Condition.Dead && nearbyTank.Mobile && !armor.HasAirContact(tank.Key),
+            Require(armor.Own.Air.Strike==AirStrike.Complete && tank.Health==Condition.Dead &&
+                nearbyTank.Mobile && !armor.HasAirContact(tank.Key),
                 $"Hellfire damage to targeted and adjacent tanks: {tank.Injuries}, {nearbyTank.Injuries}");
 
             var edge=new Skirmish(flat,rules.With(supplies:Sortie.Price));
@@ -337,7 +341,7 @@ namespace Siltline.Editor
                 abort.Own.Supplies==0 && !abort.Own.Air.Active && abort.Own.Air.UntilReady(abort.Ticks)==Sortie.Refit,
                 "recalling a flight in transit refunded or skipped refit");
 
-            void Interrupted(bool friend,bool death)
+            void Interrupted(bool death)
             {
                 var game=new Skirmish(flat,rules.With(supplies:Sortie.Price));
                 Dispatch(game,station);
@@ -351,20 +355,19 @@ namespace Siltline.Editor
                 Require(!visible.Exists(p=>p.Key==enemy.Key) && !order.Apply(game).Ok,"old report gave live sight");
                 enemy.Position=at;
                 Require(order.Apply(game).Ok,"returning contact still rejected");
-                if (friend) game.StageCheck(1,Role.Line,at+Vector2.right*24);
-                else if (death) enemy.Health=Condition.Dead;
-                else game.Map.BlockSite(at-Vector2.up*8,3);
+                if (death) enemy.Health=Condition.Dead;
+                else enemy.Position=station+Vector2.up*(VehicleLibrary.DroneRadius+1);
                 game.Tick();
                 game.AirContacts(1,visible);
-                Require(friend || !visible.Exists(p=>p.Key==enemy.Key),"lost contact still drawn");
-                Require(f.Air.Strike==(friend ? AirStrike.Blocked : AirStrike.Lost),"strike survived interruption");
+                Require(!visible.Exists(p=>p.Key==enemy.Key),"lost contact still drawn");
+                Require(f.Air.Strike==AirStrike.Lost,"strike survived interruption");
                 for (int i=0;i<Sortie.Delay;i++) game.Tick();
                 Require(game.Shells.Count==0 && !order.Apply(game).Ok,"interrupted strike repeated");
             }
-            Interrupted(false,false);
-            Interrupted(false,true);
-            Interrupted(true,false);
+            Interrupted(false);
+            Interrupted(true);
 
+            flat.props=new[]{new Vale.Prop {model="PostOffice",x=station.x-65,z=station.y,size=1,radius=4}};
             var haze=new Skirmish(flat,rules.With(supplies:Sortie.Price));
             Dispatch(haze,station);
             var wreck=haze.StageCheck(-1,Role.Hauler,station+Vector2.left*10).Leader;
@@ -393,12 +396,24 @@ namespace Siltline.Editor
             haze.Map.AddSmoke(far.Position.World(haze.Map.Elevation(far.Position)),haze.Ticks-60,-1);
             haze.Map.AdvanceSmoke(haze.Ticks);
             var obscured=new BattleOrder(Request.Strike,value:far.Key){Ticket=haze.Own.Air.Ticket};
-            Require(haze.VisibleSmoke(haze.Map.Smoke[0],air:true) && !haze.HasAirContact(far.Key) &&
-                !obscured.Apply(haze).Ok,"smoke did not obscure the contact");
+            haze.AirContacts(1,visible);
+            Require(haze.VisibleSmoke(haze.Map.Smoke[0],air:true) && visible.Exists(p=>p.Key==far.Key) &&
+                haze.StrikeError(haze.Own,far.Key,out _)==null && !haze.OwnDesk.Contacts.ContainsKey(far.Key),
+                "smoke blocked a Reaper target or leaked a field report");
             for (int i=0;i<Sortie.Duration-Sortie.Delay;i++) haze.Tick();
             Require(haze.HasAirContact(far.Key) && !obscured.Apply(haze).Ok && haze.Own.Air.Strike==AirStrike.Ready,
                 "cleared view lost contact or accepted a strike too late");
 
+            var house=haze.Map.Structures.Find(b=>b.Model=="PostOffice");
+            var sentry=haze.StageCheck(-1,Role.Line,house.Door).Leader;
+            sentry.Previous=sentry.Position=house.Door;
+            Require(sentry.Hold(haze.Map,house,1),"sentry refused entry");
+            for (int i=1;i<=300 && !sentry.AtPost;i++) sentry.Step(haze.Map,haze.Ticks+i);
+            scout.DronePoint=station;
+            haze.AirContacts(1,visible);
+            Require(sentry.AtPost && !house.IsRoof(sentry.Post) && !haze.DroneSees(scout,sentry) &&
+                visible.Exists(p=>p.Key==sentry.Key) && haze.HasAirContact(sentry.Key),
+                "indoor sentry missing from Reaper or revealed to patrol");
             var patrol=haze.OwnGroups[scout.Id];
             Require(patrol.Scouting && haze.DronePose(patrol,1,out var before) &&
                 new BattleOrder(Request.RecallAir){Ticket=haze.Own.Air.Ticket}.Apply(haze).Ok &&
@@ -410,8 +425,9 @@ namespace Siltline.Editor
             var ally=timed.StageCheck(1,Role.Line,station);
             var close=timed.StageCheck(-1,Role.Line,ally.Position+Vector2.right*18).Leader;
             var nearby=new BattleOrder(Request.Strike,value:close.Key){Ticket=timed.Own.Air.Ticket};
-            Require(timed.HasAirContact(close.Key) && !nearby.Apply(timed).Ok &&
-                timed.Own.Air.Strike==AirStrike.Ready,"friendly proximity spent the strike");
+            Require(timed.StrikeError(timed.Own,close.Key,out bool warning)==null && warning &&
+                nearby.Apply(timed).Ok && timed.Own.Air.Strike==AirStrike.Inbound && !nearby.Apply(timed).Ok,
+                "close strike lacked its warning, was vetoed or could be ordered twice");
             for (int i=timed.Ticks;i<timed.Rules.Deadline;i++) timed.Tick();
             Require(timed.Winner!=0 && !timed.Own.Air.Active && !nearby.Apply(timed).Ok,"flight survived the result");
             return $"Hellfire disabled {disabled}/{squad.Length} exposed troops, destroyed only the struck tank";

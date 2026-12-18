@@ -572,7 +572,7 @@ namespace Siltline
             {
                 var e=poses[i];
                 bool chosen=e.Key==pick;
-                if (e.Motion.Dead || !chosen && air.Strike!=AirStrike.Ready) continue;
+                if (e.Motion.Dead) continue;
                 if (play.View.DisplayedAlpha(e.Key,out var point)<=0 ||
                     !Place(point+Vector3.up*(e.Stats.Human ? .85f : 1.45f),out var at) ||
                     !picture.Contains(at) || Covered(new Rect(at,Vector2.one))) continue;
@@ -651,13 +651,13 @@ namespace Siltline
             Paint(back,slate);
             AirKey(back,"Field  [Esc]",Action.AirView);
 
-            string error=pick>=0 && air.Strike==AirStrike.Ready ? Game.StrikeError(Game.Own,pick) : null;
+            bool dangerClose=false;
+            string error=pick>=0 && air.Strike==AirStrike.Ready ? Game.StrikeError(Game.Own,pick,out dangerClose) : null;
             bool ready=error==null && name!=null && air.Strike==AirStrike.Ready && !play.AirPending;
             float room=Mathf.Min(568,w-734);
             string status=air.Strike switch {
                 AirStrike.Inbound => Join("STRIKE INBOUND  ",Phrase("{0}s",Mathf.CeilToInt((air.Impact-Game.Ticks)*Skirmish.Step))),
                 AirStrike.Lost => "CONTACT LOST  /  STRIKE STOPPED",
-                AirStrike.Blocked => "FRIENDLIES NEARBY  /  STOPPED",
                 AirStrike.Protected => Skirmish.YardNotice,
                 AirStrike.Complete => "STRIKE COMPLETE",
                 _ => error ?? name ?? (pick>=0 ? "OUT OF FRAME" : hovered ??
@@ -667,9 +667,13 @@ namespace Siltline
             else if (play.PriorityMessage && play.Message!=null) status=play.Message;
             if (ready)
             {
-                float group=Mathf.Min(room,222+Length(status,21,Type.Heavy));
+                const string warning="Friendlies nearby";
+                float label=Length(status,21,Type.Heavy);
+                if (dangerClose) label=Mathf.Max(label,Length(warning,18,Type.Heavy));
+                float group=Mathf.Min(room,222+label);
                 var command=new Rect(mid+group*.5f-202,y-25,202,50);
-                Text(status,command.x-20,y,21,white,Type.Heavy,Align.Right,max:room-command.width-20);
+                Text(status,command.x-20,dangerClose ? y-11 : y,21,white,Type.Heavy,Align.Right,max:room-command.width-20);
+                if (dangerClose) Text(warning,command.x-20,y+12,18,amber,Type.Heavy,Align.Right,max:room-command.width-20);
                 AirKey(command,Phrase("Strike  ·  {0}s   [Enter]",Sortie.Delay/Production.TicksPerSecond),
                     Action.AirStrike,pick,true);
             }

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum AirStrike { Ready, Inbound, Lost, Blocked, Complete, Protected }
+    internal enum AirStrike { Ready, Inbound, Lost, Complete, Protected }
 
     internal struct Sortie
     {
@@ -18,6 +18,8 @@ namespace Siltline
         internal bool Active => End!=0;
         internal int Arrival => End-Duration;
         internal bool OnStation(int tick) => Active && tick>=Arrival && tick<End;
+        internal bool Covers(int tick,Vector2 at) => OnStation(tick) &&
+            Look.InReach((at-Station).sqrMagnitude,VehicleLibrary.DroneRadius);
         internal int Remaining(int tick) => Mathf.Clamp(End-tick,0,Duration);
         internal int UntilReady(int tick) => Mathf.Max(0,(Active ? Arrival : ReadyAt)-tick);
     }
@@ -85,13 +87,12 @@ namespace Siltline
             Desk(f.Side).LogAt(Ticks,message);
         }
 
-        // A private live observation, never a retained witness or a radio
-        // report. Even the local reveal setting can't widen this picture.
-        bool AirSees(Force f,Person p) => f.Air.OnStation(Ticks) && p.Team.Side!=f.Side &&
-            InDroneView(f.Air.Station,p) && ClearDroneView(f.Air.Station,p);
+        // The Reaper tracks the whole station circle, independently of the
+        // low patrol drone's sight lines. Only the aerial feed gets these tracks.
+        bool AirSees(Force f,Person p) => p.Team.Side!=f.Side && p.Mobile && !p.Team.Isolated &&
+            f.Air.Covers(Ticks,p.Position);
 
-        internal bool AirSeesPoint(Vector3 point) =>
-            Own.Air.OnStation(Ticks) && DroneSeesPoint(Own.Air.Station,point.Ground(),point.y);
+        internal bool AirSeesPoint(Vector3 point) => Own.Air.Covers(Ticks,point.Ground());
 
         internal void AirContacts(float fraction,List<VisibleEnemy> samples)
         {
@@ -115,8 +116,7 @@ namespace Siltline
             if (!air.OnStation(Ticks)) return;
             foreach (var p in vehicles)
                 if (p.Team.Side!=Viewer && p.Health==Condition.Dead && !p.Team.Safe &&
-                    !p.Recovered && !p.WreckExpired(Ticks) && InDroneFootprint(air.Station,p) &&
-                    ClearDroneView(air.Station,p))
+                    !p.Team.Isolated && !p.Recovered && !p.WreckExpired(Ticks) && air.Covers(Ticks,p.Position))
                     samples.Add(new VisibleEnemy(p,1,Ticks));
         }
 
@@ -129,8 +129,9 @@ namespace Siltline
             return index>=0 && AirSees(f,people[index]) ? people[index] : null;
         }
 
-        internal string StrikeError(Force f,int key)
+        internal string StrikeError(Force f,int key,out bool dangerClose)
         {
+            dangerClose=false;
             if (!f.Air.Active || Winner!=0) return "Drone departed";
             if (!f.Air.OnStation(Ticks)) return "Reaper Drone en route";
             if (f.Air.Strike!=AirStrike.Ready) return "Strike already used";
@@ -139,13 +140,14 @@ namespace Siltline
             if (p==null) return "Contact lost";
             if (ProtectedYard(f,p.Position)) return YardNotice;
             if (p.Team.Role is Role.Medic or Role.Ambulance) return "Medical unit";
-            return Near(p.Position,f.Side,DangerClose) ? "Friendly units nearby" : null;
+            dangerClose=Near(p.Position,f.Side,DangerClose);
+            return null;
         }
 
         internal string OrderStrike(Force f,int ticket,int key)
         {
             if (f.Air.Ticket!=ticket) return "Air support order expired";
-            string error=StrikeError(f,key);
+            string error=StrikeError(f,key,out _);
             if (error!=null) return error;
             f.Air.Strike=AirStrike.Inbound;
             f.Air.Contact=key;
@@ -169,10 +171,10 @@ namespace Siltline
                 Desk(f.Side).LogAt(Ticks,"Strike stopped / "+YardNotice);
                 return;
             }
-            if (p==null || Near(p.Position,f.Side,DangerClose))
+            if (p==null)
             {
-                air.Strike=p==null ? AirStrike.Lost : AirStrike.Blocked;
-                Desk(f.Side).LogAt(Ticks,p==null ? "Strike stopped / Contact lost" : "Strike stopped / Friendly units nearby");
+                air.Strike=AirStrike.Lost;
+                Desk(f.Side).LogAt(Ticks,"Strike stopped / Contact lost");
                 return;
             }
             if (Ticks<air.Impact) return;

@@ -174,7 +174,7 @@ namespace Siltline
                 pending=coverage.Length;
             }
             else for (int i=n;i<count;i++) Mark(Tiles(eyes[i]));
-            if (map.Smoke.Count!=0) MarkSmoke(game.Ticks,Math.Min(n,eyes.Length));
+            if (!aerial && map.Smoke.Count!=0) MarkSmoke(game.Ticks,Math.Min(n,eyes.Length));
 #if UNITY_EDITOR
             int queued=0;
             foreach (ulong row in dirty)
@@ -231,7 +231,7 @@ namespace Siltline
                         var eye=i<n ? eyes[nearby[i]] : Observer(game,overflow+cached+i-n);
                         if (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius)) continue;
                         --traces;
-                        if (eye.Sees(map,at,hidden)) { seen=true; break; }
+                        if (aerial || eye.Sees(map,at,hidden)) { seen=true; break; }
                     }
                     if (!seen && source<limit) break;
                     ulong bit=1UL<<cell++;

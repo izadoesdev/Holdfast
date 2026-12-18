@@ -999,9 +999,10 @@ The clock runs in game time, including time on the field. Pausing stops it.
 **Recall** cancels the flight and any pending strike without a refund.
 After departure or recall the company must wait **two minutes** for refit.
 
-The picture shows current enemy contacts and visible vehicle wrecks
-inside the drone’s 144 m circle. Wrecks cannot be selected. Cover and
-smoke can break contact.
+The Reaper tracks every active enemy inside its 144 m circle, including
+troops in buildings, behind cover or in smoke. These tracks stay in the
+Reaper view. Your squads still need their own sight or radio reports.
+Wrecks appear on the feed but cannot be selected.
 **I** switches between the field picture and infrared.
 
 Drag with the middle mouse button or use **WASD** to pan. Scroll over
@@ -1011,11 +1012,13 @@ zoom preference, and the **+ / −** buttons zoom around the center.
 the aerial view. **Effects volume** controls the soft hum and **Unit selection**
 controls the lens click.
 
-Click a marked enemy, then press **Enter** or choose **Strike**. Medical
-units and contacts within 45 m of mobile friendlies are ineligible.
-The order takes three seconds and is spent as soon as it is accepted.
-If the unit disappears, dies, enters the protected area or gets too close
-to friendly units, the strike stops. Observation continues until departure.
+Click a marked enemy, then press **Enter** or choose **Strike**.
+**Friendlies nearby** warns you when your troops are within 45 m.
+You can fire immediately. The blast can hurt your own troops.
+Medical units and the enemy’s starting FOB remain protected.
+The strike takes three seconds and is spent on acceptance. If the target
+leaves the circle, enters the protected area or stops being an active
+contact, the strike stops. Observation continues until departure.
 
 ## Settings
 

@@ -6304,7 +6304,12 @@ namespace Siltline
             Require(field.Menu==Panel.Guide ? null : "Reaper Drone guide unavailable");
             yield return PressKey(UnityEngine.InputSystem.Key.F1);
             yield return PressKey(UnityEngine.InputSystem.Key.I);
+            game.StageCheck(1,Role.Hauler,station-rig.North*25);
             yield return Click(mouse,hud.ControlCenter(Action.AirContact,truck.Key));
+            Require(game.StrikeError(game.Own,truck.Key,out bool warning)==null && warning &&
+                hud.HasPanelControl(Action.AirStrike,truck.Key) ? null : "Friendly proximity blocked the strike control");
+            Save(lens,target,"AirDangerClose");
+            yield return CompactStation(lens,"AirDangerCloseCompact",Action.AirStrike,truck.Key,585,338);
             yield return PressKey(UnityEngine.InputSystem.Key.Enter);
             Require(game.Own.Air.Strike==AirStrike.Inbound ? null : "Strike key did not confirm");
             // Record the active mix as well as the paused control tour.
