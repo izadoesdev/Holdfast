@@ -11,14 +11,15 @@ namespace Siltline
     public enum Strike { Ground, Wall, Person, Armor, Pass }
 
     // The core knocks people off their feet. Fragments and pressure travel
-    // farther. A tank's HE shell is the larger charge: it throws fragments at
-    // least as far as a mortar bomb and hits much harder close in.
+    // farther. Heavier rounds hit harder close in without extending the
+    // fragment envelope beyond the air strike's friendly clearance.
     internal sealed class BlastCharge
     {
         internal static readonly BlastCharge Autocannon=new(scale:.3f,core:1.5f,fragments:2,radius:3.5f,reach:4,severity:.32f);
         internal static readonly BlastCharge Grenade=new(scale:1,core:2,fragments:5,radius:4.5f,reach:8,severity:.87f);
         internal static readonly BlastCharge Mortar=new(scale:1.4f,core:6,fragments:81,radius:40,reach:55,severity:.6f);
         internal static readonly BlastCharge Tank=new(scale:1.85f,core:7,fragments:81,radius:40,reach:55,severity:.75f,shock:280);
+        internal static readonly BlastCharge Hellfire=new(scale:2.35f,core:10,fragments:144,radius:40,reach:55,severity:1,shock:540);
 
         internal readonly float Scale,Core,Fragments,FragmentRadius,PressureRadius,Severity,Shock;
 
@@ -57,8 +58,8 @@ namespace Siltline
         internal readonly int WallId;
         internal readonly CoverMaterial Material;
         internal readonly Vector3 ImpactNormal, Bend;
-        // Derivative of ShotPath.At at contact, including a clipped rocket arc.
-        internal Vector3 ImpactTangent => Impact-Muzzle-Bend;
+        // With no visible trajectory, fit impact marks along the witnessed face.
+        internal Vector3 ImpactTangent => Impact.Equals(Muzzle) ? -ImpactNormal : Impact-Muzzle-Bend;
         internal readonly bool Anchored, DepartureOnly;
         internal readonly int Restart;
         internal readonly float Progress;
@@ -142,6 +143,18 @@ namespace Siltline
             Seen=launch.Seen;
             Shooter=launch.Shooter;
             StruckVehicle=vehicle;
+        }
+
+        // An unseen launch has no rig or trajectory. Keep the event clock
+        // and any witnessed impact, even after a moving plate changes the hit.
+        internal Shot(in Shot report)
+        {
+            this=report;
+            Muzzle=Impact=report.DepartureOnly ? default : report.Impact;
+            Shooter=Slot=-1;
+            Bend=default;
+            Restart=0;
+            Progress=0;
         }
 
         // Moving the ends onto the rendered meshes must not change flight time.
@@ -1712,11 +1725,12 @@ namespace Siltline
                 if (enemy.LethalHitPending) continue;
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
-                if (p.CanThrow(Ticks,d) && !p.ShouldSuppress(enemy,Ticks) && TryThrow(p,enemy)) continue;
+                bool suppressing=p.ShouldSuppress(enemy,Ticks);
+                if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
-                Shoot(p,enemy,Mathf.Sqrt(d));
+                Shoot(p,enemy,Mathf.Sqrt(d),suppressing);
             }
             MortarStep();
             foreach (var force in sides)
@@ -1917,9 +1931,9 @@ namespace Siltline
             return span<=1 ? center : center+d.World(0)/span;
         }
 
-        Shot Shoot(Person p,Person enemy,float distance)
+        Shot Shoot(Person p,Person enemy,float distance,bool? suppress=null)
         {
-            bool suppressing=p.ShouldSuppress(enemy,Ticks);
+            bool suppressing=suppress ?? p.ShouldSuppress(enemy,Ticks);
             bool heavy=Profile.Armored(p.Team.Role);
             // A tank's main gun fires one heavy round at a time, then reloads.
             bool tank=p.Team.Role==Role.Tank;
@@ -2058,23 +2072,18 @@ namespace Siltline
 
         Shot ShotReport(in Shot shot,Person recipient,int side,Vector3 aim)
         {
-            if (recipient.Team.Side==side) return shot;
             bool bystander=sides.Length>2 && shot.Side!=side;
-            if (!bystander && shot.Strike!=Strike.Armor) return shot;
-
-            bool seen=shot.Strike switch
+            bool seen=recipient.Team.Side==side || !bystander && shot.Strike!=Strike.Armor || (shot.Strike switch
             {
                 Strike.Armor or Strike.Person => !recipient.Team.Isolated && !recipient.Team.Safe &&
                     Visible(recipient,side,record:false),
                 Strike.Pass => shot.Seen,
                 _ => SeenBlast(shot.Impact,side)
-            };
+            });
 
             // A bystander can see one end without learning the other end.
-            var report=seen ? shot : new Shot(shot,aim);
-            if (!bystander || shot.Seen) return report;
-            var point=seen ? shot.Impact : default;
-            return new Shot(report,point,point);
+            var report=seen && (shot.Seen || shot.Strike!=Strike.Pass) ? shot : new Shot(shot,aim);
+            return shot.Seen ? report : new Shot(report);
         }
 
         void QueueFlight(in Shot shot,Person target,Structure wall,bool head,Vector3 aim,Strike intended,
@@ -2217,9 +2226,11 @@ namespace Siltline
             p.NextThrow=Ticks+80+KeyDelay(p);
             if (!enemy.Sheltered && !Profile.Armored(enemy.Team.Role))
             {
+                var look=new Look(p,Ticks);
                 bool cluster=false;
                 foreach (var q in enemy.Team.People)
-                    if (q!=enemy && q.Mobile && DistanceSquared(q.Position,at)<16) { cluster=true; break; }
+                    if (q!=enemy && q.Mobile && DistanceSquared(q.Aperture,at)<16 && look.Sees(Map,q))
+                    { cluster=true; break; }
                 if (!cluster) return false;
             }
             foreach (var active in live)
@@ -2360,7 +2371,7 @@ namespace Siltline
             var origin=impact;
             if (building!=null && struck!=null && muzzle.HasValue)
                 origin=Vector3.MoveTowards(impact,muzzle.Value,.1f);
-            bool overhead=charge==BlastCharge.Mortar;
+            bool overhead=charge==BlastCharge.Mortar || charge==BlastCharge.Hellfire;
             if (overhead) origin.y+=.01f;
             // Backing up along a grazing shot can clear a timber return or the next bag.
             bool onCover=struck==null && (building!=null ? muzzle.HasValue :

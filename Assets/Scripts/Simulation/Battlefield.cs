@@ -344,8 +344,9 @@ namespace Siltline
         ref SightCell EditSight(int cell)
         {
             int x=cell%Width,z=cell/Width;
-            sightEdits[SightBlock(x,z)]=NextSightRevision();
-            tileTops[Tile(x,z)]=float.PositiveInfinity;
+            int block=SightBlock(x,z);
+            sightEdits[block]=NextSightRevision();
+            blockTops[block]=tileTops[Tile(x,z)]=float.PositiveInfinity;
             return ref sight[cell];
         }
         readonly ushort[,] fences;
@@ -374,7 +375,7 @@ namespace Siltline
         const float Spoil = .23f;
         const int TileShift=2, TileSize=1<<TileShift;
         readonly bool[] dugTiles;
-        readonly float[] tileTops;
+        readonly float[] tileTops,blockTops;
         readonly int tileColumns;
         int Tile(int x,int z) => (z>>TileShift)*tileColumns+(x>>TileShift);
 
@@ -388,6 +389,18 @@ namespace Siltline
                 high=Mathf.Max(high,sight[j*Width+i].Top);
             tileTops[Tile(x,z)]=high;
             return high;
+        }
+
+        void RefreshBlock(int x,int z)
+        {
+            float high=float.NegativeInfinity;
+            for (int j=z;j<z+GrowthCell;j+=TileSize)
+            for (int i=x;i<x+GrowthCell;i+=TileSize)
+            {
+                float top=tileTops[Tile(i,j)];
+                high=Mathf.Max(high,top==float.PositiveInfinity ? RefreshTop(i,j) : top);
+            }
+            blockTops[SightBlock(x,z)]=high;
         }
 
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
@@ -411,6 +424,7 @@ namespace Siltline
             surface=new float[Stride*(Height+1)];
             dugTiles=new bool[tileCount];
             tileTops=new float[tileCount];
+            blockTops=new float[growth.Length];
             brush=new float[Width * 2 + 1, Height * 2 + 1];
             if (!string.IsNullOrEmpty(layout.roads))
             {
@@ -501,9 +515,10 @@ namespace Siltline
                 Silhouette(building);
             }
             IndexShotCells();
-            for (int z=0;z<Height;z+=TileSize)
-            for (int x=0;x<Width;x+=TileSize)
-                RefreshTop(x,z);
+            Array.Fill(tileTops,float.PositiveInfinity);
+            for (int z=0;z<Height;z+=GrowthCell)
+            for (int x=0;x<Width;x+=GrowthCell)
+                RefreshBlock(x,z);
             // Split the ground into pieces now, not in the first tick that asks.
             Routes.Prepare();
         }
@@ -791,7 +806,30 @@ namespace Siltline
                 groups.Add(group);
                 i=group.End;
             }
-            Courses.Add(boxes,groups.Count*6<boxes.Length ? groups.ToArray() : null);
+            // Keep small sets flat. Larger sets share a stackless tree per
+            // immutable model array, so a breach selects its own index.
+            if (groups.Count<4)
+            {
+                Courses.Add(boxes,groups.Count*6<boxes.Length ? groups.ToArray() : null);
+                return;
+            }
+            var nodes=new ShotPath.Course[groups.Count*2-1];
+            Write(0,0,groups.Count);
+            Courses.Add(boxes,nodes);
+
+            int Write(int node,int first,int count)
+            {
+                if (count==1)
+                {
+                    nodes[node]=groups[first];
+                    return node+1;
+                }
+                int half=count/2;
+                int right=Write(node+1,first,half);
+                int next=Write(right,first+half,count-half);
+                nodes[node]=new ShotPath.Course(nodes[node+1],nodes[right],next);
+                return next;
+            }
         }
 
         // The grid stores the maximum envelope. Damage changes the solids inside it.
@@ -1433,7 +1471,8 @@ namespace Siltline
                 if (hint>0 && hint<=sight.Length && StillBlocked(hint-1)) return false;
                 sightLines[slot].Blocker=default;
             }
-            return Walk(cellX&~(TileSize-1),cellZ&~(TileSize-1),TileSize,0,1);
+            int stride=Math.Abs(dx)<GrowthCell && Math.Abs(dz)<GrowthCell ? TileSize : GrowthCell;
+            return Walk(cellX&~(stride-1),cellZ&~(stride-1),stride,0,1);
 
             // A previous obstruction is only a place to look. Clip the new ray
             // with the same double crossings and half-open cells as Walk.
@@ -1495,6 +1534,15 @@ namespace Siltline
                                     return false;
                                 }
                             }
+                        }
+                        else if (size==GrowthCell)
+                        {
+                            float top=blockTops[SightBlock(x,z)];
+                            if (survey==null && top==float.PositiveInfinity) RefreshBlock(x,z);
+                            // Rays ascend. Dirty or grazing blocks still take the original tile walk.
+                            if (top>=low-.0001 && !Walk(
+                                Mathf.Clamp(cellX&~(TileSize-1),x,x+size-TileSize),
+                                Mathf.Clamp(cellZ&~(TileSize-1),z,z+size-TileSize),TileSize,enter,leave)) return false;
                         }
                         else
                         {

@@ -6310,6 +6310,7 @@ namespace Siltline
             yield return Recording("AirView",150,Flag("-clip") ? 1 : 0,lens,target,Observe);
             Require(settled && !field.View.Thermal && game.Own.Air.Strike==AirStrike.Complete ?
                 null : "Missing air impact or recovery");
+            Require(truck.Health==Condition.Dead ? null : "Truck survived a direct Hellfire hit");
             yield return Click(mouse,hud.ControlCenter(Action.RecallAir));
             Require(!field.InAir && !game.Own.Air.Active && !field.View.Thermal && game.Own.Air.UntilReady(game.Ticks)>0 ?
                 null : "Recall left the feed open or skipped refit");

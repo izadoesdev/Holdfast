@@ -196,6 +196,22 @@ namespace Siltline.Editor
                 Check((head-at).Ground().magnitude<front && wall.Fan(i).x>=0,
                     "road smoke overtook the dust front or a facade vented inwards");
             }
+            // The pitched underside of a roof can turn an otherwise clear jet
+            // back into the room when the upright and low fans split.
+            var normal=new Vector3(.8f,-.6f,0);
+            var eave=new FieldEffects.Wave(at,500,1,FieldEffects.BurstMedium.Elevated,normal);
+            eave.Column(.1f,out float liftOff,out _);
+            for (int i=0;i<16;i++)
+            {
+                var ray=eave.Fan(i);
+                var thrown=FieldEffects.Wave.FragmentVelocity(ray,5)-normal*2;
+                var chip=FieldEffects.Outward(thrown,normal);
+                Check(Vector3.Dot(chip,normal)>=-.0001f && Mathf.Abs(thrown.magnitude-chip.magnitude)<.0001f &&
+                    Vector3.Dot(eave.Jet(ray,liftOff,true)-at,normal)>=-.0001f &&
+                    Vector3.Dot(eave.Jet(ray,liftOff,false)-at,normal)>=-.0001f &&
+                    Vector3.Dot(eave.Head(ray,.1f,liftOff)-at,normal)>=-.0001f,
+                    "smoke, fast spray or a returning chip started behind the eave");
+            }
             tank.Column(3.2f,out _,out float crown);
             Check(tank.GroundDust(3.2f)<.1f && crown>.5f &&
                 FieldEffects.BlastEnergy(tank.Scale,0)>FieldEffects.BlastEnergy(bomb.Scale,0) &&
@@ -424,6 +440,12 @@ namespace Siltline.Editor
             for (int z=142;z<=146;z++)
             for (int x=58;x<=62;x++) layout.levels[z*stride+x]=-50;
             var map=new Battlefield(layout);
+            var graze=new Vector3(31,2.5f,144);
+            var acrossBank=Vector3.right*60;
+            float blocked=FieldEffects.RicochetFlight(map,graze,acrossBank,.15f);
+            Check(Mathf.Abs((graze+acrossBank*blocked).x-37)<.01f &&
+                FieldEffects.RicochetFlight(map,graze+Vector3.up*2,acrossBank,.15f)==.15f,
+                "a ricochet passed through the rising bank or stopped over open ground");
             ContactShade(map);
             VehicleContact();
             InterruptedFreight();
@@ -556,9 +578,12 @@ namespace Siltline.Editor
                 "an empty wall segment became scenery");
             var face=(at-Vector2.right*Battlefield.BagHalfWidth).World(map.Natural(at)+.12f);
             var dust=new FieldEffects.Wave(face,500,1);
+            float Skim() => FieldEffects.RicochetFlight(map,face-Vector3.right,Vector3.right*50,.04f);
+            Check(Skim()==.04f,"an empty wall shortened a reflected streak");
             Check(dust.DustReaches(map,face+Vector3.right),"empty sandbags stopped the ground wave");
             map.Fence(Works.Sandbags,at-Vector2.up,at+Vector2.up);
             scene.Sync(map);
+            Check(Mathf.Abs(Skim()*50-1)<.002f,"a reflected streak missed the near face of completed sandbags");
             Check(scene.Near(at,true,1).Radius>0 && scene.Near(at,false,1).Radius==0,
                 "a real wall after an empty segment should support a vault without making people duck");
             Check(dust.DustReaches(map,face-Vector3.right) && !dust.DustReaches(map,face+Vector3.right) &&

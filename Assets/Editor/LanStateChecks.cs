@@ -163,7 +163,7 @@ namespace Siltline.Editor
             Require(a.CanOrder(first) && teams[id+1].Leader.Strain>0,"wreck stranded passengers or caused no pressure");
         }
 
-        static void AirSupport()
+        static string AirSupport()
         {
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
@@ -270,20 +270,36 @@ namespace Siltline.Editor
             Advance(Sortie.Travel+Sortie.Delay);
             Require(a.Shells.Count==0 && a.Own.Air.Remaining(a.Ticks)==Sortie.Duration-Sortie.Delay,
                 "recalled strike resolved or countdown drifted");
+            // Keep watching past the old 90-second limit before committing the strike.
+            Advance(90*Production.TicksPerSecond);
             Send(strike);
             Advance(Sortie.Delay-1);
             Require(a.Shells.Count==0 && a.Own.Air.Strike==AirStrike.Inbound,"strike landed early");
             Advance(1);
-            var victim=a.Sections(1)[^1].People[0];
+            var squad=a.Sections(1)[^1].People;
+            int disabled=0;
+            foreach (var soldier in squad) if (!soldier.Mobile) disabled++;
             Require(a.Shells.Count==1 && a.Shells[0].Burst && b.Shells.Count==1 && b.Shells[0].Burst &&
-                a.Shells[0].Explosion==a.Ticks && a.Own.Air.Strike==AirStrike.Complete && victim.Injuries>0,
-                "missing impact, damage or second peer's burst");
+                a.Shells[0].Explosion==a.Ticks && a.Own.Air.Strike==AirStrike.Complete && !squad[0].Mobile &&
+                disabled>=4,$"late Hellfire disabled {disabled}/{squad.Length} in the open or missed a peer's burst");
             Send(strike,false);
             Advance(a.Own.Air.Remaining(a.Ticks)-1);
             Require(a.Own.Air.Active,"drone departed early");
             Advance(1);
             Require(!a.Own.Air.Active && !b.Rival.Air.Active && a.Own.Air.UntilReady(a.Ticks)==Sortie.Refit,
                 "expiry failed to start refit");
+
+            var armor=new Skirmish(flat,rules.With(supplies:Sortie.Price));
+            Dispatch(armor,station);
+            var tank=armor.StageCheck(-1,Role.Tank,station).Leader;
+            var nearbyTank=armor.StageCheck(-1,Role.Tank,station+Vector2.right*9).Leader;
+            Require(new BattleOrder(Request.Strike,value:tank.Key){Ticket=armor.Own.Air.Ticket}.Apply(armor).Ok,
+                "could not designate tank");
+            for (int i=1;i<Sortie.Delay;i++) armor.Tick();
+            Require(tank.Injuries==0,"tank already damaged before impact");
+            armor.Tick();
+            Require(tank.Health==Condition.Dead && nearbyTank.Mobile && !armor.HasAirContact(tank.Key),
+                $"Hellfire damage to targeted and adjacent tanks: {tank.Injuries}, {nearbyTank.Injuries}");
 
             var edge=new Skirmish(flat,rules.With(supplies:Sortie.Price));
             var home=edge.Foe.Yard;
@@ -383,6 +399,7 @@ namespace Siltline.Editor
                 timed.Own.Air.Strike==AirStrike.Ready,"friendly proximity spent the strike");
             for (int i=timed.Ticks;i<timed.Rules.Deadline;i++) timed.Tick();
             Require(timed.Winner!=0 && !timed.Own.Air.Active && !nearby.Apply(timed).Ok,"flight survived the result");
+            return $"Hellfire disabled {disabled}/{squad.Length} exposed troops, destroyed only the struck tank";
         }
 
         static void DelayedMuster(Vale vale)
@@ -896,11 +913,11 @@ namespace Siltline.Editor
             ForcedTarget();
             IndependentArmies(vale);
             Transport();
-            AirSupport();
+            string air=AirSupport();
             DelayedMuster(vale);
             DelayedRefund(new Skirmish(vale,new MatchRules(BattleMode.Conquest,supplies:300)));
             Require(!rules.Versus && a.Viewer==1 && a.LastCommandTick>0,"solo commander stood down");
-            return $"{a.Ticks} solo and {Versus(vale)} Versus ticks with independent views, {allocations} GC.Alloc events across 32 samples";
+            return $"{a.Ticks} solo and {Versus(vale)} Versus ticks with independent views, {allocations} GC.Alloc events across 32 samples, {air}";
         }
     }
 }

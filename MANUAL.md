@@ -942,8 +942,10 @@ starting FOB. You cannot place a station or order a strike inside it.
 **450 supplies**.
 
 The clock beside **Support** counts down the **30 seconds** to arrival,
-then the **90 seconds** on station. Choose **Open view** in **Support**
-or press **Y** when it arrives. Each flight includes one strike.
+then the **105 seconds** on station. Choose **Open view** in **Support**
+or press **Y** when it arrives. Each flight carries one Hellfire missile.
+A direct hit destroys even a tank. The blast can disable a tightly grouped
+squad in the open. Walls and vehicle wrecks can shield nearby troops.
 **Esc** returns to the field and **Y** reopens the picture at no extra cost.
 The clock runs in game time, including time on the field. Pausing stops it.
 **Recall** cancels the flight and any pending strike without a refund.

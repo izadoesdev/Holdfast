@@ -16,6 +16,8 @@ namespace Siltline
         // An adjusting round is fired alone and watched; fire for effect follows.
         public readonly bool Adjusting;
         public int Explosion => Tick+Flight;
+        // The Reaper publishes its shell only at impact, after tracking the contact.
+        internal BlastCharge Charge => Flight==0 ? BlastCharge.Hellfire : BlastCharge.Mortar;
 
         internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting,int audioId=0,
             bool heardClose=false)
@@ -322,7 +324,11 @@ namespace Siltline
                 bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side);
                 picture.Shells[index]=picture.Shells[index].Seen(spotted,point,!spotted && Near(at,side,MortarHearing));
             }
-            Burst(landing,building);
+            // Only the hull actually struck takes the penetrating hit. The wreck
+            // can still shield nearby troops from the blast.
+            if (round.Charge==BlastCharge.Hellfire && hull!=null)
+                hull.Wound(false,Ticks,Profile.Durability(hull.Team.Role));
+            Burst(landing,building,round.Charge);
         }
 
         void ShiftInbound(int removed)
@@ -717,16 +723,16 @@ namespace Siltline
         internal Vector3 Detonate(Vector2 at)
         {
             var landing=ShellLanding(at,out var building);
-            Burst(landing,building);
+            Burst(landing,building,BlastCharge.Mortar);
             return landing;
         }
 
-        void Burst(Vector3 landing,Structure building)
+        void Burst(Vector3 landing,Structure building,BlastCharge charge)
         {
             var at=landing.Ground();
             if (building!=null) Damage(building,.24f,at);
             else DamageFreight(at);
-            Explode(BlastCharge.Mortar,landing,building);
+            Explode(charge,landing,building);
         }
     }
 }

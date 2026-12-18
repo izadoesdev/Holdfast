@@ -78,6 +78,7 @@ namespace Siltline
         {
             var h=Skirmish.LanHash.Start;
             h.Add(pinned);
+            if (relief>=0) { h.Add(relief); h.Add(reliefOrder); }
             if (tick<alarmUntil)
             {
                 h.Add(alarmUntil); h.Add(pressureUntil); h.Add(bearingUntil); h.Add(danger);

@@ -713,8 +713,7 @@ namespace Siltline
                     int next=holder.StepToDoor;
                     if (next<0) continue;
                     var way=ways[holder.Post];
-                    float length=Vector3.Distance(holder.Position.World(holder.Lift),way[next]);
-                    for (int k=1;k<=next;k++) length+=Vector3.Distance(way[k-1],way[k]);
+                    float length=HallLength(holder.Post,0,next,Vector3.Distance(holder.Position.World(holder.Lift),way[next]));
                     if (length>=best) continue;
                     best=length;
                     guard=holder;
@@ -757,6 +756,21 @@ namespace Siltline
                 balance=0;
                 if (!Contested) EndMeeting();
             }
+        }
+
+        internal int Junction(int from,int to,int reached)
+        {
+            int junction=0, last=Mathf.Min(Steps(from),Steps(to))-1;
+            while (junction<reached && junction+1<last &&
+                Step(from,junction+1)==Step(to,junction+1) && Rise(from,junction+1)==Rise(to,junction+1)) ++junction;
+            return junction;
+        }
+
+        float HallLength(int post,int first,int last,float length=0)
+        {
+            var way=ways[post];
+            for (int k=first+1;k<=last;k++) length+=Vector3.Distance(way[k-1],way[k]);
+            return length;
         }
 
         // Stacked windows can share a footprint. Use only the witnessed opening
@@ -804,15 +818,20 @@ namespace Siltline
             var target=post>=0 ? into.Window(post) : point;
             bool InRange(Person watcher,int i) => (target-Window(i)).sqrMagnitude<=watcher.RangeSquared;
             bool needsLauncher=!directed && p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
+            bool reposition=p.Inside && !directed && stats!=null && p.Ammo>0 && p.DirectWeapon(stats);
             bool watching=Covers(p,p.Post,matches);
-            if (watching && (!(needsLauncher || reserveShot) || InRange(p,p.Post))) return -1;
+            if (watching && (!(needsLauncher || reserveShot || reposition) || InRange(p,p.Post))) return -1;
             if (directed && p.Relief>=0 && Holders[p.Relief]==null && Covers(p,p.Relief,matches)) return p.Relief;
             int changing=0, covering=0, sameSide=0;
             for (int i=0;i<Holders.Length;i++)
             {
                 var other=Holders[i];
                 if (other==null || other==p || !other.Mobile) continue;
-                if (other.Relief>=0) changing|=1<<other.Relief;
+                if (other.Relief>=0)
+                {
+                    if (p.Inside) return -1;
+                    changing|=1<<other.Relief;
+                }
                 if (!other.Inside) continue;
                 // A new arrival on the stairs may outlast the report. Only
                 // serialize changes of watch, which retain holding duty.
@@ -830,10 +849,20 @@ namespace Siltline
             }
 
             int best=-1;
-            float score=float.MinValue;
+            float score=float.MinValue, shortest=float.MaxValue;
             for (int i=0;i<Holders.Length;i++)
             {
                 if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
+                // A shot on this floor takes priority. Compare the actual paths around
+                // furniture and stairs, keeping the first post on a tie.
+                if (reposition && Storey(i)==Storey(p.Post) && InRange(p,i))
+                {
+                    int last=Steps(p.Post)-1, junction=Junction(p.Post,i,last);
+                    float length=HallLength(p.Post,junction,last)+HallLength(i,junction,Steps(i)-1);
+                    if (length<shortest && Covers(p,i,matches)) { shortest=length; best=i; }
+                    continue;
+                }
+                if (shortest<float.MaxValue) continue;
                 bool canFire=(needsLauncher || reserveShot) && InRange(p,i);
                 if (!canFire && (watching || covering>=2 || covering>0 && sameSide==0 && sides[i]!=sides[p.Post])) continue;
                 float value=Vector2.Dot(facings[i],(point-Port(i)).normalized);
@@ -1115,7 +1144,7 @@ namespace Siltline
         // the index of the last point of Building.Step reached, -1 outside the doorway.
         readonly List<float> rise=new(8);
         int reached = -1;
-        int relief=-1, nextWatch, nextResponse;
+        int relief=-1, reliefOrder=-1, nextWatch, nextResponse;
         internal int Relief => relief;
         internal bool CrossingDoor => Inside && (exiting ? hall.Count<=2 : AtDoorway || relief<0 && reached<0);
         internal string IndoorPosition => !Inside ? null : exiting ? "Leaving" : AtDoorway ? "At door" :
@@ -1424,16 +1453,17 @@ namespace Siltline
         // Retrace the authored room path to the last common waypoint. Keep
         // the old reservation until the junction so an interrupted round
         // can always retrace the correct stairs or return to the old post.
-        void BeginRound(int other)
+        void BeginRound(int other,bool automatic=false)
         {
-            int junction=0;
-            int last=Mathf.Min(Building.Steps(Post),Building.Steps(other))-1;
-            while (junction<reached && junction+1<last &&
-                Building.Step(Post,junction+1)==Building.Step(other,junction+1) &&
-                Building.Rise(Post,junction+1)==Building.Rise(other,junction+1)) ++junction;
-            Retrace(junction);
+            Retrace(Building.Junction(Post,other,reached));
             // Remain on holding duty: a round isn't a new march order.
             relief=other;
+            reliefOrder=automatic ? Team.LastOrder : -1;
+        }
+
+        internal void CancelWatch()
+        {
+            if (relief>=0 && reliefOrder>=0) Return();
         }
 
         void Retrace(int junction,bool includeCurrent=false)
@@ -1462,6 +1492,10 @@ namespace Siltline
             return null;
         }
 
+        bool FreeToShift => LastOrder>=Team.LastOrder && !Team.Holding && !Team.HoldFire &&
+            !Team.ForcedTarget.HasValue && !Team.SuppressionOrdered && Team.OrderedStance==null &&
+            Team.Work==null && patient==null && Helper==null;
+
         bool CanChangeWatch(int tick) =>
             Building.CanAdapt && Mobile && PostedAt==null && Team.Work==null && Target==null &&
             tick>=GrenadeCoverUntil && (!Ducked || tick>=alarmUntil) && Strain<.3f && tick>=FireUntil && tick>=ThrowUntil;
@@ -1482,7 +1516,8 @@ namespace Siltline
                 42*Mathf.Clamp(Mathf.Sin(phase*(2*Mathf.PI/period))*1.35f,-1,1);
             float angle=Vector2.SignedAngle(outward,Facing);
             Facing=Rotate(outward,Mathf.MoveTowardsAngle(angle,turn,ahead ? 9 : 5));
-            if (!CanChangeWatch(tick)) return;
+            bool automatic=!DirectedTarget.HasValue;
+            if (!CanChangeWatch(tick) || automatic && !FreeToShift) return;
             if (report.HasValue)
             {
                 if (tick<nextResponse) return;
@@ -1494,11 +1529,13 @@ namespace Siltline
                 nextWatch=tick+40+Key%23;
             }
             int other=Building.Round(this,map,tick,report);
-            if (other>=0) BeginRound(other);
+            if (other>=0) BeginRound(other,automatic);
         }
 
         void Indoors(Battlefield map,int tick)
         {
+            if (relief>=0 && reliefOrder>=0 && (Pinned || !FreeToShift || Team.LastOrder!=reliefOrder ||
+                Building.Holders[relief]!=null || !Building.Available(relief))) Return();
             if (hall.Count > 0)
             {
                 var next = hall[0];
@@ -1537,7 +1574,9 @@ namespace Siltline
                 if (hall.Count > 0) return;
                 if (relief>=0)
                 {
-                    if (Building.Holders[relief]==null && Building.Available(relief) && !Building.Contested && !Pinned)
+                    bool stillUseful=reliefOrder<0 || WatchReport(tick) is not { } report ||
+                        Building.Response(this,map,report)==relief;
+                    if (stillUseful && Building.Holders[relief]==null && Building.Available(relief) && !Building.Contested && !Pinned)
                         ChangePost(relief);
                     relief=-1;
                     Way(reached+1);

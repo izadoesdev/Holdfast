@@ -31,6 +31,7 @@ namespace Siltline.Editor
             CaptureWithReport(baseline);
             RollCalls();
             RidgeContacts();
+            WitnessedFire();
             ConversionRace(1);
             ConversionRace(-1);
             Next(1);
@@ -192,6 +193,60 @@ namespace Siltline.Editor
             SimultaneousReports(map,town);
         }
 
+        static void WitnessedFire()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3));
+            var at=new Vector2(410,370);
+            var squad=game.StageCheck(1,Role.Line,at).People;
+            var enemies=game.StageCheck(-1,Role.Sniper,at+Vector2.right*18).People;
+            var thrower=squad[0];
+            var target=enemies[0];
+            var second=enemies[1];
+            thrower.Position=at;
+            thrower.Facing=Vector2.right;
+            target.Position=at+Vector2.right*18;
+            second.Position=target.Position+Vector2.up;
+            second.Ducked=true;
+            int stock=thrower.Grenades;
+            if (game.TryThrow(thrower,target) || thrower.Grenades!=stock)
+                throw new InvalidOperationException("An unseen neighbour prompted a grenade");
+            second.Ducked=false;
+            squad[1].Position=target.Position+Vector2.down;
+            if (game.TryThrow(thrower,target)) throw new InvalidOperationException("Ignored a friendly in the blast area");
+            squad[1].Position=at;
+            if (!game.TryThrow(thrower,target) || thrower.Grenades!=stock-1)
+                throw new InvalidOperationException("A visible pair did not qualify after the friendly moved away");
+
+            // Neither the receiving team nor the third army witnessed this launch.
+            foreach (var team in game.Teams(-1)) team.Isolated=true;
+            foreach (var team in game.Teams(2)) team.Isolated=true;
+            at+=Vector2.up*80;
+            var gun=game.StageCheck(1,Role.AntiArmor,at).People[0];
+            var truck=game.StageCheck(-1,Role.Hauler,at+Vector2.right*40).Leader;
+            truck.Team.Isolated=true;
+            var flight=game.StageShot(gun,truck);
+            for (int i=0;i<16 && flight.Strike!=Strike.Armor;++i) flight=game.StageShot(gun,truck);
+            if (!flight.Hit || flight.Strike!=Strike.Armor || flight.Bend==default || flight.ImpactNormal==default)
+                throw new InvalidOperationException("Missing physical rocket contact");
+            foreach (int side in new[]{-1,2})
+            {
+                game.Viewer=side;
+                var report=game.Shots[^1];
+                if (report.Seen || report.Shooter>=0 || report.Slot>=0 || report.Muzzle!=report.Impact ||
+                    report.Bend!=default || report.ImpactTangent!=-report.ImpactNormal ||
+                    (side==-1 ? report.Impact!=flight.Impact || report.ImpactNormal!=flight.ImpactNormal ||
+                        report.LandingTick!=flight.LandingTick :
+                        !report.DepartureOnly || report.Impact!=default))
+                    throw new InvalidOperationException("An unseen rocket exposed its origin or lost a witnessed impact");
+            }
+            truck.Team.Isolated=false;
+            for (int i=0;i<flight.FlightTicks;++i) game.Tick();
+            if (truck.Injuries==0) throw new InvalidOperationException("Redacting a launch prevented physical damage");
+        }
+
         static void CheckSight(Battlefield map,Vector2 a,Vector2 b,float height,bool clear)
         {
             // Also walk the reverse line without the shared terrain cache.
@@ -233,6 +288,14 @@ namespace Siltline.Editor
             map.BlockSite(new Vector2(32.5f,246.5f),.2f);
             CheckSight(map,a,b,1.5f,true);
             CheckSight(map,new Vector2(20,245.49998f),b,1.5f,false);
+
+            // Cross several empty blocks, then just graze (128,320) after construction.
+            a=new Vector2(16,306);
+            b=new Vector2(176,326);
+            CheckSight(map,a,b,1.5f,true);
+            map.BlockSite(new Vector2(128.5f,319.5f),.2f);
+            CheckSight(map,a,b,1.5f,true);
+            CheckSight(map,new Vector2(16,305.99997f),b,1.5f,false);
 
             // A falling diagonal only touches the corner. Moving it uphill
             // crosses a short piece of the cell between the old samples.
