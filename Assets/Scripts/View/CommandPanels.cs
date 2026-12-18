@@ -912,8 +912,7 @@ namespace Siltline
             else if (depth>=Production.QueueLimit) note=unit.Human?"Queue full":check.Error;
             else if (full && !fleet) note=unit.Human?"No slots":"Build a bunkhouse for more slots";
             else if (unit.Human && check.Shortage)
-                note=check.Missing==MissingResource.Personnel ? Phrase(staff-Game.Personnel==1?"Need {0} person":"Need {0} people",staff-Game.Personnel) :
-                    Phrase("Need {0} supplies",price-(int)Game.Supplies);
+                note=Phrase("Need {0} more",check.Missing==MissingResource.Personnel ? staff-Game.Personnel : price-(int)Game.Supplies);
             else if (!check.Success) note=check.Error;
             else if (depth>0) note=unit.Human?Phrase("Queue #{0}",depth+1):Join("Queue at ",source.Name,Phrase(" · #{0}",depth+1));
             else note=unit.Human ? Phrase("Order {0}s",seconds) : Join("Order at ",source.Name,Phrase(" · {0}s",seconds));

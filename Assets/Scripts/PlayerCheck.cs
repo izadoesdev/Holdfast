@@ -8697,11 +8697,18 @@ namespace Siltline
             while (f.Slots<f.Count+capacity-1)
                 Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room for production housing");
             var orders=new[]{Role.Ambulance,Role.Hauler,Role.Ambulance,Role.Warden,Role.Hauler};
+            // Reserve the last three purchases for clicks in the compact drawer.
+            f.Supplies=f.UnitCost(Role.Warden)+f.UnitCost(Role.Hauler)+game.FleetPrice;
             for (int i=0;i<f.Bases;i++)
             {
                 field.Act(Action.CycleBase);
                 int depth=f.Depot==home ? Production.QueueLimit-3 : Production.QueueLimit;
-                for (int j=f.QueueDepth(f.Depot);j<depth;j++) Require(game.Enqueue(orders[(i+j)%orders.Length]));
+                for (int j=f.QueueDepth(f.Depot);j<depth;j++)
+                {
+                    var role=orders[(i+j)%orders.Length];
+                    f.Supplies+=f.UnitCost(role);
+                    Require(game.Enqueue(role));
+                }
             }
 
             var compact=CaptureBuffer(585,338);
@@ -8733,7 +8740,7 @@ namespace Siltline
                 yield return Click(mouse,Button(Action.Support,0));
                 yield return Click(mouse,Button(Action.Buy,truck));
                 yield return Click(mouse,Button(Action.Fleet,truck));
-                Require(f.Queue.Count==capacity && f.Queue[^3].Role==Role.Warden &&
+                Require(f.Supplies==0 && f.Queue.Count==capacity && f.Queue[^3].Role==Role.Warden &&
                     f.Queue[^2].Role==Role.Hauler && !f.Queue[^2].Fleet && f.Queue[^1].Fleet &&
                     f.Queue[^1].Source==home ? null : $"Compact vehicle or convoy order failed: {field.Message}");
                 Button(Action.Buy,truck);
