@@ -2238,7 +2238,10 @@ namespace Siltline
             {
                 while (game.Inbound.Deliveries<5) game.Tick();
                 game.Prebuild(Works.Bunkhouse);
-                foreach (Role type in new[]{ Role.Line,Role.Line,Role.Medic,Role.Warden })
+                // The full display roster exceeds the convoy's two-squad reserve.
+                var roster=new[]{Role.Line,Role.Line,Role.Medic,Role.Warden};
+                game.Company.Personnel=roster.Sum(role=>Profile.Roster[(int)role].Personnel);
+                foreach (Role type in roster)
                 {
                     string problem=game.Deploy(type,out var group);
                     if(problem!=null) throw new Exception(problem);
@@ -7143,12 +7146,12 @@ namespace Siltline
             mouse.MakeCurrent();
             var rest=new Vector2(1110,14);
             Point(mouse,rest);
-            // The field truck fills the third spot in this ten-unit workload.
+            // Two squads, the field truck and the excavator start in the yard.
             while (game.Inbound.Deliveries<2) game.Tick();
             while (game.Slots<10) Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room to house ten units");
             // Fund the display fixture at once. Waiting for each recruit lets
             // the rival overrun the idle starting group before the box test.
-            var roster=new[]{Role.Line,Role.Line,Role.Sniper,Role.Medic,Role.Guard,Role.Warden,Role.Line};
+            var roster=new[]{Role.Line,Role.Line,Role.Sniper,Role.Medic,Role.Guard,Role.Warden};
             foreach (var role in roster) game.Company.Personnel+=Profile.Roster[(int)role].Personnel;
             foreach (var role in roster)
             {
