@@ -25,9 +25,6 @@ namespace Siltline
         public string name = null;
         public float[] intact = null, damaged = null, floors = null, rooms = null, bags = null, boards = null;
         public int[] vertices = null, faces = null, impact = null;
-
-        // Shell.lay_upper emits left, right, front and rear slabs after the foundation.
-        internal Rect Stairwell => Rect.MinMaxRect(floors[9],floors[23],floors[12],floors[26]);
     }
 
     // The art bake puts neighbouring triangles together. All instances of
@@ -97,7 +94,15 @@ namespace Siltline
         public BuildingPlan[] buildings = null;
 
         [Serializable]
-        sealed class Survey { public Masonry[] models = null; }
+        sealed class Survey
+        {
+            public Masonry[] models = null;
+            public float[] stairwell = null;
+            public int steps = 0;
+        }
+
+        internal static readonly Rect Stairwell;
+        internal static readonly int Steps;
 
         static T Read<T>(TextAsset asset)
         {
@@ -119,9 +124,17 @@ namespace Siltline
         {
             var survey=Resources.Load<TextAsset>("Field/Masonry");
             if (survey)
-                foreach (var shell in Read<Survey>(survey).models)
+            {
+                var data=Read<Survey>(survey);
+                var well=data.stairwell;
+                if (well is not {Length:4} || !(well[0]<well[2] && well[1]<well[3]) || data.steps<1)
+                    throw new InvalidOperationException("Invalid stairwell in the masonry survey");
+                Stairwell=Rect.MinMaxRect(well[0],well[1],well[2],well[3]);
+                Steps=data.steps;
+                foreach (var shell in data.models)
                     if (shell.faces is {Length:>0}) scenery.Add(shell.name,new CoverMesh(shell));
                     else shells.Add(shell.name,shell);
+            }
             else Debug.LogWarning("Masonry survey missing. Shots will use building bounds.");
             foreach (var plan in Plans.buildings)
             {

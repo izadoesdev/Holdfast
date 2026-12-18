@@ -13,7 +13,7 @@ from mathutils import Vector
 from PIL import Image
 
 from hud import output
-from interior import STAIRS, TOP, UPPER, UPPER_WINDOWS, furnish_barn, furnish_house
+from interior import STAIRS, STAIRWELL, STEPS, TOP, UPPER, UPPER_WINDOWS, furnish_barn, furnish_house
 from mesh import Atlas, Model, MODELS, RESOURCES, Part, UV_INSET, UV_SPAN, rotation
 from paint import SWATCHES, image, noise, rgb
 from valley import brush
@@ -307,7 +307,8 @@ def write_survey(changes):
     models = {p["name"]: p for p in json.loads(previous)["models"]} if previous is not None else {}
     models.update((p["name"],p) for p in changes)
     rows = [json.dumps(models[k], separators=(",",":")) for k in sorted(models)]
-    data = '{"models":[\n'+',\n'.join(rows)+'\n]}\n'
+    well = json.dumps(STAIRWELL, separators=(",",":"))
+    data = f'{{"stairwell":{well},"steps":{STEPS},"models":[\n'+',\n'.join(rows)+'\n]}\n'
     if data != previous:
         with output(path) as ready:
             ready.write_text(data)

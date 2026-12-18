@@ -20,6 +20,16 @@ namespace Siltline
         readonly Dictionary<(Mesh source,int variant),Mesh> districtMeshes=new();
         Mesh roofFlight, gallery;
 
+        // The FBX import mirrors model x. Keep collision in the original frame.
+        static Rect RoofOpening
+        {
+            get
+            {
+                var well=Architecture.Stairwell;
+                return Rect.MinMaxRect(-well.xMax,well.yMin,-well.xMin,well.yMax);
+            }
+        }
+
         void ClearDistrict()
         {
             foreach (var mesh in districtMeshes.Values) Object.Destroy(mesh);
@@ -64,6 +74,7 @@ namespace Siltline
                 return;
             }
 
+            if (s.Shell==null) return;
             // The commercial roofs already have a matching deck and hatch.
             if (s.Plan==null)
             {
@@ -349,11 +360,13 @@ namespace Siltline
                 var vertices=source.vertices;
                 var triangles=source.triangles;
                 float floor=b.Data.Floor+Structure.Upstairs;
+                var well=RoofOpening;
                 int kept=0;
                 for (int i=0;i<triangles.Length;i+=3)
                 {
                     var p=local.MultiplyPoint3x4((vertices[triangles[i]]+vertices[triangles[i+1]]+vertices[triangles[i+2]])/3);
-                    if (p.x>-.09f && p.x<.61f && p.z>2.24f && p.z<2.31f && p.y>=floor-.01f && p.y<floor+1) continue;
+                    if (p.x>well.xMin-.01f && p.x<well.xMax+.01f && p.z>well.yMax-.01f &&
+                        p.z<well.yMax+.06f && p.y>=floor-.01f && p.y<floor+1) continue;
                     triangles[kept++]=triangles[i];
                     triangles[kept++]=triangles[i+1];
                     triangles[kept++]=triangles[i+2];
@@ -533,25 +546,26 @@ namespace Siltline
                 return EndDistrict("Loading galleries");
             }
 
-            // Local Unity x mirrors model x. Match the eleven treads of the
-            // lower flight exactly, but leave the space underneath open.
+            // The second flight leaves the space under the treads open.
             internal Mesh Flight(float y)
             {
                 StartDistrict();
-                const float run=2.8f/11,rise=Structure.Upstairs/11;
-                for (int i=0;i<11;i++)
+                var well=RoofOpening;
+                float x=well.center.x,z=well.center.y,rail=well.xMin-.02f;
+                float run=well.height/Architecture.Steps,rise=Structure.Upstairs/Architecture.Steps;
+                for (int i=0;i<Architecture.Steps;i++)
                 {
-                    float z=2.25f-(i+.5f)*run,top=y+(i+1)*rise;
-                    Box(Finish.Plank,.26f,top-.066f,z,.68f,.132f,run);
-                    Box(Finish.Wood,.26f,top+.012f,z+.01f,.7f,.025f,run+.03f);
+                    float depth=well.yMax-(i+.5f)*run,top=y+(i+1)*rise;
+                    Box(Finish.Plank,x,top-.066f,depth,well.width,.132f,run);
+                    Box(Finish.Wood,x,top+.012f,depth+.01f,well.width+.02f,.025f,run+.03f);
                 }
-                float length=Mathf.Sqrt(2.8f*2.8f+Structure.Upstairs*Structure.Upstairs);
-                var slope=Quaternion.Euler(Mathf.Atan2(Structure.Upstairs,2.8f)*Mathf.Rad2Deg,0,0);
+                float length=Mathf.Sqrt(well.height*well.height+Structure.Upstairs*Structure.Upstairs);
+                var slope=Quaternion.Euler(Mathf.Atan2(Structure.Upstairs,well.height)*Mathf.Rad2Deg,0,0);
                 for (int side=-1;side<=1;side+=2)
-                    Box(Finish.Log,.26f+side*.28f,y+Structure.Upstairs*.5f-.055f,.85f,.087f,.154f,length,slope);
-                Box(Finish.Wood,-.1f,y+Structure.Upstairs*.5f+.95f,.85f,.055f,.064f,length,slope);
+                    Box(Finish.Log,x+side*(well.width*.5f-.06f),y+Structure.Upstairs*.5f-.055f,z,.087f,.154f,length,slope);
+                Box(Finish.Wood,rail,y+Structure.Upstairs*.5f+.95f,z,.055f,.064f,length,slope);
                 for (int i=0;i<3;i++)
-                    Box(Finish.Timber,-.1f,y+.48f+i*Structure.Upstairs*.5f,2.25f-1.4f*i,.058f,.98f,.058f);
+                    Box(Finish.Timber,rail,y+.48f+i*Structure.Upstairs*.5f,well.yMax-well.height*.5f*i,.058f,.98f,.058f);
                 return EndDistrict("Roof stairs");
             }
 
@@ -570,10 +584,11 @@ namespace Siltline
                 {
                     Box(floor,(left+right)*.5f,y-.15f,(front+back)*.5f,right-left,.3f,back-front);
                 }
-                Slab(-x-.09f,-.08f,-z-.09f,z+.09f);
-                Slab(.6f,x+.09f,-z-.09f,z+.09f);
-                Slab(-.08f,.6f,-z-.09f,-.55f);
-                Slab(-.08f,.6f,2.25f,z+.09f);
+                var well=RoofOpening;
+                Slab(-x-.09f,well.xMin,-z-.09f,z+.09f);
+                Slab(well.xMax,x+.09f,-z-.09f,z+.09f);
+                Slab(well.xMin,well.xMax,-z-.09f,well.yMin);
+                Slab(well.xMin,well.xMax,well.yMax,z+.09f);
                 for (int side=-1;side<=1;side+=2)
                 {
                     // The authored break in the wall is the front corner on
@@ -583,12 +598,13 @@ namespace Siltline
                     Box(cap,loss*.5f,y+.842f,side*(z-.106f),2*x+.08f-loss,.096f,.296f);
                     Box(wall,side*(x-.106f),y+.397f,loss*.5f,.212f,.794f,2*z-.424f-loss);
                     Box(cap,side*(x-.106f),y+.842f,loss*.5f,.296f,.096f,2*z-.508f-loss);
-                    float edge=.26f+side*.39f;
-                    for (int i=0;i<4;i++) Box(Finish.Steel,edge,y+.46f,-.44f+i*.909f,.05f,.92f,.05f);
-                    Box(Finish.Steel,edge,y+.92f,.923f,.056f,.054f,2.79f);
-                    Box(Finish.Steel,edge,y+.47f,.923f,.034f,.034f,2.79f);
+                    float edge=well.center.x+side*(well.width*.5f+.05f);
+                    for (int i=0;i<4;i++)
+                        Box(Finish.Steel,edge,y+.46f,well.yMin+.11f+i*(well.height-.073f)/3,.05f,.92f,.05f);
+                    Box(Finish.Steel,edge,y+.92f,well.center.y+.073f,.056f,.054f,well.height-.01f);
+                    Box(Finish.Steel,edge,y+.47f,well.center.y+.073f,.034f,.034f,well.height-.01f);
                 }
-                Box(Finish.Steel,.26f,y+.92f,2.286f,.78f,.054f,.05f);
+                Box(Finish.Steel,well.center.x,y+.92f,well.yMax+.036f,well.width+.1f,.054f,.05f);
                 // The rear service corner is clear of all four post approaches.
                 if (tile) Stack(-1.83f,y,1.74f,damaged ? .55f : 1.48f);
                 else if (brick)
