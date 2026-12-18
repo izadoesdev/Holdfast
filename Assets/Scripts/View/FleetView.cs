@@ -5,6 +5,7 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
+        const float VehicleLift=.026f;
         readonly List<(Profile model,Preview ghost)> arrivals=new();
         internal int ArrivalCount { get; private set; }
         internal Transform ArrivalBody(int index) => arrivals[index].ghost.Body;
@@ -51,7 +52,7 @@ namespace Siltline
                 if (group.Stats.Human) continue;
                 var at=game.MoveGoal(play.MoveSlot(i,play.AimPoint,play.AimHeading));
                 var ghost=Arrival(count++,group.Stats);
-                ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+.026f),VehicleTilt(at)*heading);
+                ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+VehicleLift),VehicleTilt(at)*heading);
                 Tint(ghost,game.CanOrder(group) && game.Map.PassableGoal(at,group.Stats.Travel));
             }
             while (ArrivalCount>count) ArrivalBody(--ArrivalCount).gameObject.SetActive(false);
@@ -143,7 +144,7 @@ namespace Siltline
         {
             public readonly Transform Turret, Cab, Boom, Stick, Bucket, Cargo, Canopy, Gate, LeftDoor, RightDoor;
             public readonly Transform Cradle, Emitter;
-            readonly Transform step, bow, mast;
+            readonly Transform step, bow, mast, distantGear;
             Vector2 mastTilt,mastRate;
             float mastFold;
             readonly Vector3 bowTravel;
@@ -154,7 +155,7 @@ namespace Siltline
             public Vector3 Muzzle => Emitter.TransformPoint(tip);
             public Vector3 Bore => -Emitter.forward;
             public float Elevation;
-            public readonly Transform LeftBelt, RightBelt, Debris, Breach;
+            public readonly Transform TrackFrame, LeftBelt, RightBelt, Debris, Breach;
             public readonly Transform[] Wheels, Hubs;
             public readonly TrackRun LeftRun, RightRun;
             public struct Tyre
@@ -194,6 +195,7 @@ namespace Siltline
             // Negative and positive local X respectively. The model faces -Z.
             public Vector2 Roll, EndRoll, Run;
             public bool TracksDirty;
+            bool tracksOffset;
             public SnowTrail LeftTrail, RightTrail;
             const float deployRate=1.3f, coverRate=1.72f;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
@@ -257,7 +259,6 @@ namespace Siltline
                 LoadingLight=model!="IFV" ? TailLight : rival
                     ? new Vector3(1.307f,1.327f,2.877f) : new Vector3(1.29f,1.94f,TailLight.z);
                 (PitchGain,RollGain,RideRate,PrintWidth)=Spec.Ride;
-                var spec=body.Find(asset+"_TrackSpec");
                 Axles=new Vector3[Wheels.Length>0 ? Wheels.Length : Hubs.Length];
                 if (Wheels.Length>0)
                 {
@@ -268,14 +269,21 @@ namespace Siltline
                 }
                 else if (Hubs.Length>0)
                 {
-                    var dimensions=spec.localPosition;
+                    // Reuse the empty spec marker after reading its dimensions.
+                    // Keep the distant mesh separate from the detailed renderers.
+                    TrackFrame=body.Find(asset+"_TrackSpec");
+                    var dimensions=TrackFrame.localPosition;
+                    TrackFrame.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
+                    distantGear=body.Find(asset+"_Running_LOD1");
                     Pitch=Mathf.Abs(dimensions.x);
                     Radius=dimensions.y;
                     for (int i=0;i<Hubs.Length;i++) Axles[i]=Hubs[i].localPosition;
                     Track=Mathf.Abs(Axles[0].x);
-                    var a=new TrackRun(body,asset,"L",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
-                    var b=new TrackRun(body,asset,"R",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
-                    (LeftRun,RightRun)=body.Find(asset+"_BeltL_Detail").localPosition.x<0 ? (a,b) : (b,a);
+                    var a=new TrackRun(TrackFrame,asset,"L",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
+                    var b=new TrackRun(TrackFrame,asset,"R",Hubs.Length/2,layout.Shoes+1,Pitch,dimensions.z);
+                    LeftBelt=a.Belt;
+                    RightBelt=b.Belt;
+                    (LeftRun,RightRun)=LeftBelt.localPosition.x<0 ? (a,b) : (b,a);
                 }
                 if (Axles.Length>0)
                 {
@@ -325,8 +333,6 @@ namespace Siltline
                 }
                 Ram Hydraulic(string name,Transform baseLink,Transform movingLink) =>
                     new(Part(name+"Ram_Detail",baseLink),Part(name+"Rod_Detail",movingLink));
-                LeftBelt=Part("BeltL_Detail");
-                RightBelt=Part("BeltR_Detail");
                 Cargo=Part("Freight");
                 Canopy=Part("Canopy");
                 bow=Part("Bow_Detail");
@@ -340,6 +346,37 @@ namespace Siltline
                 Breach=Part("Breach",Cab);
                 Debris.gameObject.SetActive(false);
                 Breach.gameObject.SetActive(false);
+            }
+
+            internal float CornerTravel(Vector3 offset,float end=0,float side=0) => Mathf.Abs(offset.z)+Mathf.Deg2Rad*(
+                Mathf.Abs(offset.x)*(Mathf.Max(Rear,-Front)+end)+Mathf.Abs(offset.y)*(Track+side));
+
+            // Let the hull rock past the arm stops without driving the whole
+            // run through the ground. Keep the fitted road slope and heading.
+            internal void RockTracks(Quaternion road,Vector3 ride,bool hit)
+            {
+                if (!hit && !tracksOffset) return;
+                if (hit!=tracksOffset) TracksDirty=true;
+                if (!TracksDirty) return;
+                tracksOffset=hit;
+                if (hit)
+                {
+                    var offset=ride-Bed;
+                    var origin=Body.position-Vector3.up*offset.z;
+                    // The rigid distant mesh has no arms to take up any travel.
+                    distantGear.SetPositionAndRotation(origin+Vector3.up*VehicleLift,road*Quaternion.Euler(Bed.x,0,Bed.y));
+                    // Include the roller radius and outer shoe edge beyond the hub centres.
+                    float travel=CornerTravel(offset,Radius,PrintWidth);
+                    if (travel>LeftRun.Stroke)
+                    {
+                        var shift=offset*(LeftRun.Stroke/travel);
+                        TrackFrame.SetPositionAndRotation(origin+Vector3.up*shift.z,
+                            road*Quaternion.Euler(Bed.x+shift.x,0,Bed.y+shift.y));
+                        return;
+                    }
+                }
+                else distantGear.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
+                TrackFrame.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
             }
 
             // One departure per tick per rig. A burst can start its next
@@ -644,8 +681,9 @@ namespace Siltline
             // events use the generic shake. Direct hits load the springs below.
             float shock=eventTick>=0 && age<.46f && pose.ImpactDirection==Vector2.zero ?
                 Mathf.Sin(age*29)*(1-age/.46f)*(1-age/.46f) : 0;
-            float height=f.GroundHeight+.026f;
-            bool rolling=GroundRide(f,pose,heading,last,dt,age,ref height);
+            float height=f.GroundHeight+VehicleLift;
+            bool hit=age<1 && pose.ImpactDirection!=Vector2.zero;
+            bool rolling=GroundRide(f,pose,heading,last,dt,age,hit,ref height);
             // The suspension loads quickly, then rebounds once before settling.
             float recoil=0;
             if (pose.Firing && !pose.Dead && Profile.Armored(role))
@@ -666,12 +704,15 @@ namespace Siltline
             float pitch=rig.Pitching+shock*3-2*impact-kick.z;
             float bank=rig.Sway+sign*(4.2f*impact+shock*5)+kick.x;
             if (pose.Dead && age>=.68f) { pitch=-2; bank=sign*4.2f; }
-            var rotation=f.GroundTilt*heading*Quaternion.Euler(pitch,0,bank);
+            var road=f.GroundTilt*heading;
+            var rotation=road*Quaternion.Euler(pitch,0,bank);
             height-=Mathf.Abs(recoil)*.019f;
             height+=Mathf.Abs(shock)*.046f-impact*(rig.Wheels.Length==0 ? .115f : .225f);
             RunningGear(f,pose,rotation,height,moved || rolling,impact);
             f.DisplayPoint=pose.Position.World(height);
             f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
+            if (rig.LeftRun!=null)
+                rig.RockTracks(road,new Vector3(pitch,bank,height-f.GroundHeight),hit && !pose.Dead);
             footing.Add(game.Map,rig,f.Opacity);
             if (rig.Turret) Traverse(f,role,pose,rotation,phase,dt,impact);
             float cargo=rig.CargoBlend;
@@ -861,7 +902,7 @@ namespace Siltline
             velocity=velocity*(c-6*s)-previous*(136*s);
         }
 
-        bool GroundRide(Figure f,in Motion pose,Quaternion heading,Quaternion previous,float dt,float age,ref float height)
+        bool GroundRide(Figure f,in Motion pose,Quaternion heading,Quaternion previous,float dt,float age,bool hit,ref float height)
         {
             var v=f.Vehicle;
             bool tracked=v.Hubs.Length>0;
@@ -986,13 +1027,12 @@ namespace Siltline
                 changing=true;
             }
             v.ImpactTick=pose.DamageTick;
-            if (dt>0 && age<1 && pose.ImpactDirection!=Vector2.zero)
+            if (dt>0 && hit)
             {
                 // Limit travel at the most compressed corner. A second hit
                 // can reinforce the first without rolling the hull off its gear.
                 var travelAtAxle=ride-target;
-                float stroke=Mathf.Abs(travelAtAxle.z)+Mathf.Deg2Rad*(
-                    Mathf.Abs(travelAtAxle.x)*Mathf.Max(v.Rear,-v.Front)+Mathf.Abs(travelAtAxle.y)*v.Track);
+                float stroke=v.CornerTravel(travelAtAxle);
                 const float stop=.30f;
                 if (stroke>stop)
                 {
@@ -1070,8 +1110,8 @@ namespace Siltline
         void DrawTracks(VehicleRig v)
         {
             if (v.LeftRun==null || detailForward==Vector3.zero || !v.TracksDirty) return;
-            v.LeftRun.Seat(game.Map,v.Body);
-            v.RightRun.Seat(game.Map,v.Body);
+            v.LeftRun.Seat(game.Map);
+            v.RightRun.Seat(game.Map);
             v.LeftRun.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
             v.RightRun.Draw(v.Run.y,v.Roll.y,v.EndRoll.y);
             v.TracksDirty=false;

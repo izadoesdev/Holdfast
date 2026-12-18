@@ -310,7 +310,7 @@ namespace Siltline.Editor
                         Require(Mathf.Abs(v.Run.x-(v.LeftRun.Length-arc))<.0001f && Mathf.Abs(v.Run.y-arc)<.0001f &&
                             Mathf.DeltaAngle(0,v.Roll.x)>0 && Mathf.DeltaAngle(0,v.Roll.y)<0,
                             $"{role}: track pivot did not counter-rotate");
-                        TrackTravel(v,asset,stations);
+                        TrackTravel(v,asset,stations,map);
                         continue;
                     }
                     var axles=v.Spec.Axles;
@@ -335,9 +335,10 @@ namespace Siltline.Editor
             }
         }
 
-        static void TrackTravel(FieldView.VehicleRig v,string asset,int stations)
+        static void TrackTravel(FieldView.VehicleRig v,string asset,int stations,Battlefield map)
         {
-            Require(v.LeftRun!=null && v.RightRun!=null && v.Body.Find(asset+"_Running_LOD1"),
+            var distant=v.Body.Find(asset+"_Running_LOD1");
+            Require(v.LeftRun!=null && v.RightRun!=null && distant && !v.TrackFrame.IsChildOf(distant),
                 asset+" missing independent runs or distant running gear");
             v.LeftRun.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
             v.RightRun.Draw(v.Run.y,v.Roll.y,v.EndRoll.y);
@@ -347,19 +348,52 @@ namespace Siltline.Editor
             foreach (var belt in new[]{v.LeftBelt,v.RightBelt})
                 Require(belt.localPosition.x*belt.localPosition.z>0,asset+" shoe moving against its wheel");
 
-            // Sweep alternating stops too. A belt can be closed on level ground
-            // and still cut through a raised wheel or foul the sliding idler.
             var run=v.LeftRun;
             bool left=v.LeftBelt.localPosition.x<0;
             string side=left ? "L" : "R";
-            Transform Part(string name) => v.Body.Find(asset+"_"+name+"_Detail");
-            var beltStart=left ? v.LeftBelt : v.RightBelt;
+            Transform Part(string name) => v.TrackFrame.Find(asset+"_"+name+"_Detail");
             var shoes=new Transform[Mathf.RoundToInt(run.Length/v.Pitch)];
-            shoes[0]=beltStart;
+            shoes[0]=run.Belt;
             for (int i=1;i<shoes.Length;i++) shoes[i]=Part($"Pad{side}{i:00}");
             var wheelRow=Enumerable.Range(0,stations).Select(i=>Part((left ? "Roll" : "RollR")+i)).ToArray();
-            float stroke=v.Body.Find(asset+"_TrackSpec").localPosition.z;
+            float stroke=run.Stroke;
             float idle=wheelRow[0].localPosition.y;
+
+            // Compress the front corner on the flat apron, unload it and settle.
+            var at=map.Layout.home;
+            float floor=map.Natural(at), sole=run.Belt.localPosition.y;
+            using var counter=new AllocationCheck();
+            foreach (var ride in new[]{new Vector3(-3.15f,3.61f,-.043f),new Vector3(3,-3,-.04f),new Vector3(0,0,.026f)})
+            {
+                v.Body.SetPositionAndRotation(at.World(floor+ride.z),Quaternion.Euler(ride.x,0,ride.y));
+                void Draw()
+                {
+                    v.RockTracks(Quaternion.identity,ride,true);
+                    run.Seat(map);
+                    run.Draw(v.Run.x,v.Roll.x,v.EndRoll.x);
+                }
+                Draw();
+                var front=wheelRow[0].position;
+                counter.Start();
+                Draw();
+                long allocations=counter.Stop();
+                Require(allocations==0,$"{asset} track redraw caused {allocations} GC.Alloc events");
+                Require(wheelRow[0].position==front,asset+" track moved on pause");
+                float gap=distant.TransformPoint(-v.Track-v.PrintWidth,0,v.Front).y-floor;
+                Require(gap>=-.001f && gap<.04f,asset+" distant tread left the apron during hull rock");
+                foreach (var hub in wheelRow)
+                    Require(Mathf.Abs(hub.position.y-floor-idle)<.003f && shoes.Any(s=>
+                        Mathf.Abs(s.position.y-floor-sole)<.005f &&
+                        (s.position.Ground()-hub.position.Ground()).sqrMagnitude<v.Pitch*v.Pitch),
+                        asset+" lost ground contact during hull rock");
+            }
+            v.RockTracks(Quaternion.identity,default,false);
+            Require(v.TrackFrame.localPosition==Vector3.zero && v.TrackFrame.localRotation==Quaternion.identity &&
+                distant.localPosition==Vector3.zero && distant.localRotation==Quaternion.identity,
+                asset+" running gear stayed displaced after recoil");
+
+            // Sweep alternating stops too. A belt can be closed on level ground
+            // and still cut through a raised wheel or foul the sliding idler.
             for (int mask=0;mask<1<<stations;mask++)
             {
                 for (int i=0;i<stations;i++) run.Suspend(i,(mask & 1<<i)==0 ? -1 : 1);
