@@ -803,6 +803,29 @@ namespace Siltline
             return height;
         }
 
+        // Record the boards when their mesh is built. A queued rebuild can lag behind the cut.
+        readonly Dictionary<Vector2,(Vector2 step,float[] tops)> treads=new();
+        internal int TreadRevision { get; private set; }
+
+        internal bool TryTread(Vector2 point,out float top)
+        {
+            top=0;
+            if (treads.Count==0) return false;
+            foreach (var pair in treads)
+            {
+                var (step,tops)=pair.Value;
+                var delta=point-pair.Key;
+                float length2=step.sqrMagnitude;
+                float along=Vector2.Dot(delta,step);
+                if (along<0 || along>length2*tops.Length) continue;
+                float across=Vector2.Dot(delta,Vector2.Perpendicular(step));
+                if (across*across>LandingHalfWidth*LandingHalfWidth*length2) continue;
+                top=tops[Mathf.Min(tops.Length-1,(int)(along/length2))];
+                return true;
+            }
+            return false;
+        }
+
         // Follow the deformed ground out of the trough, over the lip and
         // down to the foundation. Close the risers on the steeper steps.
         void Landing(Vector2 foot,Vector2 sill,bool station)
@@ -811,6 +834,10 @@ namespace Siltline
             int count=Mathf.CeilToInt(d.magnitude/.24f);
             var across=Vector2.Perpendicular(d).normalized.World(0)*LandingHalfWidth;
             var along=(d/(2*count)).World(0);
+            bool changed=!treads.TryGetValue(foot,out var stairs) || stairs.tops.Length!=count || stairs.step!=d/count;
+            if (changed)
+                treads[foot]=stairs=(d/count,new float[count]);
+            const float halfThickness=.047f;
             float floor=Landscape.DugHeight(field,foot);
             float last=floor+.08f;
             float deck=station ? StationBase(field,foot+d.normalized*Skirmish.PostRadius,d.normalized)+.13f : 0;
@@ -822,9 +849,12 @@ namespace Siltline
                 if (Mathf.Abs(y-last)>.1f)
                     Block(p.World((last+y)*.5f)-along,across,Vector3.up*(Mathf.Abs(y-last)*.5f),
                         along*.2f,Tone(timber,y,floor),0);
-                Block(p.World(y),across,Vector3.up*.047f,along,Tone(boards,y,floor),0);
+                Block(p.World(y),across,Vector3.up*halfThickness,along,Tone(boards,y,floor),0);
+                changed|=stairs.tops[i]!=y+halfThickness;
+                stairs.tops[i]=y+halfThickness;
                 last=y;
             }
+            if (changed) TreadRevision++;
         }
 
         // Split the arc at its outward bisector so even a full end cap never
