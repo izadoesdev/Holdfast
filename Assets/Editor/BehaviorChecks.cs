@@ -3114,9 +3114,10 @@ namespace Siltline.Editor
                 var crew=game.StageCheck(side,Role.Mortar,at);
                 foreach (var team in game.Teams(side)) team.Isolated=true;
                 foreach (var team in game.Teams(-side)) team.Isolated=true;
-                var hull=game.StageCheck(-side,Role.AFV,point+outside).Leader;
-                hull.Previous=hull.Position=point+outside;
-                hull.Facing=Vector2.Perpendicular(outside);
+                // Park on a free wheel cell past the corner with the front plate under the eave.
+                var along=Vector2.Perpendicular(outside);
+                var hull=game.StageCheck(-side,Role.AFV,point+outside*1.1f-along*1.5f).Leader;
+                hull.Facing=along;
                 hull.NextRound=int.MaxValue;
                 if (witness)
                     foreach (var p in game.StageCheck(side,Role.Line,point+outside*15).People)
@@ -3125,6 +3126,8 @@ namespace Siltline.Editor
                 game.Tick();
                 Check(round.Explosion==game.Ticks+1 && !game.Shells[0].Burst && house.PendingDamage==0,
                     "mortar published a stacked contact before arrival");
+                Check(ShotPath.Crosses(game.Map,hull,round.Landing,point.World(game.Map.Elevation(point)+1.5f),out _),
+                    "the parked vehicle moved clear of the eave before impact");
                 if (breakRoof) house.Integrity=.42f;
                 if (salvage)
                 {
