@@ -505,7 +505,7 @@ namespace Siltline
 
         internal void GroundControl()
         {
-            // Record the journey even at close zoom. Upload only for a visible survey.
+            // Ground fog follows the same frontier even when the control colors are hidden.
             RefreshFieldControl();
             if (play.Paused) frontStart=Game.Ticks-SurveyTicks;
             zoomControl=ControlFade(play.Rig.Span,zoomControl,Time.unscaledDeltaTime,Pinned==MapLayer.Control);
@@ -515,7 +515,6 @@ namespace Siltline
                 Shader.SetGlobalFloat(territoryWeight,weight);
                 publishedWeight=weight;
             }
-            if (weight==0 && !(ExpandedMap && layer==MapLayer.Control)) return;
             if (territoryDirty)
             {
                 territory.SetPixels32(fronts);

@@ -1178,7 +1178,7 @@ namespace Siltline
                 yield return null;
                 Require(field.View.DisplayedAlpha(actor.Key,out _)==0 ? null : "Expired pose remained");
                 Debug.Log("Last-pose check passed: brief loss, return, gradual fade and expiry");
-                yield return FogOfWar(field,hud,lens,target);
+                yield return FogOfWar(field,hud,lens,target,actor);
             }
 
             IEnumerable CheckAdaptation()
@@ -2701,7 +2701,7 @@ namespace Siltline
             }
         }
 
-        static IEnumerator FogOfWar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
+        static IEnumerator FogOfWar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,Person contact)
         {
             var game=field.Game;
             if (!field.Paused) field.Act(Action.Pause);
@@ -2766,6 +2766,33 @@ namespace Siltline
                     null : $"Fog pass {pass} alpha={alpha} dot={dot} base={marker}");
                 if (pass!=0) Save(lens,target,reveal?"FogOff":"FogOn");
             }
+            // Move only the reports. No friendly eyes can see the scout or the base.
+            var patrol=game.Groups[0];
+            var ground=new float[3];
+            for (int pass=0;pass<3;pass++)
+            {
+                game.Tick();
+                patrol.Position=site.Position;
+                patrol.ReportedAt=game.Ticks;
+                if (pass==1) game.Headquarters.Contacts[contact.Key]=
+                    new Sighting(contact.Key,game.Ticks,"Patrol",site.Position,contact.Facing,Role.Line);
+                else game.Headquarters.Contacts.Remove(contact.Key);
+                yield return SettleSurvey(field);
+                string name=pass==0 ? "FogHeld" : pass==1 ? "FogContested" : "FogRecovered";
+                byte zone=hud.ZoneAt(scout.Position);
+                Require(hud.GroundOpacity==0 && zone==(pass==1 ? 3 : 1) &&
+                    !field.View.InSight.Contains(scout.Key) && !field.Picture.ContainsKey(scout.Key) &&
+                    !site.Seen && field.View.DisplayedAlpha(scout.Key,out _)==0 ?
+                    null : $"{name} zone {zone} exposed an unseen patrol or lost the frontier");
+                Save(lens,target,name,inspect:pixels=>
+                {
+                    for (int x=4;x<=6;x++)
+                    for (int y=4;y<=6;y++)
+                        ground[pass]+=pixels.GetPixel(pixels.width*x/10,pixels.height*y/10).grayscale/9;
+                });
+            }
+            Require(Mathf.Min(ground[0],ground[2])>ground[1]+.025f ? null :
+                $"Ground light held / contested / regained {ground[0]:F3} / {ground[1]:F3} / {ground[2]:F3}");
             // At its own loading bay the rival truck must use the rival's
             // schedule and model, then leave the view when fog returns.
             var delivery=game.Rival.Inbound;

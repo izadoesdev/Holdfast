@@ -514,16 +514,16 @@ and minimap. The colors stay visible at the widest zoom. Reported ground
 stays claimed when a unit leaves. If both sides leave a contested area,
 the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
 marks friendly ground, coral marks enemy ground and amber marks contested
-ground. Neutral ground stays clear. Inside a town, each block shows its own
-control status.
+ground. Neutral ground has no control color. Each town block shows its own
+status. Friendly ground stays clear of fog even when you hide the colors.
 
 Field overlays appear only in select mode. Use **Keep control visible**
 to pin the colors. Pinning **Supply** replaces them with supply routes.
 Choose **Unpin control** to let the colors fade in and out with zoom.
 The estimate combines known bases, public town control and 30 seconds
 of unit reports. Roads extend its reach. Trees and slopes restrict it.
-Hover in **Control** to inspect reports within 60 m. The estimate has no
-effect on placement, sight or scoring.
+Hover in **Control** to inspect reports within 60 m. Control colors do not
+change placement, spotting or scoring.
 
 ## Supply
 
@@ -686,9 +686,11 @@ the sighting expires or the target is visibly down. A new move clears the mark.
 ### Spotting and range
 
 Units observe and fire on their own. The map can lag behind events.
-Cooler ground on the field and map lies outside your troops' estimated
-view of a standing person in the open. The shading updates in patches.
-Cover can still hide a unit in a bright area or block a shot.
+The field and map stay bright on friendly ground and wherever your troops
+can see a standing person in the open. When ground becomes contested or
+changes hands, fog returns to the parts nobody can see. The Reaper camera
+uses its own view. You still need a sighting to spot an enemy, even on
+friendly ground. Cover can hide a unit or block a shot.
 While an enemy is in sight, its marker follows it. When sight breaks,
 the marker returns to the last radio report and ages into a question mark.
 A red frame on a unit means contact.
@@ -969,7 +971,7 @@ or **Golden hour** for a fixed look.
 
 - **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
   at the title or during a match to see enemy units and bases live on the field and map.
-  With fog on, cooler shading shows where you lack a clear view of open ground.
+  With fog on, cooler shading marks ground outside both your control and your view.
   Finding a new enemy site still requires a sighting within 80 m and a delivered report.
   The setting saves locally. Both sides keep their normal sight, targeting and radio reports.
 

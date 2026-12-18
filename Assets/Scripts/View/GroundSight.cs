@@ -336,7 +336,7 @@ namespace Siltline
             }
             if (upload) texture.Apply(false,false);
             if (reset || before!=blend)
-                Shader.SetGlobalVector(SightState,new Vector4(1f/map.Width,1f/map.Height,Mathf.SmoothStep(0,1,blend),enabled ? 1 : 0));
+                Shader.SetGlobalVector(SightState,new Vector4(1f/map.Width,1f/map.Height,Mathf.SmoothStep(0,1,blend),!enabled ? 0 : aerial ? 2 : 1));
         }
 
         internal void Dispose()

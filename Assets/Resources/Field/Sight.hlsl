@@ -1,8 +1,10 @@
 #ifndef SILTLINE_SIGHT
 #define SILTLINE_SIGHT
 
+#include "Territory.hlsl"
+
 TEXTURE2D(_SightMap);
-float4 _SightState; // inverse field size, transition, enabled
+float4 _SightState; // inverse field size, transition, mode (0 off, 1 ground, 2 air)
 
 half GroundObservation(float2 uv)
 {
@@ -10,7 +12,11 @@ half GroundObservation(float2 uv)
     float2 pair=SAMPLE_TEXTURE2D_LOD(_SightMap,sampler_LinearClamp,uv,0).rg;
     float light=lerp(pair.g,pair.r,_SightState.z);
     float edge=min(.22,.5*fwidth(light));
-    return smoothstep(.045-edge,.88+edge,light);
+    half observed=smoothstep(.045-edge,.88+edge,light);
+    if (_SightState.w!=1) return observed;
+    // Only the friendly side of both frontiers clears fog. A contest still needs eyes.
+    float2 front=ControlFront(uv);
+    return max(observed,smoothstep(0,.65,min(front.x,-front.y)));
 }
 
 #if defined(SILTLINE_REFLECTED_SKY)

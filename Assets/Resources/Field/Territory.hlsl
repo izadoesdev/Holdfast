@@ -7,13 +7,17 @@ half _TerritoryWeight, _TerritoryBlend;
 
 // Each channel crosses one half at that side's reported frontier. Derivatives
 // keep the stroke fine at ground level and readable on the inset chart.
-half4 Territory(float2 uv)
+float2 ControlFront(float2 uv)
 {
     // Move the frontier before computing its stroke, so it stays a single line.
     float4 survey = SAMPLE_TEXTURE2D_LOD(_TerritoryMap, sampler_LinearClamp, uv, 0);
     float2 presence = lerp(survey.ba, survey.rg, _TerritoryBlend) - .5;
-    float2 pixels = presence / max(fwidth(presence), .00025);
+    return presence / max(fwidth(presence), .00025);
+}
 
+half4 Territory(float2 uv)
+{
+    float2 pixels = ControlFront(uv);
     // Antialias into the claim so a near miss cannot draw a neutral or contested rim.
     float2 edge = max(0, float2(max(pixels.x,pixels.y), min(pixels.x,pixels.y)));
     half2 coverage = smoothstep(0,.65,edge);
