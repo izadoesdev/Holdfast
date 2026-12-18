@@ -380,11 +380,11 @@ namespace Siltline
             var town=towns[index];
             var (approach,house,window,_)=townReports[index];
             var center=town.BlockCenter(block);
-            const float reach=Town.SearchRadius+12;
             var back=from-town.Center;
-            // For a launcher the 87 m staging point is outside its firing range.
             bool launcher=LauncherReady(g);
-            bool wide=!launcher && back.sqrMagnitude>(reach+12)*(reach+12);
+            // Stage the launcher within firing distance, under cover on the flank.
+            float reach=launcher ? FireReach : Town.SearchRadius+12;
+            bool wide=back.sqrMagnitude>(reach+12)*(reach+12);
             back=back.sqrMagnitude>1 ? back.normalized : -ahead;
             var start=from;
             if (map!=null && !map.Routes.Nearest(from,Travel.Foot,out start,4)) return null;
@@ -935,7 +935,8 @@ namespace Siltline
                     continue;
                 }
                 if (assigned>=0 && !g.EnRoute && !towns[assigned].Contains(g.Destination) &&
-                    !FailedMove(g).HasValue && !CanTask(g,now,200,false))
+                    !FailedMove(g).HasValue && (!CanTask(g,now,200,false) ||
+                    assigned==reported && LauncherReady(g) && SendToTown(g,assigned,lastTask[g.Id].block)))
                 {
                     Post(g,assigned,lastTask[g.Id].block);
                     available.RemoveAt(j);
