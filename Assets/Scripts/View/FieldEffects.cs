@@ -1316,16 +1316,24 @@ namespace Siltline
                 ref readonly var b=ref billows[smokeOrder[i].Index];
                 if (b.Clump)
                 {
-                    // Crop to the dense interior of the vapour texture so
-                    // the spinning face retains its broken, angular outline.
-                    if (vertices.Count>=60000) break;
+                    // Two facets share a ridge that rolls across the chunk.
+                    if (vertices.Count+8>60000) break;
                     var p=b.Center;
                     var u=b.Across;
                     var v=b.Rise;
-                    vertices.Add(new(p-u-v*.52f,b.Low,new(.35f,.35f,0,0)));
-                    vertices.Add(new(p-u*.64f+v,b.Low,new(.35f,.65f,0,0)));
-                    vertices.Add(new(p+u+v*.38f,b.High,new(.65f,.65f,0,0)));
-                    vertices.Add(new(p+u*.47f-v,b.High,new(.65f,.35f,0,0)));
+                    var ridge=p+u*(.34f*b.Phase);
+                    var a=ridge+v-u*.12f;
+                    var d=ridge-v*.81f+u*.22f;
+                    var shade=b.Low*.51f;
+                    shade.a=b.Low.a;
+                    vertices.Add(new(p-u-v*.19f,shade,new(.31f,.4f,0,0)));
+                    vertices.Add(new(p-u*.71f+v*.68f,b.Low,new(.33f,.62f,0,0)));
+                    vertices.Add(new(a,b.Low,new(.48f,.69f,0,0)));
+                    vertices.Add(new(d,shade,new(.54f,.32f,0,0)));
+                    vertices.Add(new(d,b.Low,new(.54f,.32f,0,0)));
+                    vertices.Add(new(a,b.High,new(.48f,.69f,0,0)));
+                    vertices.Add(new(p+u+v*.27f,b.High,new(.69f,.57f,0,0)));
+                    vertices.Add(new(p+u*.76f-v*.5f,b.Low,new(.65f,.4f,0,0)));
                     continue;
                 }
                 var edge=b.Radius>0 ? right*b.Radius : b.Across;
@@ -2218,6 +2226,13 @@ namespace Siltline
 
             internal static float Spray(float seconds) => 1-Mathf.SmoothStep(0,1,(seconds-.095f)/.29f);
 
+            internal static Vector3 CurlOffset(Vector3 fan,float seconds,float variation)
+            {
+                // The outer fold rolls up over the crown once and disperses there.
+                var roll=Turn(Mathf.SmoothStep(-.85f,1.43f,seconds/(1.45f+1.1f*variation)));
+                return new Vector3(fan.z*roll.x,roll.y,-fan.x*roll.x);
+            }
+
             internal void Column(float seconds,out float rise,out float fade)
             {
                 rise=1-Mathf.Exp(-LiftRate*seconds);
@@ -2452,8 +2467,7 @@ namespace Siltline
                     Volume(p,r,shade,top,turn,seconds,impact:true);
                     if (i%3==0 && r>2*minRadius && curl>0)
                     {
-                        var roll=Turn(seconds*2.4f+n*6.28f);
-                        var offset=Vector3.up*roll.y+new Vector3(fan.z,0,-fan.x)*roll.x;
+                        var offset=Wave.CurlOffset(fan,seconds,n);
                         shade.a*=curl;
                         top.a*=curl;
                         Volume(p+offset*r,r*.51f,shade,top,turn+3,seconds,impact:true);
@@ -2877,7 +2891,7 @@ namespace Siltline
                             var edge=ClodEdge(toward,across,s,spin.x);
                             var lit=c*(1+.57f*spin.x);
                             lit.a=c.a;
-                            QueueBillow(new Billow { Center=p, Across=across, Rise=edge, Low=c, High=lit, Clump=true });
+                            QueueBillow(new Billow { Center=p, Across=across, Rise=edge, Low=c, High=lit, Clump=true, Phase=spin.y });
                             // A larger piece sheds a thin flake. Both follow
                             // the same fall, with a little lateral separation
                             // before the first contact. Only the solid lands.

@@ -359,28 +359,38 @@ namespace Siltline
                     var battle=field.Game;
                     var crossing=battle.Towns[2].Center;
                     var bazaar=crossing+new Vector2(-20,9);
-                    field.Rig.Frame(bazaar,16);
+                    field.Rig.Frame(bazaar,18);
                     // The freight road passes the hall. Infantry approach through the south gate.
                     var truck=battle.StageCheck(1,Role.Hauler,crossing+new Vector2(-22,-1));
                     var foot=battle.StageCheck(1,Role.Line,crossing+new Vector2(2,-11));
+                    // Let the arriving squads light their street before the camera rolls.
+                    int staged=battle.Ticks;
+                    for (int i=0;i<60 && battle.Ticks==staged;i++) yield return null;
+                    Require(battle.Ticks>staged ? null : "Salt Market clock did not start");
+                    field.Act(Action.Pause);
                     yield return SettleSurvey(field);
+                    field.Act(Action.Pause);
                     Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) &&
                         battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ?
                         null : "Salt Market approaches blocked");
                     Time.captureFramerate=30;
                     market.StartSound();
-                    for (int i=0;i<240;i++)
+                    for (int i=0;i<360;i++)
                     {
                         float t=Mathf.SmoothStep(0,1,i/239f);
-                        field.Rig.Frame(Vector2.Lerp(bazaar,crossing+Vector2.right*5,t),16+6*t);
+                        var road=Vector2.Lerp(bazaar,crossing+Vector2.right*5,t)-field.Rig.North*(.75f+10*t*(1-t));
+                        // Pull out from the crossing to show all four market quarters.
+                        float pull=Mathf.SmoothStep(0,1,(i-210)/134f);
+                        field.Rig.Frame(Vector2.Lerp(road,crossing,pull),(18+7*t)*Mathf.Pow(5.6f,pull));
                         yield return null;
                         yield return market.Record(true);
                         if (i==0) market.Still("SaltMarketHall");
                         if (i==120) market.Still("SaltMarketCrossing");
+                        if (i==359) market.Still("SaltMarketDistrict");
+                        if (i==239) Require(truck.Position.x>crossing.x && foot.Position.y>crossing.y ?
+                            null : $"Market traffic stalled at {truck.Position} and {foot.Position}");
                     }
                     Time.captureFramerate=60;
-                    Require(truck.Position.x>crossing.x && foot.Position.y>crossing.y ?
-                        null : $"Market traffic stalled at {truck.Position} and {foot.Position}");
                 }
                 Passed("Headless check passed: Red Salt setup and restart");
                 Application.Quit();

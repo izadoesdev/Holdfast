@@ -227,6 +227,9 @@ namespace Siltline.Editor
                 var edge=FieldEffects.ClodEdge(Vector3.forward,spin*.09f,.1f,spin.x);
                 Check(edge.magnitude>.05f && edge.magnitude<.1f && Mathf.Abs(Vector3.Dot(spin,edge))<.0001f,
                     "a tumbling chunk lost its thickness or skewed across its path");
+                float t=i*.25f;
+                Check(FieldEffects.Wave.CurlOffset(fan,t+.25f,.9f).y>=FieldEffects.Wave.CurlOffset(fan,t,.9f).y,
+                    "a plume fold rolled back under the smoke as it dispersed");
             }
             Check(jet.y>early.y && jet.y<high.y && side.y<jet.y &&
                 (side-at).Ground().sqrMagnitude>(jet-at).Ground().sqrMagnitude &&
