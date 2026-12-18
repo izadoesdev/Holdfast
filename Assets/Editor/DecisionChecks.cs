@@ -88,7 +88,7 @@ namespace Siltline.Editor
             OutpostReports(vale);
             MortarReports(field);
             MortarApproach(vale,field);
-            MortarDetour(vale,field);
+            MortarDetour();
             ScreenedApproach(vale,field);
             PendingFlank(vale,field);
             TownReports(vale,field);
@@ -497,8 +497,13 @@ namespace Siltline.Editor
             Require(!ai.Orders.Exists(d=>d.Group==g.Id),"A mortar correction superseded a newer player order");
         }
 
-        static void MortarDetour(Vale vale,Battlefield field)
+        static void MortarDetour()
         {
+            // The staged wall must be the only obstacle at the gate.
+            var vale=Vale.Load();
+            vale.props=Array.Empty<Vale.Prop>();
+            Array.Clear(vale.levels,0,vale.levels.Length);
+            var field=new Battlefield(vale);
             var town=new Town(field,1);
             var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,map:field,towns:new[]{town});
             var survey=ai.PlanningMap.Routes;

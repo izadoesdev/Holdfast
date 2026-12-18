@@ -720,6 +720,8 @@ namespace Siltline.Editor
         static void GuardStaffing()
         {
             var layout=Vale.Load();
+            // Keep both test bunkers and their approaches independent of the street layout.
+            layout.roads=null;
             layout.props=Array.Empty<Vale.Prop>();
             Array.Clear(layout.levels,0,layout.levels.Length);
             Check(BattleMode.TownControl);
@@ -807,7 +809,8 @@ namespace Siltline.Editor
                 game.Stop(guard);
                 AwaitReply();
                 Require(guard.Holding && guard.Target<0 && other.Issued==0 && game.NeedsCrew(first),
-                    "cancelling the first assignment took the last guard");
+                    $"cancelled transfer at {guard.Position-town.Center}, holding {guard.Holding}, target {guard.Target}, "+
+                    $"relief at {other.Position-town.Center}, order {other.Issued} to {other.Target}, first {game.CrewStatus(first)}");
                 Require(game.Man(second,-1)==null && other.Target==second.Id,"explicit crew order blocked");
             }
         }
