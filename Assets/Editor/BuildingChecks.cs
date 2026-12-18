@@ -651,13 +651,31 @@ namespace Siltline.Editor
             Arrive(old);
             Require(game.SetPosture(group,null),"stance release refused");
             Shift();
-            ++team.LastOrder; // The squad received a replacement before this member.
-            p.Step(map,++tick);
-            Require(p.Relief<0 && p.Hold(map,house,team.LastOrder),"superseded watch survived the order");
+            Require(game.Garrison(group,house) && p.Relief>=0 && group.Issued>team.LastOrder,
+                "an undelivered order interrupted the watch");
+            game.RadioFor(team.Side).Advance(tick);
+            Require(team.LastOrder==group.Issued && p.Relief<0,"superseded watch survived order receipt");
             Arrive(old);
             int next=Shift();
             Arrive(next);
             Require(house.Holders[old]==null,"old window remained reserved");
+
+            var back=p.Aperture+normal*74-along*31;
+            int Response(Vector2 point) => house.Response(p,map,(point,team.Stats,-normal,-1));
+            Require(Response(back)==old,"shorter return to the original window missed");
+            map.BlockSite(Vector2.Lerp(house.Port(old),back,.05f),.2f,2);
+            int upper=Response(back);
+            Require(upper>=0 && house.Storey(upper)>0 && (back-house.Window(upper)).sqrMagnitude<=p.RangeSquared,
+                "blocked ground window hid a shot upstairs");
+
+            var rear=team.People[1];
+            rear.Position=rear.Previous=house.Door;
+            var street=house.Center-normal*30;
+            rear.Hear(new Sighting(91,tick,"Rear",street,normal,Role.Line));
+            Require(rear.Hold(map,house,team.LastOrder),"rear watch refused");
+            for (int i=0;i<300 && !rear.AtPost;i++) rear.Step(map,++tick);
+            Require(rear.AtPost && house.Faces(rear.Post,street) && !house.Faces(p.Post,street) && Response(street)<0,
+                "sole front guard abandoned a lane already covered at the rear");
 
             var contact=game.StageCheck(-1,Role.Line,edge).Leader;
             team.People[1].Strain=.5f;

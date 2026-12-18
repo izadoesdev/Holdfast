@@ -853,9 +853,14 @@ namespace Siltline
             for (int i=0;i<Holders.Length;i++)
             {
                 if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
+                bool canFire=(needsLauncher || reserveShot || reposition) && InRange(p,i);
+                if (!canFire && (watching || covering>=2)) continue;
+                // Keep the sole watch on a different approach unless the squad needs this weapon.
+                if (covering>0 && sameSide==0 && sides[i]!=sides[p.Post] &&
+                    !(canFire && (needsLauncher || reserveShot))) continue;
                 // A shot on this floor takes priority. Compare the actual paths around
                 // furniture and stairs, keeping the first post on a tie.
-                if (reposition && Storey(i)==Storey(p.Post) && InRange(p,i))
+                if (reposition && canFire && Storey(i)==Storey(p.Post))
                 {
                     int last=Steps(p.Post)-1, junction=Junction(p.Post,i,last);
                     float length=HallLength(p.Post,junction,last)+HallLength(i,junction,Steps(i)-1);
@@ -863,8 +868,6 @@ namespace Siltline
                     continue;
                 }
                 if (shortest<float.MaxValue) continue;
-                bool canFire=(needsLauncher || reserveShot) && InRange(p,i);
-                if (!canFire && (watching || covering>=2 || covering>0 && sameSide==0 && sides[i]!=sides[p.Post])) continue;
                 float value=Vector2.Dot(facings[i],(point-Port(i)).normalized);
                 if (Level(i)==Level(p.Post)) value+=.25f;
                 if (canFire) value+=2;

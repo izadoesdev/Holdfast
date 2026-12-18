@@ -710,18 +710,32 @@ namespace Siltline.Editor
             var side=near+Vector2.up*7;
             var site=new Site { Type=Works.Outpost, Position=near+Vector2.right*10 };
             var far=site.Position+Vector2.right*10;
+            int clock=0;
             SupplyRun Dispatch(Vector2? origin=null)
             {
                 var run=new SupplyRun(origin??start) { Destination=site, Cargo=Skirmish.Load };
                 run.Bays.Add(far);
                 run.Bays.Add(near);
                 run.Bays.Add(side);
-                roads.NewTick();
+                roads.NewTick(clock);
                 for (int i=0;i<80 && run.State==Freight.Loading;i++) run.Tick(map);
                 roads.LeaveBay(run);
                 return run;
             }
 
+            var automatic=new SupplyRun(start);
+            var assigned=new SupplyLine(null,null,site,null,false);
+            var lane=WheelSteer.DockSweep(near,near-Vector2.right*8);
+            roads.HoldBay(automatic,near,lane);
+            Require(roads.ApproachTaken(WheelSteer.DockSweep(side,side-Vector2.right*8),assigned) &&
+                !roads.ApproachTaken(WheelSteer.DockSweep(far,far+Vector2.right*8),assigned),
+                "overlapping turns shared a lane or opposite face blocked");
+            Require(roads.WaitApron(assigned,null,start,site.Position,out var waitingAt) &&
+                roads.WaitApron(new object(),null,start,site.Position,out var another) &&
+                Vector2.Distance(waitingAt,another)>=9,"two waiting trucks shared an apron");
+            roads.LeaveBay(automatic);
+            roads.NewTick(clock+=400);
+            Require(!roads.BayTaken(waitingAt,null),"expired apron kept a waiting spot");
             var retry=Dispatch();
             Require(retry.Bay==near,"Truck circled the post to reach its preferred face");
             retry.TurnBack(roads);
@@ -782,7 +796,16 @@ namespace Siltline.Editor
             var waiting=Dispatch();
             Require(waiting.State==Freight.Blocked && !waiting.Bay.HasValue && waiting.Cargo==Skirmish.Load,
                 "Truck claimed an occupied stop or lost its load");
-            roads.NewTick(400);
+            for (int i=0;i<420;++i)
+            {
+                roads.NewTick(++clock);
+                waiting.Driver.Begin(waiting.Position,waiting.Facing,waiting.Moving,waiting.RoadTarget,1);
+                if (i==150 || i==300)
+                    foreach (var bay in clear.Bays) roads.HoldBay(new object(),bay);
+                waiting.Tick(map);
+            }
+            Require(waiting.State==Freight.Blocked && waiting.Cargo==Skirmish.Load,"waiting apron abandoned its load");
+            roads.NewTick(clock+=400);
             for (int i=0;i<120 && !waiting.Moving;i++) waiting.Tick(map);
             Require(waiting.Bay==side && waiting.Moving && waiting.Cargo==Skirmish.Load,
                 "Truck did not resume at the open bay after the claims expired");
@@ -804,6 +827,12 @@ namespace Siltline.Editor
             for (int i=0;i<bays.Count;i++)
                 Require(bays[i]==again[i] && Vector2.Distance(bays[i],fob.Position)>=Mathf.Min(fob.Plan.Width,fob.Plan.Depth)*.5f+4.49f,
                     $"bay {i} moved between two looks or stands inside the footprint");
+            foreach (var point in bays)
+            {
+                Require(roads.Face(point,out var normal),"lost authored docking face");
+                float across=Mathf.Abs(Vector2.Dot(point-fob.Position,Vector2.Perpendicular(normal)));
+                Require(across<.001f || Mathf.Abs(across-7)<.001f,"rotated bay lost its authored offset");
+            }
             var home=(f.Sites[0].Position-fob.Position).normalized;
             Require(Vector2.Dot(bays[0]-fob.Position,home)>0 && Vector2.Dot(bays[bays.Count-1]-fob.Position,home)<0,
                 "first bay is not on the home side, or the last not on the far side");
@@ -1242,7 +1271,8 @@ namespace Siltline.Editor
             var depot=game.Prebuild(Works.Depot);
             Require(depot!=null,"No depot for the empty transfer");
             var run=depot.Run;
-            var pad=game.Map.Routes.LoadingPad(run.Base);
+            var pad=game.Map.Routes.LoadingPad(run.Base,game) ??
+                throw new InvalidOperationException("No second loading pad");
             run.Retarget(pad,depot.Position);
             for (int t=0;t<30*Production.TicksPerSecond && !run.AtHome;t++) game.Tick();
             Require(run.AtHome && run.Home==pad && pad!=run.Base && run.Source==null && run.Cargo==0 && run.Deliveries==0,

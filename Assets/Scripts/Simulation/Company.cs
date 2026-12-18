@@ -934,6 +934,7 @@ namespace Siltline
         public Vector2 Position;
         public float Yaw;
         public SupplyRun Run;
+        internal bool MainYard, AwaitingTruck;
         public string Name;
         // Taken by the other side; how far a hostile capture has got; whether the
         // other side has seen it yet.

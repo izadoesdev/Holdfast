@@ -724,7 +724,7 @@ namespace Siltline
         // or the HQ, or close to an outpost or depot that keeps them supplied.
         public static float BaseReach(Site site) => site.Type switch
         {
-            Works.ForwardBase => site.Run==null ? 60 : 50, Works.Outpost or Works.Depot => 28, _ => 0
+            Works.ForwardBase => site.MainYard ? 60 : 50, Works.Outpost or Works.Depot => 28, _ => 0
         };
         public const float PresenceReach = 30, BuildingStandoff = 25, DefenceStandoff = 8;
 

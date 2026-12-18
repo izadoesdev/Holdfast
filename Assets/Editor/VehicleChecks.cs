@@ -26,6 +26,7 @@ namespace Siltline.Editor
             FiniteLoads();
             LastBurst();
             Reports();
+            OpeningFreight();
             Traffic(game);
             YardLeg();
             UnloadingBay();
@@ -857,6 +858,62 @@ namespace Siltline.Editor
             }
         }
 
+        static void OpeningFreight()
+        {
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,teamCount:4));
+            int due=DeliverySchedule.First*Production.TicksPerSecond;
+            foreach (var army in game.Armies)
+            {
+                var trip=army.Inbound;
+                for (int t=0;t<due;++t)
+                {
+                    trip.Advance(game);
+                    Require(!trip.Blocked,"opening vehicles blocked "+army.Side);
+                    foreach (var team in game.Teams(army.Side))
+                        if (team.Stats.Travel==Travel.Wheel)
+                            Require(!Routes.Overlap(Role.Hauler,trip.Position,trip.Direction,
+                                team.Role,team.Leader.Position,team.Leader.Facing),"opening delivery clipped "+team.Call);
+                }
+                Require(trip.Deliveries==1,"missed opening handover");
+            }
+            var parked=game.Teams(-1)[2].Leader;
+            var run=game.Company.Inbound;
+            parked.Position=run.Position+run.Direction*7;
+            parked.Facing=run.Direction;
+            Require(!run.Advance(game) && run.Blocked && run.Speed==0,"ignored parked opponent overhang");
+            var roads=game.Map.Routes;
+            roads.Deliveries.Add(run);
+            var outside=run.Position+run.Direction*9;
+            Require(!roads.WreckStep(new SupplyRun(outside).Driver,outside,-run.Direction,
+                parked.Position,-run.Direction),"moving driver entered stopped delivery");
+            parked.Position=game.Map.Opposite;
+            run.Advance(game);
+            Require(!run.Blocked,"departing truck stayed blocked after clearance");
+
+            var origin=game.Company.Yard;
+            Vector2? pad=null;
+            for (int n=0;n<=81;n++)
+            {
+                pad=roads.LoadingPad(origin,game);
+                if (!pad.HasValue) break;
+            }
+            Require(!pad.HasValue && SupplyRun.Dispatch(game,origin,origin+new Vector2(3,12))==null,
+                "exhausted yard handed out an occupied pad");
+
+            game=new Skirmish(Vale.Load());
+            var waiting=new Site { Type=Works.ForwardBase,Position=game.Company.Yard+Vector2.right*70,
+                Name="Pending base",Lost=true,Capture=1,AwaitingTruck=true };
+            game.Sites.Add(waiting);
+            Require(Skirmish.BaseReach(waiting)==50 && Skirmish.BaseReach(game.Sites[0])==60,
+                "pending truck changed construction reach");
+            for (int i=0;i<10;i++) game.Tick();
+            Require(waiting.Run==null && waiting.AwaitingTruck,"lost site accepted or forgot pending truck");
+            waiting.Capture=0;
+            waiting.Lost=false;
+            for (int i=0;i<10;i++) game.Tick();
+            Require(waiting.Run!=null && !waiting.AwaitingTruck,"recaptured site failed to dispatch");
+        }
+
         static void Traffic(Skirmish game)
         {
             var team=game.Teams(1)[2];
@@ -1014,7 +1071,8 @@ namespace Siltline.Editor
             layout.home=new Vector2(35,130);
             var game=new Skirmish(layout);
             var site=new Site { Name="Freight check", Type=Works.ForwardBase, Position=new Vector2(225,40.5f) };
-            var run=site.Run=new SupplyRun(game.Map,site.Position,new Vector2(152.5f,52.5f));
+            var run=site.Run=SupplyRun.Dispatch(game,site.Position,new Vector2(152.5f,52.5f));
+            Require(run!=null,"no initial freight pad");
             game.Sites.Add(site);
             game.Sites[0].Ammo=480;
             var home=run.Position;

@@ -24,6 +24,8 @@ namespace Siltline.Editor
             HullPileup();
             NarrowGate();
             NarrowLane();
+            StreetPriority();
+            LandingSpace();
             InterruptedRoute();
             CornerSteps();
             PinchedWalker();
@@ -284,6 +286,102 @@ namespace Siltline.Editor
             }
             if (walker.TravelPending || walker.Position!=goal)
                 throw new InvalidOperationException("Walker stopped at the open gate: "+walker.Trace(nav));
+        }
+
+        static void LandingSpace()
+        {
+            var game=OpenRoad();
+            var roads=game.Map.Routes;
+            var carrier=game.StageCheck(1,Role.Hauler,Center);
+            carrier.Leader.Facing=Vector2.right;
+            var squad=game.StageCheck(1,Role.Line,Center+Vector2.up*18);
+            squad.Riding=carrier;
+            var turn=Center+Vector2.right*8;
+            var owner=new object();
+            roads.HoldBay(owner,Center,WheelSteer.DockSweep(Center,turn));
+            if (game.TransportDoor(carrier,Center,out _) || game.Dismount(squad,carrier,false) ||
+                squad.Riding!=carrier || roads.Landings.Count!=0)
+                throw new InvalidOperationException("A blocked landing published part of the squad");
+            roads.LeaveBay(owner);
+            if (!game.TransportDoor(carrier,Center,out var door)) throw new InvalidOperationException("No clear boarding lane");
+            int ground=roads.Revision;
+            roads.MarkImpact(door);
+            int pits=roads.ImpactHash;
+            roads.MarkImpact(door);
+            if (pits==0 || roads.ImpactHash!=pits || roads.Revision!=ground || !roads.Free(door,Travel.Foot) ||
+                game.TransportDoor(carrier,door,out var changed) && changed==door)
+                throw new InvalidOperationException("Blast pit changed navigation or retained the boarding door");
+            if (!game.Dismount(squad,carrier,false) || roads.Landings.Count!=squad.People.Length)
+                throw new InvalidOperationException("A clear flank failed to receive the whole squad");
+            foreach (var p in squad.People)
+                if (roads.BadLanding(p.Position) || !roads.HitsLanding(p.Position,Vector2.right,Vector2.one))
+                    throw new InvalidOperationException("Dismount used broken or unreserved ground");
+            var freight=new SupplyRun(Center).Driver;
+            if (roads.WreckClear(freight,squad.Position,Vector2.right))
+                throw new InvalidOperationException("Relocated freight through a dismount");
+            roads.NewTick();
+            if (roads.Landings.Count!=0) throw new InvalidOperationException("Stale dismount reservations");
+            squad.Riding=carrier;
+            roads.HoldBay(owner,Center,WheelSteer.DockSweep(Center,turn));
+            if (!game.Dismount(squad,carrier,true)) throw new InvalidOperationException("Reserved lane trapped a wreck survivor");
+        }
+
+        static void StreetPriority()
+        {
+            var map=OpenRoad().Map;
+            var roads=map.Routes;
+            var grid=new RoadGrid(roads.Size);
+            for (int x=-16;x<=16;x++)
+            for (int side=-1;side<=1;side+=2)
+                roads.Scenery(Center+new Vector2(x,side*2),0,Travel.Wheel,false);
+            var left=Center-Vector2.right*31;
+            var right=Center+Vector2.right*31;
+            var a=new SupplyRun(map,right,left+new Vector2(-3,12)).Driver;
+            var b=new SupplyRun(map,left,right+new Vector2(3,12)).Driver;
+            roads.Traffic.Add(b);
+            roads.Traffic.Add(a);
+            void Approach(int tick,Vector2 at)
+            {
+                a.Begin(at,Vector2.right,true,right,1);
+                b.Begin(right,Vector2.left,true,left,1);
+                grid.ReserveStreets(roads,tick);
+            }
+            Approach(1,left);
+            if (!a.OwnsStreet || b.OwnsStreet || b.Pace>=1)
+                throw new InvalidOperationException("Street arbitration followed snapshot order");
+            roads.Traffic.Reverse();
+            Approach(2,Center);
+            a.Begin(Center+Vector2.right*19,Vector2.right,false,right,1);
+            grid.ReserveStreets(roads,3);
+            if (!a.OwnsStreet || b.OwnsStreet)
+                throw new InvalidOperationException("Released a street with the rear still inside");
+            a.Begin(Center+Vector2.right*22,Vector2.right,false,right,1);
+            grid.ReserveStreets(roads,4);
+            if (a.OwnsStreet || b.OwnsStreet)
+                throw new InvalidOperationException("Parked beyond a pinch kept ownership or left its exit clear");
+            a.Begin(right+Vector2.up*12,Vector2.right,false,right,1);
+            grid.ReserveStreets(roads,4);
+            if (a.OwnsStreet || !b.OwnsStreet)
+                throw new InvalidOperationException("Street did not reopen after physical exit");
+            var obstacle=new SupplyRun(Center-Vector2.right*22).Driver;
+            obstacle.Begin(Center-Vector2.right*22,Vector2.left,false,left,1);
+            roads.Traffic.Add(obstacle);
+            b.Begin(right,Vector2.left,false,right,1);
+            grid.ReserveStreets(roads,5);
+            b.Begin(right,Vector2.left,true,left,1);
+            grid.ReserveStreets(roads,6);
+            if (b.OwnsStreet) throw new InvalidOperationException("Reserved a street with a blocked exit");
+            for (int x=-16;x<=16;x++)
+                roads.Scenery(Center+new Vector2(x,2),0,Travel.Wheel,true);
+            grid.ReserveStreets(roads,7);
+            if (roads.SingleTrack(Center) || b.OwnsStreet)
+                throw new InvalidOperationException("Reopened wheel ground retained a street request");
+            var diagonal=Center+Vector2.up*15;
+            for (int x=-8;x<=8;x++)
+            for (int side=-1;side<=1;side+=2)
+                roads.Block(diagonal+new Vector2(x,x+side*3),0,Travel.Wheel);
+            if (!roads.SingleTrack(diagonal))
+                throw new InvalidOperationException("Diagonal single track left unprotected");
         }
 
         static void NarrowLane()

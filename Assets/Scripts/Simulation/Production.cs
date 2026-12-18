@@ -355,7 +355,9 @@ namespace Siltline
             bool Clear(Vector2 a,Vector2 b,bool gate=false)
             {
                 if (f.Inbound.Reserved(b,radius) || Underfoot(f,b,radius)) return false;
-                if (WreckInWay(item.Role,a,gate ? a+item.Front*3 : b,item.Front,stats.Human ? radius : 0)) return false;
+                var end=gate ? a+item.Front*3 : b;
+                if (stats.Human ? WreckInWay(item.Role,a,end,item.Front,radius) :
+                    HullBlocked(item.Role,a,end,item.Front)) return false;
                 if (f.Inbound.Visible && Battlefield.DistanceToLine(f.Inbound.Position,a,b)<radius+3) return false;
                 // Freight advances after the road snapshot. Use the current pose
                 // for the lane and check the overhangs at the spawn point.

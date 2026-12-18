@@ -21,7 +21,7 @@ namespace Siltline
         // A trench never closes the ground to wheels. Crossing one costs a
         // vehicle about twenty-five metres of road, so it goes round an end
         // that is near and straight over a cut that is long.
-        const byte Ditch=16, Slope=32;
+        const byte Ditch=16, Slope=32, Crater=64;
         const int DitchCost=50;
         const float Clearance=.64f, WallReach=Clearance+.708f;
         const int PassageReach=3;
@@ -52,6 +52,8 @@ namespace Siltline
             blocked=new byte[count];
             fixedMask=new byte[count];
             checkPassage=new bool[Blocks];
+            narrow=new ulong[Blocks];
+            narrowRevision=new int[Blocks];
             walls=new List<(Vector2,Vector2)>[Blocks];
             trunks=new ushort[count];
             obstacles=new ushort[count];
@@ -86,6 +88,7 @@ namespace Siltline
             WalkSlice=participants>=128 ? 640 : FootBudget;
             spent = FootSpent = 0;
             now = tick;
+            Landings.Clear();
             Largest = default;
             while (waiting.Count!=0 && FootSpent<WalkSlice)
             {
@@ -121,6 +124,58 @@ namespace Siltline
             int top=Mathf.Min(Height-1,y+PassageReach)/Side;
             for (int j=Mathf.Max(0,y-PassageReach)/Side;j<=top;j++)
             for (int i=left;i<=right;i++) checkPassage[j*Across+i]=true;
+        }
+
+        // Wheel centres already have wall clearance baked in. Fewer than four
+        // metres between centres leaves no space for two passing vehicles.
+        readonly ulong[] narrow;
+        readonly int[] narrowRevision;
+        internal bool SingleTrack(Vector2 p)
+        {
+            if (!Size.Inside(p)) return false;
+            int cell=Cell(p), block=BlockOf(cell);
+            int stamp=RevisionOf(Travel.Wheel)+1;
+            if (narrowRevision[block]!=stamp)
+            {
+                int x0=block%Across*Side, y0=block/Across*Side;
+                ulong mask=0;
+                for (int y=0;y<Side;y++)
+                for (int x=0;x<Side;x++)
+                {
+                    int at=(y+y0)*Width+x+x0;
+                    if ((blocked[at]&(int)Travel.Wheel)!=0) continue;
+                    // In a diagonal cut five cells on each grid axis leave
+                    // only 3.54 m across the lane.
+                    int east=SpanWidth(at,1,x+x0,Width), north=SpanWidth(at,Width,y+y0,Height);
+                    if (east<=4 || north<=4 || east==5 && north==5)
+                        mask|=1UL<<(y*Side+x);
+                }
+                narrow[block]=mask;
+                narrowRevision[block]=stamp;
+            }
+            return (narrow[block] & (1UL<<((int)p.y%Side*Side+(int)p.x%Side)))!=0;
+        }
+
+        int SpanWidth(int cell,int stride,int coordinate,int length)
+        {
+            int width=1;
+            for (int i=1;i<=coordinate && (blocked[cell-i*stride]&(int)Travel.Wheel)==0;i++)
+                if (++width>5) return width;
+            for (int i=1;i<length-coordinate && (blocked[cell+i*stride]&(int)Travel.Wheel)==0;i++)
+                if (++width>5) return width;
+            return width;
+        }
+
+        // Each step is at most one metre. Include the two side cells when
+        // the centre line passes precisely through a corner.
+        internal bool CrossesPinch(Vector2 a,Vector2 b)
+        {
+            if (SingleTrack(b)) return true;
+            if ((int)a.x==(int)b.x || (int)a.y==(int)b.y) return false;
+            double dx=Math.Abs((double)b.x-a.x),dy=Math.Abs((double)b.y-a.y);
+            double x=(b.x>a.x ? (int)b.x-a.x : a.x-(int)a.x)*dy;
+            double y=(b.y>a.y ? (int)b.y-a.y : a.y-(int)a.y)*dx;
+            return x<=y && SingleTrack(new Vector2(b.x,a.y)) || y<=x && SingleTrack(new Vector2(a.x,b.y));
         }
 
         internal bool ClearStrideArea(Vector2 at) => Size.Inside(at,PassageReach) &&
@@ -209,6 +264,33 @@ namespace Siltline
             for (int i=0;i<yardLegs.Length;i++) yardLegs[i].revision=-1;
         }
 
+        // Blast pits exclude a dismount, but leave the road and sight grids alone.
+        internal int ImpactHash { get; private set; }
+        internal void MarkImpact(Vector2 point)
+        {
+            float radius=BlastCharge.Grenade.Core;
+            int low=Cell(point-Vector2.one*radius), high=Cell(point+Vector2.one*radius);
+            for (int y=low/Width;y<=high/Width;++y)
+            for (int x=low%Width;x<=high%Width;++x)
+            {
+                int cell=y*Width+x;
+                if ((blocked[cell]&Crater)!=0 || (Center(cell)-point).sqrMagnitude>radius*radius) continue;
+                ImpactHash=unchecked(ImpactHash*16777619 ^ (cell+1));
+                fixedMask[cell]|=Crater;
+                blocked[cell]|=Crater;
+            }
+        }
+
+        internal bool BadLanding(Vector2 p) => !Size.Inside(p) || (blocked[Cell(p)]&(Crater|Ditch))!=0;
+        internal readonly List<Vector2> Landings=new(32);
+
+        internal bool HitsLanding(Vector2 center,Vector2 axis,Vector2 half)
+        {
+            foreach (var p in Landings)
+                if (Gap(half,axis,Vector2.one*(Skirmish.BodyGap*.5f),axis,center-p)<=0) return true;
+            return false;
+        }
+
         internal bool InTrench(Vector2 p) => Size.Inside(p) && (blocked[Cell(p)]&Ditch)!=0;
 
         internal void Steep(int x,int y)
@@ -222,14 +304,74 @@ namespace Siltline
         // truck keeps renewing it, so a wreck or a cancelled order frees the
         // bay without anyone having to remember to.
         const int BayLease=200;
-        readonly List<(object truck,Vector2 bay,int until)> claims=new(8);
+        readonly List<(object truck,Vector2 bay,int until,Strip area,Vector2? turn)> claims=new(16);
+        readonly Dictionary<Vector2,Vector2> faceNormals=new(64);
         int now;
 
-        internal void HoldBay(object truck,Vector2 bay)
+        // Keep the authored face even for an outer slot whose lateral offset
+        // exceeds the depth of a narrow building.
+        internal void MarkFace(Vector2 bay,Vector2 normal) => faceNormals[bay]=normal;
+        internal bool Face(Vector2 bay,out Vector2 normal) => faceNormals.TryGetValue(bay,out normal);
+
+        internal bool TurnFor(Vector2 bay,out Vector2 turn)
+        {
+            foreach (var claim in claims)
+                if (claim.bay==bay && claim.until>=now && claim.turn is Vector2 held)
+                { turn=held; return true; }
+            turn=default;
+            return false;
+        }
+
+        internal void HoldBay(object truck,Vector2 bay,Strip? area=null,Vector2? turn=null)
         {
             for (int i=0;i<claims.Count;i++)
-                if (claims[i].truck==truck) { claims[i]=(truck,bay,now+BayLease); return; }
-            claims.Add((truck,bay,now+BayLease));
+            {
+                var old=claims[i];
+                if (old.truck!=truck) continue;
+                if (!area.HasValue && old.bay==bay) { area=old.area; turn=old.turn; }
+                claims[i]=(truck,bay,now+BayLease,area??default,turn);
+                return;
+            }
+            claims.Add((truck,bay,now+BayLease,area??default,turn));
+        }
+
+        internal bool ApproachTaken(Strip area,object truck)
+        {
+            foreach (var claim in claims)
+                if (claim.truck!=truck && claim.until>=now && claim.area.Half.x>0 &&
+                    area.Touches(claim.area)) return true;
+            return false;
+        }
+
+        internal bool WaitApron(object owner,RoadUser driver,Vector2 from,Vector2 site,out Vector2 stop,
+            Skirmish game=null,Section assigned=null)
+        {
+            float radius=WreckSize(Role.Hauler).magnitude;
+            var outward=(from-site).normalized;
+            if (outward==Vector2.zero) outward=Vector2.right;
+            for (int i=0;i<9;++i)
+            {
+                // A clear pickup is already a good place to wait. A driver
+                // displaced near a busy delivery face must clear the approach.
+                stop=i==0 ? from : site+outward*34+Vector2.Perpendicular(outward)*
+                    ((i%2==0 ? -1 : 1)*((i+1)/2)*10);
+                if ((stop-site).sqrMagnitude<26*26 || !Free(stop,Travel.Wheel) || SingleTrack(stop) ||
+                    InTrench(stop) || BayTaken(stop,owner,driver)) continue;
+                var area=new Strip(stop,stop,radius,radius);
+                if (ApproachTaken(area,owner)) continue;
+                bool taken=false;
+                foreach (var other in Traffic)
+                    if (other!=driver && area.Touches(other.At,other.Facing,WreckSize(other.Chassis)))
+                    { taken=true; break; }
+                foreach (var street in Streets)
+                    if (street!=driver && street.StreetBlocks(stop,area.Axis,area.Half)) { taken=true; break; }
+                if (taken || game!=null && !game.ApronClear(assigned,stop) ||
+                    stop!=from && !Reachable(from,stop,Travel.Wheel)) continue;
+                HoldBay(owner,stop,area);
+                return true;
+            }
+            stop=default;
+            return false;
         }
 
         internal void LeaveBay(object truck)
@@ -244,7 +386,9 @@ namespace Siltline
             for (int i=claims.Count-1;i>=0;--i)
             {
                 if (claims[i].until<now) { claims.RemoveAt(i); continue; }
-                if (claims[i].truck!=truck && (claims[i].bay-bay).sqrMagnitude<7*7) return true;
+                var claim=claims[i];
+                if (claim.truck!=truck && ((claim.bay-bay).sqrMagnitude<7*7 ||
+                    claim.area.Half.x>0 && claim.area.Touches(bay,Vector2.right,Vector2.zero))) return true;
             }
             foreach (var user in Traffic)
                 if (user!=driver && !user.Moving &&
@@ -625,7 +769,9 @@ namespace Siltline
 
         // Runs from one yard must not all park on the same loading pad.
         readonly List<Vector2> pads = new();
-        internal Vector2 LoadingPad(Vector2 origin,SupplyRun replacing=null)
+        int nextTruckId;
+        internal int AssignTruckId() => nextTruckId++;
+        internal Vector2? LoadingPad(Vector2 origin,Skirmish game=null,SupplyRun replacing=null)
         {
             // Adjacent loading spots need a turning circle between them.
             // At the old spacing a parked truck could stop its neighbour
@@ -633,7 +779,7 @@ namespace Siltline
             int spacing=Mathf.CeilToInt(2*WheelSteer.TruckRadius);
             int exit=Mathf.CeilToInt(WheelSteer.TruckRadius+SupplyRun.DockReach);
             int radius=spacing*4;
-            if (!Nearest(origin,Travel.Wheel,out var first,radius)) return replacing?.Home ?? first;
+            if (!Nearest(origin,Travel.Wheel,out var first,radius)) return null;
             var from=first;
             bool divert=false;
             Vector2? fallback=null, alternate=null;
@@ -641,20 +787,15 @@ namespace Siltline
             {
                 // Tick moves a displaced truck to the nearest free cell.
                 // A wreck's replacement starts at the new pickup instead.
-                if (!replacing.Wrecked && !Nearest(replacing.Position,Travel.Wheel,out from)) return replacing.Home;
-                if (Free(replacing.Home,Travel.Wheel))
-                {
-                    fallback=replacing.Home;
-                    divert=true;
-                }
+                if (!replacing.Wrecked && !Nearest(replacing.Position,Travel.Wheel,out from)) return null;
+                if (Free(replacing.Home,Travel.Wheel)) divert=true;
                 else if (!Reachable(from,first,Travel.Wheel))
                 {
                     // The closest edge of a new footprint can be cut off.
                     // Search the truck's side and prefer its nearest approach.
-                    if (!NearestReachable(from,origin,Travel.Wheel,out first,radius)) return replacing.Home;
+                    if (!NearestReachable(from,origin,Travel.Wheel,out first,radius)) return null;
                     divert=true;
                 }
-                pads.Remove(replacing.Home);
             }
             for (int r=0;r<=radius && !alternate.HasValue;r+=spacing)
             for (int y=-r;y<=r;y+=spacing)
@@ -664,8 +805,10 @@ namespace Siltline
                 var pad=first+new Vector2(x,y);
                 if (!Free(pad,Travel.Wheel) || InTrench(pad)) continue;
                 bool taken=false;
-                foreach (var p in pads) if ((pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
-                if (taken || divert && (pad==replacing.Home || BayTaken(pad,replacing,replacing.Driver))) continue;
+                foreach (var p in pads)
+                    if (p!=replacing?.Home && (pad-p).sqrMagnitude<spacing*spacing) { taken=true; break; }
+                if (taken || pad==replacing?.Home || BayTaken(pad,replacing,replacing?.Driver) ||
+                    game!=null && game.HullBlocked(Role.Hauler,pad,pad,Vector2.right,replacing)) continue;
                 if (!Reachable(from,pad,Travel.Wheel)) continue;
                 // Prefer a through lane or a corner. A tighter spot can
                 // still serve a new or covered pickup on the same road.
@@ -685,12 +828,16 @@ namespace Siltline
                         alternate=pad;
                     continue;
                 }
-                pads.Add(pad);
-                return pad;
+                return Claim(pad);
             }
-            var last=alternate??fallback??replacing?.Home??first;
-            pads.Add(last);
-            return last;
+            return (alternate??fallback) is Vector2 last ? Claim(last) : null;
+
+            Vector2 Claim(Vector2 chosen)
+            {
+                if (replacing!=null) pads.Remove(replacing.Home);
+                pads.Add(chosen);
+                return chosen;
+            }
         }
 
         // Back out of a single lane if necessary, then wait on its shoulder.
@@ -725,6 +872,28 @@ namespace Siltline
             _ => new Vector2(2.93f,1.21f)
         };
 
+        // Half extents enclosing both poses, including the overhang on reverse legs.
+        internal static Vector2 Sweep(Role role,Vector2 axis,Vector2 leg) =>
+            WreckSize(role)+.5f*new Vector2(Mathf.Abs(Vector2.Dot(axis,leg)),
+                Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(axis),leg)));
+
+        internal readonly struct Strip
+        {
+            internal readonly Vector2 Center, Axis, Half;
+
+            internal Strip(Vector2 from,Vector2 to,float width,float end=0)
+            {
+                Center=(from+to)*.5f;
+                float length=Vector2.Distance(from,to);
+                Axis=length>.001f ? (to-from)/length : Vector2.right;
+                Half=new Vector2(length*.5f+end,width);
+            }
+
+            internal bool Touches(Vector2 at,Vector2 facing,Vector2 half) =>
+                Gap(Half,Axis,half,facing,Center-at)<=0;
+            internal bool Touches(Strip other) => Touches(other.Center,other.Axis,other.Half);
+        }
+
         // Signed separation along the best of the four hull axes. A
         // negative gap also tells an already trapped driver which way is out.
         internal static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta)
@@ -739,11 +908,16 @@ namespace Siltline
         internal static bool Overlap(Role a,Vector2 at,Vector2 heading,Role b,Vector2 center,Vector2 direction) =>
             (at-center).sqrMagnitude<=100 && Gap(WreckSize(a),heading,WreckSize(b),direction,at-center)<=0;
 
+        internal readonly List<DeliverySchedule> Deliveries=new(4);
+        internal readonly List<RoadUser> Streets=new(16);
         internal readonly List<RoadUser> Wrecks=new();
         internal readonly List<RoadUser> Traffic=new();
 
         internal bool WreckClear(RoadUser driver,Vector2 at,Vector2 facing)
         {
+            if (Landings.Count!=0 && HitsLanding(at,facing,WreckSize(driver.Chassis))) return false;
+            foreach (var cab in Deliveries)
+                if (Overlap(driver.Chassis,at,facing,Role.Hauler,cab.Position,cab.Direction)) return false;
             foreach (var wreck in Wrecks)
                 if (driver!=wreck && Overlap(driver.Chassis,at,facing,wreck.Chassis,wreck.At,wreck.Facing)) return false;
             return true;
@@ -753,7 +927,34 @@ namespace Siltline
         // tight pivoting and a loss that happens after a road was chosen.
         internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading)
         {
-            if (Wrecks.Count==0 || driver==null) return true;
+            if (driver==null) return true;
+            if (Landings.Count!=0 && (HitsLanding(to,heading,WreckSize(driver.Chassis)) ||
+                HitsLanding((from+to)*.5f,(facing+heading).normalized,WreckSize(driver.Chassis))))
+            {
+                driver.Behind=null;
+                return false;
+            }
+            foreach (var cab in Deliveries)
+            {
+                if ((cab.Position-to).sqrMagnitude>100) continue;
+                var half=WreckSize(driver.Chassis);
+                var truck=WreckSize(Role.Hauler);
+                float start=Gap(half,facing,truck,cab.Direction,from-cab.Position);
+                float end=Gap(half,heading,truck,cab.Direction,to-cab.Position);
+                if (end>.08f || end>start) continue;
+                driver.Behind=null;
+                return false;
+            }
+            foreach (var owner in Streets)
+            {
+                if (owner==driver) continue;
+                var half=WreckSize(driver.Chassis);
+                if (owner.StreetBlocks(to,heading,half) && !owner.StreetBlocks(from,facing,half))
+                {
+                    driver.Behind=owner;
+                    return false;
+                }
+            }
             foreach (var wreck in Wrecks)
             {
                 if (driver==wreck || (to-wreck.At).sqrMagnitude>100) continue;

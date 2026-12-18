@@ -261,6 +261,7 @@ namespace Siltline
             // WeatherTracks records this frame's phase. Publish pending marks
             // even when the field clock has stopped or been set back.
             if (time<=trackTime) lastUpload=float.NegativeInfinity;
+            bool dug=trackCuts!=map.Cuts.Count;
             WeatherTracks(time);
             if (weather) Shader.SetGlobalVector(WeatherUV,WeatherFrame(time));
             RefreshWalls(field,field.WallCount);
@@ -306,7 +307,7 @@ namespace Siltline
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up,field.Thermal);
             if (waves.Count>0) DrawWaves(tick,pixel);
-            if (moteSpan>0) Motes(tick,toward,right,up,pixel);
+            if (moteSpan>0) Motes(tick,toward,right,up,pixel,dug);
             // Landings in Spawn and Motes can write the last marks before pause.
             if (scarTints.Count>0 || (pending>0 || scarPending>0) && time-lastUpload>.081f)
             {
@@ -1640,11 +1641,16 @@ namespace Siltline
         // launch constraint, never a horizontal plane across the whole field.
         void Clod(Vector3 at,Vector3 velocity,float born,float floor,float size,Color tint,float rest=.35f,Kind kind=Kind.Chip)
         {
-            const float lifetime=8;
             ref var m=ref Add(kind,at,velocity,born,rest,size,tint);
             if (m.Life<=0) return;
             m.Fall=9.8f;
-            Land(ref m,floor,size*ClodRadius,lifetime);
+            LandClod(ref m,rest,floor);
+        }
+
+        void LandClod(ref Mote m,float rest,float floor=float.NegativeInfinity)
+        {
+            const float lifetime=8;
+            Land(ref m,floor,m.Size*ClodRadius,lifetime);
             m.Life=Mathf.Min(lifetime,m.Land+(m.Bounce.Wet ? 0 : rest));
         }
 
@@ -1732,6 +1738,15 @@ namespace Siltline
             {
                 point=rest;
                 return !Wet && age>=Stop;
+            }
+
+            internal bool GroundMoved(Battlefield field,LandingSurface surface,float radius)
+            {
+                var spot=rest.Ground();
+                if (!field.NearExcavation(spot,1)) return false;
+                surface.SampleImpact(field,spot,field.CutWeight(spot));
+                float height=surface.Support(rest,radius,out var normal);
+                return Mathf.Abs(height-rest.y)>.002f || Vector3.Dot(normal,Normal)<.999f;
             }
 
             // Use the last arc. A vertical drop can skip downhill after contact.
@@ -2903,7 +2918,7 @@ namespace Siltline
         internal static Vector3 ClodEdge(Vector3 view,Vector3 across,float size,float turn) =>
             Vector3.Cross(view,across).normalized*(size*(.54f+.24f*Mathf.Abs(turn)));
 
-        void Motes(float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
+        void Motes(float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel,bool dug)
         {
             // Clods and sparks stay a pixel or so across however far out the view is.
             float speck=pixel*1.3f, thread=Mathf.Max(.012f,pixel*.9f), scale=Mathf.Clamp(pixel*24,1,3.5f);
@@ -2916,6 +2931,10 @@ namespace Siltline
                 ref var m=ref motes[i<0 ? i+MoteCount : i];
                 if (m.Life<=0) continue;
                 float age=(tick-m.Born)*Skirmish.Step;
+                // A cut during flight can remove the predicted landing surface.
+                if (dug && (m.Kind is Kind.Clump or Kind.Splinter) && m.Land<=m.Life && !m.Bounce.Wet &&
+                    m.Bounce.GroundMoved(map,impactSurface,m.Size*ClodRadius))
+                    LandClod(ref m,m.Life-m.Land);
                 // Retain the heavier pieces once, even on a skipped final bounce.
                 if (m.Kind==Kind.Clump && m.Size>=.12f && (m.Turn&1)==0 && m.Bounce.Settled(age,out var rest))
                 {

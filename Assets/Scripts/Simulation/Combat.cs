@@ -2178,6 +2178,7 @@ namespace Siltline
             }
             if (charge!=null && shot.Strike!=Strike.Pass)
             {
+                if (shot.Strike==Strike.Ground) Map.Routes.MarkImpact(impact.Ground());
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
                 Explode(charge,impact,wall,hit ? enemy : null,shot.Muzzle,screen:enemy);

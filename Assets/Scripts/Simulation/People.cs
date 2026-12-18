@@ -211,8 +211,7 @@ namespace Siltline
             Temper = (Disposition)((key*3 + Mathf.Max(0,team.Id))%5);
             Experience = slot == 0 ? 38 + key%19 : 4+key*11%25;
             Previous = Position = Goal = destination = at;
-            float angle = team.Stats.Human ? key*2.37f : team.Id*1.81f;
-            Facing = new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+            Facing = MusterFacing(team.Stats,team.Id,key);
             NextCheck = key%6;
             Grenades = team.Stats==Profile.Runner ? 0 : team.Role switch { Role.Line or Role.Guard => 2, Role.Scout => 1, _ => 0 };
             NextThrow = 34 + key*17%73;
