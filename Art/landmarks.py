@@ -243,6 +243,7 @@ def market(m):
 
 # The same woven panels hang over shopfronts and stand alone in the courts.
 def shade(m,x,y,z,w,d,tile,fall):
+    start=len(m.faces)
     def row(t,drop=0):
         return [(x+w*(u-.5),y-fall*t-.19*4*t*(1-t)-.11*4*u*(1-u)-drop,z-d*t)
                 for u in (0,.25,.5,.75,1)]
@@ -250,11 +251,13 @@ def shade(m,x,y,z,w,d,tile,fall):
     for a,b,color in ((.86,.9,"cream"),(.9,.97,tile),(.97,1,"straw")):
         canvas(m,[row(a),row(b)],color)
     canvas(m,[row(1),row(1,.18)],tile)
+    cloth=set(range(start,len(m.faces)))
     m.bar((x-w/2,y-fall,z-d),(x+w/2,y-fall,z-d),.075,.085,"log")
     for i in range(-3,4):
         u=x+i*w/7
         v=y-fall-.18-.11*(1-(i/3.5)**2)
         m.pipe((u,v,z-d),(u,v-.105,z-d),.016,"straw",tip=.046,n=5)
+    return cloth
 
 
 def jar(m,x,y,z,h,tile):
@@ -272,7 +275,7 @@ def stall(m,rugs):
             m.bar((s*1.58,h-.48,z),(s*1.14,h-.055,z),.057,.068,"timber")
         m.bar((s*1.58,y,1.38),(s*1.58,2.34,-1.36),.066,.078,"log")
     m.block((0,y,1.38),(3.95,.073,.083),"timber")
-    shade(m,0,y+.045,1.38,3.94,3.06,"red" if rugs else "straw",y-2.34)
+    m.canopy=shade(m,0,y+.045,1.38,3.94,3.06,"red" if rugs else "straw",y-2.34)
     m.block((0,.364,-.74),(3.03,.898,.83),"plank",.045)
     m.block((0,.84,-.74),(3.22,.085,.97),"timber")
     for x in (-1.41,0,1.41):
@@ -281,8 +284,10 @@ def stall(m,rugs):
         for i,tile in enumerate(("rug","cream","fabric","red","straw","trim")):
             x=(i-2.5)*.484
             m.pipe((x,.99,-.97),(x,.99,-.42),.115,tile,n=8)
+            start=len(m.faces)
             canvas(m,[[(x+u,h,z) for u in (-.222,.222)]
                       for h,z in ((.896,-1.06),(.889,-1.24),(.41+i%3*.106,-1.27))],tile)
+            m.canopy.update(range(start,len(m.faces)))
             m.pipe((x,.02,.72),(x,1.29+i%3*.16,.72),.218,tile,cap="bag",n=8)
     else:
         for i,tile in enumerate(("straw","red","canvas","bag","rust")):

@@ -484,6 +484,7 @@ def trunk(m,base,top,r,tip,tile,fine,lean=(0,0)):
         dx,dz=reach*cos(angle),reach*sin(angle)
         m.tube([(0,.39,0),(dx*.42,.095,dz*.42),(dx,-.084,dz)],
                [.122,.093,.014],tile,5)
+    m.trunk_end=len(m.faces)
     return fork
 
 

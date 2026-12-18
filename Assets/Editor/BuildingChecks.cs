@@ -18,6 +18,7 @@ namespace Siltline.Editor
             var report=new List<string>();
             report.Add(Footprints());
             Openings();
+            StreetCover();
             SteepAngles();
             RuinWatch();
             DirectedWatch();
@@ -44,6 +45,44 @@ namespace Siltline.Editor
             report.Add(Services());
             MedbayService();
             return string.Join("; ",report);
+        }
+
+        static void StreetCover()
+        {
+            var vale=Vale.Load();
+            var map=new Battlefield(vale);
+            var stall=Array.Find(vale.props,p=>p.variety=="RugStall");
+            var tower=Array.Find(vale.props,p=>p.model=="Cistern");
+            Require(stall.size>0 && tower.size>0,"missing market and water tower");
+            Vector3 At(Vale.Prop p,float x,float y,float z) => p.Point.World(map.Natural(p.Point))+
+                Quaternion.Euler(0,p.yaw,0)*new Vector3(-x,y,z)*p.size;
+            void Lane(Vector3 from,Vector3 to,bool blocked,string label)
+            {
+                var hit=ShotPath.First(map,from,to);
+                Require(hit.Blocked==blocked && map.ClearWalls(from,to)!=blocked &&
+                    map.ClearViewAt(from.Ground(),from.y,to.Ground(),to.y)!=blocked,label+" sight and shot disagree");
+                if (blocked) Require(hit.Ground && hit.Wall==null && Vector3.Dot(hit.Normal,to-from)<0 &&
+                    hit.Time>0 && hit.Time<1,label+" missed the incoming face");
+            }
+            var a=At(stall,.41f,.6f,-1.8f);
+            var b=At(stall,.41f,.6f,.12f);
+            Lane(a,b,true,"counter");
+            var point=ShotPath.First(map,a,b);
+            Require((point.Point-At(stall,.41f,.6f,-1.155f)).magnitude<.01f &&
+                ShotPath.Remaining(map,a,b,false,.1f,0).Ground,"missed the counter's front plank on recheck");
+            Require(ShotPath.Toss(map,a,b,Vector3.up*3).Passed,"a lob above the trading counter hit its footprint");
+            Lane(a+Vector3.up,b+Vector3.up,false,"open trading window");
+            Lane(At(stall,1.58f,1.9f,-1.7f),At(stall,1.58f,1.9f,-1),true,"canopy post");
+            Lane(At(stall,0,4,0),At(stall,0,1.4f,0),false,"cloth awning");
+            Lane(At(tower,-.5f,2,-2.3f),At(tower,-.5f,2,2.3f),false,"water tower legs");
+            Lane(At(tower,0,8.5f,-3),At(tower,0,8.5f,3),true,"elevated tank");
+            var tree=Array.Find(vale.props,p=>p.model=="Aspen0" && map.Size.Inside(p.Point));
+            var trunk=tree.Point.World(map.RootHeight(tree.Point)+tree.size);
+            var left=trunk-Vector3.right*.4f;
+            var right=trunk+Vector3.right*.4f;
+            Lane(left,right,true,"tree trunk");
+            map.ClearGrowth(new Assignment {Type=Works.Bunkhouse,Start=tree.Point},1);
+            Lane(left,right,false,"cleared tree");
         }
 
         static void Openings()

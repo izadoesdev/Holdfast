@@ -179,6 +179,7 @@ namespace Siltline
                         Bank(cut,from,to);
                     }
                 }
+            map.TraceScenery(ref this,from,to,a,d,inverse);
             if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
             {
                 Ground=!Outside;
@@ -187,6 +188,48 @@ namespace Siltline
                 Normal=Outside ? default : Vector3.up;
             }
             if (Blocked || Outside || Time!=1) Trim(from,Time);
+        }
+
+        internal static bool Crosses(in Battlefield.Scenery shape,Vector3 a,Vector3 b)
+        {
+            var path=new ShotPath {Time=1,anyHit=true};
+            return path.Trace(shape,a,b);
+        }
+
+        internal bool Trace(in Battlefield.Scenery shape,Vector3 a,Vector3 b)
+        {
+            start=shape.Local(a);
+            delta=shape.Local(b)-start;
+            float lift=Bend.y;
+            Bend.y/=shape.Scale;
+            bool hit=Faces(shape.Mesh,Bend.Equals(Vector3.zero));
+            Bend.y=lift;
+            if (hit && !anyHit)
+                Normal=(shape.X*Normal.x+shape.Z*Normal.z).World(Normal.y);
+            return hit;
+        }
+
+        bool Faces(CoverMesh mesh,bool straight)
+        {
+            var lo=mesh.Low-Vector3.one*.0002f;
+            var hi=mesh.High+Vector3.one*.0002f;
+            if (straight ? !StraightBox(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z) :
+                !Intersects(lo.x,lo.y,lo.z,hi.x,hi.y,hi.z,out _,out _)) return false;
+            if (mesh.Left!=null)
+            {
+                bool left=Faces(mesh.Left,straight);
+                if (left && anyHit) return true;
+                return Faces(mesh.Right,straight) || left;
+            }
+            var f=mesh.Triangles;
+            bool hit=false;
+            for (int i=0;i<f.Length;i+=3)
+            {
+                if (!Panel(null,f[i],f[i+1],f[i+2],f[i+2])) continue;
+                if (anyHit) return true;
+                hit=true;
+            }
+            return hit;
         }
 
         // Arcs are above their chords. Skip every clear interval, splitting
@@ -602,7 +645,7 @@ namespace Siltline
             {
                 float t=i==0 ? first : second;
                 if (t<after) continue;
-                if (t>Time || t==Time && Wall!=null && Wall.Id<=b.Id) return false;
+                if (t>Time || t==Time && Wall!=null && (b==null || Wall.Id<=b.Id)) return false;
                 var p=start+(delta+bend*(1-t))*t;
                 bool Outside(Vector3 u,Vector3 v)
                 {
@@ -633,6 +676,12 @@ namespace Siltline
                 Time=t;
                 Contact=null;
                 Wall=b;
+                if (b==null)
+                {
+                    Ground=true;
+                    Normal=n*-Mathf.Sign(incidence);
+                    return true;
+                }
                 if (anyHit) return true;
                 Normal=(b.ToWorld(n.Ground())-b.Center).World(n.y).normalized*-Mathf.Sign(incidence);
                 return false;
