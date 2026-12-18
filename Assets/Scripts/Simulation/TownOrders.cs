@@ -938,6 +938,18 @@ namespace Siltline
                     continue;
                 }
                 if (!g.EnRoute || g.Reply==OrderReply.HeldUp || FailedTown(g).index>=0) continue;
+                // A launcher between towns can answer a new armour report before it reaches its old post.
+                if (reported>=0 && !responding && assigned>=0 && assigned!=reported && LauncherReady(g) &&
+                    !towns[assigned].Contains(g.Position) && CanTask(g,now,100,true))
+                {
+                    int responseBlock=NextBlock(g,reported);
+                    if (responseBlock>=0 && SendToTown(g,reported,responseBlock))
+                    {
+                        Post(g,reported,responseBlock);
+                        available.RemoveAt(j);
+                        continue;
+                    }
+                }
                 int destination=assigned>=0 ? lastTask[g.Id].block : -1;
                 if (assigned>=0 && !towns[assigned].Contains(g.Position) && CanTask(g,now,100,true) &&
                     (lastTask[g.Id].point==towns[assigned].BlockCenter(destination) &&

@@ -951,7 +951,8 @@ namespace Siltline.Editor
                     responseLog+=$" [{game.Ticks/20}s";
                     foreach (var g in game.ResidentDesk.Units)
                         if (g.Ready && (g.Role==Role.AntiArmor || Profile.Armored(g.Role)))
-                            responseLog+=$" {g.Id} {g.Role} {Vector2.Distance(g.Position,flag.Center):F0}m {g.Activity}";
+                            responseLog+=$" {g.Id} {g.Role} {Vector2.Distance(g.Position,flag.Center):F0}m {g.Activity} "+
+                                $"to {g.Destination-flag.Center} from flag, {g.Present} fit, weapon {g.ReportedAmmo.stock}, {g.Reply}";
                     responseLog+="]";
                 }
                 foreach (var s in game.Sections(-1))
