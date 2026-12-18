@@ -382,11 +382,13 @@ namespace Siltline
             var center=town.BlockCenter(block);
             const float reach=Town.SearchRadius+12;
             var back=from-town.Center;
-            bool wide=back.sqrMagnitude>(reach+12)*(reach+12);
+            // For a launcher the 87 m staging point is outside its firing range.
+            bool launcher=LauncherReady(g);
+            bool wide=!launcher && back.sqrMagnitude>(reach+12)*(reach+12);
             back=back.sqrMagnitude>1 ? back.normalized : -ahead;
             var start=from;
             if (map!=null && !map.Routes.Nearest(from,Travel.Foot,out start,4)) return null;
-            var armour=LauncherReady(g) ? null : CoveringArmour(center);
+            var armour=launcher ? null : CoveringArmour(center);
             var threat=approach ?? armour?.At ?? town.Center;
             float best=float.NegativeInfinity;
             Vector2? chosen=null;
@@ -406,6 +408,7 @@ namespace Siltline
                 best=score;
                 chosen=at;
             }
+            if (launcher) return chosen ?? center;
             if (chosen.HasValue || armour==null) return chosen;
             // No screened angle. Close only to the edge of the reported gun's reach.
             var hold=Vector2.MoveTowards(armour.At,from,armour.Reach+12);
@@ -420,8 +423,7 @@ namespace Siltline
             string reason=town.Owner==own.Side ? "Reinforce town" : town.Owner!=0 ? "Retake town" : "Secure town";
             var from=Departure(g);
             var goal=station ?? (Defended(g,index,block) ?
-                TownFlank(g,index,block,from) ?? (LauncherReady(g) ? town.BlockCenter(block) : from) :
-                Around(g,town.BlockCenter(block)));
+                TownFlank(g,index,block,from) ?? from : Around(g,town.BlockCenter(block)));
             if (!town.Contains(goal)) reason="Approach town from cover";
             if (CrossesFire(from,goal,out var danger))
             {
