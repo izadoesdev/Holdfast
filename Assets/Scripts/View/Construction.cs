@@ -71,6 +71,7 @@ namespace Siltline
             readonly List<Vector4> tangents=new(Pieces*Vertices);
             readonly List<Vector2> uv=new(Pieces*Vertices);
             readonly List<(int on,int off)> courses=new(Pieces);
+            List<Tile> surveyTiles;
             readonly List<int> indices=new(Pieces*36);
             Material paint;
             internal Material Paint => paint ? paint : (paint=Resources.Load<Material>("Field/Materials/VehicleWorks"));
@@ -182,6 +183,7 @@ namespace Siltline
             void Block(int on,Tile tile,Vector3 center,Vector3 size,Quaternion turn,int off)
             {
                 courses.Add((on,off));
+                surveyTiles?.Add(tile);
                 Solid((int)tile,8,8,center,size,turn);
             }
 

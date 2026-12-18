@@ -136,6 +136,7 @@ namespace Siltline.Editor
             var roof=ShotPath.First(map,Local(baseCamp,0,6,.4f),Local(baseCamp,0,2,.4f));
             Require(roof.Ground && roof.Material==CoverMaterial.Metal &&
                 roof.Point.y>map.Natural(baseCamp.Position)+3.7f,"round passed through the upper canopy");
+            Lane(Local(baseCamp,1.2f,.15f,-3.6f),Local(baseCamp,3.15f,.15f,-3.6f),CoverMaterial.Stone,"concrete footing");
             baseCamp.Lost=true;
             map.RefreshService(baseCamp,Faction.Union);
             Lane(tentFront,tentBack,CoverMaterial.None,"fallen tent");
@@ -145,6 +146,8 @@ namespace Siltline.Editor
             baseCamp.Lost=false;
             map.RefreshService(baseCamp,Faction.Union);
             Lane(tentFront,tentBack,CoverMaterial.Fabric,"recaptured tent");
+            map.RefreshService(baseCamp,Faction.Frontier);
+            Lane(Local(baseCamp,1.2f,1.4f,-4.04f),Local(baseCamp,3.15f,1.4f,-4.04f),CoverMaterial.Timber,"wood canopy post");
         }
 
         static void Openings()

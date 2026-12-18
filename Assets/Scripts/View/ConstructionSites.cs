@@ -16,8 +16,8 @@ namespace Siltline
 
             internal static Masonry CommandSurvey(Faction faction)
             {
-                var kit=new ConstructionKit();
-                kit.Cover(faction,solid:true);
+                var kit=new ConstructionKit { surveyTiles=new() };
+                kit.Cover(faction);
                 Faces(kit.indices,0,kit.points.Count);
                 // Use the same mirrored millimetres as baked shells. No scene or mesh readback.
                 var vertices=new int[kit.points.Count*3];
@@ -28,10 +28,19 @@ namespace Siltline
                     vertices[i*3+1]=p.y;
                     vertices[i*3+2]=p.z;
                 }
-                return new Masonry { vertices=vertices,faces=kit.indices.ToArray() };
+                // The roof finish varies by army. Its footings and timber have their own reactions.
+                var impact=new int[kit.indices.Count/3];
+                for (int i=0;i<impact.Length;i++)
+                    impact[i]=(int)(kit.surveyTiles[kit.indices[3*i]/Vertices] switch
+                    {
+                        Tile.Concrete => CoverMaterial.Stone,
+                        Tile.Wood or Tile.Log => CoverMaterial.Timber,
+                        _ => CoverMaterial.None
+                    });
+                return new Masonry { vertices=vertices,faces=kit.indices.ToArray(),impact=impact };
             }
 
-            void Cover(Faction faction,bool solid=false)
+            void Cover(Faction faction)
             {
                 // Centre on the tent, leaving the office, flag and tower clear.
                 const float x=.601f;
@@ -96,7 +105,7 @@ namespace Siltline
                 }
                 Block(75,Tile.Log,x,4.32f,-1.18f,.11f,.12f,6.09f);
                 // Hang from the existing aerial, just below its beacon.
-                if (!solid) Pennant(4.656f,7.55f,2.691f,-1.28f,94,Clad);
+                if (surveyTiles==null) Pennant(4.656f,7.55f,2.691f,-1.28f,94,Clad);
             }
 
             // Two light stripes over the dark roof return down the painted fascia.
