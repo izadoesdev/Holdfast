@@ -258,11 +258,13 @@ namespace Siltline.Editor
             {
                 if ((t-2)%6==0) sentry.Suppress(post+Vector2.right*20,.14f,t);
                 sentry.Step(map,t);
-                Require(sentry.Pinned && sentry.Stance==Stance.Prone && sentry.FlinchTick==2,
+                Require(sentry.Pinned && sentry.Stance==Stance.Prone && sentry.FlinchTick==2 &&
+                    new Motion(sentry,1,t).Ducked,
                     $"Repeated reaction at {t}: strain {sentry.Strain:F3}, {sentry.Stance}, flinch {sentry.FlinchTick}");
             }
             for (int t=242;t<=280;t++) sentry.Step(map,t);
-            Require(!sentry.Pinned && sentry.Stance==Stance.Crouch && sentry.Position==post,
+            Require(!sentry.Pinned && sentry.Stance==Stance.Crouch && sentry.Position==post &&
+                !new Motion(sentry,1,280).Ducked,
                 "Failed to recover in place after the barrage");
             sentry.Suppress(post+Vector2.right*20,.15f,281);
             Require(sentry.FlinchTick==281,"Missed a fresh burst after the lull");

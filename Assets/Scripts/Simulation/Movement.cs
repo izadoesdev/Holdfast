@@ -93,9 +93,12 @@ namespace Siltline
             // A sustained sighting needn't hold everyone at full height.
             // Settle between actions after a nearby impact, leaving enough
             // time for the animated rise. Preserve explicit stance orders.
-            Ducked=actor.Ducked || mobile && human && !Indoors && actor.Sheltered && !actor.Walking &&
-                !Firing && !Diving && !Throwing && Stance==Stance.Crouch && actor.Team.OrderedStance==null &&
+            bool brace=Stance==Stance.Crouch && actor.Sheltered && actor.Team.OrderedStance==null &&
                 (tick-actor.LastImpact+fraction)*Skirmish.Step<1.5f+(actor.Key&3)*.23f && actor.NextRound-tick>8;
+            // A pinned rifleman stays tucked even after the initial flinch has
+            // passed. Otherwise the idle prone lookout starts scanning again.
+            Ducked=actor.Ducked || mobile && human && !Indoors && !actor.Walking &&
+                !Firing && !Diving && !Throwing && (brace || Stance==Stance.Prone && actor.Pinned);
             if (mobile && human && actor.StartleTick>actor.FlinchTick)
                 FlinchAge=(tick-actor.StartleTick+fraction)*Skirmish.Step;
             // A sighting starts the turn before the action. No target, future
