@@ -1934,15 +1934,15 @@ namespace Siltline
                 bool reach=!fallen && pose.Aiming && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
                     pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !lowering;
                 float release=fallen ? 8 : 5;
-                float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
+                // Raise on a witnessed bearing while the feet are still turning.
+                float attention=reach ? 1 : 0;
                 // Brace both hands along the watch bearing before a target appears.
                 if (window && pose.Exposed && !pose.Ducked && !pose.Aiming && !f.Blend.HasClip("Throw"))
                 {
                     f.ActionFacing=forward;
                     attention=f.Rise;
                 }
-                f.ReachWeight=f.Releasing ? 1 :
-                    f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || lowering ? 0 :
+                f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || lowering ? 0 :
                     f.Placed && !returnShot ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 // Throw starts with the outgoing crouch still visible, even on pause.
                 bool leavingLow=pose.Throwing && pose.Post>=0 && f.Low is { enabled:true };
@@ -3700,8 +3700,7 @@ namespace Siltline
                 {
                     float w=Mathf.SmoothStep(0,1,f.ReachWeight);
                     var direction=f.Body.rotation*Quaternion.Euler(0,f.MotionDetail.AimYaw,0);
-                    float recoil=Stroke(1-f.Pulse,0,.21f,.24f,1);
-                    direction*=Quaternion.Euler(f.MotionDetail.AimBreath+f.Kick*recoil,0,f.MotionDetail.AimRoll);
+                    direction*=SightTilt(f);
                     for (int i=0;i<Bones.Length;i++)
                     {
                         var target=Quaternion.Slerp(Tall.Rotations[i],Flat.Rotations[i],f.Flat);
@@ -3753,6 +3752,21 @@ namespace Siltline
                     FitChain(Bones[5],Bones[6],glove,Vector3.Lerp(glove,SmokeHand(f),f.SmokeWeight));
                 }
                 if (f.Hit.Active) ReactUpper(f);
+            }
+
+            static Quaternion SightTilt(Figure f) => Quaternion.Euler(
+                f.MotionDetail.AimBreath+f.Kick*Stroke(1-f.Pulse,0,.21f,.24f,1),0,f.MotionDetail.AimRoll);
+
+            // A close contact can fire before the stock reaches the shoulder.
+            // Keep that height and the rising torso, but put the barrel and
+            // both grips on the witnessed departure through recoil.
+            public void QuickShot(Figure f)
+            {
+                if (Tall==null) return;
+                var prop=Bones[^1];
+                prop.rotation=Quaternion.LookRotation(-f.RifleFacing.World(0))*SightTilt(f);
+                Grip(Bones,9,prop.position,1);
+                Grip(Bones,5,prop.TransformPoint(Tall.LeftGrip),1);
             }
 
             // Both clavicles and the prop are siblings under Chest. Turn the
@@ -3873,12 +3887,14 @@ namespace Siltline
             foreach (var f in gesturing)
             {
                 if (!f.Body || !f.Shown) continue;
+                if (f.Contact.Detail>0) f.Contact.FindBags(f,this);
                 f.Upper.Apply(f);
                 if (f.Hit.Fallen || f.Hit.Contact>0 || f.Shouldered) continue;
                 // Constrain the complete visible bend after terrain and
                 // gestures, before a hand or a knee takes weight.
                 if (f.Contact.Detail>0) f.Contact.Balance(f,this);
                 LimitPosture(f.Upper.Bones);
+                if (f.Releasing && f.ReachWeight<1) f.Upper.QuickShot(f);
                 if (f.TuckWeight>0) f.Upper.Tuck(f);
             }
             foreach (var f in grounded)

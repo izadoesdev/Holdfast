@@ -2261,6 +2261,31 @@ namespace Siltline.Editor
                 Check(bodySeat.position.x<beforeHit.x-.65f && bodySeat.position.y<beforeHit.y-.35f &&
                     liveSeat.position.y>beforePush.y-.15f && (liveSeat.position.Ground()-mobile.Position).sqrMagnitude<.08f,
                     "blast slid back, failed to settle or left the survivor down");
+
+                // A first round can depart only one tick after acquisition.
+                var quick=pair[2];
+                var pit=quick.Position;
+                quick.Facing=quick.PreviousFacing=Vector2.left;
+                quick.Stance=Stance.Stand;
+                target.Position=target.Previous=pit+quick.Facing*9;
+                Frame(pit,.4f);
+                var stock=Array.Find(BodyAt(view.Member(game.Groups[quick.Team.Id],quick.Slot))
+                    .GetComponentsInChildren<Transform>(),b=>b.name=="Prop");
+                quick.Acquire(target,game.Ticks);
+                Frame(pit,Skirmish.Step);
+                game.AdvancePoseClock();
+                int rounds=quick.Ammo;
+                Check(quick.SpendRound(),"first round unavailable");
+                var early=game.StageShot(quick,target);
+                Frame(pit,1f/60);
+                var departing=view.LaunchPoint(early);
+                float readyHeight=stock.position.y;
+                Check(early.Tick==game.Ticks && quick.Ammo==rounds-1 &&
+                    Vector2.Dot(-stock.forward.Ground(),(early.Impact-early.Muzzle).Ground().normalized)>.98f,
+                    "partial raise missed the departing shot");
+                for (int i=0;i<5;i++) { game.AdvancePoseClock(); Frame(pit,Skirmish.Step); }
+                Check(stock.position.y>readyHeight+.04f && view.LaunchPoint(early)==departing,
+                    "first round snapped to full height or the rising stock moved a fired round");
             }
             finally
             {
