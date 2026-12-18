@@ -1073,7 +1073,7 @@ namespace Siltline
             shelter=floor=false;
             if (!Routes.Free(p,Travel.Foot) || RailInside(p)) return false;
             shelter=Sheltered(p,out floor);
-            return shelter ? floor || CutWeight(p)<=1.09f : NearBarrier(p);
+            return shelter ? floor || CutWeight(p)<=TrenchBank : NearBarrier(p);
         }
 
         internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
@@ -1681,6 +1681,7 @@ namespace Siltline
                 Mathf.Lerp(brush[i,j+1], brush[i+1,j+1], x-i), z-j);
         }
 
+        internal const float TrenchBank=1.09f;
         internal const float TrenchFloor=1.523f;
         internal static readonly float FloorDrop=Deformation(TrenchFloor);
         internal const float BoardLevel=-1.134f;
@@ -1702,7 +1703,7 @@ namespace Siltline
         {
             float cut=CutWeight(p);
             onFloor=cut>=TrenchFloor;
-            return cut>1.09f || (Size.Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
+            return cut>TrenchBank || (Size.Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
         }
 
         public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)

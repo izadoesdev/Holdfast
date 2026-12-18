@@ -408,7 +408,7 @@ namespace Siltline
             else
             {
                 // Each rail meets the old bank at a different point on an oblique join.
-                const float bank=1.09f; // Battlefield.Sheltered cut threshold
+                const float bank=Battlefield.TrenchBank;
                 float Cut(Vector3 x,Vector3 y) => trench ? Mathf.Max(field.CutWeight(x.Ground()),field.CutWeight(y.Ground())) : 0;
                 int steps=Mathf.Max(1,Mathf.CeilToInt(Mathf.Max((r-p).magnitude,(s-q).magnitude)/.6f));
                 for (int j=0;j<across;j++)
