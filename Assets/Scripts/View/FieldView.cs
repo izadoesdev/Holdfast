@@ -1198,8 +1198,16 @@ namespace Siltline
             var inverse=local.inverse;
             var vertices=mesh.vertices;
             var above=new bool[vertices.Length];
+            // The furnished mesh includes the flight. Allow its projecting
+            // nosings and handrail, but keep the adjacent partitions cut.
+            bool stairs=room && !upper && (model is "Farm" or "Mill" || Architecture.Find(model)?.upper==true);
+            var well=stairs ? RoofOpening : default;
             for (int i=0;i<vertices.Length;i++)
-                above[i]=local.MultiplyPoint3x4(vertices[i]).y>top;
+            {
+                var p=local.MultiplyPoint3x4(vertices[i]);
+                above[i]=p.y>top && !(stairs && p.x>=well.xMin-.061f && p.x<=well.xMax+.011f &&
+                    p.z>=well.yMin-.006f && p.z<=well.yMax+.041f);
+            }
 
             // Keep the tops of the wall blocks that actually cross the cut.
             // Opposite edges meet across the FBX's split normals. A lintel
