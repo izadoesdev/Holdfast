@@ -1191,8 +1191,7 @@ namespace Siltline
                 // can wait for a foot to land even with a large requested yaw.
                 // Let a new glance lead the loaded shoulders on a pivot.
                 float response=.076f+.012f*fatigue+.04f*neck.Tension;
-                // Leave room for a glance unwinding as the body pivots.
-                Gaze=Mathf.SmoothDamp(Gaze-step,60*look,ref eyeSpeed,response,400,dt);
+                Gaze=Mathf.SmoothDamp(Gaze-step,60*look,ref eyeSpeed,response,500,dt);
                 float rate=Mathf.Clamp(step/(dt*180),-1,1);
                 float target=35*effort*(.94f-.21f*load)-rate*(5+2*load);
                 float previous=Twist;
@@ -1553,13 +1552,11 @@ namespace Siltline
                     torso=new Vector3(Mathf.Lerp(-3,5,focus)+breath,0,person.Bias*3*(1-focus));
                     look=new Vector3(Mathf.Lerp(resting ? -12 : -6,4,focus),0,0);
                 }
+                float turning=Mathf.InverseLerp(9,32,Mathf.Abs(f.Feet.Lead));
                 if (available && !busy && pose.WatchSeconds>0)
                     Watch(pose,person,f.Feet.Lead,ref torso,ref look);
                 else if (available && !busy && manner.Current!=Habit.None)
-                {
-                    float turning=Mathf.InverseLerp(9,32,Mathf.Abs(f.Feet.Lead));
                     shoulders=manner.Express(style,Mathf.Max(speed,turning),Effort,ref torso,ref look);
-                }
                 float follow=continuous ? 1-Mathf.Exp(-dt*(12-load*6)) : 1;
                 if (propped)
                 {
@@ -1568,7 +1565,10 @@ namespace Siltline
                     if (brace>.1f) follow=1-Mathf.Exp(-dt*21);
                 }
                 Torso=Vector3.Lerp(Torso,torso,follow);
-                Look=Vector3.Lerp(Look,look,continuous ? 1-Mathf.Exp(-dt*14) : 1);
+                // Releasing a sideways glance at full speed adds to a pivot
+                // in one direction and cancels the head lead in the other.
+                float lookRate=Mathf.Lerp(14,4,turning);
+                Look=Vector3.Lerp(Look,look,continuous ? 1-Mathf.Exp(-dt*lookRate) : 1);
             }
 
             public void Apply(Figure f,Transform[] bones)
