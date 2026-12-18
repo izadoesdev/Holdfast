@@ -190,7 +190,7 @@ namespace Siltline
         readonly System.Comparison<Group> compareGroups;
         int escort=-1;
         readonly List<Group> escorted=new(4);
-        const int MemberLimit=24;
+        const int MemberLimit=24, ServiceSlotTarget=24;
         internal const int AdvanceTicks=270*Production.TicksPerSecond;
         readonly Dictionary<int,int> avoidBuildings=new();
         // Site indices are stable. Positive keys are reported bases, negative
@@ -1070,7 +1070,7 @@ namespace Siltline
                 else if (house.CanAdapt && house.Service==null && staff>0)
                 {
                     if (casualties>0 && !Ready(Works.Clinic)) type=Works.Clinic;
-                    else if (full && own.Slots<20) type=Works.Bunkhouse;
+                    else if (full && own.Slots<ServiceSlotTarget) type=Works.Bunkhouse;
                     else if (fieldShortages>0 && !Ready(Works.Depot)) type=Works.Depot;
                     else if (!Ready(Works.Relay) && !AtHome(house.Center)) type=Works.Relay;
                     else continue;
@@ -1151,7 +1151,7 @@ namespace Siltline
             if (now<nextExpansion || own.Works.Count!=0) return false;
             Works type;
             var anchor=home;
-            if (full && own.Slots<20) type=Works.Bunkhouse;
+            if (full && own.Slots<ServiceSlotTarget) type=Works.Bunkhouse;
             else if (minutes<6 || secured==0 || !hasArmour) return false;
             else if (fieldShortages>=2 && !Ready(Works.Depot) && !own.Sites[0].Lost)
             {
@@ -1242,6 +1242,7 @@ namespace Siltline
                         Need(Role.Line,towns.Count);
                         // Muster the smaller crews before the second gun section.
                         Need(Role.AntiArmor,towns.Count-2);
+                        if (reportedContacts.Count==0) Need(Role.Sniper);
                         Need(Role.Guard,2);
                     }
                     Need(Role.AFV);
@@ -1255,6 +1256,7 @@ namespace Siltline
                 {
                     if (fieldPatients>0) Need(Role.Medic);
                     FieldSupport();
+                    if (secured>0 && !vehicle.HasValue) Need(Role.Line,3);
                     if (!vehicle.HasValue) Need(Role.Mortar);
                     if (!vehicle.HasValue && lateSupport && secured>=1)
                     {

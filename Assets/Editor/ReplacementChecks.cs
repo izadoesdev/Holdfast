@@ -177,7 +177,8 @@ namespace Siltline.Editor
 
         public static void Run()
         {
-            var game=new Skirmish(Vale.Load());
+            // Both squads must wait for their replacements without an AI order interrupting assembly.
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,versus:true));
             var forces=new[]{game.Company,game.Rival};
             var lost=new Person[2];
             int count=game.People.Count;
@@ -196,7 +197,8 @@ namespace Siltline.Editor
             foreach (var f in forces)
             {
                 var s=game.Sections(f.Side)[0];
-                Require(s.ReplacementDue>game.Ticks && f.Supplies==2*LineShare(f) && f.Personnel==2,"No progress or charged early");
+                Require(s.ReplacementDue>game.Ticks && f.Supplies==2*LineShare(f) && f.Personnel==2,
+                    $"{f.Faction} replacement due {s.ReplacementDue} at {game.Ticks}, {f.Supplies} supplies, {f.Personnel} people, {(s.Position-f.Yard).magnitude:F1} m from home");
             }
             Advance(game,210); // Before first inbound truck.
             for (int i=0;i<2;++i)

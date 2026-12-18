@@ -972,7 +972,7 @@ namespace Siltline.Editor
             Require(game.Personnel==people-6 && game.Supplies==supplies-lineCost,"line section price charged");
             Require((recruits.Position-game.Depot).magnitude<30,"squad mustered away from the FOB");
             int carrierCost=game.Company.UnitCost(Role.Warden);
-            for (int t=0;t<2*DeliverySchedule.Period*Production.TicksPerSecond && game.Supplies<carrierCost;t++) game.Tick();
+            for (int t=0;t<2*DeliverySchedule.Period*Production.TicksPerSecond && game.RecruitError(Role.Warden)!=null;t++) game.Tick();
             supplies=game.Supplies;
             people=game.Personnel;
             int carrierIndex=game.Groups.Count;
@@ -4862,6 +4862,8 @@ namespace Siltline.Editor
                     story+=$" attack {attacks} at {game.Seconds/60:F1} min ({crew} defenders, capture {game.Company.Sites[0].Capture:P0});";
                 }
             }
+            foreach (var op in game.Resident.Operations)
+                story+=$" [{op.Start*Skirmish.Step:F0}–{op.End*Skirmish.Step:F0}s {op.Kind} at {op.Objective} {(op.Failed ? "failed" : "")}]";
             foreach (var g in game.ResidentDesk.Units)
                 story+=$" [{g.Call} {g.Task} '{g.Feedback}' {(g.Position-game.Company.Yard).magnitude:F0} m from Alder, {g.Present} up {g.Wounded} hurt, pending {g.Pending} busy {g.Busy}]";
             foreach (var p in game.People) if (p.Team.Side>0) story+=$" ({p.Name} {p.Health} {p.Duty} {(p.Position-game.Company.Yard).magnitude:F0} m)";
