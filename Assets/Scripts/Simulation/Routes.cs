@@ -265,6 +265,7 @@ namespace Siltline
         }
 
         // Blast pits exclude a dismount, but leave the road and sight grids alone.
+        internal int ImpactHash { get; private set; }
         internal void MarkImpact(Vector2 point)
         {
             float radius=BlastCharge.Grenade.Core;
@@ -273,7 +274,8 @@ namespace Siltline
             for (int x=low%Width;x<=high%Width;++x)
             {
                 int cell=y*Width+x;
-                if ((Center(cell)-point).sqrMagnitude>radius*radius) continue;
+                if ((blocked[cell]&Crater)!=0 || (Center(cell)-point).sqrMagnitude>radius*radius) continue;
+                ImpactHash=unchecked(ImpactHash*16777619 ^ (cell+1));
                 fixedMask[cell]|=Crater;
                 blocked[cell]|=Crater;
             }
@@ -913,6 +915,7 @@ namespace Siltline
 
         internal bool WreckClear(RoadUser driver,Vector2 at,Vector2 facing)
         {
+            if (Landings.Count!=0 && HitsLanding(at,facing,WreckSize(driver.Chassis))) return false;
             foreach (var cab in Deliveries)
                 if (Overlap(driver.Chassis,at,facing,Role.Hauler,cab.Position,cab.Direction)) return false;
             foreach (var wreck in Wrecks)
@@ -925,7 +928,8 @@ namespace Siltline
         internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading)
         {
             if (driver==null) return true;
-            if (Landings.Count!=0 && HitsLanding(to,heading,WreckSize(driver.Chassis)))
+            if (Landings.Count!=0 && (HitsLanding(to,heading,WreckSize(driver.Chassis)) ||
+                HitsLanding((from+to)*.5f,(facing+heading).normalized,WreckSize(driver.Chassis))))
             {
                 driver.Behind=null;
                 return false;

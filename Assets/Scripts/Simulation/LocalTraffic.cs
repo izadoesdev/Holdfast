@@ -415,25 +415,32 @@ namespace Siltline
 
             // Freight moves after passengers. Include the braking run and a
             // launch from rest, using the live gear even on reversing strokes.
-            bool Blocks(Role role,Vector2 at,Vector2 facing,bool moving,bool reverse,float speed,float brake)
+            bool Blocks(Role role,Vector2 at,Vector2 facing,bool moving,bool reverse,float speed,float brake,
+                RoadUser driver=null)
             {
                 if (escape || !moving) return walk.Touches(at,facing,Routes.WreckSize(role));
                 float travel=Routes.StoppingDistance(speed,brake)+Mathf.Max(speed,Profile.Roster[(int)role].Speed)*Step;
                 var leg=facing*(reverse ? -travel : travel);
-                return walk.Touches(at+leg*.5f,facing,Routes.Sweep(role,facing,leg));
+                if (walk.Touches(at+leg*.5f,facing,Routes.Sweep(role,facing,leg))) return true;
+                if (role!=Role.Hauler || driver==null) return false;
+                var delta=Battlefield.NearestOnLine(at,start,point)-at;
+                var axis=reverse ? -facing : facing;
+                return driver.CanSweepBody(Vector2.Dot(delta,axis),Vector2.Dot(delta,Vector2.Perpendicular(axis)),
+                    Routes.WreckSize(role)+Vector2.one*radius,driver.TruckTravelBound);
             }
             foreach (var other in vehicles)
                 if (other.Team!=vehicle && other.HullPresent(Ticks) &&
                     Blocks(other.Team.Role,other.Position,other.Facing,other.Mobile && other.TravelPending,
-                        other.Backing,other.Velocity.magnitude,other.ServiceBrake)) return false;
+                        other.Backing,other.Velocity.magnitude,other.ServiceBrake,other.Driver)) return false;
             foreach (var side in sides)
             {
                 var truck=side.Inbound;
+                if (!escape && truck.Reserved(walk.Center,walk.Axis,walk.Half)) return false;
                 if (truck.Visible && Blocks(Role.Hauler,truck.Position,truck.Direction,true,
                     truck.State==Freight.Homebound,truck.Speed,VehicleLibrary.TruckBrake(1))) return false;
                 foreach (var site in side.Sites)
                     if (!site.Lost && site.Run is { } run && (!run.Wrecked || roads.Free(run.Position,Travel.Wheel)) &&
-                        Blocks(Role.Hauler,run.Position,run.Facing,run.Moving,run.Backing,run.Speed,run.ServiceBrake)) return false;
+                        Blocks(Role.Hauler,run.Position,run.Facing,run.Moving,run.Backing,run.Speed,run.ServiceBrake,run.Driver)) return false;
             }
             return true;
         }

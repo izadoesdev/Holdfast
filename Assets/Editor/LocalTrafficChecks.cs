@@ -306,7 +306,9 @@ namespace Siltline.Editor
             if (!game.TransportDoor(carrier,Center,out var door)) throw new InvalidOperationException("No clear boarding lane");
             int ground=roads.Revision;
             roads.MarkImpact(door);
-            if (roads.Revision!=ground || !roads.Free(door,Travel.Foot) ||
+            int pits=roads.ImpactHash;
+            roads.MarkImpact(door);
+            if (pits==0 || roads.ImpactHash!=pits || roads.Revision!=ground || !roads.Free(door,Travel.Foot) ||
                 game.TransportDoor(carrier,door,out var changed) && changed==door)
                 throw new InvalidOperationException("Blast pit changed navigation or retained the boarding door");
             if (!game.Dismount(squad,carrier,false) || roads.Landings.Count!=squad.People.Length)
@@ -314,6 +316,9 @@ namespace Siltline.Editor
             foreach (var p in squad.People)
                 if (roads.BadLanding(p.Position) || !roads.HitsLanding(p.Position,Vector2.right,Vector2.one))
                     throw new InvalidOperationException("Dismount used broken or unreserved ground");
+            var freight=new SupplyRun(Center).Driver;
+            if (roads.WreckClear(freight,squad.Position,Vector2.right))
+                throw new InvalidOperationException("Relocated freight through a dismount");
             roads.NewTick();
             if (roads.Landings.Count!=0) throw new InvalidOperationException("Stale dismount reservations");
             squad.Riding=carrier;
