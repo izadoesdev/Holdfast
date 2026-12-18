@@ -1140,7 +1140,16 @@ namespace Siltline
                     if (cell==last)
                     {
                         var stop=goal-at;
-                        if (Covers(stop) && Vector2.Dot(stop,away)<gap) return false;
+                        if (Covers(stop) && Vector2.Dot(stop,away)<gap)
+                        {
+                            // The square turn buffer can cover a stop beyond a
+                            // parked corner. Require room for every arrival angle.
+                            if (mode!=Travel.Wheel || driver==null || body==null || body.Moving || wreck) return false;
+                            var hull=WreckSize(body.Chassis);
+                            float xGap=Mathf.Max(0,Mathf.Abs(Vector2.Dot(stop,axis))-hull.x);
+                            float yGap=Mathf.Max(0,Mathf.Abs(Vector2.Dot(stop,side))-hull.y);
+                            if (xGap*xGap+yGap*yGap<=WreckSize(driver.Chassis).sqrMagnitude) return false;
+                        }
                         avoidGoalCenter|=Covers(d);
                         continue;
                     }

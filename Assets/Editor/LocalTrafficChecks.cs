@@ -27,6 +27,7 @@ namespace Siltline.Editor
             StreetPriority();
             DeliverySpur(Role.IFV);
             DeliverySpur(Role.Hauler);
+            ParkedCorner();
             LandingSpace();
             InterruptedRoute();
             CornerSteps();
@@ -941,6 +942,28 @@ namespace Siltline.Editor
                 if (held && !cab.Visible && Vector2.Dot(driver.Position-bay,cab.Direction)>5) return;
             }
             throw new InvalidOperationException($"Delivery held {held}, now {cab.Position}, {role} {driver.Trace(game.Map.Routes)}{stops}");
+        }
+
+        static void ParkedCorner()
+        {
+            var game=OpenRoad();
+            var nav=game.Map.Routes;
+            var parked=new SupplyRun(Center).Driver;
+            parked.Begin(Center,Vector2.up,false,Center,0);
+            nav.Traffic.Add(parked);
+            var start=Center+new Vector2(-12,-15);
+            var medic=new RoadUser(game.StageCheck(1,Role.Ambulance,start).Leader,null);
+            var path=new List<Vector2>();
+            bool Reach(Vector2 end)
+            {
+                nav.NewTick();
+                medic.Begin(start,Vector2.up,true,end,1);
+                medic.Still=40;
+                return nav.Around(start,end,Center,parked.Facing,Travel.Wheel,path,driver:medic);
+            }
+            var clear=Center+new Vector2(-4.4f,6);
+            if (Reach(clear+new Vector2(.6f,-.6f)) || !Reach(clear) || path.Count==0 || path[^1]!=clear)
+                throw new InvalidOperationException("Ambulance needs room for its full swing at a parked corner");
         }
 
         static void BlockedParking()
