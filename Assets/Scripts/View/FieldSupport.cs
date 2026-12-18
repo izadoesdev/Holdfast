@@ -140,8 +140,17 @@ namespace Siltline
             for (int i=0;i<3;i++)
             {
                 if (i==0 && (!arc.HasValue || mini)) continue;
-                var p=i==0 ? arc.Value : map ? new Vector2(bounds.center.x,i==1 ? bounds.yMax-size : bounds.y+size*3) :
-                    new Vector2(bounds.x+half,bounds.y+i*size*2);
+                Vector2 p;
+                if (i==0) p=arc.Value;
+                else if (map) p=new Vector2(bounds.center.x,i==1 ? bounds.yMax-size : bounds.y+size*3);
+                else
+                {
+                    // Fit below the actual alert stack or try the opposite edge.
+                    float x=i==1 ? bounds.x : bounds.xMax-half*2;
+                    var (top,bottom)=PanelClearance(x,half*2,6);
+                    if (bottom-top<size*2) continue;
+                    p=new Vector2(x+half,Mathf.Clamp(bounds.y+size*2,top+size,bottom-size));
+                }
                 var box=new Rect(p.x-half,p.y-size,half*2,size*2);
                 if (box.xMin<bounds.x || box.xMax>bounds.xMax || box.yMin<bounds.y || box.yMax>bounds.yMax ||
                     !Clear(box)) continue;
