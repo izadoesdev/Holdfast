@@ -1348,13 +1348,21 @@ namespace Siltline.Editor
             }
             Require(Corner(6.8f)!=first && Corner(5.82f)==first,"pointer missed the rotated eave or hit the air above it");
             game.Company.Personnel=1;
-            Require(game.Fortify(first)==null && game.Adapt(next,Works.Clinic)==null,
-                "could not shore and convert separate buildings directly");
+            Require(game.FortifyError(first)==Skirmish.OutsideArea && game.AdaptError(next,Works.Clinic)==Skirmish.OutsideArea,
+                "an unoccupied building was in range of a distant base");
+            game.StageCheck(1,Role.Line,first.Door);
+            game.StageCheck(1,Role.Line,next.Door);
+            var repair=game.Fortify(first);
+            var clinic=game.Adapt(next,Works.Clinic);
+            Require(repair==null && clinic==null,$"{first.Name} fortify: {repair}, {next.Name} clinic: {clinic}");
             var conversion=game.WorkAt(next.Center);
             var other=houses.Find(b=>b.Model=="Caravanserai");
             var rival=game.Rival;
             rival.Personnel=1;
-            Require(other!=null && game.Adapt(other,Works.Depot,side:rival.Side)==null,"rival conversion refused");
+            Require(other!=null,"missing caravanserai");
+            game.StageCheck(rival.Side,Role.Line,other.Door);
+            var depot=game.Adapt(other,Works.Depot,side:rival.Side);
+            Require(depot==null,$"{other.Name} depot: {depot}");
             var partial=rival.Works[0];
             partial.Done=partial.Total*.5f;
             float supplies=game.Supplies, balance=rival.Supplies;
