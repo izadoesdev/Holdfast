@@ -343,7 +343,18 @@ namespace Siltline.Editor
                         worstVehicle=p;
                         Longest = held;
                     }
-                    if (held == Limit || held == 2*Limit) Debug.Log($"{name}: no progress for {held*Skirmish.Step:F0} s: {p.ReportName} ({p.Team.Role}): {p.Trace(game.Map.Routes)}");
+                    if (held == Limit || held == 2*Limit)
+                    {
+                        var nav=game.Map.Routes;
+                        string nearby="";
+                        foreach (var cab in nav.Deliveries)
+                            if ((p.Position-cab.Position).sqrMagnitude<20*20)
+                            {
+                                float gap=Routes.Gap(Routes.WreckSize(p.Team.Role),p.Facing,Routes.WreckSize(Role.Hauler),cab.Direction,p.Position-cab.Position);
+                                nearby+=$", delivery {cab.State} at {cab.Position}, blocked {cab.Blocked}, gap {gap:F3}";
+                            }
+                        Debug.Log($"{name}: no progress for {held*Skirmish.Step:F0} s: {p.ReportName} ({p.Team.Role}): {p.Trace(nav)}, facing {p.Facing}, backing {p.Backing}{nearby}");
+                    }
                 }
                 WatchFreight(game,game.Company,ref company);
                 WatchFreight(game,game.Rival,ref rival);
