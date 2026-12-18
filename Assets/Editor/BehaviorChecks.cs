@@ -3256,18 +3256,28 @@ namespace Siltline.Editor
             pinned.Previous=pinned.Position=contact+Vector2.up*2;
             squad[2].Previous=squad[2].Position=contact+Vector2.up*4;
             squad[3].Previous=squad[3].Position=contact-Vector2.up*1.85f;
+            // Cancel any run for cover before measuring displacement from the start of the impact tick.
+            int hold=++open.Team.LastOrder;
+            foreach (var p in squad)
+                Check(p.Accept(game.Map,p.Position,hold),$"slot {p.Slot} could not hold at {p.Position}");
             game.Tick();
             var landed=game.Shots[0];
+            Check(landed.Strike==Strike.Armor && landed.StruckVehicle==hull.Key && landed.LandingTick==game.Ticks &&
+                (landed.Impact.Ground()-contact).sqrMagnitude<.0001f && landed.ImpactNormal==hull.Facing.World(0),
+                $"expected hull {hull.Key} at {contact:F4} facing {hull.Facing:F4} on tick {game.Ticks}, " +
+                $"got {landed.Strike} {landed.StruckVehicle} at {landed.Impact:F4} normal {landed.ImpactNormal:F4} on {landed.LandingTick}");
             Vector2 Push(Person p) => (p.Mobile ? p.DiveGoal : p.Position)-p.Previous;
-            Check(landed.Strike==Strike.Armor && (landed.Impact.Ground()-contact).sqrMagnitude<.0001f &&
-                open.InjuryTick==landed.LandingTick &&
-                Vector2.Dot(Push(open).normalized,(open.Previous-contact).normalized)>.999f,
-                "oblique blast missed the friendly soldier or pushed along the shot line");
+            string State(Person p) => $"slot {p.Slot} {p.Health} {p.Stance} {p.Duty} {p.Previous:F4} to {p.Position:F4}, " +
+                $"injuries {p.Injuries} at {p.InjuryTick}/{landed.LandingTick}, strain {p.Strain:F3}, " +
+                $"direction {p.ImpactDirection:F4}, dive to {p.DiveGoal:F4} until {p.DiveUntil}";
+            float radial=Vector2.Dot(Push(open).normalized,(open.Previous-contact).normalized);
+            Check(open.InjuryTick==landed.LandingTick && radial>.999f,
+                $"oblique blast at {landed.Impact:F4} missed or pushed off axis, push {Push(open):F4}, dot {radial:F5}, {State(open)}");
             Check(pinned.InjuryTick==landed.LandingTick && pinned.ImpactDirection.y>.99f && Push(pinned)==Vector2.zero,
-                "sandbags shielded their exposed side or allowed a fall through the wall");
+                $"sandbags shielded their exposed side or allowed a fall through the wall, {State(pinned)}");
             bool Screened(Person p) => p.Injuries==0 && p.DiveUntil==0 && p.Strain>0 && p.Strain<open.Strain;
-            Check(Screened(squad[2]),"sandbags passed fragments or erased pressure");
-            Check(Screened(squad[3]),"hull corner passed fragments or erased pressure");
+            Check(Screened(squad[2]),$"sandbag cover vs open strain {open.Strain:F3}, {State(squad[2])}");
+            Check(Screened(squad[3]),$"hull cover vs open strain {open.Strain:F3}, {State(squad[3])}");
         }
 
         static void BlastWitness(Vale flat,Vector2 at)
