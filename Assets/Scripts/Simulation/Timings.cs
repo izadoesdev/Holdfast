@@ -19,7 +19,7 @@ namespace Siltline
             // two sides' sections; Planning and Siting inside Commander; Routes
             // is every route search wherever it runs.
             Tick, Motion, Radios, Commander, Planning, Siting, Company, Resident, Sight, Walking, Bodies,
-            Combat, Siege, Dispatch, Sites, Deliveries, Bastions, Reap, Scout, Routes,
+            Combat, Siege, Dispatch, Sites, Deliveries, Bastions, Reap, Scout, RouteGuide, RouteFinish, Routes,
             // One sample per drawn frame. View is the game's own drawing work
             // (Display, Marks and Hud); Earthworks (terrain rebuilt after
             // digging) and Trenches (trench meshes) are inside Ground; Raising

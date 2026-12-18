@@ -1232,7 +1232,13 @@ namespace Siltline
                 work.Begin(RevisionOf(mode),start,end,first,target);
                 if (guided) work.BeginGuide(layer,first,target);
             }
-            if (guided && !work.FinishGuide(ref spent,limit)) return null;
+            if (guided)
+            {
+                long guideStart=Timings.Now;
+                bool ready=work.FinishGuide(ref spent,limit);
+                Timings.Lap(Timings.Part.RouteGuide,guideStart);
+                if (!ready) return null;
+            }
             var cells=work.Cells;
             var nodes=cells.Nodes;
             int search=cells.Search;
@@ -1261,6 +1267,7 @@ namespace Siltline
                 ++spent;
                 if (here == target)
                 {
+                    long finishStart=Timings.Now;
                     lastCost = nodes[target].Cost;
                     var finish = Center(target);
                     if (!finish.Equals(end)) path.Add(end);
@@ -1277,6 +1284,7 @@ namespace Siltline
                     Smooth(start,mode,path);
                     if (mode==Travel.Wheel && path.Count>1) RoundCorners(start,path);
                     if (!start.Equals(from) && !start.Equals(path[0])) path.Insert(0,start);
+                    Timings.Lap(Timings.Part.RouteFinish,finishStart);
                     return true;
                 }
                 int x = here % Width, y = here / Width;
