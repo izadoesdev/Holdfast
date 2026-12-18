@@ -19,6 +19,7 @@ namespace Siltline
         public readonly string Model, Name;
         public readonly int Variant;
         internal readonly BuildingPlan Plan;
+        internal readonly Masonry Shell;
         internal bool HasPorch => CanAdapt && Floor>.3f;
         public bool HasTerrace => TwoStorey && (Plan?.terrace ?? Variant>=3);
         public bool RoofAccess => HasTerrace && Stage<3;
@@ -53,6 +54,7 @@ namespace Siltline
         int nextRound, nextRelief;
         internal int DoorFreeAt;
         internal Battlefield SightMap;
+        internal float Foundation;
         int fortification;
         public int Fortification
         {
@@ -250,6 +252,7 @@ namespace Siltline
             Plan=Architecture.Find(model);
             TwoStorey=Plan?.upper ?? (model is "Farm" or "Mill");
             CanAdapt=Plan!=null || TwoStorey || model is "Barn" or "Hangar";
+            if (CanAdapt) Shell=Architecture.Shell(model);
             // The same address keeps its architecture across map and prop reorderings.
             Variant = Plan!=null || id<2 || !CanAdapt ? 0 : Mathf.Abs(Mathf.RoundToInt(center.x*31+center.y*17))%6;
             Name = name ?? (Plan?.label ?? Kind())+" "+routes.Size.Grid(center);

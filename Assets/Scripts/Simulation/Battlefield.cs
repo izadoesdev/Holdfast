@@ -738,7 +738,8 @@ namespace Siltline
         {
             if (b.Model=="Outpost" || b.SightMap==this) return;
             b.SightMap=this;
-            if (b.CanAdapt && Architecture.Shell(b.Model) is { } shell)
+            b.Foundation=Natural(b.Center);
+            if (b.CanAdapt && b.Shell is { } shell)
             {
                 IndexCourses(shell.intact);
                 IndexCourses(shell.damaged);
@@ -746,7 +747,7 @@ namespace Siltline
                 IndexCourses(shell.bags);
                 IndexCourses(shell.boards);
             }
-            var wall=new[]{(building:b,top:Natural(b.Center)+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
+            var wall=new[]{(building:b,top:b.Foundation+b.Height+.01f,bag:-1,bank:(TrenchBanks.Cut)null)};
             foreach (var point in b.FootprintCells(ShotPath.ShellMargin(b)))
             {
                 if (!Size.Inside(point)) continue;

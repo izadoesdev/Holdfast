@@ -77,6 +77,20 @@ namespace Siltline.Editor
                 ShotPath.Remaining(map,a,b,false,.1f,0).Ground,"missed the counter's front plank on recheck");
             Require(ShotPath.Toss(map,a,b,Vector3.up*3).Passed,"a lob above the trading counter hit its footprint");
             Lane(a+Vector3.up,b+Vector3.up,CoverMaterial.None,"open trading window");
+            // Sweep through the frame, shelf and opening from both sides. Sight can stop early,
+            // but it must agree with the shot that finds the closest surface.
+            var booth=new Battlefield.Scenery(Architecture.Cover(stall),At(stall,0,0,0),
+                Quaternion.Euler(0,stall.yaw,0),Vector3.one*stall.size,CoverMaterial.Timber);
+            for (int i=-16;i<=16;i++)
+            for (int j=2;j<=26;j++)
+            {
+                var start=At(stall,i*.1f,j*.1f,-1.8f);
+                var end=At(stall,i*.1f+.17f,j*.1f+.25f,.4f);
+                if (i<0) (start,end)=(end,start);
+                var shot=new ShotPath { Time=1 };
+                Require(ShotPath.Crosses(booth,start,end)==shot.Trace(booth,start,end),
+                    $"Sight and impact disagree through market stall at {i}, {j}");
+            }
             Lane(At(stall,1.58f,1.9f,-1.7f),At(stall,1.58f,1.9f,-1),CoverMaterial.Timber,"canopy post");
             Lane(At(stall,0,4,0),At(stall,0,1.4f,0),CoverMaterial.None,"cloth awning");
             Lane(At(tower,-.5f,2,-2.3f),At(tower,-.5f,2,2.3f),CoverMaterial.None,"water tower legs");
