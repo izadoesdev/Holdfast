@@ -1829,7 +1829,7 @@ namespace Siltline
                 planted[0]=planted[1]=0;
                 var last=new[]{joints[3].position,joints[4].position};
                 float driftMax=0, footJump=0, headJump=0;
-                int driftAt=0, jumpAt=0, contacts=0;
+                int driftAt=0, jumpAt=0, contacts=0, headAtFrame=0;
                 var headAt=joints[0].position-body.position;
                 Quaternion waist=default,ribs=default,face=default,held=default,previousHead=default;
                 Vector3 start=default,leftGrip=default,rightGrip=default;
@@ -1897,7 +1897,8 @@ namespace Siltline
                             chestLead=Mathf.Max(chestLead,turn-Travel(spine,waist));
                             armSwing=Mathf.Max(armSwing,Quaternion.Angle(held,prop.localRotation));
                         }
-                        headStep=Mathf.Max(headStep,Quaternion.Angle(previousHead,joints[0].rotation));
+                        float step=Quaternion.Angle(previousHead,joints[0].rotation);
+                        if (step>headStep) { headStep=step; headAtFrame=frame; }
                         gripDrift=Mathf.Max(gripDrift,Vector3.Distance(leftGrip,FieldView.GripPoint(prop,joints[1])));
                         gripDrift=Mathf.Max(gripDrift,Vector3.Distance(rightGrip,FieldView.GripPoint(prop,joints[2])));
                         previousHead=joints[0].rotation;
@@ -1918,7 +1919,7 @@ namespace Siltline
                 Debug.Log($"{name} {contacts} low boot samples, max ground step {driftMax:F3} at {driftAt}, "+
                     $"swing {footJump:F3} at {jumpAt}, head {headJump:F3}, {sprintSteps} sprint plants, drift {plantedDrift:F3}");
                 Debug.Log($"{name} lead head {headLead:F1}, chest {chestLead:F1}, arms {armSwing:F1}, "+
-                    $"max head step {headStep:F1}, grip drift {gripDrift:F4} m");
+                    $"max head step {headStep:F1} at {headAtFrame}, grip drift {gripDrift:F4} m");
                 Require(headLead>5 && chestLead>5 && armSwing>4 ? null : $"{name} upper body turned as one");
                 Require(headStep<10 && gripDrift<.012f ? null : $"{name} abrupt look or detached hand");
                 Require(contacts>300 && sprintSteps>=3 ? null : $"{name} missing foot contacts");
