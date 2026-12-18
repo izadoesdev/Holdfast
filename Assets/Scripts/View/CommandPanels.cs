@@ -8,6 +8,8 @@ namespace Siltline
         // One destination owns the drawer. Site inspections and placement
         // derive their title from the active tool instead of a second toggle.
         const int DockWidth=336, BarHeight=52, NavRow=40, DrawerTop=BarHeight+NavRow;
+        const int UnderlineInset=2;
+        internal float NavUnderlineY => (h-DrawerTop+UnderlineInset)*Scale;
         Action page;
         Group detailGroup;
         internal Action OpenPanel => Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost :
@@ -398,7 +400,7 @@ namespace Siltline
         {
             bool hot=Hitbox(cell,action,help);
             if (hot || active) Paint(new Rect(cell.x+2,cell.y+2,cell.width-4,cell.height-4),raised);
-            if (active) Block(cell.x+6,cell.yMax-3,cell.width-12,2,amber);
+            if (active) Block(cell.x+6,cell.yMax-UnderlineInset-1,cell.width-12,2,amber);
             float x=cell.center.x-(value==null ? 0 : (Length(value,15,Type.Heavy)+5)*.5f);
             Icon(icon,x-11,cell.center.y-11,22,active?amber:hot?white:paper);
             if (value!=null) Text(value,x+16,cell.center.y,15,white,Type.Heavy,max:cell.xMax-x-18);

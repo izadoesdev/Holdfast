@@ -123,7 +123,7 @@ namespace Siltline
                 // The active Support button has a bright underline on a dark plate.
                 // A valid hitbox and a completed camera can still produce only scenery.
                 var center=hud.ControlCenter(Action.Support);
-                int y=Mathf.FloorToInt(center.y-15*hud.Scale);
+                int y=Mathf.FloorToInt(hud.NavUnderlineY);
                 for (int dx=-10;dx<=10;dx+=10)
                 {
                     int x=Mathf.FloorToInt(center.x+dx*hud.Scale);
