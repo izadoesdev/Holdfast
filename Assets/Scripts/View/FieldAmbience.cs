@@ -118,6 +118,7 @@ namespace Siltline
 
         public void Reset(Battlefield map)
         {
+            Ear.Reset(map);
             Foley.Reset();
             Stop();
             phrase=0;
@@ -172,9 +173,9 @@ namespace Siltline
             return best<float.MaxValue;
         }
 
-        static void Sustain(FieldVoice voice,float level,float pan,float cutoff)
+        void Sustain(FieldVoice voice,float level,float pan,float cutoff)
         {
-            voice.Set(level,pan,cutoff);
+            voice.Set(level,pan,cutoff,Ear.Cut);
             var source=voice.Source;
             if (source.isPlaying) return;
             // Re-enter a shower where the running loop would be.
@@ -191,7 +192,7 @@ namespace Siltline
             level*=Mathf.InverseLerp(radius,0,(point.Ground()-Ear.Focus).magnitude);
             if (point==default || level<=0) { voice.Release(); return; }
             var path=Ear.Trace(point);
-            voice.Set(level*path.Gain,path.Pan,path.Cutoff);
+            voice.Set(level*path.Gain,path.Pan,path.Cutoff,Ear.Cut);
             if (start) voice.Source.Play();
         }
 

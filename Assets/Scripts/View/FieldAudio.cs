@@ -574,6 +574,12 @@ namespace Siltline
             if (now>heardTo) VehicleLosses(rig,now);
             heardTo = now;
             Requested+=heard.Count;
+            bool retrace=cut || Ear is { PathsChanged:true } ||
+                !lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
+            bool turned=!lastListener.right.Equals(listenerRight);
+            // A pause without a move should also hold a crossfade halfway through.
+            cut|=mixer.Suspended && (retrace || turned || lastEffects!=EffectsVolume);
+            if (cut) mixer.ListenerCut();
             int continuing=playing.Count;
             foreach (var item in heard)
             {
@@ -582,11 +588,6 @@ namespace Siltline
             }
             PeakOverlap=Mathf.Max(PeakOverlap,playing.Count);
             Gather(rig,fraction,seen,inSight,elapsed);
-            bool retrace=cut || Ear is { PathsChanged:true } ||
-                !lastListener.focus.Equals(rig.SoundFocus) || lastListener.span!=rig.SoundSpan;
-            bool turned=!lastListener.right.Equals(listenerRight);
-            // A pause without a move should also hold a crossfade halfway through.
-            cut|=mixer.Suspended && (retrace || turned || lastEffects!=EffectsVolume);
             Fire(rig,burning,dt,cut);
             Radio();
             bool changed=retrace || turned || CombatVolume!=lastVolume;
@@ -1078,7 +1079,7 @@ namespace Siltline
             StopLayer(bed.Reflection,blend);
         }
 
-        void RollWheels(Bed bed,float blend)
+        void RollWheels(Bed bed,float blend,float reflectionBlend)
         {
             ref readonly var now=ref bed.Now;
             ref readonly var tread=ref now.Wheels;
@@ -1097,7 +1098,7 @@ namespace Siltline
             float grit=1-tread.Soft-tread.Deck-tread.Snow;
             float cutoff=Mathf.Min(path.Cutoff,950+grit*grit*21050);
             tyre.Pan=tyre.Gain==0 ? path.Pan : Mathf.Lerp(tyre.Pan,path.Pan,blend);
-            tyre.Cutoff=tyre.Gain==0 ? cutoff : Mathf.Lerp(tyre.Cutoff,cutoff,blend);
+            tyre.Cutoff=cutoff;
             tyre.Gain=Mathf.Lerp(tyre.Gain,level*amount,blend);
             tyre.Pitch=bed.Motor.GearPitch;
 
@@ -1109,12 +1110,12 @@ namespace Siltline
             // A diffuse, darker copy of continuous tread noise from the
             // strongest wall. Keep it off the combat-only impulse return.
             Layer(ref bed.Reflection,tyre.Source.Sound,path.Echo*amount,path.EchoPan,tyre.Pitch,
-                Mathf.Min(3600,cutoff*.72f),path.Delay);
+                Mathf.Min(3600,cutoff*.72f),path.Delay,reflectionBlend);
 
-            void Layer(ref BattleBus.Channel layer,BattleBus.Sound sound,float weight,float pan,float pitch,float tone,float delay=0)
+            void Layer(ref BattleBus.Channel layer,BattleBus.Sound sound,float weight,float pan,float pitch,float tone,float delay=0,float? fade=null)
             {
-                float gain=level*weight;
-                if (gain==0) { StopLayer(layer,blend); return; }
+                float gain=level*weight, step=fade ?? blend;
+                if (gain==0) { StopLayer(layer,step); return; }
                 if (sound==null) return;
                 layer??=mixer.Create();
                 if (!layer.Playing)
@@ -1124,7 +1125,7 @@ namespace Siltline
                     layer.Pan=pan;
                     mixer.StartVoice(layer,sound,delay,seek,true);
                 }
-                layer.Gain=Mathf.Lerp(layer.Gain,gain,blend);
+                layer.Gain=Mathf.Lerp(layer.Gain,gain,step);
                 layer.Pan=Mathf.Lerp(layer.Pan,pan,blend);
                 layer.Pitch=pitch;
                 layer.Cutoff=tone;
@@ -1147,6 +1148,7 @@ namespace Siltline
             // Shorter crossings at fast forward need a quicker crossfade,
             // but the motor and tyre recordings keep their natural pitches.
             float blend=cut ? 1 : 1-Mathf.Exp(-dt*22*Mathf.Max(1,lastSpeed));
+            float reflectionBlend=cut ? 1 : 1-Mathf.Exp(-dt/.075f);
             foreach (var bed in beds)
             {
                 if (bed.Key==int.MinValue) continue;
@@ -1172,7 +1174,7 @@ namespace Siltline
                 if (Profile.Armored(bed.Now.Role)) bed.Work.Pitch=Mathf.Lerp(.76f,1.13f,bed.Motor.Traverse);
                 bed.Engine.Pan = bed.Work.Pan = cut ? bed.Now.Pan : Mathf.MoveTowards(bed.Engine.Pan,bed.Now.Pan,dt*8);
                 bed.Engine.Cutoff=bed.Work.Cutoff=bed.Now.Cutoff;
-                if (bed.Now.Wheeled) RollWheels(bed,blend);
+                if (bed.Now.Wheeled) RollWheels(bed,blend,reflectionBlend);
                 else
                 {
                     bed.Gear.Gain = lift*bed.Motor.SpeedFraction;
