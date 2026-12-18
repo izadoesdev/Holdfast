@@ -814,14 +814,17 @@ namespace Siltline.Editor
             Check(guard.DiveUntil==0,"moving guard dived over the bank");
             guard.KnockDown(bank,Vector2.up,1.2f,18);
             int recover=guard.DiveUntil;
-            Check(recover>18 && guard.DiveGoal==guard.Position,"blast failed to knock the guard down in place");
+            var stopped=new Motion(guard,1,18);
+            Check(recover>18 && guard.DiveGoal==guard.Position && stopped.Blast.Push>0 && stopped.Blast.Travel==0,
+                "blocked knockdown lost its impact or crossed a bank");
             bank.Excavate(start+Vector2.up*1.7f,start+Vector2.up*3.5f);
             watcher.People[1].Position=start+Vector2.up;
             guard.Dive(bank,start-Vector2.up,recover);
             Check(guard.DiveUntil==recover,"dived through a neighbour");
             watcher.People[1].Position=start-Vector2.up*2;
             guard.Dive(bank,start-Vector2.up,recover+1);
-            Check(guard.DiveUntil>recover+1 && guard.DiveGoal.y>start.y+3,"clear landing still blocked");
+            Check(guard.DiveUntil>recover+1 && guard.DiveGoal.y>start.y+3 && new Motion(guard,1,recover+1).Blast.Push==0,
+                "clear dive blocked or replayed the previous blast");
 
             // A returning party already has a walking casualty. Take fire halfway across the cut.
             var returning=new Section(1,1,Role.Line,"Rescue",start-Vector2.right*3,0,bank,6) { Isolated=false };
@@ -1511,15 +1514,28 @@ namespace Siltline.Editor
                 aide.Assist(game.Map,wounded);
                 Frame(aidAt);
                 var treatment=BodyAt(view.Member(game.Groups[aidTeam.Id],0)).GetComponentInChildren<Animation>()["Help"];
+                var patientBones=BodyAt(view.Member(game.Groups[aidTeam.Id],1)).GetComponentsInChildren<Transform>();
+                var guardHand=Array.Find(patientBones,b=>b.name=="HandL");
+                var patientGun=Array.Find(patientBones,b=>b.name=="Prop");
+                var guarding=FieldView.GripPoint(patientGun,guardHand);
                 Check(new PersonReport(aide,0).Approaching && !treatment.enabled,
                     "stationary helper started treatment before reaching the patient");
+                wounded.ShotFacing=wounded.Facing;
+                wounded.FireUntil=game.Ticks+Person.FireGestureTicks;
+                Frame(aidAt,.35f);
+                var firingGrip=FieldView.GripPoint(patientGun,guardHand);
+                Check((guarding-firingGrip).sqrMagnitude>.01f && Vector2.Dot(-patientGun.forward.Ground(),wounded.Facing)>.95f,
+                    "wounded rifleman kept guarding instead of aiming");
+                wounded.FireUntil=game.Ticks;
                 wounded.Position=wounded.Previous=aidAt+Vector2.up*.5f;
                 aide.Step(game.Map,1);
                 for (int i=0;i<16;i++) Frame(aidAt,.05f);
                 Check(!new PersonReport(aide,1).Approaching && wounded.Aid>0 && treatment.weight>.99f,"field aid lacked the treatment pose");
                 wounded.ReceiveAid(1);
                 for (int i=0;i<16;i++) Frame(aidAt,.05f);
-                Check(!aide.Helping && !treatment.enabled,"treatment continued after release");
+                Check(!aide.Helping && !treatment.enabled &&
+                    (firingGrip-FieldView.GripPoint(patientGun,guardHand)).sqrMagnitude<.0025f,
+                    "treatment continued or the support hand did not return to the rifle");
 
                 var walker=aidTeam.People[2];
                 walker.Position=walker.Previous=aidAt+Vector2.right*5;
@@ -2204,6 +2220,47 @@ namespace Siltline.Editor
                 lens.orthographicSize=8;
                 CheckPacks(crews[1]);
                 CheckPacks(null);
+
+                // Follow the actual skinned hips through impulse, pause, contact
+                // and release. The simulation root reaches its goal much earlier.
+                var blastLane=new Vector2(166,230);
+                var pair=game.StageCheck(1,Role.Line,blastLane).People;
+                for (int i=0;i<pair.Length;i++)
+                    pair[i].Previous=pair[i].Position=blastLane+Vector2.up*(i*3);
+                Frame(blastLane);
+                var tossed=pair[0];
+                var mobile=pair[1];
+                Transform Seat(Person p) => Array.Find(BodyAt(view.Member(game.Groups[p.Team.Id],p.Slot))
+                    .GetComponentsInChildren<Transform>(),b=>b.name=="Hips");
+                var bodySeat=Seat(tossed);
+                var liveSeat=Seat(mobile);
+                var beforeHit=bodySeat.position;
+                var beforePush=liveSeat.position;
+                tossed.ResolveInjury(game.Map,true,0,game.Ticks,Vector2.left,blast:true);
+                tossed.KnockDown(game.Map,Vector2.left,1,game.Ticks);
+                mobile.KnockDown(game.Map,Vector2.left,.75f,game.Ticks);
+                for (int i=0;i<36;i++)
+                {
+                    mobile.Previous=mobile.Position;
+                    if (game.Ticks<mobile.DiveUntil) mobile.Step(game.Map,game.Ticks);
+                    else mobile.Stance=Stance.Stand;
+                    Frame(blastLane,Skirmish.Step);
+                    if (i==3)
+                    {
+                        var apex=bodySeat.position;
+                        Check(apex.y>beforeHit.y+.24f && apex.x<beforeHit.x-.1f && liveSeat.position.y>beforePush.y+.04f,
+                            "blast dropped a standing casualty or survivor in place");
+                        lens.orthographicSize=50;
+                        Frame(blastLane,0);
+                        lens.orthographicSize=8;
+                        Frame(blastLane,0);
+                        Check((bodySeat.position-apex).sqrMagnitude<1e-7f,"paused zoom advanced the blast");
+                    }
+                    game.AdvancePoseClock();
+                }
+                Check(bodySeat.position.x<beforeHit.x-.65f && bodySeat.position.y<beforeHit.y-.35f &&
+                    liveSeat.position.y>beforePush.y-.15f && (liveSeat.position.Ground()-mobile.Position).sqrMagnitude<.08f,
+                    "blast slid back, failed to settle or left the survivor down");
             }
             finally
             {
@@ -2253,20 +2310,23 @@ namespace Siltline.Editor
             var group=game.StageCheck(1,Role.Line,at);
             var wounded=group.People[0];
             wounded.ResolveInjury(game.Map,true,.8f,10,Vector2.right,blast:true);
+            wounded.KnockDown(game.Map,Vector2.right,.9f,10);
             Check(wounded.Health==Condition.Unable && wounded.LimbLoss==LostLimb.None,
                 "A recoverable casualty lost a limb");
             wounded.Bleeding=wounded.AidDeadline;
             wounded.Step(game.Map,11);
             Check(wounded.Health==Condition.Dead && wounded.LimbLoss==LostLimb.None &&
-                wounded.ImpactDirection==Vector2.zero,"Delayed death replayed the initial impact");
+                wounded.ImpactDirection==Vector2.zero && new Motion(wounded,1,11).Blast.Push==0,
+                "Delayed death replayed the initial impact");
             var fatal=group.People[1];
             fatal.ResolveInjury(game.Map,true,0,12,Vector2.left,blast:true);
             var sample=new Motion(fatal,.5f,13);
             Check(sample.Dead && sample.LimbLoss!=LostLimb.None && sample.LimbLoss==new Motion(fatal,1,314).LimbLoss,
                 "Fatal injury changed between sightings");
             var other=group.People[2];
+            other.KnockDown(game.Map,Vector2.up,.4f,11);
             other.ResolveInjury(game.Map,true,0,12,Vector2.right);
-            Check(other.Health==fatal.Health && other.LimbLoss==LostLimb.None,
+            Check(other.Health==fatal.Health && other.LimbLoss==LostLimb.None && new Motion(other,1,12).Blast.Push==0,
                 "Ordinary injury inherited blast damage");
         }
 

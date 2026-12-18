@@ -2,6 +2,21 @@ using UnityEngine;
 
 namespace Siltline
 {
+    // Only a pressure knockdown has an impulse. A warning dive, fragments
+    // and a later bleed-out can all share the same stance or hit direction.
+    internal readonly struct BlastImpulse
+    {
+        internal readonly int Tick;
+        internal readonly float Push, Travel;
+
+        internal BlastImpulse(int tick,float push,float travel)
+        {
+            Tick=tick;
+            Push=push;
+            Travel=travel;
+        }
+    }
+
     // A presentation sample for a friendly or directly visible actor. It carries no
     // observations, target positions, order state, contact identities or route data.
     // ActionFacing is a unit heading only during a visible gesture.
@@ -21,6 +36,7 @@ namespace Siltline
         internal readonly bool HeadImpact, InjuryIndoors;
         public readonly LostLimb LimbLoss;
         internal readonly Vector2 ImpactDirection;
+        internal readonly BlastImpulse Blast;
         internal readonly Weapon ImpactWeapon;
         internal readonly bool Digging, BuildingWork, HandWork, Helping, Shouldered, BeingDragged;
         internal readonly Vector2? BucketOffset;
@@ -82,6 +98,7 @@ namespace Siltline
             bool mobile = actor.Mobile;
             FlinchAge=mobile && human ? (tick-actor.FlinchTick+fraction)*Skirmish.Step : -1;
             Diving = mobile && tick < actor.DiveUntil;
+            Blast = Diving || Dead || Health==Condition.Unable ? actor.Blast : default;
             bool armed=mobile && !Diving && (!Indoors || actor.AtPost);
             Throwing = actor.ThrowingAt(tick);
             Firing = armed && !Throwing && tick < actor.FireUntil && (!forView || actor.FireUntil!=actor.EjectedFireUntil);

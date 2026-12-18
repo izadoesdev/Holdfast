@@ -52,6 +52,8 @@ namespace Siltline
                     helper=null;
                     assistance[i]=(patient,null);
                 }
+                // Only a visible helper in reach can make the patient relax the guarding arm.
+                patient.Hit.Tended=helper!=null && !patient.InTransfer;
                 if (helper!=null && (helper.Action.Pending&Beat.Press)!=0 && helper.LastRoom<0 &&
                     patient.Hit.Fallen && !patient.Hit.Dead && !patient.Hit.Dressed)
                 {

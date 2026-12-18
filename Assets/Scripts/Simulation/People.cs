@@ -102,6 +102,7 @@ namespace Siltline
         internal bool HeadImpact, InjuryIndoors;
         public LostLimb LimbLoss { get; private set; }
         internal Vector2 ImpactDirection;
+        internal BlastImpulse Blast;
 
         void SetInjuryCue(int tick = -1, Vector2 direction = default, bool head = false)
         {
@@ -110,6 +111,7 @@ namespace Siltline
             InjuryIndoors = tick>=0 && Inside;
             LimbLoss = LostLimb.None;
             ImpactDirection = direction.normalized;
+            Blast = default;
         }
         public Duty Duty;
         public float Fatigue, Aid;
@@ -773,6 +775,7 @@ namespace Siltline
         {
             if (!Route(map,point,Duty.Carrying,refugePath:refugePath) || Short) return false;
             patient.Duty=Duty.Evacuated;
+            patient.Blast=default;
             aidDistance=float.PositiveInfinity;
             aidProgressAt=tick;
             Dragging=!ReturningPatient && (Strain>.1f || HasNews(tick) || patient.HasNews(tick));

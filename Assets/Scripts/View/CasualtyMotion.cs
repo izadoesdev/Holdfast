@@ -305,6 +305,7 @@ namespace Siltline
             readonly Quaternion[] before=new Quaternion[4];
             bool corrected;
             Vector3 pelvis,prop,origin,along,across,packRim;
+            Vector3 drift,barrier,barrierNormal;
             Quaternion heading,dropTurn;
             float yaw,scale,pack,kitWidth,lean,pace,fraction;
             int step;
@@ -318,6 +319,7 @@ namespace Siltline
             {
                 Restore();
                 live=asleep=retrieved=false;
+                drift=barrierNormal=default;
                 saved=Support.None;
                 looseRoot=looseTip=-1;
                 fraction=step=0;
@@ -406,26 +408,36 @@ namespace Siltline
                 // travel, but let the head and shoulders overtake the pelvis.
                 var motion=f.Bearing*(new Vector3(.44f*lean,0,-.88f*pace));
                 var push=f.Bearing*new Vector3(.65f*h.Side,0,h.FaceDown ? -1 : 1);
-                var down=Vector3.down*(h.FatalHead ? 1.24f : h.Dead ? .99f : .83f);
-                Launch(Seat,links[0].position,down+motion+push*.22f);
-                Launch(Chest,bones[1].position,down+motion+push*.76f);
-                Launch(Skull,SkullCenter(bones[3],scale),down+motion+push*(h.FatalHead ? 1.65f : 1.18f));
-                Launch(Kit,bones[12].position,motion-f.Body.right*1.45f);
+                var vertical=Vector3.down*(h.FatalHead ? 1.24f : h.Dead ? .99f : .83f);
+                bool blast=h.Lift>0;
+                if (blast)
+                {
+                    // The lane carries the whole chain. The shoulders take
+                    // more of the pressure than the hips, the boots trail.
+                    motion*=.3f;
+                    push=h.Away*Mathf.Min(2.3f,h.Lift*.85f);
+                    vertical=Vector3.up*h.Lift;
+                }
+                Launch(Seat,links[0].position,vertical+motion+push*.22f);
+                Launch(Chest,bones[1].position,vertical+motion+push*.76f);
+                Launch(Skull,SkullCenter(bones[3],scale),vertical+motion+push*(h.FatalHead ? 1.65f : 1.18f));
+                Launch(Kit,bones[12].position,motion-f.Body.right*1.45f+(blast ? vertical*.68f : default));
                 dropTurn=bones[12].rotation;
                 Side(Left,6,f.Left,f.Body.right);
                 Side(Right,10,f.Right,-f.Body.right);
 
                 void Side(int index,int arm,Leg leg,Vector3 outward)
                 {
-                    Launch(index+Knee,leg.knee.position,motion+outward*.46f+down*.44f);
-                    Launch(index+Ankle,leg.boot.position,motion*.28f);
+                    var trail=blast ? vertical*(.71f+(index==Left ? .16f : -.16f)*lean)-push*.48f : default;
+                    Launch(index+Knee,leg.knee.position,motion+outward*.46f+vertical*(blast ? .87f : .44f));
+                    Launch(index+Ankle,leg.boot.position,motion*.28f+trail);
                     var toe=leg.toe ? leg.toe.position+leg.toe.up*(.07f*scale) :
                         leg.boot.position+leg.boot.up*(.19f*scale);
-                    Launch(index+Toe,toe,motion*.17f);
-                    Launch(index+Shoulder,bones[arm-1].position,motion+outward*.18f+down+push*.8f);
-                    Launch(index+Elbow,bones[arm].position,motion+outward*.73f+down);
-                    Launch(index+Wrist,bones[arm+1].position,motion+outward*1.08f+down*.77f);
-                    Launch(index+Palm,Reach.Glove(bones[arm],bones[arm+1]),motion+outward*1.24f+down*.69f);
+                    Launch(index+Toe,toe,motion*.17f+trail*.88f);
+                    Launch(index+Shoulder,bones[arm-1].position,motion+outward*.18f+vertical+push*.8f);
+                    Launch(index+Elbow,bones[arm].position,motion+outward*.73f+vertical);
+                    Launch(index+Wrist,bones[arm+1].position,motion+outward*1.08f+vertical*.77f);
+                    Launch(index+Palm,Reach.Glove(bones[arm],bones[arm+1]),motion+outward*1.24f+vertical*.69f);
                     if (looseRoot!=index+(lowerLeg ? Ankle : Wrist)) return;
                     var hinge=lowerLeg ? leg.knee : bones[arm];
                     var impulse=outward*(2.15f+.46f*f.Person.Bias)+motion+push*.9f;
@@ -433,11 +445,18 @@ namespace Siltline
                     Launch(looseRoot,hinge.position,impulse+spin+Vector3.up*1.83f);
                     Launch(looseTip,hinge.position+hinge.up*(PieceLength*scale),impulse-spin+Vector3.up*.48f);
                 }
+
+                void Launch(int index,Vector3 p,Vector3 velocity)
+                {
+                    mass[index]=new Mass { At=p, Previous=p-velocity*(Step*(prone && !blast ? .32f : 1)) };
+                }
             }
 
-            void Launch(int index,Vector3 p,Vector3 velocity)
+            Vector3 Inside(Vector3 p,float radius)
             {
-                mass[index]=new Mass { At=p, Previous=p-velocity*(Step*(prone ? .32f : 1)) };
+                if (barrierNormal!=Vector3.zero)
+                    p+=barrierNormal*Mathf.Max(0,radius-Vector3.Dot(p-barrier,barrierNormal));
+                return ground.Inside(p,radius);
             }
 
             // Loose lateral guides provide an anatomical bend preference,
@@ -445,14 +464,16 @@ namespace Siltline
             // connected masses and collision, never from a fade into Prone.
             void Guides(Figure f,bool place)
             {
-                origin=f.DisplayPoint;
+                origin=place ? f.DisplayPoint+f.Hit.Away*f.Hit.Overrun :
+                    f.Hit.Lift>0 ? f.Hit.Start : f.DisplayPoint;
                 heading=f.Bearing;
                 float sign=f.Hit.FaceDown ? -1 : 1;
                 yaw=sign*(lean*34+f.Person.Drive*6)*(prone ? .28f : 1)*(1-.85f*f.Hit.Pull);
                 var turn=Quaternion.AngleAxis(yaw,Vector3.up)*heading;
-                if (ground.Wall!=Vector3.zero)
+                var wall=ground.Wall!=Vector3.zero ? ground.Wall : barrierNormal;
+                if (wall!=Vector3.zero)
                 {
-                    var axis=Vector3.Cross(ground.Wall,Vector3.up);
+                    var axis=Vector3.Cross(wall,Vector3.up);
                     if (Vector3.Dot(turn*Vector3.forward,axis)<0) axis=-axis;
                     yaw=Vector3.SignedAngle(heading*Vector3.forward,axis,Vector3.up);
                     turn=Quaternion.LookRotation(axis);
@@ -498,7 +519,7 @@ namespace Siltline
                     m.Radius=radius*scale;
                     m.Goal=centre+(across*side+along*length)*scale;
                     if (!place) return;
-                    m.At=ground.Inside(m.Goal,m.Radius);
+                    m.At=Inside(m.Goal,m.Radius);
                     m.At.y=ground.Support(m.At,m.Radius,out _);
                     m.Previous=m.At;
                 }
@@ -531,18 +552,37 @@ namespace Siltline
                 float height=(mass[Seat].At.y-ground.Floor(mass[Seat].At))/scale;
                 float unload=Mathf.SmoothStep(0,1,(.665f-height)/.5f);
                 float free=1-Mathf.SmoothStep(0,1,(step*Step-.415f)/.31f);
+                bool blast=f.Hit.Lift>0;
+                var shift=Vector3.zero;
+                var lateral=across;
+                if (blast)
+                {
+                    // Advance the lateral guides with the masses. A fixed
+                    // guide pulls a thrown soldier back to the impact point.
+                    float t=Mathf.Min(1,(step+1)*Step/f.Hit.Duration);
+                    var next=f.Hit.Drift(t);
+                    shift=next-drift;
+                    drift=next;
+                    if (t<1) lateral=Quaternion.AngleAxis(f.Hit.Roll(t),mass[Skull].At-mass[Seat].At)*across;
+                    free=1-Mathf.SmoothStep(0,1,(step*Step-f.Hit.Duration+.16f)/.28f);
+                }
                 for (int i=0;i<mass.Length;i++)
                 {
                     ref var m=ref mass[i];
                     var velocity=m.At-m.Previous;
                     bool detached=i==looseRoot || i==looseTip;
+                    if (blast && !detached)
+                    {
+                        m.Goal+=shift;
+                        m.At+=shift;
+                    }
                     float drag=detached ? .994f : .949f;
                     velocity.x*=drag;
                     velocity.z*=drag;
                     velocity.y*=.996f;
                     var drive=detached ? Vector3.zero : m.Goal-m.At;
                     drive.y=0;
-                    if (!detached && !prone && (i==Left+Ankle || i==Right+Ankle) && !m.Released)
+                    if (!blast && !detached && !prone && (i==Left+Ankle || i==Right+Ankle) && !m.Released)
                     {
                         // Peel the heels off separately as the knees buckle.
                         float load=(i==Left+Ankle ? 1 : -1)*f.Person.Bias;
@@ -561,8 +601,8 @@ namespace Siltline
                     Link(Seat,Chest,.271f,.32f);
                     Link(Chest,Skull,.418f,.29f);
                     Link(Left+Shoulder,Right+Shoulder,.446f,.5f);
-                    Side(Left,across);
-                    Side(Right,-across);
+                    Side(Left,lateral);
+                    Side(Right,-lateral);
                     Separate(Left+Knee,Right+Knee,.208f);
                     if (looseRoot>=0) Link(looseRoot,looseTip,PieceLength,.5f);
                     if (looseRoot<0 || !lowerLeg) Separate(Left+Ankle,Right+Ankle,.149f);
@@ -570,7 +610,7 @@ namespace Siltline
                     for (int i=0;i<mass.Length;i++)
                     {
                         ref var m=ref mass[i];
-                        m.At=ground.Inside(m.At,m.Radius);
+                        m.At=Inside(m.At,m.Radius);
                         float floor=ground.Support(m.At,m.Radius,out var normal);
                         if (m.At.y>floor) continue;
                         m.At.y=floor;
@@ -664,7 +704,7 @@ namespace Siltline
             Vector3 Position(int i)
             {
                 ref var m=ref mass[i];
-                var p=ground.Inside(m.At+(m.At-m.Previous)*fraction,m.Radius);
+                var p=Inside(m.At+(m.At-m.Previous)*fraction,m.Radius);
                 p.y=Mathf.Max(p.y,ground.Support(p,m.Radius,out _));
                 return p;
             }
@@ -711,6 +751,18 @@ namespace Siltline
                 }
                 var room=f.LastRoom>=0 ? map.Structures[f.LastRoom] : null;
                 bool changed=ground.Sample(map,f.DisplayPoint,room!=null,f.SampleWeight,room:room,storey:f.LastFloor);
+                if (!stored && h.Lift>0 && room==null && ground.Wall==Vector3.zero)
+                {
+                    // CanLand protects the root. Keep outstretched hands and
+                    // the loose rifle on this side of the first wall or bag.
+                    var from=(live ? h.Start : f.DisplayPoint)+Vector3.up*.48f;
+                    var hit=ShotPath.First(map,from,from+h.Away*(h.Travel+1.18f));
+                    if (hit.Blocked && Mathf.Abs(hit.Normal.y)<.1f)
+                    {
+                        barrier=hit.Point;
+                        barrierNormal=hit.Normal.Ground().normalized.World(0);
+                    }
+                }
                 bool moved=origin!=f.DisplayPoint || heading!=f.Bearing;
                 if (stored && (held || asleep && h.Dead && !changed && !moved && !h.Carried))
                 {
@@ -719,6 +771,7 @@ namespace Siltline
                 }
                 if (h.Carried || saved is Support.Drag or Support.Lift || (stored && (origin-f.DisplayPoint).sqrMagnitude>2))
                 {
+                    barrierNormal=default;
                     Guides(f,true);
                     live=true;
                     step=Last;
@@ -732,7 +785,7 @@ namespace Siltline
                     for (int i=0;i<mass.Length;i++)
                     {
                         ref var m=ref mass[i];
-                        m.At=ground.Inside(m.At,m.Radius);
+                        m.At=Inside(m.At,m.Radius);
                         m.At.y=ground.Support(m.At,m.Radius,out _);
                         m.Previous=m.At;
                     }
@@ -753,6 +806,7 @@ namespace Siltline
                 float clearance=ground.Floor(point+end)-end.y+kitWidth*scale;
                 point.y=Mathf.Max(point.y,clearance);
                 float loose=step>=Last ? 1 : Mathf.SmoothStep(0,1,h.Age/(prone ? .17f : .38f));
+                if (h.Knocked) point=Reach.Glove(bones[10],bones[11]);
                 item.SetPositionAndRotation(point,loose==1 ? rest : Quaternion.Slerp(dropTurn,rest,loose));
                 if (!f.InTransfer) Remember(f);
                 asleep=step>=Last && h.Dead && h.Brace==0 && h.Pull==0 && !f.InTransfer;
@@ -844,11 +898,14 @@ namespace Siltline
                 var head=bones[3];
                 float fall=Mathf.SmoothStep(0,1,h.Progress);
                 float brace=h.Brace*fall;
-                float support=brace*(.036f+.026f*h.Breath);
+                float support=brace*(.11f+.043f*h.Breath);
                 var seat=Position(Seat);
                 var ribs=Position(Chest);
                 var crown=Position(Skull)+Vector3.up*((support+.235f*h.Pull)*scale);
-                hips.SetPositionAndRotation(seat,Quaternion.AngleAxis(yaw*fall*.74f,Vector3.up)*hips.rotation);
+                var pelvisTurn=Quaternion.AngleAxis(yaw*fall*.74f,Vector3.up)*hips.rotation;
+                float tumble=h.Spin==0 ? 0 : h.Roll(h.Progress);
+                if (tumble!=0) pelvisTurn*=Quaternion.AngleAxis(tumble*.83f,Vector3.up);
+                hips.SetPositionAndRotation(seat,pelvisTurn);
 
                 // Roll into the fall, then let the broad side of the pack or
                 // chest take the load. Sample both corners, not just the joint.
@@ -867,6 +924,7 @@ namespace Siltline
                 var back=Vector3.Cross(across,axis);
                 float roll=lean*(19-12*fall)+f.Person.Drive*4+h.Breath*1.35f;
                 if (longPack && !h.FaceDown) roll*=1-.8f*fall;
+                roll+=tumble+brace*h.GuardSide*(h.FaceDown ? -1 : 1)*19;
                 var turn=back.sqrMagnitude>.001f ? Quaternion.AngleAxis(roll,axis)*Quaternion.LookRotation(back,axis) : chest.rotation;
                 turn=Quaternion.Slerp(chest.rotation,turn,Mathf.SmoothStep(0,1,h.Progress*1.75f));
                 float length=(chest.position-spine.position).magnitude;
@@ -878,7 +936,7 @@ namespace Siltline
                 // The diagonal load also extends below the waist. Support both
                 // ends on slopes so the lower corner cannot sink on a roll.
                 if (longPack && !h.FaceDown) pad=Mathf.Max(pad,Edge(-.281f,.46f,.243f));
-                float lift=scale*(h.Breath*.009f+h.Pull*.096f);
+                float lift=scale*(brace*(.042f+.026f*h.Breath)+h.Pull*.096f);
                 ribs.y=Mathf.Max(ribs.y,pad)+lift;
                 float raise=pad+lift-spine.position.y-length*.966f;
                 if (raise>0) hips.position+=Vector3.up*raise;
@@ -930,15 +988,25 @@ namespace Siltline
                 var joint=Position(index+Wrist);
                 var hand=Position(index+Palm);
                 var elbow=Position(index+Elbow);
-                if (h.Brace>0 && side*f.Person.Bias>=0)
+                // A soldier getting back up still has the rifle in the right hand.
+                if (h.Brace>0 && (h.Knocked ? index==Left : side!=h.GuardSide))
                 {
-                    // One arm can take weight while the other remains loose.
-                    var brace=bones[arm].position+along*.255f*scale;
+                    var brace=bones[arm].position+(along*.215f+outwards*.12f)*scale;
                     brace.y=ground.Floor(brace)+scale*.059f;
-                    var pull=(brace-hand)*(h.Brace*.74f);
-                    joint+=pull;
-                    hand+=pull;
-                    elbow+=outwards*(.088f*h.Brace*scale);
+                    joint=Vector3.Lerp(joint,brace-along*(.072f*scale),h.Brace);
+                    hand=Vector3.Lerp(hand,brace,h.Brace);
+                    elbow=Vector3.Lerp(elbow,brace+(outwards*.095f-along*.235f)*scale,h.Brace);
+                }
+                else if (h.Brace>0 && !h.Knocked)
+                {
+                    // Guard the ribs on the back, or draw the hand up beside
+                    // the cheek when the chest is against the ground.
+                    var guard=h.HeadWound || h.FaceDown ?
+                        SkullCenter(bones[3],scale)+outwards*(.214f*scale) :
+                        Vector3.Lerp(links[0].position,bones[1].position,.48f)-bones[1].forward*((ChestDepth(f.Person.Load)+.05f)*scale);
+                    hand=Vector3.Lerp(hand,guard,h.Brace);
+                    joint=Vector3.Lerp(joint,guard+outwards*(.072f*scale),h.Brace);
+                    elbow+=outwards*(.13f*h.Brace*scale);
                 }
                 if (looseRoot==index+Wrist) Upper(bones[arm],bones[arm+1],elbow,.082f);
                 else
@@ -989,6 +1057,12 @@ namespace Siltline
                     Upper(leg.hip,leg.knee,knee,.123f);
                     return;
                 }
+                if (h.Brace>0 && side==h.GuardSide)
+                {
+                    float draw=h.Brace*(.21f+.024f*h.Breath+.04f*h.Twitch)*scale;
+                    ankle+=along*draw;
+                    knee+=(outwards*.73f+(h.FaceDown ? along : Vector3.up))*draw;
+                }
                 var shin=Vector3.ProjectOnPlane(ankle-knee,Vector3.up);
                 float swing=Mathf.Clamp(Vector3.SignedAngle(-along,shin,Vector3.up),-48,48);
                 var angle=Quaternion.AngleAxis((yaw*.26f+swing)*settle,Vector3.up)*
@@ -1037,7 +1111,7 @@ namespace Siltline
                     var a=root.position;
                     var b=middle.position;
                     float length=(b-a).magnitude+(tip-b).magnitude-.0004f;
-                    goal=ground.Inside(goal,endPad*scale);
+                    goal=Inside(goal,endPad*scale);
                     goal.y=Mathf.Max(goal.y,ground.Floor(goal)+endPad*scale);
                     // Limit horizontal reach first: a fully extended leg should
                     // not lift its heel just to keep a requested stride length.
