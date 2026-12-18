@@ -1951,7 +1951,7 @@ namespace Siltline
                     return;
                 }
                 default:
-                    Dirt(point,along,born,shown,shot.Side);
+                    Dirt(point,along,born,shown,shot.Side,shot.ImpactNormal);
                     return;
             }
         }
@@ -1981,7 +1981,8 @@ namespace Siltline
                     else Blast(camera,point,born,size,reach);
                     return;
                 default:
-                    Blast(camera,point,born,size,reach);
+                    var surface=shot.Strike==Strike.Ground && point.y>map.ImpactFloor(point.Ground())+.15f;
+                    Blast(camera,point,born,size,reach,surface ? shot.ImpactNormal : default);
                     return;
             }
         }
@@ -2054,7 +2055,7 @@ namespace Siltline
 
         // A round into the ground: a pock that stays, and where it can be
         // seen a jet of soil, a cloud that hangs and drifts, and clods.
-        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side)
+        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side,Vector3 face)
         {
             if (InRiver(point))
             {
@@ -2070,7 +2071,17 @@ namespace Siltline
             float floor=map.Elevation(spot);
             if (point.y>floor+.15f)
             {
-                if (shown) Cloud(point,Vector3.up-along,born,.46f,.29f,1.3f,2.6f,new Color(.63f,.57f,.44f,.56f));
+                if (!shown) return;
+                // Kick splinters back off the struck surface, including oblique hits.
+                if (face!=Vector3.zero)
+                {
+                    point+=face*.025f;
+                    for (int k=0;k<3;k++)
+                        Clod(point,face*(1.6f+Noise()*1.8f)+Scatter()+Vector3.up,born,floor,
+                            .022f+Noise()*.035f,new Color(.28f,.19f,.11f),tumble:true);
+                }
+                Cloud(point,Vector3.up+(face==Vector3.zero ? -along : face),born,.46f,.2f,.82f,2.6f,
+                    new Color(.63f,.57f,.44f,.56f));
                 return;
             }
             bool hard=map.Bridge(spot);
@@ -2745,6 +2756,10 @@ namespace Siltline
             return p;
         }
 
+        // Tumbling soil has thickness even when its broad face turns edge-on.
+        internal static Vector3 ClodEdge(Vector3 view,Vector3 across,float size,float turn) =>
+            Vector3.Cross(view,across).normalized*(size*(.54f+.24f*Mathf.Abs(turn)));
+
         void Motes(float tick,Vector3 toward,Vector3 right,Vector3 up,float pixel)
         {
             // Clods and sparks stay a pixel or so across however far out the view is.
@@ -2857,11 +2872,9 @@ namespace Siltline
                         }
                         if (m.Kind==Kind.Clump && age<m.Land)
                         {
-                            // A rotating face catches light, then presents a
-                            // narrow edge. Leave the contact pose to the slope.
                             var spin=Turn(m.Turn+age*(8+m.Turn));
-                            var across=u*spin.x+w*spin.y;
-                            var edge=Vector3.Cross(toward,across)*(.19f+.46f*Mathf.Abs(spin.x));
+                            var across=u*spin.x+w*(1.32f*spin.y);
+                            var edge=ClodEdge(toward,across,s,spin.x);
                             var lit=c*(1+.57f*spin.x);
                             lit.a=c.a;
                             QueueBillow(new Billow { Center=p, Across=across, Rise=edge, Low=c, High=lit, Clump=true });

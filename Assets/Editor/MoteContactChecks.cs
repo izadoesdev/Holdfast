@@ -221,6 +221,13 @@ namespace Siltline.Editor
             Check(end.magnitude<.0001f && tilt.magnitude>end.magnitude && tilt.magnitude<.03f &&
                 broad.magnitude>.17f && Mathf.Abs(Vector3.Dot(plume,broad))<.0001f,
                 "a foreshortened jet drew a wide sliver or lost its side profile");
+            for (int i=0;i<16;i++)
+            {
+                var spin=Quaternion.AngleAxis(i*22.5f,Vector3.forward)*Vector3.right;
+                var edge=FieldEffects.ClodEdge(Vector3.forward,spin*.09f,.1f,spin.x);
+                Check(edge.magnitude>.05f && edge.magnitude<.1f && Mathf.Abs(Vector3.Dot(spin,edge))<.0001f,
+                    "a tumbling chunk lost its thickness or skewed across its path");
+            }
             Check(jet.y>early.y && jet.y<high.y && side.y<jet.y &&
                 (side-at).Ground().sqrMagnitude>(jet-at).Ground().sqrMagnitude &&
                 FieldEffects.Wave.Spray(2*Skirmish.Step)>0 && FieldEffects.Wave.Spray(9*Skirmish.Step)==0,
