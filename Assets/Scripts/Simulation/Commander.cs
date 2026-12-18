@@ -1241,8 +1241,8 @@ namespace Siltline
                     {
                         Need(Role.Line,towns.Count);
                         // Muster the smaller crews before the second gun section.
-                        Need(Role.AntiArmor,towns.Count-2);
                         if (reportedContacts.Count==0) Need(Role.Sniper);
+                        Need(Role.AntiArmor,towns.Count-2);
                         Need(Role.Guard,2);
                     }
                     Need(Role.AFV);
@@ -2423,7 +2423,9 @@ namespace Siltline
             float minutes = tick*Skirmish.Step/60;
             bool canStart=assault.Count==0 && tick>=regroupUntil;
             const float pairAt=5,commitAt=12;
-            bool readyPair=own.OpenCountry || minutes>pairAt || lost;
+            // A ready escort lets the first pair leave early while a third squad guards home.
+            bool readyPair=own.OpenCountry || minutes>pairAt || lost ||
+                armour.Count>0 && defender!=null && available.Count>0;
             if (canStart && holder!=null && !danger.HasValue && readyPair)
             {
                 // Open districts can send the first pair from a quiet base

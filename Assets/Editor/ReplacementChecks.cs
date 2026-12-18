@@ -210,7 +210,8 @@ namespace Siltline.Editor
                 var old=lost[i];
                 var next=s.People[1];
                 Require(next!=old && next.Key!=old.Key && next.Name!=old.Name && next.Experience==0 &&
-                    next.Health==Condition.Fit && old.Health==Condition.Dead,"Reused a dead identity");
+                    next.Health==Condition.Fit && old.Health==Condition.Dead,
+                    $"{f.Faction} at {game.Ticks}, due {s.ReplacementDue}, {old.Key}/{old.Name} {old.Health} to {next.Key}/{next.Name} {next.Health}, XP {next.Experience}, {s.Position}");
                 Require(game.People.Count==count && game.People[old.Key]==next && s.People.Length==6 &&
                     g.People[1].Key==next.Key && g.Present==6 && g.Dead==0,"World or radio roster out of sync");
                 Require(desk.Fatalities==1 && g.Fallen.Count==1 && g.Fallen[0].Name==old.Name &&

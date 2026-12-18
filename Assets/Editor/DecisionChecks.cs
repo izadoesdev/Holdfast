@@ -2713,7 +2713,8 @@ namespace Siltline.Editor
             own.Works.Clear();
             ai.Think(desk,tick);
             Require(ai.Orders.Exists(d=>d.Kind==Directive.Build && d.Type==Works.Bunkhouse) &&
-                !ai.Orders.Exists(d=>d.Kind==Directive.Recruit),"Service growth exceeded capacity");
+                !ai.Orders.Exists(d=>d.Kind==Directive.Recruit),
+                $"Service growth at {own.Count}+{own.Reserved}/{own.Slots}: "+string.Join(", ",ai.Orders.ConvertAll(d=>d.Reason)));
             own.Count=desk.Units.Count;
             ai.Think(desk,tick+300);
             Require(!Wants(Role.Ambulance),"Expired reports or finished work triggered support");
