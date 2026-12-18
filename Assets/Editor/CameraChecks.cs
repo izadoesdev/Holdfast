@@ -171,6 +171,17 @@ namespace Siltline.Editor
             levels.Apply(lens,1,false,false);
             Require(lens.cullingMask==far,"map jump inherited detail from the previous location");
             lens.cullingMask=original;
+
+            float Coverage(float size)
+            {
+                rig.Frame(Middle,2*size);
+                return Landscape.ShadowCoverage(lens.orthographicSize);
+            }
+            // Reverse the same zoom step that used to switch off the whole market.
+            float closeShadow=Coverage(30), midway=Coverage(34), edge=Coverage(37.89f);
+            Require(closeShadow==1 && midway>edge && midway<closeShadow && edge>0 && edge<.001f &&
+                Coverage(38.60f)==0 && Coverage(37.89f)==edge && Coverage(34)==midway && Coverage(30)==closeShadow,
+                "market shadows popped or changed coverage on zoom reversal");
         }
 
         static void Approach(FieldCamera rig)
@@ -206,6 +217,9 @@ namespace Siltline.Editor
             var roots=new List<Matrix4x4>();
             foreach (var p in layout.props)
             {
+                if (p.model=="Landmark" && seen.Add((p.model,p.variety)))
+                    Require(new Landscape.Kind(p).Material.FindPass("ShadowCaster")>=0,
+                        $"{p.variety} lost the shared scenery shadow pass");
                 if (p.model=="Brush" && seen.Add((p.model,p.variety)))
                 {
                     var bush=new Landscape.Kind(p);
@@ -217,7 +231,8 @@ namespace Siltline.Editor
                 roots.Add(Matrix4x4.TRS(p.Point.World(0),Quaternion.Euler(0,p.yaw,0),Vector3.one*p.size));
                 if (!seen.Add((p.model,p.variety))) continue;
                 var tree=new Landscape.Kind(p);
-                Require(tree.Tree && tree.InRange(widest/.6f) && tree.Far && tree.Crown,
+                Require(tree.Tree && tree.InRange(widest/.6f) && tree.Far && tree.Crown &&
+                    tree.Material.FindPass("ShadowCaster")>=0,
                     $"{layout.Name} loses {p.model} {p.variety} in overview");
                 var crown=tree.Crown;
                 Require(crown.GetIndexCount(0)*3<tree.Far.GetIndexCount(0) &&
