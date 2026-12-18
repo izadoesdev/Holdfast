@@ -2719,9 +2719,12 @@ namespace Siltline
             var game=field.Game;
             if (!field.Paused) field.Act(Action.Pause);
             hud.SetCollapsed(false); // Exercise fog changes on the minimap.
-            var site=game.Prebuild(game.Rival,Works.ForwardBase);
-            Require(site!=null && !site.Seen ? null : "Expected an undiscovered second base");
-            int index=game.Rival.Sites.IndexOf(site);
+            // The known enemy HQ would keep a nearby plot contested throughout the test.
+            var plot=game.OpenField(Vector2.right,p=>p.x>game.Map.Size.Center.x && !game.Map.OnRoad(p),district:true);
+            int index=game.Rival.Sites.Count;
+            game.Complete(new Assignment { Type=Works.ForwardBase, Side=game.Rival.Side, Start=plot, End=plot, Yaw=180 });
+            var site=game.Rival.Sites[index];
+            Require(!site.Seen ? null : "Expected an undiscovered second base");
             var scout=game.StageCheck(-1,Role.Line,site.Position+Vector2.right*10).Leader;
             field.Rig.Frame((site.Position+scout.Position)*.5f,18);
             var state=game.StateHash();
@@ -2795,7 +2798,7 @@ namespace Siltline
                 byte zone=hud.ZoneAt(scout.Position);
                 Require(hud.GroundOpacity==0 && zone==(pass==1 ? 3 : 1) &&
                     !field.View.InSight.Contains(scout.Key) && !field.Picture.ContainsKey(scout.Key) &&
-                    !site.Seen && field.View.DisplayedAlpha(scout.Key,out _)==0 ?
+                    !site.Seen && !hud.HasPanelControl(Action.Enemy,index) && field.View.DisplayedAlpha(scout.Key,out _)==0 ?
                     null : $"{name} zone {zone} exposed an unseen patrol or lost the frontier");
                 Save(lens,target,name,inspect:pixels=>
                 {
