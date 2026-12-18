@@ -209,6 +209,12 @@ namespace Siltline
         bool OnPad => (Position-home).sqrMagnitude<=DockReach*DockReach;
         internal bool AtHome => State==Freight.Loading && OnPad;
 
+        internal void BackOut(Vector2 back)
+        {
+            route.Insert(cursor,back);
+            UpdateRoad();
+        }
+
         internal void PullOver(Vector2 turn,Vector2 shoulder,Vector2 rejoin)
         {
             route.Insert(cursor,rejoin);
@@ -431,8 +437,9 @@ namespace Siltline
         }
 
         const float CruiseSpeed=VehicleLibrary.ConvoySpeed;
-        float ServiceBrake => VehicleLibrary.TruckBrake(Payload);
-        const int TurnBackTicks=30*Production.TicksPerSecond;
+        internal (List<Vector2> path,int start) StreetPath => (route,cursor);
+        internal float ServiceBrake => VehicleLibrary.TruckBrake(Payload);
+        const int TurnBackTicks=20*Production.TicksPerSecond;
         const int retryAfter=5*Production.TicksPerSecond;
         float bestRemaining;
         Vector2 progressBay;
@@ -537,8 +544,8 @@ namespace Siltline
                 }
             }
             // Held still by someone down in the road with no way round, or by
-            // anything for half a minute: turn back rather than wait for ever
-            // and hold up everyone behind.
+            // anything for twenty seconds: turn back before holding up
+            // everyone behind.
             if (outbound && State==Freight.Outbound &&
                 (exhausted || Driver.Still>=240 && Driver.HeldBy is { Mobile: false } || Driver.Still>=TurnBackTicks || DeliveryDelayed()))
                 TurnBack(map.Routes);

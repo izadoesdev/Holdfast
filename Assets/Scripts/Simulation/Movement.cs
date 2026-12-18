@@ -198,7 +198,7 @@ namespace Siltline
 
     // A shared snapshot for both kinds of driver. Decisions use the intended
     // leg, which can differ from the hull heading while backing up.
-    internal sealed class RoadUser
+    internal sealed partial class RoadUser
     {
         internal Vector2 At, Forward, Facing, Target;
         internal bool Moving;
@@ -220,6 +220,7 @@ namespace Siltline
         Vector2 shoulder, lane, turn;
         int retry, yieldUntil, passAfter, divergingSince, askedAt=-1000;
         internal bool Waiting;
+        bool streetYield;
         internal int Still;
         // What stopped this driver last tick, for the checks: someone in the
         // lane ahead, or the road user it is braking behind.
@@ -260,6 +261,7 @@ namespace Siltline
             vehicle=person;
             truck=run;
             Side=person?.Team.Side ?? 0;
+            PersistentId=person?.Key ?? -1;
             HalfLength=Chassis==Role.Hauler ? 4.2f : 2.9f;
         }
 
@@ -402,7 +404,10 @@ namespace Siltline
                 obstructedAt=-1;
                 laneBody=OtherBody=null;
             }
-            if (!moving || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
+            // A failed route or a change of gear can drop Moving for one or
+            // more ticks. Only actual progress or ending the job clears its age.
+            bool pending=moving || (vehicle!=null ? vehicle.Stalled : truck.State is Freight.Blocked or Freight.Outbound or Freight.Homebound);
+            if (!pending || Wreck || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
             else ++Still;
             At=at;
             eyeAt=float.NaN;
@@ -475,10 +480,23 @@ namespace Siltline
             bool backing=Vector2.Dot(delta,Facing)<0;
             if (backing && (pedestrian || Vector2.Dot(Forward,Facing)>=0)) return start;
             var escape=Facing*(backing ? radius : -radius);
-            if (roads.Cruise(start,start+escape,Travel.Wheel)) return start+escape;
+            if (CanReverse(roads,start,start+escape)) return start+escape;
             // A narrow yard can still fit a short stroke.
             var shortStep=start+escape*.5f;
-            return roads.Cruise(start,shortStep,Travel.Wheel) ? shortStep : start;
+            return CanReverse(roads,start,shortStep) ? shortStep : start;
+        }
+
+        bool CanReverse(Routes roads,Vector2 from,Vector2 to)
+        {
+            if (!roads.Cruise(from,to,Travel.Wheel)) return false;
+            var half=Routes.Sweep(Chassis,Facing,to-from);
+            var middle=(from+to)*.5f;
+            foreach (var other in roads.Traffic)
+                if (other!=this && Routes.Gap(half,Facing,Routes.WreckSize(other.Chassis),other.Facing,
+                    middle-other.At)<=0) return false;
+            foreach (var owner in roads.Streets)
+                if (owner!=this && owner.StreetBlocks(middle,Facing,half)) return false;
+            return true;
         }
 
         internal bool AvoidBody(Routes roads,Vector2 at,int tick)
@@ -521,6 +539,7 @@ namespace Siltline
             }
             failedYield=justPassed=null;
             lane=Forward;
+            streetYield=false;
             YieldingTo=other;
             yieldUntil=tick+400;
             divergingSince=0;
@@ -547,7 +566,7 @@ namespace Siltline
                 else if (waiting.divergingSince==0) waiting.divergingSince=tick;
                 if (!passing.Moving || tick>=waiting.yieldUntil || Vector2.Dot(passing.At-waiting.shoulder,waiting.lane)<-7 ||
                     (clear && tick-waiting.divergingSince>=20) ||
-                    (passing.At-waiting.At).sqrMagnitude>2500)
+                    !waiting.streetYield && (passing.At-waiting.At).sqrMagnitude>2500)
                 {
                     waiting.YieldingTo=null;
                     if (waiting.truck!=null) waiting.justPassed=passing;
@@ -605,8 +624,8 @@ namespace Siltline
                 if (tick>=passAfter && tick>=other.passAfter && alignment<-.78f && distance<289 &&
                     Mathf.Abs(Vector2.Dot(d,Vector2.Perpendicular(Forward)))<3.6f)
                 {
-                    if (other.Yield(roads,this,tick)) { Pace=0; return; }
-                    if (Yield(roads,other,tick)) { other.Pace=0; return; }
+                    if (!other.OwnsStreet && other.Yield(roads,this,tick)) { Pace=0; return; }
+                    if (!OwnsStreet && Yield(roads,other,tick)) { other.Pace=0; return; }
                 }
                 // At a junction the first driver in the conflict zone clears
                 // it. Ties use the stable vehicle/site iteration order.
@@ -723,6 +742,7 @@ namespace Siltline
             return helper!=null && helper.Duty is Duty.Assisting or Duty.Carrying ? visible.IndexOf(helper) : -1;
         }
 
+        int nextFreightId;
         void PrepareMotion()
         {
             bool terrainChanged=lastTerrain!=Map.Routes.Revision;
@@ -760,6 +780,7 @@ namespace Siltline
                     if (site.Run is { } run && !site.Lost && (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)))
                     {
                         run.Driver.Side=f.Side;
+                        if (run.Driver.PersistentId<0) run.Driver.PersistentId=nextFreightId++;
                         run.Driver.Begin(run.Position,run.Facing,run.Moving && !f.Sites[0].Lost,run.RoadTarget,1,Map);
                         traffic.Add(run.Driver);
                         if (run.Wrecked) wrecks.Add(run.Driver);
@@ -2161,7 +2182,7 @@ namespace Siltline
 
             // An agreed stop is not a failed route. Keep the wheel still and
             // don't discard the shoulder leg while waiting for a long pass.
-            if (mode==Travel.Wheel && Driver?.Waiting==true)
+            if (mode==Travel.Wheel && Driver?.Waiting==true && Driver.Still<400)
             {
                 Velocity=Vector2.zero;
                 Turn*=.79f;
@@ -2251,7 +2272,8 @@ namespace Siltline
                 RestUntil=Mathf.Max(RestUntil,tick+50);
                 return;
             }
-            if (confined>=400 && (Duty==Duty.Moving || Duty==Duty.Returning))
+            if ((confined>=400 || mode==Travel.Wheel && Driver is { Still:400 }) &&
+                (Duty==Duty.Moving || Duty==Duty.Returning))
             {
                 steps.Clear();
                 heldDuty=Duty;
@@ -2536,6 +2558,13 @@ namespace Siltline
         internal bool Crosses(RoadUser wreck) => Walking && wreck.AcrossLane(Position,steps,cursor,Sight);
         internal Vector2 RoadTarget => !Walking ? Position : reversePoint==steps[cursor] ? steps[cursor] :
             RoadUser.LaneTarget(Position,steps,cursor);
+        internal void BackOut(Vector2 back)
+        {
+            if (Tracked) reversePoint=back;
+            steps.Insert(cursor,back);
+            tailCursor=-1;
+        }
+
         internal void PullOver(Vector2 turn,Vector2 shoulder,Vector2 rejoin)
         {
             steps.Insert(cursor,rejoin);
@@ -2631,7 +2660,8 @@ namespace Siltline
         internal float Rack => wheels.Rack;
         bool Tracked => Team.Vehicle?.Tracked==true;
         internal float Payload => Team.Role==Role.Hauler ? Mathf.Clamp01((float)Team.Reserve/Team.Capacity) : 0;
-        float ServiceBrake => Tracked ? VehicleLibrary.TrackBrake : Team.Role==Role.Hauler ? VehicleLibrary.TruckBrake(Payload) : VehicleLibrary.WheelBrake;
+        internal (System.Collections.Generic.List<Vector2> path,int start) StreetPath => (steps,cursor);
+        internal float ServiceBrake => Tracked ? VehicleLibrary.TrackBrake : Team.Role==Role.Hauler ? VehicleLibrary.TruckBrake(Payload) : VehicleLibrary.WheelBrake;
 
         internal Vector2 BrakePoint(Routes nav)
         {

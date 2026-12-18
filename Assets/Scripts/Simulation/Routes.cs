@@ -52,6 +52,8 @@ namespace Siltline
             blocked=new byte[count];
             fixedMask=new byte[count];
             checkPassage=new bool[Blocks];
+            narrow=new ulong[Blocks];
+            narrowRevision=new int[Blocks];
             walls=new List<(Vector2,Vector2)>[Blocks];
             trunks=new ushort[count];
             obstacles=new ushort[count];
@@ -121,6 +123,43 @@ namespace Siltline
             int top=Mathf.Min(Height-1,y+PassageReach)/Side;
             for (int j=Mathf.Max(0,y-PassageReach)/Side;j<=top;j++)
             for (int i=left;i<=right;i++) checkPassage[j*Across+i]=true;
+        }
+
+        // Wheel centres already have wall clearance baked in. Fewer than four
+        // metres between centres leaves no space for two passing vehicles.
+        readonly ulong[] narrow;
+        readonly int[] narrowRevision;
+        internal bool SingleTrack(Vector2 p)
+        {
+            if (!Size.Inside(p)) return false;
+            int cell=Cell(p), block=BlockOf(cell);
+            int stamp=RevisionOf(Travel.Wheel)+1;
+            if (narrowRevision[block]!=stamp)
+            {
+                int x0=block%Across*Side, y0=block/Across*Side;
+                ulong mask=0;
+                for (int y=0;y<Side;y++)
+                for (int x=0;x<Side;x++)
+                {
+                    int at=(y+y0)*Width+x+x0;
+                    if ((blocked[at]&(int)Travel.Wheel)!=0) continue;
+                    if (Pinched(at,1,x+x0,Width) || Pinched(at,Width,y+y0,Height))
+                        mask|=1UL<<(y*Side+x);
+                }
+                narrow[block]=mask;
+                narrowRevision[block]=stamp;
+            }
+            return (narrow[block] & (1UL<<((int)p.y%Side*Side+(int)p.x%Side)))!=0;
+        }
+
+        bool Pinched(int cell,int stride,int coordinate,int length)
+        {
+            int width=1;
+            for (int i=1;i<=coordinate && (blocked[cell-i*stride]&(int)Travel.Wheel)==0;i++)
+                if (++width>4) return false;
+            for (int i=1;i<length-coordinate && (blocked[cell+i*stride]&(int)Travel.Wheel)==0;i++)
+                if (++width>4) return false;
+            return true;
         }
 
         internal bool ClearStrideArea(Vector2 at) => Size.Inside(at,PassageReach) &&
@@ -731,6 +770,23 @@ namespace Siltline
             WreckSize(role)+.5f*new Vector2(Mathf.Abs(Vector2.Dot(axis,leg)),
                 Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(axis),leg)));
 
+        internal readonly struct Strip
+        {
+            internal readonly Vector2 Center, Axis, Half;
+
+            internal Strip(Vector2 from,Vector2 to,float width,float end=0)
+            {
+                Center=(from+to)*.5f;
+                float length=Vector2.Distance(from,to);
+                Axis=length>.001f ? (to-from)/length : Vector2.right;
+                Half=new Vector2(length*.5f+end,width);
+            }
+
+            internal bool Touches(Vector2 at,Vector2 facing,Vector2 half) =>
+                Gap(Half,Axis,half,facing,Center-at)<=0;
+            internal bool Touches(Strip other) => Touches(other.Center,other.Axis,other.Half);
+        }
+
         // Signed separation along the best of the four hull axes. A
         // negative gap also tells an already trapped driver which way is out.
         internal static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta)
@@ -745,6 +801,7 @@ namespace Siltline
         internal static bool Overlap(Role a,Vector2 at,Vector2 heading,Role b,Vector2 center,Vector2 direction) =>
             (at-center).sqrMagnitude<=100 && Gap(WreckSize(a),heading,WreckSize(b),direction,at-center)<=0;
 
+        internal readonly List<RoadUser> Streets=new(16);
         internal readonly List<RoadUser> Wrecks=new();
         internal readonly List<RoadUser> Traffic=new();
 
@@ -759,7 +816,17 @@ namespace Siltline
         // tight pivoting and a loss that happens after a road was chosen.
         internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading)
         {
-            if (Wrecks.Count==0 || driver==null) return true;
+            if (driver==null) return true;
+            foreach (var owner in Streets)
+            {
+                if (owner==driver) continue;
+                var half=WreckSize(driver.Chassis);
+                if (owner.StreetBlocks(to,heading,half) && !owner.StreetBlocks(from,facing,half))
+                {
+                    driver.Behind=owner;
+                    return false;
+                }
+            }
             foreach (var wreck in Wrecks)
             {
                 if (driver==wreck || (to-wreck.At).sqrMagnitude>100) continue;

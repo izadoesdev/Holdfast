@@ -24,6 +24,7 @@ namespace Siltline.Editor
             HullPileup();
             NarrowGate();
             NarrowLane();
+            StreetPriority();
             InterruptedRoute();
             CornerSteps();
             PinchedWalker();
@@ -284,6 +285,55 @@ namespace Siltline.Editor
             }
             if (walker.TravelPending || walker.Position!=goal)
                 throw new InvalidOperationException("Walker stopped at the open gate: "+walker.Trace(nav));
+        }
+
+        static void StreetPriority()
+        {
+            var roads=new Routes();
+            var grid=new RoadGrid(roads.Size);
+            for (int x=-16;x<=16;x++)
+            for (int side=-1;side<=1;side+=2)
+                roads.Scenery(Center+new Vector2(x,side*2),0,Travel.Wheel,false);
+            var left=Center-Vector2.right*31;
+            var right=Center+Vector2.right*31;
+            var a=new SupplyRun(left).Driver;
+            var b=new SupplyRun(right).Driver;
+            a.PersistentId=2;
+            b.PersistentId=4;
+            roads.Traffic.Add(b);
+            roads.Traffic.Add(a);
+            void Approach(int tick,Vector2 at)
+            {
+                a.Begin(at,Vector2.right,true,right,1);
+                b.Begin(right,Vector2.left,true,left,1);
+                grid.ReserveStreets(roads,tick);
+            }
+            Approach(1,left);
+            if (!a.OwnsStreet || b.OwnsStreet || b.Pace>=1)
+                throw new InvalidOperationException("Street arbitration followed snapshot order");
+            roads.Traffic.Reverse();
+            Approach(2,Center);
+            a.Begin(Center+Vector2.right*19,Vector2.right,false,right,1);
+            grid.ReserveStreets(roads,3);
+            if (!a.OwnsStreet || b.OwnsStreet)
+                throw new InvalidOperationException("Released a street with the rear still inside");
+            a.Begin(right+Vector2.up*12,Vector2.right,false,right,1);
+            grid.ReserveStreets(roads,4);
+            if (a.OwnsStreet || !b.OwnsStreet)
+                throw new InvalidOperationException("Street did not reopen after physical exit");
+            var obstacle=new SupplyRun(Center-Vector2.right*22).Driver;
+            obstacle.Begin(Center-Vector2.right*22,Vector2.left,false,left,1);
+            roads.Traffic.Add(obstacle);
+            b.Begin(right,Vector2.left,false,right,1);
+            grid.ReserveStreets(roads,5);
+            b.Begin(right,Vector2.left,true,left,1);
+            grid.ReserveStreets(roads,6);
+            if (b.OwnsStreet) throw new InvalidOperationException("Reserved a street with a blocked exit");
+            for (int x=-16;x<=16;x++)
+                roads.Scenery(Center+new Vector2(x,2),0,Travel.Wheel,true);
+            grid.ReserveStreets(roads,7);
+            if (roads.SingleTrack(Center) || b.OwnsStreet)
+                throw new InvalidOperationException("Reopened wheel ground retained a street request");
         }
 
         static void NarrowLane()
