@@ -91,10 +91,11 @@ namespace Siltline
                 bool hired=Station.Courier!=null;
                 var price=Game.RunnerQuote(Station);
                 string capacity=Phrase("{0} supplies per trip · No unit slot",Skirmish.RunnerLoad);
-                string trip=RunnerStatus(Station);
-                StationRow(row,"Runner",hired?Action.Block:Action.HireRunner,0,
+                string title=hired?Join("Runner   ",Pair(Station.RunnerCarry,Skirmish.RunnerLoad)," carried · ",
+                    Phrase("{0} delivered",Station.RunnerStores)):"Runner";
+                StationRow(row,title,hired?Action.Block:Action.HireRunner,0,
                     hired || price.Success ? Join(capacity,Phrase(". Uses trenches to reach stocked bases within {0} m.",Skirmish.RunnerReach)) : price.Error,
-                    runner.Cost,hired?0:runner.Personnel,hired?trip??"Ready at the outpost":price.Error??capacity,
+                    runner.Cost,hired?0:runner.Personnel,hired?RunnerStatus(Station)??"Ready at the outpost":price.Error??capacity,
                     hired?"Hired":"Hire",hired || price.Success,hired?Game.OwnGroups[Station.Courier.Team.Id]:null,price.Missing);
                 row.y+=pitch;
                 foreach (var role in Skirmish.WatchRoles)
@@ -148,6 +149,7 @@ namespace Siltline
                 return (report.State,report.Waiting?amber:calm);
             }
             if (stop.Covered) return (stop.Inbound>0?"Supplies inbound":"Truck at pickup",calm);
+            if (Station.Runners.fetching>0 && Station.Courier?.ErrandTo!=null) return ("Runner dispatched",calm);
             return stop.Missing==0 ? ("Stocked",calm) : ("Waiting",amber);
         }
 
@@ -185,7 +187,7 @@ namespace Siltline
             }
             else
             {
-                string incoming=ServiceText(stop);
+                string incoming=ServiceText(stop,includeRunner:false);
                 if (stop.Road is { State:Freight.Unloading } road && stop.Inbound>0)
                     incoming=Join(Phrase("+{0} · unloading  ",stop.Inbound),Minutes(Mathf.CeilToInt(road.HandlingLeft)));
                 else if (stop.Inbound>0 && (stop.Service!=null || stop.Road?.State==Freight.Loading))

@@ -339,18 +339,21 @@ cancel the last matching order at that base. At your main FOB, a
 At an **outpost**, choose **Runner** to hire a dedicated courier for
 25 supplies and one person. The runner uses no unit slot and leaves
 your garrison on duty. Each trip brings back up to 60 stores from a
-stocked FOB or depot within 260 m. The runner uses connected trenches
-where practical, including on the way back. A lost pack never reaches
-the post. Hire a new runner there if the first one dies.
+stocked FOB or depot within 260 m. The runner weighs the walk against
+the available load and uses connected trenches in both directions.
+Small top-ups wait until a pack is needed. Low stock and urgent reports
+send the runner sooner. The runner row shows the current pack and the
+total delivered by runners to this post. **Find** shows the last reported position.
+A lost pack never reaches the post. Hire a replacement if the runner dies.
 
 Click a team at the outpost to request it. The post will order
 replacements at full cost until you cancel the request. **Find** shows
 you where the team is. Choose **Supply** to see the site on the map.
 
-**Keep soldiers supplied.** The outer ring marks where each soldier
+**Keep soldiers supplied.** The solid outer ring marks where each soldier
 can refill from a friendly FOB, depot or outpost, up to 35 m away.
 The squad leader can be farther away. Empty weapons get the first
-rounds. Bring vehicles or the squad leader inside 20 m to refill
+rounds. Bring vehicles or the squad leader inside the dashed 20 m ring to refill
 vehicles or shared reserves. Parked trucks leave one eighth of a forward
 site's target stock for the troops. When local demand drains the shelf
 to a quarter or empties it, the site requests supplies over the radio.

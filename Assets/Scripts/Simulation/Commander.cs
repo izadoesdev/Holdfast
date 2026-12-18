@@ -1118,7 +1118,9 @@ namespace Siltline
                 foreach (var g in desk.Units)
                 {
                     var rank=(g.Present,exposure);
-                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Pending || !CanRelieve(g,now) ||
+                    // A full squad already in a house won't trade it for a three-person pit.
+                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Garrison>=0 && g.Present>3 ||
+                        g.Pending || !CanRelieve(g,now) ||
                         NeedsRest(g) || g.Posted && !ReportedTask(g,out _)) continue;
                     int post=OnPost(g,town,now);
                     if (post<0) continue;
@@ -1212,16 +1214,11 @@ namespace Siltline
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             if (canOrder)
             {
-                // Replace exposed crews only once the reported armour has an answer.
-                if (sawArmor>0)
-                {
-                    // A launcher across the map cannot protect a threatened construction crew.
-                    bool covered=false;
-                    if (reportedTown>=0 && townMatch)
-                        foreach (var g in desk.Units)
-                            if (LauncherReady(g) && towns[reportedTown].Contains(g.Position)) { covered=true; break; }
-                    Need(Role.AntiArmor,townMatch && reportedTown>=0 && !covered ? 2 : 1);
-                }
+                // Once a launcher has deployed, back it with armour. Repeatedly
+                // replacing the team on the same exposed approach spends the tank budget.
+                if (townMatch && reportedVehicle is { Still:true } && own.Serials[(int)Role.AntiArmor]>0)
+                    Need(Role.Tank);
+                if (sawArmor>0) Need(Role.AntiArmor);
                 if (own.Serials[(int)Role.Mole]>0) Need(Role.Mole);
                 // The first truck staffs a full squad. Preserve the next loads
                 // for three pairs of sections on a five-town map before buying vehicles.
@@ -1230,6 +1227,8 @@ namespace Siltline
                 Need(Role.Guard);
                 if (townMatch)
                 {
+                    // On a quiet front a light team can leave a delivery earlier.
+                    if (reportedContacts.Count==0 && posts<towns.Count) Need(Role.AntiArmor,2);
                     if (posts<=towns.Count) Need(Role.Line,line+1);
                     // On a quiet map get the last pair walking before spending a delivery on the relay.
                     if (sawArmor>0 || reportedContacts.Count>0) Need(Role.AFV);
@@ -1241,11 +1240,9 @@ namespace Siltline
                     if (posts<towns.Count*Town.RequiredBlocks)
                     {
                         Need(Role.Line,towns.Count);
-                        // Use three-person crews for the last open blocks. A
-                        // two-person marksman team loses its vote on one injury.
-                        Need(Role.AntiArmor,2);
+                        // Muster the smaller crews before the second gun section.
+                        Need(Role.AntiArmor,towns.Count-2);
                         Need(Role.Guard,2);
-                        Need(Role.AntiArmor,towns.Count-guard);
                     }
                     Need(Role.AFV);
                     Need(Role.IFV);
@@ -1274,6 +1271,8 @@ namespace Siltline
             if (needsPost)
                 foreach (var w in own.Works)
                     if (w.Type==PostType && (w.Start-objective).sqrMagnitude<25*25) { needsPost=false; break; }
+            bool holdForBase=townMatch && !Ready(Works.ForwardBase) && reportedContacts.Count==0;
+            bool needSlots=full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots;
             bool room=own.Works.Count<2, retry=tick>=retryConstruction && room && (!own.OpenCountry || !saveForUnit);
             bool due=NextBuild(minutes,out var next,out var at,out int flag);
             int budget=due ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;
@@ -1286,9 +1285,9 @@ namespace Siltline
                 placingPost=true;
                 Orders.Add(BuildOrder(PostType,objective+side*7));
             }
-            // Book room before the last pair fills the roster. The machine must still drive there.
-            else if (room && !build && !needsPost && Refit(reserve,casualties,
-                full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots)) { }
+            // One early bunkhouse makes room while the excavator moves forward.
+            else if (room && !build && !needsPost && (!holdForBase || casualties>0 || needSlots && !Ready(Works.Bunkhouse)) &&
+                Refit(reserve,casualties,needSlots)) { }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
             {
@@ -1296,7 +1295,8 @@ namespace Siltline
                 Orders.Add(Direction.Build(Works.Clinic,home+side*16,facing));
             }
             else if (retry && !own.OpenCountry && Rebuild()) { }
-            else if (retry && !needsPost && (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
+            else if (retry && !needsPost && (!holdForBase || !Ready(Works.Bunkhouse)) &&
+                (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
             // A gun pit costs no recruits. Keep the next unit's full price
             // aside even when its personnel are still on the next truck.
@@ -1345,7 +1345,7 @@ namespace Siltline
             }
             if (casualties>=2 && medic<1) Offer(Role.Medic,135);
             if (fieldPatients>=3 && medic==1) Offer(Role.Medic,128);
-            if (atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,townMatch?145:125-18*atTeams);
+            if (reserve!=Role.Tank && atTeams<Mathf.Min(2,(sawArmor+1)/2)) Offer(Role.AntiArmor,townMatch?145:125-18*atTeams);
             if (reserve.HasValue)
             {
                 Offer(reserve.Value,121);
@@ -1530,11 +1530,11 @@ namespace Siltline
         // the commander 2.7 ms in one decision.
         const float Planning = .5f;
 
-        float FlankCover(Vector2 threat,Vector2 at,Structure house=null,int window=-1)
+        float FlankCover(Vector2 threat,Vector2 at,Structure house=null,int window=-1,bool armour=false)
         {
             bool visible=house!=null
                 ? Look.Through(map,house,window,at,Skirmish.BodyHeight(map,at,true,Stance.Stand),planning:Planning)
-                : map==null || map.ClearView(threat,1.6f,at,1.4f,Planning);
+                : map==null || map.ClearView(threat,armour ? 2.24f : 1.6f,at,1.4f,Planning);
             return (visible ? 0 : 2)+(map!=null && map.Sheltered(at) ? 1 : 0);
         }
 

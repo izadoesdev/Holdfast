@@ -73,6 +73,7 @@ namespace Siltline
     {
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
         internal bool CounterGround(Vector2 screen) => OnField(ToHud(screen));
+        internal Vector2 StationCenter => new Vector2(stationPanel.center.x,h-stationPanel.center.y)*Scale;
 
         internal bool ShowsPauseHighlights(Action pointed)
         {
@@ -1493,7 +1494,7 @@ namespace Siltline
 
             IEnumerable CheckOutpost(UnityEngine.InputSystem.Mouse mouse,Force f,Site post)
             {
-                int infantry=f.Count;
+                int infantry=game.Groups.Count;
                 field.Rig.Inspect(post.Position,false);
                 for (int i=0;i<45;i++) yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
@@ -1511,7 +1512,7 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"OutpostOrders");
-                bool Arrived() => f.Count>infantry && game.Sections(1)[infantry].Role==Role.Line &&
+                bool Arrived() => game.Groups.Count>infantry && game.Sections(1)[infantry].Role==Role.Line &&
                     System.Array.Exists(post.Host.Holders,p=>p!=null && p.Inside && p.Team==game.Sections(1)[infantry]);
                 for (int i=0;i<2200 && !Arrived();i++) game.Tick();
                 Require(Arrived() && f.Queue.Count==0 ? null : "The requested infantry never entered the outpost");
@@ -1533,6 +1534,17 @@ namespace Siltline
                 for (int i=0;i<4;i++) yield return null;
                 Require(hud.HasPanelControl(Action.LocateTeam,post.Courier.Team.Id) ? null : "No way to locate the runner");
                 Save(lens,target,"OutpostRunners");
+                for (int i=0;i<90*Production.TicksPerSecond && post.RunnerCarry==0;i++) game.Tick();
+                int pack=post.RunnerCarry;
+                Require(pack==Skirmish.RunnerLoad && post.RunnerStores==0 ? null :
+                    $"Runner pickup {pack}, delivered {post.RunnerStores}, stock {post.Ammo}, state {post.Runners}");
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"RunnerLoaded");
+                for (int i=0;i<90*Production.TicksPerSecond && post.RunnerStores==0;i++) game.Tick();
+                Require(post.RunnerStores==pack && post.RunnerCarry==0 && f.Count==active ? null :
+                    $"Runner delivered {post.RunnerStores}/{pack}, carrying {post.RunnerCarry}, units {f.Count}/{active}");
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"RunnerDelivered");
                 foreach (var role in new[]{Role.Medic,Role.Mortar})
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
@@ -1560,17 +1572,19 @@ namespace Siltline
                 foreach (var step in CheckRecruitment(mouse,f)) yield return step;
                 var starter=game.Groups[2];
                 foreach (var step in CheckTruckOrders(mouse,f,starter)) yield return step;
-                int firstArrival=f.Count;
+                int firstArrival=game.Groups.Count;
                 foreach (var role in new[]{Role.Sniper,Role.Hauler})
                 {
-                    int before=f.Count;
-                    for (int i=0;i<1200 && f.Count==before;i++) game.Tick();
-                    Require(f.Count==before+1 ? null : "No arrival for "+role);
+                    int before=game.Groups.Count;
+                    var arrival=f.Queue[0];
+                    for (int i=0;i<1200 && game.Groups.Count==before;i++) game.Tick();
+                    Require(game.Groups.Count==before+1 ? null : "No arrival for "+role);
                     var team=game.Sections(1)[before];
                     var start=team.Position;
-                    Require(team.Role==role && start.x<8 && team.Leader.Walking ? null : "Missed edge for "+role);
+                    Require(team.Role==role && arrival.Main && start==arrival.Start(0) && team.Leader.Walking ? null :
+                        $"{team.Role} at {start}, expected {role} entering at {arrival.Start(0)}, walking {team.Leader.Walking}");
                     for (int i=0;i<70;i++) game.Tick();
-                    Require(team.Position.x>start.x+2 ? null : "No entry movement for "+role);
+                    Require(Vector2.Dot(team.Position-start,arrival.Front)>2 ? null : "No entry movement for "+role);
                     field.Rig.Inspect(team.Position,false);
                     for (int i=0;i<45;i++) yield return null;
                     Save(lens,target,role==Role.Sniper?"MarchIn":"DriveIn");
@@ -1686,13 +1700,15 @@ namespace Siltline
                 yield return Drag(mouse,Overhead(hauler.Position),pan);
                 Require(game.SupplyFor(hauler)==assigned && !hud.HasPanelControl(Action.QuickSupply,0)?
                     null:"A missed drop changed the truck route");
-                Point(mouse,Overhead(hauler.Position),0,true);
+                Point(mouse,hud.ControlCenter(Action.SupplyUnit,hauler.Id),0,true);
                 yield return null;
-                Point(mouse,Overhead(sniper.Position),0,true);
+                // Overlapping pins are displaced and linked back to their ground position.
+                var recipient=hud.ControlCenter(Action.SupplyUnit,sniper.Id);
+                Point(mouse,recipient,0,true);
                 yield return null;
                 yield return null;
                 Save(lens,target,"SupplyDrag");
-                Point(mouse,Overhead(sniper.Position));
+                Point(mouse,recipient);
                 yield return null;
                 yield return null;
                 Require(game.SupplyFor(hauler)==assigned && hud.HasPanelControl(Action.QuickSupply,0)?
@@ -1798,10 +1814,10 @@ namespace Siltline
 
                 // Two trucks can have the same destination. The roster and
                 // controls must still refer to the particular vehicle clicked.
-                int secondId=f.Count;
+                int secondId=game.Groups.Count;
                 Require(game.Enqueue(Role.Hauler));
-                for (int i=0;i<1300 && (f.Count==secondId || !game.CanHaul(game.Groups[secondId]));i++) game.Tick();
-                Require(f.Count>secondId && game.CanHaul(game.Groups[secondId])?null:"Second truck did not arrive");
+                for (int i=0;i<1300 && (game.Groups.Count==secondId || !game.CanHaul(game.Groups[secondId]));i++) game.Tick();
+                Require(game.Groups.Count>secondId && game.CanHaul(game.Groups[secondId])?null:"Second truck did not arrive");
                 var secondTruck=game.Groups[secondId];
                 Require(game.AssignSupply(hauler,f.Sites[0],post));
                 Require(game.AssignSupply(secondTruck,f.Sites[0],post));
@@ -8490,7 +8506,7 @@ namespace Siltline
             var axis=field.Rig.Right;
             var patch=game.OpenField(axis,p=>p.x>95 && p.y>95,district:true);
             var hidden=game.Groups[game.StageCheck(1,Role.Hauler,patch).Id];
-            IEnumerator Dock(int side)
+            IEnumerator Dock(int side,Vector2 point,float span)
             {
                 // Put the base on the opposite side of each dock, including narrow captures.
                 field.Rig.Frame(home.Position+axis*(side*28*lens.aspect*.31f),28);
@@ -8500,13 +8516,17 @@ namespace Siltline
                 field.Act(Action.Base,0);
                 yield return null;
                 yield return posed;
+                // Each side has a different vertical inset. Project the actual panel onto the ground.
+                var center=hud.StationCenter;
+                Require(hud.Station==home && (center.x-lens.pixelWidth*.5f)*side>0 ? null : "Station opened on the wrong side");
+                field.Rig.Frame(point,span);
+                field.Rig.Frame(point+(point-field.Rig.Intersect(center)),span);
+                yield return null;
+                yield return posed;
             }
             foreach (int side in new[]{-1,1})
             {
-                yield return Dock(side);
-                field.Rig.Frame(field.View.Anchor(hidden).Ground()-axis*(side*80*lens.aspect*.35f),80);
-                yield return null;
-                yield return posed;
+                yield return Dock(side,patch,80);
                 var at=lens.WorldToScreenPoint(field.View.Anchor(hidden));
                 Require(hud.Station==home && !hud.Exposed(at) ? null :
                     $"Truck at {at} missed station edge {side}, station {hud.Station?.Name}, lens {lens.pixelRect}");
@@ -8556,10 +8576,7 @@ namespace Siltline
             }
             foreach (int side in new[]{-1,1})
             {
-                yield return Dock(side);
-                field.Rig.Frame(vehicle.Position-axis*(side*18*lens.aspect*.35f),18);
-                yield return null;
-                yield return posed;
+                yield return Dock(side,vehicle.Position,18);
                 Require(!hud.Exposed(VehiclePixel()) ? null : "Vehicle missed station edge "+side);
                 PressRight(mouse,hud.ControlCenter(Action.Back));
                 yield return null;

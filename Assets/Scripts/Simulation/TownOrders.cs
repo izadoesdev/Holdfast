@@ -21,6 +21,7 @@ namespace Siltline
         readonly List<Sighting> townApproaches=new();
         readonly List<Vector2> mortarWarnings=new(4);
         int reportedTown;
+        Threat reportedVehicle;
         readonly Group[] townGuards;
         readonly List<Structure>[] townBuildings;
         int indexedBuildings;
@@ -80,6 +81,7 @@ namespace Siltline
         // current enemy positions or infer a unit type from a changing flag.
         int ReportedTown()
         {
+            reportedVehicle=null;
             int index=-1, latest=-1;
             foreach (var contact in threats)
             {
@@ -95,6 +97,7 @@ namespace Siltline
                 }
                 if (found<0 || contact.Seen==latest && found>=index) continue;
                 latest=contact.Seen;
+                reportedVehicle=contact;
                 index=found;
             }
             return index;
@@ -380,8 +383,10 @@ namespace Siltline
             var town=towns[index];
             var (approach,house,window,_)=townReports[index];
             var center=town.BlockCenter(block);
-            var back=from-town.Center;
             bool launcher=LauncherReady(g);
+            var vehicle=launcher && index==reportedTown ? reportedVehicle : null;
+            var origin=vehicle?.At ?? town.Center;
+            var back=from-origin;
             // Stage the launcher within firing distance, under cover on the flank.
             float reach=launcher ? FireReach : Town.SearchRadius+12;
             bool wide=back.sqrMagnitude>(reach+12)*(reach+12);
@@ -389,21 +394,25 @@ namespace Siltline
             var start=from;
             if (map!=null && !map.Routes.Nearest(from,Travel.Foot,out start,4)) return null;
             var armour=launcher ? null : CoveringArmour(center);
-            var threat=approach ?? armour?.At ?? town.Center;
+            var threat=vehicle?.At ?? approach ?? armour?.At ?? town.Center;
             float best=float.NegativeInfinity;
             Vector2? chosen=null;
-            for (int i=wide ? 1 : 0;i<=4;i++)
+            for (int i=wide && vehicle==null ? 1 : 0;i<=4;i++)
             {
                 float angle=i==0 ? 0 : (i<=2 ? 45 : 75)*(i%2==0 ? 1 : -1);
-                var at=own.Size.Clamp((wide ? town.Center : center)+Turn(back,angle)*(wide ? reach : 12));
+                var at=own.Size.Clamp((wide ? origin : center)+Turn(back,angle)*(wide ? reach : 12));
                 if (map!=null && !Ground(at,start,out at) || failed.HasValue && SameGoal(at,failed.Value) ||
                     CrossesFire(from,at,out _,nearest:false) ||
                     (wide ? ArmourCovers(at) : town.BlockAt(at)!=block || !OpenStation(town,at,null))) continue;
-                var mid=Vector2.Lerp(from,at,.5f);
+                // The dangerous stretch is between the gun's reach and the launcher's,
+                // even when the midpoint of a reinforcement march is far outside both.
+                var mid=vehicle==null ? Vector2.Lerp(from,at,.5f) :
+                    Vector2.MoveTowards(at,from,vehicle.Reach-Person.AntiArmorRange);
                 float score=-(Danger(at)+Danger(mid))*25-Mathf.Abs(angle)*.12f;
                 if (wide) score-=Vector2.Distance(at,center)*.2f;
                 if (score+60<=best) continue;
-                score+=10*(FlankCover(threat,at,house,window)+FlankCover(threat,mid,house,window));
+                score+=10*(vehicle!=null ? FlankCover(threat,at,armour:true)+FlankCover(threat,mid,armour:true) :
+                    FlankCover(threat,at,house,window)+FlankCover(threat,mid,house,window));
                 if (score<=best) continue;
                 best=score;
                 chosen=at;
@@ -1011,6 +1020,25 @@ namespace Siltline
                 else if (!SendToTown(g,index,block,station)) continue;
                 Post(g,index,block);
             }
+            // Stage the excavator behind the first pair approaching the centre.
+            // Construction itself still needs a secure town and a real crew.
+            if (map!=null && own.Works.Count==0 && Ready(Works.Bunkhouse) && !Ready(Works.ForwardBase) &&
+                reportedContacts.Count==0 && !Orders.Exists(d=>d.Kind is Directive.Refit or Directive.Build or Directive.Line))
+                for (int i=0;i<towns.Count;i++)
+                {
+                    var town=towns[i];
+                    if (townPosts[i]<Town.RequiredBlocks || !town.Contains(own.Size.Center) || town.Owner!=0 ||
+                        Challenged(town) || townReports[i].approach.HasValue) continue;
+                    var rear=Vector2.MoveTowards(town.Center,home,Town.SearchRadius);
+                    foreach (var g in reports.Units)
+                        if (g.Role==Role.Mole && g.Ready && !g.ActiveOrder && !PlayerOrder(g) &&
+                            (g.Position-rear).sqrMagnitude>25*25 && CanTask(g,now,600,false) &&
+                            map.Routes.NearestReachable(g.Position,rear,Travel.Wheel,out var at,12))
+                        {
+                            Task(g,new Direction(g.Id,at,"Follow town patrol"),now,600);
+                            break;
+                        }
+                }
             foreach (var g in armour)
             {
                 if (g.Pending || Engaged(g,now) || !CanTask(g,now,500,false)) continue;
@@ -1069,6 +1097,11 @@ namespace Siltline
         {
             int choice=-1;
             var best=(int.MaxValue,float.PositiveInfinity);
+            // After covering the rear and the first forward town, start the
+            // longest unopposed march while the next pair is still mustering.
+            int pairs=0;
+            if (!support && reportedTown<0)
+                foreach (int occupied in townPosts) if (occupied>=Town.RequiredBlocks) ++pairs;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
@@ -1101,7 +1134,8 @@ namespace Siltline
                     if (townPosts[i]==0 && town.Owner==0 && !danger)
                     {
                         var other=own.Size.Mirror(home);
-                        if (!town.Contains((home+other)*.5f)) cost-=55;
+                        if (pairs>=2) cost-=2*Vector2.Distance(home,town.Center);
+                        else if (!town.Contains((home+other)*.5f)) cost-=55;
                         else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
                     }
                     cost+=Mathf.Max(0,townPosts[i]-1)*500;

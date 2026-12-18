@@ -41,6 +41,7 @@ namespace Siltline.Editor
             SwitchRoadAtPickup();
             Runner();
             AutomaticRunner();
+            RunnerPickup();
             RunnerOrders();
             RunnerHandover();
             PostOrders();
@@ -1439,6 +1440,26 @@ namespace Siltline.Editor
             Advance(game,3);
             Require(game.Groups.Count==groups && game.Company.Queue.Count==0 && post.Runners.fetching==1,
                 "A new shortage failed to dispatch the same runner or bought a team");
+        }
+
+        static void RunnerPickup()
+        {
+            var game=new Skirmish(Vale.Load());
+            var f=game.Company;
+            var (near,post)=Network(game,f,PostRoster.Empty,beyondFob:true);
+            game.SetPriority(near,Urgency.Paused);
+            game.SetPriority(post,Urgency.Paused);
+            f.Sites[0].Ammo=200;
+            near.Reported=near.Ammo=near.Goal/8+1;
+            post.Ammo=post.Goal-1;
+            f.Personnel=1;
+            Require(game.HireRunner(post)==null,"No runner for a post without a garrison");
+            Advance(game,3);
+            Require(post.Courier.Errand==RunnerLeg.None && post.RunnerStores==0,"Runner left for a single ration");
+            post.Ammo=post.Goal-Skirmish.RunnerLoad;
+            Advance(game,3);
+            Require(near.Ammo>near.Goal/8 && post.Runners.source==f.Sites[0],
+                $"Runner chose {post.Runners.source?.Name} over a full pack. Nearby stock {near.Ammo}, report {near.Reported}");
         }
 
         static void RunnerOrders()

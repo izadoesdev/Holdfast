@@ -277,7 +277,7 @@ namespace Siltline
             for (int i=0;i<3;i++) Block(350+i*10,cy-2,6,4,ice);
             Text("Selected",384,cy,15,paper,Type.Heavy);
             ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
-                Join(Phrase("Infantry {0} m",Skirmish.InfantryReach),Phrase(", reserves and vehicles {0} m",Game.Own.ResupplyReach),
+                Join(Phrase("Solid ring for infantry {0} m",Skirmish.InfantryReach),Phrase(", reserves and vehicles {0} m",Game.Own.ResupplyReach),
                     Phrase(", parked trucks {0} m",Game.Own.TruckReach),Phrase(", parked IFVs {0} m.",Game.Own.IfvReach)));
             ViewToggle(new Rect(594,cy-15,108,30),0,"All labels",allLabels,"Show names and reserves for healthy groups too");
             float room=strip.width>=980 && fleet.Count>0?920:774;
@@ -459,7 +459,7 @@ namespace Siltline
             }
         }
 
-        void SupplyRange(Vector2 position,float range)
+        void SupplyRange(Vector2 position,float range,bool infantry=false)
         {
             var center=OnSupplyMap(position);
             float radius=range*chart.width/supplyWindow.width;
@@ -485,7 +485,8 @@ namespace Siltline
                 float angle=i*(2*Mathf.PI/count);
                 var p=center+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;
                 var a=last; var b=p;
-                if (i%3!=0 && ClipSegment(NetworkBounds,ref a,ref b)) Stroke(a,b,1.7f,Fade(ice,.48f));
+                if ((infantry || i%3!=0) && ClipSegment(NetworkBounds,ref a,ref b))
+                    Stroke(a,b,1.7f,infantry?Fade(calm,.68f):Fade(ice,.48f));
                 last=p;
             }
         }
@@ -583,7 +584,7 @@ namespace Siltline
                 foreach (var stop in stops)
                     if (stop.Site!=null && stop.Stock>0 && Skirmish.ServiceOpen(stop.Site))
                     {
-                        SupplyRange(stop.Position,Skirmish.InfantryReach);
+                        SupplyRange(stop.Position,Skirmish.InfantryReach,infantry:true);
                         SupplyRange(stop.Position,Game.Own.ResupplyReach);
                     }
                     else if (stop.Group is { Role:Role.IFV, ActiveOrder:false } && stop.Stock>0) SupplyRange(stop.Position,Game.Own.IfvReach);
