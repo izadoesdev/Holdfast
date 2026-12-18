@@ -177,7 +177,7 @@ namespace Siltline
             Fast=Numbers("FastFactor","Fast forward","Press period (.) to toggle between 1x and this speed.",4,"x",2,3,4),
             DoubleClick=Numbers("DoubleClickMs","Double-click window","Select all visible units of the same kind by clicking twice within this interval.",400," ms",250,400,550,700),
             Drag=Numbers("DragPixels","Box selection","Pointer travel needed to start a selection rectangle.",7," px",4,7,10,14),
-            FogOfWar=Toggle("FogOfWar","Fog of war","Turn off to see all enemy units and bases. Both sides keep their normal sight."),
+            FogOfWar=Toggle("FogOfWar","Fog of war","Friendly ground stays clear. Turn off fog to reveal all enemy units and bases."),
             Diagnostics=!MatchSharing.Allowed ?
                 new("MatchDiagnostics","Diagnostics","Browser privacy settings prevent sharing.",1,new[]{0,1},new[]{"Off","Local"}) :
                 new("MatchDiagnostics","Diagnostics","Off stops recording. Local keeps logs on this device. Share also sends a match summary.",Share,

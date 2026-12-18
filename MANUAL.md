@@ -2,7 +2,7 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers [Holdfast 1.3.1 for Mac](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
+This manual covers the development build and [Holdfast 1.3.1 for Mac](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
 
 | I want to… | Start here |
 | --- | --- |
@@ -520,7 +520,8 @@ stays claimed when a unit leaves. If both sides leave a contested area,
 the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
 marks friendly ground, coral marks enemy ground and amber marks contested
 ground. Neutral ground has no control color. Each town block shows its own
-status. Friendly ground stays clear of fog even when you hide the colors.
+status. In the development build, friendly ground stays clear of fog even
+when you hide the colors.
 
 Field overlays appear only in select mode. Use **Keep control visible**
 to pin the colors. Pinning **Supply** replaces them with supply routes.
@@ -708,11 +709,11 @@ the sighting expires or the target is visibly down. A new move clears the mark.
 ### Spotting and range
 
 Units observe and fire on their own. The map can lag behind events.
-The field and map stay bright on friendly ground and wherever your troops
-can see a standing person in the open. When ground becomes contested or
+On Mac 1.3.1, bright ground shows where your troops could see a standing
+person in the open. In the development build, the field and map also stay
+bright on [friendly ground](#map-views). When ground becomes contested or
 changes hands, fog returns to the parts nobody can see. The Reaper camera
-uses its own view. You still need a sighting to spot an enemy, even on
-friendly ground. Cover can hide a unit or block a shot.
+uses its own view. Cover can still hide enemies or block a shot on bright ground.
 While an enemy is in sight, its marker follows it. When sight breaks,
 the marker returns to the last radio report and ages into a question mark.
 A red frame on a unit means contact.
@@ -942,9 +943,10 @@ starting FOB. You cannot place a station or order a strike inside it.
 **450 supplies**.
 
 The clock beside **Support** counts down the **30 seconds** to arrival,
-then the **105 seconds** on station. Choose **Open view** in **Support**
-or press **Y** when it arrives. Each flight carries one Hellfire missile.
-A direct hit destroys even a tank. The blast can disable a tightly grouped
+then **105 seconds** on station (**90 seconds** on Mac 1.3.1). Choose **Open view**
+in **Support** or press **Y** when it arrives. Each flight includes one strike.
+In the development build, a direct Hellfire hit destroys even a tank.
+The blast can disable a tightly grouped
 squad in the open. Walls and vehicle wrecks can shield nearby troops.
 **Esc** returns to the field and **Y** reopens the picture at no extra cost.
 The clock runs in game time, including time on the field. Pausing stops it.
@@ -995,7 +997,8 @@ or **Golden hour** for a fixed look.
 
 - **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
   at the title or during a match to see enemy units and bases live on the field and map.
-  With fog on, cooler shading marks ground outside both your control and your view.
+  With fog on, cooler shading marks ground outside your [field of view](#spotting-and-range).
+  In the development build, friendly ground stays clear.
   Finding a new enemy site still requires a sighting within 80 m and a delivered report.
   The setting saves locally. Both sides keep their normal sight, targeting and radio reports.
 
