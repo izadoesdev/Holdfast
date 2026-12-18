@@ -559,7 +559,7 @@ namespace Siltline
             else if (Flag("-check-houses"))
                 yield return Houses(field,lens,target);
             else if (Flag("-check-base"))
-                yield return Base(field,lens,target);
+                yield return Base(field,hud,lens,target);
             else if (Flag("-check-placement"))
                 yield return Placing(field,lens,target);
             else if (Flag("-check-wreck"))
@@ -1378,6 +1378,17 @@ namespace Siltline
                     {
                         var convoy=hud.Hit(hud.ControlCenter(Action.Fleet,(int)Role.Hauler),out bool label);
                         Require(!label && convoy==(Action.Fleet,(int)Role.Hauler) ? null : "Covered convoy upgrade");
+                        var funds=f.Supplies;
+                        f.Supplies=game.FleetPrice-1;
+                        Point(mouse,hud.ControlCenter(Action.Fleet,(int)Role.Hauler));
+                        yield return null;
+                        yield return null;
+                        Save(lens,narrow,"ConvoyShortfall");
+                        yield return Click(mouse,hud.ControlCenter(Action.Fleet,(int)Role.Hauler));
+                        Require(f.Queue.Count==0 && f.Supplies==game.FleetPrice-1 ? null : "Ordered an unaffordable convoy");
+                        f.Supplies=funds;
+                        Point(mouse,new Vector2(8,24));
+                        yield return null;
                     }
                     Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
@@ -3616,7 +3627,7 @@ namespace Siltline
             Save(lens,target,"WorkSizes");
         }
 
-        static IEnumerator Base(FieldGame field,Camera lens,RenderTexture target)
+        static IEnumerator Base(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)
         {
             var game=field.Game;
             while (game.Inbound.Deliveries<2) game.Tick();
@@ -3691,6 +3702,27 @@ namespace Siltline
             field.Rig.Inspect(branch[0]+new Vector2(0,1.5f),true);
             for (int i=0;i<60;i++) yield return null;
             Save(lens,target,"TrenchJunction");
+
+            // The last excavator is lost and another squad takes its slot.
+            if (!field.Paused) field.Act(Action.Pause);
+            var f=game.Company;
+            game.Sections(1).First(s=>s.Role==Role.Mole).Leader.Health=Condition.Dead;
+            for (int i=0;i<4*Production.TicksPerSecond;i++) game.Tick();
+            for (int i=f.Slots-f.Count;i>0;i--)
+                game.StageCheck(1,Role.Line,home+new Vector2(60+12*i,60),"Reserve "+i);
+            field.Act(Action.Tab,3);
+            for (int i=0;i<4;i++) yield return null;
+            var excavator=hud.ControlCenter(Action.Buy,(int)Role.Mole);
+            Point(mouse,excavator);
+            yield return null;
+            yield return null;
+            Save(lens,target,"ExcavatorReplacement");
+            var funds=f.Supplies;
+            yield return Click(mouse,excavator);
+            yield return Click(mouse,excavator);
+            Require(f.Count==f.Slots && f.Reserved==1 && f.Queue.Count==1 && f.Queue[0].Role==Role.Mole &&
+                f.Supplies==funds-f.UnitCost(Role.Mole) ? null : $"Replacement at capacity / {field.Message}");
+            Save(lens,target,"ExcavatorReserved");
         }
 
         // Model detail at the closest zooms: a squad and a carrier at the
