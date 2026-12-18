@@ -21,6 +21,7 @@ namespace Siltline
         readonly List<Sighting> townApproaches=new();
         readonly List<Vector2> mortarWarnings=new(4);
         int reportedTown;
+        Threat reportedVehicle;
         readonly Group[] townGuards;
         readonly List<Structure>[] townBuildings;
         int indexedBuildings;
@@ -80,6 +81,7 @@ namespace Siltline
         // current enemy positions or infer a unit type from a changing flag.
         int ReportedTown()
         {
+            reportedVehicle=null;
             int index=-1, latest=-1;
             foreach (var contact in threats)
             {
@@ -95,6 +97,7 @@ namespace Siltline
                 }
                 if (found<0 || contact.Seen==latest && found>=index) continue;
                 latest=contact.Seen;
+                reportedVehicle=contact;
                 index=found;
             }
             return index;
@@ -380,8 +383,10 @@ namespace Siltline
             var town=towns[index];
             var (approach,house,window,_)=townReports[index];
             var center=town.BlockCenter(block);
-            var back=from-town.Center;
             bool launcher=LauncherReady(g);
+            var vehicle=launcher && index==reportedTown ? reportedVehicle : null;
+            var origin=vehicle?.At ?? town.Center;
+            var back=from-origin;
             // Stage the launcher within firing distance, under cover on the flank.
             float reach=launcher ? FireReach : Town.SearchRadius+12;
             bool wide=back.sqrMagnitude>(reach+12)*(reach+12);
@@ -389,21 +394,25 @@ namespace Siltline
             var start=from;
             if (map!=null && !map.Routes.Nearest(from,Travel.Foot,out start,4)) return null;
             var armour=launcher ? null : CoveringArmour(center);
-            var threat=approach ?? armour?.At ?? town.Center;
+            var threat=vehicle?.At ?? approach ?? armour?.At ?? town.Center;
             float best=float.NegativeInfinity;
             Vector2? chosen=null;
-            for (int i=wide ? 1 : 0;i<=4;i++)
+            for (int i=wide && vehicle==null ? 1 : 0;i<=4;i++)
             {
                 float angle=i==0 ? 0 : (i<=2 ? 45 : 75)*(i%2==0 ? 1 : -1);
-                var at=own.Size.Clamp((wide ? town.Center : center)+Turn(back,angle)*(wide ? reach : 12));
+                var at=own.Size.Clamp((wide ? origin : center)+Turn(back,angle)*(wide ? reach : 12));
                 if (map!=null && !Ground(at,start,out at) || failed.HasValue && SameGoal(at,failed.Value) ||
                     CrossesFire(from,at,out _,nearest:false) ||
                     (wide ? ArmourCovers(at) : town.BlockAt(at)!=block || !OpenStation(town,at,null))) continue;
-                var mid=Vector2.Lerp(from,at,.5f);
+                // The dangerous stretch is between the gun's reach and the launcher's,
+                // even when the midpoint of a reinforcement march is far outside both.
+                var mid=vehicle==null ? Vector2.Lerp(from,at,.5f) :
+                    Vector2.MoveTowards(at,from,vehicle.Reach-Person.AntiArmorRange);
                 float score=-(Danger(at)+Danger(mid))*25-Mathf.Abs(angle)*.12f;
                 if (wide) score-=Vector2.Distance(at,center)*.2f;
                 if (score+60<=best) continue;
-                score+=10*(FlankCover(threat,at,house,window)+FlankCover(threat,mid,house,window));
+                score+=10*(vehicle!=null ? FlankCover(threat,at,armour:true)+FlankCover(threat,mid,armour:true) :
+                    FlankCover(threat,at,house,window)+FlankCover(threat,mid,house,window));
                 if (score<=best) continue;
                 best=score;
                 chosen=at;

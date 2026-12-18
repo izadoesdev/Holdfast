@@ -1530,11 +1530,11 @@ namespace Siltline
         // the commander 2.7 ms in one decision.
         const float Planning = .5f;
 
-        float FlankCover(Vector2 threat,Vector2 at,Structure house=null,int window=-1)
+        float FlankCover(Vector2 threat,Vector2 at,Structure house=null,int window=-1,bool armour=false)
         {
             bool visible=house!=null
                 ? Look.Through(map,house,window,at,Skirmish.BodyHeight(map,at,true,Stance.Stand),planning:Planning)
-                : map==null || map.ClearView(threat,1.6f,at,1.4f,Planning);
+                : map==null || map.ClearView(threat,armour ? 2.24f : 1.6f,at,1.4f,Planning);
             return (visible ? 0 : 2)+(map!=null && map.Sheltered(at) ? 1 : 0);
         }
 
