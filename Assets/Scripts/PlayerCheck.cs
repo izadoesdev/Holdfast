@@ -1543,6 +1543,10 @@ namespace Siltline
                 for (int i=0;i<90*Production.TicksPerSecond && post.RunnerStores==0;i++) game.Tick();
                 Require(post.RunnerStores==pack && post.RunnerCarry==0 && f.Count==active ? null :
                     $"Runner delivered {post.RunnerStores}/{pack}, carrying {post.RunnerCarry}, units {f.Count}/{active}");
+                int received=game.Ticks, balance=post.Ammo;
+                for (int i=0;i<3*Production.TicksPerSecond && post.ReportedAt<received;i++) game.Tick();
+                Require(post.ReportedAt>=received && post.Reported==balance ? null :
+                    $"Runner delivery {balance} at {received}, stock report {post.Reported} at {post.ReportedAt}");
                 for (int i=0;i<4;i++) yield return null;
                 Save(lens,target,"RunnerDelivered");
                 foreach (var role in new[]{Role.Medic,Role.Mortar})

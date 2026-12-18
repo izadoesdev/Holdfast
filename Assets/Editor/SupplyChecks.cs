@@ -1437,7 +1437,11 @@ namespace Siltline.Editor
             }
             Require(taken==Skirmish.RunnerLoad && post.RunnerStores==taken && post.Ammo>0 && post.Ammo<=taken && post.RunnerCarry==0,
                 $"carried {taken}, handed in {post.RunnerStores}, stock {post.Ammo}: {post.Runners}");
+            int received=game.Ticks, balance=post.Ammo;
+            Require(post.ReportedAt<received,"Runner delivery bypassed radio delay");
             Advance(game,3);
+            Require(post.ReportedAt>=received && post.Reported==balance,
+                $"Runner delivered {balance} at {received}, headquarters heard {post.Reported} at {post.ReportedAt}");
             Require(game.Groups.Count==groups && game.Company.Queue.Count==0 && post.Runners.fetching==1,
                 "A new shortage failed to dispatch the same runner or bought a team");
         }
@@ -1497,8 +1501,12 @@ namespace Siltline.Editor
             Advance(game,5);
             Require(post.Courier.Errand!=RunnerLeg.None && Array.TrueForAll(team.People,
                 p=>p.Errand==RunnerLeg.None && p.PostedAt==null),"Moving the guard cancelled the runner or left a defender behind");
+            game.Jam(post,310);
             for (int t=0;t<300*20 && post.RunnerStores==0;t++) game.Tick();
             Require(post.RunnerStores==Skirmish.RunnerLoad,"Runner required a squad to unload");
+            int received=game.Ticks;
+            Advance(game,3);
+            Require(post.ReportedAt<received,"Runner delivery bypassed a jammed outpost radio");
         }
 
         static void RunnerHandover()

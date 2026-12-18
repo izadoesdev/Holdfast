@@ -930,7 +930,13 @@ namespace Siltline
                 var door=post.Host.Door;
                 if (DistanceSquared(p.Position,door)<=9 && Map.Routes.OpenSegment(p.Position,door,Travel.Foot))
                 {
-                    HandIn(p,post);
+                    if (p.Carry>0)
+                    {
+                        post.Ammo+=p.Carry;
+                        post.RunnerStores+=p.Carry;
+                        p.Carry=0;
+                        if (RadioUp(f,post)) ReportStock(f,post,4);
+                    }
                     p.EndErrand();
                 }
                 else if (!p.TravelPending && !p.InCare) ReturnRunner(p);
@@ -964,6 +970,7 @@ namespace Siltline
             int room=post.Goal-post.Ammo-Pending(f,post);
             int take=Mathf.Max(0,Mathf.Min(RunnerLoad,Mathf.Min(to.Ammo-Floor(f,to),room)));
             to.Ammo-=take;
+            if (take>0 && to!=f.Sites[0]) ReportStock(f,to);
             p.Carry=take;
             ReturnRunner(p,take>0 ? null : room<=0 ? "No more supplies needed" : $"{to.Name} has no spare supplies");
         }
@@ -972,13 +979,6 @@ namespace Siltline
         {
             p.Errand=RunnerLeg.Returning;
             p.ErrandProblem=p.Accept(Map,p.PostedAt.Host.Door,p.LastOrder) ? reason : "Entrance blocked";
-        }
-
-        static void HandIn(Person p,Site post)
-        {
-            post.Ammo+=p.Carry;
-            post.RunnerStores+=p.Carry;
-            p.Carry=0;
         }
 
         void LoseCarry(Person p,CommandPost desk,string from)
