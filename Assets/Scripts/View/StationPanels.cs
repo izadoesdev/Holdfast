@@ -43,7 +43,8 @@ namespace Siltline
         Rect BesideStation => stationLeft ? new Rect(stationPanel.xMax,0,w-stationPanel.xMax,h) :
             new Rect(0,0,stationPanel.x,h);
 
-        const int StationTop=144, StationFoot=48;
+        const int StationFoot=44, ExtensionHeight=36, StationPitch=44;
+        int StationTop => Outpost==null ? 90 : 128;
         // Keep a manual order refundable here after a teammate switches deployment.
         bool ShowManualTruck => Game.Own.Depot==Station || queued.ContainsKey((Profile.Roster[(int)Role.Hauler],false));
         int StationRows => Outpost!=null ? Skirmish.WatchRoles.Length+1 : ShowManualTruck ? 2 : 1;
@@ -62,31 +63,39 @@ namespace Siltline
             }
             // Leave room for training on the left, pinned controls and the stats line on the right.
             float top=stationLeft ? Mathf.Max(HeaderBottom+12,ShowsTraining && play.Training.Active?TrainingBounds.yMax+6:0) : DrawerTop+44;
+            // Keep the dock centred clear of the returning minimap. A new truck row grows down.
+            int fixedHeight=StationTop+ExtensionHeight+StationFoot;
+            if (Outpost==null) top=Mathf.Max(top,(h-fixedHeight-2*StationPitch)*.5f);
             float available=h-top-(stationLeft?margin:36);
-            float height=Mathf.Min(available,StationTop+ExtensionHeight+StationFoot+StationRows*(Outpost==null?64:46));
+            float height=Mathf.Min(available,fixedHeight+StationRows*StationPitch);
             stationPanel=new Rect(stationLeft?margin:w-margin-width,top,width,height);
         }
 
-        const float ExtensionHeight=34;
-
         void Extensions(Rect row)
         {
-            Text("Extend",row.x+5,row.center.y,15,white,Type.Heavy,max:54);
-            float x=row.x+63;
-            void Plan(Works type,string label,float width,string tip)
+            var cell=new Rect(row.x,row.y,row.width/4,row.height);
+            void Link(int icon,string label,Action action,int id,string help)
             {
-                string error=StationPending ? WaitingForHost : Game.BuildError(type);
-                StationButton(new Rect(x,row.y,width-2,row.height),label,error==null?Action.Extend:Action.Block,
-                    (int)type,error==null?paper:quiet,error??tip);
-                x+=width;
+                bool hot=Hitbox(cell,action,help,id);
+                if (hot) Paint(cell,raised);
+                var tint=action==Action.Block ? quiet : hot ? focusGold : paper;
+                Icon(icon,cell.x+4,cell.center.y-10,20,tint);
+                Text(label,cell.x+28,cell.center.y,15,tint,Type.Heavy,max:cell.width-30);
+                cell.x+=cell.width;
             }
-
-            Plan(Works.Trench,"Trench",75,"Draw a trench from this base with an excavator");
-            Plan(Works.MGNest,"MG nest",79,"Attach a gun pit by its rear entrance");
-            Plan(Works.Bunker,"Bunker",78,"Attach a covered bunker by its rear entrance");
+            void Plan(Works type,string label,string tip)
+            {
+                var plan=Blueprint.Of(type);
+                string error=StationPending ? WaitingForHost : Game.BuildError(type);
+                string price=plan.Cost==0 ? "Free" : Phrase(plan.Line ? "{0} supplies/m" : "{0} supplies",plan.Cost);
+                Link(Glyph(type),label,error==null?Action.Extend:Action.Block,(int)type,Join(error??tip,"  ·  ",price));
+            }
+            Plan(Works.Trench,"Trench","Draw a trench from this base with an excavator");
+            Plan(Works.MGNest,"MG nest","Attach a gun pit by its rear entrance");
+            Plan(Works.Bunker,"Bunker","Attach a covered bunker by its rear entrance");
             if (Outpost==null)
             {
-                Plan(Works.Sandbags,"Bags",72,"Drag sandbags around the perimeter. Keep supply roads clear.");
+                Plan(Works.Sandbags,"Sandbags","Drag sandbags around the perimeter. Keep supply roads clear.");
                 return;
             }
             // A garrison detail is an explicit alternative to sending a machine.
@@ -97,8 +106,8 @@ namespace Siltline
             }
             var squad=Available(Role.Line) ?? Available(Role.Guard);
             bool ready=!StationPending && squad!=null;
-            StationButton(new Rect(x,row.y,row.xMax-x,row.height),"By hand",ready?Action.SapPost:Action.Block,
-                squad?.Id ?? -1,ready?ice:quiet,StationPending ? WaitingForHost : squad==null ?
+            Link(Insignia(Role.Line),"By hand",ready?Action.SapPost:Action.Block,
+                squad?.Id ?? -1,StationPending ? WaitingForHost : squad==null ?
                 "Post a rifle or guard squad to dig from cover." : Join("Extend the trench with ",squad.Call,". Return to watch when finished."));
         }
 
@@ -107,23 +116,23 @@ namespace Siltline
             var r=stationPanel;
             PanelPlate(r,ink);
             float x=r.x+20, right=r.xMax-20;
-            float nameWidth=Outpost==null?158:100;
-            Text(Outpost==null?Upper(Station.Name):Station.Name,x,r.y+26,18,white,Type.Heavy,
-                spacing:Outpost==null?1.6f:0,max:nameWidth);
-            var close=new Rect(r.xMax-38,r.y+6,38,38);
+            float nameWidth=Outpost==null?140:100;
+            Icon(Glyph(Station.Type),x,r.y+9,22,ice);
+            Text(Station.Name,x+28,r.y+20,18,white,Type.Heavy,max:nameWidth);
+            var close=new Rect(r.xMax-38,r.y,38,34);
             bool hot=Hitbox(close,Action.Back,"Close   Esc");
             Icon(15,close.center.x-8,close.center.y-8,16,hot?white:quiet);
 
             ReadNetwork(Station);
             var stop=FindStop(Station,null);
             var (state,dot)=StationStatus(stop);
-            float labelEnd=right-28, statusWidth=labelEnd-x-nameWidth-20;
-            Text(state,labelEnd,r.y+26,15,paper,Type.Book,Align.Right,max:statusWidth);
-            Dot(new Vector2(labelEnd-Mathf.Min(statusWidth,Length(state,15))-11,r.y+26),8,dot);
+            float labelEnd=right-28, statusWidth=labelEnd-x-nameWidth-48;
+            Text(state,labelEnd,r.y+20,15,paper,Type.Book,Align.Right,max:statusWidth);
+            Dot(new Vector2(labelEnd-Mathf.Min(statusWidth,Length(state,15))-11,r.y+20),8,dot);
             StationReport(stop,x,right,r.y);
             float top=StationTop+ExtensionHeight;
-            Extensions(new Rect(x-9,r.y+StationTop-8,right-x+18,ExtensionHeight-2));
-            Block(x,r.y+top-6,right-x,1,steel);
+            Extensions(new Rect(x-9,r.y+StationTop,right-x+18,ExtensionHeight));
+            Block(x,r.y+top-1,right-x,1,steel);
             float pitch=(r.height-top-StationFoot)/StationRows;
             var row=new Rect(x-9,r.y+top,right-x+18,pitch);
             if (Outpost!=null)
@@ -149,8 +158,13 @@ namespace Siltline
             {
                 StationVehicle(row,Station==Game.Sites[0]?Action.Fleet:Action.AddSupplyTruck,stop);
                 row.y+=pitch;
-                if (ShowManualTruck) StationVehicle(row,Action.Buy,stop);
+                if (ShowManualTruck)
+                {
+                    StationVehicle(row,Action.Buy,stop);
+                    row.y+=pitch;
+                }
             }
+            Debug.Assert(Mathf.Abs(row.y-(r.yMax-StationFoot))<.01f,"Station rows must end at the footer");
             var foot=new Rect(x-9,r.yMax-StationFoot+3,right-x+18,38);
             if (Station!=Game.Sites[0])
             {
@@ -162,14 +176,15 @@ namespace Siltline
                 bool paused=stop.Paused || StationPending;
                 var truck=new Rect(foot.x+99,foot.y,116,38);
                 bool hover=Hitbox(truck,paused?Action.Block:Action.SupplyPost,StationPending?WaitingForHost:supply.help,stop.Id);
-                ControlFace(truck,hover);
-                Text(supply.label,truck.center.x,supply.state==null?truck.center.y:truck.y+11,14,paused?quiet:paper,
+                if (hover) Paint(truck,raised);
+                Text(supply.label,truck.center.x,supply.state==null?truck.center.y:truck.y+11,15,paused?quiet:hover?white:focusGold,
                     Type.Heavy,Align.Center,max:truck.width-6);
                 if (supply.state!=null) Text(supply.state,truck.center.x,truck.y+27,13,quiet,align:Align.Center,max:truck.width-6);
                 foot.xMin=truck.xMax;
             }
             float half=foot.width*.5f;
-            TextLink(new Rect(foot.x,foot.y,half,38),"Control",Action.MapLayer,(int)MapLayer.Control,paper);
+            TextLink(new Rect(foot.x,foot.y,half,38),"Control",Action.MapLayer,(int)MapLayer.Control,paper,
+                "Open the control map at this site");
             TextLink(new Rect(foot.xMax-half,foot.y,half,38),"Supply",Action.MapLayer,(int)MapLayer.Supply,paper,
                 "Open the supply map at this site");
         }
@@ -208,38 +223,62 @@ namespace Siltline
         readonly Dictionary<Site,int> waitingOnStock=new();
         void StationReport(SupplyPoint stop,float x,float right,float y)
         {
-            void Line(string label,string value,float offset)
-            {
-                Text(label,x,y+offset,13,quiet,Type.Heavy,spacing:1.1f);
-                Text(value,right,y+offset,16,paper,Type.Book,Align.Right,
-                    max:right-x-Length(label,13,Type.Heavy,1.1f)-16);
-            }
-
             bool home=Station==Game.Sites[0];
             string stock=home && stop.Stock>=0 ? Number(stop.Stock) : StockText(stop);
+            if (!home && stop.Stock>=0 && Station.ReportedAt>=0 && (Outpost!=null || Game.Ticks-Station.ReportedAt>=Production.TicksPerSecond))
+                stock=Join(stock,Phrase(" · {0}s ago",ReportAge(Station.ReportedAt)));
+            Icon(11,x,y+39,18,ice);
+            Text(stock,x+23,y+48,16,white,Type.Heavy,max:134);
+
+            var inbound=Game.Inbound;
             if (Outpost!=null)
             {
                 bool cut=Game.RadioCut(Station);
                 bool restored=!cut && waitingOnStock.ContainsKey(Station);
-                string status=cut?"Cut":restored?"Restored · awaiting stock report":"Connected";
-                string age=Station.ReportedAt<0?"":Phrase(" · {0}s ago",ReportAge(Station.ReportedAt));
-                Line(Join("STORES",age),stock,48);
-                Text("STOCK RADIO",x,y+67,13,quiet,Type.Heavy);
-                Text(status,right,y+67,14,cut?accent:restored?focusGold:calm,Type.Heavy,Align.Right,max:right-x-102);
+                string radio=cut?"Stock radio cut":restored?"Restored · Awaiting report":"Stock radio connected";
+                var tint=cut?accent:restored?focusGold:calm;
+                Icon(Glyph(Works.Relay),x+166,y+39,18,tint);
+                Text(radio,right,y+48,14,tint,Type.Heavy,Align.Right,max:right-x-188);
+                int inside=Known(Station.Host).held, free=Game.PostVacancies(Game.Own,Station);
+                int reserved=Station.Host.Capacity-free-inside;
+                FortifyButton(new Rect(x,y+97,179,28),Station.Host);
+                Text(Join(Phrase("{0} inside",inside),reserved>0?Phrase(" · {0} reserved",reserved):null,
+                    Phrase(" · {0} free",free)),right,y+111,14,paper,align:Align.Right,max:right-x-188);
+            }
+            else if (Game.Own.Depot!=Station)
+            {
+                if (StationPending) Text(Join("Active base · ",Game.DepotName),right,y+48,15,quiet,align:Align.Right,max:180);
+                else TextLink(new Rect(x+160,y+34,right-x-160,30),Game.HasRally?"Deploy here · Clears rally":DeployHere,
+                    Action.Muster,stop.Id,focusGold,Join("New units currently deploy at ",Game.DepotName,
+                        ". Queued orders stay at their original base."));
+            }
+            else if (home)
+            {
+                Text(Phrase("Every {0}s",inbound.Interval),right,y+48,15,paper,align:Align.Right,max:88);
+                bool ordered=queued.ContainsKey((Profile.Roster[(int)Role.Hauler],true));
+                for (int i=0;i<DeliverySchedule.FleetLimit;i++)
+                {
+                    var center=new Vector2(right-150+i*17,y+48);
+                    Dot(center,11,i<inbound.Fleet?white:quiet,ring:i>=inbound.Fleet);
+                    if (ordered && i==inbound.Fleet) Dot(center,5,amber);
+                }
             }
             else
             {
-                if (!home && stop.Stock>=0 && Game.Ticks-Station.ReportedAt>=Production.TicksPerSecond)
-                    stock=Join(ReportLabel(Station.ReportedAt),"    ",stock);
-                Line("STORES",stock,58);
+                int depth=Game.Own.QueueDepth(Station);
+                for (int i=0;i<Production.QueueLimit;i++)
+                    Block(right-146+i*14,y+43,11,10,i<depth?focusGold:steel);
+                Text(Join(Pair(depth,Production.QueueLimit)," queued"),right,y+48,15,paper,align:Align.Right,max:86);
             }
-            var bar=new Rect(x,y+98,right-x,3);
-            var inbound=Game.Inbound;
+
+            Icon(Insignia(Role.Hauler),x,y+62,18,ice);
+            var bar=new Rect(x,y+83,right-x,4);
             if (home)
             {
                 var (hold,clock)=DeliveryTiming;
-                Line("NEXT LOAD",Join("+",OrderCost(Game.Own.NextSupplies,Game.Own.NextRecruits),
-                    hold==null?Join("    ",clock):null),83);
+                Text(Join("Next load  +",OrderCost(Game.Own.NextSupplies,Game.Own.NextRecruits)),
+                    x+23,y+71,15,paper,max:right-x-87);
+                if (hold==null) Text(clock,right,y+71,15,paper,align:Align.Right,max:60);
                 Paint(bar,steel);
                 Block(x,bar.y,bar.width*inbound.CycleProgress,bar.height,paper);
             }
@@ -250,42 +289,14 @@ namespace Siltline
                     incoming=Join(Phrase("+{0} · unloading  ",stop.Inbound),Minutes(Mathf.CeilToInt(road.HandlingLeft)));
                 else if (stop.Inbound>0 && (stop.Service!=null || stop.Road?.State==Freight.Loading))
                     incoming=Join(Phrase("+{0} · ",stop.Inbound),incoming);
-                Line("DELIVERY",incoming,Outpost!=null?86:83);
+                Text(incoming,x+23,y+71,15,paper,max:right-x-23);
                 StockBar(bar,stop);
             }
-            if (Outpost!=null)
-            {
-                int inside=Known(Station.Host).held, free=Game.PostVacancies(Game.Own,Station);
-                int reserved=Station.Host.Capacity-free-inside;
-                FortifyButton(new Rect(x,y+104,179,28),Station.Host);
-                Text(Join(Phrase("{0} inside",inside),reserved>0?Phrase(" · {0} reserved",reserved):null,
-                    Phrase(" · {0} free",free)),right,y+118,14,paper,align:Align.Right,max:right-x-188);
-            }
-            else if (Game.Own.Depot!=Station)
-            {
-                if (StationPending) Line("ACTIVE BASE",Game.DepotName,118);
-                else StationButton(new Rect(x,y+103,right-x,30),
-                    Game.HasRally?DeployHere+"  ·  Clears your rally point":DeployHere,Action.Muster,stop.Id,amber,
-                    Join("New units currently deploy at ",Game.DepotName,". Queued orders stay at their original base."));
-            }
-            else if (home)
-            {
-                Line("CONVOY",Phrase("Every {0}s",inbound.Interval),118);
-                bool ordered=queued.ContainsKey((Profile.Roster[(int)Role.Hauler],true));
-                for (int i=0;i<DeliverySchedule.FleetLimit;i++)
-                {
-                    var center=new Vector2(right-150+i*17,y+118);
-                    bool pending=ordered && i==inbound.Fleet;
-                    Dot(center,11,i<inbound.Fleet?white:quiet,ring:i>=inbound.Fleet);
-                    if (pending) Dot(center,5,amber);
-                }
-            }
-            else Line("NEW UNITS",Join(Pair(Game.Own.QueueDepth(Station),Production.QueueLimit)," queued"),118);
         }
 
         void StationRow(Rect row,string name,Action action,int id,string help,int cost,int people,
             string status,string command,bool ready,Group team=null,MissingResource missing=MissingResource.None,
-            Production refund=null)
+            Production refund=null,int icon=-1)
         {
             // A newly reported team must not turn part of the order target into Find.
             if (Outpost!=null && action!=Action.HireRunner)
@@ -294,7 +305,13 @@ namespace Siltline
                 if (team is { ReportedAt:>=0, LostAt:<0, Safe:false })
                     TextLink(new Rect(row.xMax,row.y,52,row.height),"Find",Action.LocateTeam,team.Id,paper,team.Call);
             }
-            if (StationPending) { action=Action.Block; ready=false; command=null; help=WaitingForHost; }
+            if (StationPending)
+            {
+                action=Action.Block;
+                ready=false;
+                if (Outpost!=null) command=null;
+                help=WaitingForHost;
+            }
             bool hot=Hitbox(row,action,help,id);
             if (hot)
             {
@@ -302,9 +319,13 @@ namespace Siltline
                 Block(row.x,row.y+4,2,row.height-8,amber);
             }
             float left=row.x+9, right=row.xMax-9;
-            float offset=Outpost==null?18:9;
-            float y=row.center.y-offset;
             Block(left,row.yMax-1,right-left,1,steel);
+            if (icon>=0)
+            {
+                Icon(icon,left,row.center.y-13,26,!ready?quiet:hot?white:focusGold);
+                left+=34;
+            }
+            float y=row.center.y-9;
             float end=right;
             if (refund!=null)
             {
@@ -314,20 +335,22 @@ namespace Siltline
             }
             if (people>0)
             {
-                string supplies=Phrase("{0} supplies",cost);
-                string staff=PeopleCount(people);
-                if (refund!=null) { supplies=Join("+",supplies); staff=Join("+",staff); }
-                // Reserve the + sign and three digits even before a purchase.
-                const float peopleWidth=70, supplyWidth=96, gap=8;
-                float split=right-peopleWidth-gap;
-                end=split-supplyWidth-gap;
-                Text(supplies,split,y,15,missing==MissingResource.Supplies?accent:paper,align:Align.Right,max:supplyWidth);
-                Text(staff,right,y,15,missing==MissingResource.Personnel?accent:paper,align:Align.Right,max:peopleWidth);
+                void Amount(int glyph,int value,float edge,MissingResource resource)
+                {
+                    var tint=missing==resource?accent:refund!=null?calm:paper;
+                    Icon(glyph,edge-16,y-8,16,tint);
+                    Text(refund==null?Number(value):Phrase("+{0}",value),edge-20,y,15,tint,Type.Heavy,Align.Right);
+                }
+                Amount(11,cost,right-46,MissingResource.Supplies);
+                Amount(12,people,right,MissingResource.Personnel);
+                end=right-110;
             }
             Text(name,left,y,16,hot?white:paper,Type.Heavy,max:end-left);
-            y=row.center.y+offset;
-            Text(status,left,y,15,ready?paper:amber,max:right-left-Length(command,15,Type.Heavy)-12);
-            Text(command,right,y,15,!ready?quiet:hot?white:amber,Type.Heavy,Align.Right);
+            y=row.center.y+9;
+            float room=right-left;
+            float commandWidth=Mathf.Min(Length(command,15,Type.Heavy),room*.47f);
+            Text(status,left,y,15,ready?paper:amber,max:room-commandWidth-8);
+            Text(command,right,y,15,icon>=0?focusGold:!ready?quiet:hot?white:amber,Type.Heavy,Align.Right,max:commandWidth);
         }
 
         void StationVehicle(Rect row,Action action,SupplyPoint stop)
@@ -335,17 +358,16 @@ namespace Siltline
             const Role role=Role.Hauler;
             bool fleet=action==Action.Fleet, automatic=action==Action.AddSupplyTruck;
             var unit=Profile.Roster[(int)role];
-            string name=automatic?AddSupplyTruck:fleet?"Convoy truck":"Manual truck";
             queued.TryGetValue((unit,fleet),out var entry);
             if (automatic) entry=supplyOrders;
             var first=entry.first;
             var quote=RecruitQuote(unit,fleet:fleet,ordered:first!=null,supplyTo:automatic?Station:null);
             bool here=automatic || quote.source==Station;
             string error=here?quote.result.Error:"Queued here";
-            string order=fleet ? Phrase("{0}s to upgrade · Uses no slots",Production.ConvoySeconds) :
-                Phrase("{0}s to prepare · 1 unit slot",Skirmish.Duration(role));
-            string help=error ?? (automatic?Join("Buy a truck at ",quote.source.Name,". It resupplies this FOB whenever supplies run low.") :
-                    fleet?ConvoyHint():Join("Order at ",Station.Name,"  /  ",order));
+            string order=fleet ? Phrase("{0}s · No slots",Production.ConvoySeconds) :
+                Phrase(automatic?"Automatic · {0}s · 1 slot":"{0}s · 1 slot",Skirmish.Duration(role));
+            string help=error ?? (automatic?Join("Buy at ",quote.source.Name,". Automatically resupplies this FOB.") :
+                fleet?ConvoyHint():Join("Order at ",Station.Name,". You choose this truck’s deliveries."));
             string queue=null;
             if (first!=null)
             {
@@ -358,19 +380,20 @@ namespace Siltline
             if (!here || quote.complete || automatic && stop.Paused) action=first==null ? Action.Block : Action.RefundOnly;
             int id=action==Action.RefundOnly ? entry.last.Ticket : automatic?stop.Id:unit.OrderId;
             var refund=action==Action.RefundOnly || fleet ? entry.last : null;
-            string command=refund!=null?"Right-click to cancel":quote.complete?"Max":error!=null?null:
-                automatic?"Order":fleet?"Upgrade convoy":"Order truck";
-            string status=!here && StationPending ? order : error??order;
-            StationRow(row,name,action,id,help,
-                quote.price,quote.staff,status,command,refund!=null || error==null,
-                missing:here?quote.result.Missing:MissingResource.None,refund:refund);
-
-            string purpose=automatic ? "Keeps this FOB supplied" : !fleet ? "You choose its orders" : quote.complete ? Phrase("Deliveries every {0}s",Game.Inbound.Interval) :
-                Join(Phrase("Deliveries {0}s → ",Game.Inbound.Interval),Phrase("{0}s",Game.Inbound.UpgradedInterval));
+            bool buy=refund==null && error==null && !StationPending;
+            string name=fleet ? (buy?"Upgrade convoy":"Convoy truck") :
+                automatic ? (buy?AddSupplyTruck:"Supply truck") : buy?"Order manual truck":"Manual truck";
+            string status=error??order;
+            if (fleet && !quote.complete)
+            {
+                string interval=Join(Phrase("{0}s → ",Game.Inbound.Interval),Phrase("{0}s",Game.Inbound.UpgradedInterval));
+                if (refund!=null) name=Join(name,"  ·  ",interval);
+                else queue=interval;
+            }
+            if (refund!=null && !StationPending) status="Right-click to refund";
             if (automatic && queue==null && stop.Assigned>0) queue=Phrase("{0} assigned",stop.Assigned);
-            const float queueWidth=132;
-            Text(purpose,row.x+9,row.center.y,14,quiet,max:row.width-28-queueWidth);
-            Text(queue,row.xMax-9,row.center.y,14,amber,Type.Heavy,Align.Right,max:queueWidth);
+            StationRow(row,name,action,id,help,quote.price,quote.staff,status,queue,refund!=null || error==null,
+                missing:here?quote.result.Missing:MissingResource.None,refund:refund,icon:fleet?11:Insignia(role));
         }
 
         void StationTeam(Rect row,Role role)
