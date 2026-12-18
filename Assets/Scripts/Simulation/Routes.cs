@@ -261,14 +261,72 @@ namespace Siltline
         // truck keeps renewing it, so a wreck or a cancelled order frees the
         // bay without anyone having to remember to.
         const int BayLease=200;
-        readonly List<(object truck,Vector2 bay,int until)> claims=new(8);
+        readonly List<(object truck,Vector2 bay,int until,Strip area,Vector2? turn)> claims=new(16);
+        readonly Dictionary<Vector2,Vector2> faceNormals=new(64);
         int now;
 
-        internal void HoldBay(object truck,Vector2 bay)
+        // Keep the authored face even for an outer slot whose lateral offset
+        // exceeds the depth of a narrow building.
+        internal void MarkFace(Vector2 bay,Vector2 normal) => faceNormals[bay]=normal;
+        internal bool Face(Vector2 bay,out Vector2 normal) => faceNormals.TryGetValue(bay,out normal);
+
+        internal bool TurnFor(Vector2 bay,out Vector2 turn)
+        {
+            foreach (var claim in claims)
+                if (claim.bay==bay && claim.until>=now && claim.turn is Vector2 held)
+                { turn=held; return true; }
+            turn=default;
+            return false;
+        }
+
+        internal void HoldBay(object truck,Vector2 bay,Strip? area=null,Vector2? turn=null)
         {
             for (int i=0;i<claims.Count;i++)
-                if (claims[i].truck==truck) { claims[i]=(truck,bay,now+BayLease); return; }
-            claims.Add((truck,bay,now+BayLease));
+            {
+                var old=claims[i];
+                if (old.truck!=truck) continue;
+                if (!area.HasValue && old.bay==bay) { area=old.area; turn=old.turn; }
+                claims[i]=(truck,bay,now+BayLease,area??default,turn);
+                return;
+            }
+            claims.Add((truck,bay,now+BayLease,area??default,turn));
+        }
+
+        internal bool ApproachTaken(Strip area,object truck)
+        {
+            foreach (var claim in claims)
+                if (claim.truck!=truck && claim.until>=now && claim.area.Half.x>0 &&
+                    area.Touches(claim.area)) return true;
+            return false;
+        }
+
+        internal bool WaitApron(object owner,RoadUser driver,Vector2 from,Vector2 site,out Vector2 stop)
+        {
+            float radius=WreckSize(Role.Hauler).magnitude;
+            var outward=(from-site).normalized;
+            if (outward==Vector2.zero) outward=Vector2.right;
+            for (int i=0;i<9;++i)
+            {
+                // A clear pickup is already a good place to wait. A driver
+                // displaced near a busy delivery face must clear the approach.
+                stop=i==0 ? from : site+outward*34+Vector2.Perpendicular(outward)*
+                    ((i%2==0 ? -1 : 1)*((i+1)/2)*10);
+                if ((stop-site).sqrMagnitude<26*26 || !Free(stop,Travel.Wheel) || SingleTrack(stop) ||
+                    InTrench(stop) || BayTaken(stop,owner,driver)) continue;
+                var area=new Strip(stop,stop,radius,radius);
+                if (ApproachTaken(area,owner)) continue;
+                bool taken=false;
+                foreach (var other in Traffic)
+                    if (other!=driver && area.Touches(other.At,other.Facing,WreckSize(other.Chassis)))
+                    { taken=true; break; }
+                foreach (var street in Streets)
+                    if (street!=driver && street.StreetBlocks(stop,area.Axis,area.Half)) { taken=true; break; }
+                if (taken || stop!=from && !Reachable(from,stop,Travel.Wheel)) continue;
+                HoldBay(owner,stop,area);
+                return true;
+            }
+            stop=default;
+            return false;
         }
 
         internal void LeaveBay(object truck)
@@ -283,7 +341,9 @@ namespace Siltline
             for (int i=claims.Count-1;i>=0;--i)
             {
                 if (claims[i].until<now) { claims.RemoveAt(i); continue; }
-                if (claims[i].truck!=truck && (claims[i].bay-bay).sqrMagnitude<7*7) return true;
+                var claim=claims[i];
+                if (claim.truck!=truck && ((claim.bay-bay).sqrMagnitude<7*7 ||
+                    claim.area.Half.x>0 && claim.area.Touches(bay,Vector2.right,Vector2.zero))) return true;
             }
             foreach (var user in Traffic)
                 if (user!=driver && !user.Moving &&

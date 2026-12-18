@@ -328,6 +328,16 @@ namespace Siltline
             return Result.Rolled;
         }
 
+        // Reserve the turning circle, the rear-axle offset and the corner
+        // overhang on both locks, plus the final straight reverse stroke.
+        internal static Routes.Strip DockSweep(Vector2 bay,Vector2 turn)
+        {
+            var half=Routes.WreckSize(Role.Hauler);
+            float swing=TruckRadius+AxleLayout.Truck.Rear+half.magnitude;
+            var axis=(turn-bay).normalized;
+            return new Routes.Strip(bay-axis*half.x,turn+axis*swing,swing);
+        }
+
         enum Dock { None, Out, Across, Straighten, In }
         Dock docking;
         internal bool LiningUp => docking is Dock.Out or Dock.Across or Dock.Straighten;

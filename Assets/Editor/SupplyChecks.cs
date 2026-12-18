@@ -722,6 +722,19 @@ namespace Siltline.Editor
                 return run;
             }
 
+            var automatic=new SupplyRun(start);
+            var assigned=new SupplyLine(null,null,site,null,false);
+            var lane=WheelSteer.DockSweep(near,near-Vector2.right*8);
+            roads.HoldBay(automatic,near,lane);
+            Require(roads.ApproachTaken(WheelSteer.DockSweep(side,side-Vector2.right*8),assigned) &&
+                !roads.ApproachTaken(WheelSteer.DockSweep(far,far+Vector2.right*8),assigned),
+                "overlapping turns shared a lane or opposite face blocked");
+            Require(roads.WaitApron(assigned,null,start,site.Position,out var waitingAt) &&
+                roads.WaitApron(new object(),null,start,site.Position,out var another) &&
+                Vector2.Distance(waitingAt,another)>=9,"two waiting trucks shared an apron");
+            roads.LeaveBay(automatic);
+            roads.NewTick(400);
+            Require(!roads.ApproachTaken(lane,automatic),"expired apron kept a loading approach");
             var retry=Dispatch();
             Require(retry.Bay==near,"Truck circled the post to reach its preferred face");
             retry.TurnBack(roads);
@@ -804,6 +817,12 @@ namespace Siltline.Editor
             for (int i=0;i<bays.Count;i++)
                 Require(bays[i]==again[i] && Vector2.Distance(bays[i],fob.Position)>=Mathf.Min(fob.Plan.Width,fob.Plan.Depth)*.5f+4.49f,
                     $"bay {i} moved between two looks or stands inside the footprint");
+            foreach (var point in bays)
+            {
+                Require(roads.Face(point,out var normal),"lost authored docking face");
+                float across=Mathf.Abs(Vector2.Dot(point-fob.Position,Vector2.Perpendicular(normal)));
+                Require(across<.001f || Mathf.Abs(across-7)<.001f,"rotated bay lost its authored offset");
+            }
             var home=(f.Sites[0].Position-fob.Position).normalized;
             Require(Vector2.Dot(bays[0]-fob.Position,home)>0 && Vector2.Dot(bays[bays.Count-1]-fob.Position,home)<0,
                 "first bay is not on the home side, or the last not on the far side");
