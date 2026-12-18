@@ -1865,10 +1865,13 @@ namespace Siltline
             if (plan.Line)
             {
                 if (plan.Type!=Works.Trench)
-                    return (play.Dragging ? "Release to build  ·  Hold V for free placement" :
-                        play.Linking ? "Click to finish  ·  C pins a corner  ·  Hold V for free placement" :
-                        "Drag or click both ends  ·  C pins a corner",
-                        play.Linking ? undo : "Hold V for free placement  ·  Shift or Repeat chains lines");
+                {
+                    if (play.Linking)
+                        return (play.Dragging ? "Release to build  ·  Hold V for free placement" :
+                            "Click to finish  ·  C pins a corner  ·  Hold V for free placement",undo);
+                    return (play.Dragging ? "Release to build" : "Drag or click both ends  ·  C pins a corner",
+                        "Hold V for free placement  ·  Shift or Repeat chains lines");
+                }
                 if (play.Sappers!=null)
                     return (play.Dragging ? "Release to extend by hand" : "Drag from cover or click the end",
                         "Your squad digs from the trench floor");
