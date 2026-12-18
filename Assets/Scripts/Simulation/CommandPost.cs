@@ -580,10 +580,17 @@ namespace Siltline
             while (arrived.Count > 0)
             {
                 var entry = arrived.Pop();
+                // Deliver clears the payload, so identify the work before dispatch.
+                var part=entry.Callback!=null ? Timings.Part.RadioOrders :
+                    entry.Contact!=null ? Timings.Part.RadioContacts : Timings.Part.RadioReports;
+                long start=Timings.Now;
                 entry.Deliver(this);
+                Timings.Lap(part,start);
                 spare.Push(entry);
             }
+            long expiry=Timings.Now;
             desk.Expire(now);
+            Timings.Lap(Timings.Part.RadioExpiry,expiry);
         }
 
         public static int Delay(Section s, Vector2 camp, bool supported)
