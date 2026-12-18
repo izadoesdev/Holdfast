@@ -10,7 +10,7 @@ import time
 
 import siltline as build
 
-REPO = "izadoesdev/Siltline"
+REPO = "izadoesdev/Holdfast"
 SCENARIOS = ("smoke", "menus", "free")
 
 

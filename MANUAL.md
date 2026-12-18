@@ -25,13 +25,13 @@ four desktop players on the same build.
 
 ### Desktop updates
 
-**Mac 1.3.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Siltline/releases/download/v1.3.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. If you have Mac 1.2.1 or 1.3.0, quit the game first and replace the old copy. Those versions cannot check for updates. Use **Updates** on the title screen for future releases.
+**Mac 1.3.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.3.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. Mac versions through 1.3.1 need a manual upgrade. When a newer version is available on the [releases page](https://github.com/izadoesdev/Holdfast/releases/latest), quit Holdfast and replace your copy with the new one.
 
-**Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Siltline/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac.
+**Windows and mixed-platform LAN** — Use [1.2.0](https://github.com/izadoesdev/Holdfast/releases/tag/v1.2.0) on every computer. Extract the ZIP and open **Siltline.exe** on Windows or **Siltline.app** on Mac.
 
 For browser play, follow the [web instructions](Tools/Web-README.md).
 
-**Updates** — On Mac and Windows the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready.
+**Updates in the development build** — On Mac and Windows the title screen offers **View update** or **Later**. Choose **Download**, then **Install and restart** when ready.
 You can leave the menu while the download continues, or pause and resume it
 later. The game retries short interruptions automatically. If it pauses,
 choose **Resume download** when you're back online. The updater counts what

@@ -58,7 +58,7 @@ const paths = [
 ]
 const logo = `<a class="logo" href="/" aria-label="Holdfast home"><img src="${brand["insignia.svg"]}" width="44" height="44" alt=""><img src="${brand["wordmark.svg"]}" width="142" height="23" alt="Holdfast"></a>`
 const brandLink = '<a href="/brand/">Brand kit</a>'
-const releases = '<a href="https://github.com/izadoesdev/Siltline/releases">Releases</a>'
+const releases = '<a href="https://github.com/izadoesdev/Holdfast/releases">Releases</a>'
 const close = `<button class="close" aria-label="Close">${icon("close")}</button>`
 const mapPicture = `<picture><img src="${asset(mapImage.slice(1))}" width="${redSalt.width}" height="${redSalt.height}" alt="${redSalt.landscape}"></picture>`
 const stripTags = (value: string) => value.replace(/<[^>]*>/g, "")

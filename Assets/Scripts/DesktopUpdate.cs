@@ -53,9 +53,11 @@ namespace Siltline
             State is Phase.Available or Phase.Downloading or Phase.Ready;
 
         const int RangeBytes=2*1024*1024, RangeCount=3;
-        const string Repository="izadoesdev/Siltline";
+        const string Repository="izadoesdev/Holdfast";
         const string Latest="https://api.github.com/repos/"+Repository+"/releases/latest";
-        const string Downloads="https://github.com/"+Repository+"/releases/download/";
+        const string Releases="https://github.com/"+Repository+"/releases/";
+        internal const string ReleasePage=Releases+"latest";
+        const string Downloads=Releases+"download/";
         readonly string installed, archive;
         readonly bool fixture;
         bool checkedInstall;

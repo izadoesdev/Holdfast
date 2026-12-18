@@ -2579,7 +2579,7 @@ namespace Siltline
                     break;
                 case Action.ReleasePage:
                     if (Menu==Panel.Updates && !Application.isBatchMode)
-                        Application.OpenURL("https://github.com/izadoesdev/Siltline/releases/latest");
+                        Application.OpenURL(DesktopUpdate.ReleasePage);
                     break;
                 case Action.Lan:
                     if (Menu!=Panel.Main || !LanLink.Supported) break;
