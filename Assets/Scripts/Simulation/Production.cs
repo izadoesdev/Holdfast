@@ -479,7 +479,7 @@ namespace Siltline
 
         // Personal vehicle loads and cargo share the sender's transfer budget.
         // A parked carrier can supply another vehicle, never its own load.
-        static int ReceiveStores(Section s,ref int stores,int budget,bool allowCargo)
+        static int ReceiveStores(Section s,ref int stores,int budget,bool allowCargo,int keep=0)
         {
             int before=stores;
             if (!s.Stats.Human && s.Leader.NeedsVehicleAmmo)
@@ -487,6 +487,8 @@ namespace Siltline
                 budget=Mathf.Max(budget,s.Stats.RoundCost);
                 budget-=s.Leader.ReloadVehicle(ref stores,budget);
             }
+            // A vehicle's own weapon may draw the last round, its cargo may not.
+            if (s.Stats.Cargo>0) budget=Mathf.Min(budget,Mathf.Max(0,stores-keep));
             if ((s.Stats.Human || allowCargo) && s.Reserve<s.Capacity)
                 Transfer(ref stores,ref s.Reserve,s.Capacity,budget);
             return before-stores;
@@ -541,6 +543,10 @@ namespace Siltline
             foreach (var s in teams)
                 if (s.Supply!=null) AdvanceSupply(s,s.Supply);
 
+            // Report a depleted shelf once after all nearby squads have drawn from it.
+            System.Span<int> stock=stackalloc int[f.Sites.Count];
+            for (int i=1;i<f.Sites.Count;i++) stock[i]=f.Sites[i].Ammo;
+
             // Share even the last delivery one dry weapon per squad at a time.
             // Track paid slots through top-ups and reserve draws this tick only.
             int turn=Ticks/10;
@@ -574,7 +580,7 @@ namespace Siltline
                     foreach (var depot in f.Sites)
                     {
                         if (!LocalStock(f,depot,at,f.ResupplyReach)) continue;
-                        if (ReceiveStores(s,ref depot.Ammo,freight?FreightRate:18,true)==0) continue;
+                        if (ReceiveStores(s,ref depot.Ammo,freight?FreightRate:18,true,Floor(f,depot))==0) continue;
                         if (vehicle) s.BeginTransfer(Ticks);
                         break;
                     }
@@ -597,6 +603,18 @@ namespace Siltline
                     var p=s.People[(i+turn)%s.People.Length];
                     if (!p.Mobile || (issued[s.Id] & (1<<p.Slot))!=0 || DistanceSquared(p.Position,s.Position)>=225) continue;
                     ReloadInfantry(p,s.Stats.Member(p.Slot),ref s.Reserve,Person.Refill);
+                }
+            }
+            for (int i=1;i<f.Sites.Count;i++)
+            {
+                var site=f.Sites[i];
+                if (site.Ammo==stock[i] || !Site.LowSupply(site.Ammo,site.Goal) ||
+                    site.Ammo>0 && Site.LowSupply(stock[i],site.Goal)) continue;
+                if (RadioCut(site)) site.NextReport=Ticks;
+                else
+                {
+                    ReportStock(f,site,site.Type==Works.Outpost ? 4 : 2);
+                    site.NextReport=Ticks+600;
                 }
             }
         }

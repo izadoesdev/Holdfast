@@ -137,6 +137,10 @@ namespace Siltline.Editor
             truck.Leader.Position=truck.Leader.Previous=post.Position+Vector2.up*12;
             Require(truck.Supply==null && !truck.Leader.TravelPending,"Post needs an idle truck competing for stores");
             truck.Reserve=0;
+            post.Ammo=post.Goal/8+1;
+            game.Distribute(f);
+            Require(truck.Reserve==1 && post.Ammo==post.Goal/8,"A parked truck emptied the local reserve");
+            truck.Reserve=0;
             var line=game.StageCheck(1,Role.Line,post.Position+Vector2.right*55);
             var near=line.People[1];
             var far=line.People[2];
@@ -145,7 +149,9 @@ namespace Siltline.Editor
             far.Position=post.Position+Vector2.right*36;
             line.Reserve=line.Leader.Ammo=near.Ammo=far.Ammo=0;
             guard.Reserve=guard.People[0].Ammo=guard.People[1].Ammo=0;
+            post.Reported=post.Goal;
             post.Ammo=2;
+            post.NextReport=game.Ticks+600;
             game.Distribute(f);
             Require(post.Ammo==0 && truck.Reserve==0 && guard.People[0].Ammo+guard.People[1].Ammo==1 && near.Ammo==1 &&
                 line.Reserve==0 && line.Leader.Ammo==0 && far.Ammo==0,"Last two stores missed a squad or reached a remote member");
@@ -163,6 +169,9 @@ namespace Siltline.Editor
             Require(at.Leader.Ammo==1 && at.Reserve==0 && near.Ammo==1+Person.Refill &&
                 guard.People[0].Ammo+guard.People[1].Ammo==1+2*Person.Refill && post.Ammo==0 && truck.Reserve==0 &&
                 far.Ammo==0 && line.Leader.Ammo==0,"Reopened post mischarged a launcher or refilled beyond reach");
+            Require(post.Reported==post.Goal,"Empty post bypassed its radio delay");
+            Advance(game,3);
+            Require(post.Reported==0,"Nearby troops emptied the post without calling for a resupply");
         }
 
         static void PartialPickup()

@@ -351,8 +351,10 @@ you where the team is. Choose **Supply** to see the site on the map.
 can refill from a friendly FOB, depot or outpost, up to 35 m away.
 The squad leader can be farther away. Empty weapons get the first
 rounds. Bring vehicles or the squad leader inside 20 m to refill
-vehicles or shared reserves. Check the site's stock and send a truck
-if the shelves run dry.
+vehicles or shared reserves. Parked trucks leave one eighth of a forward
+site's target stock for the troops. When local demand drains the shelf
+to a quarter or empties it, the site requests supplies over the radio.
+If the radio is cut, a hired runner can carry the report.
 
 Open **Map → Supply**. Right-clicks here issue no field orders. Click a
 depot label to inspect it without changing deliveries.
