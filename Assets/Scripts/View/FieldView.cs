@@ -1543,6 +1543,7 @@ namespace Siltline
             Sites(camera,fraction,dt,phase);
             if (lampsChanged || stovesChanged) RefreshFixtures();
             t=Timings.Lap(Timings.Part.Buildings,t);
+            Mortars(fraction);
             bool prepared=false;
             int distantCount=0,packed=0;
             for (int id = 0; id < groups.Count; ++id)
@@ -1628,7 +1629,6 @@ namespace Siltline
             MoveDoors(game.Ticks+fraction);
             footing.End();
             MatchRescues();
-            Mortars(fraction);
             Timings.Lap(Timings.Part.Contacts,t);
             // In the player the Animation component still has to sample the
             // bones. Standalone display probes have no such late pass.
@@ -1648,14 +1648,18 @@ namespace Siltline
         // the company's always, the enemy's while their crew is in sight. The
         // tube settles a few centimetres into the ground as each round leaves.
         readonly List<Transform>[] tubes={ new(), new() };
+        readonly HashSet<int> deployedCarriers=new();
         void Mortars(float fraction)
         {
+            deployedCarriers.Clear();
             int ours=0, theirs=0;
             var emplacements=RevealEnemies ? game.AllEmplacements : game.Emplacements;
             for (int i=0;i<emplacements.Count;i++)
             {
                 var e=emplacements[i];
                 if (!e.Laid || AirFeed && e.Side!=game.Viewer) continue;
+                deployedCarriers.Add(e.TubeCarrier);
+                deployedCarriers.Add(e.PlateCarrier);
                 var pool=tubes[e.Side==game.Viewer ? 0 : 1];
                 int index=e.Side==game.Viewer ? ours++ : theirs++;
                 if (index==pool.Count) pool.Add(Make("MortarTube",game.Relative(e.Side)));
@@ -1811,7 +1815,11 @@ namespace Siltline
             bool human=Profile.Roster[(int)role].Human;
             if (human)
             {
-                if (!f.Person.Wearing(pose.Kit)) Dress(f,f.Person.Key,pose.Kit);
+                var kit=pose.Kit;
+                // All three carry rounds. Use the case pack while the tube and plate stand on the ground.
+                if (role==Role.Mortar && deployedCarriers.Contains(f.Person.Key))
+                    kit=new PersonalKit(kit.Load,kit.Issued,kit.Spent,crewPackGroup:2);
+                if (!f.Person.Wearing(kit)) Dress(f,f.Person.Key,kit);
                 SetHeat(f,pose);
                 if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
             }

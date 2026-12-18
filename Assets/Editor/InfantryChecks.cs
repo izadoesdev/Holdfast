@@ -2139,6 +2139,54 @@ namespace Siltline.Editor
                         view.LaunchPoint(reverse,null,out var flash)==frozen && Vector2.Dot(flash.Ground()-spot,lane)>.4f,
                         $"rifle, grips or flash missed the reversed shot at frame {i}");
                 }
+
+                // Two crews in the same view exchange which tube is laid during a paused zoom.
+                var battery=center+Vector2.down*40;
+                var crews=new[]{game.StageCheck(1,Role.Mortar,battery+Vector2.left*4),
+                    game.StageCheck(-1,Role.Mortar,battery+Vector2.right*4)};
+                view.RevealEnemies=true;
+                void CheckPacks(Section laid)
+                {
+                    game.AllEmplacements.Clear();
+                    foreach (var crew in crews)
+                    {
+                        crew.Baseplate=crew.Leader.Position+Vector2.up;
+                        crew.Lay=Vector2.up;
+                        game.AllEmplacements.Add(new Emplacement(crew,0,crew==laid));
+                    }
+                    Frame(battery,0);
+                    foreach (var crew in crews)
+                    foreach (var p in crew.People)
+                    {
+                        Vector3 at;
+                        if (crew.Side==game.Viewer) at=view.Member(game.Groups[crew.Id],p.Slot);
+                        else Check(view.DisplayedAlpha(p.Key,out at)>0,"missing mortar contact");
+                        var issued=new FieldView.Individual(p.Key,p.Kit);
+                        var skins=BodyAt(at).GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                        Check(skins.Length==2,"missing mortar skin");
+                        foreach (var skin in skins)
+                        {
+                            float Weight(string name) => skin.GetBlendShapeWeight(FieldView.Individual.Shape(skin.sharedMesh,name));
+                            int pack=0;
+                            for (int i=1;i<=5;i++)
+                            {
+                                float weight=Weight("Pack"+i);
+                                if (weight==0) continue;
+                                Check(pack==0 && weight==100,"overlapping or partial mortar packs");
+                                pack=i;
+                            }
+                            Check(crew==laid && p.Slot<2 ? pack is 2 or 5 : pack==issued.Pack,
+                                $"{skin.name} wrong mortar pack {pack} on slot {p.Slot}");
+                            Check(issued.Item==Special.None || Weight("Special"+(int)issued.Item)==100,"lost personal kit");
+                        }
+                    }
+                }
+                CheckPacks(crews[0]);
+                lens.orthographicSize=50;
+                Frame(battery,0);
+                lens.orthographicSize=8;
+                CheckPacks(crews[1]);
+                CheckPacks(null);
             }
             finally
             {
