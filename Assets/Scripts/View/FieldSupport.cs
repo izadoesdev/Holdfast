@@ -235,17 +235,28 @@ namespace Siltline
             }
         }
 
-        void SupportCaption(Rect bounds,Vector2 spot,string text,Color32 color)
+        void SupportCaption(Rect bounds,Vector2 spot,string text,Color32 color,Vector2? gun=null)
         {
             float width=Length(text,16,Type.Heavy)+20;
+            bool PlaceCaption(Vector2 p)
+            {
+                var r=new Rect(p.x-width/2,p.y-14,width,28);
+                if (!bounds.Contains(r.min) || !bounds.Contains(r.max) || !Clear(r)) return false;
+                reserved.Add(r);
+                Tag(text,p,color,16,false,bounds);
+                return true;
+            }
+            // Keep the rising column and the line back to the gun visible.
+            if (gun is Vector2 tube)
+            {
+                float x=Mathf.Sign(spot.x-tube.x)*(width/2+18);
+                float y=Mathf.Clamp(4.5f*h/play.Rig.Span,38,100);
+                if (PlaceCaption(spot+new Vector2(x,y)) || PlaceCaption(spot+new Vector2(x,-y))) return;
+            }
             for (int i=0;i<4;i++)
             {
                 var p=spot+(i<2 ? Vector2.up*(i==0?-38:38) : Vector2.right*(i==2?1:-1)*(26+width/2));
-                var r=new Rect(p.x-width/2,p.y-14,width,28);
-                if (!bounds.Contains(r.min) || !bounds.Contains(r.max) || !Clear(r)) continue;
-                reserved.Add(r);
-                Tag(text,p,color,16,false,bounds);
-                return;
+                if (PlaceCaption(p)) return;
             }
         }
 
@@ -357,7 +368,19 @@ namespace Siltline
                 crew=Grow(Rect.MinMaxRect(lo.x,lo.y-1.92f*metre,hi.x,hi.y),.5f*metre+3);
                 reserved.Add(crew);
             }
-            Vector2 From(Vector2 to) => crew.width>0 && SpanIn(crew,origin,to,out _,out var edge) ? edge : origin;
+            void MissionLine(Vector2 to,Color32 tint,float width)
+            {
+                var from=crew.width>0 && SpanIn(crew,origin,to,out _,out var edge) ? edge : origin;
+                var area=bounds;
+                if (!map) area.yMin=Mathf.Max(roster.yMax,TrafficTop)+3;
+                if (!SpanIn(area,from,to,out var a,out var b)) return;
+                if (!map && ticker.width>0 && SpanIn(Grow(ticker,4),a,b,out var entry,out var exit))
+                {
+                    if (a!=entry) Trace(a,entry,tint,width);
+                    a=exit;
+                }
+                if (a!=b) Trace(a,b,tint,width);
+            }
             if (g.Role==Role.Drone)
             {
                 if (Game.DronePose(g,1,out var aircraft)) FlightOverlay(g,team,bounds,map,aircraft);
@@ -374,7 +397,7 @@ namespace Siltline
                     {
                         var preview=SupportScreen(play.MissionPoint,map);
                         var tint=Game.MissionError(g,play.MissionPoint)==null ? amber : accent;
-                        if (SpanIn(bounds,From(preview),preview,out var a,out var b)) Trace(a,b,tint,2);
+                        MissionLine(preview,tint,2);
                         if (map && !chart.Contains(mouse) && bounds.Contains(preview)) TargetMark(preview,tint,14);
                     }
                     if (!map && bounds.Contains(origin))
@@ -400,8 +423,7 @@ namespace Siltline
             var spot=SupportScreen(location,map);
             var color=mission ? amber : paper;
             bool mini=map && !ExpandedMap;
-            if (mission && SpanIn(bounds,From(spot),spot,out var start,out var end))
-                Trace(start,end,color,mini?2:3.5f);
+            if (mission) MissionLine(spot,color,mini?2:3.5f);
             if (bounds.Contains(spot) && (map || OnField(spot)))
             {
                 float size=mini?17:34;
@@ -414,7 +436,7 @@ namespace Siltline
                 {
                     string caption=mission ? Join(fire.ordered ? "Your target  " : "Auto target  ",GridName(location)) :
                         live ? "In view" : Phrase("Report  /  {0}s ago",ReportAge(report.Value.At));
-                    SupportCaption(bounds,spot,caption,live?ice:color);
+                    SupportCaption(bounds,spot,caption,live?ice:color,mission && !map ? origin : null);
                 }
                 reserved.Add(new Rect(spot.x-size*.6f,spot.y-size*.6f,size*1.2f,size*1.2f));
             }
