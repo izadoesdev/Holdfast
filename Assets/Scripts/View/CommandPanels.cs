@@ -872,7 +872,7 @@ namespace Siltline
             ref var check=ref recruitChecks[supplyTo!=null?Profile.Orders.Length+1:fleet?Profile.Orders.Length:unit.OrderId];
             if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,supplyTo,out _));
             bool complete=fleet && Game.Inbound.FleetFull;
-            return (check.result,source,depth,price,complete?0:fleet?3:unit.Personnel,complete);
+            return (check.result,source,depth,price,complete?0:fleet?Production.ConvoyStaff:unit.Personnel,complete);
         }
 
         void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)

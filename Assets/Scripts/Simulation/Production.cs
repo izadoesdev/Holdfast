@@ -43,7 +43,7 @@ namespace Siltline
     public sealed class Production
     {
         internal int Ticket;
-        internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30;
+        internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30, ConvoyStaff=3;
         internal const float VehicleRadius=3.2f;
         internal Profile Stats=Profile.Roster[0];
         public Role Role { get => Stats.Family; set => Stats=Profile.Roster[(int)value]; }
@@ -156,7 +156,7 @@ namespace Siltline
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 
-        internal static int TruckPrice(Force f) => 120+(f.Inbound.Fleet-1)*60;
+        internal static int TruckPrice(Force f) => 240+(f.Inbound.Fleet-1)*30;
         public int FleetPrice => TruckPrice(Own);
         public string FleetError() => CheckRecruit(Own,Role.Hauler,true,null,out _).Error;
         public string RecruitError(Role role,Site post=null) => CheckRecruit(Own,role,false,post,out _).Error;
@@ -208,7 +208,7 @@ namespace Siltline
             var source=f.ProductionSite(out int depth,fleet,post);
             if (source==null) return new OrderCheck("FOB unavailable");
             var profile=Profile.Roster[(int)role];
-            order=(source,depth>0,fleet?TruckPrice(f):profile.Cost,fleet?3:profile.Personnel);
+            order=(source,depth>0,fleet?TruckPrice(f):profile.Cost,fleet?Production.ConvoyStaff:profile.Personnel);
             if (depth>=Production.QueueLimit) return new OrderCheck(post!=null ? "FOB queue full" : source.Name+" queue full");
             if (!fleet && f.Count+f.Reserved>=f.Slots && !ReplacesExcavator(f,role))
                 return new OrderCheck(post!=null ? "Needs a unit slot" :

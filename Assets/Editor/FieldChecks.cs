@@ -233,6 +233,7 @@ namespace Siltline.Editor
         static string Databuddy() => MatchSharing.Verify(false);
         static string DatabuddyLive() => MatchSharing.Verify(true);
         static string Balance(Vale vale) => BalanceChecks.Run(vale);
+        static string Counters(Vale vale) => BalanceChecks.Counters(vale);
         static string Targeting(Vale vale) => BalanceChecks.Targeting(vale);
         static string Pacing() => BalanceChecks.Pacing();
         static string Towns(Vale vale) => TownChecks.Run(vale);
@@ -1008,7 +1009,7 @@ namespace Siltline.Editor
             Require(game.Deploy(Role.Medic,out _)!=null && game.Personnel==personnel,"over-cap purchase");
         }
 
-        // Same income on both roads. One player recruits every delivery, the other saves up.
+        // One player orders as soon as affordable, the other banks deliveries.
         static string Economy(Vale vale)
         {
             Role[] orders={Role.Line,Role.AntiArmor,Role.Medic,Role.Mortar,Role.Sniper,Role.Hauler,Role.Drone,Role.IFV};
@@ -1020,41 +1021,70 @@ namespace Siltline.Editor
                 var saver=game.Rival;
                 int opening=buyer.Count;
                 float parked=0;
-                for (int i=0;i<orders.Length;i++)
+                int banked=DeliverySchedule.SuppliesFor(0), partial=DeliverySchedule.SuppliesFor(2);
+                int ordered=0;
+                var timeline=new List<string>();
+                for (int i=0;ordered<orders.Length;i++)
                 {
+                    Require(i<15,$"{faction} still waiting for {orders[ordered]} after 15 deliveries");
                     int seconds=i==0 ? DeliverySchedule.First : DeliverySchedule.Period;
                     if (i==3)
                     {
                         Require(saver.Personnel==DeliverySchedule.Reserve && saver.NextRecruits==0,
                             "idle army kept accumulating recruits");
-                        Advance(game,seconds-1);
+                        Require(game.CheckRecruit(saver,Role.Tank,false,null,out _).Missing==MissingResource.Supplies,
+                            "tank arrived before four deliveries");
+                        // Reserve three just before loading, then refund once the truck departs.
+                        int trip=(DeliverySchedule.TravelTicks+DeliverySchedule.UnloadTicks)/Production.TicksPerSecond;
+                        Advance(game,seconds-trip-1);
+                        float cash=saver.Supplies;
+                        Require(game.OrderUnit(saver,Role.Medic)==null && saver.NextRecruits==0,
+                            "queuing a refundable order freed convoy seats");
+                        Advance(game,2);
+                        game.CancelProduction(0,saver.Side);
+                        Require(saver.Inbound.Loaded && saver.Personnel==DeliverySchedule.Reserve &&
+                            saver.NextRecruits==0 && saver.Supplies==cash,"refund enlarged the reserve or lost supplies");
+                        Advance(game,trip-2);
                         seconds=1;
+                        Require(cash+saver.NextSupplies>=saver.UnitCost(Role.Tank),"four deliveries cannot fund a tank");
                         Require(saver.Inbound.State==Freight.Unloading && game.OrderUnit(saver,Role.Sniper)==null,
                             "could not recruit during unloading");
                         parked=saver.Supplies;
-                        Require(saver.NextRecruits==0 && saver.NextSupplies==180,"spending repacked a truck in transit");
+                        Require(saver.NextRecruits==0 && saver.NextSupplies==banked,"spending repacked a truck in transit");
                     }
                     Advance(game,seconds);
                     if (i==3)
-                        Require(saver.Supplies==parked+180 && saver.NextRecruits==2 && saver.NextSupplies==140,
-                            "a two-person order should leave one spare seat on the following truck");
+                        Require(saver.Supplies==parked+banked && saver.NextRecruits==0,
+                            "unmustered marksmen stopped occupying reserve seats");
                     if (i==4)
-                        Require(saver.Personnel==DeliverySchedule.Reserve && saver.Supplies==parked+320,
+                        Require(saver.Personnel==DeliverySchedule.Reserve && saver.Supplies==parked+banked+partial,
                             "partial load did not refill the reserve");
-                    string error=game.OrderUnit(buyer,orders[i]);
-                    Require(error==null,$"{faction} could not order {orders[i]} at {game.Ticks/20}s: {error}");
+                    if (i==0)
+                    {
+                        foreach (var role in new[]{Role.Line,Role.Guard,Role.AntiArmor})
+                            Require(game.RecruitError(role)==null,$"{faction} first response missing {role}");
+                        Require(buyer.Supplies<buyer.UnitCost(Role.AntiArmor)+buyer.UnitCost(Role.Medic) &&
+                            2*buyer.UnitCost(Role.AntiArmor)<buyer.UnitCost(Role.Tank),"missing counter budget tradeoff");
+                    }
+                    var next=orders[ordered];
+                    var check=game.CheckRecruit(buyer,next,false,null,out _);
+                    if (check.Shortage) continue;
+                    Require(game.OrderUnit(buyer,next)==null,$"{faction} order {next} failed: {check.Error}");
+                    timeline.Add($"{next}@{game.Ticks/Production.TicksPerSecond}s");
+                    ordered++;
                 }
                 Advance(game,Skirmish.Duration(orders[^1]));
                 Require(buyer.Count==opening+orders.Length && buyer.Reserved==0 && buyer.Queue.Count==0,
                     $"{faction} mustered {buyer.Count-opening} of {orders.Length} with {buyer.Slots} slots");
                 Require(saver.Personnel==DeliverySchedule.Reserve && saver.NextRecruits==0,"idle recruits kept growing");
-                results.Add($"{faction} {buyer.Count}/{buyer.Slots}, {buyer.Supplies} supplies, {buyer.Personnel} people");
+                results.Add($"{faction} {buyer.Count}/{buyer.Slots}, {buyer.Supplies} supplies, {buyer.Personnel} people, {string.Join(" ",timeline)}");
 
                 // A medic takes the last slot after the only excavator is destroyed.
                 game.Sections(1)[3].Leader.Health=Condition.Dead;
                 Advance(game,DeliverySchedule.Period);
                 Require(buyer.Count==buyer.Slots-1 && game.Enqueue(Role.Medic)==null,"lost excavator did not free its slot");
                 Advance(game,DeliverySchedule.Period);
+                for (int i=0;i<3 && buyer.Supplies<2*buyer.UnitCost(Role.Mole);i++) Advance(game,DeliverySchedule.Period);
                 float money=buyer.Supplies;
                 int people=buyer.Personnel, cost=buyer.UnitCost(Role.Mole);
                 Require(buyer.Count==buyer.Slots && money>=2*cost && people>=2 && game.BuildError(Works.Bunkhouse)!=null,

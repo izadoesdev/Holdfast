@@ -16,7 +16,8 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:Faction.FreeTowns));
             var f=game.Company;
             f.Personnel=30;
-            f.Supplies=500;
+            int budget=f.UnitCost(Role.Tank);
+            f.Supplies=budget;
             foreach (var model in Profile.Orders)
             {
                 bool excluded=model==Profile.Runner || Profile.Retired(model.Family);
@@ -29,10 +30,10 @@ namespace Siltline.Editor
                 else
                 {
                     Require(game.Enqueue(model)==null && f.Queue[0].Stats==model &&
-                        f.Supplies==500-model.Cost && f.Personnel==30-model.Personnel,
+                        f.Supplies==budget-model.Cost && f.Personnel==30-model.Personnel,
                         "Missing or incorrectly priced district order "+model.Name);
                     game.CancelProduction(0);
-                    Require(f.Supplies==500 && f.Personnel==30 && f.Reserved==0,"Incomplete refund "+model.Name);
+                    Require(f.Supplies==budget && f.Personnel==30 && f.Reserved==0,"Incomplete refund "+model.Name);
                 }
             }
         }
@@ -1081,9 +1082,10 @@ namespace Siltline.Editor
             DistrictOrders();
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            f.Supplies=1000;
             f.Personnel=50;
             var roles=new[]{ Role.Tank, Role.IFV, Role.AFV };
+            f.Supplies=0;
+            foreach (var role in roles) f.Supplies+=f.UnitCost(role);
             Require(Profile.Roster.Length==Enum.GetValues(typeof(Role)).Length,"Missing profile");
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
@@ -1112,7 +1114,7 @@ namespace Siltline.Editor
                     "A retired unit was accepted or its refusal changed the battle: "+role);
             }
             var line=Profile.Roster[(int)Role.Line];
-            Require(line.Members==6 && f.UnitCost(Role.Line)==100 && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");
+            Require(line.Members==6 && line.Cost<f.UnitCost(Role.AntiArmor) && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");
             var pair=Profile.Roster[(int)Role.Sniper];
             Require(f.UnitCost(Role.Sniper)>f.UnitCost(Role.Guard) && pair.Speed<Profile.Roster[(int)Role.Guard].Speed &&
                 Skirmish.Duration(Role.Sniper)==34,"Sniper pair lost its cost or mobility tradeoff");
@@ -1129,9 +1131,9 @@ namespace Siltline.Editor
             recruits.Cancel(recruits.WorksInProgress[0]);
             Require(recruits.Personnel==line.Personnel,"Cancelled bunkhouse did not release its staff");
             for (int t=0;t<DeliverySchedule.Period*Production.TicksPerSecond;t++) recruits.Tick();
-            Require(recruits.Enqueue(Role.Line)==null && recruits.Supplies>=recruits.Company.UnitCost(Role.Line) &&
+            Require(recruits.Enqueue(Role.Line)==null && recruits.CheckRecruit(recruits.Company,Role.Line,false,null,out _).Missing==MissingResource.Personnel &&
                 recruits.Enqueue(Role.Line)!=null && recruits.Enqueue(Role.Medic)==null && recruits.Personnel==0,
-                "Two deliveries should staff one squad and medics, even with supplies for two squads");
+                "Two deliveries should staff one squad and medics, short of a second squad");
             CheckInfantry(Role.Guard,5);
             CheckInfantry(Role.AntiArmor,3);
             CheckInfantry(Role.Sniper,2);

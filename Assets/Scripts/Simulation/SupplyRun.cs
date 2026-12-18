@@ -9,7 +9,7 @@ namespace Siltline
     // in the world until the road is traversable again.
     public sealed class SupplyRun
     {
-        public const int Shipment = 32;
+        public const int Shipment = 20;
         public const int ReplacementTicks = 30*20;
         public int DamageTick { get; private set; } = -1;
         public bool Wrecked => State == Freight.Wrecked;

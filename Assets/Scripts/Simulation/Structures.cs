@@ -9,7 +9,7 @@ namespace Siltline
     // calls from its own garrison or sightings by the other side.
     public sealed class Structure
     {
-        public const int Fortified = 2, Price = 35;
+        public const int Fortified = 2, Price = 60;
         public readonly int Id;
         internal int BuiltBy;
         public Site Service { get; internal set; }

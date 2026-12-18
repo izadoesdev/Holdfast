@@ -119,6 +119,53 @@ namespace Siltline.Editor
             return report.ToString();
         }
 
+        // Both sides can shoot. Keep trades and timeouts separate from outright wins.
+        internal static string Counters(Vale vale)
+        {
+            var flat=Flat(vale);
+            var report=new StringBuilder($"Open ground, {2*Trials} mirrored trials per row, 30s, win/trade/loss/unresolved");
+            foreach (var (role,foe,gap,cross) in new[]{
+                (Role.AntiArmor,Role.Tank,42,false),(Role.AntiArmor,Role.Tank,42,true),
+                (Role.AntiArmor,Role.Tank,70,true),(Role.AntiArmor,Role.IFV,42,false),
+                (Role.Tank,Role.IFV,42,false),(Role.Guard,Role.Line,42,false),
+                (Role.Sniper,Role.Guard,42,false),(Role.Sniper,Role.Guard,70,false),
+                (Role.Line,Role.Sniper,20,false)})
+            {
+                int wins=0,trades=0,losses=0,unresolved=0,exchanges=0;
+                for (int trial=0;trial<Trials;trial++)
+                foreach (int side in new[]{1,-1})
+                {
+                    var game=new Skirmish(flat);
+                    game.StageEncounter(trial*1021);
+                    var team=game.StageCheck(side,role,Spot(side));
+                    var target=game.StageCheck(-side,foe,Spot(side,gap));
+                    var flank=cross ? game.StageCheck(side,role,Spot(side,gap,gap)) : null;
+                    if (flank!=null)
+                        foreach (var p in flank.People) p.Facing=Vector2.down*side;
+                    bool fired=false;
+                    for (int t=0;t<30*Production.TicksPerSecond;t++)
+                    {
+                        game.Tick();
+                        foreach (var shot in game.Shots)
+                            if (shot.Tick==game.Ticks && (Near(team,shot.Muzzle) || Near(target,shot.Muzzle) ||
+                                flank!=null && Near(flank,shot.Muzzle))) fired=true;
+                    }
+                    if (fired) exchanges++;
+                    static bool Out(Section s) => s==null || !Array.Exists(s.People,p=>p.Mobile);
+                    bool lost=Out(team) && Out(flank);
+                    if (Out(target)) { if (lost) trades++; else wins++; }
+                    else if (lost) losses++;
+                    else unresolved++;
+                }
+                if (exchanges==0) throw new InvalidOperationException($"No engagement: {role} vs {foe} at {gap} m");
+                var unit=Profile.Roster[(int)role];
+                var enemy=Profile.Roster[(int)foe];
+                int n=cross?2:1;
+                report.AppendLine().Append($"{n} {role} {n*unit.Cost}/{n*unit.Personnel} vs {foe} {enemy.Cost}/{enemy.Personnel} at {gap}m: {wins}/{trades}/{losses}/{unresolved}, fired {exchanges}");
+            }
+            return report.ToString();
+        }
+
         const int ResponseSeconds=15, Minute=60*Production.TicksPerSecond;
 
         internal static string Targeting(Vale vale)

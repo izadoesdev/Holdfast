@@ -7,7 +7,7 @@ namespace Siltline
     // from the edge to the yard is kept clear. The clock runs from the start.
     public sealed class DeliverySchedule
     {
-        public const int First = 15, Period = 45, Stores = 120, Recruits = 3, StoresPerSeat = 20;
+        public const int First = 15, Period = 45, Stores = 120, Recruits = 3, StoresPerSeat = 10;
         public static int FirstRecruits => Profile.Roster[(int)Role.Line].Personnel;
         public static int Reserve => 2*FirstRecruits;
         // Pack supplies into spare seats. Spending or refunds cannot change a truck already on the road.
@@ -212,7 +212,18 @@ namespace Siltline
             (type==Siltline.Works.Depot && Faction==Faction.Union ? 1 : 0);
 
         public int UnitCost(Role role) => Profile.Roster[(int)role].Cost;
-        public int NextRecruits => Inbound.RecruitsDue(Personnel);
+        // Refundable staff still occupy the reserve until deployment or completion.
+        internal int ReserveUsed
+        {
+            get
+            {
+                int held=Personnel;
+                foreach (var order in Queue) held+=order.Staff;
+                foreach (var job in Works) held+=job.Staff;
+                return held;
+            }
+        }
+        public int NextRecruits => Inbound.RecruitsDue(ReserveUsed);
         public int NextSupplies => DeliverySchedule.SuppliesFor(NextRecruits);
 
         internal int ResupplyReach => 20;
@@ -742,8 +753,9 @@ namespace Siltline
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
-            int recruits=f.NextRecruits;
-            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost,personnel:f.Personnel))
+            int held=f.ReserveUsed;
+            int recruits=f.Inbound.RecruitsDue(held);
+            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost,personnel:held))
             {
                 int supplies=DeliverySchedule.SuppliesFor(recruits);
                 f.Supplies+=supplies;

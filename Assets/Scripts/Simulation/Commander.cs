@@ -1363,7 +1363,7 @@ namespace Siltline
             if (!saveForUnit && !expanding && casualties<2 && shortages==0 &&
                 own.QueueDepth(own.Sites[0])<Production.QueueLimit &&
                 tick>=purchaseAfter[(int)Role.Hauler] && !own.Sites[0].Lost && !own.Inbound.FleetFull &&
-                minutes>=5*own.Inbound.Fleet && staff>=Profile.Roster[(int)Role.Line].Personnel &&
+                minutes>=5*own.Inbound.Fleet && staff>=Production.ConvoyStaff+Profile.Roster[(int)Role.Line].Personnel &&
                 cash>=Skirmish.TruckPrice(own)+own.UnitCost(Role.Line))
             {
                 Orders.Add(Direction.Fleet());

@@ -7114,8 +7114,9 @@ namespace Siltline
             Require(game.WorksInProgress.Count>0?null:"Click missed the bunkhouse: "+field.Message);
             for (int i=0;i<2400 && game.Producer(Works.Bunkhouse)==null;i++) game.Tick();
             Require(game.Producer(Works.Bunkhouse)!=null?null:"Bunkhouse did not finish");
-            for (int i=0;i<9000 && game.Inbound.Deliveries<9 && game.Winner==0;i++) game.Tick();
-            Require(game.Inbound.Deliveries>=9?null:"Delivery schedule blocked before recruitment");
+            int armor=game.Company.UnitCost(Role.Tank)+game.Company.UnitCost(Role.IFV)+game.Company.UnitCost(Role.AFV);
+            for (int i=0;i<9000 && game.Supplies<armor && game.Winner==0;i++) game.Tick();
+            Require(game.Supplies>=armor?null:"Delivery schedule blocked before recruitment");
             yield return Tap(UnityEngine.InputSystem.Key.R);
             Require(hud.Tab==2?null:"Infantry tab");
             Save(lens,target,"SessionInfantry");
@@ -7126,8 +7127,7 @@ namespace Siltline
             int firstVehicle=game.Groups.Count;
             foreach (var key in new[]{UnityEngine.InputSystem.Key.Digit1,UnityEngine.InputSystem.Key.Digit2,UnityEngine.InputSystem.Key.Digit3})
                 yield return Tap(key);
-            Require(game.Company.Queue.Count==3 && game.Company.Supplies==vehicleBudget-
-                game.Company.UnitCost(Role.Tank)-game.Company.UnitCost(Role.IFV)-game.Company.UnitCost(Role.AFV)
+            Require(game.Company.Queue.Count==3 && game.Company.Supplies==vehicleBudget-armor
                 ? null : "Ground queue or vehicle cost incorrect: "+field.Message);
             Save(lens,target,"SessionOrders");
             yield return Tap(UnityEngine.InputSystem.Key.R);
