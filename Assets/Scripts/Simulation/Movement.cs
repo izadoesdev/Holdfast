@@ -2824,6 +2824,20 @@ namespace Siltline
             {
                 Velocity=Vector2.zero;
                 if (Driver.Behind is not { } wreck) return;
+                // A rear corner can catch a wreck even with an open route ahead.
+                // Pull straight clear before pivoting. Traffic sees the leg next tick.
+                if (wreck.Wreck && Driver.Still>=40 && current<.05f && !Backing &&
+                    Vector2.Dot(wreck.At-Position,Facing)<0)
+                {
+                    var ahead=Position+Facing*(Routes.WreckSize(Team.Role).magnitude+1);
+                    if (Driver.CanReverse(nav,Position,ahead) && nav.WreckClear(Driver,ahead,Facing) &&
+                        nav.OpenSegment(ahead,next,Travel.Wheel))
+                    {
+                        steps.Insert(cursor,ahead);
+                        tailCursor=-1;
+                        return;
+                    }
+                }
                 PassVehicle(nav,wreck.At,wreck.Facing,tick);
                 // A close wreck can catch the outer corner even on an
                 // otherwise clear path. Do not pivot through it or move

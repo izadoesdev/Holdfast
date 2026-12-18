@@ -1465,6 +1465,7 @@ namespace Siltline.Editor
             var game=new Skirmish(Vale.Load());
             var (_,post)=Network(game,game.Company);
             post.Target=0; // Only the radio courier should leave this post.
+            game.Company.Supplies=game.Company.UnitCost(Role.Line);
             game.Company.Personnel=Profile.Roster[(int)Role.Line].Personnel;
             Advance(game,6);
             Require(game.Company.Queue.Count==1,"no automatic order to supersede");

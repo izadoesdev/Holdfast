@@ -497,6 +497,7 @@ namespace Siltline.Editor
                     "Acknowledged move did not return to the reported activity");
 
                 int issued=group.Issued;
+                game.Company.Supplies=Skirmish.Price(Works.Bunkhouse);
                 game.Company.Personnel=Blueprint.Of(Works.Bunkhouse).Staff;
                 var plot=game.FindSite(game.Company,Works.Bunkhouse,game.Company.Yard,0,18);
                 Require(plot.HasValue && game.Commission(Works.Bunkhouse,plot.Value,plot.Value,group)==null &&

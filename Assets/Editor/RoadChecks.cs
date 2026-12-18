@@ -12,6 +12,7 @@ namespace Siltline.Editor
             AssignedSupply();
             WreckClearance();
             WreckPivot();
+            WreckPivot(rear:true);
             WreckPass(Role.IFV);
             WreckPass(Role.Hauler);
             WreckPass(null); // Scheduled delivery
@@ -374,34 +375,35 @@ namespace Siltline.Editor
             return "";
         }
 
-        static void WreckPivot()
+        static void WreckPivot(bool rear=false)
         {
             var layout=Vale.Load();
             layout.props=Array.Empty<Vale.Prop>();
             var game=new Skirmish(layout);
             var at=new Vector2(185.5f,40.5f);
-            var driver=game.StageCheck(1,Role.IFV,at).Leader;
-            driver.Facing=Vector2.right;
-            var goal=at-Vector2.right*18;
+            var driver=game.StageCheck(1,rear?Role.Tank:Role.IFV,at).Leader;
+            driver.Facing=rear ? new Vector2(.93f,-.36f).normalized : Vector2.right;
+            var goal=at+(rear ? new Vector2(19,20) : Vector2.left*18);
             if (!driver.Accept(game.Map,goal,1)) throw new InvalidOperationException("Pivot route refused");
-            // Enough clearance to stand, but not to swing the front corner.
+            // Room to stand, but not to pivot. Rear obstruction from the long battle.
             float gap=Routes.WreckSize(Role.IFV).x+Routes.WreckSize(Role.Hauler).y+.1f;
-            var wreck=game.StageCheck(1,Role.Hauler,at+Vector2.right*gap).Leader;
-            wreck.Facing=Vector2.up;
+            var offset=rear ? new Vector2(-2.61f,-3.64f) : Vector2.right*gap;
+            var wreck=game.StageCheck(1,rear?Role.Ambulance:Role.Hauler,at+offset).Leader;
+            wreck.Facing=rear ? new Vector2(.76f,-.65f).normalized : Vector2.up;
             wreck.Wound(false,game.Ticks);
-            bool backed=false;
+            bool cleared=false;
             for (int t=0;t<20*20;t++)
             {
                 var start=driver.Position;
                 game.Tick();
                 var shift=driver.Position-start;
-                backed|=Vector2.Dot(shift,driver.Facing)<-.005f;
-                if (shift.sqrMagnitude>.25f || Routes.Overlap(Role.IFV,driver.Position,driver.Facing,
-                    Role.Hauler,wreck.Position,wreck.Facing))
+                cleared|=rear ? Vector2.Dot(shift,driver.Facing)>.005f : Vector2.Dot(shift,driver.Facing)<-.005f;
+                if (shift.sqrMagnitude>.25f || Routes.Overlap(driver.Team.Role,driver.Position,driver.Facing,
+                    wreck.Team.Role,wreck.Position,wreck.Facing))
                     throw new InvalidOperationException("Pivot jumped or clipped the wreck");
-                if (backed && !driver.Walking && (driver.Position-goal).sqrMagnitude<.25f) return;
+                if (cleared && !driver.Walking && (driver.Position-goal).sqrMagnitude<.25f) return;
             }
-            throw new InvalidOperationException($"Blocked pivot at {driver.Position}, reversed {backed}");
+            throw new InvalidOperationException($"Blocked {driver.Team.Role} pivot at {driver.Position}, cleared {cleared}");
         }
 
         static void WreckPass(Role? role,int angle=0)

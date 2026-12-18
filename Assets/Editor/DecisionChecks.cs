@@ -138,12 +138,13 @@ namespace Siltline.Editor
             foreach (var faction in new[]{Faction.Frontier,Faction.Union,Faction.FreeTowns})
             {
                 var house=new Structure(0,"Farm","Post",vale.home+Vector2.right*90,0,3.7f,new Routes(),vale.home);
-                var force=new Force(-1,vale.home,"Test",0,faction:faction){ Personnel=10,Supplies=200 };
+                var force=new Force(-1,vale.home,"Test",0,faction:faction){ Personnel=10 };
                 var garrison=new CommandPost();
                 Register(garrison,field,Role.Line,house.Door,1);
                 ReportPost(garrison.Units[0],house,1);
                 foreach (var type in new[]{Works.Relay,Works.Fortify})
                 {
+                    force.Supplies=force.UnitCost(Role.Line)+(type==Works.Fortify ? Structure.Price : Blueprint.Of(type).ConversionCost);
                     var planner=new Commander(force,vale.relays,new[]{house});
                     planner.Think(garrison,1,reviewField:false);
                     Require(planner.Orders.Exists(d=>d.Kind==Directive.Refit && d.Type==type && d.Building==house.Id),

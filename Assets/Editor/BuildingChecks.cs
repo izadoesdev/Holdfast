@@ -1768,6 +1768,7 @@ namespace Siltline.Editor
             }
             Require(Corner(6.8f)!=first && Corner(5.82f)==first,"pointer missed the rotated eave or hit the air above it");
             game.Company.Personnel=1;
+            game.Company.Supplies=2*Structure.Price+Blueprint.Of(Works.Clinic).ConversionCost;
             Require(game.FortifyError(first)==Skirmish.OutsideArea && game.AdaptError(next,Works.Clinic)==Skirmish.OutsideArea,
                 "an unoccupied building was in range of a distant base");
             game.StageCheck(1,Role.Line,first.Door);
