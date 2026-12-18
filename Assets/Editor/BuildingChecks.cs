@@ -18,6 +18,7 @@ namespace Siltline.Editor
             var report=new List<string>();
             report.Add(Footprints());
             Openings();
+            GarrisonSpacing();
             StreetCover();
             SteepAngles();
             RuinWatch();
@@ -214,6 +215,101 @@ namespace Siltline.Editor
             Require(house.Faces(roof,approach),"repaired roof stayed blind");
             house.Integrity=0;
             Require(!house.RoofAccess && house.Overhead==0,"rubble kept its terrace");
+
+            foreach (var model in new[]{"Farm","Mill","Barn","Hangar"}) Stations(model);
+            foreach (var plan in Architecture.Plans.buildings) Stations(plan.name);
+
+            void Stations(string model)
+            {
+                var room=new Structure(2,model,model,new Vector2(91,88),31,4,routes);
+                var well=Architecture.Stairwell;
+                for (int i=0;i<room.Capacity;i++)
+                {
+                    var post=room.Post(i);
+                    var low=room.Cover(i);
+                    var facing=room.Facing(i);
+                    var port=room.Port(i);
+                    string label=$"{model} post {i}";
+                    Require(room.Step(i,room.Steps(i)-1)==post && room.Contains(port-facing*.01f) &&
+                        !room.Contains(port+facing*.01f) && room.Faces(i,port+facing*8),label+" missed the opening");
+                    var at=room.ToLocal(low);
+                    float knee=room.Floor+room.Storey(i)+.52f;
+                    Require((low-post).magnitude<.131f && room.Contains(low,-.55f) &&
+                        Clear(room.Shell.intact,at,knee) && Clear(room.Shell.damaged,at,knee) &&
+                        Clear(room.Shell.rooms,at,knee),label+" crowded the sill or partition");
+                    for (int j=0;j<room.Capacity;j++)
+                    {
+                        if (i==j || room.Storey(j)!=room.Storey(i)) continue;
+                        Require(Battlefield.DistanceToLine(room.Cover(j),post,low)>.65f &&
+                            Battlefield.DistanceToLine(room.Post(j),post,low)>.65f,
+                            $"{label} overlapped {j} during a duck or rise");
+                    }
+                    for (int k=1;k<room.Steps(i);k++)
+                    {
+                        if (room.Rise(i,k)==room.Rise(i,k-1) || !room.TwoStorey) continue;
+                        var foot=room.ToLocal(room.Step(i,k-1));
+                        var top=room.ToLocal(room.Step(i,k));
+                        Require(foot.y>well.yMax && top.y<well.yMin && foot.x>well.xMin && foot.x<well.xMax &&
+                            top.x>well.xMin && top.x<well.xMax,label+" bypassed the stairwell");
+                    }
+                }
+            }
+
+            // The lead knee in KneelAim projects 33 cm plus its pad at rest.
+            // Check the cutaway against the baked masonry on this floor.
+            static bool Clear(float[] boxes,Vector2 at,float height)
+            {
+                for (int i=0;i<boxes.Length;i+=6)
+                {
+                    if (height<boxes[i+1] || height>boxes[i+4]) continue;
+                    var nearest=new Vector2(Mathf.Clamp(at.x,boxes[i],boxes[i+3]),Mathf.Clamp(at.y,boxes[i+2],boxes[i+5]));
+                    if ((at-nearest).sqrMagnitude<.44f*.44f) return false;
+                }
+                return true;
+            }
+        }
+
+        static void GarrisonSpacing()
+        {
+            // The bakery has a pair of windows at each corner. The first
+            // three guards can spread out, but a full watch needs all eight.
+            var layout=WatchLayout();
+            layout.props=new Vale.Prop[3];
+            for (int i=0;i<layout.props.Length;i++)
+                layout.props[i]=new Vale.Prop { model="Bakery",x=210+220*i,z=211,size=1,radius=4 };
+            var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3));
+            var guards=new List<Person>();
+            foreach (var army in game.Armies)
+            {
+                var house=game.Map.StructureAt(layout.props[MatchRules.IndexOf(army.Side)].Point);
+                var watch=game.StageCheck(army.Side,Role.Line,house.Door).People;
+                var relief=game.StageCheck(army.Side,Role.Sniper,house.Door).People;
+                int tick=0;
+                for (int i=0;i<house.Capacity;i++)
+                {
+                    var p=i<watch.Length ? watch[i] : relief[i-watch.Length];
+                    p.Position=p.Previous=house.Door;
+                    Require(p.Hold(game.Map,house,1),army.Faction+" refused entry");
+                    for (int j=0;j<200 && !p.AtPost;j++) p.Step(game.Map,++tick);
+                    Require(p.AtPost && house.Holders[p.Post]==p,army.Faction+" lost a usable window");
+                    int station=p.Post;
+                    p.DuckForGrenade(tick,tick+1);
+                    Require(p.Ducked && !p.Exposed,army.Faction+" stayed up during a grenade warning");
+                    tick+=2;
+                    p.Cover(tick);
+                    Require(!p.Ducked && p.Post==station && p.Position==house.Post(station),
+                        army.Faction+" left the firing position after taking cover");
+                    if (i<3)
+                        for (int j=0;j<i;j++)
+                            Require((house.Cover(p.Post)-house.Cover(watch[j].Post)).sqrMagnitude>=Battlefield.SlotGapSquared,
+                                army.Faction+" shared a corner despite an equally clear empty one");
+                    guards.Add(p);
+                }
+                house.Integrity=house.PendingDamage=.002f;
+            }
+            game.Tick();
+            foreach (var p in guards)
+                Require(!p.Inside && p.Post<0 && p.Building==null,"collapse left a guard at a window");
         }
 
         static Vale WatchLayout()
