@@ -136,7 +136,8 @@ if (dialog) {
     dialog.showModal()
     if (!video) {
       const detail = dialog.querySelector(".detail")!
-      detail.scrollLeft = (detail.scrollWidth - detail.clientWidth) / 2
+      // On narrow screens the price panel sits outside a centered crop.
+      detail.scrollLeft = (detail.scrollWidth - detail.clientWidth) * (detail.querySelector("[data-prices]") ? 1 : 0.5)
       return
     }
     playFilm(video)

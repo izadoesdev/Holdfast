@@ -158,7 +158,8 @@ render("/", "Siltline", pitch, `
 
 function fieldImage(chapter: Chapter) {
   const wide = chapter.id === "movement" || chapter.id === "buildings"
-  return `<picture><source type="image/avif" srcset="/media/field/${chapter.id}.avif">
+  const prices = chapter.id === "recruitment" || chapter.id === "outposts"
+  return `<picture${prices ? " data-prices" : ""}><source type="image/avif" srcset="/media/field/${chapter.id}.avif">
     <img width="${wide ? 1920 : 1440}" height="${wide ? 1080 : 900}" src="/media/field/${chapter.id}.webp" alt="${chapter.scene}">
   </picture>`
 }
