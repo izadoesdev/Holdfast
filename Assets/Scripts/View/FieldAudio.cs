@@ -38,10 +38,20 @@ namespace Siltline
         readonly Skirmish game;
         readonly FieldView view;
         readonly BattleBus mixer;
+        // A glide moves the listener, never a report's origin. Bind its layers
+        // once and refresh only the shared direct path on each listener change.
+        sealed class Direct
+        {
+            public int Users;
+            public long Revision;
+            public float Gain, Pan, Through, Cutoff;
+        }
+
         sealed class Playing
         {
             public BattleBus.Channel Voice;
             public Heard Cue;
+            public Direct Path;
             public float Start, Initial, Level, Target, Pan, Duration;
             public bool Settled;
 
@@ -59,8 +69,9 @@ namespace Siltline
         float heightSq, panWidth, lastVolume;
         readonly List<Playing> playing=new();
         readonly Stack<Playing> free=new();
-        readonly Dictionary<Vector2,(float? elevation,bool incoming,float gain,float pan,float through,float cutoff)>
-            direct=new(128);
+        readonly Dictionary<(Vector2 at,float? elevation,bool incoming),Direct> direct=new(128);
+        readonly Stack<Direct> sparePaths=new();
+        long revision;
         readonly Dictionary<int,Heard> warnings=new();
         // Contact can change in place and whole ticks expire together. Only a
         // witnessed round that has yet to pass carries its last tip forward.
@@ -72,6 +83,7 @@ namespace Siltline
         internal int Rendered => mixer.Rendered;
         internal int ActiveMachines => machines.Count;
         internal int ActiveWarnings => warnings.Count;
+        internal int ActivePaths => direct.Count;
         internal IEnumerable<BattleBus.Voice> PlayingSounds
         {
             get { foreach (var p in playing) if (p.Voice.Playing && p.Voice.Started) yield return p.Voice.Source; }
@@ -111,6 +123,7 @@ namespace Siltline
             public FieldAcoustics.Path Path;
             public Vector2 At;
             public float? Elevation;
+            public readonly (Vector2 at,float? elevation,bool incoming) Origin => (At,Elevation,Lane==Incoming);
             public Vector2 Segment;
             public float Along;
 
@@ -559,6 +572,12 @@ namespace Siltline
                 {
                     var p=playing[i];
                     if (p.Voice.Playing) continue;
+                    if (p.Path!=null && --p.Path.Users==0)
+                    {
+                        direct.Remove(p.Cue.Origin);
+                        sparePaths.Push(p.Path);
+                    }
+                    p.Path=null;
                     free.Push(p);
                     playing[i]=playing[^1];
                     playing.RemoveAt(playing.Count-1);
@@ -638,7 +657,7 @@ namespace Siltline
             lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight);
             lastVolume=CombatVolume;
             lastEffects=EffectsVolume;
-            if (retrace) direct.Clear();
+            if (retrace) ++revision;
             for (int i=0;i<playing.Count;i++)
             {
                 var p=playing[i];
@@ -762,6 +781,16 @@ namespace Siltline
             // trims on top of range attenuation. Limit the actual sum instead.
             float gain=item.Gain*Bus;
             p.Cue=item;
+            if (!item.Distant)
+            {
+                var origin=item.Origin;
+                if (!direct.TryGetValue(origin,out p.Path))
+                {
+                    p.Path=sparePaths.Count>0 ? sparePaths.Pop() : new Direct();
+                    direct.Add(origin,p.Path);
+                }
+                ++p.Path.Users;
+            }
             p.Start=time+item.Delay;
             p.Initial=p.Target=gain;
             p.Settled=item.Distant;
@@ -1090,20 +1119,19 @@ namespace Siltline
             }
             if (retrace)
             {
-                // Co-located layers share this listener's direct path only.
-                // Each keeps its own impulse, return, range cap and sweep.
-                bool incoming=sound.Lane==Incoming;
-                if (!direct.TryGetValue(sound.At,out var target) ||
-                    target.elevation!=sound.Elevation || target.incoming!=incoming)
+                var target=p.Path;
+                if (target.Revision!=revision)
                 {
                     var (gain,center,distance,ground)=Place(rig,sound.At);
-                    var path=incoming ? default : Trace(sound.At,sound.Elevation);
-                    float cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),path.Cutoff);
-                    target=(sound.Elevation,incoming,gain,center,path.Gain,cutoff);
-                    direct[sound.At]=target;
+                    var path=sound.Lane==Incoming ? default : Trace(sound.At,sound.Elevation);
+                    target.Revision=revision;
+                    target.Gain=gain;
+                    target.Pan=center;
+                    target.Through=path.Gain;
+                    target.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),path.Cutoff);
                 }
-                voice.Cutoff=target.cutoff;
-                p.Aim(target.gain,target.pan,target.through);
+                voice.Cutoff=target.Cutoff;
+                p.Aim(target.Gain,target.Pan,target.Through);
             }
             else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
             if ((retrace || turned) && sound.Lane==Pass) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);

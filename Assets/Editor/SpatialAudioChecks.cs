@@ -245,7 +245,7 @@ namespace Siltline.Editor
                 for (int i=game.Ticks;i<end+81;i++) game.Tick();
                 Listen(true);
                 Listen(false);
-                Check(game.Shells.Count==0 && audio.ActiveWarnings==0 && !audio.PlayingSounds.Any() &&
+                Check(game.Shells.Count==0 && audio.ActiveWarnings==0 && audio.ActivePaths==0 && !audio.PlayingSounds.Any() &&
                     audio.Scheduled==scheduled,"expired events replayed on menu close");
                 game.AudioCheckPair(rig.SoundFocus);
                 game.Tick();
@@ -267,6 +267,7 @@ namespace Siltline.Editor
                 }
                 // The listener crosses the wall before any of these voices start.
                 var upper=source+Vector3.up*Structure.Upstairs;
+                int paths=audio.ActivePaths;
                 game.AudioCheckShot(upper,upper,Weapon.Machinegun);
                 game.AudioCheckShot(source,source,Weapon.Machinegun);
                 game.AudioCheckShot(source,source,Weapon.Rifle);
@@ -274,6 +275,7 @@ namespace Siltline.Editor
                 game.AudioCheckShot(source,source,Weapon.Autocannon);
                 while (game.Ticks<game.Shots[^1].LandingTick) game.AdvancePoseClock();
                 Move(outside,mix:false);
+                Check(audio.ActivePaths==paths+2,"coincident reports and impacts did not share one path per floor");
                 Move(inside);
                 var report=audio.PlayingSounds.Single(v=>v.Sound.Clip.name.StartsWith("Rifle",StringComparison.Ordinal));
                 float open=report.Cutoff;
@@ -914,6 +916,24 @@ namespace Siltline.Editor
                 "stationary listener missed the new trench floor or restarted the mix");
             ear.Listen(map,at,Vector2.right,7,false);
             Check(!ear.PathsChanged,"unchanged trench kept invalidating sound paths");
+
+            // Fill a bank off the ray, then move the obstructing farm across
+            // the bank boundary without moving either end of the sound path.
+            farm.Integrity=1;
+            var mill=map.Structures[1];
+            map.Structures.InsertRange(0,Enumerable.Repeat(mill,64));
+            ear.Reset(map);
+            var between=(farm.Center+mill.Center)*.5f;
+            float AcrossFarm()
+            {
+                ear.Listen(map,between,axis,7,false);
+                return ear.Trace((farm.Center-Vector2.right*9).World(1.38f)).Gain;
+            }
+            float screened=AcrossFarm();
+            mill.Integrity=0;
+            Check(AcrossFarm()==screened,"removing off-axis buildings changed a surviving wall");
+            farm.Integrity=0;
+            Check(AcrossFarm()>screened,"a late wall was skipped or survived collapse");
 
             float crest=Mathf.PI*.5f;
             Check(FieldView.Exhale(crest-.1f,crest,.8f) && !FieldView.Exhale(crest,crest+.1f,.8f) &&

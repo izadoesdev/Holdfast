@@ -30,17 +30,16 @@ namespace Siltline
             public Structure Building;
             public Vector2 X,Z;
             public float Ground,Radius;
-            public int MinX,MaxX,MinZ,MaxZ,End,Ray,RoomStart,RoomEnd;
-            public bool Open;
+            public int MinX,MaxX,MinZ,MaxZ,End,RoomStart,RoomEnd;
         }
-        struct Tile { public int First, Solid; }
-        Tile[] tiles;
-        int columns, rows, indexed, ray, raySteps, listener;
-        readonly List<(Portal portal,int next)> links=new();
-        readonly List<Portal> portals=new(), dirty=new(), nearby=new();
+        // One bit per nearby building. Additional banks keep dense scenes uncapped.
+        const int Bank=64;
+        readonly List<ulong[]> tiles=new();
+        int columns, rows, indexed, raySteps, listener;
+        readonly List<Portal> portals=new(), nearby=new();
         readonly List<(Vector2 at,Vector2 normal,float half,float low,float high)> partitions=new();
         Wall[] walls=new Wall[64];
-        internal int TileCount => tiles.Length;
+        internal int TileCount => tiles[0].Length;
         internal int PanelCount => count;
 
         public void Reset(Battlefield field,int viewer=1)
@@ -50,10 +49,13 @@ namespace Siltline
             Silent=true;
             columns=(field.Width+Cell-1)/Cell;
             rows=(field.Height+Cell-1)/Cell;
-            if (tiles==null || tiles.Length!=columns*rows) tiles=new Tile[columns*rows];
-            else System.Array.Clear(tiles,0,tiles.Length);
+            if (tiles.Count==0 || TileCount!=columns*rows)
+            {
+                tiles.Clear();
+                tiles.Add(new ulong[columns*rows]);
+            }
+            else foreach (var bank in tiles) System.Array.Clear(bank,0,bank.Length);
             partitions.Clear();
-            links.Clear();
             portals.Clear();
             nearby.Clear();
             indexed=count=cuts=raySteps=0;
@@ -80,47 +82,38 @@ namespace Siltline
                 p.RoomEnd=partitions.Count;
                 portals.Add(p);
                 raySteps=Mathf.Max(raySteps,Mathf.CeilToInt((Reach+p.Radius)/Cell)+1);
-                Stamp(p,true);
             }
         }
 
-        void Stamp(Portal p,bool insert)
+        void Stamp(Portal p,int slot,bool insert)
         {
-            p.Open=p.Building.Collapsed;
+            if (slot/Bank==tiles.Count) tiles.Add(new ulong[columns*rows]);
+            var bank=tiles[slot/Bank];
+            ulong bit=1UL<<(slot%Bank);
             for (int z=p.MinZ;z<=p.MaxZ;z++)
             for (int x=p.MinX;x<=p.MaxX;x++)
             {
-                ref var tile=ref tiles[z*columns+x];
-                if (insert)
-                {
-                    links.Add((p,tile.First));
-                    tile.First=links.Count;
-                    if (!p.Open) tile.Solid++;
-                }
-                else tile.Solid+=p.Open ? -1 : 1;
+                ref var tile=ref bank[z*columns+x];
+                if (insert) tile|=bit;
+                else tile&=~bit;
             }
         }
 
-        void MarkRay(Vector2 delta)
+        ulong MarkRay(Vector2 delta,ulong[] bank)
         {
-            if (++ray==0)
-            {
-                foreach (var p in portals) p.Ray=0;
-                ray=1;
-            }
+            ulong hits=0;
             // Beyond the listener neighbourhood only distance and terrain apply.
             int steps=Mathf.Max(1,Mathf.CeilToInt(delta.magnitude/Cell));
             var step=delta/steps;
             int last=Mathf.Min(steps,raySteps);
+            var focus=Focus;
             for (int i=0;i<=last;i++)
             {
-                var at=Focus+step*i;
-                int x=Mathf.FloorToInt(at.x/Cell),z=Mathf.FloorToInt(at.y/Cell);
-                if ((uint)x>=columns || (uint)z>=rows) continue;
-                ref readonly var tile=ref tiles[z*columns+x];
-                if (tile.Solid==0) continue;
-                for (int j=tile.First;j!=0;j=links[j-1].next) links[j-1].portal.Ray=ray;
+                float x=focus.x+step.x*i, z=focus.y+step.y*i;
+                if (x<0 || z<0 || x>=columns*Cell || z>=rows*Cell) continue;
+                hits|=bank[(int)z/Cell*columns+(int)x/Cell];
             }
+            return hits;
         }
 
         int count, cuts;
@@ -166,15 +159,11 @@ namespace Siltline
             // Only public shells and completed friendly works contribute. Never
             // use inspection cutaways, occupants or door reservations.
             if (indexed!=field.Structures.Count) Index();
-            foreach (var p in portals)
-                if (p.Open!=p.Building.Collapsed) dirty.Add(p);
-            foreach (var p in dirty) Stamp(p,false);
-            dirty.Clear();
-            nearby.Clear();
+            int active=0;
             foreach (var p in portals)
             {
                 var b=p.Building;
-                if (p.Open) continue;
+                if (b.Collapsed) continue;
                 float distance=(b.Center-focus).sqrMagnitude;
                 if (distance>=Reach*Reach) continue;
                 var x=p.X;
@@ -211,7 +200,26 @@ namespace Siltline
                     }
                 }
                 p.End=count;
-                nearby.Add(p);
+                // Only a change of membership rewrites the grid, never a pan
+                // within the same block or a change to a wall's absorption.
+                if (active==nearby.Count)
+                {
+                    nearby.Add(p);
+                    Stamp(p,active,true);
+                }
+                else if (nearby[active]!=p)
+                {
+                    Stamp(nearby[active],active,false);
+                    nearby[active]=p;
+                    Stamp(p,active,true);
+                }
+                ++active;
+            }
+            while (nearby.Count>active)
+            {
+                int last=nearby.Count-1;
+                Stamp(nearby[last],last,false);
+                nearby.RemoveAt(last);
             }
             if (sites!=null)
                 foreach (var site in sites)
@@ -397,15 +405,25 @@ namespace Siltline
             }
             // A direct ray only meets marked footprints. A reflection can
             // also reach a building off the ray, within the extra path budget.
-            if (nearby.Count>0) MarkRay(d);
+            ulong hits=0;
             int block=0, end=0;
             for (int i=0;i<count;i++)
             {
                 if (i==end && block<nearby.Count)
                 {
+                    if (block%Bank==0) hits=MarkRay(d,tiles[block/Bank]);
+                    if (hits==0 && !reflect)
+                    {
+                        block=Mathf.Min(nearby.Count,(block/Bank+1)*Bank);
+                        end=nearby[block-1].End;
+                        i=end-1;
+                        continue;
+                    }
                     var p=nearby[block++];
                     end=p.End;
-                    if (p.Ray!=ray && (!reflect ||
+                    bool crossed=(hits&1)!=0;
+                    hits>>=1;
+                    if (!crossed && (!reflect ||
                         (p.Building.Center-Focus).magnitude+(p.Building.Center-at).magnitude>distance+22+2*p.Radius))
                     {
                         i=end-1;
