@@ -144,7 +144,10 @@ namespace Siltline
                 {
                     int at=(y+y0)*Width+x+x0;
                     if ((blocked[at]&(int)Travel.Wheel)!=0) continue;
-                    if (Pinched(at,1,x+x0,Width) || Pinched(at,Width,y+y0,Height))
+                    // In a diagonal cut five cells on each grid axis leave
+                    // only 3.54 m across the lane.
+                    int east=SpanWidth(at,1,x+x0,Width), north=SpanWidth(at,Width,y+y0,Height);
+                    if (east<=4 || north<=4 || east==5 && north==5)
                         mask|=1UL<<(y*Side+x);
                 }
                 narrow[block]=mask;
@@ -153,14 +156,26 @@ namespace Siltline
             return (narrow[block] & (1UL<<((int)p.y%Side*Side+(int)p.x%Side)))!=0;
         }
 
-        bool Pinched(int cell,int stride,int coordinate,int length)
+        int SpanWidth(int cell,int stride,int coordinate,int length)
         {
             int width=1;
             for (int i=1;i<=coordinate && (blocked[cell-i*stride]&(int)Travel.Wheel)==0;i++)
-                if (++width>4) return false;
+                if (++width>5) return width;
             for (int i=1;i<length-coordinate && (blocked[cell+i*stride]&(int)Travel.Wheel)==0;i++)
-                if (++width>4) return false;
-            return true;
+                if (++width>5) return width;
+            return width;
+        }
+
+        // Each step is at most one metre. Include the two side cells when
+        // the centre line passes precisely through a corner.
+        internal bool CrossesPinch(Vector2 a,Vector2 b)
+        {
+            if (SingleTrack(b)) return true;
+            if ((int)a.x==(int)b.x || (int)a.y==(int)b.y) return false;
+            double dx=Math.Abs((double)b.x-a.x),dy=Math.Abs((double)b.y-a.y);
+            double x=(b.x>a.x ? (int)b.x-a.x : a.x-(int)a.x)*dy;
+            double y=(b.y>a.y ? (int)b.y-a.y : a.y-(int)a.y)*dx;
+            return x<=y && SingleTrack(new Vector2(b.x,a.y)) || y<=x && SingleTrack(new Vector2(a.x,b.y));
         }
 
         internal bool ClearStrideArea(Vector2 at) => Size.Inside(at,PassageReach) &&
@@ -750,6 +765,8 @@ namespace Siltline
 
         // Runs from one yard must not all park on the same loading pad.
         readonly List<Vector2> pads = new();
+        int nextTruckId;
+        internal int AssignTruckId() => nextTruckId++;
         internal Vector2? LoadingPad(Vector2 origin,Skirmish game=null,SupplyRun replacing=null)
         {
             // Adjacent loading spots need a turning circle between them.

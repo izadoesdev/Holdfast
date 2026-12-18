@@ -220,6 +220,7 @@ namespace Siltline
         Vector2 shoulder, lane, turn;
         int retry, yieldUntil, passAfter, divergingSince, askedAt=-1000;
         internal bool Waiting;
+        internal Vector2? ReverseStop;
         bool streetYield;
         internal int Still;
         // What stopped this driver last tick, for the checks: someone in the
@@ -408,11 +409,12 @@ namespace Siltline
             // more ticks. Only actual progress or ending the job clears its age.
             bool pending=moving || (vehicle!=null ? vehicle.Stalled : truck.State is Freight.Blocked or Freight.Outbound or Freight.Homebound);
             if (!pending || Wreck || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
-            else ++Still;
+            else if (moving) ++Still;
             At=at;
             eyeAt=float.NaN;
             Facing=facing;
             Target=next;
+            if (next!=ReverseStop) ReverseStop=null;
             Moving=moving;
             Speed=!moving ? 0 : vehicle!=null ? vehicle.Velocity.magnitude : truck.Speed;
             crossingLimit=float.PositiveInfinity;
@@ -486,7 +488,7 @@ namespace Siltline
             return CanReverse(roads,start,shortStep) ? shortStep : start;
         }
 
-        bool CanReverse(Routes roads,Vector2 from,Vector2 to)
+        internal bool CanReverse(Routes roads,Vector2 from,Vector2 to)
         {
             if (!roads.Cruise(from,to,Travel.Wheel)) return false;
             var half=Routes.Sweep(Chassis,Facing,to-from);
@@ -537,6 +539,7 @@ namespace Siltline
                 if (roads.OpenSegment(turn,approach,Travel.Wheel,true) &&
                     roads.OpenSegment(approach,shoulder,Travel.Wheel,true)) turn=approach;
             }
+            if (turn!=At && Vector2.Dot(turn-At,Facing)<0 && !CanReverse(roads,At,turn)) return false;
             failedYield=justPassed=null;
             lane=Forward;
             streetYield=false;
@@ -742,7 +745,6 @@ namespace Siltline
             return helper!=null && helper.Duty is Duty.Assisting or Duty.Carrying ? visible.IndexOf(helper) : -1;
         }
 
-        int nextFreightId;
         void PrepareMotion()
         {
             bool terrainChanged=lastTerrain!=Map.Routes.Revision;
@@ -784,7 +786,6 @@ namespace Siltline
                     if (site.Run is { } run && !site.Lost && (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)))
                     {
                         run.Driver.Side=f.Side;
-                        if (run.Driver.PersistentId<0) run.Driver.PersistentId=nextFreightId++;
                         run.Driver.Begin(run.Position,run.Facing,run.Moving && !f.Sites[0].Lost,run.RoadTarget,1,Map);
                         traffic.Add(run.Driver);
                         if (run.Wrecked) wrecks.Add(run.Driver);
@@ -2560,11 +2561,12 @@ namespace Siltline
         // Where the driver is heading: past a waypoint less than a metre off,
         // which says nothing about the way on.
         internal bool Crosses(RoadUser wreck) => Walking && wreck.AcrossLane(Position,steps,cursor,Sight);
-        internal Vector2 RoadTarget => !Walking ? Position : reversePoint==steps[cursor] ? steps[cursor] :
+        internal Vector2 RoadTarget => !Walking ? Position : reversePoint==steps[cursor] || Driver?.ReverseStop==steps[cursor] ? steps[cursor] :
             RoadUser.LaneTarget(Position,steps,cursor);
         internal void BackOut(Vector2 back)
         {
             if (Tracked) reversePoint=back;
+            Driver.ReverseStop=back;
             steps.Insert(cursor,back);
             tailCursor=-1;
         }
@@ -2718,7 +2720,7 @@ namespace Siltline
             // through clear samples, never through an agreed pull-over.
             float lookAhead=Tracked ? .75f : TurnRadius;
             bool docking=Docking;
-            while (!final && (!docking || cursor+2<steps.Count && !CorrectingBayTurn) && Driver?.YieldingTo==null && distance<lookAhead &&
+            while (!final && (!docking || cursor+2<steps.Count && !CorrectingBayTurn) && Driver?.YieldingTo==null && Driver?.ReverseStop!=next && distance<lookAhead &&
                 (distance<.75f || !detourFound || tick>=detourAt || Battlefield.DistanceToLine(detourCenter,Position,steps[cursor+1])>=TurnRadius) &&
                 wheels.CanSkip(nav,Position,Facing,next,steps[cursor+1]))
             {
@@ -2792,7 +2794,7 @@ namespace Siltline
                     Walking && !Backing)
                 {
                     var clear=Position-Facing*Driver.HalfLength;
-                    if (nav.Cruise(Position,clear,Travel.Wheel) && nav.WreckClear(Driver,clear,Facing))
+                    if (Driver.CanReverse(nav,Position,clear) && nav.WreckClear(Driver,clear,Facing))
                     {
                         reversePoint=clear;
                         steps.Insert(cursor,clear);

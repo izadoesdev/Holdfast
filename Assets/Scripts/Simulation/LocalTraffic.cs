@@ -160,6 +160,8 @@ namespace Siltline
         internal bool OwnsStreet { get; private set; }
         int requested=-1, streetRevision;
         bool entered;
+        int pinchLeg;
+        Routes.Strip pinchEnd;
         float entrance;
         Vector2 mouth, entrySample;
         readonly List<Routes.Strip> street=new(8);
@@ -183,6 +185,16 @@ namespace Siltline
         bool InStreet(RoadUser driver) =>
             StreetBlocks(driver.At,driver.Facing,Routes.WreckSize(driver.Chassis));
 
+        // Protect the exit in the grant, but parking beyond the narrow
+        // stretch must free it once the last corner leaves the pinch.
+        bool InPinch()
+        {
+            var half=Routes.WreckSize(Chassis);
+            for (int i=0;i<pinchLeg;i++)
+                if (street[i].Touches(At,Facing,half)) return true;
+            return pinchEnd.Touches(At,Facing,half);
+        }
+
         bool OverlapsStreet(RoadUser other)
         {
             foreach (var a in street)
@@ -198,14 +210,19 @@ namespace Siltline
             {
                 // Retain every bend until the trailing corner clears, even
                 // through a stop, gear change or an interrupted route.
-                if (InStreet(this)) { entered=true; return false; }
+                if (InPinch() && (revision==streetRevision || roads.SingleTrack(At) || roads.SingleTrack(mouth)))
+                {
+                    entered=true;
+                    streetRevision=revision;
+                    return false;
+                }
                 if (!entered && Moving && revision==streetRevision && Vector2.Dot(mouth-At,Forward)>0 &&
                     Battlefield.DistanceToLine(mouth,At,Target)<2 && Still<40) return false;
             }
-            if (OwnsStreet) requested=-1;
+            if (entered || Wreck || !Moving && Still==0) requested=-1;
             OwnsStreet=entered=false;
             street.Clear();
-            if (!Moving || YieldingTo!=null || !TraceStreet(roads)) { requested=-1; return false; }
+            if (!Moving || YieldingTo!=null || ReverseStop.HasValue || !TraceStreet(roads)) return false;
             streetRevision=revision;
             if (requested<0 || (mouth-entrySample).sqrMagnitude>16) { requested=tick; entrySample=mouth; }
             return true;
@@ -227,11 +244,13 @@ namespace Siltline
                 float length=Vector2.Distance(from,to);
                 var axis=length>.001f ? (to-from)/length : Forward;
                 var start=from;
-                for (float step=0;step<=length;step+=1)
+                var previous=from;
+                for (int sample=0;sample<=Mathf.CeilToInt(length);sample++)
                 {
+                    float step=Mathf.Min(sample,length);
                     var p=from+axis*step;
                     if (!found && distance+step>look) return false;
-                    if (roads.SingleTrack(p))
+                    if (roads.CrossesPinch(previous,p))
                     {
                         if (!found)
                         {
@@ -239,11 +258,21 @@ namespace Siltline
                             start=mouth=p;
                             found=true;
                         }
+                        pinchLeg=street.Count;
+                        pinchEnd=new Routes.Strip(start,p,LaneWidth,.55f);
                         clear=distance+step+ExitRoom;
                     }
+                    previous=p;
                     if (found && distance+step>=clear) { to=p; break; }
                 }
-                if (found) street.Add(new Routes.Strip(start,to,LaneWidth,.55f));
+                if (found)
+                {
+                    // A short order can end in the lane. Reserve clearance
+                    // beyond the stop without adding a waypoint to the order.
+                    if (index+1>=path.Count && distance+length<clear)
+                        to+=axis*(clear-distance-length);
+                    street.Add(new Routes.Strip(start,to,LaneWidth,.55f));
+                }
                 distance+=Vector2.Distance(from,to);
                 from=to;
                 if (found && distance>=clear) break;
@@ -255,10 +284,12 @@ namespace Siltline
         internal void ReserveStreet(Routes roads,int tick)
         {
             RoadUser blocker=null;
+            var approach=new Routes.Strip(At,mouth,Routes.WreckSize(Chassis).y);
             foreach (var other in roads.Traffic)
             {
                 if (other==this) continue;
-                if (other.OwnsStreet && OverlapsStreet(other) || InStreet(other))
+                if (other.OwnsStreet && OverlapsStreet(other) || InStreet(other) ||
+                    approach.Touches(other.At,other.Facing,Routes.WreckSize(other.Chassis)))
                 {
                     if (blocker==null || other.Precedes(blocker)) blocker=other;
                 }
@@ -266,7 +297,7 @@ namespace Siltline
             if (blocker==null)
             {
                 OwnsStreet=true;
-                entered=InStreet(this);
+                entered=InPinch();
                 roads.Streets.Add(this);
                 return;
             }
@@ -282,6 +313,9 @@ namespace Siltline
                 streetYield=true;
                 return;
             }
+            // Give the losing driver one chance to turn out before the
+            // winner spends a route search on the same oncoming cab.
+            if (Still<200 && blocker.Moving && Precedes(blocker) && Vector2.Dot(Forward,blocker.Forward)<-.5f) return;
             if (Still>=200 && !blocker.Moving && !blocker.Wreck && tick>=blocker.askedAt+100)
             {
                 blocker.askedAt=tick;

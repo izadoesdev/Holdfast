@@ -323,17 +323,16 @@ namespace Siltline.Editor
 
         static void StreetPriority()
         {
-            var roads=new Routes();
+            var map=OpenRoad().Map;
+            var roads=map.Routes;
             var grid=new RoadGrid(roads.Size);
             for (int x=-16;x<=16;x++)
             for (int side=-1;side<=1;side+=2)
                 roads.Scenery(Center+new Vector2(x,side*2),0,Travel.Wheel,false);
             var left=Center-Vector2.right*31;
             var right=Center+Vector2.right*31;
-            var a=new SupplyRun(left).Driver;
-            var b=new SupplyRun(right).Driver;
-            a.PersistentId=2;
-            b.PersistentId=4;
+            var a=new SupplyRun(map,right,left+new Vector2(-3,12)).Driver;
+            var b=new SupplyRun(map,left,right+new Vector2(3,12)).Driver;
             roads.Traffic.Add(b);
             roads.Traffic.Add(a);
             void Approach(int tick,Vector2 at)
@@ -351,6 +350,10 @@ namespace Siltline.Editor
             grid.ReserveStreets(roads,3);
             if (!a.OwnsStreet || b.OwnsStreet)
                 throw new InvalidOperationException("Released a street with the rear still inside");
+            a.Begin(Center+Vector2.right*22,Vector2.right,false,right,1);
+            grid.ReserveStreets(roads,4);
+            if (a.OwnsStreet || b.OwnsStreet)
+                throw new InvalidOperationException("Parked beyond a pinch kept ownership or left its exit clear");
             a.Begin(right+Vector2.up*12,Vector2.right,false,right,1);
             grid.ReserveStreets(roads,4);
             if (a.OwnsStreet || !b.OwnsStreet)
@@ -368,6 +371,12 @@ namespace Siltline.Editor
             grid.ReserveStreets(roads,7);
             if (roads.SingleTrack(Center) || b.OwnsStreet)
                 throw new InvalidOperationException("Reopened wheel ground retained a street request");
+            var diagonal=Center+Vector2.up*15;
+            for (int x=-8;x<=8;x++)
+            for (int side=-1;side<=1;side+=2)
+                roads.Block(diagonal+new Vector2(x,x+side*3),0,Travel.Wheel);
+            if (!roads.SingleTrack(diagonal))
+                throw new InvalidOperationException("Diagonal single track left unprotected");
         }
 
         static void NarrowLane()

@@ -39,7 +39,7 @@ namespace Siltline
         internal bool Crosses(RoadUser wreck) => Moving && wreck.AcrossLane(Position,route,cursor,Person.NormalSight);
         // Yielding drivers must reach the exact shoulder before traffic
         // can resume. Looking through that waypoint would release both trucks.
-        internal Vector2 RoadTarget => !Moving ? Position : Driver.YieldingTo!=null
+        internal Vector2 RoadTarget => !Moving ? Position : Driver.YieldingTo!=null || Driver.ReverseStop==route[cursor]
             ? route[cursor] : RoadUser.LaneTarget(Position,route,cursor);
         // For the progress watchdog: where this leg ends and how far is left.
         internal Vector2 LegEnd => route.Count > 0 ? route[route.Count-1] : Position;
@@ -104,15 +104,16 @@ namespace Siltline
 
         internal static SupplyRun Dispatch(Skirmish game,Vector2 site,Vector2 yard) =>
             game.Map.Routes.LoadingPad(YardPad(site,yard),game) is Vector2 pad ?
-                new SupplyRun(pad,site,yard,game) : null;
+                new SupplyRun(pad,site,yard,game,game.Map.Routes) : null;
 
         public SupplyRun(Battlefield map,Vector2 site,Vector2 yard) :
             this(map.Routes.LoadingPad(YardPad(site,yard)) ??
-                throw new System.InvalidOperationException("No free loading pad"),site,yard,null) { }
+                throw new System.InvalidOperationException("No free loading pad"),site,yard,null,map.Routes) { }
 
-        SupplyRun(Vector2 pad,Vector2 site,Vector2 yard,Skirmish game) : this(pad)
+        SupplyRun(Vector2 pad,Vector2 site,Vector2 yard,Skirmish game,Routes roads) : this(pad)
         {
             this.game=game;
+            Driver.PersistentId=roads.AssignTruckId();
             baseCenter=site;
             PreviousFacing=Facing=site.x<yard.x ? Vector2.left : Vector2.right;
         }
@@ -213,6 +214,7 @@ namespace Siltline
 
         internal void BackOut(Vector2 back)
         {
+            Driver.ReverseStop=back;
             route.Insert(cursor,back);
             UpdateRoad();
         }
@@ -630,6 +632,7 @@ namespace Siltline
                     Block(map.Routes);
                     return 0;
                 }
+                if (State==Freight.Blocked && Driver.Still>=TurnBackTicks) Driver.Still=0;
                 blockingWreck=null;
                 State = outbound ? Freight.Outbound : Freight.Homebound;
                 UpdateRoad();
@@ -652,7 +655,7 @@ namespace Siltline
             // Follow fitted curves without stopping at every sample. A
             // pull-over and a blind corner still require the actual waypoint.
             bool docking=Docking;
-            while (!final && (!docking || cursor+2<route.Count) && Driver.YieldingTo==null && (to-Position).sqrMagnitude<WheelSteer.TruckRadius*WheelSteer.TruckRadius &&
+            while (!final && (!docking || cursor+2<route.Count) && Driver.YieldingTo==null && Driver.ReverseStop!=to && (to-Position).sqrMagnitude<WheelSteer.TruckRadius*WheelSteer.TruckRadius &&
                 // The temporary obstacle has gone from the road grid, but
                 // the inside of the bend is still occupied.
                 (!bypassCenter.HasValue || Battlefield.DistanceToLine(bypassCenter.Value,Position,route[cursor+1])>=WheelSteer.TruckRadius) &&
