@@ -315,23 +315,34 @@ def write_survey(changes):
 
 def scenery_survey(model):
     """Keep the solid faces of the near mesh, in model millimetres. No rig or LOD in the simulation."""
-    if model.name not in ("Landmark","Stone","Stores","Cistern","Aspen0","Aspen1","TankTraps"):
+    service = model.name.removeprefix("Free") in ("Command","Clinic","Bunkhouse","Depot","Relay","Ruin")
+    if not service and model.name not in ("Landmark","Stone","Stores","Cistern","Aspen0","Aspen1","TankTraps"):
         return
     changes = []
     for part in model.parts:
         name = part.name.removeprefix(model.name+"_")
-        if name not in ("Stone","Scree","Ledge","Cistern","Stores","ClockHall","Granary",
+        if service:
+            # Construction stages, signs and detail meshes are not permanent cover.
+            if part is not model:
+                continue
+            if name=="Ruin":
+                name="SiteRuin"
+        elif name not in ("Stone","Scree","Ledge","Cistern","Stores","ClockHall","Granary",
                         "RugStall","SpiceStall","SaltBench","Aspen0","Aspen1","Copper","TankTraps"):
             continue
-        points, faces = {}, []
+        points, faces, impact = {}, [], []
         for i,face in enumerate(part.faces[:getattr(part,"trunk_end",None)]):
-            if i in getattr(part,"canopy",()):
+            if i in getattr(part,"canopy",()) or i in getattr(part,"banner",()):
                 continue
             ids = []
             for v in face:
                 point = tuple(round(1000*t) for t in part.verts[v])
                 ids.append(points.setdefault(point,len(points)))
-            faces.extend((ids[0],b,c) for b,c in zip(ids[1:],ids[2:]) if len({ids[0],b,c})==3)
+            for b,c in zip(ids[1:],ids[2:]):
+                if len({ids[0],b,c})==3:
+                    faces.append((ids[0],b,c))
+                    if hasattr(part,"impact"):
+                        impact.append(part.impact[i])
         vertices = np.array(list(points))
         centers = vertices[faces].sum(axis=1)
 
@@ -339,14 +350,18 @@ def scenery_survey(model):
         # on the widest axis here, once, independent of machine and faction.
         def split(order):
             if len(order)==1:
-                return list(faces[order[0]])
+                return [order[0]]
             c=centers[order]
             axis=np.ptp(c,axis=0).argmax()
             order=order[np.argsort(c[:,axis],kind="stable")]
             half=len(order)//2
             return split(order[:half])+split(order[half:])
 
-        changes.append(dict(name=name,vertices=vertices.ravel().tolist(),faces=split(np.arange(len(faces)))))
+        order=split(np.arange(len(faces)))
+        row=dict(name=name,vertices=vertices.ravel().tolist(),faces=np.array(faces)[order].ravel().tolist())
+        if impact:
+            row["impact"]=[impact[i] for i in order]
+        changes.append(row)
     write_survey(changes)
 
 

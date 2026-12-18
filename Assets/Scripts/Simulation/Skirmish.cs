@@ -155,7 +155,7 @@ namespace Siltline
             foreach (var f in sides)
             {
                 var home=f.Sites[0];
-                Map.AddHub(new TrenchHub(home.Plan,home.Position,home.Yaw,f.Side,home,main:true));
+                Map.AddService(home,f.Faction,main:true);
                 void DeployOpening(Role role,Vector2? front=null)
                 {
                     if (!FindBay(f,role,out var at,front))

@@ -2995,7 +2995,7 @@ namespace Siltline
 
         internal static Structure StructureUnder(Battlefield map,Ray ray,Vector3 end,out float depth)
         {
-            var hit=ShotPath.First(map,ray.origin,end);
+            var hit=ShotPath.Pick(map,ray.origin,end);
             depth=hit.Blocked ? Vector3.Dot(hit.Point-ray.origin,ray.direction) : float.PositiveInfinity;
             return hit.Wall is { Collapsed:false } ? hit.Wall : null;
         }

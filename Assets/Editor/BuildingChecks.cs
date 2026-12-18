@@ -104,6 +104,32 @@ namespace Siltline.Editor
             Lane(gap-side,gap+side,CoverMaterial.None,"between the two steel obstacles");
             Require(ShotPath.Toss(map,arm-side,arm+side,Vector3.up*6).Passed,
                 "an arcing round stopped on air above a tank trap");
+
+            // The same command lot holds a tent and office, or a bus beside an open canopy.
+            var baseCamp=new Site { Type=Works.ForwardBase,Position=vale.home,Yaw=-17 };
+            var council=new Site { Type=Works.ForwardBase,Position=map.Size.Mirror(vale.home),Yaw=163,Side=-1 };
+            map.AddService(baseCamp,Faction.Union,main:true);
+            map.AddService(council,Faction.FreeTowns,main:true);
+            Vector3 Local(Site s,float x,float y,float z) => s.Position.World(map.Natural(s.Position))+
+                Quaternion.Euler(0,s.Yaw,0)*new Vector3(-x*s.Plan.Scale,y,z*s.Plan.Scale);
+            var start=Local(baseCamp,0,2.2f,-5);
+            var end=Local(baseCamp,0,2.2f,5);
+            Lane(start,end,CoverMaterial.Fabric,"command tent");
+            Lane(Local(baseCamp,2.5f,1.65f,-5),Local(baseCamp,2.5f,1.65f,5),CoverMaterial.None,"office gap");
+            Lane(Local(council,0,2.2f,-5),Local(council,0,2.2f,5),CoverMaterial.None,"open council awning");
+            Lane(Local(council,4.1f,2.2f,-5),Local(council,4.1f,2.2f,5),CoverMaterial.Metal,"council bus");
+            var roof=ShotPath.First(map,Local(baseCamp,0,6,.4f),Local(baseCamp,0,2,.4f));
+            Require(roof.Ground && roof.Material==CoverMaterial.Metal &&
+                roof.Point.y>map.Natural(baseCamp.Position)+3.7f,"round passed through the upper canopy");
+            baseCamp.Lost=true;
+            map.RefreshService(baseCamp,Faction.Union);
+            Lane(start,end,CoverMaterial.None,"fallen tent");
+            Require(ShotPath.Pick(map,start,end).Passed &&
+                ShotPath.Crosses(map.ReportedService(baseCamp,Faction.Union,false),start,end),
+                "the real ruin gave away the fall of an unreported base");
+            baseCamp.Lost=false;
+            map.RefreshService(baseCamp,Faction.Union);
+            Lane(start,end,CoverMaterial.Fabric,"recaptured tent");
         }
 
         static void Openings()

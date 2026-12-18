@@ -5771,6 +5771,31 @@ namespace Siltline
             }
             yield return Recording("SteelCover",156,0,lens,target,Incoming,film);
             Require(!pending.Hit && tank.Injuries==injuries+1 ? null : "Missing shot through steel");
+
+            // Look through the lane beside the tent, then hit canvas and the metal office.
+            using var baseFilm=DetailFilm.Open(lens,target,"BaseCover");
+            var camp=game.Company.Sites[0];
+            var turn=Quaternion.Euler(0,camp.Yaw,0);
+            Vector3 Yard(float x,float z) => camp.Position.World(game.Map.Natural(camp.Position)+2.2f)+
+                turn*new Vector3(-x,0,z)*camp.Plan.Scale;
+            field.SetPhase(200);
+            field.Rig.Frame(camp.Position,10);
+            yield return SettleSurvey(field);
+            Require(ShotPath.First(game.Map,Yard(2.5f,-5),Yard(2.5f,5)).Passed ? null : "Blocked office gap");
+            frame=0;
+            void YardFire()
+            {
+                int i=frame++;
+                if (i is not (12 or 18 or 60 or 66)) return;
+                bool metal=i>=60 || game.Company.Faction==Faction.FreeTowns;
+                float x=metal ? 4.1f : 0;
+                var from=Yard(x,-11);
+                var hit=ShotPath.First(game.Map,from,Yard(x,5));
+                Require(hit.Ground && hit.Material==(metal ? CoverMaterial.Metal : CoverMaterial.Fabric) ?
+                    null : $"Yard shot hit {hit.Material} at {hit.Point} from {from}");
+                game.AudioCheckShot(from,hit.Point,Weapon.Rifle,hit);
+            }
+            yield return Recording("BaseCover",108,0,lens,target,YardFire,baseFilm);
         }
 
         static IEnumerator Armor(FieldGame field,Camera lens,RenderTexture target,bool film,bool distant=false)
@@ -9253,9 +9278,9 @@ namespace Siltline
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
 
-        internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound)
+        internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound,ShotPath? path=null)
         {
-            var shot=new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground);
+            var shot=new Shot(a,b,1,Ticks+1,false,true,sound,Strike.Ground,path:path);
             shots.Add(shot);
             AllShots?.Add(shot);
         }

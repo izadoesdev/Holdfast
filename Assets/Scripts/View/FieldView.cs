@@ -490,10 +490,8 @@ namespace Siltline
                 yield return step;
             }
             yield return "Raising buildings";
-            var home = game.Map.Layout.home;
-            Finished("Stores",home+new Vector2(3,-7.6f),-19,PaintSide(1));
-            Finished("Stores",home+new Vector2(-8,2),71,PaintSide(1));
-            Finished("Relay",game.Map.Layout.relays[1],0,0);
+            foreach (var (model,at,yaw,side) in game.Map.FixedWorks)
+                Finished(model,at,yaw,PaintSide(side));
             var clock=System.Diagnostics.Stopwatch.StartNew();
             foreach (var structure in game.Structures)
             {
@@ -689,8 +687,7 @@ namespace Siltline
                 return new Build(this,body,null);
             }
 
-            // Finished works aren't CPU-readable. Reuse the last courses of their
-            // construction model, leaving out the temporary frame and store piles.
+            // The station and conversion signs use their final construction courses.
             readonly Dictionary<(Works,Faction,bool),Bounds[]> surfaces=new();
 
             void CacheSurfaces((Works,Faction,bool) key,int step)
@@ -758,7 +755,7 @@ namespace Siltline
             }
             var faction=PaintFaction(side);
             bool free=side!=0 && faction==Faction.FreeTowns;
-            var model=free && name is ("Command" or "Clinic" or "Depot" or "Bunkhouse" or "Relay") ? "Free"+name : name;
+            var model=side==0 ? name : Blueprint.ModelFor(name,faction);
             var t=Object.Instantiate(Prefab(model),root,false).transform;
             t.name=name;
             if (name=="Command" && side!=0 && !free) CoverCommand(t,faction);
@@ -2376,7 +2373,7 @@ namespace Siltline
                     depth=float.PositiveInfinity;
                     if (top>end.y)
                     {
-                        var lower=ShotPath.First(map,ray.GetPoint(start),end);
+                        var lower=ShotPath.Pick(map,ray.GetPoint(start),end);
                         if (lower.Blocked) depth=Vector3.Dot(lower.Point-ray.origin,ray.direction);
                     }
                 }
@@ -2393,8 +2390,22 @@ namespace Siltline
                 {
                     var s=owner.Sites[j];
                     bool station=s.Type==Works.Outpost;
-                    if (station ? s.Host.Collapsed : !bodies[j] || ruined.Contains(s) || !ShowsSite(s)) continue;
+                    if (station ? s.Host.Collapsed : !bodies[j] || !ShowsSite(s)) continue;
                     if (GapSquared(ray,s.Position.World(map.Natural(s.Position)))>14*14) continue;
+                    if (s.Host==null)
+                    {
+                        bool lost=ruined.Contains(s);
+                        var shape=map.ReportedService(s,owner.Faction,lost);
+                        var surface=new ShotPath { Time=1 };
+                        if (surface.Trace(shape,ray.origin,end) && surface.Time*limit<depth)
+                        {
+                            depth=surface.Time*limit;
+                            house=null;
+                            site=owner==game.Own && !lost ? s : null;
+                        }
+                        continue;
+                    }
+                    if (ruined.Contains(s)) continue;
                     var body=station ? buildings[s.Host.Id].Body : bodies[j];
                     var local=LocalRay(ray,body,out float scale);
                     foreach (var box in kit.Surfaces(s,owner.Faction))
@@ -2885,7 +2896,7 @@ namespace Siltline
                 {
                     Object.Destroy(bodies[i].gameObject);
                     bodies[i] = Place("Ruin",site.Position,0,site.Yaw);
-                    bodies[i].localScale = new Vector3(site.Plan.Width/5.8f,.55f,site.Plan.Depth/5.8f);
+                    bodies[i].localScale = site.RuinScale;
                 }
             }
         }

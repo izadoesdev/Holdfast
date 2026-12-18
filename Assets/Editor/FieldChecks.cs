@@ -1111,6 +1111,7 @@ namespace Siltline.Editor
         {
             var map=new Battlefield(vale);
             Vector2 home=vale.home, at=home+new Vector2(11,7);
+            map.AddService(new Site { Type=Works.ForwardBase,Position=home },Faction.Union,main:true);
             Require(!map.ClearView(home-Vector2.right*9,1.5f,home+Vector2.right*9,1.5f),"occluded personal view");
             Require(map.ClearView(at,1.5f,at+Vector2.right*2,1.5f),"open personal view");
             var source=new Section(0,-1,Role.Line,"Observer",at,-1,map,1);

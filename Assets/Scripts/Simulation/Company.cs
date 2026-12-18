@@ -219,6 +219,9 @@ namespace Siltline
 
         public static Blueprint Of(Works type) => Catalog[(int)type];
 
+        internal static string ModelFor(string name,Faction faction) =>
+            faction==Faction.FreeTowns && name is ("Command" or "Clinic" or "Depot" or "Bunkhouse" or "Relay") ? "Free"+name : name;
+
         // The ground scale of a model, shared by every blueprint that uses it.
         public static float ModelScale(string model)
         {
@@ -920,6 +923,8 @@ namespace Siltline
 
     public sealed class Site
     {
+        internal int CoverIndex=-1;
+        internal Vector3 RuinScale => new(Plan.Width/5.8f,.55f,Plan.Depth/5.8f);
         internal const int CaptureSeconds=20;
         internal float CaptureReach => Mathf.Max(11,Plan.Yard+4);
         public Structure Host;

@@ -590,7 +590,7 @@ namespace Siltline
             }
             if (!w.Conversion)
             {
-                Map.BlockRect(w.Start,w.Yaw,plan.Width,plan.Depth,3.3f);
+                Map.BlockRect(w.Start,w.Yaw,plan.Width,plan.Depth,footprint:true);
                 StepOff(w);
             }
             int same = 0;
@@ -606,7 +606,7 @@ namespace Siltline
             if (w.Type==Works.Depot) site.Run=new SupplyRun(Map,site.Position,f.Yard);
             if (site.Node) { site.Reported=0; site.ReportedAt=Ticks; }
             f.Sites.Add(site);
-            if (!w.Conversion) Map.AddHub(new TrenchHub(plan,w.Start,w.Yaw,f.Side,site));
+            if (!w.Conversion) Map.AddService(site,f.Faction);
             Link(f);
             if (w.Type == Works.ForwardBase) Establish(f,site);
             else Desk(f.Side).LogAt(Ticks,site.Name+" ready",position:site.Position);
@@ -823,6 +823,7 @@ namespace Siltline
                     {
                         if (site.Capture > 0) continue;
                         site.Lost = false;
+                        Map.RefreshService(site,f.Faction);
                         relink|=site.Node;
                         Desk(f.Side).LogAt(Ticks,site.Name+" retaken",true,site.Position);
                         // The other command post needs a fresh observation.
@@ -832,6 +833,7 @@ namespace Siltline
                         Desk(f.Side).LogAt(Ticks,site.Name+" is being overrun",true,site.Position);
                     if (site.Capture < 1) continue;
                     site.Lost = true;
+                    Map.RefreshService(site,f.Faction);
                     relink|=site.Node;
                     if (site.Type==Works.ForwardBase && f.DeploymentBase==id) f.SelectBase(f.Sites.IndexOf(f.Depot));
                     var captor=Desk(attacker);

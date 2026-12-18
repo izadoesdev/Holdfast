@@ -2,7 +2,6 @@
 extern alias Imported;
 #endif
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -204,6 +203,7 @@ namespace Siltline
         internal static readonly Vector3 Breeze=new(1.24f,0,.45f);
         internal readonly List<SmokeCloud> Smoke=new(8);
         public readonly Vale Layout;
+        internal readonly (string model,Vector2 at,float yaw,int side)[] FixedWorks;
         public readonly Routes Routes;
         public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
         internal readonly List<TrenchHub> TrenchHubs = new();
@@ -266,7 +266,9 @@ namespace Siltline
                         {
                             if (tested.prop==wall.bag) continue;
                             tested.prop=wall.bag;
-                            if (ShotPath.Crosses(map.scenery[~wall.bag],a,b)) return true;
+                            var obstacle=map.scenery[~wall.bag];
+                            if (obstacle.Site!=null && survey!=null && survey.Unpublished(obstacle.Site)) continue;
+                            if (ShotPath.Crosses(obstacle,a,b)) return true;
                             continue;
                         }
                         if (survey!=null && survey.Unpublished(wall.bag)) continue;
@@ -418,13 +420,28 @@ namespace Siltline
                 if (dx*dx+dz*dz>4*.32f*.32f && !OnRoad(new Vector2(x+.5f,z+.5f))) Routes.Steep(x,z);
                 sight[z*Width+x] = new SightCell(high+Spoil);
             }
-            BlockSite(layout.home, 6);
-            BlockSite(Size.Mirror(layout.home), 6);
+            // Movement reserves the whole apron. The force supplies the actual building.
+            BlockSite(layout.home,6,footprint:true);
+            BlockSite(Size.Mirror(layout.home),6,footprint:true);
             for (int i=2;i<layout.Armies;i++)
-                BlockSite(Skirmish.Home(layout,MatchRules.SideAt(i)),6);
-            BlockSite(layout.home + new Vector2(3,-7.6f),1.37f,1.32f);
-            BlockSite(layout.home + new Vector2(-8,2),1.37f,1.32f);
-            for (int i=0;i<layout.relays.Length;i++) BlockSite(layout.relays[i],3.6f,footprint:i==0 || i==2);
+                BlockSite(Skirmish.Home(layout,MatchRules.SideAt(i)),6,footprint:true);
+            FixedWorks=new[]
+            {
+                ("Stores",layout.home+new Vector2(3,-7.6f),-19f,1),
+                ("Stores",layout.home+new Vector2(-8,2),71f,1),
+                ("Relay",layout.relays[1],0f,0)
+            };
+            foreach (var (model,at,yaw,_) in FixedWorks)
+            {
+                if (!Size.Inside(at)) continue;
+                bool stores=model=="Stores";
+                BlockSite(at,stores ? 1.37f : 3.6f,footprint:true);
+                float k=Blueprint.ModelScale(model);
+                AddCover(new Scenery(Architecture.Cover(model),at.World(Natural(at)),
+                    Quaternion.Euler(0,yaw,0),new(k,1,k),stores ? CoverMaterial.Timber : CoverMaterial.Metal));
+            }
+            BlockSite(layout.relays[0],3.6f,footprint:true);
+            BlockSite(layout.relays[2],3.6f,footprint:true);
             var enterable = new List<Vale.Prop>();
             foreach (var prop in layout.props)
             {
@@ -579,14 +596,16 @@ namespace Siltline
 
         internal readonly struct Scenery
         {
+            internal readonly Site Site;
             internal readonly CoverMesh Mesh;
             internal readonly CoverMaterial Material;
             internal readonly Vector2 Center,Extent;
             internal readonly float Top,Radius;
             readonly Vector3 origin,x,y,z;
 
-            internal Scenery(CoverMesh mesh,Vector3 at,Quaternion turn,Vector3 scale,CoverMaterial material)
+            internal Scenery(CoverMesh mesh,Vector3 at,Quaternion turn,Vector3 scale,CoverMaterial material,Site site=null)
             {
+                Site=site;
                 Mesh=mesh;
                 Material=material;
                 origin=at;
@@ -618,6 +637,38 @@ namespace Siltline
                 CoverMaterial.Timber : CoverMaterial.Stone;
             AddCover(new Scenery(mesh,prop.Point.World(ground),Quaternion.Euler(0,prop.yaw,0),Vector3.one*prop.size,material));
             return true;
+        }
+
+        internal void AddService(Site site,Faction faction,bool main=false)
+        {
+            AddHub(new TrenchHub(site.Plan,site.Position,site.Yaw,site.Side,site,main:main));
+            site.CoverIndex=scenery.Count;
+            AddCover(ServiceShape(site,faction,false));
+        }
+
+        internal Scenery ReportedService(Site site,Faction faction,bool ruined) =>
+            site.CoverIndex>=0 && ruined==site.Lost ? scenery[site.CoverIndex] : ServiceShape(site,faction,ruined);
+
+        Scenery ServiceShape(Site site,Faction faction,bool ruined)
+        {
+            var plan=site.Plan;
+            string model=ruined ? "SiteRuin" : Blueprint.ModelFor(plan.Model,faction);
+            var scale=ruined ? site.RuinScale : new Vector3(plan.Scale,1,plan.Scale);
+            // The attached command roof is procedural. Baked services identify each face.
+            var material=ruined ? CoverMaterial.Stone : faction==Faction.Union ? CoverMaterial.Metal : CoverMaterial.Fabric;
+            return new Scenery(Architecture.ServiceCover(model,faction),site.Position.World(Natural(site.Position)),
+                Quaternion.Euler(0,site.Yaw,0),scale,material,site);
+        }
+
+        internal void RefreshService(Site site,Faction faction)
+        {
+            int id=site.CoverIndex;
+            if (id<0) return; // Conversions and outposts use their host's walls.
+            CoverCells(scenery[id],id,false);
+            var shape=ServiceShape(site,faction,site.Lost);
+            scenery[id]=shape;
+            propReach=Mathf.Max(propReach,shape.Radius);
+            CoverCells(shape,id,true);
         }
 
         void AddCover(in Scenery shape)
@@ -679,6 +730,7 @@ namespace Siltline
                     foreach (int id in ids)
                     {
                         var shape=scenery[id];
+                        if (shape.Site!=null && shot.SkipServices) continue;
                         var off=shape.Center-a;
                         var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
                         if (near.sqrMagnitude<=shape.Radius*shape.Radius) shot.Trace(shape,from,to);
@@ -824,25 +876,15 @@ namespace Siltline
             }
         }
 
-        // A building's rectangle: people can't walk through it, vehicles keep further
-        // off, and it hides what is behind it up to its height.
-        public void BlockRect(Vector2 center, float yaw, float width, float depth, float high = 3.3f,bool footprint=false) =>
-            SiteCells(center,yaw,width,depth,high,null,footprint);
-
         // Owned by the view. A shadow on empty ground would disclose a private work.
         internal sealed class SurveyMask
         {
             readonly Battlefield map;
-            internal readonly BitArray Sites;
             readonly (int index,int scan,bool hidden)[] bags=new (int,int,bool)[1024];
             IReadOnlyList<Force> armies;
             int viewer,sites,missing,walls,scan;
 
-            internal SurveyMask(Battlefield map)
-            {
-                this.map=map;
-                Sites=new BitArray(map.Width*map.Height);
-            }
+            internal SurveyMask(Battlefield map) => this.map=map;
 
             internal bool Refresh(IReadOnlyList<Force> forces,int side)
             {
@@ -865,14 +907,6 @@ namespace Siltline
                 viewer=side;
                 sites=total;
                 missing=hidden;
-                Sites.SetAll(false);
-                for (int i=0;i<forces.Count;i++)
-                {
-                    if (forces[i].Side==side) continue;
-                    foreach (var site in forces[i].Sites)
-                        if (!site.SeenBy(side) && site.Host==null)
-                            map.SiteCells(site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,0,Sites);
-                }
                 return true;
             }
 
@@ -885,6 +919,8 @@ namespace Siltline
                 }
                 ++scan;
             }
+
+            internal bool Unpublished(Site site) => !site.SeenBy(viewer);
 
             // A long wall can share slots with earlier jobs. Only an exact index is a hit.
             internal bool Unpublished(int index)
@@ -918,7 +954,8 @@ namespace Siltline
             }
         }
 
-        void SiteCells(Vector2 center,float yaw,float width,float depth,float high,BitArray mask,bool footprint=false)
+        // Built works reserve a rectangular yard for traffic and use their own mesh for cover.
+        public void BlockRect(Vector2 center,float yaw,float width,float depth,float high=3.3f,bool footprint=false)
         {
             float top = Natural(center)+high;
             for (float z = -depth*.5f; z <= depth*.5f+.01f; z += .7f)
@@ -927,7 +964,6 @@ namespace Siltline
                 var p = Footprint.ToWorld(new Vector2(x,z),center,yaw);
                 if (!Size.Inside(p)) continue;
                 int index=(int)p.y*Width+(int)p.x;
-                if (mask!=null) { mask[index]=true; continue; }
                 Routes.Block(p,.75f,Travel.Foot);
                 Routes.Block(p,1.9f,Travel.Wheel);
                 if (footprint) continue;
@@ -1472,7 +1508,6 @@ namespace Siltline
             bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)
             {
                 float top=layer==SightLayer.All ? cell.Obstacle : float.NegativeInfinity;
-                if (survey!=null && top>low && survey.Sites[z*Width+x]) top=cell.Canopy;
                 if (top>low && from==null && into==null) return false;
                 if (layer!=SightLayer.Terrain && cell.Walls!=null &&
                     cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey)) return false;

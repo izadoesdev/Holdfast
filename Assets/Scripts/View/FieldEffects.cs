@@ -2091,6 +2091,12 @@ namespace Siltline
             if (material!=CoverMaterial.None || point.y>floor+.15f)
             {
                 if (!shown) return;
+                if (material==CoverMaterial.Fabric)
+                {
+                    Cloud(point+face*.025f,face*.55f+Vector3.up*.4f,born,.34f,.09f,.43f,1.8f,
+                        new Color(.68f,.60f,.47f,.44f));
+                    return;
+                }
                 bool stone=material==CoverMaterial.Stone;
                 var chip=stone ? new Color(.47f,.41f,.34f) : new Color(.28f,.19f,.11f);
                 if (face!=Vector3.zero)
