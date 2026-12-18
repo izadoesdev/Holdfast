@@ -341,7 +341,8 @@ namespace Siltline
             return false;
         }
 
-        internal bool WaitApron(object owner,RoadUser driver,Vector2 from,Vector2 site,out Vector2 stop)
+        internal bool WaitApron(object owner,RoadUser driver,Vector2 from,Vector2 site,out Vector2 stop,
+            Skirmish game=null,Section assigned=null)
         {
             float radius=WreckSize(Role.Hauler).magnitude;
             var outward=(from-site).normalized;
@@ -362,7 +363,8 @@ namespace Siltline
                     { taken=true; break; }
                 foreach (var street in Streets)
                     if (street!=driver && street.StreetBlocks(stop,area.Axis,area.Half)) { taken=true; break; }
-                if (taken || stop!=from && !Reachable(from,stop,Travel.Wheel)) continue;
+                if (taken || game!=null && !game.ApronClear(assigned,stop) ||
+                    stop!=from && !Reachable(from,stop,Travel.Wheel)) continue;
                 HoldBay(owner,stop,area);
                 return true;
             }

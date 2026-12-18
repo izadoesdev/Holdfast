@@ -710,13 +710,14 @@ namespace Siltline.Editor
             var side=near+Vector2.up*7;
             var site=new Site { Type=Works.Outpost, Position=near+Vector2.right*10 };
             var far=site.Position+Vector2.right*10;
+            int clock=0;
             SupplyRun Dispatch(Vector2? origin=null)
             {
                 var run=new SupplyRun(origin??start) { Destination=site, Cargo=Skirmish.Load };
                 run.Bays.Add(far);
                 run.Bays.Add(near);
                 run.Bays.Add(side);
-                roads.NewTick();
+                roads.NewTick(clock);
                 for (int i=0;i<80 && run.State==Freight.Loading;i++) run.Tick(map);
                 roads.LeaveBay(run);
                 return run;
@@ -733,8 +734,8 @@ namespace Siltline.Editor
                 roads.WaitApron(new object(),null,start,site.Position,out var another) &&
                 Vector2.Distance(waitingAt,another)>=9,"two waiting trucks shared an apron");
             roads.LeaveBay(automatic);
-            roads.NewTick(400);
-            Require(!roads.ApproachTaken(lane,automatic),"expired apron kept a loading approach");
+            roads.NewTick(clock+=400);
+            Require(!roads.BayTaken(waitingAt,null),"expired apron kept a waiting spot");
             var retry=Dispatch();
             Require(retry.Bay==near,"Truck circled the post to reach its preferred face");
             retry.TurnBack(roads);
@@ -795,7 +796,16 @@ namespace Siltline.Editor
             var waiting=Dispatch();
             Require(waiting.State==Freight.Blocked && !waiting.Bay.HasValue && waiting.Cargo==Skirmish.Load,
                 "Truck claimed an occupied stop or lost its load");
-            roads.NewTick(400);
+            for (int i=0;i<420;++i)
+            {
+                roads.NewTick(++clock);
+                waiting.Driver.Begin(waiting.Position,waiting.Facing,waiting.Moving,waiting.RoadTarget,1);
+                if (i==150 || i==300)
+                    foreach (var bay in clear.Bays) roads.HoldBay(new object(),bay);
+                waiting.Tick(map);
+            }
+            Require(waiting.State==Freight.Blocked && waiting.Cargo==Skirmish.Load,"waiting apron abandoned its load");
+            roads.NewTick(clock+=400);
             for (int i=0;i<120 && !waiting.Moving;i++) waiting.Tick(map);
             Require(waiting.Bay==side && waiting.Moving && waiting.Cargo==Skirmish.Load,
                 "Truck did not resume at the open bay after the claims expired");

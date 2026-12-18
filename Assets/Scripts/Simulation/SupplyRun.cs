@@ -436,7 +436,7 @@ namespace Siltline
             if (stop is not Vector2 chosen)
             {
                 if (!waitingForBay || Destination==null ||
-                    !roads.WaitApron(this,Driver,Position,Destination.Position,out var point)) return false;
+                    !roads.WaitApron(this,Driver,Position,Destination.Position,out var point,game)) return false;
                 Bay=null;
                 if (point!=Position && !roads.YardRoute(Position,point,route)) return false;
                 apron=point;
@@ -1418,8 +1418,16 @@ namespace Siltline
             const float tolerance=SupplyRun.DockReach;
             if (line.Apron is Vector2 apron && line.BayLeg==leg)
             {
-                Map.Routes.HoldBay(line,apron);
-                if (s.Leader.Walking) return false;
+                if (s.Leader.Walking && s.Destination!=apron)
+                {
+                    // A radio delay may have let a teammate take the stop.
+                    ReleaseStop(line);
+                }
+                else
+                {
+                    Map.Routes.HoldBay(line,apron);
+                    if (s.Leader.Walking) return false;
+                }
             }
             if (stop==null)
             {
@@ -1486,7 +1494,7 @@ namespace Siltline
                     SendToBay(s,line,bay,leg);
                     return false;
                 }
-                if (busy && Map.Routes.WaitApron(line,s.Leader.Driver,s.Position,stop.Position,out var point))
+                if (busy && Map.Routes.WaitApron(line,s.Leader.Driver,s.Position,stop.Position,out var point,this,s))
                 {
                     line.Bay=null;
                     line.Apron=point;
@@ -1517,6 +1525,10 @@ namespace Siltline
             line.Set(SupplyStage.Blocked,stop,stop==null ? line.Target : null);
             return false;
         }
+
+        internal bool ApronClear(Section assigned,Vector2 at) =>
+            !DeliveryLane(at,Routes.WreckSize(Role.Hauler).magnitude) &&
+            (assigned==null || Alongside(assigned,at)==at);
 
         bool OpenBay(Section s,Vector2 bay,Vector2 at,int reach)
         {
