@@ -1736,7 +1736,7 @@ namespace Siltline
             return ((start+end)*.5f,Quaternion.LookRotation(end-start),(end-start).magnitude/unit);
         }
 
-        // Only scenery rails can be vaulted. Both sides of a wall offer cover.
+        // Both sides of a wall offer cover.
         public void Fence(Works type, Vector2 a, Vector2 b, int side = 1)
         {
             Defences.Add((type, a, b, side));

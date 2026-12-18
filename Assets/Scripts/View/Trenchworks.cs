@@ -11,7 +11,7 @@ namespace Siltline
     // sandbags along the parapet that faces the enemy and a few on the parados.
     // Each run of joined cuts gets its own seeded look, junctions stay open, and
     // only the stretch where digging goes on is rebuilt.
-    public sealed partial class Trenchworks
+    public sealed class Trenchworks
     {
         // The trough Battlefield.Deformation cuts: 1.23 m deep, floor out to
         // 0.68 m from the line, ground level again at about 1.16 m, and a spoil
