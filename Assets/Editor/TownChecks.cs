@@ -1170,11 +1170,19 @@ namespace Siltline.Editor
             string atDeadline=null;
             string arrivals="";
             int checkedUnits=0;
+            Assignment previous=null;
             while (game.Winner==0 && game.Ticks<20*(Town.Standard+120))
             {
                 game.Tick();
                 if (game.Ticks%100!=0) continue;
                 int staffed=0;
+                var job=game.Rival.Works.Count==0 ? null : game.Rival.Works[0];
+                if (previous!=job || job!=null && game.Ticks%1200==0)
+                {
+                    previous=job;
+                    foreach (var s in game.Sections(-1))
+                        if (s.Role==Role.Mole) Debug.Log($"TOWN JOB {game.Seconds:F0}s {job?.Type} {job?.Start} {job?.Progress:F2} stalled {job?.Stalled} contested {job?.Contested} crews {job?.Helpers} {s.Leader.Trace(game.Map.Routes)}");
+                }
                 while (checkedUnits<game.ResidentDesk.Units.Count && game.Seconds<=900)
                 {
                     var added=game.ResidentDesk.Units[checkedUnits++];

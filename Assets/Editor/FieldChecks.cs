@@ -3579,7 +3579,7 @@ namespace Siltline.Editor
                             string near="";
                             if (travel==Travel.Foot)
                             {
-                                near=$", {p.Team.Accepted.Kind} order {p.LastOrder}/{p.Team.LastOrder} to {p.Goal}, building {p.Building?.Model} {p.Building?.Door}, trench {p.InTrench}, dive {p.DiveUntil}, {p.Health} {p.Stance}";
+                                near=$", {p.Team.Accepted.Kind} order {p.LastOrder}/{p.Team.LastOrder} to {p.Goal}, building {p.Building?.Model} {p.Building?.Door}, trench {p.InTrench}, dive {p.DiveUntil}, {p.Health} {p.Stance}, armor {p.ArmorAlert(game.Ticks)}, aim {p.Target?.Position}, fire {p.FireUntil}, steer {p.Steering}, duty {p.Team.Work?.Type}";
                                 foreach (var q in people)
                                     if (q!=p && (q.Position-p.Position).sqrMagnitude<16)
                                         near+=$"; {q.ReportName} at {q.Position} {q.Health} {q.Duty}";
