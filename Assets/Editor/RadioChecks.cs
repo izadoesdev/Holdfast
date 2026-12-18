@@ -820,32 +820,24 @@ namespace Siltline.Editor
         {
             var table=Resources.Load<TextAsset>("Field/Voices/Lines");
             Check(table!=null,"Lines.txt missing");
-            var rows=new List<(string line,int variant)>();
-            var keys=new HashSet<string>();
-            var signs=new HashSet<string>();
-            var fields=new HashSet<int>();
+            foreach (var invalid in new[] { "Copy|0|Yes\nCopy|0|No", "Copy|0|Yes\nCopy|2|No", "Call|x|One|One" })
+            {
+                try { _=new RadioCatalog(invalid); }
+                catch (System.IO.InvalidDataException) { continue; }
+                throw new InvalidOperationException("Malformed radio catalog accepted: "+invalid);
+            }
+            var catalog=new RadioCatalog(table.text);
             void Verify(string folder,string key)
             {
                 var clip=Resources.Load<AudioClip>($"Field/Voices/{folder}/{key}");
                 Check(clip!=null && clip.channels==1 && clip.length>.15f && clip.length<6,$"bad clip {folder}/{key}");
             }
-            foreach (var row in table.text.Split('\n'))
+            foreach (var sign in catalog.Signs.Values)
             {
-                var cells=row.Split('|');
-                if (cells.Length==4)
-                {
-                    int slot=int.Parse(cells[1]);
-                    fields.Add(slot);
-                    Check(signs.Add(cells[3].Trim()) && Ascii(cells[2]),"invalid call sign: "+row);
-                    Verify("Command",cells[0]+"0");
-                    Verify("Field"+slot,cells[0]+"0");
-                    Verify("Field"+slot,cells[0]+"1");
-                    continue;
-                }
-                if (cells.Length!=3) continue;
-                rows.Add((cells[0],int.Parse(cells[1])));
-                keys.Add(cells[0]);
-                Check(Ascii(cells[2]),"caption the HUD cannot draw: "+cells[2]);
+                Check(Ascii(sign.text),"invalid call sign: "+sign.text);
+                Verify("Command",sign.key+"0");
+                Verify("Field"+sign.slot,sign.key+"0");
+                Verify("Field"+sign.slot,sign.key+"1");
             }
             var needed=new List<string>{ "Copy","CopyUrgent","CopyWounded","CopyContact",
                 "CopyIncoming","WellDone","Check","Lost","Unable","InPosition","Paused","Home","Back","ContactMen",
@@ -860,20 +852,25 @@ namespace Siltline.Editor
                 Say.AmmoLow,Say.AmmoOut,Say.Spent }) needed.Add(say.ToString());
             foreach (var b in new[]{ "North","NorthEast","East","SouthEast","South","SouthWest","West","NorthWest" }) needed.Add(b);
             foreach (var call in new[]{ "Squad","Medic","Carrier","Gunners","AT","Tank","IFV","AFV",
-                "Sniper","Mortar","Drone","Freight","Ambulance" })
+                "Sniper","Mortar","Drone","Freight","Ambulance","Excavator","Crew" })
             {
-                Check(signs.Contains(call),"missing unnumbered call sign for "+call);
+                Check(catalog.Signs.ContainsKey(call),"missing unnumbered call sign for "+call);
                 for (int n=1;n<=16;n++)
-                    Check(signs.Contains($"{call} {n:00}"),$"missing numbered call sign for {call} {n}");
+                    Check(catalog.Signs.ContainsKey($"{call} {n:00}"),$"missing numbered call sign for {call} {n}");
             }
             for (int digit=0;digit<10;digit++) needed.Add("Number"+digit);
-            foreach (var key in needed) Check(keys.Contains(key),"no line for "+key);
-            Check(fields.Count>=6,"too few field voices: "+fields.Count);
-            foreach (var (line,variant) in rows)
+            foreach (var key in needed) Check(catalog.Captions.ContainsKey(key),"no line for "+key);
+            Check(catalog.Slots.Count>=6,"too few field voices: "+catalog.Slots.Count);
+            foreach (var pair in catalog.Captions)
             {
+                string line=pair.Key;
                 bool chief=line.StartsWith("Order") || line.StartsWith("Copy") || line is "WellDone" or "Check" or "Lost";
-                if (chief || line.StartsWith("Number")) Verify("Command",line+variant);
-                if (!chief) foreach (int slot in fields) Verify("Field"+slot,line+variant);
+                for (int variant=0;variant<pair.Value.Count;variant++)
+                {
+                    Check(Ascii(pair.Value[variant]),"caption the HUD cannot draw: "+pair.Value[variant]);
+                    if (chief || line.StartsWith("Number")) Verify("Command",line+variant);
+                    if (!chief) foreach (int slot in catalog.Slots) Verify("Field"+slot,line+variant);
+                }
             }
         }
 
