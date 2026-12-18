@@ -2702,13 +2702,16 @@ namespace Siltline
 
         static IEnumerator SettleSurvey(FieldGame field)
         {
-            // One settled frame can fall between reports as a newly placed formation arrives.
+            // The survey fades in unscaled time. A headless capture can run hundreds of
+            // frames before even one fade completes. Wait past any gap between reports.
+            double deadline=Time.realtimeSinceStartupAsDouble+6;
             float steady=0;
-            for (int i=0;i<360 && steady<.25f;i++)
+            while (steady<.25f && Time.realtimeSinceStartupAsDouble<deadline)
             {
                 yield return null;
                 steady=field.View.SurveySettled ? steady+Time.unscaledDeltaTime : 0;
             }
+            Require(steady>=.25f ? null : $"Ground survey did not settle at tick {field.Game.Ticks}, paused={field.Paused}");
         }
 
         static IEnumerator FogOfWar(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,Person contact)
