@@ -91,15 +91,19 @@ namespace Siltline
         public readonly Vector2 Position, Lay;
         public readonly int Side, Fired;
         public readonly bool Laid;
+        // The gunner can change. The two pieces still belong to their original pack slots.
+        internal readonly int TubeCarrier, PlateCarrier;
 
         // The same authored local socket drives the tube, flight and flash.
         internal Quaternion Rotation => Quaternion.LookRotation(-Lay.World(0));
         internal Vector3 Base(Battlefield map) => Position.World(map.Elevation(Position));
         internal Vector3 Muzzle(Battlefield map) => Base(map)+Rotation*new Vector3(0,.97831f,-.42262f);
 
-        internal Emplacement(Vector2 position,Vector2 lay,int side,int fired,bool laid)
+        internal Emplacement(Section crew,int fired,bool laid)
         {
-            Position=position; Lay=lay; Side=side; Fired=fired; Laid=laid;
+            Position=crew.Baseplate; Lay=crew.Lay; Side=crew.Side; Fired=fired; Laid=laid;
+            TubeCarrier=crew.People[0].Key;
+            PlateCarrier=crew.People[1].Key;
         }
     }
 
@@ -362,7 +366,7 @@ namespace Siltline
             }
             bool laid=Ticks>=s.LaidAt;
             Witnesses shown=default;
-            Emplacement Pose() => new Emplacement(s.Baseplate,s.Lay,s.Side,tubeUntil,laid);
+            Emplacement Pose() => new Emplacement(s,tubeUntil,laid);
             void RefreshPose()
             {
                 AllEmplacements[^1]=Pose();
