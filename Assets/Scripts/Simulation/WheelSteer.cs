@@ -365,17 +365,18 @@ namespace Siltline
             bool facingOut=alignment>.15f;
             if (facingOut ? alignment<.65f || (approach-at).sqrMagnitude>2 :
                 (goal-at).sqrMagnitude<SupplyRun.ApproachDistance*SupplyRun.ApproachDistance) return false;
-            // Two drivers approaching parallel bays can turn away from each
-            // other. Leave the compact manoeuvre for occupied or crossing lanes.
+            // A truck continuing past us to the far face also leaves room to
+            // turn away. Check its current leg as well as its eventual bay.
             var across=Vector2.Perpendicular(axis);
             float away=0;
             foreach (var other in nav.Traffic)
             {
                 if (other==driver || (other.At-at).sqrMagnitude>=14*14) continue;
                 if (facingOut || other.Side!=driver.Side || !other.Moving || Vector2.Dot(other.TravelAxis,axis)>-.5f ||
-                    other.DeliveryBay is not Vector2 adjacent || Mathf.Abs(Vector2.Dot(adjacent-goal,axis))>1) return false;
+                    other.DeliveryBay is not Vector2 adjacent || Vector2.Dot(adjacent-goal,axis)>1) return false;
                 float lateral=Vector2.Dot(adjacent-goal,across);
-                if (Mathf.Abs(lateral)<6 || away*lateral<0 || lateral*Vector2.Dot(other.At-at,across)<=0) return false;
+                if (Mathf.Abs(lateral)<6 || away*lateral<0 || lateral*Vector2.Dot(other.At-at,across)<=0 ||
+                    lateral*Vector2.Dot(other.Target-goal,across)<=0) return false;
                 away=lateral;
             }
             float side=Mathf.Sign(away!=0 ? away : Vector2.SignedAngle(facing,facingOut ? at-goal : axis));

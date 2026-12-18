@@ -738,6 +738,25 @@ namespace Siltline.Editor
             Require(!roads.BayTaken(waitingAt,null),"expired apron kept a waiting spot");
             var retry=Dispatch();
             Require(retry.Bay==near,"Truck circled the post to reach its preferred face");
+            // A neighbour can be bound for the far side but still cross the pull-up.
+            var outer=far-Vector2.up*7;
+            var passing=new SupplyRun(start-Vector2.up*7) { Destination=site, Cargo=Skirmish.Load };
+            passing.Bays.Add(outer);
+            for (int i=0;i<80 && passing.State==Freight.Loading;i++) passing.Tick(map);
+            Require(passing.Bay==outer,"Missing far-side delivery");
+            roads.Traffic.Add(passing.Driver);
+            var pull=near-Vector2.right*12.9f;
+            var approach=near-Vector2.right*SupplyRun.ApproachDistance;
+            retry.Driver.Begin(pull,Vector2.right,true,approach,1);
+            bool PullUpBeside(Vector2 next)
+            {
+                passing.Driver.Begin(pull-Vector2.up*10,Vector2.right,true,next,1);
+                var motor=new WheelSteer();
+                return motor.PullUp(roads,retry.Driver,pull,Vector2.right,3,approach,near,VehicleLibrary.TruckBrake(1));
+            }
+            Require(!PullUpBeside(side) && PullUpBeside(outer),"Turned across traffic or missed the clear pull-up");
+            roads.Traffic.Remove(passing.Driver);
+            roads.LeaveBay(passing);
             retry.TurnBack(roads);
             retry.Avoid=site;
             for (int i=0;i<140 && !retry.Moving;i++) retry.Tick(map);
