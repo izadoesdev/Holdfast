@@ -25,8 +25,9 @@ namespace Siltline
             // digging) and Trenches (trench meshes) are inside Ground; Raising
             // (a new building's model) and Fracturing (a damaged building's
             // meshes bent) inside Buildings; Counters inside Hud.
-            Frame, View, Simulation, Display, Ground, Earthworks, Trenches, Buildings, Raising, Fracturing, Figures, Contacts, Effects,
-            FieldAudio, Speech, VoiceClips, VoiceEffects, VoiceFilter, VoiceUpload, Marks, Hud, Counters,
+            Frame, View, Simulation, Display, SelectionCamera, Ambience, PreGround, Ground, Earthworks, Trenches,
+            Buildings, Raising, Fracturing, Figures, Contacts, Speech, VoiceClips, VoiceEffects, VoiceFilter, VoiceUpload,
+            Preview, FitFeet, Effects, Shake, FieldAudio, ContactsFoley, Marks, Hud, Counters,
         }
         public const Part FirstView = Part.Frame;
         const int Parts = (int)Part.Counters+1;
@@ -115,6 +116,11 @@ namespace Siltline
         public static void Close(Part first,Part last)
         {
             if (!On) return;
+            // FieldGame brackets all of Display(). Leave only setup outside
+            // its four consecutive laps, excluding their nested measurements.
+            if (first==Part.Frame)
+                pending[(int)Part.PreGround]-=pending[(int)Part.Ground]+pending[(int)Part.Buildings]+
+                    pending[(int)Part.Figures]+pending[(int)Part.Contacts];
             for (int p = (int)first; p <= (int)last; ++p)
             {
                 long spent = System.Math.Max(0,pending[p]);

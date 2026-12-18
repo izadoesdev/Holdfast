@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Unity.Collections;
+using Unity.Profiling;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
@@ -125,10 +127,11 @@ namespace Siltline
             reserved.AddRange(drawn);
         }
 
-        internal Camera StillOverlay => isActiveAndEnabled && canvas && canvas.isActiveAndEnabled &&
+        Color32[] captureTints;
+        internal Camera CaptureOverlay => isActiveAndEnabled && canvas && canvas.isActiveAndEnabled &&
             !canvasRenderer.cull && sheetMesh && sheetMesh.vertexCount>0 ? canvas.worldCamera : null;
 
-        internal void DrawStill(RenderTexture still)
+        internal void DrawCapture(RenderTexture still)
         {
             var texture=printMaterial.mainTexture;
             bool linear=QualitySettings.activeColorSpace==ColorSpace.Linear && !canvas.vertexColorAlwaysGammaSpace;
@@ -139,9 +142,9 @@ namespace Siltline
                 // CanvasRenderer normally supplies both the atlas and linear vertex tints.
                 if (linear)
                 {
-                    var colors=sheetMesh.colors32;
-                    for (int i=0;i<colors.Length;i++) colors[i]=((Color)colors[i]).linear;
-                    sheetMesh.colors32=colors;
+                    captureTints??=new Color32[MaxVertices];
+                    for (int i=0;i<vertexCount;i++) captureTints[i]=((Color)tints[i]).linear;
+                    sheetMesh.SetColors(captureTints,0,vertexCount);
                 }
                 printMaterial.mainTexture=sheet;
                 if (!printMaterial.SetPass(0)) throw new InvalidOperationException("Cannot draw the HUD print sheet");
@@ -199,10 +202,10 @@ namespace Siltline
         {
             if (Flag("-check-flow") || Flag("-check-towns")) return;
             if (!(Application.isBatchMode && Flag("-siltline-smoke")) && !Flag("-siltline-bench") && !Flag("-siltline-hitch")) return;
-            BeginTrace();
             var probe = new GameObject("Player check");
             DontDestroyOnLoad(probe);
             probe.AddComponent<PlayerCheck>();
+            BeginTrace();
         }
 
         void OnEnable() => Application.logMessageReceived += OnLog;
@@ -680,8 +683,8 @@ namespace Siltline
                 Save(lens,target,"WhatsNew");
                 var titleSheet=hud.mainTexture;
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,2));
-                Require(hud.NewsIndex==2 && hud.mainTexture==Resources.Load<Texture2D>("Field/Print_Free") ?
-                    null : "Free Towns notes used the motor pool sheet");
+                Require(hud.NewsIndex==2 && hud.mainTexture==titleSheet && hud.NewsPicture==FieldHud.Picture(Profile.FieldBus) ?
+                    null : "Free Towns notes lost the command bus on the shared sheet");
                 Save(lens,target,"WhatsNewFreeTowns");
                 yield return Click(mouse,hud.ControlCenter(Action.NewsTopic,3));
                 Require(hud.NewsIndex==3 && hud.mainTexture==titleSheet ? null : "Base notes lost the title portraits");
@@ -2287,16 +2290,28 @@ namespace Siltline
         // then brings every unit kind of both sides, the bases and a firefight
         // into view for the first time. -hitch-trace <file> also records every
         // graphics pipeline state used, for FieldWarmup's collection.
+        // Use -hitch-misses <file> on a separate tour to record only unprepared states.
         static UnityEngine.Rendering.GraphicsStateCollection trace;
 
         static void BeginTrace()
         {
+            if (Flag("-hitch-misses"))
+            {
+                string path=Value("-hitch-misses");
+                Require(!string.IsNullOrWhiteSpace(path) && !path.StartsWith("-",StringComparison.Ordinal)
+                    ? null : "-hitch-misses needs an output path");
+                Require(Flag("-siltline-hitch") && !Application.isBatchMode && !Flag("-no-warmup")
+                    ? null : "-hitch-misses needs a windowed hitch tour with warmup enabled");
+                Require(!Flag("-hitch-trace") ? null : "Unity cannot trace all states and cache misses together");
+                FieldWarmup.TraceMisses=true;
+                return;
+            }
             if (Value("-hitch-trace")==null) return;
             trace=new UnityEngine.Rendering.GraphicsStateCollection();
             Debug.Log("HITCH trace started: "+trace.BeginTrace());
         }
 
-        static readonly System.Collections.Generic.List<(string name,Unity.Profiling.ProfilerRecorder rec)> markers=new();
+        static readonly System.Collections.Generic.List<(string name,ProfilerRecorder rec,bool wait)> markers=new();
 
         static void StartMarkers()
         {
@@ -2305,13 +2320,18 @@ namespace Siltline
             Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle.GetAvailable(handles);
             string[] keys={"GPUProgram","Pipeline","PSO","Shader.","Upload","Loading.","Compile","Gfx.WaitFor","Present","Culling",
                 "Skinn","Texture.","Mesh.","Camera.Render","Inl_","GC.Collect","Instantiate","Animation"};
-            string[] skip={"Semaphore","WaitForCompleted","WaitForJobGroup","Idle","FileSystem","RayTracing","Editor"};
+            string[] waits={"Semaphore","WaitForCompleted","WaitForJobGroup","Idle"};
+            string[] skip={"FileSystem","RayTracing","Editor"};
             foreach (var h in handles)
             {
                 var d=Unity.Profiling.LowLevel.Unsafe.ProfilerRecorderHandle.GetDescription(h);
                 if (d.UnitType!=Unity.Profiling.ProfilerMarkerDataUnit.TimeNanoseconds) continue;
-                if (!keys.Any(k => d.Name.Contains(k)) || skip.Any(k => d.Name.Contains(k))) continue;
-                markers.Add((d.Name,new Unity.Profiling.ProfilerRecorder(h,1)));
+                bool wait=waits.Any(k => d.Name.Contains(k));
+                if ((!wait && !keys.Any(k => d.Name.Contains(k))) || skip.Any(k => d.Name.Contains(k))) continue;
+                // Summed worker idle time can dwarf an entire frame.
+                var options=ProfilerRecorderOptions.Default;
+                if (wait) options|=ProfilerRecorderOptions.CollectOnlyOnCurrentThread;
+                markers.Add((d.Name,new ProfilerRecorder(h,1,options),wait));
             }
             foreach (var m in markers) m.rec.Start();
             Debug.Log($"HITCH markers {markers.Count}: "+string.Join(", ",markers.Select(m => m.name)));
@@ -2319,6 +2339,8 @@ namespace Siltline
 
         static IEnumerator Hitches(FieldGame field)
         {
+            if (FieldWarmup.TraceMisses)
+                Require(FieldWarmup.Misses!=null ? null : "No active cache-miss trace after graphics warmup");
             QualitySettings.vSyncCount=0;
             Application.targetFrameRate=-1;
             var game=field.Game;
@@ -2356,7 +2378,9 @@ namespace Siltline
                     if (wall<=25) continue;
                     ++over;
                     var line=new System.Text.StringBuilder($"HITCH {name} frame {i} {wall:F1} ms span {rig.Span:F0} m");
-                    foreach (var m in markers.Where(m => m.rec.LastValue>1_000_000).OrderByDescending(m => m.rec.LastValue).Take(8))
+                    foreach (var m in markers)
+                        if (m.wait && m.rec.LastValue>1_000_000) line.Append($" | main {m.name} {m.rec.LastValue/1e6:F1}");
+                    foreach (var m in markers.Where(m => !m.wait && m.rec.LastValue>1_000_000).OrderByDescending(m => m.rec.LastValue).Take(8))
                         line.Append($" | {m.name} {m.rec.LastValue/1e6:F1}");
                     Debug.Log(line.ToString());
                 }
@@ -2426,7 +2450,7 @@ namespace Siltline
             yield return Leg("parade close",200,() => rig.Inspect(parade,true));
             yield return Leg("parade wide",200,() => rig.Overview());
             yield return Leg("parade again",200,() => rig.Inspect(parade+new Vector2(0,12),false));
-            if (trace!=null)
+            if (trace!=null || FieldWarmup.TraceMisses)
             {
                 game.Own.Supplies+=Sortie.Price;
                 Require(field.Order(new(Request.CallAir){Point=parade, Ticket=game.Own.Air.Ticket}).Error);
@@ -2456,6 +2480,16 @@ namespace Siltline
             zoom=0;
             pipeline.renderScale=scale;
 
+            if (FieldWarmup.TraceMisses)
+            {
+                var misses=FieldWarmup.Misses;
+                Require(misses!=null ? null : "Cache-miss trace stopped during the hitch tour");
+                misses.EndTrace();
+                string path=Path.GetFullPath(Value("-hitch-misses"));
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                Require(misses.SaveToFile(path) ? null : "Could not save cache misses to "+path);
+                Debug.Log($"HITCH misses saved to {path}: {misses.variantCount} variants, {misses.totalGraphicsStateCount} states");
+            }
             all.Sort();
             int n=all.Count, count=all.Count(t => t>25);
             Debug.Log($"HITCH total {n} frames: p50 {all[n/2]:F1} ms p99 {all[n*99/100]:F1} max {all[n-1]:F1}; {count} over 25 ms, {all.Count(t => t>50)} over 50 ms;{slow}");
@@ -3151,7 +3185,7 @@ namespace Siltline
             // Sample the new street, village, industrial and commercial models
             // alongside the original district buildings on the same trip.
             field.Selection.Clear();
-            foreach (var model in new[]{"Farm","Mill","Barn","Hangar","Tenement","Chapel","LoomWorks","PostOffice"})
+            foreach (var model in new[]{"Farm","Mill","Barn","GoodsHall","Tenement","Schoolhouse","LoomWorks","PostOffice"})
             {
                 Structure empty=null;
                 foreach (var b in game.Structures)
@@ -9079,9 +9113,15 @@ namespace Siltline
 
         static FieldHud captureHud;
 
-        // URP inherits the capture target format for scene lighting. Keep the PC pipeline's HDR range until grading.
-        internal static RenderTexture CaptureBuffer(int width,int height) =>
-            new(width,height,24,RenderTextureFormat.RGB111110Float) { antiAliasing=UniversalRenderPipeline.asset.msaaSampleCount };
+        // URP inherits the target for lighting. Match its packed HDR blend support and fallback order.
+        internal static RenderTexture CaptureBuffer(int width,int height)
+        {
+            var format=GraphicsFormat.B10G11R11_UFloatPack32;
+            if (!SystemInfo.IsFormatSupported(format,GraphicsFormatUsage.Blend))
+                format=SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat,GraphicsFormatUsage.Blend)
+                    ? GraphicsFormat.R16G16B16A16_SFloat : SystemInfo.GetGraphicsFormat(DefaultFormat.HDR);
+            return new RenderTexture(width,height,24,format) { antiAliasing=UniversalRenderPipeline.asset.msaaSampleCount };
+        }
 
         // A render texture misses ScreenSpaceOverlay. Keep the HUD after the
         // field grade, otherwise infrared also recolors the timer and controls.
@@ -9114,11 +9154,11 @@ namespace Siltline
                 overlay.targetTexture=target;
         }
 
-        internal static void Capture(Camera lens,RenderTexture target,Texture2D pixels=null,FieldHud stillHud=null)
+        internal static void Capture(Camera lens,RenderTexture target,Texture2D pixels=null)
         {
             Canvas.ForceUpdateCanvases();
             var stack=lens.GetUniversalAdditionalCameraData().cameraStack;
-            var overlay=pixels && stillHud ? stillHud.StillOverlay : null;
+            var overlay=pixels && captureHud ? captureHud.CaptureOverlay : null;
             int mask=overlay ? overlay.cullingMask : 0;
             bool submitted=false;
             void SubmitHud(ScriptableRenderContext _,Camera camera)
@@ -9134,8 +9174,8 @@ namespace Siltline
             RenderPipelineManager.beginCameraRendering+=SubmitHud;
             try
             {
-                // Batch URP can visit the overlay without drawing its canvas. Give stills
-                // one explicit draw after grading, even when the stack could draw it too.
+                // Batch URP can visit the overlay without drawing its canvas.
+                // Composite once after grading for both stills and film frames.
                 if (overlay) overlay.cullingMask=0;
                 RenderPipeline.SubmitRenderRequest(lens,new RenderPipeline.StandardRequest { destination=target });
                 Require(submitted ? null : "HUD camera missed the capture target");
@@ -9144,7 +9184,7 @@ namespace Siltline
                 GL.sRGBWrite=still.sRGB;
                 Graphics.Blit(target,still);
                 RenderTexture.active=still;
-                if (overlay) stillHud.DrawStill(still);
+                if (overlay) captureHud.DrawCapture(still);
                 pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0,false);
             }
             finally
@@ -9175,7 +9215,7 @@ namespace Siltline
             var pixels=new Texture2D(buffer.width,buffer.height,TextureFormat.RGB24,false);
             try
             {
-                Capture(camera,buffer,pixels,captureHud);
+                Capture(camera,buffer,pixels);
                 inspect?.Invoke(pixels);
                 SavePixels(pixels,name,jpg);
             }

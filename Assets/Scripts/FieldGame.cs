@@ -1201,22 +1201,25 @@ namespace Siltline
                 if (MenuMotion) MenuTime+=Mathf.Min(.05f,Time.unscaledDeltaTime);
                 Rig.TitleShot(MenuTime);
             }
+            long stage=Timings.Lap(Timings.Part.SelectionCamera,started);
             // The last tick can open the results panel. Prime the field ear
             // before any of the view's contact offers, including the late pass.
             stopped|=Modal;
             AudioListener.pause=stopped;
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast,View.Effects);
+            stage=Timings.Lap(Timings.Part.Ambience,stage);
             if (!InAir && hud.SupplyOpen && !Modal) hud.PrepareSupplyShot(remainder/Skirmish.Step);
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,owner:this);
-            long speechStart=Timings.Now;
+            stage=Timings.Lap(Timings.Part.PreGround,stage);
             Voices.Update(stopped);
-            Timings.Lap(Timings.Part.Speech,speechStart);
+            stage=Timings.Lap(Timings.Part.Speech,stage);
             View.Ghost(Mode == Tool.Build && Conversion==null && !OverHud && !Modal ? Plan : null,BuildPoint,PreviewRoute,BuildYaw,Invalid == null);
             if (Aiming)
             {
                 if (aimTrench || AimHeading==Vector2.zero) View.ClearArrivals();
                 else View.ShowArrivals(this);
             }
+            Timings.Lap(Timings.Part.Preview,stage);
             earlyFieldMs=Elapsed(ref started);
             marks.Render();
             MarksMs=Elapsed(ref started);
@@ -1229,20 +1232,26 @@ namespace Siltline
         }
 
         double earlyFieldMs;
+        long poseEnd, contactsStart;
         // Resolve both visual and audible departures from the final pose.
         internal void RenderDepartures()
         {
+            poseEnd=Timings.Now;
             float fraction=remainder/Skirmish.Step;
             View.RenderEffects(Rig.Lens,Phase,fraction,OpenRoofs);
+            long shakeStart=Timings.Now;
             if (!InAir) Rig.Shake(View.Jolt);
-            long audioStart=Timings.Now;
+            long audioStart=Timings.Lap(Timings.Part.Shake,shakeStart);
             sounds.Listen(Rig,MatchSpeed,fraction,View.Burning);
-            Timings.Lap(Timings.Part.FieldAudio,audioStart);
+            contactsStart=Timings.Lap(Timings.Part.FieldAudio,audioStart);
         }
 
         // Charge the complete late pass once, excluding the gap after Update.
         internal void FinishFrame(long lateStart)
         {
+            // FitFeet supplies its start only after drawing contacts and flushing Foley.
+            Timings.Lap(Timings.Part.ContactsFoley,contactsStart);
+            Timings.Add(Timings.Part.FitFeet,(poseEnd-lateStart)*Timings.ToMs);
             FieldMs=earlyFieldMs+Elapsed(ref lateStart);
             Timings.Add(Timings.Part.Display,FieldMs);
             Timings.Add(Timings.Part.View,FieldMs+MarksMs);
