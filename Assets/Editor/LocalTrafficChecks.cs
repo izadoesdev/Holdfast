@@ -25,7 +25,8 @@ namespace Siltline.Editor
             NarrowGate();
             NarrowLane();
             StreetPriority();
-            DeliverySpur();
+            DeliverySpur(Role.IFV);
+            DeliverySpur(Role.Hauler);
             LandingSpace();
             InterruptedRoute();
             CornerSteps();
@@ -908,16 +909,16 @@ namespace Siltline.Editor
         }
 
         // A delivery must reverse out along the same lane after unloading.
-        // Meet it head-on with a tracked vehicle already close to its tail.
-        static void DeliverySpur()
+        // Both tracks and wheels need to get around it from bumper distance.
+        static void DeliverySpur(Role role)
         {
             var game=OpenRoad();
             var cab=game.Inbound;
             for (int i=0;i<DeliverySchedule.First*20 && cab.State!=Freight.Unloading;i++) game.Tick();
             if (cab.State!=Freight.Unloading) throw new InvalidOperationException("Delivery missed the yard");
             var bay=cab.Position;
-            var start=bay-cab.Direction*7.92f;
-            var unit=game.StageCheck(1,Role.IFV,start);
+            var start=bay-cab.Direction*(Routes.WreckSize(Role.Hauler).x+Routes.WreckSize(role).x+.08f);
+            var unit=game.StageCheck(1,role,start);
             var driver=unit.Leader;
             driver.Facing=cab.Direction;
             if (!game.Move(game.Groups[unit.Id],bay+cab.Direction*24))
@@ -935,11 +936,11 @@ namespace Siltline.Editor
                     if (game.Map.Routes.ParkedClear(cab.Position-across,cab.Position+across,Travel.Wheel,driver.Driver))
                         throw new InvalidOperationException("Shortcut cut through a stopped delivery");
                 }
-                if (cab.Visible && Routes.Overlap(Role.IFV,driver.Position,driver.Facing,Role.Hauler,cab.Position,cab.Direction))
-                    throw new InvalidOperationException("IFV crossed the reversing delivery");
+                if (cab.Visible && Routes.Overlap(role,driver.Position,driver.Facing,Role.Hauler,cab.Position,cab.Direction))
+                    throw new InvalidOperationException($"{role} crossed the reversing delivery");
                 if (held && !cab.Visible && Vector2.Dot(driver.Position-bay,cab.Direction)>5) return;
             }
-            throw new InvalidOperationException($"Delivery held {held}, now {cab.Position}, IFV {driver.Trace(game.Map.Routes)}{stops}");
+            throw new InvalidOperationException($"Delivery held {held}, now {cab.Position}, {role} {driver.Trace(game.Map.Routes)}{stops}");
         }
 
         static void BlockedParking()

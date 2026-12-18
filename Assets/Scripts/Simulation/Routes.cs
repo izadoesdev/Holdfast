@@ -925,8 +925,12 @@ namespace Siltline
 
         // Check movement as well as the planner. This catches reversing,
         // tight pivoting and a loss that happens after a road was chosen.
-        internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading)
+        internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading) =>
+            WreckStep(driver,from,facing,to,heading,out _);
+
+        internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading,out bool delivery)
         {
+            delivery=false;
             if (driver==null) return true;
             if (Landings.Count!=0 && (HitsLanding(to,heading,WreckSize(driver.Chassis)) ||
                 HitsLanding((from+to)*.5f,(facing+heading).normalized,WreckSize(driver.Chassis))))
@@ -942,6 +946,7 @@ namespace Siltline
                 float start=Gap(half,facing,truck,cab.Direction,from-cab.Position);
                 float end=Gap(half,heading,truck,cab.Direction,to-cab.Position);
                 if (end>.08f || end>start) continue;
+                delivery=true;
                 driver.Behind=null;
                 return false;
             }

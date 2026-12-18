@@ -293,12 +293,15 @@ namespace Siltline
                 return Result.Held;
             }
             var candidate=Roll(axles,at,facing,travel,lockAngle,out var heading,out var turn);
-            if (!nav.WreckStep(driver,at,facing,candidate,heading))
+            if (!nav.WreckStep(driver,at,facing,candidate,heading,out bool delivery))
             {
+                speed=0;
+                // Wait for WatchRoad to route around a delivery. Repeated
+                // reverse strokes would keep resetting the queue clock.
+                if (delivery && !Reversing && along>0) return Result.Held;
                 // The cab can be clear on the planned centre line while
                 // its tail swings into a wreck. Make room on the free end
                 // before trying that arc again, just as at a solid wall.
-                speed=0;
                 ++blocks;
                 Shift(!Reversing,Mathf.Max(1.8f,correction));
                 return Result.Held;
