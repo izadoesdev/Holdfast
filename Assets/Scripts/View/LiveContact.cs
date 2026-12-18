@@ -49,7 +49,8 @@ namespace Siltline
                 Approach(f,map,room);
                 if (detail<=0) { this=default; return; }
                 var ground=f.Fall.Surface;
-                ground.Sample(map,f.DisplayPoint,f.LastRoom>=0,f.SampleWeight,true);
+                ground.Sample(map,f.DisplayPoint,f.LastRoom>=0,f.SampleWeight,true,
+                    room:f.LastPost>=0 && room!=null && !room.IsRoof(f.LastPost) ? room : null,storey:f.LastFloor);
                 Knee=LevelTake(f.ClipName) ? Stroke(f.Depth,.16f,KneeDepth,.53f,.73f) :
                     f.WindowBlend ? 1-f.Standing : Depth(f.ClipName)==KneeDepth ? f.Clip.weight : 0;
                 Palm=Low && !f.Releasing ? PalmLoad(f.ClipName,f.Depth,f.Clip.normalizedTime)*f.Clip.weight*(1-f.ReachWeight) : 0;
