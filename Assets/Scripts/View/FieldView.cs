@@ -93,6 +93,7 @@ namespace Siltline
         List<Preview> ghostLine;
         Preview ghost;
         readonly List<bool> validSegments=new(64);
+        internal readonly List<(int leg,Vector2 point)> LineObstructions=new(64);
         Mesh postPreview;
         int activePieces;
         int fences;
@@ -3208,8 +3209,9 @@ namespace Siltline
         public void Ghost(Blueprint plan,Vector2 at,List<Vector2> path,float yaw,bool valid)
         {
             validSegments.Clear();
+            LineObstructions.Clear();
             if (!valid && plan is { Line:true } && path is { Count:>1 } && game.BuildError(plan.Type)==null &&
-                game.InspectLine(plan.Type,path,validSegments)==null)
+                game.InspectLine(plan.Type,path,validSegments,LineObstructions)==null)
                 validSegments.Clear(); // An order-wide refusal still blocks the entire line.
 
             void PlacePreview(Preview preview,Vector3 position,Quaternion turn,bool activate,bool allowed,float stretch=0)
