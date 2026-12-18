@@ -144,6 +144,18 @@ namespace Siltline
             StruckVehicle=vehicle;
         }
 
+        // An unseen launch has no rig or trajectory. Keep the event clock
+        // and any witnessed impact, even after a moving plate changes the hit.
+        internal Shot(in Shot report)
+        {
+            this=report;
+            Muzzle=Impact=report.DepartureOnly ? default : report.Impact;
+            Shooter=Slot=-1;
+            Bend=default;
+            Restart=0;
+            Progress=0;
+        }
+
         // Moving the ends onto the rendered meshes must not change flight time.
         internal Shot(in Shot source,Vector3 muzzle,Vector3 impact)
         {
@@ -2058,23 +2070,18 @@ namespace Siltline
 
         Shot ShotReport(in Shot shot,Person recipient,int side,Vector3 aim)
         {
-            if (recipient.Team.Side==side) return shot;
             bool bystander=sides.Length>2 && shot.Side!=side;
-            if (!bystander && shot.Strike!=Strike.Armor) return shot;
-
-            bool seen=shot.Strike switch
+            bool seen=recipient.Team.Side==side || !bystander && shot.Strike!=Strike.Armor || (shot.Strike switch
             {
                 Strike.Armor or Strike.Person => !recipient.Team.Isolated && !recipient.Team.Safe &&
                     Visible(recipient,side,record:false),
                 Strike.Pass => shot.Seen,
                 _ => SeenBlast(shot.Impact,side)
-            };
+            });
 
             // A bystander can see one end without learning the other end.
             var report=seen ? shot : new Shot(shot,aim);
-            if (!bystander || shot.Seen) return report;
-            var point=seen ? shot.Impact : default;
-            return new Shot(report,point,point);
+            return shot.Seen ? report : new Shot(report);
         }
 
         void QueueFlight(in Shot shot,Person target,Structure wall,bool head,Vector3 aim,Strike intended,
@@ -2217,9 +2224,11 @@ namespace Siltline
             p.NextThrow=Ticks+80+KeyDelay(p);
             if (!enemy.Sheltered && !Profile.Armored(enemy.Team.Role))
             {
+                var look=new Look(p,Ticks);
                 bool cluster=false;
                 foreach (var q in enemy.Team.People)
-                    if (q!=enemy && q.Mobile && DistanceSquared(q.Position,at)<16) { cluster=true; break; }
+                    if (q!=enemy && q.Mobile && DistanceSquared(q.Aperture,at)<16 && look.Sees(Map,q))
+                    { cluster=true; break; }
                 if (!cluster) return false;
             }
             foreach (var active in live)
