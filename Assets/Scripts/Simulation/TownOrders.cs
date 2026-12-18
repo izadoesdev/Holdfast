@@ -1137,7 +1137,7 @@ namespace Siltline
                     if (townPosts[i]==0 && town.Owner==0 && !danger)
                     {
                         var other=own.Size.Mirror(home);
-                        if (staffed>0) cost-=2*Vector2.Distance(home,town.Center);
+                        if (staffed>0 && !lightDuty.Contains(g.Id)) cost-=2*Vector2.Distance(home,town.Center);
                         else if (!town.Contains((home+other)*.5f)) cost-=55;
                         else if ((town.Center-home).sqrMagnitude<(town.Center-other).sqrMagnitude) cost-=110;
                     }

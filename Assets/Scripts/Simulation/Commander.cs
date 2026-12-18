@@ -1242,6 +1242,8 @@ namespace Siltline
             }
             bool townMatch=towns.Count>0;
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
+            int required=0;
+            for (int i=0;i<towns.Count;i++) required+=PostsNeeded(i);
             if (canOrder)
             {
                 // Once a launcher has deployed, back it with armour. Repeatedly
@@ -1265,8 +1267,6 @@ namespace Siltline
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
                     FieldSupport();
-                    int required=0;
-                    for (int i=0;i<towns.Count;i++) required+=PostsNeeded(i);
                     if (posts<required)
                     {
                         // Let the slower gunners start their march before the last
@@ -1315,7 +1315,7 @@ namespace Siltline
             // A quiet flag can wait for a gun pit. One more convoy can cost
             // a whole capture when the last patrol still has to cross the map.
             bool canFortify=townMatch && !build && tick>=retryConstruction &&
-                (reportedContacts.Count>0 || !canOrder || reserve is not Role squad || !TownSection(squad));
+                (reportedContacts.Count>0 || !canOrder || required-posts<=Town.FrontBlocks);
             bool defendFirst=canFortify && !needSlots && casualties==0 && Ready(Works.ForwardBase);
             if (needsPost && tick>=buildRetry && room && own.Supplies>=Blueprint.Of(PostType).Cost)
             {
