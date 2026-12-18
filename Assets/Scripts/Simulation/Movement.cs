@@ -2272,10 +2272,10 @@ namespace Siltline
                 // parked one: pass it too, rather than replan back behind it.
                 else if (mode==Travel.Wheel && Driver?.Behind is { Parked:true } parked)
                     PassVehicle(nav,parked.At,parked.Facing,tick);
-                // A long vehicle may spend most of the first five seconds
-                // turning onto a bypass. Don't send it back into the queue
-                // just as it gets rolling. A real stall still retries normally.
-                else if (mode!=Travel.Wheel || !detourFound || tick>=detourAt+100 || Driver is not { Still:<40 })
+                // Still counts the first metre after a pivot. Keep the bypass
+                // while rolling out of the turn, up to the usual retry limit.
+                else if (mode!=Travel.Wheel || !detourFound || tick>=detourAt+100 ||
+                    Driver is not { Still:<40 } && Velocity.sqrMagnitude<.0025f)
                 {
                     // A fresh waypoint cancels the reverse stroke opening the bay turn.
                     if (!CorrectingBayTurn) Replan(map);
