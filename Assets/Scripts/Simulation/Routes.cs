@@ -931,7 +931,7 @@ namespace Siltline
             if (Landings.Count!=0 && (HitsLanding(to,heading,WreckSize(driver.Chassis)) ||
                 HitsLanding((from+to)*.5f,(facing+heading).normalized,WreckSize(driver.Chassis))))
             {
-                driver.Behind=null;
+                driver.Denied="landing"; driver.Behind=null;
                 return false;
             }
             foreach (var cab in Deliveries)
@@ -942,7 +942,7 @@ namespace Siltline
                 float start=Gap(half,facing,truck,cab.Direction,from-cab.Position);
                 float end=Gap(half,heading,truck,cab.Direction,to-cab.Position);
                 if (end>.08f || end>start) continue;
-                driver.Behind=null;
+                driver.Denied="cab"; driver.Behind=null;
                 return false;
             }
             foreach (var owner in Streets)
@@ -951,7 +951,7 @@ namespace Siltline
                 var half=WreckSize(driver.Chassis);
                 if (owner.StreetBlocks(to,heading,half) && !owner.StreetBlocks(from,facing,half))
                 {
-                    driver.Behind=owner;
+                    driver.Denied="street"; driver.Behind=owner;
                     return false;
                 }
             }
@@ -969,7 +969,7 @@ namespace Siltline
                     (to-wreck.At).sqrMagnitude>(from-wreck.At).sqrMagnitude)) continue;
                 if (finish>.08f && Gap(a,(facing+heading).normalized,b,wreck.Facing,
                     (from+to)*.5f-wreck.At)>.04f) continue;
-                driver.Behind=wreck;
+                driver.Denied="wreck"; driver.Behind=wreck;
                 return false;
             }
             return true;

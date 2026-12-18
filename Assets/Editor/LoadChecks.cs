@@ -343,6 +343,8 @@ namespace Siltline.Editor
                         worstVehicle=p;
                         Longest = held;
                     }
+                    if (p.Driver!=null && (held>=Limit-3 && held<=Limit || held==2*Limit || held==Limit/2 || held==Limit*3))
+                        Debug.Log($"QUEUE {now} {held} {p.Driver.RoadTrace(game.Map.Routes)}");
                     if (held == Limit || held == 2*Limit) Debug.Log($"{name}: no progress for {held*Skirmish.Step:F0} s: {p.ReportName} ({p.Team.Role}): {p.Trace(game.Map.Routes)}");
                 }
                 WatchFreight(game,game.Company,ref company);
