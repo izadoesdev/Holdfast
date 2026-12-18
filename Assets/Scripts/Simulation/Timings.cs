@@ -44,6 +44,7 @@ namespace Siltline
 
         // The tick or frame being measured, to say when the worst sample happened.
         public static int Clock;
+        public static int glance, remote,blocks,world,lines,floor,first,tiles,metres,structure,shape,panels,leaves,courses,retests,stops;
 
 #if UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)
         const int ThreadCpu = 16; // Darwin CLOCK_THREAD_CPUTIME_ID

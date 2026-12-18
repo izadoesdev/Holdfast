@@ -7,6 +7,15 @@ namespace Siltline.Editor
     {
         public static void Run()
         {
+            var battle=new Skirmish(Vale.Load());
+            battle.StageWorst(12);
+            while (battle.Ticks<900)
+            {
+                Timings.glance=Timings.remote=Timings.blocks=Timings.world=Timings.lines=Timings.floor=Timings.first=Timings.tiles=Timings.metres=Timings.structure=Timings.shape=Timings.panels=Timings.leaves=Timings.courses=Timings.retests=Timings.stops=0;
+                battle.Tick();
+                if (battle.Ticks is 91 or 92 or 93 or 94 or 95 or 99 or 105 or 225 or 384 or 600 or 900)
+                    Debug.Log($"GLANCE {battle.Ticks} hash {battle.StateHash():X8} see {Timings.glance} full {Timings.remote} tests {Timings.world} traces {Timings.lines} hints {Timings.first}, tiles {Timings.tiles} cells {Timings.metres} ground {Timings.floor} buildings {Timings.structure} groups {Timings.courses} boxes {Timings.blocks} props {Timings.shape} visits {Timings.leaves} faces {Timings.panels} retries {Timings.retests} stops {Timings.stops}");
+            }
             var game=new Skirmish(Vale.Load());
             var desk=game.ResidentDesk;
             var home=game.Rival.Sites[0].Position;
