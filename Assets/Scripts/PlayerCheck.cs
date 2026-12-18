@@ -372,9 +372,12 @@ namespace Siltline
                     field.Act(Action.Pause);
                     yield return SettleSurvey(field);
                     field.Act(Action.Pause);
-                    Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) &&
-                        battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ?
-                        null : "Salt Market approaches blocked");
+                    var start=truck.Position;
+                    Require(battle.Move(battle.Groups[truck.Id],crossing+new Vector2(24,1)) ? null : "Freight road blocked");
+                    // Start the tracking shot on actual movement, after the driver's radio delay.
+                    for (int i=0;i<360 && truck.Position.x<start.x+.5f;i++) yield return null;
+                    Require(truck.Position.x>=start.x+.5f ? null : $"Market truck never departed {start}");
+                    Require(battle.Move(battle.Groups[foot.Id],crossing+new Vector2(-3,17),true) ? null : "South gate blocked");
                     Time.captureFramerate=30;
                     market.StartSound();
                     for (int i=0;i<360;i++)
@@ -5703,7 +5706,7 @@ namespace Siltline
                         Require(hit.Strike==Strike.Armor && hit.StruckVehicle==tank.Team.Id && hit.LandingTick==pending.LandingTick &&
                             rig!=null && rig.ImpactTick==hit.LandingTick && rig.ContactTick==rig.ImpactTick &&
                             tank.DamageTick==hit.LandingTick && wave && point==hit.Impact &&
-                            Vector3.Dot(face,hit.Muzzle-point)>0 && Vector3.Distance(point,pending.Impact)>.5f
+                            Vector3.Dot(face,hit.ImpactTangent)<0 && Vector3.Distance(point,pending.Impact)>.5f
                             ? null : $"{hit.Weapon} expected tank at {pending.LandingTick}, got {hit.Strike} at {hit.LandingTick} " +
                                 $"{point:F3} normal {face:F3}, damage {tank.DamageTick}, rig {rig?.ImpactTick}/{rig?.ContactTick}, wave {wave}");
                         landings++;

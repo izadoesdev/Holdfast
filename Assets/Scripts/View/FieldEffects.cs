@@ -1913,7 +1913,7 @@ namespace Siltline
         void Landed(Camera camera,FieldView field,in Shot shot,float born,FieldView.VehicleRig hull,Vector3 face)
         {
             var point=shot.Impact;
-            var along=point-shot.Muzzle;
+            var along=shot.ImpactTangent;
             along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
             if (shot.Travelling)
             {
@@ -1987,7 +1987,7 @@ namespace Siltline
                     return;
                 default:
                     if (shot.Material==CoverMaterial.Metal && InView(camera,point))
-                        MetalSpray(point,(point-shot.Muzzle-shot.Bend).normalized,shot.ImpactNormal,born);
+                        MetalSpray(point,along,shot.ImpactNormal,born);
                     var surface=shot.Material!=CoverMaterial.None ||
                         shot.Strike==Strike.Ground && point.y>map.ImpactFloor(point.Ground())+.15f;
                     Blast(camera,point,born,size,reach,surface ? shot.ImpactNormal : default);
@@ -2042,10 +2042,9 @@ namespace Siltline
 
         internal static void MarkHull(FieldView.VehicleRig hull,in Shot shot,Vector3 normal,float size)
         {
-            // Fit only the lingering mark to the metal. At the end of a
-            // rocket's arc the incoming tangent is impact - muzzle - bend.
+            // Fit only the lingering mark to the metal.
             var point=shot.Impact;
-            var from=shot.Anchored ? shot.Muzzle+shot.Bend : shot.Muzzle;
+            var from=shot.Anchored ? point-shot.ImpactTangent : shot.Muzzle;
             var part=FieldView.PlateContact(hull,from,ref point,ref normal);
             if (part) point+=normal*.035f;
             else part=hull.Body;
