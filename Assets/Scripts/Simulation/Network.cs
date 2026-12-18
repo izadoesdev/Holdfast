@@ -885,9 +885,12 @@ namespace Siltline
                 if (runner.Errand==RunnerLeg.None && runner.Health==Condition.Fit && !runner.InCare && !runner.TravelPending)
                 {
                     // A supply trip also delivers the report. A paused road stops trucks only.
-                    bool shortfall=post.Ammo<post.Goal && post.Ammo+Pending(f,post)<post.Goal;
+                    int room=post.Goal-post.Ammo;
+                    if (room>0) room-=Pending(f,post);
+                    // Batch small top-ups, but never wait on a low shelf or waste a report trip.
+                    bool shortfall=room>0 && (room>=RunnerLoad || Site.LowSupply(post.Ammo,post.Goal) || report);
                     bool unsafePost=shortfall && Contested(desk,post,Ticks);
-                    var source=shortfall && !unsafePost ? RunnerSource(f,post) : null;
+                    var source=shortfall && !unsafePost ? RunnerSource(f,post,room) : null;
                     if (source!=null || report) StartErrand(runner,post,source);
                     else if (shortfall) post.Runners.problem=unsafePost ? "Outpost contested" : "No safe pickup in range";
                 }
@@ -940,8 +943,7 @@ namespace Siltline
             }
             if (p.Errand==RunnerLeg.Leaving)
             {
-                if (Map.Routes.Nearest(to.Position+(post.Position-to.Position).normalized*(to.Plan.Yard+3),Travel.Foot,out var door,8) &&
-                    p.Accept(Map,door,p.LastOrder)) p.Errand=RunnerLeg.Outbound;
+                if (RunnerDoor(p.Position,to,out var door) && p.Accept(Map,door,p.LastOrder)) p.Errand=RunnerLeg.Outbound;
                 else ReturnRunner(p,$"No route to {to.Name}");
                 return;
             }
@@ -988,18 +990,18 @@ namespace Siltline
         // After losing a post, its runner takes any cargo back to a friendly shelf.
         void Stranded(Force f,Person p,Site post)
         {
-            if (!p.Mobile) return;
-            Site best=null;
+            if (!p.Mobile || p.Inside) return;
+            Vector2 door=default;
             float near=float.PositiveInfinity;
             foreach (var s in f.Sites)
             {
-                if (s==post || s.Lost || s.Capture>0 || !s.Node) continue;
+                if (s==post || !s.Node || !ServiceOpen(s) || s.Side!=f.Side) continue;
                 float d=(s.Position-p.Position).sqrMagnitude;
-                if (d<near) { near=d; best=s; }
+                if (d>=near || !RunnerDoor(p.Position,s,out var at)) continue;
+                near=d;
+                door=at;
             }
-            if (best==null || p.Inside) return;
-            if (Map.Routes.Nearest(best.Position+(p.Position-best.Position).normalized*(best.Plan.Yard+3),Travel.Foot,out var door,8))
-                p.Accept(Map,door,p.LastOrder);
+            if (near<float.PositiveInfinity) p.Accept(Map,door,p.LastOrder);
         }
 
         void LooseCarry(Force f,CommandPost desk)
@@ -1014,7 +1016,7 @@ namespace Siltline
                 }
                 foreach (var s in f.Sites)
                 {
-                    if (s.Lost || s.Capture>0 || !s.Node || (s.Position-p.Position).sqrMagnitude>(s.Plan.Yard+6)*(s.Plan.Yard+6)) continue;
+                    if (!s.Node || !ServiceOpen(s) || s.Side!=f.Side || (s.Position-p.Position).sqrMagnitude>(s.Plan.Yard+6)*(s.Plan.Yard+6)) continue;
                     s.Ammo+=p.Carry;
                     desk.LogAt(Ticks,$"{p.Team.Call} returned to {s.Name} with {p.Carry} stores");
                     p.Carry=0;
@@ -1028,16 +1030,28 @@ namespace Siltline
         }
 
         // The nearest quiet FOB or depot with spare stores.
-        Site RunnerSource(Force f,Site post)
+        bool RunnerDoor(Vector2 from,Site site,out Vector2 door)
+        {
+            float reach=site.Plan.Yard+6;
+            var apron=site.Position+(from-site.Position).normalized*(site.Plan.Yard+3);
+            return Map.Routes.NearestReachable(from,apron,Travel.Foot,out door,8) &&
+                (door-site.Position).sqrMagnitude<=reach*reach;
+        }
+
+        Site RunnerSource(Force f,Site post,int room)
         {
             Site best=null;
-            float near=float.PositiveInfinity;
+            float cost=float.PositiveInfinity;
             foreach (var s in f.Sites)
             {
                 if (!ServiceOpen(s) || s.Side!=f.Side || s.Type is not (Works.ForwardBase or Works.Depot)) continue;
                 float d=(s.Position-post.Position).sqrMagnitude;
-                if (d>RunnerReach*RunnerReach || d>=near || Mathf.Min(Known(f,s),s.Ammo)<=Floor(f,s) || Contested(Desk(f.Side),s,Ticks)) continue;
-                near=d;
+                if (d>RunnerReach*RunnerReach) continue;
+                int load=Mathf.Min(Mathf.Min(room,RunnerLoad),Mathf.Min(Known(f,s),s.Ammo)-Floor(f,s));
+                // Compare distance per store. A nearly empty base can still help in a pinch.
+                if (load<=0 || d>=cost*load*load || Contested(Desk(f.Side),s,Ticks) ||
+                    !RunnerDoor(post.Courier.Position,s,out _)) continue;
+                cost=d/(load*load);
                 best=s;
             }
             return best;
