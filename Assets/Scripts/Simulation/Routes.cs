@@ -801,12 +801,15 @@ namespace Siltline
         internal static bool Overlap(Role a,Vector2 at,Vector2 heading,Role b,Vector2 center,Vector2 direction) =>
             (at-center).sqrMagnitude<=100 && Gap(WreckSize(a),heading,WreckSize(b),direction,at-center)<=0;
 
+        internal readonly List<DeliverySchedule> Deliveries=new(4);
         internal readonly List<RoadUser> Streets=new(16);
         internal readonly List<RoadUser> Wrecks=new();
         internal readonly List<RoadUser> Traffic=new();
 
         internal bool WreckClear(RoadUser driver,Vector2 at,Vector2 facing)
         {
+            foreach (var cab in Deliveries)
+                if (Overlap(driver.Chassis,at,facing,Role.Hauler,cab.Position,cab.Direction)) return false;
             foreach (var wreck in Wrecks)
                 if (driver!=wreck && Overlap(driver.Chassis,at,facing,wreck.Chassis,wreck.At,wreck.Facing)) return false;
             return true;
@@ -817,6 +820,17 @@ namespace Siltline
         internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading)
         {
             if (driver==null) return true;
+            foreach (var cab in Deliveries)
+            {
+                if ((cab.Position-to).sqrMagnitude>100) continue;
+                var half=WreckSize(driver.Chassis);
+                var truck=WreckSize(Role.Hauler);
+                float start=Gap(half,facing,truck,cab.Direction,from-cab.Position);
+                float end=Gap(half,heading,truck,cab.Direction,to-cab.Position);
+                if (end>.08f || end>start) continue;
+                driver.Behind=null;
+                return false;
+            }
             foreach (var owner in Streets)
             {
                 if (owner==driver) continue;

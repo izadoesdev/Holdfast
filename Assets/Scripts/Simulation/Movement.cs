@@ -754,6 +754,10 @@ namespace Siltline
             // with its throttle open may still be stationary at a bend.
             var traffic=Map.Routes.Traffic;
             traffic.Clear();
+            var deliveries=Map.Routes.Deliveries;
+            deliveries.Clear();
+            foreach (var f in sides)
+                if (f.Inbound.Visible) deliveries.Add(f.Inbound);
             var wrecks=Map.Routes.Wrecks;
             wrecks.Clear();
             foreach (var vehicle in vehicles)
@@ -2779,7 +2783,7 @@ namespace Siltline
             if (!nav.WreckStep(Driver,Position,Facing,candidate,heading))
             {
                 Velocity=Vector2.zero;
-                var wreck=Driver.Behind;
+                if (Driver.Behind is not { } wreck) return;
                 PassVehicle(nav,wreck.At,wreck.Facing,tick);
                 // A close wreck can catch the outer corner even on an
                 // otherwise clear path. Do not pivot through it or move

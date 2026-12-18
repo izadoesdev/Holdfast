@@ -155,7 +155,6 @@ namespace Siltline
         internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;
         public readonly List<Site> Sites = new List<Site>();
-        internal readonly List<Site> AwaitingTruck=new();
         // A delayed cancellation must never consume the next item in the same slot.
         internal int LastTicket;
         internal void AddWork(Assignment job)
@@ -191,7 +190,7 @@ namespace Siltline
             Inbound = new DeliverySchedule(yard,side,size);
             // Both sides know where the other's main FOB stands; later buildings
             // have to be found.
-            Sites.Add(new Site { Type = Siltline.Works.ForwardBase, Side = side, Position = yard, Yaw = yaw, Name = name, Seen = true });
+            Sites.Add(new Site { MainYard = true, Type = Siltline.Works.ForwardBase, Side = side, Position = yard, Yaw = yaw, Name = name, Seen = true });
         }
 
         public int Bases
@@ -423,8 +422,23 @@ namespace Siltline
             var center=(from+to)*.5f;
             var half=Routes.Sweep(role,facing,to-from);
             if (radius>0) half+=Vector2.one*radius-Routes.WreckSize(role);
-            bool Blocks(Role other,Vector2 point,Vector2 axis) =>
-                Routes.Gap(half,facing,Routes.WreckSize(other),axis,center-point)<=0;
+            bool Blocks(Role other,Vector2 point,Vector2 axis)
+            {
+                var delta=center-point;
+                var target=Routes.WreckSize(other);
+                if (Routes.Gap(half,facing,target,axis,delta)>0) return false;
+                // A diagonal factory exit also separates along the edge of
+                // the sweep and the other hull's axes.
+                var leg=to-from;
+                if (radius>0 || Vector2.Dot(leg,Vector2.Perpendicular(facing))==0) return true;
+                var own=Routes.WreckSize(role);
+                if (Routes.Gap(own,facing,Routes.Sweep(other,axis,leg),axis,delta)>0) return false;
+                var n=Vector2.Perpendicular(leg);
+                return Mathf.Abs(Vector2.Dot(delta,n))<=Projection(own,facing,n)+Projection(target,axis,n);
+            }
+
+            static float Projection(Vector2 size,Vector2 axis,Vector2 normal) =>
+                size.x*Mathf.Abs(Vector2.Dot(axis,normal))+size.y*Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(axis),normal));
 
             foreach (var p in vehicles)
                 if ((!wrecksOnly || p.Health==Condition.Dead) && p.HullPresent(Ticks) &&
@@ -689,7 +703,7 @@ namespace Siltline
         void DispatchTruck(Force f,Site site)
         {
             site.Run=SupplyRun.Dispatch(this,site.Position,f.Yard);
-            if (site.Run==null) f.AwaitingTruck.Add(site);
+            site.AwaitingTruck=site.Run==null;
         }
 
         void ReceiveDeliveries(Force f)
@@ -705,12 +719,6 @@ namespace Siltline
                 string people=recruits>0 ? $"  +{recruits} personnel" : "";
                 desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{supplies} supplies{people}  /  ammo stocked",
                     position:f.Sites[0].Position);
-            }
-            if (f.AwaitingTruck.Count!=0 && Ticks%10==0 && !f.Sites[0].Lost)
-            {
-                var first=f.AwaitingTruck[0];
-                f.AwaitingTruck.RemoveAt(0);
-                if (!first.Lost) DispatchTruck(f,first);
             }
             SupplyTrucks(f);
             Produce(f);

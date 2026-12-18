@@ -348,6 +348,7 @@ namespace Siltline
             for (int i=0;i<f.Sites.Count;i++)
             {
                 var site=f.Sites[i];
+                if (site.AwaitingTruck && !site.Lost && !yard.Lost && (Ticks+i)%10==0) DispatchTruck(f,site);
                 var run=site.Run;
                 if (run==null || site.Lost || yard.Lost || run.DamageTick==Ticks) continue;
                 // Dispatch the first truck one tick after the site opens.
