@@ -1494,7 +1494,7 @@ namespace Siltline
 
             IEnumerable CheckOutpost(UnityEngine.InputSystem.Mouse mouse,Force f,Site post)
             {
-                int infantry=f.Count;
+                int infantry=game.Groups.Count;
                 field.Rig.Inspect(post.Position,false);
                 for (int i=0;i<45;i++) yield return null;
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
@@ -1512,7 +1512,7 @@ namespace Siltline
                 Point(mouse,new Vector2(8,24));
                 yield return null;
                 Save(lens,target,"OutpostOrders");
-                bool Arrived() => f.Count>infantry && game.Sections(1)[infantry].Role==Role.Line &&
+                bool Arrived() => game.Groups.Count>infantry && game.Sections(1)[infantry].Role==Role.Line &&
                     System.Array.Exists(post.Host.Holders,p=>p!=null && p.Inside && p.Team==game.Sections(1)[infantry]);
                 for (int i=0;i<2200 && !Arrived();i++) game.Tick();
                 Require(Arrived() && f.Queue.Count==0 ? null : "The requested infantry never entered the outpost");
@@ -1561,13 +1561,13 @@ namespace Siltline
                 foreach (var step in CheckRecruitment(mouse,f)) yield return step;
                 var starter=game.Groups[2];
                 foreach (var step in CheckTruckOrders(mouse,f,starter)) yield return step;
-                int firstArrival=f.Count;
+                int firstArrival=game.Groups.Count;
                 foreach (var role in new[]{Role.Sniper,Role.Hauler})
                 {
-                    int before=f.Count;
+                    int before=game.Groups.Count;
                     var arrival=f.Queue[0];
-                    for (int i=0;i<1200 && f.Count==before;i++) game.Tick();
-                    Require(f.Count==before+1 ? null : "No arrival for "+role);
+                    for (int i=0;i<1200 && game.Groups.Count==before;i++) game.Tick();
+                    Require(game.Groups.Count==before+1 ? null : "No arrival for "+role);
                     var team=game.Sections(1)[before];
                     var start=team.Position;
                     Require(team.Role==role && arrival.Main && start==arrival.Start(0) && team.Leader.Walking ? null :
@@ -1803,10 +1803,10 @@ namespace Siltline
 
                 // Two trucks can have the same destination. The roster and
                 // controls must still refer to the particular vehicle clicked.
-                int secondId=f.Count;
+                int secondId=game.Groups.Count;
                 Require(game.Enqueue(Role.Hauler));
-                for (int i=0;i<1300 && (f.Count==secondId || !game.CanHaul(game.Groups[secondId]));i++) game.Tick();
-                Require(f.Count>secondId && game.CanHaul(game.Groups[secondId])?null:"Second truck did not arrive");
+                for (int i=0;i<1300 && (game.Groups.Count==secondId || !game.CanHaul(game.Groups[secondId]));i++) game.Tick();
+                Require(game.Groups.Count>secondId && game.CanHaul(game.Groups[secondId])?null:"Second truck did not arrive");
                 var secondTruck=game.Groups[secondId];
                 Require(game.AssignSupply(hauler,f.Sites[0],post));
                 Require(game.AssignSupply(secondTruck,f.Sites[0],post));
