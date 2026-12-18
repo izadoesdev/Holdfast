@@ -210,6 +210,9 @@ namespace Siltline
         bool DoorPost(int post) => sides[post]==0 && !HasPorch && Storey(post)==0 &&
             Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth;
 
+        internal bool HasSill(int post) => HasPort(post) &&
+            (Model=="Bunker" || CanAdapt && !IsRoof(post) && !DoorPost(post));
+
         // Height above the local deck. Boards leave a .16 m slot starting
         // .30 m above the authored sill. Sliding doors have their own cut.
         internal float PortHeight(int post)

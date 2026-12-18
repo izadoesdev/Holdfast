@@ -45,9 +45,7 @@ namespace Siltline
         }
     }
 
-    // The core knocks people off their feet. Fragments and pressure travel
-    // farther. Heavier rounds hit harder close in without extending the
-    // fragment envelope beyond the air strike's friendly clearance.
+    // The core knocks people off their feet. Fragments and pressure travel farther.
     internal sealed class BlastCharge
     {
         internal static readonly BlastCharge Autocannon=new(scale:.3f,core:1.5f,fragments:2,radius:3.5f,reach:4,severity:.32f);
@@ -75,6 +73,7 @@ namespace Siltline
         public readonly Vector3 Muzzle, Impact;
         public readonly int Side, Tick;
         public readonly bool Hit, Sniper, BlastRound;
+        readonly byte flank;
         internal BlastCharge Charge => Weapon==Weapon.Autocannon ? BlastCharge.Autocannon :
             Weapon==Weapon.Cannon && BlastRound ? BlastCharge.Tank : null;
         // Whether any of our people can see who fired. A round from out of
@@ -84,7 +83,19 @@ namespace Siltline
         internal bool Travelling => Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
         public readonly Strike Strike;
         internal int ArmorDamage => Strike!=Strike.Armor || !Hit ? 0 :
-            Weapon==Weapon.Cannon ? (BlastRound ? 2 : 8) : Weapon==Weapon.Launcher ? 7 : 1;
+            Weapon==Weapon.Cannon ? (BlastRound ? 2 : 8) : Weapon==Weapon.Launcher ? 7+flank : 1;
+        // Measure the incoming bearing against the hull, independent of turret traverse.
+        static byte Flank(Weapon weapon,Person plate,Vector3 muzzle,Vector3 impact)
+        {
+            if (weapon!=Weapon.Launcher || plate?.Team.Role!=Role.Tank) return 0;
+            var incoming=(muzzle-impact).Ground();
+            float dot=Vector2.Dot(plate.Facing,incoming);
+            if (2*dot*dot<incoming.sqrMagnitude) return 3;
+            return dot<0 ? (byte)6 : (byte)0;
+        }
+
+        internal bool SameArmorDamage(in ShotPath path) => flank==Flank(Weapon,path.Contact,Muzzle,path.Point);
+
         // Rendering handles only. Resolve the two ends independently against
         // our roster or this frame's visible figures, never hidden actors.
         internal readonly int Shooter, Slot, StruckVehicle, StruckSide;
@@ -110,6 +121,7 @@ namespace Siltline
             Shooter=shooter;
             Slot=slot;
             Sniper=sniper; BlastRound=blastRound;
+            flank=Flank(weapon,path?.Contact,muzzle,impact);
             WallId=wallId;
             Material=path?.Material ?? default;
             ImpactNormal=path?.Normal ?? default;
@@ -151,6 +163,7 @@ namespace Siltline
             Hit=strike is Strike.Armor or Strike.Person;
             StruckVehicle=vehicle;
             StruckSide=path.Contact?.Team.Side ?? 0;
+            flank=Flank(Weapon,path.Contact,Muzzle,Impact);
             WallId=path.Wall?.Id ?? -1;
             Material=path.Material;
             ImpactNormal=path.Normal;
@@ -186,6 +199,7 @@ namespace Siltline
         {
             this=report;
             Muzzle=Impact=report.DepartureOnly ? default : report.Impact;
+            flank=0;
             Shooter=Slot=-1;
             Bend=default;
             Restart=0;
@@ -932,7 +946,16 @@ namespace Siltline
             if (!AtPost || !Building.HasPort(Post)) { Ducked=Exposed=false; return; }
             bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
             bool firing=tick<FireUntil || tick<ThrowUntil;
-            bool aiming=Target!=null && Mathf.Max(RoundAt,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
+            // Reload below a real sill, then take a fresh look before settling the next shot.
+            bool reload=Launcher && FireUntil>0 && !firing && tick<NextRound && Building.HasSill(Post);
+            if (reload && tick+KneelTicks<NextRound)
+            {
+                Ducked=true;
+                Exposed=false;
+                return;
+            }
+            bool aiming=reload && Ammo>0 && !Team.HoldFire ||
+                Target!=null && Mathf.Max(RoundAt,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
             bool look=(tick+Key*13)%(pressed ? 24 : alert ? 16 : 100)<(pressed ? 8 : alert ? 9 : 32);
             if (!alert && Seen.HasValue && tick-Seen.Value.At<ContactInterval*2) look=true;
             Exposed=!Pinned && tick>=DiveUntil && (firing || aiming || look);
@@ -2264,6 +2287,7 @@ namespace Siltline
                 path.Contact!=null ? Strike.Person : through || path.Ground ? Strike.Ground : round.intended;
             // Ignore sub-millimetre jitter in flight, then publish the exact face.
             bool unchanged=recipient==round.recipient && strike==shot.Strike && shot.WallId==(path.Wall?.Id ?? -1) &&
+                shot.SameArmorDamage(path) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
                     shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal && shot.Material==path.Material);
             if (unchanged && strike!=Strike.Armor && (sides.Length==2 || Ticks<shot.LandingTick)) return;

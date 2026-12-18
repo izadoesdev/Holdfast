@@ -218,7 +218,7 @@ namespace Siltline
             {
                 var shot=flight.shot;
                 h.Add(shot.Side); h.Add(shot.LandingTick); h.Add((int)shot.Weapon); h.Add(shot.Hit); h.Add(shot.BlastRound);
-                h.Add((int)shot.Strike); h.Add(flight.head);
+                h.Add((int)shot.Strike); h.Add(shot.ArmorDamage); h.Add(flight.head);
                 h.Add(shot.Tick); h.Add(shot.Restart); h.Add(shot.Progress);
                 h.Add(flight.aim); h.Add((int)flight.intended); h.Add(flight.time); h.Add(flight.range);
                 h.Add(flight.window?.Id ?? -1);

@@ -5829,7 +5829,7 @@ namespace Siltline
             var north=field.Rig.North;
             var cannon=-right-north*.61f;
             var burst=right-north*.39f;
-            var rocket=-right-north*1.4f;
+            var rocket=right+north*1.4f;
             // The three firing positions extend beyond OpenField's clear plot.
             bool Clear(Vector2 at,Vector2 offset,bool arc=false)
             {

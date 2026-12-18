@@ -1756,13 +1756,27 @@ namespace Siltline.Editor
                 "hit did not resolve on arrival");
             Check(tank.ImpactWeapon==shot.Weapon && tank.ImpactDirection.x>.9f,"missing directional impact cue");
 
+            source.Facing=Vector2.right;
+            source.TurretFacing=Vector2.up;
             var slow=game.StageHullHit(source,Weapon.Launcher,Vector2.up);
             var fast=game.StageHullHit(source,Weapon.Autocannon,Vector2.up);
             Check(source.PendingArmorDamage==slow.ArmorDamage+fast.ArmorDamage,"staged flights skipped the reservation");
             while (game.Ticks<fast.LandingTick) game.Tick();
-            Check(source.PendingArmorDamage==slow.ArmorDamage,"first impact spent both reservations");
+            Check(source.PendingArmorDamage==10 && source.Injuries==1,"turret facing changed a side hit or spent both reservations");
             while (game.Ticks<slow.LandingTick) game.Tick();
-            Check(source.PendingArmorDamage==0,"staged flights left a damage debt");
+            Check(source.PendingArmorDamage==0 && source.Injuries==11,"side hit left a damage debt");
+
+            source.Facing=Vector2.up;
+            var inbound=game.StageHullHit(source,Weapon.Launcher,Vector2.up);
+            while (game.Ticks<inbound.Tick+1) game.Tick();
+            Check(source.PendingArmorDamage==7 && !source.LethalHitPending,"front armor lost its protection");
+            source.Facing=Vector2.down;
+            while (game.Ticks<inbound.LandingTick-1) game.Tick();
+            Check(source.PendingArmorDamage==13 && source.LethalHitPending && source.Injuries==11,
+                "turning away did not transfer the pending hit to the rear");
+            game.Tick();
+            Check(source.Health==Condition.Dead && source.PendingArmorDamage==0 && source.DamageTick==game.Ticks,
+                "rear rocket failed to finish the tank on contact");
 
             ChangingCover(flat,at);
             TurningHull(flat,at);

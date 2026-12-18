@@ -28,6 +28,8 @@ namespace Siltline.Editor
             EntryWindows();
             LauncherWatch();
             WindowLaunch();
+            WindowAmbush(rear:true);
+            WindowAmbush(rear:false);
             MarkedTransport();
             ContactWatch(1);
             ContactWatch(-1);
@@ -937,6 +939,49 @@ namespace Siltline.Editor
                 fired|=shot.Side==p.Team.Side && shot.Tick==game.Ticks && shot.Weapon==Weapon.Launcher;
             Require(fired && p.AtPost && p.Target==ifv && p.Ammo==0 && p.FireUntil>game.Ticks && game.Ticks-loaded>=12,
                 "window launcher skipped the kneel or failed to fire after resupply");
+        }
+
+        static void WindowAmbush(bool rear)
+        {
+            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            foreach (var team in game.Teams(1)) team.Isolated=true;
+            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
+            // Keep the escorts out of the tank's arc so only the firing window draws a response.
+            var p=game.StageCheck(1,Role.AntiArmor,house.Door+Vector2.right*160).People[0];
+            p.Team.Reserve=0;
+            p.Position=p.Previous=house.Door;
+            Require(p.Hold(game.Map,house,1),"ambush entry refused");
+            for (int i=0;i<300 && !p.AtPost;i++) game.Tick();
+            Require(p.AtPost && house.HasSill(p.Post),"ambush needed a real window");
+            var outward=house.Facing(p.Post);
+            var tank=game.StageCheck(-1,Role.Tank,house.Port(p.Post)+outward*36).Leader;
+            tank.Facing=tank.TurretFacing=rear ? outward : -outward;
+            // The head-on tank is halfway through a reload when it sees the launch.
+            if (!rear) tank.NextRound=game.Ticks+tank.Team.Vehicle.Gun.ReloadTicks/2;
+            int load=p.Ammo;
+            for (int i=0;i<50 && p.Ammo==load;i++) game.Tick();
+            Require(p.Ammo==load-1 && p.Target==tank && p.Exposed && new Look(tank,game.Ticks).Sees(game.Map,p),
+                "the first window launch was missing or invisible");
+            if (!rear) tank.Team.DirectFire(game.Ticks,new Sighting(p,game.Ticks,"Window"));
+            int ready=p.NextRound;
+            for (int i=1;i<=60;i++)
+            {
+                game.Tick();
+                if (game.Ticks<p.FireUntil) continue;
+                Require(p.AtPost && p.Ducked && !p.Exposed && tank.FireUntil==0 &&
+                    !new Look(tank,game.Ticks,true).Sees(game.Map,p),"tank tracked a reload below the sill");
+            }
+            Require(p.Target==null && tank.Target==null && p.Ammo==load-1,"reload retained a live target");
+            var barrel=tank.Position.World(game.Map.Elevation(tank.Position)+Skirmish.BodyHeight(game.Map,tank));
+            var low=house.PortOrigin(p.Post).World(game.Map.Natural(house.Center)+Skirmish.BodyHeight(game.Map,p));
+            Require(ShotPath.Crosses(game.Map,house,barrel,low),"reload position was visible through the masonry");
+            for (int i=0;i<100 && (rear ? p.Ammo==load-1 : tank.FireUntil==0);i++) game.Tick();
+            if (rear)
+                Require(game.Ticks>=ready && p.Ammo==load-2 && p.AtPost && p.Exposed && p.Target==tank,
+                    "launcher missed its second shot after reacquiring the tank");
+            else
+                Require(tank.FireUntil>game.Ticks && tank.Target==p && p.Exposed && !p.Ducked,
+                    "a trained tank could not answer the returning launcher");
         }
 
         static void MarkedTransport()
