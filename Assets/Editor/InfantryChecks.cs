@@ -2079,7 +2079,8 @@ namespace Siltline.Editor
                 Check(game.StageShot(shooter,witness).Seen,"missing witnessed rifle shot");
                 Frame(spot,0);
                 Check(view.DisplayedAlpha(shooter.Key,out var seenAt)>0,"missing rifleman");
-                var gun=Array.Find(BodyAt(seenAt).GetComponentsInChildren<Transform>(),t=>t.name=="Prop");
+                var rifleParts=BodyAt(seenAt).GetComponentsInChildren<Transform>();
+                var gun=Array.Find(rifleParts,t=>t.name=="Prop");
                 float level=gun.forward.y;
                 Frame(spot,.05f);
                 var peak=gun.rotation;
@@ -2108,12 +2109,36 @@ namespace Siltline.Editor
                         $"hidden round gave away recoil or bearing at {dt:F2} s, forward {gun.forward:F5}");
                 }
                 Observe(true);
-                Check(game.StageShot(shooter,witness).Seen,"fresh return fire went unobserved");
+                var fresh=game.StageShot(shooter,witness);
+                Check(fresh.Seen && Vector2.Dot(shooter.ShotFacing,Vector2.up)>.98f,"missing witnessed return fire to the north");
                 Frame(spot,0);
                 level=gun.forward.y;
                 Frame(spot,.05f);
-                Check(Vector2.Dot(-gun.forward.Ground(),Vector2.up)>.98f && Mathf.Abs(gun.forward.y-level)>.02f,
+                Check(Vector2.Dot(-gun.forward.Ground(),(fresh.Impact-fresh.Muzzle).Ground().normalized)>.98f &&
+                    Mathf.Abs(gun.forward.y-level)>.02f,
                     "fresh return fire lost the new bearing or recoil");
+
+                // Keep the rifleman on screen. A paused first sight would bypass the turn and reach blends.
+                var supportHand=Array.Find(rifleParts,t=>t.name=="HandL");
+                var triggerHand=Array.Find(rifleParts,t=>t.name=="HandR");
+                var supportGrip=FieldView.GripPoint(gun,supportHand);
+                for (int i=0;i<Person.BurstInterval;i++) game.AdvancePoseClock();
+                witness.Position=witness.Previous=spot+Vector2.down*16;
+                shooter.Stance=Stance.Crouch;
+                var reverse=game.StageShot(shooter,witness);
+                var lane=(reverse.Impact-reverse.Muzzle).Ground().normalized;
+                Check(reverse.Seen && Vector2.Dot(-gun.forward.Ground(),lane)<-.9f,"missing witnessed reversal");
+                Frame(spot);
+                var frozen=view.LaunchPoint(reverse);
+                for (int i=0;i<2;i++)
+                {
+                    if (i!=0) { game.AdvancePoseClock(); Frame(spot,Skirmish.Step); }
+                    Check(Vector2.Dot(-gun.forward.Ground(),lane)>.99f &&
+                        (FieldView.GripPoint(gun,supportHand)-supportGrip).sqrMagnitude<1e-5f &&
+                        FieldView.GripPoint(gun,triggerHand).sqrMagnitude<1e-5f &&
+                        view.LaunchPoint(reverse,null,out var flash)==frozen && Vector2.Dot(flash.Ground()-spot,lane)>.4f,
+                        $"rifle, grips or flash missed the reversed shot at frame {i}");
+                }
             }
             finally
             {

@@ -396,8 +396,8 @@ namespace Siltline
             public PoseBlend Blend;
             public UpperBody Upper;
             public int ActionUntil;
-            public bool UnseenShot;
-            public Vector2 ActionFacing;
+            public bool UnseenShot, Releasing;
+            public Vector2 ActionFacing, RifleFacing;
             public float ReachWeight, Pulse, Kick, Flat, Depth;
             public float SmokeSeconds, SmokePull, SmokeWeight;
             public Reaction Hit;
@@ -1746,16 +1746,27 @@ namespace Siltline
             return window;
         }
 
-        int SeenLaunch(int key,int until)
+        Figure FriendlyShooter(in Shot shot)
+        {
+            int id=shot.Shooter,slot=shot.Slot;
+            return id>=0 && id<groups.Count && slot>=0 && slot<groups[id].Length ? groups[id][slot] : null;
+        }
+
+        int SeenLaunch(Figure f,int until,out Vector2 rifleFacing)
         {
             // The newest round owns the gesture. A launcher lowers sooner than a rifle.
-            var shots=game.Shots;
+            rifleFacing=default;
+            var shots=ShotPoses;
             for (int i=shots.Count-1;i>=0;i--)
             {
                 var shot=shots[i];
                 if (shot.Tick<until-Person.FireGestureTicks) break;
-                if (shot.Side!=game.Viewer && shot.Shooter==key)
-                    return ShowsLaunch(shot) ? shot.Tick : -1;
+                if (shot.Side==game.Viewer ? FriendlyShooter(shot)!=f :
+                    f.ActiveIndex<0 || shot.Shooter!=f.Person.Key) continue;
+                if (!ShowsLaunch(shot)) return -1;
+                if (!shot.Travelling && shot.Tick==until-Person.FireGestureTicks)
+                    rifleFacing=(shot.Impact-shot.Muzzle).Ground().normalized;
+                return shot.Tick;
             }
             return -1;
         }
@@ -1801,17 +1812,21 @@ namespace Siltline
                 f.ActionUntil=0;
             }
             bool newAction=(pose.Firing || pose.Throwing) && f.ActionUntil!=pose.ActionUntil;
+            bool newShot=human && newAction && pose.Firing;
             float shotAge=0;
-            if (human && newAction && pose.Firing && f.ActiveIndex>=0)
+            if (newShot)
             {
-                int launch=RevealEnemies ? game.Ticks : SeenLaunch(f.Person.Key,pose.ActionUntil);
-                f.UnseenShot=launch<0;
-                if (!f.UnseenShot)
-                {
-                    shotAge=(game.Ticks-launch)*Skirmish.Step;
-                    if (dt==0) f.Placed=false;
-                }
+                int launch=SeenLaunch(f,pose.ActionUntil,out f.RifleFacing);
+                bool needsWitness=f.ActiveIndex>=0 && !RevealEnemies;
+                f.UnseenShot=needsWitness && launch<0;
+                if (needsWitness && launch>=0) shotAge=(game.Ticks-launch)*Skirmish.Step;
             }
+            // Commit through the flash, then return to tracking between rounds.
+            if (!pose.Firing || pose.Ducked || pose.Indoors || fallen ||
+                pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working) f.RifleFacing=default;
+            bool rifle=f.RifleFacing.sqrMagnitude>.5f;
+            f.Releasing=rifle && game.Ticks-(pose.ActionUntil-Person.FireGestureTicks)<Person.BurstInterval;
+            if (newShot && dt==0 && !f.UnseenShot && (f.ActiveIndex>=0 || f.Releasing)) f.Placed=false;
             bool window=PlaceAtPost(f,pose,building,fallen,f.Placed || returning,phase,dt,ref point);
             if (human && pose.ActionUntil!=0 && pose.Pose is not (Duty.Carrying or Duty.Assisting))
             {
@@ -1824,9 +1839,10 @@ namespace Siltline
                     f.Kick=role==Role.AntiArmor && pose.Firing ? 5 : 3;
                 }
                 if (pose.Firing && f.UnseenShot) f.ActionFacing=forward;
+                else if (f.Releasing) f.ActionFacing=f.RifleFacing;
                 else if (pose.ActionFacing.sqrMagnitude>.5f) f.ActionFacing=pose.ActionFacing;
                 else if (f.ReachWeight<=0 || !f.Placed) f.ActionFacing=forward;
-                if (pose.Throwing || pose.Speed<.22f)
+                if (f.Releasing || pose.Throwing || pose.Speed<.22f)
                 {
                     forward=f.ActionFacing;
                     // A new shot can overtake the overview turn. Keep the bearing on repeat views.
@@ -1857,8 +1873,10 @@ namespace Siltline
                 if (contact>0) FitGround(f,point,building==null,contact);
                 // Fading hip shift or torso lean with zoom moves the passenger anchor on the chest.
                 f.Feet.Balance(f,carrying ? 1 : groundBlend,dt);
+                // Once both hands have the rifle, finish changing stance without dropping it mid-burst.
+                bool lowering=LevelTake(f.ClipName) && !rifle;
                 bool reach=!fallen && pose.Aiming && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
-                    pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !LevelTake(f.ClipName);
+                    pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !lowering;
                 float release=fallen ? 8 : 5;
                 float attention=reach ? Mathf.InverseLerp(-1.18f,.05f,Vector3.Dot(f.Bearing*Vector3.back,f.ActionFacing.World(0))) : 0;
                 // Brace both hands along the watch bearing before a target appears.
@@ -1867,7 +1885,8 @@ namespace Siltline
                     f.ActionFacing=forward;
                     attention=f.Rise;
                 }
-                f.ReachWeight=f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || LevelTake(f.ClipName) ? 0 :
+                f.ReachWeight=f.Releasing ? 1 :
+                    f.Helping || fallen || pose.Pose==Duty.Working || pose.Diving || lowering ? 0 :
                     f.Placed && !returnShot ? Mathf.MoveTowards(f.ReachWeight,attention,dt*(reach ? 5.6f-style.Load : release)) : attention;
                 // Throw starts with the outgoing crouch still visible, even on pause.
                 bool leavingLow=pose.Throwing && pose.Post>=0 && f.Low is { enabled:true };
@@ -1980,11 +1999,7 @@ namespace Siltline
             int id=shot.Shooter,slot=shot.Slot;
             if (id<0 || shot.Tick<0 || !ShowsLaunch(shot)) return tip;
             Figure f;
-            if (shot.Side==game.Viewer)
-            {
-                if (slot<0 || id>=groups.Count || slot>=groups[id].Length) return tip;
-                f=groups[id][slot];
-            }
+            if (shot.Side==game.Viewer) f=FriendlyShooter(shot);
             else if (!sightings.TryGetValue(id,out f)) return tip;
             else if (!CurrentPose(f)) return tip=RecordedLaunch(shot,f.Vehicle,f.Departures);
             if (f==null || slot<0) return tip;

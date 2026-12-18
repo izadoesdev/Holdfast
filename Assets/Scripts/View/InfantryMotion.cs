@@ -265,7 +265,7 @@ namespace Siltline
             f.Helping=f.Shouldered=false;
             f.Carry=null;
             f.ActionUntil=0;
-            f.ActionFacing=Vector2.zero;
+            f.ActionFacing=f.RifleFacing=Vector2.zero;
             f.Pulse=f.ReachWeight=f.Transfer=f.Flat=f.Depth=f.Peek=f.VaultUntil=0;
         }
 
@@ -845,6 +845,18 @@ namespace Siltline
                     }
                 }
                 remaining=error-delta;
+                // Leave room for the authored shoulder twist inside the trunk limit.
+                // Only the ordinary pivot delta should wind up the planted boots.
+                if (f.Releasing)
+                {
+                    float excess=Mathf.MoveTowards(remaining,0,ProneArc);
+                    if (excess!=0)
+                    {
+                        f.Bearing=Quaternion.AngleAxis(excess,Vector3.up)*f.Bearing;
+                        remaining-=excess;
+                        Rate=0;
+                    }
+                }
                 float anticipate=Rate*.09f*Drive.Curve;
                 LookAhead=remaining*.92f+anticipate;
                 Lead=Mathf.Lerp(Lead,Mathf.Clamp(remaining*.72f+anticipate,-35,35),1-Mathf.Exp(-20*dt));
@@ -1342,7 +1354,7 @@ namespace Siltline
                 if (f.ReachWeight>0 && f.ActionFacing.sqrMagnitude>.5f)
                     yaw=TurnError(f.Bearing*Vector3.back,f.ActionFacing.World(0),f.Feet.Rate,f.Phase);
                 yaw=Mathf.Clamp(yaw,-twist,twist);
-                AimYaw=!f.Placed || f.ReachWeight<=0 ? yaw : Mathf.MoveTowards(AimYaw,yaw,dt*360);
+                AimYaw=f.Releasing || !f.Placed || f.ReachWeight<=0 ? yaw : Mathf.MoveTowards(AimYaw,yaw,dt*360);
 
                 bool rewound=phase<f.PosedPhase;
                 bool resume=!f.Placed && f.Distant.Resting && f.ClipName=="Prone" && !f.Hit.Fallen && !rewound;
