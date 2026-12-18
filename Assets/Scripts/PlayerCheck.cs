@@ -184,7 +184,8 @@ namespace Siltline
                 var b=positions[i+length-2]/Scale;
                 var label=Rect.MinMaxRect(a.x,-a.y,b.x,-b.y);
                 if (surface==ReachSurface.Field && (label.Overlaps(card) || label.Overlaps(ticker) ||
-                    label.Overlaps(roster) || label.Overlaps(fieldControls))) continue;
+                    label.Overlaps(roster) || label.Overlaps(fieldControls) || label.Overlaps(alertRail) ||
+                    label.Overlaps(chart))) continue;
                 if (area.Contains(label.min) && area.Contains(label.max)) return true;
             }
             return false;
@@ -8649,7 +8650,7 @@ namespace Siltline
             var axis=field.Rig.Right;
             var patch=game.OpenField(axis,p=>p.x>95 && p.y>95,district:true);
             var hidden=game.Groups[game.StageCheck(1,Role.Hauler,patch).Id];
-            IEnumerator Dock(int side,Vector2 point,float span)
+            IEnumerator Dock(int side,Vector2 point,float span,bool reveal=false)
             {
                 // Put the base on the opposite side of each dock, including narrow captures.
                 field.Rig.Frame(home.Position+axis*(side*28*lens.aspect*.31f),28);
@@ -8659,8 +8660,9 @@ namespace Siltline
                 field.Act(Action.Base,0);
                 yield return null;
                 yield return posed;
-                // Each side has a different vertical inset. Project the actual panel onto the ground.
-                var center=hud.StationCenter;
+                // The minimap returns over the right dock's centre. The footer
+                // uncovers ground on both sides when the station closes.
+                var center=reveal ? hud.ControlCenter(Action.MapLayer,(int)MapLayer.Control) : hud.StationCenter;
                 Require(hud.Station==home && (center.x-lens.pixelWidth*.5f)*side>0 ? null : "Station opened on the wrong side");
                 field.Rig.Frame(point,span);
                 field.Rig.Frame(point+(point-field.Rig.Intersect(center)),span);
@@ -8710,26 +8712,13 @@ namespace Siltline
             {
                 var pixel=VehiclePixel();
                 Require(hud.LayoutCurrent && hud.Exposed(pixel) && hud.Hit(pixel,out _).action==Action.Ground ?
-                    null : "Vehicle still covered on release");
+                    null : $"Vehicle at {pixel} still covered on release by {hud.Hit(pixel,out _)}, current {hud.LayoutCurrent}, lens {lens.pixelRect}");
                 Point(mouse,pixel);
                 yield return null;
                 Require(field.First==team && !field.Aiming && atTeam.ForcedTarget==null &&
                     (team.Issued,field.Marker)==beforeRelease ?
                     null : "Releasing over a vehicle after a layout change issued an order");
             }
-            foreach (int side in new[]{-1,1})
-            {
-                yield return Dock(side,vehicle.Position,18);
-                Require(!hud.Exposed(VehiclePixel()) ? null : "Vehicle missed station edge "+side);
-                PressRight(mouse,hud.ControlCenter(Action.Back));
-                yield return null;
-                yield return Escape();
-                yield return ReleaseOverVehicle();
-            }
-
-            field.Rig.Frame(patch+axis*4,20);
-            yield return null;
-            yield return posed;
             // The foreshortened ground behind the truck still picks its cab.
             // Aim beside the truck and in front of the IFV, including after resize.
             var grass=patch+axis*6-field.Rig.North*5;
@@ -8750,6 +8739,23 @@ namespace Siltline
             int oldPage=field.Prefs.Page;
             try
             {
+                foreach (var size in new[]{target,resized})
+                {
+                    CaptureTarget(lens,size);
+                    foreach (int side in new[]{-1,1})
+                    {
+                        yield return Dock(side,vehicle.Position,18,reveal:true);
+                        Require(hud.Station==home && !hud.Exposed(VehiclePixel()) ? null : "Vehicle missed station edge "+side);
+                        PressRight(mouse,hud.ControlCenter(Action.Back));
+                        yield return null;
+                        yield return Escape();
+                        yield return ReleaseOverVehicle();
+                    }
+                }
+                CaptureTarget(lens,target);
+                field.Rig.Frame(patch+axis*4,20);
+                yield return null;
+                yield return posed;
                 // Carry a real scale-button press back through Pause and onto a visible target.
                 yield return PressKey(UnityEngine.InputSystem.Key.P);
                 Require(field.Mode==Tool.ForceTarget ? null : "Vehicle picker did not open");
