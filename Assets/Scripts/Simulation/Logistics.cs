@@ -470,6 +470,10 @@ namespace Siltline
             {
                 float angle=i*2.39996f+.45f;
                 at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(System.Math.Sign(f.Side)*(11+i*.16f));
+                // Try one grid cell past the delivery lane before displacing the
+                // next opening vehicle onto the freight pickup. Recheck the full pose below.
+                if (OpeningCount==0 && !profile.Human && f.Inbound.Reserved(at,facing,Routes.WreckSize(role)))
+                    at+=f.Inbound.Approach;
                 if (!Map.ClearPlot(at,radius) || f.Inbound.Reserved(at,radius) || !Map.Routes.Free(at,profile.Travel)) continue;
                 if ((profile.Human || muster.HasValue) && !Map.Routes.Reachable(at,Map.Apron(f.Side),profile.Travel)) continue;
                 bool available=true;

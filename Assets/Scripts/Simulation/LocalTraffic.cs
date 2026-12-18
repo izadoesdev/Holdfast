@@ -159,7 +159,7 @@ namespace Siltline
         internal int PersistentId;
         internal bool OwnsStreet { get; private set; }
         int requested=-1, streetRevision;
-        bool entered;
+        bool entered, parkedInStreet;
         int pinchLeg;
         Routes.Strip pinchEnd;
         float entrance;
@@ -177,6 +177,8 @@ namespace Siltline
 
         internal bool StreetBlocks(Vector2 at,Vector2 axis,Vector2 half)
         {
+            // A finished trip occupies just the hull, not the unused bends and exit.
+            if (parkedInStreet) return Routes.Gap(Routes.WreckSize(Chassis),Facing,half,axis,At-at)<=0;
             foreach (var strip in street)
                 if (strip.Touches(at,axis,half)) return true;
             return false;
@@ -198,15 +200,14 @@ namespace Siltline
         bool OverlapsStreet(RoadUser other)
         {
             foreach (var a in street)
-                foreach (var b in other.street)
-                    if (a.Touches(b)) return true;
+                if (other.StreetBlocks(a.Center,a.Axis,a.Half)) return true;
             return false;
         }
 
         internal bool RequestStreet(Routes roads,int tick)
         {
             int revision=roads.RevisionOf(Travel.Wheel);
-            if (OwnsStreet && !Wreck)
+            if (OwnsStreet && !Wreck && !(parkedInStreet && Moving))
             {
                 // Retain every bend until the trailing corner clears, even
                 // through a stop, gear change or an interrupted route.
@@ -220,7 +221,7 @@ namespace Siltline
                     Battlefield.DistanceToLine(mouth,At,Target)<2 && Still<40) return false;
             }
             if (entered || Wreck || !Moving && Still==0) requested=-1;
-            OwnsStreet=entered=false;
+            OwnsStreet=entered=parkedInStreet=false;
             street.Clear();
             if (!Moving || YieldingTo!=null || ReverseStop.HasValue || !TraceStreet(roads)) return false;
             streetRevision=revision;

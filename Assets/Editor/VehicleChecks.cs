@@ -941,7 +941,8 @@ namespace Siltline.Editor
             Require(game.FindBay(f,Role.Hauler,out var bay),"no clear muster plot");
             void WreckAt(Vector2 point)
             {
-                var hull=game.StageCheck(1,Role.Hauler,point).Leader;
+                // Keep the next friendly truck's ID and spawn heading fixed across expiry.
+                var hull=game.StageCheck(-1,Role.Hauler,point).Leader;
                 hull.Position=hull.Previous=point;
                 hull.Wound(false,game.Ticks);
             }

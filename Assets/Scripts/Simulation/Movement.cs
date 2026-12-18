@@ -408,6 +408,7 @@ namespace Siltline
             // A failed route or a change of gear can drop Moving for one or
             // more ticks. Only actual progress or ending the job clears its age.
             bool pending=moving || (vehicle!=null ? vehicle.Stalled : truck.State is Freight.Blocked or Freight.Outbound or Freight.Homebound);
+            if (!pending && OwnsStreet) parkedInStreet=true;
             if (!pending || Wreck || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
             else if (moving) ++Still;
             At=at;
