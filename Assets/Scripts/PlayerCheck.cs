@@ -1096,9 +1096,10 @@ namespace Siltline
                 yield return HouseOrder(true);
                 Require(game.WorksInProgress.Count==1 && game.Supplies==before-Structure.Price ? null : "Explicit fortification did not start one job");
                 var job=game.WorksInProgress[0];
-                for (int i=0;i<60;i++) game.Tick();
+                for (int i=0;i<180*Production.TicksPerSecond && !job.Excavating;i++) game.Tick();
                 yield return null;
-                Require(job.Building==house && job.Progress>0 && crew.Issued==issued ? null : "Fortification displaced the garrison");
+                Require(job.Building==house && job.Excavating && job.Progress>0 && crew.Issued==issued ? null :
+                    $"Fortification displaced the garrison or never started / {game.ExcavatorStatus(job)}");
                 Save(lens,target,"CrewShelter");
                 for (int i=0;i<600 && house.Fortification==0;i++) game.Tick();
                 Require(house.Fortification==1 && house.Inside==team.People.Length && crew.Issued==issued ? null : "Garrison lost during fortification");
@@ -3359,9 +3360,9 @@ namespace Siltline
                 float preview=CheckEntrance(type);
                 Save(lens,target,shot);
                 var point=field.BuildPoint;
-                var orders=game.OwnGroups.Select(g=>g.Issued).ToArray();
+                var orders=game.OwnGroups.Where(g=>g.Role!=Role.Mole).Select(g=>g.Issued).ToArray();
                 yield return Click(mouse,field.Pointer);
-                Require(game.OwnGroups.Select(g=>g.Issued).SequenceEqual(orders) ? null : $"{type} reassigned a squad");
+                Require(game.OwnGroups.Where(g=>g.Role!=Role.Mole).Select(g=>g.Issued).SequenceEqual(orders) ? null : $"{type} reassigned a squad");
                 var job=game.WorkAt(point);
                 Require(job!=null && job.Type==type && job.Start==point && Mathf.Abs(Mathf.DeltaAngle(preview,job.Yaw))<.01f ?
                     null : $"{type} click at {point}: ghost yaw {preview}, work yaw {job?.Yaw}");
@@ -3382,7 +3383,8 @@ namespace Siltline
                 // Keep the pressure test about presence. Shots would leave a
                 // separate suppression timer after the vehicle withdraws.
                 foreach (var section in game.Sections(game.Viewer)) section.HoldFire=true;
-                game.Tick();
+                for (int i=0;i<90*Production.TicksPerSecond && !job.Excavating;i++) game.Tick();
+                Require(job.Excavating ? null : $"Bunkhouse waiting / {game.ExcavatorStatus(job)}");
                 float started=job.Done;
                 var intruder=game.StageCheck(-1,Role.Hauler,point+Vector2.up*10);
                 game.Tick();
@@ -3479,6 +3481,8 @@ namespace Siltline
             yield return null;
             Save(lens,target,"WatchPlan");
             field.Act(Action.Back);
+            game.Cancel(works[count]);
+            Require(works.Count==count ? null : "Cancelled plan left its access trench in the queue");
             Structure house=null;
             foreach (var b in game.Structures)
                 if (b.Model=="Farm" && (house==null || (b.Center-home).sqrMagnitude<(house.Center-home).sqrMagnitude)) house=b;
@@ -3540,10 +3544,33 @@ namespace Siltline
                 Require(job!=null && job.Type==type && job.Start==spot.Value ? null : "Wrong site booked for "+type);
                 defences.Add(job);
             }
-            // A finished gun can legitimately call the idle squad to crew it.
             game.Tick();
-            Require(nearby.Issued==issued && defences.All(w=>w.Done>0) ? null : "Defences did not start independently");
-            for (int i=1;i<40*Production.TicksPerSecond;i++) game.Tick();
+            Require(nearby.Issued==issued && defences.All(w=>w.Done==0) ? null : "Booking a defence moved troops or built without the excavator");
+            // Join the first site through its actual field marker. The squad can
+            // arrive before the machine, but must wait for it to start building.
+            field.Act(Action.Group,nearby.Id);
+            field.Rig.Inspect(defences[0].Start,false);
+            for (int i=0;i<60;i++) yield return null;
+            var marker=buildHud.ControlCenter(Action.WorkSite,defences[0].Ticket);
+            Point(mouse,marker);
+            yield return null;
+            PressRight(mouse,marker);
+            yield return null;
+            Point(mouse,new Vector2(8,24));
+            yield return null;
+            Require(nearby.Issued==issued+1 && nearby.Order==Intent.Work ? null : $"Site did not accept helpers / {field.Message}");
+            bool helped=false;
+            for (int i=0;i<240*Production.TicksPerSecond && defences.Any(w=>w.Progress<1);i++)
+            {
+                game.Tick();
+                Require(defences.Count(w=>w.Excavating && w.Progress<1)<=1 ? null : "One machine worked at multiple sites");
+                if (helped || defences[0].Helpers==0) continue;
+                Require(defences[0].Excavating ? null : "Helpers built without the machine");
+                helped=true;
+                for (int frame=0;frame<8;frame++) yield return null;
+                Save(lens,target,"WorkCrew");
+            }
+            Require(helped ? null : $"No infantry helped at the gun pit / {nearby.Activity} / {game.ExcavatorStatus(defences[0])}");
             foreach (var w in defences)
                 Require(w.Progress==1 && !works.Contains(w) && game.Structures.Any(b=>b.BuiltBy==game.Viewer &&
                     b.Center==w.Start && b.Model==w.Plan.Model && !b.Collapsed) ? null :
