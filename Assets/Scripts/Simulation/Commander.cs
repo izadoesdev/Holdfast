@@ -1118,8 +1118,9 @@ namespace Siltline
                 foreach (var g in desk.Units)
                 {
                     var rank=(g.Present,exposure);
-                    // A full rifle squad will keep its house rather than leave half its people outside a three-person pit.
-                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Present>3 || g.Pending || !CanRelieve(g,now) ||
+                    // A full squad already in a house won't trade it for a three-person pit.
+                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Garrison>=0 && g.Present>3 ||
+                        g.Pending || !CanRelieve(g,now) ||
                         NeedsRest(g) || g.Posted && !ReportedTask(g,out _)) continue;
                     int post=OnPost(g,town,now);
                     if (post<0) continue;
@@ -1239,9 +1240,9 @@ namespace Siltline
                     if (posts<towns.Count*Town.RequiredBlocks)
                     {
                         Need(Role.Line,towns.Count);
-                        Need(Role.AntiArmor,2);
+                        // Muster the smaller crews before the second gun section.
+                        Need(Role.AntiArmor,towns.Count-2);
                         Need(Role.Guard,2);
-                        Need(Role.AntiArmor,towns.Count-guard);
                     }
                     Need(Role.AFV);
                     Need(Role.IFV);
@@ -1270,6 +1271,8 @@ namespace Siltline
             if (needsPost)
                 foreach (var w in own.Works)
                     if (w.Type==PostType && (w.Start-objective).sqrMagnitude<25*25) { needsPost=false; break; }
+            bool holdForBase=townMatch && !Ready(Works.ForwardBase) && reportedContacts.Count==0;
+            bool needSlots=full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots;
             bool room=own.Works.Count<2, retry=tick>=retryConstruction && room && (!own.OpenCountry || !saveForUnit);
             bool due=NextBuild(minutes,out var next,out var at,out int flag);
             int budget=due ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;
@@ -1283,9 +1286,8 @@ namespace Siltline
                 Orders.Add(BuildOrder(PostType,objective+side*7));
             }
             // One early bunkhouse makes room while the excavator moves forward.
-            else if (room && !build && !needsPost && (!townMatch || own.Bases>1 || casualties>0 ||
-                !Ready(Works.Bunkhouse) && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots) &&
-                Refit(reserve,casualties,full || townMatch && own.Count+own.Reserved+Town.RequiredBlocks>=own.Slots)) { }
+            else if (room && !build && !needsPost && (!holdForBase || casualties>0 || needSlots && !Ready(Works.Bunkhouse)) &&
+                Refit(reserve,casualties,needSlots)) { }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
                 own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
             {
@@ -1293,7 +1295,7 @@ namespace Siltline
                 Orders.Add(Direction.Build(Works.Clinic,home+side*16,facing));
             }
             else if (retry && !own.OpenCountry && Rebuild()) { }
-            else if (retry && !needsPost && (!townMatch || own.Bases>1 || !Ready(Works.Bunkhouse)) &&
+            else if (retry && !needsPost && (!holdForBase || !Ready(Works.Bunkhouse)) &&
                 (full && (!due || Blueprint.Of(next.Type).Slots==0) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
             // A gun pit costs no recruits. Keep the next unit's full price
