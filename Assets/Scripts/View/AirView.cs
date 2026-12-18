@@ -264,14 +264,14 @@ namespace Siltline
                     if (!shell.Burst || age<0 || age>=4 || !game.AirSeesPoint(shell.Landing+Vector3.up)) continue;
                     bool own=shell.Flight==0 && shell.Side==game.Viewer && shell.Tick==air.Impact;
                     var center=shell.Landing+Vector3.up*.38f;
-                    if (own && age<.4f)
+                    if (own && age<FlashLife)
                     {
-                        // A brief local bloom falls away to reveal the field's
-                        // own wave, soil, snow, debris and depth-tested smoke.
-                        float flash=Mathf.Exp(-13*age);
-                        float size=3.4f+age*21;
-                        Puff(center,right*size,up*size,new Color(8,5,2,.76f*flash));
-                        Puff(center,right*(size*2.1f),up*(size*.19f),new Color(6,5,4,.38f*flash));
+                        // Let the sensor bloom expand with the hot core before the rising dust masks it.
+                        float flash=ImpactHeat(age);
+                        float size=ShellSize(shell)*Mathf.SmoothStep(1.55f,2.6f,age/.12f);
+                        var hot=center+Vector3.up*(size*.32f);
+                        FlashPuff(hot,right*size,up*size,new Color(8,5,2,.95f*flash));
+                        FlashPuff(hot,right*(size*2.1f),up*(size*.19f),new Color(6,5,4,.45f*flash));
                     }
                     if (!view.Thermal) continue;
                     float heat=1-age*.25f;
