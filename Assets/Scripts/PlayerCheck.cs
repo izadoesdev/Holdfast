@@ -1534,6 +1534,17 @@ namespace Siltline
                 for (int i=0;i<4;i++) yield return null;
                 Require(hud.HasPanelControl(Action.LocateTeam,post.Courier.Team.Id) ? null : "No way to locate the runner");
                 Save(lens,target,"OutpostRunners");
+                for (int i=0;i<90*Production.TicksPerSecond && post.RunnerCarry==0;i++) game.Tick();
+                int pack=post.RunnerCarry;
+                Require(pack==Skirmish.RunnerLoad && post.RunnerStores==0 ? null :
+                    $"Runner pickup {pack}, delivered {post.RunnerStores}, stock {post.Ammo}, state {post.Runners}");
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"RunnerLoaded");
+                for (int i=0;i<90*Production.TicksPerSecond && post.RunnerStores==0;i++) game.Tick();
+                Require(post.RunnerStores==pack && post.RunnerCarry==0 && f.Count==active ? null :
+                    $"Runner delivered {post.RunnerStores}/{pack}, carrying {post.RunnerCarry}, units {f.Count}/{active}");
+                for (int i=0;i<4;i++) yield return null;
+                Save(lens,target,"RunnerDelivered");
                 foreach (var role in new[]{Role.Medic,Role.Mortar})
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));

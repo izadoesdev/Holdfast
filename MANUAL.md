@@ -342,7 +342,8 @@ your garrison on duty. Each trip brings back up to 60 stores from a
 stocked FOB or depot within 260 m. The runner weighs the walk against
 the available load and uses connected trenches in both directions.
 Small top-ups wait until a pack is needed. Low stock and urgent reports
-send the runner sooner. Use **Find** to see their last reported position.
+send the runner sooner. The runner row shows the current pack and the
+total delivered by runners to this post. **Find** shows the last reported position.
 A lost pack never reaches the post. Hire a replacement if the runner dies.
 
 Click a team at the outpost to request it. The post will order

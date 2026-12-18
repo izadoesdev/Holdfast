@@ -671,12 +671,12 @@ namespace Siltline
         string FleetSummary() => fleet.Count==0?"No field trucks":
             Join(Phrase("Trucks · {0} free",available),Phrase(" · {0} manual",manual),Phrase(" · {0} busy",fleet.Count-available-manual));
 
-        string ServiceText(SupplyPoint p)
+        string ServiceText(SupplyPoint p,bool includeRunner=true)
         {
             if (p.Truck) return Report(p.Group).Why;
             if (p.Service!=null) return Join(TruckSummary(p.Service.Truck),
                 p.Assigned>1?Phrase(" +{0} more",p.Assigned-1):null);
-            if (p.Site!=null && RunnerStatus(p.Site) is string trip)
+            if (includeRunner && p.Site!=null && RunnerStatus(p.Site) is string trip)
                 return p.Paused?Join("Road paused / ",trip):trip;
             if (p.Paused) return p.Inbound>0?Phrase("Road paused · {0} inbound",p.Inbound):"Road paused";
             if (p.Interrupted) return p.Road.State==Freight.Blocked?"Road blocked":
