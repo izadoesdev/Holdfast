@@ -1328,8 +1328,8 @@ namespace Siltline
                         ? null : "Build duplicated the recruitment controls");
                     var bounds=new Rect(0,0,buffer.width,buffer.height);
                     foreach (var (tab,name,plans) in new[] {
-                        (0,"Base",new[]{Works.ForwardBase,Works.Outpost,Works.Bunkhouse,Works.Clinic}),
-                        (1,"Defence",new[]{Works.Trench,Works.Sandbags,Works.Wire,Works.TankTraps}) })
+                        (0,"Base",new[]{Works.ForwardBase,Works.Outpost,Works.Bunkhouse,Works.Clinic,Works.Depot,Works.Relay}),
+                        (1,"Defence",new[]{Works.Trench,Works.Sandbags,Works.Wire,Works.TankTraps,Works.MGNest,Works.Bunker}) })
                     {
                         yield return Click(mouse,centers[tab]);
                         Point(mouse,new Vector2(8,24));
@@ -3368,8 +3368,8 @@ namespace Siltline
                 Require(!p.Inside && p.Building==null && game.Map.Routes.Reachable(p.Position,bazaar.Door,Travel.Foot)
                     ? null : $"Guard {p.Slot} stranded at {p.Position} after the Grand bazaar collapsed");
             yield return Shot("GrandBazaarCollapsed",away);
-            // The dust front lasts 2.4 seconds of battle time, even on a paused inspection.
-            for (int i=0;i<3*Production.TicksPerSecond;i++) game.Tick();
+            // Wait for the last wave of dust to clear the far side of the building.
+            for (int i=0;i<7*Production.TicksPerSecond;i++) game.Tick();
             yield return Shot("GrandBazaarSettled",away);
             var debris=FindObjectsByType<MeshRenderer>().FirstOrDefault(r=>r.enabled && r.name.EndsWith("_Rubble") &&
                 (r.bounds.center.Ground()-bazaar.Center).sqrMagnitude<.01f);
