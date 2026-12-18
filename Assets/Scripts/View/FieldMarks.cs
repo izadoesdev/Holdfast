@@ -14,7 +14,7 @@ namespace Siltline
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2,float,float,int,int) shape,int start,int end)> rings=new(64);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start)> lines=new(64);
-        readonly List<((Vector2,Vector2,Vector2,Vector2,int,int) shape,int start,int end)> strips=new(128);
+        readonly List<((Vector2,Vector2,Vector2,Vector2,int,int,bool) shape,int start,int end)> strips=new(128);
         readonly List<float> distances=new(128);
         readonly List<Vector2> banks=new(128);
         (int start,int end) footprint, previousFootprint;
@@ -392,13 +392,13 @@ namespace Siltline
 
         // Sample along both banks. Save the whole strip, including interior
         // grid points, so a held cursor or a change of verdict needs no resurvey.
-        void Strip(Vector2 a,Vector2 b,Vector2 start,Vector2 end,float left,float right,Color tint,int across=1)
+        void Strip(Vector2 a,Vector2 b,Vector2 start,Vector2 end,float left,float right,Color tint,bool trench,int across=1)
         {
             var p=a+start*left;
             var q=a+start*right;
             var r=b+end*left;
             var s=b+end*right;
-            var shape=(p,q,r,s,across,field.Cuts.Count);
+            var shape=(p,q,r,s,across,field.Cuts.Count,trench);
             int offset=VertexCount;
             if (stripCount<previousStrips && strips[stripCount].shape.Equals(shape))
             {
@@ -407,19 +407,33 @@ namespace Siltline
             }
             else
             {
+                // Each rail meets the old bank at a different point on an oblique join.
+                const float bank=1.09f; // Battlefield.Sheltered cut threshold
+                float Cut(Vector3 x,Vector3 y) => trench ? Mathf.Max(field.CutWeight(x.Ground()),field.CutWeight(y.Ground())) : 0;
                 int steps=Mathf.Max(1,Mathf.CeilToInt(Mathf.Max((r-p).magnitude,(s-q).magnitude)/.6f));
                 for (int j=0;j<across;j++)
                 {
                     float u=j/(float)across, v=(j+1f)/across;
                     var x=Drape(Vector2.Lerp(p,q,u));
                     var y=Drape(Vector2.Lerp(p,q,v));
+                    float cut=Cut(x,y);
                     for (int i=1;i<=steps;i++)
                     {
                         var l=Vector2.Lerp(p,r,i/(float)steps);
                         var h=Vector2.Lerp(q,s,i/(float)steps);
                         var nx=Drape(Vector2.Lerp(l,h,u));
                         var ny=Drape(Vector2.Lerp(l,h,v));
-                        Quad(x,y,ny,nx,tint,fill:true);
+                        float next=Cut(nx,ny);
+                        if (cut<=bank && next<=bank) Quad(x,y,ny,nx,tint,fill:true);
+                        else if (cut<=bank || next<=bank)
+                        {
+                            float t=Mathf.InverseLerp(cut,next,bank);
+                            var cx=Drape(Vector2.Lerp(x.Ground(),nx.Ground(),t));
+                            var cy=Drape(Vector2.Lerp(y.Ground(),ny.Ground(),t));
+                            if (cut<=bank) Quad(x,y,cy,cx,tint,fill:true);
+                            else Quad(cx,cy,ny,nx,tint,fill:true);
+                        }
+                        cut=next;
                         x=nx;
                         y=ny;
                     }
@@ -467,7 +481,7 @@ namespace Siltline
                 {
                     var wash=tint;
                     wash.a=trench ? .58f : .32f;
-                    Strip(a,b,start,edge,-1,1,wash,4);
+                    Strip(a,b,start,edge,-1,1,wash,trench,4);
                 }
                 // Keep the same two rails right up to the excavated metre.
                 // The pale lead advances with work between cuts.
@@ -499,8 +513,8 @@ namespace Siltline
             {
                 for (int side=-1;side<=1;side+=2)
                 {
-                    Strip(a,b,start,edge,side*(1-rail*1.5f),side*(1+rail*.42f),ink);
-                    Strip(a,b,start,edge,side*(1-rail),side,tint);
+                    Strip(a,b,start,edge,side*(1-rail*1.5f),side*(1+rail*.42f),ink,trench);
+                    Strip(a,b,start,edge,side*(1-rail),side,tint,trench);
                 }
             }
         }
