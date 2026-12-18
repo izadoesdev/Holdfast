@@ -24,6 +24,7 @@ namespace Siltline
         // Crosses only needs proof of contact. Box and Panel return true to
         // end that search. Travelling rounds keep comparing every solid.
         bool anyHit;
+        int panelEnd;
         Vector3 start, delta;
 
         const float Acceleration=.36f;
@@ -52,6 +53,14 @@ namespace Siltline
         {
             var path=new ShotPath { Time=1, anyHit=true, Bend=rocket ? Arc(end-start) : default };
             path.Trace(map,building,start,end);
+            return path.Wall!=null;
+        }
+
+        internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end,ref int panel)
+        {
+            var path=new ShotPath { Time=1, anyHit=true, panelEnd=panel };
+            path.Trace(map,building,start,end);
+            panel=path.panelEnd;
             return path.Wall!=null;
         }
 
@@ -233,10 +242,11 @@ namespace Siltline
             }
             var f=mesh.Triangles;
             bool hit=false;
-            for (int i=0;i<f.Length;i+=3)
+            for (int i=0;i<f.Length;i++)
             {
+                ref readonly var face=ref f[i];
                 ++Timings.panels;
-                if (!Panel(null,f[i],f[i+1],f[i+2],f[i+2])) continue;
+                if (!Panel(null,face.a,face.b,face.c,face.c,normal:face.normal)) continue;
                 if (anyHit) return true;
                 hit=true;
             }
@@ -685,11 +695,11 @@ namespace Siltline
 
         // Intersect a convex face in model space. A rising shot can miss
         // the near end of a slope and still strike it on the way down.
-        bool Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e,Vector2 ridgeSpan=default)
+        bool Panel(Structure b,Vector3 a,Vector3 c,Vector3 d,Vector3 e,Vector2 ridgeSpan=default,Vector3 normal=default)
         {
             // Allow 0.1 mm for the world-to-local round trip at distant roofs.
             const float margin=.0001f;
-            var n=Vector3.Cross(c-a,d-a).normalized;
+            var n=b==null ? normal : Vector3.Cross(c-a,d-a).normalized;
             float k=Bend.x!=0 || Bend.z!=0 ? -Acceleration : 0;
             var bend=b==null ? Bend : new Vector3(delta.x*k,Bend.y,delta.z*k);
             float gap=Vector3.Dot(a-start,n), rise=Vector3.Dot(delta+bend,n), curve=Vector3.Dot(bend,n);
@@ -722,7 +732,7 @@ namespace Siltline
                     float area=Vector3.Dot(Vector3.Cross(edge,p-u),n);
                     return area < -margin && area*area > margin*margin*edge.sqrMagnitude;
                 }
-                if (Outside(a,c) || Outside(c,d) || Outside(d,e) || Outside(e,a)) continue;
+                if (Outside(a,c) || Outside(c,d) || b!=null && Outside(d,e) || Outside(e,a)) continue;
                 float incidence=rise-2*t*curve;
                 if (ridgeSpan.x<ridgeSpan.y)
                 {
@@ -790,6 +800,10 @@ namespace Siltline
             // enclosing course. Keep both roots of every curved shot untouched.
             if (blocks.Length==0) return false;
             bool straight=Bend.Equals(Vector3.zero);
+            // Moving observers often hit the same jamb again. Retest only against the
+            // live set of boxes, so a breach or an aliased hint cannot hide an opening.
+            if (anyHit && straight && panelEnd>0 && panelEnd<=blocks.Length &&
+                BlockRange(b,blocks,panelEnd-6,panelEnd,true)) return true;
             if (straight && map.Courses.TryGetValue(blocks,out var courses) && courses!=null)
             {
                 int first=0;
@@ -815,6 +829,7 @@ namespace Siltline
                 {
                     ++Timings.blocks;
                     if (!StraightBox(blocks[i],blocks[i+1],blocks[i+2],blocks[i+3],blocks[i+4],blocks[i+5])) continue;
+                    panelEnd=i+6;
                     Wall=b;
                     return true;
                 }

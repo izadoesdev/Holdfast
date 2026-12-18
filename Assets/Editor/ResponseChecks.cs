@@ -117,7 +117,8 @@ namespace Siltline.Editor
             var map=game.Map;
             var town=new Vector2(110,156);
             var crest=town-Vector2.up*40;
-            map.Excavate(crest-Vector2.right*8,crest+Vector2.right*8);
+            // Keep an upper-course bag over the centre line before the cut opens it.
+            map.Excavate(crest-Vector2.right*8.75f,crest+Vector2.right*8.75f);
             float eye=Profile.Roster[(int)Role.Line].Eye;
             // The stacked bank blocks the watch until the firing bays open.
             CheckSight(map,crest,town,eye,false);
@@ -203,9 +204,10 @@ namespace Siltline.Editor
         static void CheckSight(Battlefield map,Vector2 a,Vector2 b,float height,bool clear)
         {
             // Also walk the reverse line without the shared terrain cache.
-            if (map.ClearSight(a,height,b,height)!=clear || map.ClearSight(b,height,a,height)!=clear ||
-                map.ClearViewAt(b,map.Elevation(b)+height,a,map.Elevation(a)+height)!=clear)
-                throw new InvalidOperationException($"Wrong visibility between {a} and {b}, expected clear={clear}");
+            bool forward=map.ClearSight(a,height,b,height), reverse=map.ClearSight(b,height,a,height);
+            bool uncached=map.ClearViewAt(b,map.Elevation(b)+height,a,map.Elevation(a)+height);
+            if (forward!=clear || reverse!=clear || uncached!=clear)
+                throw new InvalidOperationException($"Sight {a} to {b} at {height} m expected {clear}, forward {forward}, reverse {reverse}, uncached {uncached}");
         }
 
         static void SightCells(Battlefield map)

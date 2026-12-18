@@ -570,8 +570,8 @@ namespace Siltline
         float sightGround;
 
         // Both directions try the last blocking cell first. Aliases only change which cell is retested.
-        readonly int[] sightBlockers=new int[128];
-        internal static ref int SightBlocker(Person a,Person b)
+        readonly Battlefield.SightHint[] sightBlockers=new Battlefield.SightHint[128];
+        internal static ref Battlefield.SightHint SightBlocker(Person a,Person b)
         {
             if (a.Key<b.Key) (a,b)=(b,a);
             return ref a.sightBlockers[b.Key & (a.sightBlockers.Length-1)];

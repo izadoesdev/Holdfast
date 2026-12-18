@@ -36,7 +36,7 @@ namespace Siltline
     {
         internal readonly Vector3 Low,High;
         internal readonly CoverMesh Left,Right;
-        internal readonly Vector3[] Triangles;
+        internal readonly (Vector3 a,Vector3 b,Vector3 c,Vector3 normal)[] Triangles;
 
         internal CoverMesh(Masonry model,int first,int count)
         {
@@ -52,14 +52,21 @@ namespace Siltline
             Low=Vector3.positiveInfinity;
             High=Vector3.negativeInfinity;
             var v=model.vertices;
-            Triangles=new Vector3[count*3];
-            for (int i=0;i<Triangles.Length;i++)
+            Vector3 Vertex(int i)
             {
-                int j=model.faces[first*3+i]*3;
-                var p=new Vector3(v[j],v[j+1],v[j+2])*.001f;
-                Triangles[i]=p;
-                Low=Vector3.Min(Low,p);
-                High=Vector3.Max(High,p);
+                int j=model.faces[i]*3;
+                return new Vector3(v[j],v[j+1],v[j+2])*.001f;
+            }
+            Triangles=new (Vector3,Vector3,Vector3,Vector3)[count];
+            for (int i=0;i<count;i++)
+            {
+                int j=(first+i)*3;
+                var a=Vertex(j);
+                var b=Vertex(j+1);
+                var c=Vertex(j+2);
+                Triangles[i]=(a,b,c,Vector3.Cross(b-a,c-a).normalized);
+                Low=Vector3.Min(Low,Vector3.Min(a,Vector3.Min(b,c)));
+                High=Vector3.Max(High,Vector3.Max(a,Vector3.Max(b,c)));
             }
         }
     }
