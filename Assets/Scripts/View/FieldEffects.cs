@@ -1965,7 +1965,7 @@ namespace Siltline
                 {
                     if (!WallMark(field,shot,0,out var at,out var normal))
                     {
-                        if (shown) Cloud(point,Vector3.up*.3f,born,.7f,.08f,.35f,2.4f,new Color(.7f,.68f,.62f,.4f));
+                        Dirt(point,along,born,shown,shot.Side,shot.ImpactNormal,CoverMaterial.Stone);
                         return;
                     }
                     if (!shown) return;
@@ -2008,7 +2008,8 @@ namespace Siltline
                         if (InView(camera,at)) Breach(at,normal,born,size);
                         Blast(camera,at,born,size*.8f,reach,normal);
                     }
-                    else Blast(camera,point,born,size,reach);
+                    // A roof or narrow ledge can stop the round without room for a decal.
+                    else Blast(camera,point,born,size,reach,shot.ImpactNormal);
                     return;
                 default:
                     if (shot.Material==CoverMaterial.Metal && InView(camera,point))
@@ -2089,7 +2090,9 @@ namespace Siltline
             for (int k=0; k<chunks; ++k)
             {
                 bool brick=Noise()<.55f;
-                Clod(at+normal*.1f+Scatter()*.2f,normal*(1.5f+Noise()*3.5f)+Vector3.up*(1+Noise()*3)+Scatter()*1.2f,born,floor,
+                var chip=at+normal*.1f+Vector3.ProjectOnPlane(Scatter(),normal)*.2f;
+                var velocity=normal*(1.5f+Noise()*3.5f)+Vector3.up*(1+Noise()*3)+Scatter()*1.2f;
+                Clod(chip,Outward(velocity,normal),born,floor,
                     .06f+Noise()*.08f*(.5f+size),brick ? new Color(.52f,.26f,.18f,1) : new Color(.74f,.7f,.62f,1),.8f,tumble:true);
             }
             for (int k=0; k<3; ++k)
@@ -2128,7 +2131,7 @@ namespace Siltline
                 {
                     point+=face*.025f;
                     for (int k=0;k<3;k++)
-                        Clod(point,face*(1.6f+Noise()*1.8f)+Scatter()+Vector3.up,born,floor,
+                        Clod(point,Outward(face*(1.6f+Noise()*1.8f)+Scatter()+Vector3.up,face),born,floor,
                             .022f+Noise()*.035f,chip,tumble:true);
                 }
                 Cloud(point,Vector3.up+(face==Vector3.zero ? -along : face),born,stone ? .92f : .46f,.2f,.82f,2.6f,
@@ -2191,6 +2194,10 @@ namespace Siltline
             return Vector2.LerpUnclamped(turns[i&(TurnSteps-1)],turns[(i+1)&(TurnSteps-1)],step-i);
         }
 
+        // Keep the final throw on the incoming side, even after applying lift and scatter.
+        internal static Vector3 Outward(Vector3 velocity,Vector3 face) =>
+            velocity-face*(2*Mathf.Min(0,Vector3.Dot(velocity,face)));
+
         internal readonly struct Wave
         {
             public readonly Vector3 Center;
@@ -2198,6 +2205,7 @@ namespace Siltline
             public readonly float Born,Scale,Seed;
             internal readonly BurstMedium Medium;
             internal bool Loose => Medium is BurstMedium.Soil or BurstMedium.Powder;
+            internal Vector3 Vent => face==default ? Vector3.up : face;
 
             internal Wave(Vector3 at,float born,float scale,BurstMedium medium=BurstMedium.Wake,Vector3 face=default)
             {
@@ -2227,7 +2235,7 @@ namespace Siltline
                 var fan=new Vector3(direction.x*reach,.39f+.81f*lift,direction.y*reach);
                 // A facade vents into the street. Turn inward jets back out
                 // before the clods, glowing flecks and smoke part company.
-                return fan-face*(2*Mathf.Min(0,Vector3.Dot(fan,face)));
+                return Outward(fan,face);
             }
 
             internal float ColumnLife => Medium==BurstMedium.Wake ? 0 : 2.1f+3.7f*Scale;
@@ -2255,7 +2263,7 @@ namespace Siltline
                 float brake=1-rise;
                 var reach=fan*(low ? 2.91f : 2.21f);
                 reach.y=fan.y*Height*(low ? .48f : .93f);
-                return Center+reach*(Scale*(1-brake*brake*brake));
+                return Center+Outward(reach,face)*(Scale*(1-brake*brake*brake));
             }
 
             // Shallow fragments clear the braked spray before falling back.
@@ -2294,12 +2302,16 @@ namespace Siltline
             // stem and is carried away by the same wind as drifting smoke.
             internal Vector3 Head(Vector3 fan,float seconds,float rise)
             {
-                float roll=Mathf.SmoothStep(0,1,(seconds-.2f)/(.64f+.48f*fan.y));
+                float roll=Mathf.SmoothStep(0,1,(seconds-.2f)/(.64f+.48f*Mathf.Abs(fan.y)));
                 var outward=new Vector3(fan.x,0,fan.z);
                 var offset=outward*(.1f+rise*1.72f+3.5f*roll*(1-roll));
                 offset.y=.12f+fan.y*(Height*rise+roll*(1.15f-.76f*roll));
-                return Center+offset*Scale+Vector3.up*(seconds*.6f)+
+                var drift=offset*Scale+Vector3.up*(seconds*.6f)+
                     Wind*((seconds-rise/LiftRate)*(.78f+.51f*fan.y));
+                // Let the hot smoke slide under an overhang until it rolls free.
+                if (Medium==BurstMedium.Elevated && roll<1)
+                    drift-=face*((1-roll)*Mathf.Min(0,Vector3.Dot(drift,face)));
+                return Center+drift;
             }
         }
 
@@ -2452,7 +2464,7 @@ namespace Siltline
             wave.Column(seconds,out float rise,out float fade);
             bool powder=wave.Medium==BurstMedium.Powder;
             float size=wave.Scale;
-            var foot=wave.Center+Vector3.up*(.13f*size);
+            var foot=wave.Center+wave.Vent*(.13f*size);
             float flash=ImpactHeat(seconds);
             if (flash>0) BurstFlash(wave,foot,normal,right,Mathf.Max(pixel*3,wave.FlashRadius(rise)),flash);
             if (seconds==0) return;
@@ -2587,7 +2599,7 @@ namespace Siltline
             ref var column=ref Add(Kind.Column,center,normal,born,wave.ColumnLife,size,default);
             column.Medium=medium;
             // Loose soil throws more clumps than a hard surface sheds chips.
-            var source=center+Vector3.up*(.18f*size);
+            var source=center+wave.Vent*(.18f*size);
             float speed=Mathf.Sqrt(size);
             for (int k=0;k<(wave.Loose ? 18 : 6)*size;k++)
             {
@@ -2597,7 +2609,7 @@ namespace Siltline
                 var tint=ice ? new Color(.75f,.83f,.92f) : wave.Loose ?
                     Color.Lerp(new Color(.012f,.007f,.004f),new Color(.11f,.068f,.032f),Noise()) :
                     Color.Lerp(new Color(.013f,.009f,.006f),new Color(.12f,.096f,.078f),Variation(wave.Seed,k));
-                Clod(source,velocity+Scatter()*speed,born,floor,(.063f+Noise()*.103f)*speed,tint,.55f,true);
+                Clod(source,Outward(velocity+Scatter()*speed,face),born,floor,(.063f+Noise()*.103f)*speed,tint,.55f,true);
             }
             for (int k=0;k<16*size;k++)
             {
@@ -2607,7 +2619,7 @@ namespace Siltline
                 bool hot=k%3!=1;
                 var velocity=fan*(speed*(16+Noise()*21));
                 if (k%3!=0) velocity.y*=.52f;
-                Ember(source,velocity,born,.085f+Noise()*(hot ? .13f : .19f),9.8f,floor,
+                Ember(source,Outward(velocity,face),born,.085f+Noise()*(hot ? .13f : .19f),9.8f,floor,
                     hot ? .047f : .015f,hot ? new Color(7,3.45f,1.22f) : new Color(.032f,.021f,.012f));
             }
         }
@@ -3100,7 +3112,8 @@ namespace Siltline
                     }
                     else if (shot.StruckVehicle<0)
                     {
-                        var offset=shot.Strike==Strike.Wall ? shot.ImpactNormal*.6f : Vector3.up*.58f;
+                        var offset=shot.Strike==Strike.Wall || shot.Material!=CoverMaterial.None ?
+                            shot.ImpactNormal*.6f : Vector3.up*.58f;
                         Illuminate(camera,to+offset,BlastEnergy(ShellSize(shot),(tick-shot.LandingTick)*Skirmish.Step));
                     }
                 }
