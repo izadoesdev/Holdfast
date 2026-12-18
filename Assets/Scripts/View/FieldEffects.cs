@@ -1561,7 +1561,8 @@ namespace Siltline
                 var round=shells[i];
                 if (events.Launch(round.Tick) && ShowsTube(game,view,round)) Thump(camera,round);
                 if (events.Burst(round,view.RevealEnemies))
-                    Blast(camera,round.Landing,round.Explosion,round.Charge.Scale,round.Charge.PressureRadius);
+                    Blast(camera,round.Landing,round.Explosion,ShellSize(round),round.Charge.PressureRadius,
+                        hellfire:round.Charge==BlastCharge.Hellfire);
             }
         }
 
@@ -2015,6 +2016,8 @@ namespace Siltline
         }
 
         static float ShellSize(in Shot shot) => shot.Charge?.Scale ?? (shot.Weapon==Weapon.Cannon ? .7f : .5f);
+        internal static float ShellSize(in Shell shell) =>
+            shell.Charge==BlastCharge.Hellfire ? 1.6f*shell.Charge.Scale : shell.Charge.Scale;
 
         // A heavy round: high explosive on the ground, on people and on walls,
         // and on armour a piercing hit that leaves the vehicle smoking.
@@ -2593,7 +2596,14 @@ namespace Siltline
             }
         }
 
-        void Blast(Camera camera,Vector3 center,float born,float size,float reach,Vector3 face=default)
+        internal static bool LiftsDust(Battlefield map,Vector3 center,float floor,bool hellfire)
+        {
+            // A hit on a vehicle can sweep the street below it. Keep roofs between the blast and the ground.
+            return center.y<=floor+.6f || hellfire && center.y<floor+3 &&
+                map.ClearWalls(center,center.Ground().World(floor+.05f));
+        }
+
+        void Blast(Camera camera,Vector3 center,float born,float size,float reach,Vector3 face=default,bool hellfire=false)
         {
             bool water=InRiver(center);
             var spot=center.Ground();
@@ -2604,7 +2614,7 @@ namespace Siltline
                 powder=Scorch(spot,1.45f*size);
             }
             if (!InView(camera,center)) return;
-            var medium=water ? BurstMedium.Wake : face!=Vector3.zero || center.y>floor+.6f ? BurstMedium.Elevated :
+            var medium=water ? BurstMedium.Wake : face!=Vector3.zero || !LiftsDust(map,center,floor,hellfire) ? BurstMedium.Elevated :
                 map.Bridge(spot) ? BurstMedium.Hard : powder ? BurstMedium.Powder :
                 map.OnRoad(spot) ? BurstMedium.Hard : BurstMedium.Soil;
             var wave=Shockwave(center,born,size,medium,face);
@@ -2619,6 +2629,7 @@ namespace Siltline
                     Clod(surface,Spread()*(1.2f+Noise()*2)+Vector3.up*(3+Noise()*4)*size,born,.03f,.035f,new Color(.85f,.94f,1,.9f),.05f);
                 return;
             }
+            if (hellfire) FireBurst(camera,center+Vector3.up*(.25f*size),Vector3.up*3,born,size*.6f);
             if (center.y<floor+3) landscape.Stir(spot,born,Mathf.Min(6,size*6));
             // Sample the same support as the returning clods once at birth.
             // For a stationary column the launch direction is the surface normal.
@@ -3225,7 +3236,7 @@ namespace Siltline
                 }
                 float age=BurstAge(shell.Explosion,game.Ticks,tick);
                 if ((!shell.Burst && !view.RevealEnemies) || age<0 || age>=FlashLife) continue;
-                Illuminate(camera,shell.Landing+Vector3.up*.8f,BlastEnergy(shell.Charge.Scale,age));
+                Illuminate(camera,shell.Landing+Vector3.up*.8f,BlastEnergy(ShellSize(shell),age));
             }
         }
 

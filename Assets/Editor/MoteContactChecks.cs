@@ -81,6 +81,11 @@ namespace Siltline.Editor
             var pending=new Shell(Vector3.up,Vector3.zero,1,end-40,40,true,false,false);
             var visible=pending.Seen(true);
             var instant=new Shell(Vector3.zero,Vector3.zero,1,end,0,false,true,false);
+            var strike=new FieldEffects.Wave(instant.Landing,end,FieldEffects.ShellSize(instant),FieldEffects.BurstMedium.Hard);
+            var tank=new FieldEffects.Wave(instant.Landing,end,BlastCharge.Tank.Scale,FieldEffects.BurstMedium.Hard);
+            Check(strike.Sample(end+20,out _,out float sweep) && tank.Sample(end+20,out _,out float shellSweep) &&
+                sweep>shellSweep && strike.FlashRadius(0)>tank.FlashRadius(0) && FieldEffects.ShellSize(visible)==BlastCharge.Mortar.Scale,
+                "the Reaper lost its wider flash or dust front, or changed a mortar burst");
             var reported=new Grenade(Vector3.zero,Vector3.zero,0,end-Grenade.Fuse);
             static FieldEffects.FrameEvents Between(int previous,float from,int now,float to) =>
                 new(previous,previous+from,now,now+to);
@@ -585,7 +590,12 @@ namespace Siltline.Editor
             float Skim() => FieldEffects.RicochetFlight(map,face-Vector3.right,Vector3.right*50,.04f);
             Check(Skim()==.04f,"an empty wall shortened a reflected streak");
             Check(dust.DustReaches(map,face+Vector3.right),"empty sandbags stopped the ground wave");
+            float floor=map.ImpactFloor(at);
+            var truck=at.World(floor+2.4f);
+            Check(FieldEffects.LiftsDust(map,truck,floor,true) && !FieldEffects.LiftsDust(map,truck,floor,false) &&
+                !FieldEffects.LiftsDust(map,truck+Vector3.up*4,floor,true),"vehicle strike and high airburst displaced the same dust");
             map.Fence(Works.Sandbags,at-Vector2.up,at+Vector2.up);
+            Check(!FieldEffects.LiftsDust(map,truck,floor,true),"the strike swept dust through solid cover");
             scene.Sync(map);
             Check(Mathf.Abs(Skim()*50-1)<.002f,"a reflected streak missed the near face of completed sandbags");
             Check(scene.Near(at,true,1).Radius>0 && scene.Near(at,false,1).Radius==0,
