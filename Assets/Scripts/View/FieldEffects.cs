@@ -2596,17 +2596,16 @@ namespace Siltline
                 var lip=NextScar(default,previous.soil,previous.lip,next.lip,next.soil);
                 scarTint[lip]=previous.bowl;
                 scarTint[lip+3]=next.bowl;
-                scarTint[lip+1]=previous.tint;
-                scarTint[lip+2]=next.tint;
                 var outer=NextScar(default,previous.lip,previous.tip,next.tip,next.lip);
-                scarTint[outer]=previous.back;
+                // Both slopes meet on the same lit ridge. Fade across the road grain.
+                scarTint[lip+1]=scarTint[outer]=previous.tint;
+                scarTint[lip+2]=scarTint[outer+3]=next.tint;
                 scarTint[outer+1]=scarTint[outer+2]=new Color32(Soot.r,Soot.g,Soot.b,0);
-                scarTint[outer+3]=next.back;
                 if ((i&1)==0)
                 {
-                    var drop=Vector2.Lerp(previous.lip.Ground(),previous.tip.Ground(),.46f+.5f*Variation(angle,i+9));
-                    var radial=(drop-spot).normalized*(radius*(.06f+.11f*Variation(angle,i+4)));
-                    var side=new Vector2(-radial.y,radial.x)*.46f;
+                    var drop=Vector2.Lerp(previous.lip.Ground(),previous.tip.Ground(),.22f+.76f*Variation(angle,i+9));
+                    var radial=(drop-spot).normalized*(radius*(.025f+.064f*Variation(angle,i+4)));
+                    var side=new Vector2(-radial.y,radial.x)*(.23f+.54f*Variation(angle,i+24));
                     int chip=NextScar(default,GroundPoint(map,drop-radial),GroundPoint(map,drop+side),
                         GroundPoint(map,drop+radial*.67f),GroundPoint(map,drop-side*.6f));
                     scarTint[chip]=scarTint[chip+1]=Soot;
@@ -2616,7 +2615,7 @@ namespace Siltline
             }
             return powder;
 
-            (Vector3 soil,Vector3 lip,Vector3 tip,Color32 bowl,Color32 tint,Color32 back) Edge(int i)
+            (Vector3 soil,Vector3 lip,Vector3 tip,Color32 bowl,Color32 tint) Edge(int i)
             {
                 // The long fallout streaks start outside a compact bowl.
                 var ray=Turn(angle+i*(2*Mathf.PI/sectors));
@@ -2627,13 +2626,12 @@ namespace Siltline
                 var soil=GroundPoint(map,spot+ray*(radius*bowl));
                 var lip=GroundPoint(map,spot+ray*(radius*edge));
                 var tip=GroundPoint(map,spot+ray*(radius*(edge+(hard ? .49f : .67f)*reach*reach)));
-                var gritTint=hard || powder ? new Color32(105,87,66,193) : new Color32(101,58,27,191);
+                var gritTint=hard || powder ? new Color32(59,41,25,105) : new Color32(63,33,15,119);
                 float facing=Vector2.Dot(ray,Landscape.LightRay.Ground());
                 float light=(.44f+.56f*grit)*Landscape.DaylightFactor;
                 var inside=Color32.Lerp(ScorchCore,gritTint,light*(.16f+.16f*facing));
                 var rim=Color32.Lerp(Soot,gritTint,light*(.54f+.55f*facing));
-                var back=Color32.Lerp(Soot,gritTint,light*(.42f-.4f*facing));
-                return (soil,lip,tip,inside,rim,back);
+                return (soil,lip,tip,inside,rim);
             }
         }
 

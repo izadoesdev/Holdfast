@@ -296,9 +296,14 @@ namespace Siltline
 
                     // Advance under nested local menus as the shared LAN clock would.
                     phase="outcome";
-                    game.Rival.Sites[0].Lost=true;
-                    game.Rival.Sites[0].Capture=1;
+                    if (mode==BattleMode.Holdout) game.StageLastEvacuation();
+                    else
+                    {
+                        game.Rival.Sites[0].Lost=true;
+                        game.Rival.Sites[0].Capture=1;
+                    }
                     for (int i=0;i<20 && game.Winner==0;i++) game.Tick();
+                    Check(game.Winner==1,$"{mode} failed to settle under Options ({game.Result}, {game.Evacuated} groups home)");
                     Input();
                     yield return null;
                     Frame(Panel.Report);
