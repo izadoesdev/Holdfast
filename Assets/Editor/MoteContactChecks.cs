@@ -438,8 +438,11 @@ namespace Siltline.Editor
                   Mathf.Abs(settled.y-1.55f)<.001f,"bounce lost lift, friction, or radius");
             Check(Dry(dry.Stop+1)==settled && Dry((dry.Hit+dry.Stop)*.5f)==midpoint &&
                   Dry(.1f)==start+speed*.1f-Vector3.up*(.005f*g),"settled chip moved or rewinding changed the arc");
+            Check(!dry.Settled(dry.Hit,out _) && dry.Settled(dry.Stop,out var markAt) && markAt==settled &&
+                  dry.Settled(dry.Stop+1,out var skipped) && skipped==markAt,
+                  "fragment left a mark before its last bounce or away from its landing");
             var shortFlight=Drop(start,speed,.08f);
-            Check(float.IsPositiveInfinity(shortFlight.Hit) && shortFlight.Normal==Vector3.up,
+            Check(float.IsPositiveInfinity(shortFlight.Hit) && shortFlight.Normal==Vector3.up && !shortFlight.Settled(1,out _),
                 "a short spark hit or tilted toward a surface after expiry");
 
             var metal=new FieldEffects.TumblingPiece(map,surface,start,speed,.64f);

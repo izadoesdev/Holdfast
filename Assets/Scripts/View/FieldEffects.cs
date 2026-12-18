@@ -108,6 +108,7 @@ namespace Siltline
             public Kind Kind;
             public byte Turn;
             public BurstMedium Medium;
+            public bool LeaveChip;
         }
 
         readonly LandingSurface impactSurface=new();
@@ -1644,6 +1645,8 @@ namespace Siltline
             m.Fall=9.8f;
             Land(ref m,floor,size*.56f,lifetime);
             m.Life=Mathf.Min(lifetime,m.Land+(m.Bounce.Wet ? 0 : rest));
+            // Keep a scattering of the heavier pieces in the existing decal ring.
+            m.LeaveChip=tumble && size>=.12f && (m.Turn&1)==0;
         }
 
         // A spark or fragment, drawn as the streak it leaves in `trail` seconds.
@@ -1718,6 +1721,12 @@ namespace Siltline
             {
                 if (age>=Stop) return rest;
                 return age<Hit ? Arc(at,velocity,fall,age) : Arc(Contact,rebound,fall,age-Hit);
+            }
+
+            internal bool Settled(float age,out Vector3 point)
+            {
+                point=rest;
+                return !Wet && age>=Stop;
             }
 
             static Vector3 Arc(Vector3 at,Vector3 velocity,float fall,float t)
@@ -2600,8 +2609,7 @@ namespace Siltline
             for (int i=1;i<=sectors;i++)
             {
                 var next=Edge(i%sectors);
-                // Two sectors share a centre vertex. Use the freed quad for
-                // a broken ridge of stone thrown beyond the scorched lip.
+                // Two sectors share a centre vertex.
                 if ((i&1)==0)
                 {
                     int inner=NextScar(default,centre,pair.soil,previous.soil,next.soil);
@@ -2619,16 +2627,6 @@ namespace Siltline
                 scarTint[lip+1]=scarTint[outer]=previous.tint;
                 scarTint[lip+2]=scarTint[outer+3]=next.tint;
                 scarTint[outer+1]=scarTint[outer+2]=new Color32(Soot.r,Soot.g,Soot.b,0);
-                if ((i&1)==0)
-                {
-                    var drop=Vector2.Lerp(previous.lip.Ground(),previous.tip.Ground(),.22f+.76f*Variation(angle,i+9));
-                    var radial=(drop-spot).normalized*(radius*(.025f+.064f*Variation(angle,i+4)));
-                    var side=new Vector2(-radial.y,radial.x)*(.23f+.54f*Variation(angle,i+24));
-                    int chip=NextScar(default,GroundPoint(map,drop-radial),GroundPoint(map,drop+side),
-                        GroundPoint(map,drop+radial*.67f),GroundPoint(map,drop-side*.6f));
-                    scarTint[chip]=scarTint[chip+1]=Soot;
-                    scarTint[chip+2]=scarTint[chip+3]=previous.tint;
-                }
                 previous=next;
             }
             return powder;
@@ -2655,6 +2653,18 @@ namespace Siltline
 
         internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => GroundPoint(map,at,map.CutWeight(at));
         static Vector3 GroundPoint(Battlefield map,Vector2 at,float cut) => at.World(map.ImpactFloor(at,cut)+.05f);
+
+        void SettledChip(in Mote m,Vector2 at)
+        {
+            var along=m.Velocity.Ground().normalized*m.Size;
+            var side=Vector2.Perpendicular(along);
+            if (Vector2.Dot(side,Landscape.LightRay.Ground())>0) side=-side;
+            float split=Variation(m.Turn,3);
+            int chip=NextScar(default,GroundPoint(map,at-along-side*.19f),GroundPoint(map,at+along*.52f-side*.58f),
+                GroundPoint(map,at+along*.8f+side*.34f),GroundPoint(map,at-along*split+side*(.38f+.35f*split)));
+            scarTint[chip]=scarTint[chip+1]=Soot;
+            scarTint[chip+2]=scarTint[chip+3]=Color32.Lerp(m.Tint,new Color32(77,54,34,178),Landscape.DaylightFactor*.55f);
+        }
 
         // Do not extrapolate past a miss. Reserve room for the entire irregular
         // rim (up to 1.25 times the nominal radius) on the same piece of wall.
@@ -2816,6 +2826,12 @@ namespace Siltline
                 ref var m=ref motes[i<0 ? i+MoteCount : i];
                 if (m.Life<=0) continue;
                 float age=(tick-m.Born)*Skirmish.Step;
+                // Settle once, even when a fast-forward skips the final bounce.
+                if (m.LeaveChip && m.Bounce.Settled(age,out var rest))
+                {
+                    SettledChip(m,rest.Ground());
+                    m.LeaveChip=false;
+                }
                 if (m.Kind==Kind.Drop && age>=m.Land)
                 {
                     if (!m.Bounce.Wet)
