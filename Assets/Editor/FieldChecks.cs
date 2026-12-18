@@ -1522,7 +1522,16 @@ namespace Siltline.Editor
             Advance(equal,35);
             int sustained=Hits(a)+Hits(b);
             Require(opening<a.People.Length && (sustained-opening)*2>=a.People.Length,$"equal sections: {opening} wounds at 5s, {sustained} at 40s");
-            var close=Encounter(18,out _,out var defenders);
+            // Let both squads identify the cluster before the opening burst
+            // can pin or kill every thrower. The combat loop chooses the throw.
+            Skirmish GrenadeEncounter(bool excavate,out Section targets)
+            {
+                var game=Encounter(18,out var attackers,out targets,excavate);
+                foreach (var p in attackers.People) p.NextRound=100;
+                foreach (var p in targets.People) p.NextRound=100;
+                return game;
+            }
+            var close=GrenadeEncounter(true,out var defenders);
             bool thrown=false,offCenter=false;
             int last=-1;
             for (int i=0;i<240;i++)
@@ -1549,7 +1558,7 @@ namespace Siltline.Editor
             bool reacted=packed.People.Any(p=>p.DiveUntil>warning.Ticks || p.FlinchTick==warning.Ticks);
             // A packed trench can have no safe landing. Exercise the full
             // dive separately where neither shoulder is against a wall.
-            var clear=Encounter(18,out _,out var outside,false);
+            var clear=GrenadeEncounter(false,out var outside);
             bool dived=false;
             for (int i=0;i<240 && !dived;i++)
             {
