@@ -365,6 +365,7 @@ namespace Siltline.Editor
             Composition(vale);
             string camera=Camera(vale);
             Opening(vale);
+            Economy(vale);
             Orders(vale);
             Clearing();
             DrawnTrench(vale);
@@ -939,10 +940,11 @@ namespace Siltline.Editor
                         Require(game.FriendlyMotion(g,m,1).Position==positions[index++],"uncommanded movement");
                 }
                 if(i==299) Require(game.Personnel==0,"freight credited before unloading");
-                if(i==300) Require(game.Supplies==190 && game.Personnel==DeliverySchedule.FirstRecruits,"first arrival");
+                if(i==300) Require(game.Supplies==100+DeliverySchedule.Stores && game.Personnel==DeliverySchedule.FirstRecruits,"first arrival");
             }
             int available=DeliverySchedule.FirstRecruits+DeliverySchedule.Recruits;
-            Require(game.Personnel==available && game.Supplies==280,"next arrival");
+            int opening=100+2*DeliverySchedule.Stores;
+            Require(game.Personnel==available && game.Supplies==opening,"next arrival");
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
                 var check=game.CheckRecruit(game.Company,role,false,null,out _);
@@ -953,16 +955,16 @@ namespace Siltline.Editor
                     Require(!check.Success && game.Enqueue(role)==check.Error &&
                         (!offered || check.Missing==MissingResource.Supplies),"opening roster gate: "+role);
             }
-            Require(game.Company.Queue.Count==0 && game.Company.Reserved==0 && game.Personnel==available && game.Supplies==280,
+            Require(game.Company.Queue.Count==0 && game.Company.Reserved==0 && game.Personnel==available && game.Supplies==opening,
                 "refused unit reserved space or spent resources");
             var housing=Blueprint.Of(Works.Bunkhouse);
             int slots=game.Slots;
             var site=ClearSite(game,housing.Type,vale.home+new Vector2(-4,26));
             Require(game.Commission(housing.Type,site,site)==null,"bunkhouse order");
-            Require(game.Supplies==280-housing.Cost && game.Personnel==available-housing.Staff,"bunkhouse price");
+            Require(game.Supplies==opening-housing.Cost && game.Personnel==available-housing.Staff,"bunkhouse price");
             for (int t=0;t<20*120 && game.Producer(housing.Type)==null;t++) game.Tick();
-            Require(game.Producer(housing.Type)!=null && game.Slots==slots+2,"bunkhouse never opened");
-            Require(game.Groups.All(g=>!g.ActiveOrder && g.Issued==0),"construction dispatched a starting unit");
+            Require(game.Producer(housing.Type)!=null && game.Slots==slots+housing.Slots,"bunkhouse never opened");
+            Require(game.Groups.All(g=>g.Role==Role.Mole || !g.ActiveOrder && g.Issued==0),"construction dispatched a squad or supply truck");
             float supplies=game.Supplies;
             int people=game.Personnel;
             int lineCost=game.Company.UnitCost(Role.Line);
@@ -1003,6 +1005,51 @@ namespace Siltline.Editor
             }
             int personnel=game.Personnel;
             Require(game.Deploy(Role.Medic,out _)!=null && game.Personnel==personnel,"over-cap purchase");
+        }
+
+        // Same income on both roads. One player recruits every delivery, the other saves up.
+        static string Economy(Vale vale)
+        {
+            Role[] orders={Role.Line,Role.AntiArmor,Role.Medic,Role.Mortar,Role.Sniper,Role.Hauler,Role.Drone,Role.IFV};
+            var results=new List<string>();
+            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            {
+                var game=new Skirmish(vale,new MatchRules(BattleMode.Conquest,versus:true,alderFaction:faction));
+                var buyer=game.Company;
+                var saver=game.Rival;
+                int opening=buyer.Count;
+                float parked=0;
+                for (int i=0;i<orders.Length;i++)
+                {
+                    int seconds=i==0 ? DeliverySchedule.First : DeliverySchedule.Period;
+                    if (i==3)
+                    {
+                        Require(saver.Personnel==DeliverySchedule.Reserve && saver.NextRecruits==0,
+                            "idle army kept accumulating recruits");
+                        Advance(game,seconds-1);
+                        seconds=1;
+                        Require(saver.Inbound.State==Freight.Unloading && game.OrderUnit(saver,Role.Sniper)==null,
+                            "could not recruit during unloading");
+                        parked=saver.Supplies;
+                        Require(saver.NextRecruits==0 && saver.NextSupplies==180,"spending repacked a truck in transit");
+                    }
+                    Advance(game,seconds);
+                    if (i==3)
+                        Require(saver.Supplies==parked+180 && saver.NextRecruits==2 && saver.NextSupplies==140,
+                            "a two-person order should leave one spare seat on the following truck");
+                    if (i==4)
+                        Require(saver.Personnel==DeliverySchedule.Reserve && saver.Supplies==parked+320,
+                            "partial load did not refill the reserve");
+                    string error=game.OrderUnit(buyer,orders[i]);
+                    Require(error==null,$"{faction} could not order {orders[i]} at {game.Ticks/20}s: {error}");
+                }
+                Advance(game,Skirmish.Duration(orders[^1]));
+                Require(buyer.Count==opening+orders.Length && buyer.Reserved==0 && buyer.Queue.Count==0,
+                    $"{faction} mustered {buyer.Count-opening} of {orders.Length} with {buyer.Slots} slots");
+                Require(saver.Personnel==DeliverySchedule.Reserve && saver.NextRecruits==0,"idle recruits kept growing");
+                results.Add($"{faction} {buyer.Count}/{buyer.Slots}, {buyer.Supplies} supplies, {buyer.Personnel} people");
+            }
+            return string.Join(" / ",results);
         }
 
         // Open ground for a building near a point, the way a player would pick it.
@@ -4402,11 +4449,11 @@ namespace Siltline.Editor
                 g.StageCheck(1,Role.Line,house.Door);
                 var plan=Blueprint.Of(type);
                 int slots=g.Slots;
-                Require(g.Adapt(house,type)==null && g.Supplies==190-plan.ConversionCost && g.Personnel==DeliverySchedule.FirstRecruits-1,"conversion price");
+                Require(g.Adapt(house,type)==null && g.Supplies==100+DeliverySchedule.Stores-plan.ConversionCost && g.Personnel==DeliverySchedule.FirstRecruits-1,"conversion price");
                 Require(g.Adapt(house,type)!=null && g.FortifyError(house)!=null,"simultaneous work on same shell");
                 g.Cancel(g.WorksInProgress[0]);
                 Advance(g,3);
-                Require(g.Personnel==DeliverySchedule.FirstRecruits && g.Supplies==190 && house.Service==null,"conversion refund");
+                Require(g.Personnel==DeliverySchedule.FirstRecruits && g.Supplies==100+DeliverySchedule.Stores && house.Service==null,"conversion refund");
                 Require(g.Adapt(house,type)==null && house.Service==null,"conversion must take time");
                 var job=g.WorksInProgress[0];
                 for (int t=0;t<90*Production.TicksPerSecond && job.Done==0;t++) g.Tick();
@@ -4691,7 +4738,7 @@ namespace Siltline.Editor
             var f=game.Company;
             int slots=f.Slots;
             var housing=game.Prebuild(Works.Bunkhouse);
-            Require(housing!=null && f.Slots==slots+2,"missing bunkhouse capacity");
+            Require(housing!=null && f.Slots==slots+f.SiteSlots(Works.Bunkhouse),"missing bunkhouse capacity");
             f.Supplies=500;
             f.Personnel=Profile.Roster[(int)Role.Sniper].Personnel+Profile.Roster[(int)Role.Line].Personnel;
             var away=(housing.Position-game.Map.Yard).normalized;
@@ -4704,7 +4751,7 @@ namespace Siltline.Editor
             Require(housing.Lost && game.Winner==0,$"bunkhouse not taken: capture {housing.Capture:P0}, {near} company people within 17 m");
             Require(f.Slots==slots && game.Enqueue(Role.Sniper)==null && game.Enqueue(Role.Line)==null,
                 "lost housing kept its slots or blocked the FOB");
-            Require(game.Prebuild(Works.Bunkhouse)!=null && f.Slots==slots+2,"new housing did not restore capacity");
+            Require(game.Prebuild(Works.Bunkhouse)!=null && f.Slots==slots+f.SiteSlots(Works.Bunkhouse),"new housing did not restore capacity");
             return "bunkhouse capacity lost and restored";
         }
 

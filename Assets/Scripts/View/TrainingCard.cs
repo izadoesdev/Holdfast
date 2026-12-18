@@ -18,9 +18,9 @@ namespace Siltline
             var check=quote.result;
             if (check.Shortage)
             {
-                int gain=check.Missing==MissingResource.Personnel?Game.Own.NextRecruits:DeliverySchedule.Stores;
+                int gain=check.Missing==MissingResource.Personnel?Game.Own.NextRecruits:Game.Own.NextSupplies;
                 string arrival=Game.Sites[0].Lost?"Retake main FOB":play.Paused?"Space to resume":
-                    DeliveryTiming.hold ?? Join(Phrase("+{0} in ",gain),Minutes(Game.Inbound.Remaining));
+                    DeliveryTiming.hold ?? (gain==0 ? "Recruits on the following truck" : Join(Phrase("+{0} in ",gain),Minutes(Game.Inbound.Remaining)));
                 return Join(check.Error," · ",arrival);
             }
             if (!check.Success) return check.Error;

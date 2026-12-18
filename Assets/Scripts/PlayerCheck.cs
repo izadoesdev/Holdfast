@@ -326,7 +326,7 @@ namespace Siltline
                 for (int i=0;i<12;i++) yield return null;
                 var loaded=field.Game.Map.Layout;
                 int capacity=field.Game.Slots;
-                Require(loaded.Id==District.RedSalt && field.Game.Towns.Count==5 && capacity-field.Game.OpeningCount==5
+                Require(loaded.Id==District.RedSalt && field.Game.Towns.Count==5 && capacity-field.Game.OpeningCount==8
                     ? null : $"{loaded.Id}, {field.Game.Towns.Count} towns, {field.Game.OpeningCount}/{capacity} units at deployment");
                 CheckOpening(field);
                 Save(lens,target,"RedSaltOpening");

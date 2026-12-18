@@ -797,7 +797,7 @@ namespace Siltline
 
         string PeopleCount(int count) => count==1 ? "1 person" : Phrase("{0} people",count);
 
-        string OrderCost(int cost,int staff) => Join(Phrase("{0} supplies · ",cost),PeopleCount(staff));
+        string OrderCost(int cost,int staff) => staff==0 ? Phrase("{0} supplies",cost) : Join(Phrase("{0} supplies · ",cost),PeopleCount(staff));
 
         void SupplyButton(Rect r,SupplyChoice choice,bool primary)
         {
@@ -891,7 +891,7 @@ namespace Siltline
                 else if (!roster && destination.Site==Game.Sites[0] && line==null)
                 {
                     var inbound=Game.Inbound;
-                    Text(OrderCost(DeliverySchedule.Stores,Game.Own.NextRecruits),
+                    Text(OrderCost(Game.Own.NextSupplies,Game.Own.NextRecruits),
                         x+5,y+14,16,paper,Type.Heavy,max:width-90);
                     Code(DeliveryTiming.clock,r.xMax-5,y+14,amber,16,Align.Right);
                     Block(x+5,y+29,width-10,3,steel);

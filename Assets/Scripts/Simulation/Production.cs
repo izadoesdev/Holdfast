@@ -155,7 +155,7 @@ namespace Siltline
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 
-        internal static int TruckPrice(Force f) => 150+(f.Inbound.Fleet-1)*75;
+        internal static int TruckPrice(Force f) => 120+(f.Inbound.Fleet-1)*60;
         public int FleetPrice => TruckPrice(Own);
         public string FleetError() => CheckRecruit(Own,Role.Hauler,true,null,out _).Error;
         public string RecruitError(Role role,Site post=null) => CheckRecruit(Own,role,false,post,out _).Error;

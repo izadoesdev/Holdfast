@@ -479,7 +479,7 @@ namespace Siltline
                 "Work pauses if the excavator leaves. Recruit one under Vehicles."),
             ("Recruiting",Insignia(Role.Line),Picture(Role.Line),"Choose your first orders",
                 "Your faction's full roster is available from the start.",
-                "Units cost more. Check supplies and people on each card.",
+                $"At {DeliverySchedule.Reserve} spare people, trucks bring extra supplies instead.",
                 "Hover over Delivery to see what the next convoy brings."),
             ("Updates",46,Art(Works.Relay).picture,"Smaller downloads",
                 "The game reuses matching data from your installed copy.",
@@ -1384,7 +1384,7 @@ namespace Siltline
 
             ("Build and recruit",new[] {
                 ("Z","Build / cycle Base and Defence"),
-                ("Z then 3","Bunkhouse for two more slots"),
+                ("Z then 3",$"Bunkhouse for {Blueprint.Of(Works.Bunkhouse).Slots} more slots"),
                 ("R","Recruit / cycle tabs / close"),
                 ("1-9 / 0","Choose a card by its number"),
                 ("Right-click","Cancel matching recruit order"),

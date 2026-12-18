@@ -180,7 +180,7 @@ namespace Siltline
             if (home)
             {
                 var (hold,clock)=DeliveryTiming;
-                Line("NEXT LOAD",Join("+",OrderCost(DeliverySchedule.Stores,Game.Own.NextRecruits),
+                Line("NEXT LOAD",Join("+",OrderCost(Game.Own.NextSupplies,Game.Own.NextRecruits),
                     hold==null?Join("    ",clock):null),83);
                 Paint(bar,steel);
                 Block(x,bar.y,bar.width*inbound.CycleProgress,bar.height,paper);

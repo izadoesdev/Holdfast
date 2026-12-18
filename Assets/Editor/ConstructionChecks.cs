@@ -155,11 +155,11 @@ namespace Siltline.Editor
                 "losing ground did not pause the conversion");
             balance=force.Supplies;
             staff=force.Personnel;
-            int arrivals=force.Inbound.Deliveries, recruits=force.NextRecruits;
+            int arrivals=force.Inbound.Deliveries, recruits=force.NextRecruits, supplies=force.NextSupplies;
             for (int i=0;i<30*Production.TicksPerSecond;i++) game.Tick();
             if (force.Inbound.Deliveries>arrivals)
             {
-                balance+=DeliverySchedule.Stores;
+                balance+=supplies;
                 staff+=recruits;
             }
             Require(force.Works.Count==0 && house.Service==null && force.Personnel==staff+1 &&

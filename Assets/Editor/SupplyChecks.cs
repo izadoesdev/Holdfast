@@ -1050,9 +1050,15 @@ namespace Siltline.Editor
             var fob=game.Prebuild(Works.ForwardBase);
             Require(fob!=null,"No room for a forward base");
             float opening=game.Supplies;
-            float FreightIncome() => game.Supplies-opening-game.Inbound.Deliveries*DeliverySchedule.Stores;
+            void Tick()
+            {
+                int trips=game.Inbound.Deliveries, supplies=game.Company.NextSupplies;
+                game.Tick();
+                if (game.Inbound.Deliveries>trips) opening+=supplies;
+            }
+            float FreightIncome() => game.Supplies-opening;
             fob.Target=0;
-            for (int t=0;t<DeliverySchedule.First*Production.TicksPerSecond && fob.Run.State!=Freight.Outbound;t++) game.Tick();
+            for (int t=0;t<DeliverySchedule.First*Production.TicksPerSecond && fob.Run.State!=Freight.Outbound;t++) Tick();
             Require(fob.Run.State==Freight.Outbound && fob.Run.Cargo==0,"No empty opening trip");
             var driver=game.Sections(1)[2];
             driver.Reserve=0;
@@ -1063,11 +1069,11 @@ namespace Siltline.Editor
             game.CancelSupply(game.Groups[2]);
             driver.Reserve=driver.Capacity;
             fob.Target=0;
-            for (int t=game.Ticks;t<90*Production.TicksPerSecond;t++) game.Tick();
+            for (int t=game.Ticks;t<90*Production.TicksPerSecond;t++) Tick();
             Require(fob.Run.Linked && fob.Run.Idle && FreightIncome()==0,
                 "Opening an empty supply road must establish the link without earning supplies");
             fob.Target=29;
-            Advance(game,1);
+            for (int t=0;t<Production.TicksPerSecond;t++) Tick();
             Require(fob.Run.Idle && fob.Run.Cargo==0 && fob.Ammo==0,
                 "A linked road dispatched below the minimum load");
             fob.Target=Skirmish.Load/2;
@@ -1078,7 +1084,7 @@ namespace Siltline.Editor
             string trace="";
             for (int i=0;i<90*Production.TicksPerSecond;i++)
             {
-                game.Tick();
+                Tick();
                 if (i%200==0) trace+=$" [{i/20}s {run.State} {run.Position} facing {run.Facing} next {run.RoadTarget} bay {run.Bay} "+
                     $"still {run.Driver.Still} behind {run.Driver.Behind?.At} walker {run.Driver.HeldBy?.Position} cargo {run.Cargo} {run.Reason}]";
                 if (deliveredAt<0 && fob.Ammo>0) deliveredAt=game.Ticks;

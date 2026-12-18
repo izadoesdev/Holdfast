@@ -295,7 +295,7 @@ namespace Siltline
                 foreach (int serial in f.Serials) Add(serial);
                 Add(f.DeploymentBase); Add(f.HasRally);
                 if (f.HasRally) Add(f.Rally);
-                Add(f.Inbound.Fleet); Add(f.Inbound.Deliveries); Add(f.Inbound.UnloadLeft); Add((int)f.Inbound.State);
+                Add(f.Inbound.Fleet); Add(f.Inbound.Deliveries); Add(f.Inbound.UnloadLeft); Add((int)f.Inbound.State); Add(f.NextRecruits);
 
                 Add(f.Queue.Count);
                 foreach (var job in f.Queue)

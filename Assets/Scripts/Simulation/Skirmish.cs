@@ -913,7 +913,7 @@ namespace Siltline
                     Mix(f.Air.Contact); Mix(f.Air.Impact); Real(f.Air.Station.x); Real(f.Air.Station.y);
                 }
                 Real(f.Supplies); Mix(f.Personnel); Mix(f.Count); Mix(f.Works.Count); Mix(f.Sites.Count);
-                Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining);
+                Mix(f.Reserved); Mix(f.Inbound.Deliveries); Mix(f.Inbound.Fleet); Mix(f.Inbound.Remaining); Mix(f.NextRecruits);
                 Mix(f.DeploymentBase);
                 foreach (var job in f.Queue)
                 {

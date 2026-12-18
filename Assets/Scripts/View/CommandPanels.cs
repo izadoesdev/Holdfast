@@ -466,18 +466,16 @@ namespace Siltline
                 }
                 Text(value,left,y+21,20,tint,Type.Heavy,max:right-left);
             }
-            string incoming=PeopleCount(f.NextRecruits);
-            string load=Join(Phrase("Next delivery brings {0} supplies and ",DeliverySchedule.Stores),
-                incoming,Phrase(" / Then every {0}s",Game.Inbound.Interval));
+            string load=Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
+                Phrase(" / Then every {0}s",Game.Inbound.Interval));
             Stock(0,105,"SUPPLIES",Number((int)Game.Supplies),11,white,load,
                 Action.MapLayer,"Supply map",(int)MapLayer.Supply);
             Stock(105,94,"PEOPLE",Number(Game.Personnel),12,white,
-                Join("Next delivery brings ",incoming,
-                    Phrase(" / Standard load {0}",DeliverySchedule.Recruits)," / Shared by buildings, units and replacements"),
+                Join(load,Phrase(" / At {0} people in reserve, trucks bring supplies only",DeliverySchedule.Reserve)),
                 Action.Recruit,"Recruit");
             Stock(199,74,"SLOTS",Pair(used,Game.Slots),-1,used>=Game.Slots?accent:white,
                 Join(Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
-                    Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)),
+                    used>=Game.Slots ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)),
                 play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,"Units");
             var (hold,clock)=DeliveryTiming;
             Stock(273,101,"DELIVERY",clock,-1,hold==null?white:accent,
@@ -800,7 +798,7 @@ namespace Siltline
             string purpose=type switch
             {
                 Works.ForwardBase=>Phrase("Dispatch units · +{0} unit slots",slots),
-                Works.Outpost=>"Staff a trench ring from a base",
+                Works.Outpost=>Phrase("Staff a trench ring · +{0} slot",slots),
                 Works.Bunkhouse=>Phrase("+{0} unit slots",slots),
                 Works.Clinic=>"Treat nearby casualties",
                 Works.Trench=>"Dig cover for infantry",

@@ -7,10 +7,14 @@ namespace Siltline
     // from the edge to the yard is kept clear. The clock runs from the start.
     public sealed class DeliverySchedule
     {
-        public const int First = 15, Period = 45, Stores = 90, Recruits = 3;
-        // The first truck can staff one squad. Every later load is shared by
-        // new units, replacement soldiers and the buildings the side opens.
+        public const int First = 15, Period = 45, Stores = 120, Recruits = 3, StoresPerSeat = 20;
         public static int FirstRecruits => Profile.Roster[(int)Role.Line].Personnel;
+        public static int Reserve => 2*FirstRecruits;
+        // Pack supplies into spare seats. Spending or refunds cannot change a truck already on the road.
+        int tripRecruits;
+        internal int RecruitsDue(int personnel) => Visible && Loaded ? tripRecruits :
+            Deliveries==0 ? FirstRecruits : Mathf.Clamp(Reserve-personnel,0,Recruits);
+        internal static int SuppliesFor(int recruits) => Stores+Mathf.Max(0,Recruits-recruits)*StoresPerSeat;
         // Allow four more seconds on either leg for the road beyond the
         // boundary. Even the shortest fleet cycle leaves the lane empty.
         internal const int TravelTicks = VehicleLibrary.DeliveryTravelTicks, UnloadTicks = VehicleLibrary.DeliveryUnloadTicks;
@@ -97,7 +101,7 @@ namespace Siltline
 
         public bool Advance() => Advance(null);
 
-        internal bool Advance(Skirmish game,bool offline=false)
+        internal bool Advance(Skirmish game,bool offline=false,int personnel=0)
         {
             Previous=Position;
             int left=Due-(tick+1), since=tick+1-last;
@@ -119,7 +123,11 @@ namespace Siltline
                 due+=Interval*20;
             }
             Position=next;
-            if (visible && !Visible) tripTruck=Truck;
+            if (visible && !Visible)
+            {
+                tripTruck=Truck;
+                tripRecruits=RecruitsDue(personnel);
+            }
             Visible=visible;
             Loaded=!leaving && left>0;
             State=leaving ? Freight.Homebound : !visible ? Freight.Loading :
@@ -198,7 +206,8 @@ namespace Siltline
             (type==Siltline.Works.Depot && Faction==Faction.Union ? 1 : 0);
 
         public int UnitCost(Role role) => Profile.Roster[(int)role].Cost;
-        public int NextRecruits => Inbound.Deliveries==0 ? DeliverySchedule.FirstRecruits : DeliverySchedule.Recruits;
+        public int NextRecruits => Inbound.RecruitsDue(Personnel);
+        public int NextSupplies => DeliverySchedule.SuppliesFor(NextRecruits);
 
         internal int ResupplyReach => 20;
         internal int TruckReach => 15;
@@ -220,8 +229,7 @@ namespace Siltline
         {
             get
             {
-                // The opening truck and excavator leave the same room for recruits.
-                int slots=6;
+                int slots=8;
                 if (OpenCountry && !Sites[0].Lost) slots+=OpenSlots;
                 foreach (var s in Sites)
                 {
@@ -672,12 +680,14 @@ namespace Siltline
         {
             var desk = Desk(f.Side);
             int recruits=f.NextRecruits;
-            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost))
+            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost,personnel:f.Personnel))
             {
-                f.Supplies+=DeliverySchedule.Stores;
+                int supplies=DeliverySchedule.SuppliesFor(recruits);
+                f.Supplies+=supplies;
                 f.Personnel+=recruits;
                 f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
-                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{DeliverySchedule.Stores} supplies  +{recruits} personnel  /  ammo stocked",
+                string people=recruits>0 ? $"  +{recruits} personnel" : "";
+                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{supplies} supplies{people}  /  ammo stocked",
                     position:f.Sites[0].Position);
             }
             SupplyTrucks(f);
