@@ -1231,9 +1231,8 @@ namespace Siltline
                 if (townMatch)
                 {
                     if (posts<=towns.Count) Need(Role.Line,line+1);
-                    // Send the relay ahead of the last pair, earlier on contact.
-                    if (sawArmor>0 || reportedContacts.Count>0 || posts>=(towns.Count-1)*Town.RequiredBlocks)
-                        Need(Role.AFV);
+                    // On a quiet map get the last pair walking before spending a delivery on the relay.
+                    if (sawArmor>0 || reportedContacts.Count>0) Need(Role.AFV);
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
                     FieldSupport();
@@ -1248,6 +1247,7 @@ namespace Siltline
                         Need(Role.Guard,2);
                         Need(Role.AntiArmor,towns.Count-guard);
                     }
+                    Need(Role.AFV);
                     Need(Role.IFV);
                     Need(Role.Mortar);
                     Need(Role.Drone);
