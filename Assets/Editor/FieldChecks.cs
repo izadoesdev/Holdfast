@@ -234,6 +234,7 @@ namespace Siltline.Editor
         static string DatabuddyLive() => MatchSharing.Verify(true);
         static string Balance(Vale vale) => BalanceChecks.Run(vale);
         static string Counters(Vale vale) => BalanceChecks.Counters(vale);
+        static string Batteries(Vale vale) => BalanceChecks.Batteries(vale);
         static string Targeting(Vale vale) => BalanceChecks.Targeting(vale);
         static string Pacing() => BalanceChecks.Pacing();
         static string Towns(Vale vale) => TownChecks.Run(vale);

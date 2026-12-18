@@ -173,6 +173,71 @@ namespace Siltline.Editor
             return report.ToString();
         }
 
+        // Keep terrain flat to isolate the cut. The second squad is in the
+        // same block, at its outer rally point. Neither reports for the gun.
+        internal static string Batteries(Vale vale)
+        {
+            var flat=Flat(vale);
+            var report=new StringBuilder($"Salt Market, 320 m, one unobserved salvo, {2*Trials} trials per row");
+            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            foreach (bool trench in new[]{false,true})
+            {
+                var role=Profile.FireSupport(faction);
+                int held=0,relief=0,bothLost=0,fit=0,outerFit=0;
+                for (int trial=0;trial<Trials;trial++)
+                foreach (int direction in new[]{1,-1})
+                {
+                    var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
+                    game.StageEncounter(trial*1021);
+                    var town=game.Towns[2];
+                    int block=trial%Town.BlockCount;
+                    var target=town.BlockCenter(block);
+                    var gun=game.StageCheck(1,role,target+Vector2.right*(320*direction));
+                    if (trench) game.Map.Excavate(target-Vector2.up*9,target+Vector2.up*9);
+                    var center=Line(target);
+                    var flank=Line(town.OuterPost(block));
+                    for (int i=0;i<4;i++) game.Tick();
+                    if (Count(center)!=6 || Count(flank)!=6 || game.FireMission(game.Groups[gun.Id],target)!=null)
+                        throw new InvalidOperationException($"Could not stage {role} against {town.BlockName(block)}");
+                    int fired=0,last=0;
+                    for (int t=0;t<1200;t++)
+                    {
+                        game.Tick();
+                        foreach (var shot in game.Shells)
+                            if (shot.Tick==game.Ticks && shot.Source==role && shot.Side==1)
+                            {
+                                ++fired;
+                                last=shot.Explosion;
+                            }
+                        if (fired==gun.Stats.MissionRounds && game.Ticks==last+5*Production.TicksPerSecond) break;
+                    }
+                    if (fired!=gun.Stats.MissionRounds || game.Ticks<last+5*Production.TicksPerSecond)
+                        throw new InvalidOperationException($"{role} incomplete salvo, {fired} fired");
+                    int inner=Count(center),outer=Count(flank);
+                    fit+=inner;
+                    outerFit+=outer;
+                    if (inner>=2) ++held;
+                    if (outer>=2) ++relief;
+                    if (inner<2 && outer<2) ++bothLost;
+
+                    int Count(Section team) => Array.FindAll(team.People,p=>Town.CanHold(p) && town.BlockAt(p.Position)==block).Length;
+                    Section Line(Vector2 at)
+                    {
+                        var squad=game.StageCheck(-1,Role.Line,at);
+                        for (int i=0;i<squad.People.Length;i++)
+                        {
+                            var p=squad.People[i];
+                            p.Position=p.Goal=p.Previous=at+Vector2.up*((i-2.5f)*1.4f);
+                        }
+                        return squad;
+                    }
+                }
+                report.AppendLine().Append($"{role} {(trench?"trench":"open")}: able to hold center {held}, outer {relief}, both lost {bothLost}, fit {fit}/{outerFit}");
+                if (bothLost==2*Trials) throw new InvalidOperationException(report.ToString());
+            }
+            return report.ToString();
+        }
+
         const int ResponseSeconds=15, Minute=60*Production.TicksPerSecond;
 
         internal static string Targeting(Vale vale)
