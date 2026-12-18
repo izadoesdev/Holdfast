@@ -808,6 +808,18 @@ namespace Siltline
                     if (Profile.Armored(g.Role) && towns[i].Contains(g.Destination)) ++townSupport[i];
                 }
             }
+            // A patrol resting partway through another town still has a destination.
+            // Reserve its assigned block until it resumes, without claiming the stop.
+            for (int j=available.Count-1;j>=0;j--)
+            {
+                var g=available[j];
+                if (g.EnRoute || g.Reply!=OrderReply.Acknowledged || g.Reports[g.LeaderSlot].Duty!=Duty.Resting ||
+                    !CanRelieve(g,now) || Engaged(g,now)) continue;
+                int assigned=IncomingTown(g);
+                if (assigned<0 || towns[assigned].Contains(g.Position)) continue;
+                Post(g,assigned,lastTask[g.Id].block);
+                available.RemoveAt(j);
+            }
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
