@@ -9,41 +9,6 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "0ff0fa17a082839db243fa7c03d11440"
-            },
-            "second": {
-                "shaderName": "Siltline/Alder River",
-                "shaderAssetGUID": "713750a5b5a624476b9582f6d20eb803",
-                "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _SHADOWS_SOFT",
-                "subShaderIndex": 0,
-                "passIndex": 1,
-                "graphicsStateInfoSet": [
-                    {
-                        "vertexLayout": 1433109904469103815,
-                        "renderPass": 2706061932052974388,
-                        "renderState": 16814857604958565949,
-                        "subPassIndex": 0,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": true,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    }
-                ]
-            }
-        },
-        {
-            "first": {
-                "serializedVersion": "2",
                 "Hash": "027032a7f321368db0757dd4b6ac3bc8"
             },
             "second": {
@@ -79,16 +44,71 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "6ad0a03ac2c7935f96a1c98e5b784b75"
+                "Hash": "0ff0fa17a082839db243fa7c03d11440"
             },
             "second": {
-                "shaderName": "Universal Render Pipeline/Lit",
-                "shaderAssetGUID": "933532a4fcc9baf4fa0491de14d08ed7",
+                "shaderName": "Siltline/Alder River",
+                "shaderAssetGUID": "713750a5b5a624476b9582f6d20eb803",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR REFLECTION_PROBE_ROTATION _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_LAYERS _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION",
+                "keywordNames": "FOG_LINEAR _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _SHADOWS_SOFT",
                 "subShaderIndex": 0,
                 "passIndex": 1,
-                "graphicsStateInfoSet": []
+                "graphicsStateInfoSet": [
+                    {
+                        "vertexLayout": 1433109904469103815,
+                        "renderPass": 2706061932052974388,
+                        "renderState": 16814857604958565949,
+                        "subPassIndex": 0,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    }
+                ]
+            }
+        },
+        {
+            "first": {
+                "serializedVersion": "2",
+                "Hash": "6ac0d51c08a83c0b9bd5beca08fcf0ae"
+            },
+            "second": {
+                "shaderName": "Siltline/Earthworks",
+                "shaderAssetGUID": "9fc0355b845054881bb139be875acbac",
+                "shaderAssetLocalIdentifierInFile": 4800000,
+                "keywordNames": "FOG_LINEAR _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _SHADOWS_SOFT",
+                "subShaderIndex": 0,
+                "passIndex": 1,
+                "graphicsStateInfoSet": [
+                    {
+                        "vertexLayout": 11876421558531108630,
+                        "renderPass": 2706061932052974388,
+                        "renderState": 16814857604958565949,
+                        "subPassIndex": 0,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    }
+                ]
             }
         },
         {
@@ -124,25 +144,6 @@
                         "nonfilteringSamplerBindings": 0
                     },
                     {
-                        "vertexLayout": 12695440296898572277,
-                        "renderPass": 185269834984655352,
-                        "renderState": 17905316057205185287,
-                        "subPassIndex": -1,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": false,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    },
-                    {
                         "vertexLayout": 12942693649073953960,
                         "renderPass": 6414441604444330763,
                         "renderState": 17905316057205185287,
@@ -163,6 +164,25 @@
                     },
                     {
                         "vertexLayout": 12942693649073953960,
+                        "renderPass": 185269834984655352,
+                        "renderState": 17905316057205185287,
+                        "subPassIndex": -1,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": false,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
+                        "vertexLayout": 12695440296898572277,
                         "renderPass": 185269834984655352,
                         "renderState": 17905316057205185287,
                         "subPassIndex": -1,
@@ -201,36 +221,16 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "6ac0d51c08a83c0b9bd5beca08fcf0ae"
+                "Hash": "6ad0a03ac2c7935f96a1c98e5b784b75"
             },
             "second": {
-                "shaderName": "Siltline/Earthworks",
-                "shaderAssetGUID": "9fc0355b845054881bb139be875acbac",
+                "shaderName": "Universal Render Pipeline/Lit",
+                "shaderAssetGUID": "933532a4fcc9baf4fa0491de14d08ed7",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _SHADOWS_SOFT",
+                "keywordNames": "FOG_LINEAR REFLECTION_PROBE_ROTATION _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_LAYERS _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION",
                 "subShaderIndex": 0,
                 "passIndex": 1,
-                "graphicsStateInfoSet": [
-                    {
-                        "vertexLayout": 11876421558531108630,
-                        "renderPass": 2706061932052974388,
-                        "renderState": 16814857604958565949,
-                        "subPassIndex": 0,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": true,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    }
-                ]
+                "graphicsStateInfoSet": []
             }
         },
         {
@@ -340,35 +340,20 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "46915c5601cd5f64489c6b1fd3f06b72"
+                "Hash": "364188b93f66a253ff7de70fcc968eb1"
             },
             "second": {
                 "shaderName": "Siltline/Earthworks",
                 "shaderAssetGUID": "9fc0355b845054881bb139be875acbac",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR _MAIN_LIGHT_SHADOWS",
+                "keywordNames": "FOG_LINEAR _LIGHT_COOKIES",
                 "subShaderIndex": 0,
-                "passIndex": 0,
-                "graphicsStateInfoSet": []
-            }
-        },
-        {
-            "first": {
-                "serializedVersion": "2",
-                "Hash": "6a618523204988aa8663ce6c8616d637"
-            },
-            "second": {
-                "shaderName": "Siltline/Glazed atlas",
-                "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
-                "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _NORMALMAP _UNIFORM",
-                "subShaderIndex": 0,
-                "passIndex": 1,
+                "passIndex": 3,
                 "graphicsStateInfoSet": [
                     {
-                        "vertexLayout": 10082674037436192216,
+                        "vertexLayout": 11876421558531108630,
                         "renderPass": 18054941987877862129,
-                        "renderState": 17259535550629827284,
+                        "renderState": 5139698867707353204,
                         "subPassIndex": 0,
                         "topology": 0,
                         "forceCullMode": -1,
@@ -385,6 +370,21 @@
                         "nonfilteringSamplerBindings": 0
                     }
                 ]
+            }
+        },
+        {
+            "first": {
+                "serializedVersion": "2",
+                "Hash": "46915c5601cd5f64489c6b1fd3f06b72"
+            },
+            "second": {
+                "shaderName": "Siltline/Earthworks",
+                "shaderAssetGUID": "9fc0355b845054881bb139be875acbac",
+                "shaderAssetLocalIdentifierInFile": 4800000,
+                "keywordNames": "FOG_LINEAR _MAIN_LIGHT_SHADOWS",
+                "subShaderIndex": 0,
+                "passIndex": 0,
+                "graphicsStateInfoSet": []
             }
         },
         {
@@ -425,35 +425,20 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "8b8143b23891da567c81204a9d46d228"
+                "Hash": "6a618523204988aa8663ce6c8616d637"
             },
             "second": {
-                "shaderName": "Universal Render Pipeline/Lit",
-                "shaderAssetGUID": "933532a4fcc9baf4fa0491de14d08ed7",
+                "shaderName": "Siltline/Glazed atlas",
+                "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR INSTANCING_ON REFLECTION_PROBE_ROTATION _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_LAYERS _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION",
+                "keywordNames": "FOG_LINEAR _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _NORMALMAP _UNIFORM",
                 "subShaderIndex": 0,
                 "passIndex": 1,
-                "graphicsStateInfoSet": []
-            }
-        },
-        {
-            "first": {
-                "serializedVersion": "2",
-                "Hash": "364188b93f66a253ff7de70fcc968eb1"
-            },
-            "second": {
-                "shaderName": "Siltline/Earthworks",
-                "shaderAssetGUID": "9fc0355b845054881bb139be875acbac",
-                "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR _LIGHT_COOKIES",
-                "subShaderIndex": 0,
-                "passIndex": 3,
                 "graphicsStateInfoSet": [
                     {
-                        "vertexLayout": 11876421558531108630,
+                        "vertexLayout": 10082674037436192216,
                         "renderPass": 18054941987877862129,
-                        "renderState": 5139698867707353204,
+                        "renderState": 17259535550629827284,
                         "subPassIndex": 0,
                         "topology": 0,
                         "forceCullMode": -1,
@@ -470,6 +455,21 @@
                         "nonfilteringSamplerBindings": 0
                     }
                 ]
+            }
+        },
+        {
+            "first": {
+                "serializedVersion": "2",
+                "Hash": "8b8143b23891da567c81204a9d46d228"
+            },
+            "second": {
+                "shaderName": "Universal Render Pipeline/Lit",
+                "shaderAssetGUID": "933532a4fcc9baf4fa0491de14d08ed7",
+                "shaderAssetLocalIdentifierInFile": 4800000,
+                "keywordNames": "FOG_LINEAR INSTANCING_ON REFLECTION_PROBE_ROTATION _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_LAYERS _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION",
+                "subShaderIndex": 0,
+                "passIndex": 1,
+                "graphicsStateInfoSet": []
             }
         },
         {
@@ -830,21 +830,6 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "cad39c96744ea95b0c9196a46e6d0aa0"
-            },
-            "second": {
-                "shaderName": "Siltline/Alder River",
-                "shaderAssetGUID": "713750a5b5a624476b9582f6d20eb803",
-                "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR _MAIN_LIGHT_SHADOWS",
-                "subShaderIndex": 0,
-                "passIndex": 0,
-                "graphicsStateInfoSet": []
-            }
-        },
-        {
-            "first": {
-                "serializedVersion": "2",
                 "Hash": "c143c335ca8321a434ba3fbfd45beffa"
             },
             "second": {
@@ -860,6 +845,75 @@
                         "renderPass": 260146400961996158,
                         "renderState": 17653871946162752390,
                         "subPassIndex": 1,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    }
+                ]
+            }
+        },
+        {
+            "first": {
+                "serializedVersion": "2",
+                "Hash": "cad39c96744ea95b0c9196a46e6d0aa0"
+            },
+            "second": {
+                "shaderName": "Siltline/Alder River",
+                "shaderAssetGUID": "713750a5b5a624476b9582f6d20eb803",
+                "shaderAssetLocalIdentifierInFile": 4800000,
+                "keywordNames": "FOG_LINEAR _MAIN_LIGHT_SHADOWS",
+                "subShaderIndex": 0,
+                "passIndex": 0,
+                "graphicsStateInfoSet": []
+            }
+        },
+        {
+            "first": {
+                "serializedVersion": "2",
+                "Hash": "f8836cd7a431f7e9f724f73f7859a69a"
+            },
+            "second": {
+                "shaderName": "Siltline/Amber ground",
+                "shaderAssetGUID": "e942849d91a1e4b77b589486fb4220e5",
+                "shaderAssetLocalIdentifierInFile": 4800000,
+                "keywordNames": "FOG_LINEAR INSTANCING_ON _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _SHADOWS_SOFT",
+                "subShaderIndex": 0,
+                "passIndex": 1,
+                "graphicsStateInfoSet": [
+                    {
+                        "vertexLayout": 17009047106658260145,
+                        "renderPass": 260146400961996158,
+                        "renderState": 16814857604958565949,
+                        "subPassIndex": 0,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
+                        "vertexLayout": 17009047106658260145,
+                        "renderPass": 2706061932052974388,
+                        "renderState": 16814857604958565949,
+                        "subPassIndex": 0,
                         "topology": 0,
                         "forceCullMode": -1,
                         "shadingRateCombinerPrimitive": 0,
@@ -932,60 +986,6 @@
                         "vertexLayout": 11876421558531108630,
                         "renderPass": 11820809811825914929,
                         "renderState": 15649462741326987297,
-                        "subPassIndex": 0,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": true,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    }
-                ]
-            }
-        },
-        {
-            "first": {
-                "serializedVersion": "2",
-                "Hash": "f8836cd7a431f7e9f724f73f7859a69a"
-            },
-            "second": {
-                "shaderName": "Siltline/Amber ground",
-                "shaderAssetGUID": "e942849d91a1e4b77b589486fb4220e5",
-                "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR INSTANCING_ON _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _SHADOWS_SOFT",
-                "subShaderIndex": 0,
-                "passIndex": 1,
-                "graphicsStateInfoSet": [
-                    {
-                        "vertexLayout": 17009047106658260145,
-                        "renderPass": 260146400961996158,
-                        "renderState": 16814857604958565949,
-                        "subPassIndex": 0,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": true,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    },
-                    {
-                        "vertexLayout": 17009047106658260145,
-                        "renderPass": 2706061932052974388,
-                        "renderState": 16814857604958565949,
                         "subPassIndex": 0,
                         "topology": 0,
                         "forceCullMode": -1,
@@ -1273,21 +1273,36 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "10d545442e9c3b8455ffb864f6b5a6f2"
+                "Hash": "1ac52087ec575bca21f34fe652f8a4fc"
             },
             "second": {
-                "shaderName": "Hidden/InternalClear",
-                "shaderAssetGUID": "3fc50aeabf787ea4e9b1d09bfbd2bff5",
+                "shaderName": "Siltline/Glazed atlas",
+                "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "",
+                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _SHADOWS_SOFT _UNIFORM",
                 "subShaderIndex": 0,
-                "passIndex": 6,
+                "passIndex": 2,
+                "graphicsStateInfoSet": []
+            }
+        },
+        {
+            "first": {
+                "serializedVersion": "2",
+                "Hash": "2555a322524d970a5e6ad03027c5c3ca"
+            },
+            "second": {
+                "shaderName": "Siltline/Glazed atlas",
+                "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
+                "shaderAssetLocalIdentifierInFile": 4800000,
+                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _SHADOWS_SOFT _UNIFORM",
+                "subShaderIndex": 0,
+                "passIndex": 0,
                 "graphicsStateInfoSet": [
                     {
-                        "vertexLayout": 12695440296898572277,
-                        "renderPass": 17185684721477496244,
-                        "renderState": 4985964129555546333,
-                        "subPassIndex": 1,
+                        "vertexLayout": 986409626935810975,
+                        "renderPass": 11820809811825914929,
+                        "renderState": 15649462741326987297,
+                        "subPassIndex": 0,
                         "topology": 0,
                         "forceCullMode": -1,
                         "shadingRateCombinerPrimitive": 0,
@@ -1298,14 +1313,14 @@
                         "userBackface": false,
                         "appBackface": false,
                         "wireframe": false,
-                        "invertProjectionMatrix": false,
+                        "invertProjectionMatrix": true,
                         "unfilterableTextureBindings": 0,
                         "nonfilteringSamplerBindings": 0
                     },
                     {
-                        "vertexLayout": 12695440296898572277,
-                        "renderPass": 8690999981078513203,
-                        "renderState": 4985964129555546333,
+                        "vertexLayout": 2678698996222534488,
+                        "renderPass": 260146400961996158,
+                        "renderState": 17362284578857779077,
                         "subPassIndex": 1,
                         "topology": 0,
                         "forceCullMode": -1,
@@ -1317,7 +1332,45 @@
                         "userBackface": false,
                         "appBackface": false,
                         "wireframe": false,
-                        "invertProjectionMatrix": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
+                        "vertexLayout": 986409626935810975,
+                        "renderPass": 260146400961996158,
+                        "renderState": 17362284578857779077,
+                        "subPassIndex": 1,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
+                        "vertexLayout": 986409626935810975,
+                        "renderPass": 2706061932052974388,
+                        "renderState": 17362284578857779077,
+                        "subPassIndex": 1,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
                         "unfilterableTextureBindings": 0,
                         "nonfilteringSamplerBindings": 0
                     }
@@ -1438,39 +1491,20 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "2555a322524d970a5e6ad03027c5c3ca"
+                "Hash": "10d545442e9c3b8455ffb864f6b5a6f2"
             },
             "second": {
-                "shaderName": "Siltline/Glazed atlas",
-                "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
+                "shaderName": "Hidden/InternalClear",
+                "shaderAssetGUID": "3fc50aeabf787ea4e9b1d09bfbd2bff5",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _SHADOWS_SOFT _UNIFORM",
+                "keywordNames": "",
                 "subShaderIndex": 0,
-                "passIndex": 0,
+                "passIndex": 6,
                 "graphicsStateInfoSet": [
                     {
-                        "vertexLayout": 986409626935810975,
-                        "renderPass": 11820809811825914929,
-                        "renderState": 15649462741326987297,
-                        "subPassIndex": 0,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": true,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    },
-                    {
-                        "vertexLayout": 2678698996222534488,
-                        "renderPass": 260146400961996158,
-                        "renderState": 17362284578857779077,
+                        "vertexLayout": 12695440296898572277,
+                        "renderPass": 17185684721477496244,
+                        "renderState": 4985964129555546333,
                         "subPassIndex": 1,
                         "topology": 0,
                         "forceCullMode": -1,
@@ -1482,14 +1516,14 @@
                         "userBackface": false,
                         "appBackface": false,
                         "wireframe": false,
-                        "invertProjectionMatrix": true,
+                        "invertProjectionMatrix": false,
                         "unfilterableTextureBindings": 0,
                         "nonfilteringSamplerBindings": 0
                     },
                     {
-                        "vertexLayout": 986409626935810975,
-                        "renderPass": 260146400961996158,
-                        "renderState": 17362284578857779077,
+                        "vertexLayout": 12695440296898572277,
+                        "renderPass": 8690999981078513203,
+                        "renderState": 4985964129555546333,
                         "subPassIndex": 1,
                         "topology": 0,
                         "forceCullMode": -1,
@@ -1501,45 +1535,11 @@
                         "userBackface": false,
                         "appBackface": false,
                         "wireframe": false,
-                        "invertProjectionMatrix": true,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    },
-                    {
-                        "vertexLayout": 986409626935810975,
-                        "renderPass": 2706061932052974388,
-                        "renderState": 17362284578857779077,
-                        "subPassIndex": 1,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": true,
+                        "invertProjectionMatrix": false,
                         "unfilterableTextureBindings": 0,
                         "nonfilteringSamplerBindings": 0
                     }
                 ]
-            }
-        },
-        {
-            "first": {
-                "serializedVersion": "2",
-                "Hash": "1ac52087ec575bca21f34fe652f8a4fc"
-            },
-            "second": {
-                "shaderName": "Siltline/Glazed atlas",
-                "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
-                "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _SHADOWS_SOFT _UNIFORM",
-                "subShaderIndex": 0,
-                "passIndex": 2,
-                "graphicsStateInfoSet": []
             }
         },
         {
@@ -1576,7 +1576,7 @@
                     },
                     {
                         "vertexLayout": 986409626935810975,
-                        "renderPass": 15670486738397999322,
+                        "renderPass": 5325411647626884789,
                         "renderState": 3960533064645286770,
                         "subPassIndex": 1,
                         "topology": 0,
@@ -1671,7 +1671,7 @@
                     },
                     {
                         "vertexLayout": 986409626935810975,
-                        "renderPass": 5325411647626884789,
+                        "renderPass": 15670486738397999322,
                         "renderState": 3960533064645286770,
                         "subPassIndex": 1,
                         "topology": 0,
@@ -2045,6 +2045,25 @@
                     },
                     {
                         "vertexLayout": 15807068410263000910,
+                        "renderPass": 1482220902228286330,
+                        "renderState": 17623681824384884761,
+                        "subPassIndex": 0,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    },
+                    {
+                        "vertexLayout": 15807068410263000910,
                         "renderPass": 17185684721477496244,
                         "renderState": 17623681824384884761,
                         "subPassIndex": 0,
@@ -2351,7 +2370,7 @@
                 "graphicsStateInfoSet": [
                     {
                         "vertexLayout": 986409626935810975,
-                        "renderPass": 2706061932052974388,
+                        "renderPass": 5325411647626884789,
                         "renderState": 2874810695172648804,
                         "subPassIndex": 1,
                         "topology": 0,
@@ -2370,7 +2389,7 @@
                     },
                     {
                         "vertexLayout": 986409626935810975,
-                        "renderPass": 5325411647626884789,
+                        "renderPass": 2706061932052974388,
                         "renderState": 2874810695172648804,
                         "subPassIndex": 1,
                         "topology": 0,
@@ -3733,13 +3752,48 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "f88ba8555b8bf57c8ce38c6aaacc0558"
+                "Hash": "f89b82317f5c3a59bf420e08c3454bcb"
+            },
+            "second": {
+                "shaderName": "Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing",
+                "shaderAssetGUID": "63eaba0ebfb82cc43bde059b4a8c65f6",
+                "shaderAssetLocalIdentifierInFile": 4800000,
+                "keywordNames": "_SMAA_PRESET_HIGH",
+                "subShaderIndex": 0,
+                "passIndex": 1,
+                "graphicsStateInfoSet": [
+                    {
+                        "vertexLayout": 15807068410263000910,
+                        "renderPass": 803365048756022420,
+                        "renderState": 14402536931862498858,
+                        "subPassIndex": 0,
+                        "topology": 0,
+                        "forceCullMode": -1,
+                        "shadingRateCombinerPrimitive": 0,
+                        "shadingRateCombinerFragment": 0,
+                        "baseShadingRate": 0,
+                        "depthBias": 0.0,
+                        "slopeDepthBias": 0.0,
+                        "userBackface": false,
+                        "appBackface": false,
+                        "wireframe": false,
+                        "invertProjectionMatrix": true,
+                        "unfilterableTextureBindings": 0,
+                        "nonfilteringSamplerBindings": 0
+                    }
+                ]
+            }
+        },
+        {
+            "first": {
+                "serializedVersion": "2",
+                "Hash": "0fec3217799d281de9599051ae2edbe9"
             },
             "second": {
                 "shaderName": "Siltline/Glazed atlas",
                 "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _UNIFORM",
+                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _VILLAGE",
                 "subShaderIndex": 0,
                 "passIndex": 0,
                 "graphicsStateInfoSet": [
@@ -3825,13 +3879,13 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "0fec3217799d281de9599051ae2edbe9"
+                "Hash": "f88ba8555b8bf57c8ce38c6aaacc0558"
             },
             "second": {
                 "shaderName": "Siltline/Glazed atlas",
                 "shaderAssetGUID": "6b16fd00bf374647b0cb407b942b5d4a",
                 "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _VILLAGE",
+                "keywordNames": "FOG_LINEAR INSTANCING_ON _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _FOG_ANALYTIC _LIGHT_COOKIES _MAIN_LIGHT_SHADOWS _NORMALMAP _UNIFORM",
                 "subShaderIndex": 0,
                 "passIndex": 0,
                 "graphicsStateInfoSet": [
@@ -4268,41 +4322,6 @@
         {
             "first": {
                 "serializedVersion": "2",
-                "Hash": "f89b82317f5c3a59bf420e08c3454bcb"
-            },
-            "second": {
-                "shaderName": "Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing",
-                "shaderAssetGUID": "63eaba0ebfb82cc43bde059b4a8c65f6",
-                "shaderAssetLocalIdentifierInFile": 4800000,
-                "keywordNames": "_SMAA_PRESET_HIGH",
-                "subShaderIndex": 0,
-                "passIndex": 1,
-                "graphicsStateInfoSet": [
-                    {
-                        "vertexLayout": 15807068410263000910,
-                        "renderPass": 803365048756022420,
-                        "renderState": 14402536931862498858,
-                        "subPassIndex": 0,
-                        "topology": 0,
-                        "forceCullMode": -1,
-                        "shadingRateCombinerPrimitive": 0,
-                        "shadingRateCombinerFragment": 0,
-                        "baseShadingRate": 0,
-                        "depthBias": 0.0,
-                        "slopeDepthBias": 0.0,
-                        "userBackface": false,
-                        "appBackface": false,
-                        "wireframe": false,
-                        "invertProjectionMatrix": true,
-                        "unfilterableTextureBindings": 0,
-                        "nonfilteringSamplerBindings": 0
-                    }
-                ]
-            }
-        },
-        {
-            "first": {
-                "serializedVersion": "2",
                 "Hash": "f73c8a2d59b800d4acb6b2a073b8ab1a"
             },
             "second": {
@@ -4433,7 +4452,7 @@
                 "graphicsStateInfoSet": [
                     {
                         "vertexLayout": 10128670425746340116,
-                        "renderPass": 15670486738397999322,
+                        "renderPass": 5325411647626884789,
                         "renderState": 3960533064645286770,
                         "subPassIndex": 1,
                         "topology": 0,
@@ -4452,7 +4471,7 @@
                     },
                     {
                         "vertexLayout": 10128670425746340116,
-                        "renderPass": 5325411647626884789,
+                        "renderPass": 15670486738397999322,
                         "renderState": 3960533064645286770,
                         "subPassIndex": 1,
                         "topology": 0,
