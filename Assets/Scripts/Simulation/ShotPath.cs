@@ -295,7 +295,8 @@ namespace Siltline
                 }
                 for (int i=node.first;i<node.end;i++)
                 {
-                    ref readonly var face=ref faces[i];
+                    int id=sight ? mesh.SightFaces[i] : i;
+                    ref readonly var face=ref faces[id];
                     if (sight)
                     {
                         // Visibility needs just one crossing, with the same plane and edge tests as a shot.
@@ -307,6 +308,11 @@ namespace Siltline
                         if (!BeyondEdge(face.a,face.b,p,face.normal) && !BeyondEdge(face.b,face.c,p,face.normal) &&
                             !BeyondEdge(face.c,face.a,p,face.normal))
                         {
+                            // A grazing hit must pass the original shot's leaf bounds.
+                            ref readonly var leaf=ref mesh.Nodes[mesh.ShotLeaf[id]];
+                            var min=leaf.low-margin;
+                            var max=leaf.high+margin;
+                            if (!StraightBox(min.x,min.y,min.z,max.x,max.y,max.z)) continue;
                             panelEnd=~current;
                             return true;
                         }
@@ -785,7 +791,7 @@ namespace Siltline
             }
         }
 
-        const float PanelMargin=.0001f; // 0.1 mm for world-to-local rounding at distant roofs.
+        internal const float PanelMargin=.0001f; // 0.1 mm for world-to-local rounding at distant roofs.
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool BeyondEdge(Vector3 u,Vector3 v,Vector3 p,Vector3 normal)

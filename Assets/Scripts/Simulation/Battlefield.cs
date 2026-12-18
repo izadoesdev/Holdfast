@@ -1352,9 +1352,50 @@ namespace Siltline
             return ClearGroundSight(a,aHeight,aBase,b,bHeight,bBase,ref blocker);
         }
 
-        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref SightHint blocker) =>
-            CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker) &&
-            (Smoke.Count==0 || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
+        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref SightHint blocker)
+        {
+            // A moving pair rarely repeats the exact cache key. Check its previous
+            // wall against the new segment before evicting a stationary pair.
+            int cell=blocker.Cell-1;
+            if ((uint)cell<(uint)sight.Length && blocker.Panel>0 && sight[cell].Walls is {Length:1} walls &&
+                walls[0].building is {} room && Size.Inside(a) && Size.Inside(b) &&
+                BlockedByRoom(a,aBase+aHeight,b,bBase+bHeight,cell,room,walls[0].top,ref blocker.Panel)) return false;
+            return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker) &&
+                (Smoke.Count==0 || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
+        }
+
+        bool BlockedByRoom(Vector2 a,float start,Vector2 b,float end,int cell,Structure room,float top,ref int panel)
+        {
+            if (ReverseSight(a,start,b,end)) { (a,b)=(b,a); (start,end)=(end,start); }
+            int z=cell/Width, x=cell-z*Width;
+            return !a.Equals(b) && ClipCell(a,(double)b.x-a.x,(double)b.y-a.y,x,z,out double enter,out _) &&
+                top>start+((double)end-start)*enter && ShotPath.Crosses(this,room,a.World(start),b.World(end),ref panel);
+        }
+
+        static bool ClipCell(Vector2 a,double dx,double dz,int x,int z,out double enter,out double leave)
+        {
+            enter=0;
+            leave=1;
+            if (dx==0)
+            {
+                if (x!=(int)a.x) return false;
+            }
+            else
+            {
+                enter=Math.Max(enter,((dx>0 ? x : x+1)-(double)a.x)/dx);
+                leave=Math.Min(leave,((dx>0 ? x+1 : x)-(double)a.x)/dx);
+            }
+            if (dz==0)
+            {
+                if (z!=(int)a.y) return false;
+            }
+            else
+            {
+                enter=Math.Max(enter,((dz>0 ? z : z+1)-(double)a.y)/dz);
+                leave=Math.Min(leave,((dz>0 ? z+1 : z)-(double)a.y)/dz);
+            }
+            return leave>enter;
+        }
 
         public bool ClearView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null)
         {
@@ -1495,26 +1536,7 @@ namespace Siltline
                 ref readonly var cell=ref sight[index];
                 if (cell.Top<=start) return false;
                 int z=index/width, x=index-z*width;
-                double enter=0,leave=1;
-                if (dx==0)
-                {
-                    if (x!=cellX) return false;
-                }
-                else
-                {
-                    enter=Math.Max(enter,CrossX(dx>0 ? x : x+1));
-                    leave=Math.Min(leave,CrossX(dx>0 ? x+1 : x));
-                }
-                if (dz==0)
-                {
-                    if (z!=cellZ) return false;
-                }
-                else
-                {
-                    enter=Math.Max(enter,CrossZ(dz>0 ? z : z+1));
-                    leave=Math.Min(leave,CrossZ(dz>0 ? z+1 : z));
-                }
-                if (leave<=enter) return false;
+                if (!ClipCell(a,dx,dz,x,z,out double enter,out double leave)) return false;
                 double low=HeightAt(enter);
                 return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave);
             }
