@@ -389,6 +389,26 @@ namespace Siltline
             RadioFor(s.Side).Share(observer,Supported(s));
         }
 
+        // One local warning, delivered with the original call. A neighbouring
+        // lookout turns to check it, never acquiring a target from hearsay.
+        internal void CallAcross(Person caller,Sighting.Snapshot contact)
+        {
+            const int reach=Radio.VoiceReach;
+            int friendly=SideBit(caller.Team.Side);
+            var (first,stop,width)=SectorRows(caller.Position,reach);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=(occupants[cell]&friendly)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
+            {
+                var team=p.Team;
+                if (team==caller.Team || team.Side!=caller.Team.Side || team.ArrivalOrder==p.LastOrder ||
+                    (p.Position-caller.Position).sqrMagnitude>=reach*reach ||
+                    (p.InTrench ? p.Vigil!=Vigil.Watching : p!=team.Leader) || !p.QuietGuard(Ticks)) continue;
+                if (Map.ClearView(caller.Position,caller.Team.Stats.Eye,p.Position,team.Stats.Eye))
+                    p.Hear(contact);
+            }
+        }
+
         void FinishArrival(Section s)
         {
             // Fire missions use their own radio path and can supersede a rally.

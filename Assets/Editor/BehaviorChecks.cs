@@ -18,6 +18,7 @@ namespace Siltline.Editor
             var start=new Vector2(25.5f,157.5f);
             Gestures(flat,start);
             FieldWatch(flat);
+            NearbyWarning(flat);
             Contacts(flat,start);
             FireOrders(flat,start);
             SightBoundary(flat,start);
@@ -302,6 +303,32 @@ namespace Siltline.Editor
                 Check(new Motion(actor,1,116).ActionFacing==Vector2.up &&
                     new Motion(actor,1,120).ActionFacing==Vector2.zero,role+" gesture changed after losing sight");
             }
+        }
+
+        static void NearbyWarning(Vale flat)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var at=flat.home+Vector2.one*170;
+            var caller=game.StageCheck(1,Role.Line,at).Leader;
+            var squad=game.StageCheck(1,Role.Line,at+Vector2.up*14);
+            var neighbour=squad.Leader;
+            var far=game.StageCheck(1,Role.Line,at+Vector2.up*28).Leader;
+            squad.HoldFire=true;
+            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
+            Advance(70);
+            var bearing=neighbour.Position-neighbour.Facing*30;
+            int sent=game.Ticks;
+            caller.See(new Sighting(91,sent,"Observer",bearing,Vector2.down,Role.Line));
+            game.RadioFor(1).Share(caller,false);
+            Check(neighbour.Heard==null,"warning outran the original call");
+            Advance(40);
+            Check(neighbour.Heard?.Key==91 && neighbour.Heard?.At==sent && neighbour.Seen==null &&
+                neighbour.Target==null && squad.HoldFire && Vector2.Dot(neighbour.Facing,(bearing-neighbour.Position).normalized)>.95f,
+                $"nearby lookout failed to check a call {neighbour.Heard?.Key} at {neighbour.Facing}");
+            Check(far.Heard==null && squad.People[1].Heard==null,"local warning chained or turned the entire section");
+            Advance(100);
+            Check(!neighbour.HasNews(game.Ticks) && Vector2.Dot(neighbour.Facing,neighbour.Outlook)>.99f,
+                "expired call kept a lookout off their lane");
         }
 
         static void FieldWatch(Vale flat)

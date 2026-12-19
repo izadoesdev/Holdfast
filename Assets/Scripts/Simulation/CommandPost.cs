@@ -697,6 +697,8 @@ namespace Siltline
             entry.Supported=supported;
         }
 
+        internal const int VoiceReach=20;
+
         void Relay(Person observer,Sighting.Snapshot contact,bool spotter,bool supported)
         {
             var s=observer.Team;
@@ -707,11 +709,14 @@ namespace Siltline
             foreach (var p in s.People)
             {
                 if (p==observer || !p.Mobile) continue;
-                if (s.Radio<=0 && (p.Position-observer.Position).sqrMagnitude>=20*20) continue;
+                if (s.Radio<=0 && (p.Position-observer.Position).sqrMagnitude>=VoiceReach*VoiceReach) continue;
                 p.Hear(contact);
                 if (p==leader) reachedLeader=true;
             }
             if (s.Isolated) return;
+            if (s.Stats.Human && s.Party<0 && observer.Mobile && !observer.Inside &&
+                sighting.CloseTo(observer.Position) && desk.IsContact(sighting,now))
+                game?.CallAcross(observer,contact);
             // The leader can hear two calls in one tick but remembers only one.
             if (spotter)
                 Enqueue(now+Mathf.Max(2,Delay(s,camp,true)/2)).Contact=contact;
