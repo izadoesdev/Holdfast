@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -86,10 +85,11 @@ namespace Siltline
             aim=default;
             foreach (var contact in droneContacts)
             {
+                if (body.HasValue && body!=contact.key) continue;
                 var projected=SupportScreen(contact.position,map);
                 if (map && !chart.Contains(projected)) continue;
                 float d=(projected-cursor).sqrMagnitude;
-                if (body.HasValue ? body!=contact.key : d>best) continue;
+                if (!body.HasValue && d>best) continue;
                 key=contact.key;
                 aim=contact.position;
                 best=d;
@@ -100,7 +100,8 @@ namespace Siltline
         Vector2 SupportScreen(Vector2 point,bool map)
         {
             if (map) return MapPoint(point);
-            Project(point.World(Game.Map.Elevation(Game.Map.Size.Clamp(point))+.25f),out var p);
+            // Segments are clipped by the caller, including endpoints behind a panel.
+            Place(point.World(Game.Map.Elevation(Game.Map.Size.Clamp(point))+.25f),out var p);
             return p;
         }
 
@@ -122,26 +123,47 @@ namespace Siltline
             Stroke(a,b,width,tint);
         }
 
+        // The 72-step rings use every other direction of the 144-step ring.
+        static readonly Vector2[] supportCircle=BuildSupportCircle();
+        static Vector2[] BuildSupportCircle()
+        {
+            var rays=new Vector2[145];
+            for (int i=1;i<rays.Length;i++) rays[i]=SupportRay(i,144);
+            return rays;
+        }
+
+        static Vector2 SupportRay(int i,int count)
+        {
+            float angle=i*(2*Mathf.PI/count);
+            return new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+        }
+
         Vector2? SupportRing(Rect bounds,bool map,Vector2 center,float radius,Color32 tint,bool dashed=false)
         {
+            var district=new Rect(0,0,Game.Map.Width,Game.Map.Height);
             var previous=center+Vector2.right*radius;
-            var a=SupportScreen(previous,map);
+            bool inside=district.Contains(previous);
+            var a=inside ? SupportScreen(previous,map) : default;
             Vector2? arc=null;
             var anchor=new Vector2(bounds.xMax,bounds.center.y);
             int count=radius>Game.Map.Height ? 144 : 72;
             // Keep each dash and gap near 24 pixels when a range ring fills the map.
             if (map && ZoomedDistrict && dashed)
                 count=3*Mathf.Clamp(Mathf.CeilToInt(2*Mathf.PI*radius*chart.width/DistrictWindow.width/24),24,96);
+            int stride=count==72 ? 2 : count==144 ? 1 : 0;
             for(int i=1;i<=count;i++)
             {
-                float angle=i*(2*Mathf.PI/count);
-                var point=center+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*radius;
-                var b=SupportScreen(point,map);
-                if ((!dashed || i%3!=0) && SpanIn(new Rect(0,0,Game.Map.Width,Game.Map.Height),
-                    previous,point,out var u,out var v))
+                var direction=stride==0 ? SupportRay(i,count) : supportCircle[i*stride];
+                var point=center+direction*radius;
+                bool nextInside=district.Contains(point);
+                var b=nextInside ? SupportScreen(point,map) : default;
+                var u=previous;
+                var v=point;
+                if ((!dashed || i%3!=0) && (inside && nextInside ||
+                    SpanIn(district,previous,point,out u,out v)))
                 {
-                    var from=Game.Map.Size.Inside(previous) ? a : SupportScreen(u,map);
-                    var to=Game.Map.Size.Inside(point) ? b : SupportScreen(v,map);
+                    var from=inside ? a : SupportScreen(u,map);
+                    var to=nextInside ? b : SupportScreen(v,map);
                     if (SpanIn(bounds,from,to,out var first,out var last))
                     {
                         Trace(first,last,tint,map?1.6f:2);
@@ -151,6 +173,7 @@ namespace Siltline
                     }
                 }
                 previous=point;
+                inside=nextInside;
                 a=b;
             }
             return arc;
@@ -229,12 +252,11 @@ namespace Siltline
             Line("M to close",1.5f,quiet);
         }
 
-        void FlightOverlay(Group g,Section team,Rect bounds,bool map,Vector3 aircraft)
+        void FlightOverlay(Group g,Section team,Rect bounds,bool map,Vector2 origin,Vector3 aircraft)
         {
-            var origin=SupportScreen(g.Position,map);
             var ground=SupportScreen(aircraft.Ground(),map);
             var air=ground;
-            if (!map) Project(aircraft,out air);
+            if (!map) Place(aircraft,out air);
             bool picking=play.Mode==Tool.Patrol;
             bool aiming=play.Mode==Tool.DroneStrike;
             bool diving=g.FlightState==DroneState.Diving;
@@ -471,7 +493,7 @@ namespace Siltline
             }
             if (g.Role==Role.Drone)
             {
-                if (Game.DronePose(g,1,out var aircraft)) FlightOverlay(g,team,bounds,map,aircraft);
+                if (Game.DronePose(g,1,out var aircraft)) FlightOverlay(g,team,bounds,map,origin,aircraft);
             }
             else if (mission)
             {
