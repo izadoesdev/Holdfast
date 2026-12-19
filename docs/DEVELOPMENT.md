@@ -443,6 +443,10 @@ share the BC7 `Print.png` atlas. New infantry faces update the corresponding `Ar
 `Art/FreeMuster.png` source and its cells on the shared sheet.
 `--skip-portraits` leaves the portraits, faces and sheet untouched.
 
+Run `.art-env/bin/python Art/bake.py --batteries` after changing the artillery mounts or their
+chassis. This renders the deployed weapons on the existing vehicle models and updates the four
+smaller portraits at the end of the last row in `Print.png`. It leaves the vehicle FBXs alone.
+
 Run `Art/hud.py --portraits --muster` for Union and Frontier edits or
 `Art/hud.py --free-towns --portraits --muster` for Free Towns edits.
 A full `Art/hud.py` run also packs the lettering and crest masks in the single-channel R8 `Glyphs.png`

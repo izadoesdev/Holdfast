@@ -142,11 +142,11 @@ namespace Siltline
         {
             Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Drone=>(int)Role.Scout, Role.Mortar=>8, _=>(int)role
         };
-        // Mounted guns share their chassis portraits in the packed atlas.
+        const int BatteryPortrait=44; // Art/hud.py BATTERIES follows the four mounted roles.
         static int Picture(Role role) => role switch
         {
-            Role.Drone=>42, Role.Mortar=>40, Role.Badger=>(int)Role.IFV,
-            Role.Sokol or Role.Branik or Role.Katyusha=>(int)Role.Hauler, _=>(int)role
+            Role.Drone=>42, Role.Mortar=>40,
+            _ when Profile.Battery(role)=>BatteryPortrait+(role-Role.Badger), _=>(int)role
         };
         internal static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
             unit==Profile.FieldBus ? 29 : Picture(unit.Family);
@@ -907,8 +907,7 @@ namespace Siltline
             // The card quotes the next click. Existing work keeps its own clock,
             // price and refund ticket in the base row, even after a muster change.
             Card(c,Picture(unit),name,complete?"Max":Number(reserved?last.Cost:price),
-                reserved?last.Staff:staff,check.Missing,over,last!=null,index,blocked || complete,
-                badge:role switch { Role.Badger=>52, Role.Sokol=>47, Role.Branik or Role.Katyusha=>50, _=>-1 });
+                reserved?last.Staff:staff,check.Missing,over,last!=null,index,blocked || complete,convoy:fleet);
         }
 
         WrappedLine orderDescription;
@@ -930,9 +929,9 @@ namespace Siltline
         }
 
         void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,
-            bool over,bool active,int index,bool blocked,bool ring=false,int badge=-1)
+            bool over,bool active,int index,bool blocked,bool ring=false,bool convoy=false)
         {
-            bool stack=c.height>=80;
+            bool stack=c.height>=(Tab==2?104:84);
             var face=Grow(c,-2);
             if (over) Paint(face,Fade(ice,.09f));
             if (active || over) Block(face.x,face.y+4,3,face.height-8,amber);
@@ -941,9 +940,15 @@ namespace Siltline
             float prior=opacity;
             if (blocked) opacity*=.47f;
             if (ring) RingPortrait(art.center,Mathf.Min(art.width,art.height*1.25f));
+            else if (convoy)
+            {
+                var truck=new Rect(art.min,art.size*.7f);
+                OrderPortrait(picture,truck);
+                truck.position=art.max-truck.size;
+                OrderPortrait(picture,truck);
+            }
             else OrderPortrait(picture,art);
             opacity=prior;
-            if (badge>=0) Icon(badge,face.xMax-21,face.y+5,18,blocked?quiet:focusGold);
             if (Keys && index<9) Code(Number(index+1),c.x+10,c.y+11,over?focusGold:quiet,12,Align.Center);
 
             float x=stack ? c.center.x : c.x+61;
@@ -964,6 +969,7 @@ namespace Siltline
                 5 or 7 or 26 or 32 or 36=>40,
                 12 or 24 or 38=>30,
                 8 or 25 or 29 or 35=>18,
+                >=BatteryPortrait=>20,
                 _=>0
             };
             src.y+=margin;

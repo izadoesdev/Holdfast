@@ -44,6 +44,7 @@ PORTRAITS = models+["Bust"+key for key in infantry]+[
     "MGNest","Sandbags","Wire","TankTraps","Depot","Relay","Bunkhouse","Stores",
     # Later roles go on the end, so no earlier slot moves.
     "Mortar","BustMortar","Drone","BustDrone"]
+BATTERIES = ("Badger","Sokol","Branik","Katyusha")
 FREE_INFANTRY = ("Line","Scout","Medic","Engineer","Guard","AntiArmor","Drone")
 FREE_EDITOR = {"Free"+name for name in (*FREE_INFANTRY,"Warden","Mole","Hauler","FieldBus",
                 "Command","Clinic","Barracks","Watchtower","Depot","Relay","Bunkhouse")}
@@ -74,7 +75,7 @@ def free_slots(shared, overrides, count):
 
 BUS = FREE_PORTRAITS["FreeFieldBus"]
 FREE_CARDS = free_slots({*CARDS.values(),BUS},
-                        (i for i in FREE_PORTRAITS.values() if i!=BUS), 7*8)
+                        (i for i in FREE_PORTRAITS.values() if i!=BUS), 7*8-3)
 FREE_HEADS = free_slots(set(ROWS.values()),
                         (i for name,i in ROWS.items() if name in FREE_INFANTRY), 12)
 
@@ -161,6 +162,12 @@ def portraits(names, cards=CARDS, folder=PORTRAIT_DIR):
             i = FREE_CARDS[i]
         image = cutout(folder/(name+".png"))
         yield name, (8+i%8*254,1196+i//8*254), image.resize((236,236),Image.Resampling.LANCZOS)
+    # Four 176px portraits share the three vacant cells at the end of row 7.
+    if cards is CARDS:
+        for i,name in enumerate(BATTERIES):
+            if not names or name in names:
+                image = cutout(folder/(name+".png"))
+                yield name, (1278+i*190,2750), image.resize((176,176),Image.Resampling.LANCZOS)
 
 
 # Small line glyphs for command verbs. The first 26 icons come from Icons.png.
@@ -355,7 +362,7 @@ def main(argv=None, *, rendered=None, sheets=None):
         parser.error("--free-towns cannot edit shared maps, marks, icons or fonts")
     if args.portraits:
         # Keep source names until the face rows have been selected, including Scout.
-        unknown = set(args.portraits).difference(FREE_EDITOR if args.free_towns else PORTRAITS)
+        unknown = set(args.portraits).difference(FREE_EDITOR if args.free_towns else [*PORTRAITS,*BATTERIES])
         if unknown:
             parser.error("Unknown portraits: " + ", ".join(sorted(unknown)))
     full = not (shared or selected or args.free_towns)

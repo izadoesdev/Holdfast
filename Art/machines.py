@@ -9,7 +9,7 @@ from mathutils import Vector
 from mathutils.geometry import normal
 from PIL import Image, ImageDraw
 
-from mesh import ROOT, blender, KIT, Atlas, Model, MODELS, UV_INSET, UV_SPAN, authored, circle, paint, rotation
+from mesh import ROOT, blender, KIT, Atlas, Model, Part, MODELS, UV_INSET, UV_SPAN, authored, circle, paint, rotation
 
 SIDES = (-1, 1)
 # Enamel in sun, shade and road dust, then identification paint and canvas.
@@ -599,6 +599,60 @@ def fender(m, half, front, back, axle, y, ceiling, gap, tile):
     for side in SIDES:
         m.detail.tube([(side*(half+.015),h,z) for z,h in arch[1:-1]],.034,"trim",7)
 
+
+
+def weapon_portrait(role, aft, height, length, elevation):
+    """Catalogue silhouettes of BatteryRig in firing position, with full racks."""
+    mount = Part(role+"Armament", atlas=FLEET)
+    pivot = Vector((0,height,aft))
+    tilt = rotation(x=elevation)
+    def point(x,y,z):
+        return pivot + tilt @ Vector((x,y,z))
+
+    mortar = role=="Badger"
+    deck = 2.93 if mortar else 1.36
+    mount.rounded((0,deck+.08,aft), (1.93,.2,1.73) if mortar else (2.14,.2,2.38), "armor")
+    for sign in SIDES:
+        if mortar:
+            mount.rounded((sign*.68,height,aft),(.1,.72,1.34),"armor",rot=rotation(z=-sign*21))
+            mount.block((sign*.74,height+.17,aft),(.12,.14,1.36),"team",rot=rotation(z=-sign*21))
+            mount.rounded((sign*1.13,3.09,.44),(.49,.33,1.46),"crate")
+        else:
+            for end in SIDES:
+                mount.bar((sign*.92,deck+.12,aft+end*1.02),(sign*.42,height-.5,aft+end*.27),.18,.25,"hull")
+            mount.rounded((sign*.52,height-.3,aft),(.24,.77,.6),"panel")
+
+    if not mortar:
+        mount.rounded((0,height-.57,aft),(1.55,.38,1.18),"alloy")
+    if mortar or role=="Sokol":
+        radius = .13 if mortar else .17
+        mount.lathe(pivot,point(0,0,-length),[(0,radius+.08),(.4,radius+.08),(.42,radius),(.94,radius),
+                     (.95,radius+.04),(1,radius+.04)],"steel",top="night")
+        if not mortar:
+            for sign in SIDES:
+                rake = rotation(y=-sign*18)
+                mount.rounded((sign*.72,height+.16,aft-.56),(.78,1.09,.11),"hull",rot=rake)
+                mount.block((sign*.72,height+.44,aft-.56),(.8,.12,.13),"team",rot=rake)
+                mount.pipe(point(sign*.14,.2,0),point(sign*.14,.2,-1.65),.1,"panel",cap="steel")
+                mount.rounded(point(.19*sign,0,-length+.27),(.105,.34,.48),"armor",rot=tilt)
+    else:
+        heavy = role=="Katyusha"
+        lanes, pitch, radius = (8,.285,.117) if heavy else (4,.46,.15)
+        for i in range(lanes):
+            x = (i-(lanes-1)*.5)*pitch
+            mount.bar(point(x,0,.4),point(x,0,-length),.13,.12,"steel")
+            for y in ((-.19,.19) if heavy else (.18,)):
+                mount.pipe(point(x,y,.22),point(x,y,-length+.32),radius,"olive",cap="night")
+                mount.pipe(point(x,y,-length+.32),point(x,y,-length),radius,"silver",tip=.02)
+        for i in range(4 if heavy else 3):
+            z = .2-i*(length-.25)/(3 if heavy else 2)
+            mount.block(point(0,0,z),(lanes*pitch,.13,.14),"alloy",rot=tilt)
+            for sign in SIDES:
+                mount.block(point(sign*lanes*pitch/2,0,z),(.08,.64,.16),"team" if i==0 else "armor",rot=tilt)
+        for sign in SIDES:
+            x = sign*lanes*pitch/2
+            mount.bar(point(x,.29,.27),point(x,.29,-length+.3),.08,.08,"hull")
+    return mount
 
 
 class Vehicle(FieldModel):

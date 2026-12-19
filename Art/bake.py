@@ -1,5 +1,6 @@
 """Build the model library, Unity FBXs, team paint and in-game portraits in one pass."""
 import argparse
+import re
 from contextlib import contextmanager, nullcontext
 from itertools import chain, tee
 from pathlib import Path
@@ -61,11 +62,14 @@ SOURCES = {"people": people.models, "machines": machines.models, "works": works.
 def selection():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     target = parser.add_mutually_exclusive_group()
+    target.add_argument("--batteries", action="store_true", help="Render the four deployed fire support portraits only")
     target.add_argument("--free-towns", action="store_true", help="Pack the separate Free Towns collection")
     target.add_argument("--only", action="append", metavar="NAME[,NAME...]",
                         help="Model names or families: " + ", ".join(SOURCES))
     parser.add_argument("--skip-portraits", action="store_true")
     args = parser.parse_args()
+    if args.batteries and args.skip_portraits:
+        parser.error("--batteries requires portraits")
     if args.only is not None:
         args.only = {name.strip() for group in args.only for name in group.split(",")}
         if "" in args.only:
@@ -365,6 +369,30 @@ def free_collection(scene, mat, stage):
     return groups
 
 
+def batteries(scene, mat, stage):
+    """Frame the field chassis with the weapon raised, without exporting a second FBX."""
+    code = (ROOT/"Assets"/"Scripts"/"Simulation"/"Mortars.cs").read_text()
+    poses = dict(re.findall(r"Role\.(\w+)\s*=>\s*\(([.\d,f ]+)\)", code))
+    for chassis, suffix, roles in (("IFV", "", ("Badger",)), ("RivalHauler", "_Rival", ("Sokol","Katyusha")),
+                                   ("FreeHauler", "_Free", ("Branik",))):
+        vehicle = machines.Vehicle(chassis)
+        group = bpy.data.collections.new(chassis)
+        scene.collection.children.link(group)
+        paint = mat(vehicle.atlas, suffix)
+        vehicle.assemble(paint, group)
+        for obj in group.objects:
+            obj.hide_render = obj.name.endswith(("_Breach","_Debris","_LOD1","_Emitter","_Cradle","_Bow_Detail")) or any(
+                part in obj.name for part in ("_Turret","_Canopy","_Freight"))
+        for role in roles:
+            group.name = role
+            pose = (float(n.strip().removesuffix("f")) for n in poses[role].split(","))
+            mount = machines.weapon_portrait(role, *pose).object(paint, group)
+            bpy.context.view_layer.update()
+            portrait(scene, group, view=Vector((1.8,1,.85)), stage=stage)
+            mount.hide_render = True
+        group.hide_render = True
+
+
 def bake():
     args = selection()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -372,6 +400,11 @@ def bake():
     mat = Paints()
     studio(scene)
     batch = nullcontext((None,None)) if args.skip_portraits else portrait_files()
+    if args.batteries:
+        with batch as (stage,folder):
+            batteries(scene,mat,stage)
+            hud.main(["--portraits",*hud.BATTERIES],rendered=folder)
+        return
     if args.free_towns:
         with batch as (stage,_):
             groups = free_collection(scene,mat,stage)

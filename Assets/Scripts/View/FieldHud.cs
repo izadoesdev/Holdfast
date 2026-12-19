@@ -344,6 +344,7 @@ namespace Siltline
             Paint(new Rect(p.x-size/2,p.y-size/2,size,size),tint,new Rect(ring?1847:1697,647,134,134));
         Rect PortraitSource(int slot)
         {
+            if (slot>=BatteryPortrait) return new Rect(1278+(slot-BatteryPortrait)*190,2750,176,176);
             if (Game.Own.FreeTowns) slot=layout.freeCards[slot];
             return new Rect(8+slot%8*254,1196+slot/8*254,236,236);
         }

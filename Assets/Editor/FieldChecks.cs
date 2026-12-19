@@ -708,6 +708,12 @@ namespace Siltline.Editor
                 Require(AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Editor/"+name+".png"),"missing HUD source: "+name);
 
             HudSource("Icons");
+            var portraits=new HashSet<int>(Profile.SharedOrders.Select(FieldHud.Picture));
+            foreach (var battery in Profile.Batteries)
+            {
+                HudSource("Portraits/"+battery.Family);
+                Require(portraits.Add(FieldHud.Picture(battery)),battery.Name+" shares another unit's portrait");
+            }
             // At map zoom the symbol can be the only way to tell two sites apart.
             var symbols=new Dictionary<int,string>();
             foreach (var plan in Blueprint.Catalog)
