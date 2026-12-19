@@ -1,8 +1,7 @@
 """Build a cached inline gallery from existing player captures, without running Unity.
 
 .art-env/bin/python Tools/gallery.py
-.art-env/bin/python Tools/gallery.py Builds/Materials/River.png Builds/Materials/Trees.png
-.art-env/bin/python Tools/gallery.py Builds/Detail
+.art-env/bin/python Tools/gallery.py Builds/Detail/RedSaltOpening.png Builds/Detail/RedSaltCentre.png
 .art-env/bin/python Tools/gallery.py --loop Builds/Detail/Flank[0-9].png
 """
 import argparse
@@ -10,7 +9,6 @@ from collections import Counter
 from hashlib import blake2s
 from html import escape
 from pathlib import Path
-import sys
 from tempfile import TemporaryDirectory
 
 from PIL import Image
@@ -75,11 +73,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("captures", nargs="*", type=Path,
-                        help="capture files or directories (default: Materials panels)")
+                        help="capture files or directories (default: Builds/Detail)")
     parser.add_argument("--loop", action="store_true", help="play the captures as one sequence")
     args = parser.parse_args()
+    if args.loop and not args.captures:
+        parser.error("--loop requires capture files or directories")
     frames = []
-    for path in args.captures:
+    for path in args.captures or [Path(__file__).resolve().parents[1] / "Builds" / "Detail"]:
         path = path.resolve()
         if path.is_dir():
             images = sorted(p for p in path.iterdir()
@@ -92,25 +92,9 @@ if __name__ == "__main__":
         else:
             parser.error(f"Missing capture: {path}")
     if args.loop:
-        if not frames:
-            parser.error("--loop requires capture files or directories")
         scenes = [(frames[0].stem + " ↔", frames)]
-    elif frames:
-        scenes = [(p.stem, [p]) for p in frames]
     else:
-        root = Path(__file__).resolve().parents[1] / "Builds" / "Materials"
-        if not root.is_dir():
-            parser.error(f"Missing Materials directory: {root}")
-        wind = sorted(root.glob("Wind[0-9][0-9].png"))
-        if len(wind) < 2:
-            parser.error(f"Wind needs at least two Wind[0-9][0-9].png captures in {root}")
-        # Shorter sequences can still animate. Report any gaps in the reference take.
-        reference = {f"Wind{i:02}.png" for i in range(18)}
-        missing = sorted(reference.difference(frame.name for frame in wind))
-        if missing:
-            print(f"Warning: using {len(wind)} Wind frames, missing {', '.join(missing)}", file=sys.stderr)
-        scenes = [("River", [root / "River.png"]), ("Reeds", [root / "Reeds.png"]),
-                  ("Wind ↔", wind), ("Orchard", [root / "Trees.png"])]
+        scenes = [(p.stem, [p]) for p in frames]
     try:
         gallery(scenes)
     except (OSError, ValueError) as error:

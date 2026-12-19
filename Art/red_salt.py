@@ -10,15 +10,12 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 from scipy.spatial import cKDTree
 
 import ground
-from ground import path, saturate
+from ground import H, NORTH, SPAN, W, path, project, saturate
 from hud import FIELD as OUT, save
 from paint import image, noise, rgb
 
-W, H = 1280, 1024
 X = np.arange(W+1,dtype="f")[None,:]
 Z = np.arange(H+1,dtype="f")[:,None]
-SPAN = W+64
-NORTH = (SPAN+H)//2
 BASES = [(160,86),(1120,938)]
 WELLS, QUARRY, MARKET, KILNS, GATE = TOWNS = [(284,266),(395,794),(640,512),(885,230),(996,758)]
 SITES = [(427,366),(610,580),(853,658)]
@@ -184,7 +181,7 @@ def streets(walk,plans):
     stops=[(214,112),(438,391),(157,445),(241,609),(551,616),(678,213),
            (826,346),(842,633),(1034,414),(1129,591),(1068,914),(816,858)]
     blocks.extend((x,z,28,4) for x,z in stops)
-    lots=ground.frontages(ROUTES,SITES,BASES,blocks,props,[],lambda z:(-100,0),lambda x,z:walk[z,x]<8)
+    lots=ground.frontages(ROUTES,SITES,BASES,blocks,props,lambda x,z:walk[z,x]<8)
     for model,x,z,yaw,r in lots:
         # Full-length freight sheds need a deeper lot than a house frontage.
         if model=="Hangar": model,r="Barn",radii["Barn"]
@@ -371,7 +368,7 @@ def blocks_alley(x,z,r):
 
 
 def survey(lots,walk):
-    lanes=[(width/2,cKDTree(path(nodes,[]))) for width,nodes in ROADS]
+    lanes=[(width/2,cKDTree(path(nodes))) for width,nodes in ROADS]
     for i,(_,nodes) in enumerate(ROADS):
         for x,z in (nodes[0],nodes[-1]):
             if 0<x<W and 0<z<H:
@@ -440,7 +437,7 @@ def relief(rng):
 
 
 def grade(h,roads,lots,town_apron):
-    lanes,_=ground.roadmask(SPAN,roads=roads,crossings=[])
+    lanes,_=ground.roadmask(SPAN,roads)
     verge=distance_transform_edt(np.asarray(lanes)==0)[NORTH-H:NORTH+1,32:33+W][::-1].astype("f")
     # Cut through the narrow spurs and grade the passes, preserving the
     # exposed walls beyond the shoulders instead of smoothing the whole map.
@@ -544,10 +541,6 @@ def surface(lots,props,h,salt,dune,rng):
     unit=n/SPAN
     def patch(k):
         return noise(rng,n,n,k)
-    def project(data):
-        pad=np.pad(data[::-1],((NORTH-H,NORTH-H),(32,32)),mode="edge")
-        return np.asarray(Image.fromarray(pad.astype("f")).resize(
-            (n,n),Image.Resampling.BILINEAR,box=(.5,.5,SPAN+.5,SPAN+.5)))
     def mask(layer,blur):
         return np.asarray(layer.filter(ImageFilter.GaussianBlur(unit*blur)),dtype="f")/255
 
@@ -555,7 +548,7 @@ def surface(lots,props,h,salt,dune,rng):
     grain=.68*patch(1971)+.48*patch(912)
     chips=patch(369)
     wash=patch(64)+.46*patch(218)
-    drift=project(dune)
+    drift=project(dune,n)
     x=(np.arange(n,dtype="f")[None,:]+.5)/unit-32
     z=NORTH-(np.arange(n,dtype="f")[:,None]+.5)/unit
     # Ripples run across the prevailing wind and peter out on rock.
@@ -568,7 +561,7 @@ def surface(lots,props,h,salt,dune,rng):
     ledge=rgb("8a5946")+(rgb("ca8961")-rgb("8a5946"))*oxide[:,:,None]
     tint+=(ledge-tint)*rock[:,:,None]
     del ledge,oxide,sand
-    salt=saturate(project(salt)+(.14*wash+.11*chips+.1*grain)*saturate(2.6-alt))
+    salt=saturate(project(salt,n)+(.14*wash+.11*chips+.1*grain)*saturate(2.6-alt))
     crust(salt,rng,unit)
     tint+=(rgb("ebe0c4")-tint)*salt[:,:,None]
     exposure=1+grain*.086+chips*.045+wash*.038-.075*basin+rock*(.12*stratum+.094*grain)
@@ -577,8 +570,8 @@ def surface(lots,props,h,salt,dune,rng):
 
     # The wheel paths, yards, and tracks to doorways come from the same
     # splines and wall bearings as the packed lanes and garrison survey.
-    lanes,ruts=ground.roadmask(n,verge=True,roads=ROADS,crossings=[])
-    yards,access=ground.farmyards(lots,n,BASES[0],ROADS,[],None)
+    lanes,ruts=ground.roadmask(n,ROADS,verge=True)
+    yards,access=ground.farmyards(lots,n,BASES[0],ROADS)
     lane=saturate(mask(lanes,.31)*(1.18+.13*grain))
     rut=np.maximum(mask(ruts,.16),mask(access,.18))*saturate(.79+.36*chips+.25*grain)
     verge=saturate(mask(lanes,1.33)-lane)
@@ -648,7 +641,7 @@ def district(h,buildings,growth,plans):
         d.ellipse((a-r*.9,b-r*.9,a+r*.34,b+r*.34),"#868278" if stone else "#768764")
     roads=[]
     for width,nodes in sorted(ROADS):
-        points=path(nodes,[])*[k,-k]+[0,H*k]
+        points=path(nodes)*[k,-k]+[0,H*k]
         tangent=np.gradient(points,axis=0)
         normal=tangent[:,::-1]*[1,-1]/np.linalg.norm(tangent,axis=1)[:,None]
         roads.append((width,points,normal))
@@ -734,7 +727,7 @@ def chart(plan,h,lots,props):
             r=p["size"]*(8 if p["model"].startswith("Aspen") else 4)
             d.ellipse((a-r,b-r,a+r,b+r),"#80523a" if p["model"]=="Stone" else "#566638")
     # Print all casings first so junctions read as continuous tracks.
-    roads=[(w,[(a*3,(H-b)*3) for a,b in path(nodes,[])]) for w,nodes in ROADS]
+    roads=[(w,[(a*3,(H-b)*3) for a,b in path(nodes)]) for w,nodes in ROADS]
     for width,line in roads:
         d.line(line,"#573b31",round(width*2.4)+6,joint="curve")
     for width,line in sorted(roads):
@@ -772,13 +765,11 @@ def bake():
         h+=np.round((h[b,a]-h)*ease((2*APRON-d)/APRON),2)
         clear &= d>APRON
     props.extend(p for p in growth if clear[p["z"],p["x"]] and not blocks_alley(p["x"],p["z"],3))
-    ground.export("RedSalt",BASES[0],props,SITES,ROADS,[],None,h,folder=OUT)
+    ground.export("RedSalt",BASES[0],props,SITES,ROADS,h,folder=OUT)
     plan=surface(lots,props,h,salt,dune,rng)
     district(np.rint(h*100).astype("f")/100,props[:len(lots)],props[len(lots):],plans)
     chart(plan,h,lots,props)
 
 
 if __name__=="__main__":
-    # The shared atlas and survey writers read the extent from their module.
-    ground.W,ground.H,ground.SPAN,ground.NORTH=W,H,SPAN,NORTH
     bake()
