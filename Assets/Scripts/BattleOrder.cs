@@ -321,7 +321,7 @@ namespace Siltline
                 case Request.Help: return Ticket>0 && Teams.Count>0;
                 case Request.Man: return House!=null;
                 case Request.Occupy: return Path!=null && Teams.Count>0;
-                case Request.Convert: return House!=null && (uint)Value<Blueprint.Catalog.Length && Blueprint.Of((Works)Value).Adaptable;
+                case Request.Convert: return House!=null && (uint)Value<Blueprint.Catalog.Length && Blueprint.Of((Works)Value).CanRefit;
                 case Request.Commission:
                     if ((uint)Value>=Blueprint.Catalog.Length) return false;
                     var plan=Blueprint.Of((Works)Value);

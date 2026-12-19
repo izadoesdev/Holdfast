@@ -40,7 +40,8 @@ namespace Siltline
         float Edge(int face) => (face&1)==0 ? Plan.Depth*.5f : Plan.Width*.5f;
         public Vector2 Sill(int face) => Center+Normal(face)*(Plan.Type==Works.Outpost ? Skirmish.PostRadius : Edge(face));
         // The starting yards have a circular keep-clear area outside the model.
-        public Vector2 Port(int face) => Center+Normal(face)*(main ? 7.65f : Edge(face)+Apron);
+        public Vector2 Port(int face) => Gun && host is { LinkedEntrance:true } ? host.Door :
+            Center+Normal(face)*(main ? 7.65f : Edge(face)+Apron);
 
         // The last grid cell of a gun belongs to its indoor route.
         internal Vector2 Approach(int face) => Gun ? Sill(face)+back*1.45f : Sill(face);

@@ -837,11 +837,12 @@ namespace Siltline
             ref var check=ref buildChecks[(int)type];
             var key=((int)Game.Supplies,Game.Personnel,Game.ReplacesExcavator(Game.Own,Role.Mole,dispatch:true));
             if (check.key!=key || type==Works.ForwardBase && Game.Supplies>=plan.Cost && Game.Personnel>=plan.Staff)
-                check=(key,Game.CheckBuild(Game.Own,type),plan.Adaptable ? OrderCheck.Cost(Game.Own,plan.ConversionCost,1) : null);
+                check=(key,Game.CheckBuild(Game.Own,type),plan.CanRefit ? OrderCheck.Cost(Game.Own,plan.ConversionCost,plan.ConversionStaff) : null);
             return (check.result,check.conversion);
         }
 
-        string ConversionPrice(Blueprint plan) => Phrase("Click a house to convert · {0} supplies, 1 person",plan.ConversionCost);
+        string ConversionPrice(Blueprint plan) => plan.Type==Works.Bunker ?
+            Phrase("Upgrade an MG nest · {0} supplies",plan.ConversionCost) : Phrase("Click a house to convert · {0} supplies, 1 person",plan.ConversionCost);
 
         void BuildCard(Rect c,Works type,int index,bool over)
         {
@@ -859,9 +860,11 @@ namespace Siltline
                     type==Works.Outpost ? "Click ground to build. Staffing is optional." :
                     plan.NeedsBase ? "Place inside a base ring" : "Place near your units";
                 string extra=null;
+                if (type is Works.Depot or Works.Outpost)
+                    description=Join(Phrase("{0} stores. ",plan.StockGoal),description);
                 if (conversion is OrderCheck fit)
                 {
-                    extra=fit.Success && !blocked ? ConversionPrice(plan) :
+                    extra=type==Works.Bunker || fit.Success && !blocked ? ConversionPrice(plan) :
                         Join("Convert house · ",OrderCost(plan.ConversionCost,1),fit.Success?null:" · ",fit.Error);
                     if (convertOnly) action=Join("New build · ",result.Error);
                 }
@@ -874,7 +877,7 @@ namespace Siltline
                 }
                 if (type==Works.ForwardBase && Game.Own.NetworkTier<2)
                     action=Game.Own.NetworkTier==0 ? "All squads share sightings beyond 20 m" : "Faster orders and reports";
-                if (blocked) action=plan.Adaptable ? Join("Preview only · ",result.Error," to build") : result.Error;
+                if (blocked) action=plan.CanRefit ? Join("Preview only · ",result.Error," to build") : result.Error;
                 OrderHelp(plan.Name,detail,description,action,extra,blocked || convertOnly);
             }
             string cost=plan.Cost==0?"Free":plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost);

@@ -241,7 +241,10 @@ namespace Siltline
         public bool Placeable => Type != Works.Fortify;
         public bool ProvidesCare => Type is Works.ForwardBase or Works.Clinic or Works.Outpost;
         public bool Adaptable => Type is Works.Clinic or Works.Depot or Works.Relay or Works.Bunkhouse;
-        public int ConversionCost => (Cost+1)/2;
+        internal bool CanRefit => Adaptable || Type==Works.Bunker;
+        public int ConversionCost => Type==Works.Bunker ? Cost-Of(Works.MGNest).Cost : (Cost+1)/2;
+        internal int ConversionStaff => Type==Works.Bunker ? 0 : 1;
+        internal float ConversionWork => Type==Works.Bunker ? Work-Of(Works.MGNest).Work : Work*.55f;
         public string Service => Type==Works.Clinic ? "Medbay" : Name;
         internal readonly string ConversionLabel;
         public bool Garrison => Type == Works.Bunker || Type == Works.MGNest || Type == Works.Outpost;
@@ -296,9 +299,9 @@ namespace Siltline
                 false, 110, 2, 72, 9, 7, scale: .78f),
             new Blueprint(Works.Fortify, "Fortify", "Frame", "Reinforce a building with sandbags.",
                 true, Structure.Price, 0, 48, 0, 0),
-            new Blueprint(Works.Bunker, "Bunker", "Bunker", "A roofed, dug-in post for five. Very hard to break.",
+            new Blueprint(Works.Bunker, "Bunker", "Bunker", "Five posts under cover. The central slit narrows the gun’s arc.",
                 true, 140, 0, 96, 5, 4, scale: .8f),
-            new Blueprint(Works.MGNest, "MG nest", "MGNest", "A sandbagged gun pit for a crew of three.",
+            new Blueprint(Works.MGNest, "MG nest", "MGNest", "Three open posts with a wide firing arc. Upgrade in place to add a roof.",
                 true, 80, 0, 40, 3.5f, 3.5f, scale: .8f),
             new Blueprint(Works.Sandbags, "Sandbag wall", "Sandbags", "Cover on both sides. People and vehicles go around the ends.",
                 true, 4, 0, 3.2f, 2, 0, line: true),
@@ -306,13 +309,13 @@ namespace Siltline
                 true, 2, 0, 1.6f, 1.6f, 0, line: true),
             new Blueprint(Works.TankTraps, "Tank traps", "TankTraps", "Steel hedgehogs stop vehicles. People walk through.",
                 true, 6, 0, 2.4f, 2.4f, 0, line: true),
-            new Blueprint(Works.Depot,"Supply depot","Depot","Receives ammo by truck and refills nearby units.",
+            new Blueprint(Works.Depot,"Supply depot","Depot","Bulk ammunition storage. Supply trucks refill here.",
                 false,130,2,84,10,8,stockGoal:480),
             new Blueprint(Works.Relay,"Radio station","Relay","Speeds up orders and reports for nearby units.",
                 false,95,1,64,6,5,scale:.7f),
             new Blueprint(Works.Bunkhouse,"Bunkhouse","Bunkhouse","Increases the number of units you can recruit.",
                 false,120,2,76,9,6,slots:4,scale:.78f),
-            new Blueprint(Works.Outpost,"Outpost","Outpost","Build a trench ring. Your base trains and replaces any teams you request.",
+            new Blueprint(Works.Outpost,"Outpost","Outpost","Twelve trench positions, first aid and a supply point. Order crews separately.",
                 true,135,0,90,11,11,slots:1,stockGoal:240),
         };
     }
@@ -872,11 +875,12 @@ namespace Siltline
         public float Length, Yaw;
         public Structure Building;
         public bool Conversion => Building!=null && Plan.Adaptable;
-        public string Label => Conversion ? Plan.ConversionLabel : Plan.Name;
+        internal bool Hardening => Type==Works.Bunker && Building!=null;
+        public string Label => Hardening ? "Bunker upgrade" : Conversion ? Plan.ConversionLabel : Plan.Name;
         internal int LastWorkTick=-1;
         public Blueprint Plan => Blueprint.Of(Type);
         public bool Line => Plan.Line;
-        public float Total => Conversion ? Plan.Work*.55f : Plan.RequiredWork(Length);
+        public float Total => Conversion || Hardening ? Plan.ConversionWork : Plan.RequiredWork(Length);
         public float Progress => Mathf.Min(1, Done / Total);
         // Cancelling the site includes unfinished automatic access. Cancelling
         // just the access leaves the independently buildable site in place.
@@ -920,7 +924,7 @@ namespace Siltline
                 }
                 return best;
             }
-            if (Building!=null || Plan.Width <= 0) return (p-Start).magnitude;
+            if (Building!=null && !Hardening || Plan.Width <= 0) return (p-Start).magnitude;
             var local = Footprint.ToLocal(p,Start,Yaw);
             float dx = Mathf.Max(0,Mathf.Abs(local.x)-Plan.Width*.5f), dz = Mathf.Max(0,Mathf.Abs(local.y)-Plan.Depth*.5f);
             return Mathf.Sqrt(dx*dx+dz*dz);

@@ -687,7 +687,7 @@ namespace Siltline
         }
 
         const float HandRate=1.25f;
-        public int BuildSeconds(Works type,float length,Group crew,Vector2 at)
+        public int BuildSeconds(Works type,float length,Group crew,Vector2 at,bool refit=false)
         {
             var plan=Blueprint.Of(type);
             if (type==Works.Trench && CanSap(crew))
@@ -698,7 +698,7 @@ namespace Siltline
                 return Mathf.CeilToInt(work/HandRate);
             }
             var f=crew==null ? Own : Of(crew.Side);
-            return Mathf.CeilToInt(plan.RequiredWork(length)/WorkRate(f,plan,at));
+            return Mathf.CeilToInt((refit ? plan.ConversionWork : plan.RequiredWork(length))/WorkRate(f,plan,at));
         }
 
         public string BuildError(Works type, Group selected = null) =>
@@ -877,7 +877,7 @@ namespace Siltline
         // build area, off the roads and clear of other buildings, planned work,
         // trenches and the delivery lanes. People standing on the spot are no
         // obstacle; they step aside when the work is placed.
-        internal string Placement(Force f, Works type, Vector2 at, float yaw,bool clearGrowth=true,bool finishing=false)
+        internal string Placement(Force f, Works type, Vector2 at, float yaw,bool clearGrowth=true,bool finishing=false,Structure nest=null)
         {
             var plan = Blueprint.Of(type);
             float radius=plan.Radius;
@@ -913,9 +913,14 @@ namespace Siltline
                 // Automatic searches only test eligibility. Avoid scanning every
                 // structure for a name at each rejected footprint.
                 if (clearGrowth ? !Map.Routes.Buildable(p) : !Map.Routes.Free(p,Travel.Foot))
-                    return clearGrowth ? Blocker(f,p) : "Obstructed";
+                {
+                    // Only the cells already reserved by this gun may be reused.
+                    if (nest==null || !nest.OwnsCell(p)) return clearGrowth ? Blocker(f,p) : "Obstructed";
+                }
                 // Only the exterior padding at the rear doorway may overlap an existing apron.
                 bool entrance=gun && z<-plan.Depth*.5f && Mathf.Abs(x)<=TrenchBanks.StepWidth;
+                if (nest is { LinkedEntrance:true } && z<=-plan.Depth*.5f+.6f && Mathf.Abs(x)<=TrenchBanks.StepWidth)
+                    entrance=true;
                 if (!entrance && Map.CutWeight(p)>.45f) return "A trench is in the way";
                 if (DeliveryLane(p,.2f)) return "Leave the delivery road open";
                 float h = Map.Natural(p);
@@ -1043,7 +1048,7 @@ namespace Siltline
                         if (site!=entrance && !site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,cut ? plan.Width*.5f : .6f))
                             return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
                 foreach (var job in f.Works)
-                    if (!job.Line && job.Building==null && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,cut ? plan.Width*.5f : .4f))
+                    if (!job.Line && (job.Building==null || job.Hardening) && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,cut ? plan.Width*.5f : .4f))
                         return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
             }
             p=default;
@@ -1096,8 +1101,9 @@ namespace Siltline
 
         void Book(Force f,Assignment job,IList<Group> selection=null,bool queue=false)
         {
-            job.Paid = job.Conversion ? job.Plan.ConversionCost : Price(job.Type,job.Length);
-            job.Staff = job.Conversion ? 1 : job.Plan.Staff;
+            bool refit=job.Conversion || job.Hardening;
+            job.Paid = refit ? job.Plan.ConversionCost : Price(job.Type,job.Length);
+            job.Staff = refit ? job.Plan.ConversionStaff : job.Plan.Staff;
             f.Supplies -= job.Paid;
             f.Personnel -= job.Staff;
             f.AddWork(job);
@@ -1115,7 +1121,7 @@ namespace Siltline
         public Assignment WorkAt(Vector2 p)
         {
             foreach (var job in Own.Works)
-                if (job.Building!=null ? job.Building.Contains(p,.4f) : job.Away(p,job.Dug) < (job.Line ? 1.4f : .3f)) return job;
+                if (job.Building!=null && !job.Hardening ? job.Building.Contains(p,.4f) : job.Away(p,job.Dug) < (job.Line ? 1.4f : .3f)) return job;
             return null;
         }
 
@@ -1315,7 +1321,7 @@ namespace Siltline
         }
 
         static float FaceDistance(Assignment job,Vector2 at) => job.Line ?
-            Vector2.Distance(at,job.Along(job.Metres)) : job.Away(at)-(job.Building?.Radius ?? 0);
+            Vector2.Distance(at,job.Along(job.Metres)) : job.Away(at)-(job.Hardening ? 0 : job.Building?.Radius ?? 0);
 
         // A reachable tile can still put the tracks on a guard or across a parked truck.
         // Only use friendly positions when choosing a shoulder, never unseen enemies.
@@ -1357,7 +1363,7 @@ namespace Siltline
             {
                 float angle=(i%2==0 ? -i/2 : (i+1)/2)*Mathf.PI/6;
                 var axis=direction*Mathf.Cos(angle)+Vector2.Perpendicular(direction)*Mathf.Sin(angle);
-                float radius=job.Line ? 0 : job.Building?.Radius ?? job.Plan.Radius;
+                float radius=job.Line ? 0 : job.Hardening ? job.Plan.Radius : job.Building?.Radius ?? job.Plan.Radius;
                 var point=target+axis*(radius+4.35f);
                 if (!Map.Routes.NearestReachable(from,point,Travel.Wheel,out pad,3)) continue;
                 // Tracks can cross a trench, but a parked machine would block its guards.
@@ -1388,7 +1394,7 @@ namespace Siltline
             {
                 float angle=(index+.5f)*2*Mathf.PI/n;
                 var axis=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
-                point=job.Building!=null ? job.Start+axis*(job.Building.Radius+1.25f) :
+                point=job.Building!=null && !job.Hardening ? job.Start+axis*(job.Building.Radius+1.25f) :
                     Footprint.ToWorld(Vector2.Scale(axis,new Vector2(job.Plan.Width,job.Plan.Depth)*.5f+
                         Vector2.one*1.5f)/Mathf.Max(Mathf.Abs(axis.x),Mathf.Abs(axis.y)),job.Start,job.Yaw);
             }
@@ -1717,15 +1723,19 @@ namespace Siltline
             }
         }
 
+        static double ProgressRate(Force f,Assignment w) => w.Sappers!=null ? HandRate*w.Helpers :
+            WorkRate(f,w.Plan,w.Start)*(1+.1*System.Math.Min(6,w.Helpers));
+
+        internal int WorkSeconds(Assignment job) => (int)System.Math.Ceiling(
+            System.Math.Max(0,job.Total-job.Completed)/System.Math.Max(.01,ProgressRate(Of(job.Side),job)));
+
         void AdvanceWork(Force f,Assignment w)
         {
             w.LastWorkTick=Ticks;
             bool trench=w.Type==Works.Trench;
             if (w.Done==0 && !trench) Map.ClearGrowth(w,Ticks);
             // Six helpers add 60% to one machine. Extra squads cannot multiply a single bucket.
-            double rate=w.Sappers!=null ? HandRate*w.Helpers :
-                WorkRate(f,w.Plan,w.Start)*(1+.1*System.Math.Min(6,w.Helpers));
-            w.Completed+=rate/Production.TicksPerSecond;
+            w.Completed+=ProgressRate(f,w)/Production.TicksPerSecond;
             if (w.Type==Works.Sandbags && w.Progress<1)
             {
                 float length=Mathf.Floor(w.Metres*2)*.5f;
@@ -1738,7 +1748,8 @@ namespace Siltline
             }
             if (w.Progress<1) return;
             // Two armies can reserve the same unseen ground. Only the first footprint can stand.
-            if (!w.Line && w.Building==null && Placement(f,w.Type,w.Start,w.Yaw,finishing:true)!=null)
+            if (!w.Line && (w.Building==null || w.Hardening) &&
+                Placement(f,w.Type,w.Start,w.Yaw,finishing:true,nest:w.Building)!=null)
             {
                 CancelJob(w);
                 return;
@@ -1774,17 +1785,19 @@ namespace Siltline
         {
             if (w.Type == Works.Fortify)
             {
-                w.Building.Fortification = Mathf.Min(Structure.Fortified,w.Building.Fortification+1);
+                if (w.Building.Model!="MGNest")
+                    w.Building.Fortification = Mathf.Min(Structure.Fortified,w.Building.Fortification+1);
                 w.Building.Integrity = 1;
                 w.Building.LastStage=0;
             }
             else if (w.Type != Works.Trench) Complete(w);
-            string response = w.Conversion ? w.Plan.Service+" open at "+w.Building.Name : w.Type == Works.ForwardBase ? "FOB complete" :
+            string response = w.Hardening ? w.Building.Name+" ready" : w.Conversion ? w.Plan.Service+" open at "+w.Building.Name : w.Type == Works.ForwardBase ? "FOB complete" :
+                w.Type == Works.Fortify && w.Building.Model=="MGNest" ? w.Building.Name+" repaired" :
                 w.Type == Works.Fortify ? (w.Building.Fortification == Structure.Fortified ? w.Building.Name+" bunkered" : w.Building.Name+" sandbagged") :
                 w.Plan.Name+" complete";
             Release(w,true);
             // Retire the winning job before refunding competing plans.
-            if (w.Conversion) CancelInvalidWork(w.Building);
+            if (w.Conversion || w.Hardening) CancelInvalidWork(w.Building);
             Desk(w.Side).LogAt(Ticks,response,position:w.Start);
         }
     }

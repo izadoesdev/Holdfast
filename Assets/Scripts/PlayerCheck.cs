@@ -3986,7 +3986,7 @@ namespace Siltline
             var defences=new System.Collections.Generic.List<Assignment>();
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
             {
-                var spot=game.FindSite(game.Company,type,anchor,heading,5);
+                var spot=game.FindSite(game.Company,type==Works.MGNest ? Works.Bunker : type,anchor,heading,5);
                 Require(spot.HasValue ? null : "No room for "+type);
                 Require(game.Commission(type,spot.Value,spot.Value,null,heading));
                 var job=game.WorkAt(spot.Value);
@@ -4027,6 +4027,45 @@ namespace Siltline
             field.Rig.Inspect(anchor,false);
             for (int i=0;i<90;i++) yield return null;
             Save(lens,target,"WorkSizes");
+
+            // Upgrade the pit we actually built. Leave only the price difference
+            // in the yard so buying a second, independent gun cannot pass.
+            var pit=game.Structures.Single(b=>b.Center==defences[0].Start && b.Model=="MGNest");
+            var bunker=Blueprint.Of(Works.Bunker);
+            if (!field.Paused) field.Act(Action.Pause);
+            game.Company.Supplies=bunker.ConversionCost;
+            Require(game.AdaptError(pit,Works.Bunker));
+            field.Rig.Inspect(pit.Center,false);
+            for (int i=0;i<60;i++) yield return null;
+            Point(mouse,Screen(pit.Center));
+            yield return null;
+            field.Act(Action.Structure,pit.Id);
+            for (int i=0;i<4;i++) yield return null;
+            Require(marks.colors.Contains(FieldMarks.GunWash) ? null : "No firing arc for the existing nest");
+            Save(lens,target,"NestArc");
+            var upgrade=buildHud.ControlCenter(Action.Adapt,(int)Works.Bunker);
+            Point(mouse,upgrade);
+            for (int i=0;i<4;i++) yield return null;
+            Require(field.PreviewUpgrade && marks.colors.Contains(FieldMarks.GunWash) && game.Supplies==bunker.ConversionCost ?
+                null : "Roof preview missing or charged on hover");
+            Save(lens,target,"NestUpgrade");
+            yield return Click(mouse,upgrade);
+            var roof=game.WorkAt(pit.Center);
+            Require(roof is { Hardening:true } && roof.Building==pit && game.Supplies==0 ?
+                null : "Bunker upgrade did not book against the pit / "+field.Message);
+            Point(mouse,new Vector2(8,24));
+            for (int i=0;i<120*Production.TicksPerSecond && roof.Progress<.76f;i++) game.Tick();
+            Require(roof.Excavating && pit.Model=="MGNest" && game.WorkSeconds(roof)>0 ?
+                null : "Roof stalled / "+game.ExcavatorStatus(roof));
+            for (int i=0;i<6;i++) yield return null;
+            Save(lens,target,"BunkerWorks");
+            for (int i=0;i<30*Production.TicksPerSecond && works.Contains(roof);i++) game.Tick();
+            for (int i=0;i<6;i++) yield return null;
+            Require(!works.Contains(roof) && pit.Model=="Bunker" && pit.Capacity==5 && pit.Yaw==defences[0].Yaw &&
+                game.Structures[pit.Id]==pit && match.Cast<Transform>().Any(t=>t.name==bunker.Model &&
+                    t.position.Ground()==pit.Center && t.gameObject.activeInHierarchy) ? null : "Bunker did not replace the pit in place");
+            Save(lens,target,"BunkerReady");
+            if (!paused) field.Act(Action.Pause);
         }
 
         static IEnumerator Base(FieldGame field,FieldHud hud,Camera lens,RenderTexture target)

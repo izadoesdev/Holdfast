@@ -123,6 +123,7 @@ namespace Siltline
         float settledYaw;
         float? held;
         internal Structure House { get; private set; }
+        internal bool PreviewUpgrade { get; private set; }
         internal Vector2 HousePointer { get; private set; }
         internal bool DiggingIn { get; private set; }
         internal Group SelectedSappers => Selection.Count==1 && Game.CanSap(First) ? First : null;
@@ -1067,8 +1068,10 @@ namespace Siltline
             HoveredMember=selecting && !Rig.Wide && pick.group?.Stats.Human==true ? pick.member : -1;
             Hovered = !selecting ? null :
                 fieldLabel && hit.action == Action.Unit ? Game.OwnGroups[hit.value] : pick.group;
-            Conversion=Mode==Tool.Build && Plan.Adaptable && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
-            if (Conversion!=null && !Conversion.CanAdapt) Conversion=null;
+            Conversion=Mode==Tool.Build && Plan.CanRefit && !OverHud && !wasModal ? StructureUnder(Dragging?DragStart:Pointer) : null;
+            if (Conversion!=null && (Construction==Works.Bunker ? Conversion.Model!="MGNest" || FreePlacement : !Conversion.CanAdapt))
+                Conversion=null;
+            PreviewUpgrade=House is { Model:"MGNest" } && hit.action==Action.Adapt && hit.value==(int)Works.Bunker;
             HoveredWork = selecting && !OverHud && pick.group==null && pick.enemy==null && hoveredSite==null ?
                 Game.WorkAt(WorldMouse) : null;
             HoveredStructure = !inspectBuilding ? null :
@@ -2248,7 +2251,7 @@ namespace Siltline
         {
             if (Mode == Tool.Build && Construction == type) { Cancel(); return; }
             string error = Game.BuildError(type,digging);
-            if (error != null && !Blueprint.Of(type).Adaptable) { Result(error,null); return; }
+            if (error != null && !Blueprint.Of(type).CanRefit) { Result(error,null); return; }
             if (following) BeginNavigation();
             Cancel();
             Sappers=digging;
@@ -3290,9 +3293,14 @@ namespace Siltline
         {
             if (fortify)
             {
-                string error=Order(new(Request.Fortify){House=b,Teams=SelectedExcavator}).Error;
+                bool roof=b.Model=="MGNest" && b.Integrity>=1;
+                var request=roof ? new BattleOrder(Request.Convert,value:(int)Works.Bunker) : new BattleOrder(Request.Fortify);
+                request.House=b;
+                request.Teams=SelectedExcavator;
+                string error=Order(request).Error;
                 if (error==null) Mark(b.Door);
-                Result(error,$"{(b.Damaged ? "Repair and fortify" : "Fortify")} {b.Name}  /  {Structure.Price} supplies");
+                Result(error,roof ? $"Upgrade to bunker  /  {Blueprint.Of(Works.Bunker).ConversionCost} supplies" :
+                    $"{(b.Model=="MGNest" ? "Repair" : b.Damaged ? "Repair and fortify" : "Fortify")} {b.Name}  /  {Structure.Price} supplies");
                 return;
             }
             if (First == null) { Notify(b.Name+" / Select infantry to hold it"); return; }
@@ -3397,7 +3405,7 @@ namespace Siltline
             if (First == null) { Notify("Select a group first"); return; }
             destination = Game.Map.Size.Clamp(destination);
             int sent=0,runners=0,assigned=0;
-            bool infantrySent=false;
+            bool infantrySent=false,combatSent=false;
             bool crossing=Game.IsGate(town);
             bool pickup=town!=null && Game.Rules.Mode==BattleMode.Holdout;
             bool seize=site!=null && site.Side!=Game.Viewer && !Game.Protected(site);
@@ -3425,15 +3433,18 @@ namespace Siltline
                 if (Selection[i].Stats.Human)
                 {
                     infantrySent=true;
+                    combatSent|=unit.Stats.CanCapture;
                     if (run) ++runners;
                 }
             }
             if (sent > 0) { Mark(destination); Training.Moved(); }
             bool needsFoot=(town!=null && !pickup || seize) && !infantrySent;
+            bool supporting=infantrySent && !combatSent && (seize || town!=null && Game.Rules.Towns);
+            const string supportHint="Support can contest. Send combat infantry to capture.";
             if (moves!=null)
             {
                 moves.Error=failure;
-                Notify(needsFoot ? "Order sent to host  /  Send infantry to secure ground" : "Order sent to host",needsFoot);
+                Notify(supporting ? "Order sent  /  "+supportHint : needsFoot ? "Order sent to host  /  Send infantry to secure ground" : "Order sent to host",needsFoot);
                 return;
             }
             if (sent < Selection.Count) Notify(sent==0 ?
@@ -3441,7 +3452,7 @@ namespace Siltline
                 $"{sent} of {Selection.Count} moves confirmed  /  "+(needsFoot?"Send infantry to secure ground":"Check the route"),needsFoot);
             else
             {
-                string detail=needsFoot ? "  /  Dismount infantry to secure ground" :
+                string detail=supporting ? "  /  "+supportHint : needsFoot ? "  /  Dismount infantry to secure ground" :
                     seize ? "  /  Capture the site" :
                     site!=null && Game.Evacuating(First) && site==Game.Company.Sites[0] ? "  /  Bring the group home" :
                     site!=null && site.Side!=Game.Viewer ? "  /  Protected headquarters" :

@@ -629,6 +629,20 @@ namespace Siltline
             if (plan.Garrison)
             {
                 if (w.Type!=Works.Outpost) Map.BlockRect(w.Start,w.Yaw,plan.Width-.5f,plan.Depth-.5f,footprint:true);
+                if (w.Hardening)
+                {
+                    var pit=w.Building;
+                    pit.Enclose(Map,Map.Apron(w.Side));
+                    Map.Silhouette(pit,enlarged:true);
+                    for (int i=0;i<Map.TrenchHubs.Count;i++)
+                        if (Map.TrenchHubs[i].Entrance==pit)
+                        {
+                            Map.TrenchHubs[i]=new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:pit);
+                            break;
+                        }
+                    StepOff(w);
+                    return;
+                }
                 var held=new Structure(Map.Structures.Count,plan.Model,plan.Name+" "+Map.Size.Grid(w.Start),
                     w.Start,w.Yaw,plan.Radius,Map.Routes,Map.Apron(w.Side)) { BuiltBy=f.Side };
                 Map.Structures.Add(held);

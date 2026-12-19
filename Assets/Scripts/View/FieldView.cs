@@ -189,6 +189,7 @@ namespace Siltline
         sealed class Building
         {
             public Structure Data;
+            public bool OpenNest;
             public Transform Body, Ruin;
             public ConstructionKit.Build Station;
             public EntryDoor Entry;
@@ -979,7 +980,7 @@ namespace Siltline
             }
             // The two search sites keep their unclaimed paint.
             var body = Place(data.Model,data.Center,data.Id < 2 ? 0 : 1,data.Yaw,out var parts);
-            var b = new Building { Data = data, Body = body };
+            var b = new Building { Data = data, Body = body, OpenNest=data.Model=="MGNest" };
             if (data.HasFixedGun)
             {
                 var plan=Blueprint.Of(data.Model=="MGNest" ? Works.MGNest : Works.Bunker);
@@ -1340,9 +1341,17 @@ namespace Siltline
             long t = Timings.Now;
             while (buildings.Count < game.Structures.Count) buildings.Add(Raise(game.Structures[buildings.Count]));
             Timings.Lap(Timings.Part.Raising,t);
-            foreach (var b in buildings)
+            for (int i=0;i<buildings.Count;i++)
             {
+                var b=buildings[i];
                 var s = b.Data;
+                if (b.OpenNest && s.Model=="Bunker")
+                {
+                    b.Clear();
+                    b.Body.gameObject.SetActive(false);
+                    Object.Destroy(b.Body.gameObject);
+                    buildings[i]=b=Raise(s);
+                }
                 if (b.Station!=null)
                 {
                     var (progress,paint)=ConstructionKit.StationState(s.Service,game.Viewer,RevealEnemies,game.OwnDesk);
@@ -3223,12 +3232,12 @@ namespace Siltline
                 return project;
             }
             var house=work.Building;
-            if (work.Type==Works.Fortify)
+            if (work.Type==Works.Fortify || work.Hardening)
             {
-                var repair=project.Body=new GameObject("Shoring").transform;
+                var repair=project.Body=new GameObject(work.Hardening ? "Roof works" : "Shoring").transform;
                 repair.SetParent(root,false);
                 repair.SetPositionAndRotation(house.Center.World(game.Map.Natural(house.Center)),Quaternion.Euler(0,house.Yaw,0));
-                project.Main=kit.Assemble(repair,null,house);
+                project.Main=kit.Assemble(repair,null,house,upgrade:work.Hardening);
                 return project;
             }
             var at=work.Conversion ? Footprint.ToWorld(new Vector2(0,-.72f),house.Doorway,house.Yaw) : work.Start;

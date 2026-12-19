@@ -307,6 +307,32 @@ namespace Siltline
                 Block(94,Tile.Steel,x,height+.52f,z,.06f,1.06f,.06f);
             }
 
+            // The old gun remains live while the crew builds from the back.
+            // Keep the walking lane and muzzle clear until the shelter takes over.
+            void EncloseGun()
+            {
+                var plan=Blueprint.Of(Works.Bunker);
+                float x=plan.Width*.5f-.35f, depth=plan.Depth-.32f;
+                for (int side=-1;side<=1;side+=2)
+                {
+                    for (int i=0;i<3;i++)
+                    {
+                        float z=(i-1)*(depth-.24f)*.5f;
+                        Block(4+5*i+side,Tile.Concrete,x*side,.1f,z,.4f,.2f,.4f,100);
+                        Block(17+5*i+side,Tile.Log,x*side,.84f,z,.18f,1.42f,.18f,100);
+                    }
+                    Block(33+side,Tile.Wood,x*side,1.62f,0,.21f,.18f,depth,100);
+                    for (int i=0;i<4;i++)
+                        Block(38+i*4+side,Tile.Earth,(x+.12f)*side,.14f+.28f*i,0,.43f,.28f,depth,100);
+                }
+                for (int i=0;i<10;i++)
+                {
+                    float z=depth*((i+.5f)/10-.5f);
+                    Block(55+i*3,Tile.Log,0,1.8f,z,2*x+.4f,.18f,depth*.098f,100);
+                    Block(84+i,Tile.Sod,0,1.95f,z,2*x+.44f,.12f,depth*.1f,100);
+                }
+            }
+
             void Earthwork()
             {
                 Block(4,Tile.Earth,0,-.06f,0,3.24f,.2f,2.46f);

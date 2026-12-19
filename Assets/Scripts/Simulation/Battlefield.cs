@@ -573,7 +573,7 @@ namespace Siltline
         // shared Vale is immutable: each match owns its own remaining scenery.
         internal void ClearGrowth(Assignment job,int tick)
         {
-            if (job.Building!=null) return;
+            if (job.Building!=null && !job.Hardening) return;
             float edge=job.Line ? job.Plan.Width*.5f : 0;
             float range=(job.Line ? job.Length+edge : job.Plan.Radius)+4;
             var focus=job.Focus;
@@ -848,9 +848,10 @@ namespace Siltline
         }
 
         // The grid stores the maximum envelope. Damage changes the solids inside it.
-        internal void Silhouette(Structure b)
+        internal void Silhouette(Structure b,bool enlarged=false)
         {
-            if (b.Model=="Outpost" || b.SightMap==this) return;
+            if (b.Model=="Outpost" || b.SightMap==this && !enlarged) return;
+            if (enlarged) shotReach=Mathf.Max(shotReach,Mathf.Sqrt(ShotPath.PoseRadiusSquared(b))+.01f);
             b.SightMap=this;
             b.Foundation=Natural(b.Center);
             if (b.CanAdapt && b.Shell is { } shell)
@@ -865,7 +866,20 @@ namespace Siltline
             foreach (var point in b.FootprintCells(ShotPath.ShellMargin(b)))
             {
                 if (!Size.Inside(point)) continue;
-                EditSight((int)point.y*Width+(int)point.x).AddWall(wall);
+                ref var cell=ref EditSight((int)point.y*Width+(int)point.x);
+                if (enlarged && cell.Walls!=null)
+                {
+                    // Replace the pit's entry without duplicating it in overlapping cells.
+                    int i=0;
+                    while (i<cell.Walls.Length && cell.Walls[i].building!=b) i++;
+                    if (i<cell.Walls.Length)
+                    {
+                        cell.Walls[i]=wall[0];
+                        cell.Update();
+                        continue;
+                    }
+                }
+                cell.AddWall(wall);
             }
         }
 

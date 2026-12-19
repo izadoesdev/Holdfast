@@ -375,10 +375,11 @@ namespace Siltline
                 return EndDistrict("Packed earth");
             }
 
-            internal Build Assemble(Transform body,Renderer[] parts,Structure repair=null,Faction faction=Faction.Union)
+            internal Build Assemble(Transform body,Renderer[] parts,Structure repair=null,Faction faction=Faction.Union,bool upgrade=false)
             {
                 ResetParts();
-                if (repair!=null) Shore(repair);
+                if (upgrade) EncloseGun();
+                else if (repair!=null) Shore(repair);
                 else Layout(body.name,faction);
                 return new Build(this,body,parts,true);
             }

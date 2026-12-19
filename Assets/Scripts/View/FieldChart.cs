@@ -725,7 +725,7 @@ namespace Siltline
             if (!job.Stalled)
             {
                 if (!job.Excavating) return Game.ExcavatorStatus(job);
-                string percent=Percent(Mathf.Min(.99f,job.Progress));
+                string percent=Join(Percent(Mathf.Min(.99f,job.Progress)),Phrase("  ·  ~{0}s",Game.WorkSeconds(job)));
                 if (job.Sappers!=null) return Join(percent,Phrase(" · {0} digging",job.Helpers));
                 return job.Helpers>0 ? Join(percent,Phrase(" · {0} helping",job.Helpers)) : percent;
             }
@@ -1202,7 +1202,7 @@ namespace Siltline
 
         const string BaseHint="  /  Click to inspect this base or order a supply truck";
         string SiteAction(Site site) => Game.Protected(site) ? "Protected headquarters" :
-            "Select infantry and right-click to capture. This pauses recruitment here.";
+            "Right-click with combat infantry to capture. Support can contest.";
 
         void PaintLabel(Rect r,string title,string status,string[] rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)
         {
@@ -1788,7 +1788,8 @@ namespace Siltline
             if (play.HoveredWork?.Building==b)
                 act=Join(WorkLabel(play.HoveredWork)," / Del cancels");
             else if (b.Fortification<Structure.Fortified || b.Damaged)
-                act=Join(act," / Alt-right-click to ",b.Damaged?"repair":"fortify",Phrase(" ({0} supplies)",Structure.Price));
+                act=Join(act," / Alt-right-click to ",b.Model=="MGNest" ? b.Integrity>=1 ? "upgrade" : "repair" : b.Damaged?"repair":"fortify",
+                    Phrase(" ({0} supplies)",b.Model=="MGNest" && b.Integrity>=1 ? Blueprint.Of(Works.Bunker).ConversionCost : Structure.Price));
             string floor=!b.TwoStorey || b.Collapsed ? "" :
                 play.View.LookingDownstairs(b) ? " / Ground · V upstairs" :
                 play.View.LookingAtRoof(b) ? " / Rooftop · V downstairs" :
@@ -1821,7 +1822,8 @@ namespace Siltline
         {
             const float width=290, gap=8;
             var cursor=ToHud(play.HousePointer);
-            float height=convert ? 176+48*conversions.Length : HouseService(play.House) ? 221 : 168;
+            float height=convert ? 176+48*conversions.Length :
+                168+(HouseService(play.House) ? 53 : 0)+(RepairNest(play.House) ? 53 : 0);
             // Use the opening click, never the moving pointer. Try either side
             // of it, then the open lanes beside and above the selection.
             for (int i=0;i<4;i++)
@@ -1835,6 +1837,8 @@ namespace Siltline
             return new Rect(gap,BarHeight+gap,width,card.y-BarHeight-2*gap);
         }
 
+        bool RepairNest(Structure b) => b.Model=="MGNest" && b.Integrity<1 && play.HouseWork(b)==null;
+
         bool HouseService(Structure b) => b.BuiltBy==Game.Viewer && Game.NeedsCrew(b) ||
             OwnService(b.Service) && b.Service.Type==Works.Depot;
 
@@ -1846,7 +1850,8 @@ namespace Siltline
             Text(b.Name,x,y+19,18,white,Type.Heavy,max:226);
             ToolIcon(new Rect(box.xMax-36,y+5,28,26),15,Action.DismissHouse,"Close   Esc");
             Text(StructureStatus(b,Known(b)),x,y+41,14,quiet,max:266);
-            string error=job==null ? Game.FortifyError(b) : null;
+            bool pit=b.Model=="MGNest";
+            string error=job!=null ? null : pit ? Game.AdaptError(b,Works.Bunker) : Game.FortifyError(b);
             void Row(float top,string title,string note,Action action,bool enabled,int id=0)
             {
                 var rect=new Rect(x,top,266,47);
@@ -1861,6 +1866,19 @@ namespace Siltline
             {
                 Row(y+107,job.Label,Join(WorkLabel(job),"  /  Delete to cancel"),Action.Block,false);
                 Block(x,y+152,266*job.Progress,2,calm);
+            }
+            else if (pit)
+            {
+                var plan=Blueprint.Of(Works.Bunker);
+                Row(y+107,"Upgrade to bunker",error ?? Join(Phrase("{0} supplies · ",plan.ConversionCost),
+                    BuildTime(Works.Bunker,0,b.Center,b,true)," · 5 posts"),Action.Adapt,error==null,(int)Works.Bunker);
+                if (RepairNest(b))
+                {
+                    string repair=Game.FortifyError(b);
+                    Row(y+160,"Repair nest",repair ?? Phrase("{0} supplies · Keep wide arc",Structure.Price),
+                        Action.Fortify,repair==null);
+                    y+=53;
+                }
             }
             else Row(y+107,b.Damaged?"Repair and fortify":"Fortify",
                 error ?? Join(Phrase("{0} supplies",Structure.Price),"  ·  ",BuildTime(Works.Fortify,0,b.Center)),Action.Fortify,error==null);
@@ -1987,12 +2005,12 @@ namespace Siltline
         // Only the idle drawer has no target. Once a drag starts the order
         // belongs to its starting point, including a rejected house.
         bool QuoteConversion => play.Conversion!=null || play.OverHud && !play.Dragging &&
-            play.Plan.Adaptable && BuildQuote(play.Plan) is ({ Shortage:true },{ Success:true });
+            play.Plan.CanRefit && BuildQuote(play.Plan) is ({ Shortage:true },{ Success:true });
 
         internal string PlacementPrice(int length)
         {
             var plan=play.Plan;
-            if (QuoteConversion) return Phrase("{0} supplies  ·  1 person",plan.ConversionCost);
+            if (QuoteConversion) return Phrase(plan.ConversionStaff==0 ? "{0} supplies" : "{0} supplies  ·  1 person",plan.ConversionCost);
             if (plan.Type==Works.Trench) return "No supplies needed";
             if (plan.Line) return length>0 ? Phrase("{0} supplies",Skirmish.Price(plan.Type,length)) :
                 Phrase("{0} supplies/m",Skirmish.Price(plan.Type,1));
@@ -2002,18 +2020,9 @@ namespace Siltline
             return plan.Staff==0 ? price : Join(price,"  ·  ",PeopleCount(plan.Staff));
         }
 
-        readonly Assignment conversionQuote=new();
         string BuildTime(Works type,float length,Vector2 at,Structure conversion=null,bool compact=false)
         {
-            int seconds=Game.BuildSeconds(type,length,type==Works.Trench ? play.Sappers : null,at);
-            if (conversion!=null)
-            {
-                // A conversion uses only part of the work of a new building.
-                conversionQuote.Type=type;
-                conversionQuote.Building=conversion;
-                seconds=Mathf.CeilToInt(seconds*conversionQuote.Total/conversionQuote.Plan.Work);
-                conversionQuote.Building=null;
-            }
+            int seconds=Game.BuildSeconds(type,length,type==Works.Trench ? play.Sappers : null,at,conversion!=null);
             return Phrase(compact ? "~{0} s" : "~{0} s on site",seconds);
         }
 
@@ -2029,12 +2038,14 @@ namespace Siltline
             var (buildCheck,conversion)=BuildQuote(plan);
             if (buildCheck.Shortage && conversion is OrderCheck fit)
             {
+                if (plan.Type==Works.Bunker && play.Conversion==null)
+                    return (Join(buildCheck.Error," for a new bunker"),fit.Success ? ConversionPrice(plan) : Join("To upgrade · ",fit.Error));
                 if (play.OverHud && fit.Success) return ("Click a house to convert it",Join("New build · ",buildCheck.Error));
                 if (play.Conversion==null)
                     return (Join(buildCheck.Error," for a new building"),!fit.Success ?
                         Join("To convert a house · ",fit.Error) : play.Dragging ?
                         "Release, then click a house to convert it" : ConversionPrice(plan));
-                if (PlacementBlocked) return (play.Invalid,fit.Success ?
+                if (PlacementBlocked) return (play.Invalid,plan.Type==Works.Bunker ? "Point at a clear MG nest" : fit.Success ?
                     "Choose another house" : Join("New build · ",buildCheck.Error));
             }
             else if (!buildCheck.Success)
@@ -2047,7 +2058,8 @@ namespace Siltline
                 if (play.NearbyPlot is Vector2 plot)
                     return (reason,Phrase("Click green site {0} m away  ·  Hold C to preview",
                         Mathf.CeilToInt(Vector2.Distance(plot,play.BuildPoint))));
-                if (play.Conversion!=null) return (reason,"Choose another house or build on open ground");
+                if (play.Conversion!=null) return (reason,plan.Type==Works.Bunker ?
+                    "Choose another nest or hold V for free placement" : "Choose another house or build on open ground");
                 if (play.Linking) return (reason,undo);
                 if (plan.Line && plan.Cost>0 && Skirmish.Price(plan.Type,length)>Game.Supplies)
                     return (reason,Phrase("Current supplies cover up to {0} m",(int)Game.Supplies/plan.Cost));
@@ -2080,6 +2092,8 @@ namespace Siltline
                     "V pins a corner  ·  Shift to repeat" : "Join a trench, outpost or forward base");
             }
 
+            if (plan.Type==Works.Bunker && play.Conversion!=null)
+                return (play.Dragging ? "Release to upgrade" : "Click to upgrade the MG nest","Keeps crew and facing · Narrower firing arc");
             if (play.Conversion!=null)
                 return (Join(play.Dragging ? "Release to convert " : "Click to convert ",play.Conversion.Name," to ",plan.Service),
                     "Hold Shift to keep placing");
@@ -2091,6 +2105,8 @@ namespace Siltline
                 "Hold V for free placement" : "Release C to return");
             if (play.From.Attached) return (Join(build,"  ·  Connects to ",Label(play.From)),"Hold V for free placement");
             string help=play.Fitted ? "Hold V for free placement" : turn;
+            if (plan.Type==Works.Bunker && !play.Dragging)
+                return (Phrase("Build here or upgrade an MG nest for {0}",plan.ConversionCost),help);
             if (plan.Adaptable && !play.Dragging)
                 return (Phrase("Click to build · Convert house {0} supplies + 1 person",plan.ConversionCost),help);
             if (!play.OverHud && plan.Type is (Works.ForwardBase or Works.Outpost))
@@ -2280,7 +2296,7 @@ namespace Siltline
                 int tenths=Mathf.FloorToInt(play.PreviewMetres*10);
                 title=length<=10 ? Join(Number(tenths/10),".",Phrase("{0} m",tenths%10)) : Phrase("{0} m",length);
             }
-            else if (play.Conversion!=null) title=Join("Adapt · ",plan.Service);
+            else if (play.Conversion!=null) title=plan.Type==Works.Bunker ? "Bunker upgrade" : Join("Adapt · ",plan.Service);
             else if (!plan.Line)
             {
                 int bearing=Mathf.RoundToInt(Mathf.Repeat(play.BuildYaw+(play.Front<0 ? 180 : 0),360))%360;
@@ -2300,9 +2316,12 @@ namespace Siltline
                 Works.ForwardBase when Game.Own.NetworkTier==1 => "Faster orders and reports across the company.",
                 Works.Relay => Phrase("Faster messages within {0} m",Game.Own.RelayReach),
                 Works.Clinic => Phrase("Care within {0} m when out of fire",Game.Own.MedbayReach),
-                Works.Depot or Works.Outpost or Works.ForwardBase => Join(Phrase("Resupply {0} m",Game.Own.ResupplyReach),
+                Works.Depot => Join(Phrase("{0} stores  ·  Bulk resupply ",plan.StockGoal),Phrase("{0} m",Game.Own.ResupplyReach)),
+                Works.Outpost => Phrase("{0} stores  ·  12 posts  ·  First aid",plan.StockGoal),
+                Works.ForwardBase => Join(Phrase("Resupply {0} m",Game.Own.ResupplyReach),
                     Phrase("  ·  Infantry ammo {0} m",Skirmish.InfantryReach)),
-                Works.Bunker or Works.MGNest => Phrase("Line gunner  ·  {0} m",(int)Person.RangeAgainstInfantry(Role.Line,true)),
+                Works.Bunker or Works.MGNest => Phrase(plan.Type==Works.Bunker ? "5 posts · Roofed · Narrow arc · {0} m" :
+                    "3 posts · Open · Wide arc · {0} m",(int)Person.RangeAgainstInfantry(Role.Line,true)),
                 _ => null
             };
             float badge=Length(price,15,Type.Heavy)+16;

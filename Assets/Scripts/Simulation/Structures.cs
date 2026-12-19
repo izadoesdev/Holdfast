@@ -16,7 +16,8 @@ namespace Siltline
         public bool CanAdapt { get; }
         internal bool CrewWork => Model is "MGNest" or "Bunker" or "Outpost";
         internal bool FixedDeck => CanAdapt || Model is "Bunker" or "MGNest";
-        public readonly string Model, Name;
+        public string Model { get; private set; }
+        public string Name { get; private set; }
         public readonly int Variant;
         internal readonly BuildingPlan Plan;
         internal readonly Masonry Shell;
@@ -35,10 +36,11 @@ namespace Siltline
         internal float DoorHeight => HasPorch ? 1.96f : Model=="Hangar" ? 2.88f : CanAdapt ? 2.7f : 1.95f;
         public float DoorSashX => Model=="Hangar" ? .68f : .56f;
         public readonly Vector2 Center;
-        public readonly float Yaw, Radius;
+        public readonly float Yaw;
+        public float Radius { get; private set; }
         // Door is the walkable step outside the opening, Doorway the first step in.
         public Vector2 Door { get; private set; }
-        public readonly Vector2 Doorway;
+        public Vector2 Doorway { get; private set; }
         internal bool LinkedEntrance { get; private set; }
         internal float DoorLift { get; private set; }
 
@@ -48,17 +50,17 @@ namespace Siltline
             LinkedEntrance=true;
             DoorLift=map.Natural(port)+Battlefield.BoardLevel-map.Natural(Center)-Floor;
         }
-        readonly Vector2[] posts, facings;
+        Vector2[] posts, facings;
         // Per post: the way in from the doorway (world x, floor height, world y; the last
         // point is the post) and the spot beside the window where its holder keeps low.
-        readonly Vector3[][] ways;
-        readonly Vector2[] covers;
+        Vector3[][] ways;
+        Vector2[] covers;
         // Height of an upper floor above its ground floor.
         public const float Upstairs = 2.79f, RoofLevel = 2*Upstairs, GalleryRise = .9f;
-        readonly Vector2 half,gunRest;
+        Vector2 half,gunRest;
         readonly float cos, sin;
-        internal readonly Person[] Holders;
-        readonly byte[] sides;
+        internal Person[] Holders { get; private set; }
+        byte[] sides;
         readonly int[] lastWatch=new int[4];
         int nextRound, nextRelief;
         internal int DoorFreeAt;
@@ -76,7 +78,7 @@ namespace Siltline
             }
         }
         // Floor height relative to ground level.
-        public readonly float Floor;
+        public float Floor { get; private set; }
         internal static float FloorFor(string model) => model switch
         {
             "Farm" or "Mill" => .46f, "Barn" or "Hangar" => .12f,
@@ -109,7 +111,12 @@ namespace Siltline
         internal bool Rubble;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
-        internal bool AcceptsWork(Works type) => type==Works.Fortify ? !Collapsed : Stage<3 && Service==null;
+        internal bool AcceptsWork(Works type) => type switch
+        {
+            Works.Fortify => !Collapsed,
+            Works.Bunker => Model=="MGNest" && !Collapsed,
+            _ => Stage<3 && Service==null
+        };
         // Side and number of people inside right now. Physical truth: views
         // read it only for the player's own garrisons.
         public int Side { get; internal set; }
@@ -285,6 +292,38 @@ namespace Siltline
             Radius = radius;
             cos = Mathf.Cos(yaw*Mathf.Deg2Rad);
             sin = Mathf.Sin(yaw*Mathf.Deg2Rad);
+            FitRooms(routes);
+        }
+
+        // Keep the same address, garrison, fire orders and belt. The centre
+        // gun moves from post zero in the pit to slit one in the bunker.
+        internal void Enclose(Battlefield map,Vector2 apron)
+        {
+            var plan=Blueprint.Of(Works.Bunker);
+            var old=Holders;
+            var linked=LinkedEntrance;
+            Model=plan.Model;
+            Name=plan.Name+" "+map.Size.Grid(Center);
+            Radius=plan.Radius;
+            Integrity=1;
+            LastStage=0;
+            mappedStage=-1;
+            PostLostAt=null;
+            FitRooms(map.Routes);
+            if (linked) LinkEntrance(map,Door);
+            else SetDoor(map.Routes,apron);
+            for (int i=0;i<old.Length;i++)
+            {
+                if (old[i] is not Person p) continue;
+                int slit=i==0 ? 1 : i==1 ? 0 : i;
+                Holders[slit]=p;
+                p.ChangeSlit(slit);
+            }
+        }
+
+        void FitRooms(Routes routes)
+        {
+            string model=Model;
             var layout = new List<(Vector2 at, Vector2 facing)>();
             var rooms = new List<(float storey, Vector3[] via, Vector2 cover)>();
             half = Rooms(model,layout,rooms);
@@ -314,7 +353,7 @@ namespace Siltline
                 posts[0]=ToWorld(new Vector2(0,-.7f*Blueprint.Of(Works.MGNest).Scale));
             }
             Holders = new Person[posts.Length];
-            BreakOrigin=Corner(id%4);
+            BreakOrigin=Corner(Id%4);
             LinkedEntrance=model=="Outpost";
             Doorway = ToWorld(new Vector2(0,LinkedEntrance ? -Skirmish.PostRadius : -half.y+.45f));
             ways = new Vector3[posts.Length][];
@@ -351,6 +390,9 @@ namespace Siltline
         };
 
         // Routes and sight need every cell touched by a wall, even a rotated corner.
+        internal bool OwnsCell(Vector2 point) =>
+            Contains(new Vector2(Mathf.Floor(point.x)+.5f,Mathf.Floor(point.y)+.5f),.5f*(Mathf.Abs(cos)+Mathf.Abs(sin)));
+
         internal IEnumerable<Vector2> FootprintCells(float margin=0)
         {
             float c=Mathf.Abs(cos), s=Mathf.Abs(sin);
@@ -1115,6 +1157,7 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             if (b==null || !b.AcceptsWork(Works.Fortify) || !Map.Structures.Contains(b)) return "Nothing left to fortify";
+            if (b.Model=="MGNest" && b.Integrity>=1) return "Choose Upgrade to bunker";
             if (b.Fortification>=Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
             return StructureError(f,b) ?? OrderCheck.Cost(f,Structure.Price).Error;
         }
@@ -1134,6 +1177,13 @@ namespace Siltline
         {
             if (Winner!=0) return "Battle over";
             var plan=Blueprint.Of(type);
+            if (type==Works.Bunker)
+            {
+                if (house==null || !house.AcceptsWork(type) || house.BuiltBy!=f.Side || !Map.Structures.Contains(house))
+                    return "Choose your MG nest";
+                return StructureError(f,house) ?? Placement(f,type,house.Center,house.Yaw,nest:house) ??
+                    OrderCheck.Cost(f,plan.ConversionCost).Error;
+            }
             if (!plan.Adaptable || house==null || !house.CanAdapt || !Map.Structures.Contains(house))
                 return "Choose a house, mill, barn or hangar";
             if (!house.AcceptsWork(type))
@@ -1141,7 +1191,7 @@ namespace Siltline
                 if (house.Service==null) return "Repair this building first";
                 return KnownSiteName(house.Service,f.Side) is string name ? "Already fitted as "+name : "Building unavailable";
             }
-            return StructureError(f,house) ?? OrderCheck.Cost(f,plan.ConversionCost,1).Error;
+            return StructureError(f,house) ?? OrderCheck.Cost(f,plan.ConversionCost,plan.ConversionStaff).Error;
         }
 
         public string Adapt(Structure house,Works type,IList<Group> selection=null,bool queue=false,int side=1)
@@ -1205,6 +1255,15 @@ namespace Siltline
         bool exiting, displaced;
         int retry;
         const float DoorReachSquared=2.6f;
+
+        internal void ChangeSlit(int slit)
+        {
+            Post=slit;
+            if (!Inside || exiting || Meeting) return;
+            relief=-1;
+            reached=Mathf.Min(reached,0);
+            Way(reached+1);
+        }
 
         internal void YieldReservation()
         {

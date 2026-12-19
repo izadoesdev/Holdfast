@@ -418,7 +418,8 @@ namespace Siltline
         readonly Vector2[] rays=new Vector2[FanSteps+1];
         readonly float[] rayReach=new float[FanSteps+1];
         readonly List<(Battlefield.Scenery shape,bool lost)> roofs=new(8);
-        (Blueprint,Vector2,float,int,int,int) gunPlot;
+        (Blueprint,Vector2,float,int,int,int,Structure) gunPlot;
+        readonly List<Structure> gunObstacles=new();
         (int start,int end) fan,previousFan;
 
         // A report can arrive long after the physical terrain changed.
@@ -497,11 +498,11 @@ namespace Siltline
             return origin.y>map.ImpactFloor(port) && origin.y>map.DugHeight(port);
         }
 
-        void GunPreview(Blueprint plan,Vector2 at,float yaw)
+        void GunPreview(Blueprint plan,Vector2 at,float yaw,Structure existing=null)
         {
             var hub=new TrenchHub(plan,at,yaw,play.Game.Viewer);
             var wing=Vector2.Perpendicular(hub.Normal(0));
-            bool valid=play.Invalid==null;
+            bool valid=play.Mode==Tool.Select || play.Invalid==null;
             for (int side=-1;side<=1;side+=2)
                 Trace(hub.Approach(0)+wing*side,hub.Sill(0),valid ? ivory : risk,pen*1.3f);
             if (!valid) return;
@@ -514,11 +515,20 @@ namespace Siltline
             }
             var port=from.Ground();
             float range=Person.RangeAgainstInfantry(Role.Line,gunner:true);
-            var key=(plan,at,yaw,field.SightRevision,field.Cuts.Count,field.Sandbags.Count);
+            var key=(plan,at,yaw,field.SightRevision,field.Cuts.Count,field.Sandbags.Count,existing);
             bool cached=SurveyRoofs(port,range) && gunPlot.Equals(key);
             if (!cached)
             {
                 gunPlot=key;
+                if (existing!=null)
+                {
+                    // The old breastwork is being replaced. Trace the rest of
+                    // the neighbourhood with the same visibility as placement.
+                    gunObstacles.Clear();
+                    var span=Vector2.one*range;
+                    foreach (var b in field.ShotCandidates(port-span,port+span))
+                        if (b!=existing) gunObstacles.Add(b);
+                }
                 float half=nest ? 90 : Mathf.Atan2(.32f*plan.Scale,Structure.PortSetback)*Mathf.Rad2Deg;
                 for (int i=0;i<=FanSteps;i++)
                 {
@@ -527,7 +537,8 @@ namespace Siltline
                     var target=port+ray*range;
                     var to=target.World(field.ImpactFloor(field.Size.Clamp(target))+Profile.Roster[(int)Role.Line].Eye);
                     // Pick traces public terrain and shells without mobile hulls or live services.
-                    var hit=ShotPath.Pick(field,from,to);
+                    var hit=existing==null ? ShotPath.Pick(field,from,to) :
+                        ShotPath.Toss(field,from,to,default,gunObstacles,skipServices:true);
                     foreach (var (roof,_) in roofs)
                     {
                         var d=roof.Center-port;
@@ -1112,6 +1123,13 @@ namespace Siltline
                     }
                 }
             }
+            if (play.Mode==Tool.Select && play.House is { HasFixedGun:true, Collapsed:false } gun &&
+                gun.BuiltBy==play.Game.Viewer && !play.Modal)
+            {
+                var plan=Blueprint.Of(play.PreviewUpgrade || gun.Model=="Bunker" ? Works.Bunker : Works.MGNest);
+                if (play.PreviewUpgrade) Site(gun.Center,clear,plan,gun.Yaw);
+                GunPreview(plan,gun.Center,gun.Yaw,gun);
+            }
             if (play.Mode==Tool.Select)
                 foreach (var site in play.Game.Sites)
                 {
@@ -1152,8 +1170,16 @@ namespace Siltline
                 if (play.Mode == Tool.Build && conversion == null) Ground();
                 if (conversion!=null)
                 {
-                    if (play.Mode==Tool.Build) ServicePreview(play.Plan,conversion.Center,conversion.Yaw);
-                    Outline(conversion,c);
+                    if (play.Plan.Type==Works.Bunker)
+                    {
+                        Site(conversion.Center,c,play.Plan,conversion.Yaw);
+                        GunPreview(play.Plan,conversion.Center,conversion.Yaw,conversion);
+                    }
+                    else
+                    {
+                        ServicePreview(play.Plan,conversion.Center,conversion.Yaw);
+                        Outline(conversion,c);
+                    }
                 }
                 else if (play.Mode==Tool.Build && play.Construction==Works.Trench) TrenchPreview(c);
                 else if (play.Mode == Tool.Build && play.Plan.Line)

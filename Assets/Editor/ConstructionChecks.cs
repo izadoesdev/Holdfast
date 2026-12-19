@@ -99,6 +99,33 @@ namespace Siltline.Editor
                         "guard climbed onto open ground between ring and gun");
                 }
                 Require(guard.AtPost,$"guard never reached the attached gun ({type}, gunFirst={gunFirst}) {guard.Trace(map.Routes)}");
+                if (type!=Works.MGNest) continue;
+
+                var bunker=Blueprint.Of(Works.Bunker);
+                int cost=bunker.Cost-plan.Cost;
+                int staff=game.Company.Personnel, hubs=map.TrenchHubs.Count;
+                var order=LanStateChecks.Transfer(game,game,new BattleOrder(Request.Convert,value:(int)Works.Bunker){ House=gun });
+                game.Company.Supplies=cost-1;
+                Require(!order.Apply(game).Ok && game.Company.Supplies==cost-1 && game.WorkAt(center)==null,
+                    "underfunded upgrade reserved the nest");
+                game.Company.Supplies=cost;
+                var result=order.Apply(game);
+                var job=game.WorkAt(center);
+                Require(result.Ok && job is { Hardening:true } && job.Building==gun && job.Total+plan.Work==bunker.Work &&
+                    game.Company.Supplies==0 && game.Company.Personnel==staff,"linked upgrade failed / "+result.Error);
+                game.Company.Supplies=cost;
+                Require(!order.Apply(game).Ok && game.Company.Supplies==cost,"duplicate upgrade charged twice");
+                job.Done=job.Total*.5f;
+                game.Cancel(job);
+                Require(game.Company.Supplies==cost+cost/2 && gun.Capacity==3 && guard.AtPost && gun.Holders[0]==guard,
+                    "cancelling a partial roof changed the garrison or refunded finished work");
+                Require(order.Apply(game).Ok,"cancelled roof could not be ordered again");
+                game.Complete(game.WorkAt(center));
+                Require(game.Structures[gun.Id]==gun && gun.Model=="Bunker" && gun.Capacity==5 && gun.Holders[1]==guard &&
+                    guard.Post==1 && gun.LinkedEntrance && gun.Door==foot && map.TrenchHubs.Count==hubs &&
+                    new TrenchWalk().Plan(map,post.Sill(0),gun.Door,null),"upgrade lost the gunner or severed the trench");
+                for (int tick=600;tick<760 && !guard.AtPost;tick++) guard.Step(map,tick);
+                Require(guard.AtPost && guard.Building==gun,"gunner never reached the new slit");
             }
 
             var baseGame=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
