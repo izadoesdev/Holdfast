@@ -987,16 +987,17 @@ namespace Siltline.Editor
             Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==6,"line section size");
             Require(game.Personnel==people-6 && game.Supplies==supplies-lineCost,"line section price charged");
             Require((recruits.Position-game.Depot).magnitude<30,"squad mustered away from the FOB");
-            int carrierCost=game.Company.UnitCost(Role.Warden);
-            for (int t=0;t<2*DeliverySchedule.Period*Production.TicksPerSecond && game.RecruitError(Role.Warden)!=null;t++) game.Tick();
+            var transport=game.Company.LightTransport;
+            int carrierCost=game.Company.UnitCost(transport);
+            for (int t=0;t<2*DeliverySchedule.Period*Production.TicksPerSecond && game.RecruitError(transport)!=null;t++) game.Tick();
             supplies=game.Supplies;
             people=game.Personnel;
             int carrierIndex=game.Groups.Count;
-            string bought=game.Enqueue(Role.Warden);
+            string bought=game.Enqueue(transport);
             Require(bought==null,"vehicle purchase: "+bought+$" ({game.Supplies} supplies, {game.Personnel} people)");
             Require(game.Personnel==people-2 && game.Supplies==supplies-carrierCost,"vehicle price charged");
-            Advance(game,Skirmish.Duration(Role.Warden));
-            Require(game.Groups.Count==carrierIndex+1 && game.Groups[carrierIndex].Role==Role.Warden &&
+            Advance(game,Skirmish.Duration(transport));
+            Require(game.Groups.Count==carrierIndex+1 && game.Groups[carrierIndex].Role==transport &&
                 game.Groups[carrierIndex].EnRoute,"carrier did not roll out");
             var carrier=game.Groups[carrierIndex];
             // Include travel from the map edge. Watch actual motion as well
@@ -3467,7 +3468,7 @@ namespace Siltline.Editor
                     Build(Works.Bunkhouse,home+new Vector2(-4,26));
                 else if (Roll()<.4f)
                 {
-                    var roles=new[]{ Role.Line,Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Warden,
+                    var roles=new[]{ Role.Line,Role.Line,Role.Line,Role.Guard,Role.Medic,game.Company.LightTransport,
                         Role.Hauler,Role.Ambulance,Role.IFV,Role.AntiArmor,Role.Sniper,Role.Drone };
                     if (game.Enqueue(roles[Pick(roles.Length)])==null) ++Orders;
                 }
@@ -3857,7 +3858,7 @@ namespace Siltline.Editor
             var pen=OpenGround(game,vale.home+new Vector2(30,-30),9);
             Ring(game,Works.Wire,pen,7);
             Require(game.Deploy(Role.Line,out var squad)==null,"squad");
-            Require(game.Deploy(Role.Warden,out var carrier)==null,"carrier");
+            Require(game.Deploy(game.Company.LightTransport,out var carrier)==null,"light transport");
             var walls=OpenGround(game,vale.home+new Vector2(26,40),12);
             Ring(game,Works.TankTraps,walls,10);
             Advance(game,3);

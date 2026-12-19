@@ -101,11 +101,11 @@ namespace Siltline.Editor
             Require(!carrier.Leader.NeedsVehicleAmmo && driver.Reserve==0,"Parked truck missed the final refill");
 
             driver.Reserve=driver.Capacity;
-            var gunTruck=game.StageCheck(1,Role.Warden,home.Position);
-            --gunTruck.Leader.Ammo;
-            home.Ammo=gunTruck.Stats.RoundCost;
+            hull.Position=home.Position;
+            --hull.Ammo;
+            home.Ammo=cost;
             game.Distribute(side);
-            Require(!gunTruck.Leader.NeedsVehicleAmmo && home.Ammo==0 && driver.Reserve==driver.Capacity,
+            Require(!hull.NeedsVehicleAmmo && home.Ammo==0 && driver.Reserve==driver.Capacity,
                 "Depot failed to supply a vehicle with no cargo space");
 
             var team=game.StageCheck(1,Role.AntiArmor,driver.Position);

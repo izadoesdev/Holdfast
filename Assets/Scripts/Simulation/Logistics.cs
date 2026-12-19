@@ -153,7 +153,9 @@ namespace Siltline
         public readonly bool OpenCountry;
         internal readonly FieldSize Size;
         public bool FreeTowns => Faction==Faction.FreeTowns;
+        internal Role LightTransport => FreeTowns ? Role.Warden : Role.AFV;
         internal bool Offers(Role role) => (uint)role<Profile.Roster.Length && !Profile.Retired(role) &&
+            (!Profile.Roster[(int)role].MountedGun || role==LightTransport) &&
             (!Profile.Battery(role) || Profile.BatteryFaction(role)==Faction);
         internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : model!=Profile.Runner && Offers(model.Family);
         internal string UnitName(Profile unit) => unit.OrderName(Faction);

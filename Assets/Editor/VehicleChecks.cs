@@ -36,7 +36,7 @@ namespace Siltline.Editor
         }
 
         static Faction Owner(Profile model) => Profile.Battery(model.Family) ? Profile.BatteryFaction(model.Family) :
-            model==Profile.FieldBus ? Faction.FreeTowns : Faction.Union;
+            model==Profile.FieldBus || model.Family==Role.Warden ? Faction.FreeTowns : Faction.Union;
 
         static void FleetOrders()
         {
@@ -65,12 +65,17 @@ namespace Siltline.Editor
                 Require(unit.Stats==model && unit.Role==role && unit.Reserve==model.Cargo &&
                     unit.Leader.Walking && new VisibleEnemy(unit.Leader,1,game.Ticks).Stats==model,
                     model.Model+" wrong capacity, motion or visual identity");
-                if (role==Role.AFV)
+                if (model.MountedGun)
                 {
-                    var scout=game.Teams(1)[0];
-                    scout.Leader.Position=unit.Position+Vector2.right*5;
-                    Require(model.Seats>=scout.People.Length && unit.Reserve>0 && !game.MobileRelay(scout),
-                        "MRAP failed to carry a squad and supplies or still extended the radio network");
+                    var squad=game.Teams(1)[0];
+                    unit.Leader.Position=f.Yard+Vector2.up*60;
+                    unit.Leader.StandDown(game.Ticks);
+                    squad.Leader.Position=unit.Position+Vector2.right*f.ArmorSupplyReach;
+                    squad.Reserve=0;
+                    game.Distribute(f);
+                    Require(model.Seats==squad.People.Length && squad.Reserve>0 && unit.Reserve+squad.Reserve==120 &&
+                        unit.Leader.Ammo==model.PersonalStores && new Motion(unit.Leader,1,game.Ticks).Transferring && !game.MobileRelay(squad),
+                        unit.Vehicle.Model+" lost squad seats, cargo or gun rounds, or relayed orders");
                 }
             }
         }

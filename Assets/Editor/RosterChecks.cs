@@ -21,7 +21,7 @@ namespace Siltline.Editor
             foreach (var model in Profile.Orders)
             {
                 bool excluded=model==Profile.Runner || Profile.Retired(model.Family) ||
-                    model.Family is Role.Badger or Role.Sokol or Role.Katyusha;
+                    model.Family is Role.AFV or Role.Badger or Role.Sokol or Role.Katyusha;
                 if (excluded)
                 {
                     uint before=game.LanFingerprint();
@@ -72,6 +72,8 @@ namespace Siltline.Editor
             {
                 f.Supplies=f.UnitCost(role);
                 f.Personnel=stats.Personnel;
+                if (role==Role.AFV)
+                    Require(game.OrderUnit(f,Role.Warden)!=null && f.Queue.Count==0,f.Faction+" ordered both light transports");
                 Require(game.OrderUnit(f,role)==null,"Rejected edge arrival: "+role);
                 f.Queue[0].Left=1;
             }
@@ -1108,7 +1110,7 @@ namespace Siltline.Editor
                 data.Position=0;
                 using var reader=new BinaryReader(data);
                 bool retired=role is Role.Scout or Role.Specialist or Role.Engineer or Role.Workshop;
-                bool unavailable=retired || role is Role.Sokol or Role.Branik or Role.Katyusha;
+                bool unavailable=retired || role is Role.Warden or Role.Sokol or Role.Branik or Role.Katyusha;
                 Require(Profile.Retired(role)==retired && f.Offers(profile)!=unavailable,"Wrong recruitment status: "+role);
                 try
                 {
@@ -1151,7 +1153,7 @@ namespace Siltline.Editor
             CheckInfantry(Role.Drone,2);
             var survey=Vale.Load();
             CheckArrival(survey,Role.Line);
-            CheckArrival(survey,Role.Warden);
+            CheckArrival(survey,Role.AFV);
             CheckDrone();
             CheckQueue();
             CheckDispatch();

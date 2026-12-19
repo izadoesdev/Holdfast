@@ -1404,7 +1404,7 @@ namespace Siltline
                 var narrowRecruit=hud.ControlCenter(Action.Tab,2);
                 foreach (var (tab,vehicles) in new[] {
                     (4,new[]{Role.Hauler,Role.Ambulance}),
-                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}
+                    (3,new[]{Role.Tank,Role.IFV,f.LightTransport,Role.Mole}
                         .Concat(Profile.Batteries.Where(p=>f.Offers(p)).Select(p=>p.Family)).ToArray()) })
                 {
                     yield return Click(mouse,hud.ControlCenter(Action.Tab,tab));
@@ -2225,7 +2225,7 @@ namespace Siltline
                         throw new Exception("No clear position for "+role);
                     }
                     var pair=game.StageCheck(1,role,Clearing());
-                    var contact=game.StageCheck(-1,role==Role.Sniper?Role.Guard:Role.Warden,pair.Position+Vector2.right*22);
+                    var contact=game.StageCheck(-1,role==Role.Sniper?Role.Guard:game.Rival.LightTransport,pair.Position+Vector2.right*22);
                     foreach (var member in contact.People) member.NextRound=int.MaxValue;
                     // Selection and the report link arrive on separate updates.
                     // Exercise both states without assuming a particular arrival frame.
@@ -2341,7 +2341,7 @@ namespace Siltline
                 while (game.Inbound.Deliveries<5) game.Tick();
                 game.Prebuild(Works.Bunkhouse);
                 // The full display roster exceeds the convoy's two-squad reserve.
-                var roster=new[]{Role.Line,Role.Line,Role.Medic,Role.Warden};
+                var roster=new[]{Role.Line,Role.Line,Role.Medic,game.Company.LightTransport};
                 game.Company.Personnel=roster.Sum(role=>Profile.Roster[(int)role].Personnel);
                 foreach (Role type in roster)
                 {
@@ -4175,7 +4175,7 @@ namespace Siltline
             game.Prebuild(Works.Bunkhouse);
             var home=game.Map.Layout.home;
             Group squad=null, carrier=null;
-            foreach (Role type in new[]{ Role.Line,Role.Warden })
+            foreach (Role type in new[]{ Role.Line,game.Company.LightTransport })
             {
                 Require(game.Deploy(type,out var group));
                 game.Move(group,home+new Vector2(type==Role.Line ? 6 : 12,-8));
@@ -4219,7 +4219,7 @@ namespace Siltline
             game.Company.Personnel+=500;
             game.Prebuild(Works.Bunkhouse);
             field.Act(Action.Speed);
-            var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,Role.Warden,Role.Line,Role.Medic,Role.Line,Role.Guard,Role.Line,Role.Medic };
+            var roles=new[]{ Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Line,game.Company.LightTransport,Role.Line,Role.Medic,Role.Line,Role.Guard,Role.Line,Role.Medic };
             int next=0, dug=0, gc=GC.CollectionCount(0);
             float acted=-99, moved=-99, camera=-99;
             int shot=0;
@@ -7297,6 +7297,13 @@ namespace Siltline
                 Require(hud.HasPanelControl(Action.Buy,other.OrderId)==(Profile.BatteryFaction(other.Family)==faction) ?
                     null : faction+" wrong roster for "+other.Name);
             Save(lens,target,role+"Order");
+            foreach (var (number,expected) in new[]{(3,force.LightTransport),(4,Role.Mole),(role==Role.Katyusha ? 6 : 5,role)})
+            {
+                yield return PressKey(UnityEngine.InputSystem.Key.Digit1+(number-1));
+                Require(force.Queue.Count==1 && force.Queue[0].Role==expected ?
+                    null : $"{faction} Vehicles {number} did not order {expected}");
+                field.Act(Action.CancelProduction,force.Queue[0].Ticket);
+            }
             yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)role));
             Require(force.Queue.Count==1 && force.Queue[0].Role==role && force.Supplies==0 && force.Personnel==0 ?
                 null : role+" was not purchased at its advertised price");
@@ -7617,7 +7624,8 @@ namespace Siltline
             Require(game.WorksInProgress.Count>0?null:"Click missed the bunkhouse: "+field.Message);
             for (int i=0;i<2400 && game.Producer(Works.Bunkhouse)==null;i++) game.Tick();
             Require(game.Producer(Works.Bunkhouse)!=null?null:"Bunkhouse did not finish");
-            int armor=game.Company.UnitCost(Role.Tank)+game.Company.UnitCost(Role.IFV)+game.Company.UnitCost(Role.AFV);
+            var vehicles=new[]{Role.Tank,Role.IFV,game.Company.LightTransport};
+            int armor=vehicles.Sum(game.Company.UnitCost);
             for (int i=0;i<9000 && game.Supplies<armor && game.Winner==0;i++) game.Tick();
             Require(game.Supplies>=armor?null:"Delivery schedule blocked before recruitment");
             yield return Tap(UnityEngine.InputSystem.Key.R);
@@ -7640,7 +7648,6 @@ namespace Siltline
             Require(hud.OpenPanel==Action.Ground && !hud.Keys ? null : "Recruit cycle did not close Support");
             for (int i=0;i<2800 && game.Company.Queue.Count>0;i++) game.Tick();
             for (int i=0;i<25;i++) yield return null;
-            var vehicles=new[]{Role.Tank,Role.IFV,Role.AFV};
             Require(game.Groups.Skip(firstVehicle).Select(g=>g.Role).SequenceEqual(vehicles)
                 ? null : "Production did not muster all vehicles");
             for (int id=firstVehicle;id<firstVehicle+vehicles.Length;id++)
@@ -7754,7 +7761,7 @@ namespace Siltline
             while (game.Slots<10) Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room to house ten units");
             // Fund the display fixture at once. Waiting for each recruit lets
             // the rival overrun the idle starting group before the box test.
-            var roster=new[]{Role.Line,Role.Line,Role.Sniper,Role.Medic,Role.Guard,Role.Warden};
+            var roster=new[]{Role.Line,Role.Line,Role.Sniper,Role.Medic,Role.Guard,game.Company.LightTransport};
             foreach (var role in roster) game.Company.Personnel+=Profile.Roster[(int)role].Personnel;
             foreach (var role in roster)
             {
@@ -8026,8 +8033,8 @@ namespace Siltline
             Debug.Log($"ZOOM box around the counters picked all {orderable} units");
             Save(lens,target,"ZoomGroup");
 
-            // A Warden alone loses the trench controls. Adding a squad restores them.
-            var vehicle=game.Groups.First(g=>g.Role==Role.Warden);
+            // A vehicle alone loses the trench controls. Adding a squad restores them.
+            var vehicle=game.Groups.First(g=>g.Role==game.Company.LightTransport);
             field.Selection.Clear();
             field.Selection.Add(vehicle);
             hud.SetVerticesDirty();
@@ -9211,9 +9218,9 @@ namespace Siltline
             // One convoy upgrade takes a ticket but no field unit slot.
             while (f.Slots<f.Count+capacity-1)
                 Require(game.Prebuild(Works.Bunkhouse)!=null ? null : "No room for production housing");
-            var orders=new[]{Role.Ambulance,Role.Hauler,Role.Ambulance,Role.Warden,Role.Hauler};
+            var orders=new[]{Role.Ambulance,Role.Hauler,Role.Ambulance,f.LightTransport,Role.Hauler};
             // Reserve the last three purchases for clicks in the compact drawer.
-            f.Supplies=f.UnitCost(Role.Warden)+f.UnitCost(Role.Hauler)+game.FleetPrice;
+            f.Supplies=f.UnitCost(f.LightTransport)+f.UnitCost(Role.Hauler)+game.FleetPrice;
             for (int i=0;i<f.Bases;i++)
             {
                 field.Act(Action.CycleBase);
@@ -9249,13 +9256,13 @@ namespace Siltline
                 yield return null;
                 yield return posed;
                 Require(hud.Scale==.5f ? null : $"Unexpected 585x338 HUD scale {hud.Scale}");
-                yield return Click(mouse,Button(Action.Buy,(int)Role.Warden));
+                yield return Click(mouse,Button(Action.Buy,(int)f.LightTransport));
                 int ticket=f.Queue[0].Ticket;
                 var cancel=Button(Action.CancelProduction,ticket);
                 yield return Click(mouse,Button(Action.Tab,FieldHud.SupportTab));
                 yield return Click(mouse,Button(Action.Buy,truck));
                 yield return Click(mouse,Button(Action.Fleet,truck));
-                Require(f.Supplies==0 && f.Queue.Count==capacity && f.Queue[^3].Role==Role.Warden &&
+                Require(f.Supplies==0 && f.Queue.Count==capacity && f.Queue[^3].Role==f.LightTransport &&
                     f.Queue[^2].Role==Role.Hauler && !f.Queue[^2].Fleet && f.Queue[^1].Fleet &&
                     f.Queue[^1].Source==home ? null : $"Compact vehicle or convoy order failed: {field.Message}");
                 Button(Action.Buy,truck);
@@ -9263,7 +9270,7 @@ namespace Siltline
                 Require(Button(Action.CancelProduction,ticket)==cancel ? null : "Switching to Support moved the queue");
                 yield return CaptureQueue("SupportQueueShort");
                 yield return Click(mouse,Button(Action.Tab,3));
-                Button(Action.Buy,(int)Role.Warden);
+                Button(Action.Buy,(int)f.LightTransport);
                 yield return CaptureQueue("GroundQueueShort");
 
                 // Cancel the earlier of two identical waiting trucks on the last row.
@@ -10332,7 +10339,7 @@ namespace Siltline
             var goals=new[]{ relays[0]+new Vector2(-6,0), relays[Mathf.Min(1,relays.Length-1)]+new Vector2(-6,0),
                 new Vector2(122,109), relays[0]+new Vector2(-9,3), new Vector2(160,120),
                 new Vector2(200,100), new Vector2(149,115) };
-            var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Role.Warden,Role.Guard,Role.Medic};
+            var roles=new[]{Role.Line,Role.Line,Role.Line,Role.Medic,Company.LightTransport,Role.Guard,Role.Medic};
             foreach (var role in roles) Company.Personnel+=Profile.Roster[(int)role].Personnel;
             for (int n=0;n<roles.Length;n++)
             {

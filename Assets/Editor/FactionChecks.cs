@@ -142,7 +142,7 @@ namespace Siltline
             var patient=team.Leader;
             var dead=team.People[1];
             dead.Position=field+Vector2.down*3;
-            var vehicle=game.StageCheck(side,Role.Warden,field+Vector2.down*8).Leader;
+            var vehicle=game.StageCheck(side,frontier.LightTransport,field+Vector2.down*8).Leader;
             vehicle.Wound(false);
             vehicle.Health=Condition.Injured;
 

@@ -185,7 +185,7 @@ namespace Siltline
         Site blockedArmourExit;
         int retryArmourExit;
         readonly int[] roster=new int[Profile.Roster.Length];
-        static readonly Role[] vehicleMix={Role.Warden,Role.IFV,Role.Tank,Role.AFV};
+        readonly Role[] vehicleMix;
         static readonly Works[] rebuildOrder={Works.ForwardBase,Works.Clinic};
         readonly System.Comparison<Group> compareGroups;
         int escort=-1;
@@ -488,6 +488,7 @@ namespace Siltline
             IReadOnlyList<Town> towns,Battlefield survey)
         {
             this.own = own;
+            vehicleMix=new[]{own.LightTransport,Role.IFV,Role.Tank};
             this.towns=towns ?? System.Array.Empty<Town>();
             program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
@@ -1197,14 +1198,12 @@ namespace Siltline
                     Recruit(Role.Mole);
                 return;
             }
-            // Field a carrier before saving for heavier armour.
+            // Field the faction's light transport before saving for heavier armour.
             Role? vehicle=null;
             if (towns.Count==0 && canOrder && line>=2 && guard>0)
             {
                 foreach (var role in vehicleMix)
                 {
-                    // Keep the next slot for a cannon before doubling up on machine guns.
-                    if (role==Role.AFV && roster[(int)Role.Warden]>0 && roster[(int)Role.IFV]==0) continue;
                     if (roster[(int)role]!=0 || !Eligible(role)) continue;
                     vehicle=role;
                     break;
@@ -1231,7 +1230,7 @@ namespace Siltline
                 }
                 if (pick.HasValue) Need(pick.Value);
             }
-            bool lateSupport=vehicle is not Role.Warden && minutes>=8;
+            bool lateSupport=vehicle!=own.LightTransport && minutes>=8;
             void FieldSupport()
             {
                 if (fieldShortages>0) Need(Role.Hauler);
@@ -1259,8 +1258,8 @@ namespace Siltline
                     // On a quiet front a light team can leave a delivery earlier.
                     if (reportedContacts.Count==0 && posts<towns.Count) Need(Role.AntiArmor,2);
                     if (posts<=towns.Count) Need(Role.Line,line+1);
-                    // Rush the MRAP against infantry. Its machine gun cannot stop armour.
-                    if (sawArmor==0 && reportedContacts.Count>0) Need(Role.AFV);
+                    // Rush the roof gun against infantry. It cannot stop armour.
+                    if (sawArmor==0 && reportedContacts.Count>0) Need(own.LightTransport);
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
                     FieldSupport();
@@ -1272,7 +1271,7 @@ namespace Siltline
                         Need(Role.AntiArmor,towns.Count-2);
                         Need(Role.Line,towns.Count);
                     }
-                    Need(Role.AFV);
+                    Need(own.LightTransport);
                     if (reportedContacts.Count>=3 && posts>=required && lateSupport)
                         NeedBattery();
                     Need(Role.IFV);

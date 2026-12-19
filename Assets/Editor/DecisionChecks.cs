@@ -1989,18 +1989,18 @@ namespace Siltline.Editor
 
             var flank=new Town(field,0);
             var patrol=new CommandPost();
-            var carrier=Register(patrol,field,Role.Warden,home,1);
-            var mrap=Register(patrol,field,Role.AFV,home,1);
+            var first=Register(patrol,field,force.LightTransport,home,1);
+            var second=Register(patrol,field,force.LightTransport,home,1);
             var cannon=Register(patrol,field,Role.IFV,home,1);
             patrol.Receive(new Sighting(501,1,"Armour",town.Center,Vector2.left,Role.Tank),1);
             var planner=new Commander(force,vale.relays,towns:new[]{town,flank});
             planner.Think(patrol,1,false);
             bool Supports(Section unit,Town flag) => planner.Orders.Exists(d=>d.Group==unit.Id && flag.Contains(d.Point));
-            Require(Supports(carrier,flank) && Supports(mrap,flank) && Supports(cannon,town),
+            Require(Supports(first,flank) && Supports(second,flank) && Supports(cannon,town),
                 "Machine guns followed armour into town or the IFV abandoned the armoured approach");
             patrol.Receive(new Sighting(502,501,"Armour",flank.Center,Vector2.left,Role.Tank),501);
             planner.Think(patrol,501,false);
-            Require(!planner.Orders.Exists(d=>d.Group==carrier.Id || d.Group==mrap.Id),
+            Require(!planner.Orders.Exists(d=>d.Group==first.Id || d.Group==second.Id),
                 "An escort was sent into reported armour when both flags were covered");
         }
 
@@ -2367,7 +2367,7 @@ namespace Siltline.Editor
             own.Works.Add(new Assignment { Side=-1,Type=Works.Bunker,Start=at });
             own.Works.Add(new Assignment { Side=-1,Type=Works.Outpost,Start=at+Vector2.up*12 });
             var desk=new CommandPost();
-            foreach (var role in new[]{Role.Line,Role.Line,Role.Guard,Role.Medic,Role.Warden})
+            foreach (var role in new[]{Role.Line,Role.Line,Role.Guard,Role.Medic,own.LightTransport})
                 Register(desk,field,role,vale.home,tick);
             own.Count=desk.Units.Count;
             var ai=new Commander(own,vale.relays);
@@ -2398,7 +2398,7 @@ namespace Siltline.Editor
 
             desk=new CommandPost();
             desk.Receive(new Sighting(43,4,"Patrol",vale.home+Vector2.right*100,Vector2.left,Role.Line),4);
-            foreach (var role in new[]{Role.Line,Role.Line,Role.Guard,Role.AntiArmor,Role.Warden})
+            foreach (var role in new[]{Role.Line,Role.Line,Role.Guard,Role.AntiArmor})
                 Register(desk,field,role,vale.home,4);
             own.Count=desk.Units.Count;
             ai=new Commander(own,vale.relays,towns:new[]{new Town(field,0),new Town(field,1),new Town(field,2),new Town(field,3)});
@@ -2408,7 +2408,7 @@ namespace Siltline.Editor
             Require(Wants(relief),faction+" missed the relief section for the flags");
             Register(desk,field,relief,vale.home,5);
             ++own.Count;
-            const Role next=Role.AFV;
+            var next=own.LightTransport;
             own.Supplies=own.UnitCost(next);
             ai.Think(desk,5,reviewField:false);
             Require(Wants(next) && !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && !own.Offers(d.Role)),
@@ -2744,13 +2744,9 @@ namespace Siltline.Editor
             Require(own.Supplies>=own.UnitCost(Role.Medic),"No cheaper alternative to the supply truck");
             var desk=new CommandPost();
             foreach (var role in new[]{Role.Line,towns==null ? Role.Line : Role.AntiArmor,Role.Guard,
-                Role.Medic,Role.Tank,Role.Warden})
+                Role.Medic,Role.Tank,own.LightTransport})
                 Register(desk,field,role,home,tick);
-            if (towns!=null)
-            {
-                Register(desk,field,Role.AFV,home,tick);
-                Register(desk,field,Role.IFV,home,tick);
-            }
+            if (towns!=null) Register(desk,field,Role.IFV,home,tick);
             Register(desk,field,Role.Line,home+Vector2.right*90,tick,Condition.Injured,0);
             own.Count=desk.Units.Count;
             own.Works.Add(new Assignment { Type=Works.Bunker,Side=-1,Start=home+Vector2.up*50 });
@@ -3102,7 +3098,7 @@ namespace Siltline.Editor
                 foreach (var g in game.ResidentDesk.Units)
                 {
                     if (!g.Ready) continue;
-                    if (g.Role==Role.Warden)
+                    if (g.Role==game.Rival.LightTransport)
                     {
                         if (carrierAt<0) carrierAt=game.Ticks;
                         supported|=g.Task!=null && g.Task.StartsWith("Support ");
@@ -3203,7 +3199,7 @@ namespace Siltline.Editor
                 {
                     Require(game.Rival.Offers(group.Role),"Rival fielded an unavailable unit: "+group.Role);
                     if (!group.Ready) continue;
-                    if (group.Role==Role.Warden && first<0) first=game.Ticks;
+                    if (group.Role==game.Rival.LightTransport && first<0) first=game.Ticks;
                     if (group.Role is not (Role.IFV or Role.Tank)) continue;
                     Require(first>=0 && first<game.Ticks,"Skipped the carrier stage");
                     Debug.Log($"Contested carrier {first*Skirmish.Step:F0}s, {group.Role} {game.Seconds:F0}s");
@@ -3242,7 +3238,7 @@ namespace Siltline.Editor
             var reports=new CommandPost();
             var own=MixedForce(vale,field,reports,tick);
             var buyer=new Commander(own,vale.relays);
-            var models=new[]{Role.Warden,Role.IFV,Role.Tank,Role.AFV};
+            var models=new[]{own.LightTransport,Role.IFV,Role.Tank};
             foreach (var role in models)
             {
                 own.Supplies=own.UnitCost(role)-1;

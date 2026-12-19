@@ -487,7 +487,7 @@ namespace Siltline
                 "The game reuses matching data from your installed copy.",
                 "It chooses the download with the fewest bytes left.",
                 "Choose Install and restart when you're ready."),
-            ("Transport",Insignia(Role.Warden),Picture(Role.Warden),"Move squads by vehicle",
+            ("Transport",Insignia(Role.IFV),Picture(Role.IFV),"Move squads by vehicle",
                 "Select infantry and right-click a parked vehicle.",
                 "Wait for the squad to board, then drive to cover.",
                 "Choose Unload or press Shift+U to get everyone out.")

@@ -285,7 +285,9 @@ namespace Siltline
             Text("Selected",384,cy,15,paper,Type.Heavy);
             ViewToggle(new Rect(476,cy-15,110,30),1,"Coverage",showCoverage,
                 Join(Phrase("Solid ring for infantry {0} m",Skirmish.InfantryReach),Phrase(", reserves and vehicles {0} m",Game.Own.ResupplyReach),
-                    Phrase(", parked trucks {0} m",Game.Own.TruckReach),Phrase(", parked IFVs and MRAPs {0} m.",Game.Own.ArmorSupplyReach)));
+                    Phrase(", parked trucks {0} m",Game.Own.TruckReach),
+                    Phrase(Game.Own.LightTransport==Role.Warden ? ", parked IFVs and pickups {0} m." : ", parked IFVs and MRAPs {0} m.",
+                        Game.Own.ArmorSupplyReach)));
             ViewToggle(new Rect(594,cy-15,108,30),0,"All labels",allLabels,"Show names and reserves for healthy groups too");
             float room=strip.width>=980 && fleet.Count>0?920:774;
             while (scale+room>strip.width && step%2==0) { step/=2; scale*=.5f; }
