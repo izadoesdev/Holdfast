@@ -2543,6 +2543,16 @@ namespace Siltline.Editor
             roads.Block(new Vector2(4.5f,5.5f),.8f,Travel.Foot);
             Require(!roads.OpenSegment(new Vector2(3,5),new Vector2(6,5),Travel.Foot),"thin obstacle");
             Require(!roads.OpenSegment(new Vector2(3.5f,5.5f),new Vector2(4.5f,6.5f),Travel.Foot),"closed corner");
+            // Split one previously open block into 16 isolated islands. The
+            // eastern edge still joins the road in the neighbouring block.
+            var edge=new Vector2(15.5f,15.5f);
+            var road=edge+Vector2.right;
+            Require(roads.Reachable(edge,road,Travel.Foot),"open block disconnected");
+            for (int z=8;z<16;++z)
+            for (int x=8;x<16;++x)
+                if ((x&z&1)==0) roads.Block(new Vector2(x+.5f,z+.5f),.1f,Travel.Foot);
+            Require(roads.Reachable(edge,road,Travel.Foot) &&
+                !roads.Reachable(edge-Vector2.one*2,road,Travel.Foot),"split block lost a link or joined isolated pieces");
             return $"desert route {path.Count} legs, {moving.Length} walkers / {started.Count} separate starts, {stops}/140 stationary ticks";
         }
 
@@ -2569,6 +2579,9 @@ namespace Siltline.Editor
             for (int i=0;i<1200 && map.Cleared.Count==0;i++) game.Tick();
             Require(map.Cleared.FindAll(e=>e.prop.Point==at).Count==4 && !map.Rail(at) && Visible() &&
                 map.Routes.Free(at,Travel.Foot),"clearing failed to update scenery, visibility or foot access");
+            var survey=game.Resident.PlanningMap;
+            Require(survey.Rail(at) && !survey.ClearView(a,1.5f,b,1.5f) &&
+                !survey.Routes.Free(at,Travel.Foot),"clearing leaked into the planning survey");
             var other=new Battlefield(vale);
             Require(other.Rail(at) && !other.Routes.Free(at,Travel.Foot),"clearing leaked into a new match");
             other.BlockSite(at,1);

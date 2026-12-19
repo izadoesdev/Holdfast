@@ -327,7 +327,13 @@ namespace Siltline
                     foreach (var wall in Walls) Top=Mathf.Max(Top,wall.top);
             }
         }
-        readonly SightCell[] sight;
+        // Bare ground needs only its surveyed height. Allocate the wall and
+        // canopy records one 4 m tile at a time, independently for each map.
+        readonly float[] ceilings;
+        readonly SightCell[][] sight;
+        static int LocalCell(int x,int z) => (z&(TileSize-1))*TileSize+(x&(TileSize-1));
+        SightCell ReadSight(int x,int z) => sight[Tile(x,z)] is { } cells ?
+            cells[LocalCell(x,z)] : new SightCell(ceilings[z*Width+x]);
         readonly int[] sightEdits;
         int sightRevision=1,shellRevision=1;
         internal int SightRevision => sightRevision;
@@ -348,10 +354,20 @@ namespace Siltline
             int x=cell%Width,z=cell/Width;
             int block=SightBlock(x,z);
             sightEdits[block]=NextSightRevision();
-            blockTops[block]=tileTops[Tile(x,z)]=float.PositiveInfinity;
-            return ref sight[cell];
+            int tile=Tile(x,z);
+            blockTops[block]=tileTops[tile]=float.PositiveInfinity;
+            var cells=sight[tile];
+            if (cells==null)
+            {
+                cells=sight[tile]=new SightCell[TileSize*TileSize];
+                int origin=(z&~(TileSize-1))*Width+(x&~(TileSize-1));
+                for (int j=0;j<TileSize;j++)
+                for (int i=0;i<TileSize;i++)
+                    cells[j*TileSize+i]=new SightCell(ceilings[origin+j*Width+i]);
+            }
+            return ref cells[LocalCell(x,z)];
         }
-        readonly ushort[,] fences;
+        ushort[,] fences;
         // Remaining scenery a job can clear, by 16 m cell, so starting a job
         // looks only at the ground round it, never at every tuft on the map.
         const int GrowthCell = 16;
@@ -386,9 +402,16 @@ namespace Siltline
         float RefreshTop(int x,int z)
         {
             float high=float.NegativeInfinity;
-            for (int j=z;j<z+TileSize;++j)
-            for (int i=x;i<x+TileSize;++i)
-                high=Mathf.Max(high,sight[j*Width+i].Top);
+            if (sight[Tile(x,z)] is { } cells)
+            {
+                foreach (ref readonly var cell in cells.AsSpan()) high=Mathf.Max(high,cell.Top);
+            }
+            else
+            {
+                for (int j=z;j<z+TileSize;++j)
+                for (int i=x;i<x+TileSize;++i)
+                    high=Mathf.Max(high,ceilings[j*Width+i]);
+            }
             tileTops[Tile(x,z)]=high;
             return high;
         }
@@ -410,21 +433,27 @@ namespace Siltline
         readonly float[] uncut;
         bool hasExcavation;
 
-        public Battlefield(Vale layout)
+        public Battlefield(Vale layout) : this(layout,null) {}
+
+        // The planner sees the starting district. Only immutable survey samples
+        // are shared. Cuts, obstacles, damage and routes belong to each field.
+        internal Battlefield Survey() => new(Layout,this);
+
+        Battlefield(Vale layout,Battlefield source)
         {
             Layout = layout;
             Size=layout.Size;
             Routes=new Routes(Size);
             tileColumns=Width/TileSize;
             int tileCount=tileColumns*(Height/TileSize);
-            sight=new SightCell[Width*Height];
-            fences=new ushort[Width*2,Height*2];
+            sight=new SightCell[tileCount][];
+            ceilings=source?.ceilings ?? new float[Width*Height];
             growth=new List<Vale.Prop>[GrowthColumns*(Height/GrowthCell)];
             propCells=new List<int>[growth.Length];
             sightEdits=new int[growth.Length];
             shotCells=new List<Structure>[growth.Length];
             cover=new bool[Height*2][];
-            surface=new float[Stride*(Height+1)];
+            surface=source?.surface ?? new float[Stride*(Height+1)];
             dugTiles=new bool[tileCount];
             tileTops=new float[tileCount];
             blockTops=new float[growth.Length];
@@ -432,23 +461,25 @@ namespace Siltline
             brush=new float[Height*2+1][];
             uncut=new float[Width*2+1];
             System.Array.Fill(brush,uncut);
-            if (!string.IsNullOrEmpty(layout.roads))
+            if (source!=null) roads=source.roads;
+            else if (!string.IsNullOrEmpty(layout.roads))
             {
                 roads=Convert.FromBase64String(layout.roads);
                 if (roads.Length!=(Width*Height+7)/8) throw new ArgumentException("Road mask does not match the battlefield");
             }
-            for (int i=0;i<surface.Length;i++) surface[i]=layout.levels[i]*.01f;
+            if (source==null)
+                for (int i=0;i<surface.Length;i++) surface[i]=layout.levels[i]*.01f;
             for (int z = 0; z < Height; ++z)
             for (int x = 0; x < Width; ++x)
             {
                 int i=z*Stride+x;
-                float high = Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]));
+                if (source==null)
+                    ceilings[z*Width+x]=Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]))+Spoil;
                 // Gradient of the bilinear ground at the cell centre. A
                 // surfaced road replaces the soil below.
                 float dx=surface[i+1]-surface[i]+surface[i+Stride+1]-surface[i+Stride];
                 float dz=surface[i+Stride]-surface[i]+surface[i+Stride+1]-surface[i+1];
                 if (dx*dx+dz*dz>4*.32f*.32f && !OnRoad(new Vector2(x+.5f,z+.5f))) Routes.Steep(x,z);
-                sight[z*Width+x] = new SightCell(high+Spoil);
             }
             // Movement reserves the whole apron. The force supplies the actual building.
             BlockSite(layout.home,6,footprint:true);
@@ -554,6 +585,7 @@ namespace Siltline
             }
             else if (prop.model=="SplitRail")
             {
+                fences??=new ushort[Width*2,Height*2];
                 var step=(Quaternion.Euler(0,prop.yaw,0)*Vector3.right).Ground()*.249f;
                 for (int n=-7;n<=7;n++)
                 {
@@ -1055,10 +1087,11 @@ namespace Siltline
         }
 
         public bool Rail(Vector2 p) => Size.Inside(p) && RailInside(p);
-        bool RailInside(Vector2 p) => fences[(int)(p.x*2),(int)(p.y*2)]!=0;
+        bool RailInside(Vector2 p) => fences!=null && fences[(int)(p.x*2),(int)(p.y*2)]!=0;
 
         public bool CrossesRail(Vector2 p,Vector2 travel)
         {
+            if (fences==null) return false;
             if (Rail(p)) return true;
             for (int i=1;i<=5;i++)
                 if (Rail(p+travel*(i*.2f))) return true;
@@ -1078,8 +1111,8 @@ namespace Siltline
         {
             // The margin covers all eight probes, even at the map corners.
             if (!Size.Inside(p,1.4f)) return false;
-            if (RailInside(p+Vector2.right*.85f) || RailInside(p-Vector2.right*.85f) ||
-                RailInside(p+Vector2.up*.85f) || RailInside(p-Vector2.up*.85f)) return true;
+            if (fences!=null && (RailInside(p+Vector2.right*.85f) || RailInside(p-Vector2.right*.85f) ||
+                RailInside(p+Vector2.up*.85f) || RailInside(p-Vector2.up*.85f))) return true;
             return !Routes.FreeInside(p+Vector2.right*1.24f,Travel.Foot) ||
                    !Routes.FreeInside(p-Vector2.right*1.24f,Travel.Foot) ||
                    !Routes.FreeInside(p+Vector2.up*1.24f,Travel.Foot) ||
@@ -1376,7 +1409,7 @@ namespace Siltline
             // A moving pair rarely repeats the exact cache key. Check its previous
             // wall against the new segment before evicting a stationary pair.
             int cell=blocker.Cell-1;
-            if ((uint)cell<(uint)sight.Length && blocker.Panel>0 && sight[cell].Walls is {Length:1} walls &&
+            if ((uint)cell<(uint)ceilings.Length && blocker.Panel>0 && ReadSight(cell%Width,cell/Width).Walls is {Length:1} walls &&
                 walls[0].building is {} room && Size.Inside(a) && Size.Inside(b) &&
                 BlockedByRoom(a,aBase+aHeight,b,bBase+bHeight,cell,room,walls[0].top,ref blocker.Panel)) return false;
             return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker) &&
@@ -1496,7 +1529,7 @@ namespace Siltline
                 float h=(float)Sample(start,end);
                 // Most samples clear the entire cell. Only construct a point for
                 // the slower building and terrain tests, at the same sample.
-                ref readonly var cell=ref sight[(int)y*Width+(int)x];
+                var cell=ReadSight((int)x,(int)y);
                 if (cell.Top<=h) continue;
                 var p=new Vector2((float)x,(float)y);
                 if (cell.Walls!=null && cell.Blocks(this,h,a.World(start),b.World(end),from,into,ref tested)) return false;
@@ -1518,7 +1551,7 @@ namespace Siltline
         internal float WallTop(Vector2 at)
         {
             if (!Size.Inside(at)) return float.NegativeInfinity;
-            ref readonly var cell=ref sight[(int)at.y*Width+(int)at.x];
+            var cell=ReadSight((int)at.x,(int)at.y);
             return cell.Walls!=null ? cell.Top : float.NegativeInfinity;
         }
 
@@ -1542,7 +1575,7 @@ namespace Siltline
             if (slot>=0)
             {
                 int hint=sightLines[slot].Blocker.Cell;
-                if (hint>0 && hint<=sight.Length && StillBlocked(hint-1)) return false;
+                if (hint>0 && hint<=ceilings.Length && StillBlocked(hint-1)) return false;
                 sightLines[slot].Blocker=default;
             }
             int stride=Math.Abs(dx)<GrowthCell && Math.Abs(dz)<GrowthCell ? TileSize : GrowthCell;
@@ -1552,9 +1585,9 @@ namespace Siltline
             // with the same double crossings and half-open cells as Walk.
             bool StillBlocked(int index)
             {
-                ref readonly var cell=ref sight[index];
-                if (cell.Top<=start) return false;
                 int z=index/width, x=index-z*width;
+                var cell=ReadSight(x,z);
+                if (cell.Top<=start) return false;
                 if (!ClipCell(a,dx,dz,x,z,out double enter,out double leave)) return false;
                 double low=HeightAt(enter);
                 return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave);
@@ -1576,7 +1609,7 @@ namespace Siltline
                         double low=start+rise*enter;
                         if (size==1)
                         {
-                            ref readonly var cell=ref sight[z*width+x];
+                            var cell=ReadSight(x,z);
                             if (cell.Top>low)
                             {
                                 // An unobstructed shell was checked against the whole ray.

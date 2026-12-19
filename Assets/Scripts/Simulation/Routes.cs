@@ -28,7 +28,7 @@ namespace Siltline
         readonly bool[] checkPassage;
         readonly List<(Vector2 a,Vector2 b)>[] walls;
         static int GridMask(Travel mode) => mode==Travel.Foot ? (int)mode|WallCenter : (int)mode;
-        readonly ushort[] trunks, obstacles;
+        readonly Dictionary<int,(ushort foot,ushort wheel)> scenery=new();
         Frontier immediate, foot;
         Frontier Immediate => immediate ??= new Frontier(this);
         readonly int[] modeRevision = { 0, 0 };
@@ -55,8 +55,6 @@ namespace Siltline
             narrow=new ulong[Blocks];
             narrowRevision=new int[Blocks];
             walls=new List<(Vector2,Vector2)>[Blocks];
-            trunks=new ushort[count];
-            obstacles=new ushort[count];
             layers=new[] { new Pieces(this,GridMask(Travel.Foot)), new Pieces(this,(int)Travel.Wheel) };
         }
         // Grid cells a tick may expand on optional replanning (a route someone is
@@ -518,11 +516,21 @@ namespace Siltline
                 int i = x + y * Width;
                 if ((Center(i) - at).sqrMagnitude > radius * radius) continue;
                 var old = blocked[i];
-                if (change==0) fixedMask[i] |= (byte)modes;
-                else if (modes==Travel.Foot) trunks[i]=checked((ushort)(trunks[i]+change));
-                else obstacles[i]=checked((ushort)(obstacles[i]+change));
-                blocked[i]=(byte)(fixedMask[i] | (trunks[i]>0 ? (int)Travel.Foot : 0) |
-                    (obstacles[i]>0 ? (int)Travel.Wheel : 0));
+                if (change==0)
+                {
+                    fixedMask[i]|=(byte)modes;
+                    blocked[i]|=(byte)modes;
+                }
+                else
+                {
+                    scenery.TryGetValue(i,out var count);
+                    if (modes==Travel.Foot) count.foot=checked((ushort)(count.foot+change));
+                    else count.wheel=checked((ushort)(count.wheel+change));
+                    if (count==(0,0)) scenery.Remove(i);
+                    else scenery[i]=count;
+                    blocked[i]=(byte)(fixedMask[i] | (count.foot>0 ? (int)Travel.Foot : 0) |
+                        (count.wheel>0 ? (int)Travel.Wheel : 0));
+                }
                 changed |= old != blocked[i];
                 if (((old ^ blocked[i]) & (int)Travel.Foot) != 0)
                 {
@@ -1542,22 +1550,33 @@ namespace Siltline
             readonly byte[] part;
             readonly byte[] parts;
             // Per piece and direction, the pieces it touches in that neighbouring block, as bits.
-            internal readonly ushort[] touch;
+            internal ushort[] touch;
             // Almost every block has just one piece. Cache its four two-hop
             // masks together, in the same order the guide visits them.
             readonly ushort[] corners;
             readonly bool[] cornersReady;
-            readonly int[] area;
+            int[] area;
             // Same piece bits as touch. A detour can visit a subset of the
             // graph without overwriting the permanent area labels.
             readonly ushort[] visited;
             // What crossing each piece costs against open ground, in percent:
             // wheels pay for every cell beside a wall or fence (see Tight).
-            internal readonly short[] weight;
+            internal byte[] weight;
             readonly int[] size = new int[Parts], tight = new int[Parts];
             readonly bool[] marked;
             readonly List<int> dirty;
-            readonly int[] stack;
+            int[] stack;
+
+            // Piece IDs are slot-major. Adding slots preserves every existing
+            // link and search ID, including during a temporary vehicle detour.
+            void Reserve(int slots)
+            {
+                int count=grid.Blocks*slots;
+                Array.Resize(ref touch,count*4);
+                Array.Resize(ref area,count);
+                Array.Resize(ref weight,count);
+                Array.Resize(ref stack,count);
+            }
 
             internal Pieces(Routes grid,int mask)
             {
@@ -1565,15 +1584,12 @@ namespace Siltline
                 blocked=grid.blocked;
                 part=new byte[blocked.Length];
                 parts=new byte[grid.Blocks];
-                touch=new ushort[grid.Blocks*Parts*4];
+                Reserve(4);
                 corners=new ushort[grid.Blocks*4];
                 cornersReady=new bool[grid.Blocks];
-                area=new int[grid.Blocks*Parts];
                 visited=new ushort[grid.Blocks];
-                weight=new short[grid.Blocks*Parts];
                 marked=new bool[grid.Blocks];
                 dirty=new(grid.Blocks);
-                stack=new int[grid.Blocks*Parts];
                 this.mask = mask;
                 for (int b = 0; b < grid.Blocks; ++b) { marked[b] = true; dirty.Add(b); }
             }
@@ -1673,6 +1689,7 @@ namespace Siltline
                     }
                 }
                 parts[b] = (byte)Mathf.Min(n,Parts);
+                if (parts[b]*grid.Blocks>weight.Length) Reserve(Parts);
                 for (int k = 0; k < parts[b]; ++k) { size[k] = tight[k] = 0; weight[grid.Piece(b,k)] = 100; }
                 if (mask != (int)Travel.Wheel) return;
                 for (int y = y0; y < y0+Side; ++y)
@@ -1683,7 +1700,7 @@ namespace Siltline
                     ++size[k];
                     if (grid.Tight(blocked,cell,x)) ++tight[k];
                 }
-                for (int k = 0; k < parts[b]; ++k) weight[grid.Piece(b,k)] = (short)(100+70*tight[k]/Mathf.Max(1,size[k]));
+                for (int k = 0; k < parts[b]; ++k) weight[grid.Piece(b,k)] = (byte)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
 
             void Join(int b,int dir,int other,ref bool keepLabels)

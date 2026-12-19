@@ -474,7 +474,7 @@ namespace Siltline
 
         public Commander(Force own, Vector2[] posts, IReadOnlyList<Structure> buildings = null, Battlefield map = null,
             int seed = 0, IReadOnlyList<Town> towns = null)
-            : this(own,posts,buildings,seed,towns,map==null ? null : new Battlefield(map.Layout)) {}
+            : this(own,posts,buildings,seed,towns,map?.Survey()) {}
 
         // Both planners run sequentially on one starting survey. Each owns
         // its decisions, intelligence and seed. Movement uses the live field.
