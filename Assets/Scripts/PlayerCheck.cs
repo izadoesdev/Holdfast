@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Unity.Collections;
+using System.Runtime.InteropServices;
+using Profiler=UnityEngine.Profiling.Profiler;
 using Unity.Profiling;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -502,7 +504,8 @@ namespace Siltline
             }
             if (Flag("-check-redsalt"))
             {
-                yield return RedSalt(hud,lens,target);
+                if (Flag("-memory")) yield return Memory(field,lens,target);
+                else yield return RedSalt(hud,lens,target);
                 yield break;
             }
             if (Flag("-check-menus"))
@@ -4505,6 +4508,80 @@ namespace Siltline
             Debug.Log("DESTRUCTION view "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
             if (targets.Any(b=>!b.Collapsed) || Math.Abs(elapsed-frames*4/3)>2 ||
                 view>=4 || slow!=0) throw new Exception("Destruction budget or progression failed");
+        }
+
+        // macOS sys/resource.h, rusage_info_v4. Physical footprint includes Metal
+        // and compressed memory. A managed heap or RSS reading alone misses both.
+        [StructLayout(LayoutKind.Explicit,Size=296)]
+        struct Usage
+        {
+            [FieldOffset(72)] public ulong Footprint;
+            [FieldOffset(240)] public ulong Peak;
+        }
+
+        [DllImport("libSystem.B.dylib")] static extern int getpid();
+        [DllImport("libSystem.B.dylib")] static extern int proc_pid_rusage(int pid,int version,out Usage usage);
+
+        // Run redsalt -- -memory on both player backends. No forced collection
+        // or screenshot encoding between samples. Measure normal menu restarts.
+        static IEnumerator Memory(FieldGame field,Camera lens,RenderTexture target)
+        {
+            const double mib=1024*1024;
+            void Sample(string stage)
+            {
+                Require(proc_pid_rusage(getpid(),4,out var info)==0 && info.Footprint>0 && info.Peak>=info.Footprint ?
+                    null : "macOS physical footprint unavailable");
+                Debug.Log($"MEMORY {stage} MiB physical {info.Footprint/mib:F1} peak {info.Peak/mib:F1} " +
+                    $"managed {Profiler.GetMonoUsedSizeLong()/mib:F1}/{Profiler.GetMonoHeapSizeLong()/mib:F1} " +
+                    $"Unity {Profiler.GetTotalAllocatedMemoryLong()/mib:F1}/{Profiler.GetTotalReservedMemoryLong()/mib:F1} actors {field.Game.People.Count}");
+                if (!Flag("-memory-assets")) return;
+                void Assets<T>() where T:UnityEngine.Object
+                {
+                    var all=Resources.FindObjectsOfTypeAll<T>();
+                    var sizes=all.Select(a=>(item:a,bytes:Profiler.GetRuntimeMemorySizeLong(a))).ToArray();
+                    Debug.Log($"RESIDENT {stage} {typeof(T).Name} {all.Length} objects {sizes.Sum(x=>x.bytes)/mib:F1} MiB / "+
+                        string.Join(", ",sizes.GroupBy(x=>x.item.name).Select(g=>(g.Key,size:g.Sum(x=>x.bytes),count:g.Count()))
+                            .OrderByDescending(x=>x.size).Take(8).Select(x=>$"{x.Key} x{x.count} {x.size/mib:F1}")));
+                }
+                Assets<Texture2D>();
+                Assets<RenderTexture>();
+                Assets<Mesh>();
+                Assets<AudioClip>();
+            }
+            Capture(lens,target);
+            for (int i=0;i<60;i++) yield return null;
+            Sample("menu");
+            for (int run=1;run<=3;run++)
+            {
+                if (run==1)
+                {
+                    field.Act(Action.Setup);
+                    field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
+                    field.Act(Action.Deploy);
+                }
+                else
+                {
+                    field.Act(Action.Menu);
+                    field.Act(Action.Restart);
+                    field.Act(Action.Confirm);
+                }
+                while (field.Menu==Panel.Loading) yield return null;
+                Require(field.Menu==Panel.Field && field.Game.Ticks<10 ? null : "Expected a fresh battle");
+                for (int i=0;i<90;i++) yield return null;
+                Sample($"opening-{run}");
+                field.Rig.Frame(field.Game.StageWorst(12));
+                for (int i=0;i<300;i++)
+                {
+                    if (i==150) field.Rig.Overview();
+                    if (i%50==0) Capture(lens,target);
+                    yield return null;
+                }
+                Sample($"battle-{run}");
+                for (int i=0;i<120;i++) yield return null;
+                Sample($"steady-{run}");
+            }
+            Passed("Headless check passed: memory");
+            Application.Quit();
         }
 
         static IEnumerator Load(FieldGame field,Camera lens,RenderTexture target)
