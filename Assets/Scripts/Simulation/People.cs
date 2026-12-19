@@ -181,6 +181,9 @@ namespace Siltline
         bool tending, resumeAfterAid, needsInjuryRest;
         int interruptedOrder = -1, settleOrder = -1, committedUntil;
         int exposedSince=-1;
+        int lastClearAdvance;
+        Vector2 lastBreakDanger;
+        float nextBreakRange;
 
         float Composure => (Temper switch
         {
@@ -248,6 +251,7 @@ namespace Siltline
                 if (!Team.Stats.Human) face=Vector2.zero;
                 retries = nextRegroup = catchUpUntil = 0;
                 exposedSince=-1;
+                nextBreakRange=0;
                 committedUntil=nextCover=0;
                 steadyTicks=pauseUntil=moveUntil=fallBackAt=0;
                 if (Team.Stats.Human) FireUntil=0;
@@ -1048,10 +1052,25 @@ namespace Siltline
             return true;
         }
 
-        // An exposed advance keeps its onward goal through the break.
-        void BreakAdvance(Battlefield map,int tick)
+        // Measure progress toward the order. A detour or a retreat cannot earn another stop.
+        const float AmbushSeparation=25;
+        void RecordBreak(int tick)
         {
             interruptedOrder=LastOrder;
+            lastBreakDanger=danger;
+            nextBreakRange=tick<alarmUntil ? (Goal-Position).magnitude-AmbushSeparation : 0;
+        }
+
+        // Only fresh fire or armour after a lull can interrupt again, and only for real cover.
+        bool NewAmbush(int tick) => tick-lastClearAdvance<=ContactMemory &&
+            tick>=committedUntil+8*Production.TicksPerSecond && (tick<pressureUntil || ArmorAlert(tick)) &&
+            nextBreakRange>0 && (Goal-Position).sqrMagnitude<=nextBreakRange*nextBreakRange &&
+            (danger-lastBreakDanger).sqrMagnitude>=AmbushSeparation*AmbushSeparation &&
+            !InPassage && !pendingFoot && !Short && Team.RunOrder!=LastOrder && OnMarch && !TrenchDuty;
+
+        void BreakAdvance(Battlefield map,int tick)
+        {
+            RecordBreak(tick);
             if (!Sheltered && SeekRefuge(map,tick)) return;
             if (!Sheltered)
             {
@@ -1159,7 +1178,10 @@ namespace Siltline
                     RestUntil=Mathf.Max(RestUntil,tick+1);
                 return;
             }
-            if (UnderFire(tick) && Withdrawing(tick)) return;
+            bool underFire=UnderFire(tick);
+            if (underFire && Withdrawing(tick)) return;
+            if (!underFire && nextBreakRange>0 && tick-alarmUntil>=ContactMemory &&
+                Duty==Duty.Moving && Walking) lastClearAdvance=tick;
             // A sighting alone must not break a post or an ordered launcher sprint.
             if (alert && (HoldingStation || Serving || Covering || Launcher && MovingAway(tick)) &&
                 tick>=pressureUntil && Strain<RestThreshold && Health==Condition.Fit && Fatigue<=.91f) return;
@@ -1182,22 +1204,19 @@ namespace Siltline
             bool winded=Fatigue>(Temper==Disposition.Careful ? .81f : .87f) &&
                 Walking && Duty==Duty.Moving && OnMarch && !InPassage && !Short &&
                 tick>=committedUntil && (Goal-Position).sqrMagnitude>225;
-            bool quiet=(spent || winded) && !alert && !UnderFire(tick) && !HasNews(tick);
+            bool quiet=(spent || winded) && !alert && !underFire && !HasNews(tick);
             if (winded && quiet) spent=true;
             if (!spent)
             {
                 if (Team.Work!=null)
                 {
-                    if (Team.Work.Building!=null || !hurt && !Pinned && (!UnderFire(tick) || tick<committedUntil)) return;
+                    if (Team.Work.Building!=null || !hurt && !Pinned && (!underFire || tick<committedUntil)) return;
                 }
                 else if (Duty != Duty.Moving && Duty != Duty.Waiting) return;
-                // Ordinary strain can interrupt a journey once. Severe strain
-                // can interrupt again even after an earlier recovery.
+                // Pinning and injury still override a commitment to move.
                 if (!hurt && !Pinned && (tick < committedUntil || Strain < RestThreshold ||
                     (Walking && interruptedOrder == LastOrder)))
                 {
-                    // A fleeting alert can change the walking lane. Sustained
-                    // exposure can interrupt a long move once, not every step.
                     if (canSearch && exposedSince>=0 && Team.Work==null)
                     {
                         if (!Walking)
@@ -1205,15 +1224,15 @@ namespace Siltline
                             if (moveNow) SeekRefuge(map,tick);
                         }
                         else if ((!Covering || tick<pressureUntil) && tick>=committedUntil &&
-                            interruptedOrder!=LastOrder &&
+                            (interruptedOrder!=LastOrder || NewAmbush(tick)) &&
                             tick-exposedSince>=(tick<pressureUntil ? 3+Key%4 : 12+Key%9) &&
                             (Goal-Position).sqrMagnitude>25 &&
-                            SeekRefuge(map,tick)) interruptedOrder=LastOrder;
+                            SeekRefuge(map,tick)) RecordBreak(tick);
                     }
                     return;
                 }
             }
-            if (Walking && !quiet) interruptedOrder = LastOrder;
+            if (Walking && !quiet) RecordBreak(tick);
             needsInjuryRest=false;
             RestUntil = tick + Mathf.RoundToInt(105-100*Composure) + Key%19 + (hurt ? 42 : 0);
             if (!AtTrench && !Sheltered && (!spent || hurt || !quiet) && SeekRefuge(map,tick)) return;

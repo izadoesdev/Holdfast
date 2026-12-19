@@ -77,6 +77,7 @@ namespace Siltline.Editor
             OpenGround(flat,start);
             HoldGround(flat,start);
             ArmorCrossing(flat,start);
+            MultiAmbushInterrupt(flat,start);
             Displacement(flat,start);
             Triage(flat,start);
             Volunteers(flat,start);
@@ -4105,6 +4106,55 @@ namespace Siltline.Editor
                 }
                 Check(!p.Walking && (p.Position-goal).sqrMagnitude<.1f,
                     $"failed to {(occupied ? "resume" : "go around")} at {p.Position}");
+            }
+        }
+
+        static void MultiAmbushInterrupt(Vale flat,Vector2 at)
+        {
+            var first=at+new Vector2(8,30);
+            var second=at+new Vector2(-6,90);
+            var goal=at+Vector2.up*120;
+            var tank=at+new Vector2(28,105);
+            foreach (var (sustained,flank) in new[]{(true,false),(false,false),(false,true)})
+            {
+                var map=new Battlefield(flat);
+                map.Excavate(first-Vector2.up*4,first+Vector2.up*4);
+                map.Excavate(second-Vector2.up*4,second+Vector2.up*4);
+                var p=new Section(0,1,Role.Line,"Advance",at,-1,map,0).Leader;
+                p.Team.LastOrder=p.Team.MarchOrder=1;
+                p.MarchGoal=goal;
+                Check(p.Accept(map,goal,1),"long advance refused");
+                bool seen=false, fired=false;
+                int stops=0;
+                for (int t=1;t<=1800;t++)
+                {
+                    map.Routes.NewTick(t);
+                    p.Previous=p.Position;
+                    p.CheckPassage(map.Routes);
+                    // A single vehicle keeping pace changes position without breaking contact.
+                    if (p.Position.y>=first.y && (!seen || sustained && t%10==0))
+                    {
+                        var contact=sustained ? p.Position+new Vector2(28,75) : tank;
+                        p.See(new Sighting(77,t,"Contact",contact,Vector2.left,Role.Tank));
+                        seen=true;
+                    }
+                    if (!sustained && !fired && p.Position.y>=second.y)
+                    {
+                        p.Suppress(flank ? second+new Vector2(-14,20) : tank,.15f,t);
+                        fired=true;
+                    }
+                    var prior=p.Duty;
+                    p.Step(map,t);
+                    Check(p.Goal==goal && !p.Stalled && !p.Pinned,"ambush lost the march or forced a stop");
+                    if (p.Duty==Duty.Resting && prior!=Duty.Resting)
+                    {
+                        var refuge=stops++==0 ? first : second;
+                        Check(p.InTrench && (p.Position-refuge).sqrMagnitude<36,"stopped outside the expected trench");
+                    }
+                    if (!p.TravelPending && p.Duty==Duty.Waiting) break;
+                }
+                Check(stops==(flank ? 2 : 1) && !p.TravelPending && (p.Position-goal).sqrMagnitude<.1f,
+                    $"advance (sustained={sustained}, flank={flank}) took {stops} breaks and ended at {p.Position}");
             }
         }
 
