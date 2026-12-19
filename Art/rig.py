@@ -828,7 +828,7 @@ def sample(clip,t,role):
     return pose
 
 
-def key_motion(rig,rest,role,stand_only=False):
+def key_motion(rig,rest,role,still=None):
     scene = bpy.context.scene
     scene.render.fps = FPS
     scene.frame_start = 0
@@ -838,14 +838,15 @@ def key_motion(rig,rest,role,stand_only=False):
     bases = {b.name:b.matrix_local.to_quaternion() for b in rig.data.bones}
     takes,frame = [],0
     last = {}
-    for name,length in CLIPS.items():
+    clips = {still[0]:CLIPS[still[0]]} if still else CLIPS
+    for name,length in clips.items():
         take = dict(name=name,start=frame,end=frame+length)
         if name in ONCE:
             take["once"] = True
         takes.append(take)
         action.pose_markers.new(name).frame = frame
         for j in range(length+1):
-            pose = sample(name,j/length,role)
+            pose = sample(name,still[1] if still else j/length,role)
             turns = {}
             for key,parent in PARENT.items():
                 bone = rig.pose.bones[key]
@@ -869,7 +870,7 @@ def key_motion(rig,rest,role,stand_only=False):
                 if key in PROPS:
                     bone.scale = (1,)*3 if visible else (.0001,)*3
                     bone.keyframe_insert("scale",frame=frame+j,group=key)
-            if stand_only:
+            if still:
                 scene.frame_set(0)
                 return
         frame += length+3
@@ -908,7 +909,7 @@ def export_character(model,material):
         elif model.name.startswith("Free"):
             # The FBX shares the base clips. Pose the portrait after export
             # so spare wardrobe pieces are folded away just as they are in play.
-            key_motion(rig,rest,model.name.removeprefix("Free"),stand_only=True)
+            key_motion(rig,rest,model.name.removeprefix("Free"),still=("Stand",0))
     for obj in group.objects:
         obj.hide_render = obj.name.endswith("_LOD1")
     return group

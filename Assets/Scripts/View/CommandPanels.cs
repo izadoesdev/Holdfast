@@ -109,7 +109,7 @@ namespace Siltline
         readonly List<List<int>> orders = new();
         readonly Dictionary<(Profile,bool),(Production first,int count,Production last)> queued = new();
         (Production first,int count,Production last) supplyOrders;
-        Rect roster, card, ticker, objectiveBounds;
+        Rect roster, quickRoster, card, ticker, objectiveBounds;
         const int RosterPitch=40, PageBar=30;
         int rosterStart, rosterRows;
         Group rosterFocus;
@@ -364,8 +364,7 @@ namespace Siltline
         }
 
         Rect fieldControls;
-        const int StockWidth=374;
-        float ObjectiveCenter => (StockWidth+w-DockWidth)*.5f;
+        float ObjectiveCenter => w*.5f;
 
         // Reconcile site changes before computing drawer width, label reservations
         // and hit targets. All three must describe the same panel this frame.
@@ -410,8 +409,12 @@ namespace Siltline
         {
             float x=w-DockWidth;
             Hitbox(roster,Action.Block);
-            TopPlate(new Rect(8,8,StockWidth-8,BarHeight-8));
-            ResourcesBar();
+            var clock=new Rect(8,8,DockWidth-8,BarHeight-8);
+            TopPlate(clock);
+            Playback(new Rect(clock.x,clock.y,clock.width-48,clock.height));
+            CommandIcon(new Rect(clock.xMax-48,clock.y,48,clock.height),31,Action.Menu,
+                play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
+            QuickRoster();
             if (page==Action.ToggleScore) Objective();
             else ScoreSummary(ObjectiveCenter);
 
@@ -419,9 +422,7 @@ namespace Siltline
             var nav=new Rect(x,BarHeight,DockWidth,NavRow);
             Hitbox(nav,Action.Block);
             TopPlate(new Rect(x,8,DockWidth-6,DrawerTop-8));
-            Playback(new Rect(x,8,DockWidth-54,BarHeight-8));
-            CommandIcon(new Rect(w-54,8,48,BarHeight-8),31,Action.Menu,
-                play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
+            ResourcesBar(x);
             Block(x+6,BarHeight-1,DockWidth-18,1,Fade(ice,.22f));
 
             float left=x;
@@ -450,33 +451,33 @@ namespace Siltline
             }
         }
 
-        void ResourcesBar()
+        void ResourcesBar(float left)
         {
             var f=Game.Own;
             int used=Game.Count+f.Reserved;
             void Stock(float start,float size,int icon,string value,Color32 tint,Action action,string help,int id=0)
             {
-                var r=new Rect(start,8,size,BarHeight-8);
+                var r=new Rect(left+start,8,size,BarHeight-8);
                 if (play.Mode!=Tool.Select) action=Action.Block;
                 if (Hitbox(r,action,help,id) && action!=Action.Block) Paint(r,raised);
-                if (start>8) Block(start,r.y+10,1,r.height-20,Fade(ice,.22f));
-                Icon(icon,start+8,r.center.y-10,20,icon==11?focusGold:ice);
-                Text(value,start+34,r.center.y,18,tint,Type.Heavy,max:size-40);
+                if (start>0) Block(r.x,r.y+10,1,r.height-20,Fade(ice,.22f));
+                Icon(icon,r.x+6,r.center.y-9,18,icon==11?focusGold:ice);
+                Text(value,r.x+29,r.center.y,17,tint,Type.Heavy,max:size-33);
             }
             string load=Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
                 Phrase(" / Then every {0}s",Game.Inbound.Interval));
-            Stock(8,88,11,Number((int)Game.Supplies),white,Action.MapLayer,
+            Stock(0,80,11,Number((int)Game.Supplies),white,Action.MapLayer,
                 Join("Supplies   /   Supply map   /   ",load),(int)MapLayer.Supply);
-            Stock(96,72,12,Number(Game.Personnel),white,Action.Recruit,
+            Stock(80,64,12,Number(Game.Personnel),white,Action.Recruit,
                 Join("People   /   Recruit   /   ",load,Phrase(" / At {0} people in reserve, trucks bring supplies only",DeliverySchedule.Reserve)));
-            Stock(168,98,32,Pair(used,Game.Slots),used>=Game.Slots?alertText:white,
+            Stock(144,88,32,Pair(used,Game.Slots),used>=Game.Slots?alertText:white,
                 play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,
                 Join(Phrase("Unit slots   /   {0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
                     used>=Game.Slots ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
             var (hold,clock)=DeliveryTiming;
-            Stock(266,StockWidth-266,9,clock,hold==null?white:alertText,Action.Delivery,Join("Delivery   /   Find main base   /   ",hold??load));
-            Block(176,BarHeight-5,82,2,steel);
-            Block(176,BarHeight-5,82*Mathf.Clamp01((float)used/Mathf.Max(1,Game.Slots)),2,used>=Game.Slots?accent:ice);
+            Stock(232,DockWidth-238,9,clock,hold==null?white:alertText,Action.Delivery,Join("Delivery   /   Find main base   /   ",hold??load));
+            Block(left+152,BarHeight-5,72,2,steel);
+            Block(left+152,BarHeight-5,72*Mathf.Clamp01((float)used/Mathf.Max(1,Game.Slots)),2,used>=Game.Slots?accent:ice);
         }
 
         string PauseHint => !play.Lan.Active ? (play.Paused ? "Resume   Space" : "Pause   Space") :
@@ -590,12 +591,10 @@ namespace Siltline
             else PostOrders(body);
         }
 
-        // Keep the chart and tabs fixed across pages. Empty ground between them
-        // and the last order stays playable, even with the drawer open.
+        // The map stays under the same pointer when switching between the field and orders.
         void OrderDrawer(Rect panel)
         {
-            float mapWidth=Mathf.Clamp(h*.26f,168,232);
-            chart=new Rect(w-10-mapWidth,h-10-mapWidth*.8f,mapWidth,mapWidth*.8f);
+            chart=FieldInset(DrawerTop);
             PanelPlate(Grow(chart,3),fieldTint);
             var rail=new Rect(chart.x-51,chart.y-3,42,chart.height+6);
             TopPlate(rail);
@@ -617,7 +616,7 @@ namespace Siltline
             }
 
             ReadProduction();
-            var body=new Rect(panel.x+9,panel.y+12,312,rail.y-panel.y-24);
+            var body=Rect.MinMaxRect(panel.x+9,rail.yMax+9,panel.xMax-15,panel.yMax-8);
             bool tabsVisible=OpenPanel!=Action.Support;
             var header=new Rect(body.x,body.y,body.width,34);
             if (tabsVisible) body.yMin+=header.height+4;
@@ -628,11 +627,9 @@ namespace Siltline
             var grid=new OrderGrid(body,Cards.Length,!tabsVisible);
             float end=grid.Bottom;
             bool queue=Game.Own.Queue.Count>0 || lanes>1 || Game.Sites[0].Lost;
-            var plate=Rect.MinMaxRect(panel.x,header.y-6,panel.xMax-6,end+6+(queue?queueHeight+12:0));
-            Hitbox(plate,Action.Block);
-            TopPlate(plate);
             if (tabsVisible)
             {
+                TopPlate(header);
                 int first=OpenPanel==Action.Build ? 0 : 2;
                 float width=(header.width-36)/2;
                 for (int i=first;i<first+2;i++)
@@ -640,7 +637,12 @@ namespace Siltline
                 ToolIcon(new Rect(header.xMax-36,header.y,36,header.height),15,Action.Back,"Close   Esc");
             }
             ShowCards(grid,Game.Count+Game.Own.Reserved>=Game.Slots);
-            if (queue) ProductionRows(new Rect(body.x,end+9,body.width,queueHeight));
+            if (queue)
+            {
+                var rows=new Rect(body.x,end+9,body.width,queueHeight);
+                PanelPlate(Grow(rows,4),fieldTint);
+                ProductionRows(rows);
+            }
         }
 
         void DrawerMap(Rect body,float top,float width)
@@ -736,6 +738,7 @@ namespace Siltline
 
         internal readonly struct OrderGrid
         {
+            const int Columns=3;
             readonly Rect area;
             readonly float pitch;
             public readonly Rect Flight;
@@ -743,9 +746,9 @@ namespace Siltline
 
             public OrderGrid(Rect area,int count,bool flight)
             {
-                int rows=(count+1)/2;
+                int rows=(count+Columns-1)/Columns;
                 float height=flight ? Mathf.Clamp(area.height*.25f,64,100) : 0;
-                pitch=Mathf.Min((area.height-(flight?height+4:0))/rows,140);
+                pitch=Mathf.Min((area.height-(flight?height+4:0))/rows,96);
                 this.area=area;
                 float end=area.y+rows*pitch;
                 Flight=flight ? new Rect(area.x,end+4,area.width,height) : default;
@@ -754,9 +757,10 @@ namespace Siltline
 
             public Rect Slot(int index)
             {
-                int row=index/2;
-                float x=area.x+index%2*area.width*.5f;
-                return Rect.MinMaxRect(x,area.y+row*pitch,x+area.width*.5f,Mathf.Min(area.yMax,area.y+(row+1)*pitch));
+                int row=index/Columns;
+                float width=area.width/Columns;
+                float x=area.x+index%Columns*width;
+                return Rect.MinMaxRect(x,area.y+row*pitch,x+width,Mathf.Min(area.yMax,area.y+(row+1)*pitch));
             }
         }
 
@@ -766,7 +770,11 @@ namespace Siltline
         {
             DisplayedMuster=Game.Own.Depot;
             bool plans=Cards[0].Command==Action.Blueprint;
-            if (grid.Flight.height>0) SupportOrders(grid.Flight);
+            if (grid.Flight.height>0)
+            {
+                TopPlate(grid.Flight);
+                SupportOrders(grid.Flight);
+            }
             // Share scans across cards, never across HUD updates (even when paused).
             if (plans)
             {
@@ -841,7 +849,7 @@ namespace Siltline
             }
             string cost=plan.Cost==0?"Free":plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost);
             bool active=buildCounts[(int)type]>0 || play.Mode==Tool.Build && play.Construction==type;
-            Card(c,Art(type).picture,plan.Name,cost,plan.Staff,result.Missing,over,active,index,blocked,ring:type==Works.Outpost);
+            Card(c,OrderArt(Art(type).picture),plan.Name,cost,plan.Staff,result.Missing,over,active,index,blocked,ring:type==Works.Outpost);
         }
 
         internal string UnitDescription(Profile unit)
@@ -906,7 +914,8 @@ namespace Siltline
             }
             // The card quotes the next click. Existing work keeps its own clock,
             // price and refund ticket in the base row, even after a muster change.
-            Card(c,Picture(unit),name,complete?"Max":Number(reserved?last.Cost:price),
+            var art=unit.Human ? TeamArt(role) : OrderArt(Picture(unit));
+            Card(c,art,name,complete?"Max":Number(reserved?last.Cost:price),
                 reserved?last.Staff:staff,check.Missing,over,last!=null,index,blocked || complete,convoy:fleet);
         }
 
@@ -928,17 +937,16 @@ namespace Siltline
             Text(extra,left,box.y+124,14,quiet,max:width);
         }
 
-        void Card(Rect c,int picture,string name,string cost,int staff,MissingResource missing,
+        void Card(Rect c,Rect picture,string name,string cost,int staff,MissingResource missing,
             bool over,bool active,int index,bool blocked,bool ring=false,bool convoy=false)
         {
-            bool stack=c.height>=(Tab==2?104:84);
-            var face=Grow(c,-2);
-            if (over) Paint(face,Fade(ice,.09f));
-            if (active || over) Block(face.x,face.y+4,3,face.height-8,amber);
-            var art=stack ? new Rect(c.x+8,c.y+4,c.width-16,c.height-48) :
-                new Rect(c.x+9,c.y+3,50,c.height-6);
+            var face=Grow(c,-1.5f);
+            TopPlate(face,over);
+            if (active || over) Block(face.x+3,face.yMax-3,face.width-6,3,amber);
+            OrderPrice(face.x+6,face.y+11,cost,staff,missing,face.xMax-6);
+            var art=new Rect(c.x+6,c.y+21,c.width-12,c.height-43);
             float prior=opacity;
-            if (blocked) opacity*=.47f;
+            if (blocked) opacity*=.5f;
             if (ring) RingPortrait(art.center,Mathf.Min(art.width,art.height*1.25f));
             else if (convoy)
             {
@@ -949,16 +957,18 @@ namespace Siltline
             }
             else OrderPortrait(picture,art);
             opacity=prior;
-            if (Keys && index<9) Code(Number(index+1),c.x+10,c.y+11,over?focusGold:quiet,12,Align.Center);
-
-            float x=stack ? c.center.x : c.x+61;
-            float y=stack ? c.yMax-33 : c.center.y-10;
-            Text(name,x,y,stack?18:16,blocked?quiet:over?focusGold:white,Type.Heavy,
-                stack?Align.Center:Align.Left,max:stack?face.width-6:c.xMax-x-3);
-            OrderPrice(x,y+20,cost,staff,missing,stack);
+            if (Keys && index<9) Code(Number(index+1),face.x+6,art.y+7,over?focusGold:quiet,12);
+            Text(name,face.center.x,face.yMax-12,15,blocked?quiet:over?focusGold:white,Type.Heavy,
+                Align.Center,max:face.width-6);
         }
 
-        void OrderPortrait(int picture,Rect box)
+        Rect TeamArt(Role role)
+        {
+            int cell=9*(int)Game.Own.Faction+InfantryIndex(role);
+            return new Rect(1032+cell%6*168,layout.iconTop+4+cell/6*104,160,96);
+        }
+
+        Rect OrderArt(int picture)
         {
             // The atlas is square. Only discard transparent margins shared by
             // every faction variant, keeping the cutout at its original aspect.
@@ -974,6 +984,11 @@ namespace Siltline
             };
             src.y+=margin;
             src.height-=2*margin;
+            return src;
+        }
+
+        void OrderPortrait(Rect src,Rect box)
+        {
             float scale=Mathf.Min(box.width/src.width,box.height/src.height);
             var image=new Rect(Vector2.zero,src.size*scale);
             image.center=box.center+new Vector2(0,3);
@@ -982,21 +997,20 @@ namespace Siltline
             Paint(image,Color.white,src);
         }
 
-        void OrderPrice(float x,float y,string cost,int staff,MissingResource missing,bool center=false)
+        void OrderPrice(float x,float y,string cost,int staff,MissingResource missing,float right=0)
         {
-            const int size=16, gap=3, space=12;
-            bool priced=cost!="Free" && cost!="Max";
-            float supplies=Length(cost,size)+(priced?gap+size:0);
-            float people=staff>0 ? Length(Number(staff),size)+gap+size : 0;
-            if (center) x-=(supplies+(staff>0?space+people:0))*.5f;
+            const int size=15, gap=2;
             bool low=missing==MissingResource.Supplies;
-            if (priced) Icon(11,x,y-size/2,size,low?accent:focusGold);
-            Text(cost,x+(priced?size+gap:0),y,size,low?alertText:paper);
+            if (cost!="Free" && cost!="Max")
+            {
+                Icon(11,x,y-size*.5f,size,low?accent:focusGold);
+                x+=size+gap;
+            }
+            Text(cost,x,y,size,low?alertText:paper);
             if (staff==0) return;
             low=missing==MissingResource.Personnel;
-            x+=supplies+space;
-            Icon(12,x,y-size/2,size,low?accent:ice);
-            Text(Number(staff),x+size+gap,y,size,low?alertText:paper);
+            Icon(12,right-Length(Number(staff),size)-gap-size,y-size*.5f,size,low?accent:ice);
+            Text(Number(staff),right,y,size,low?alertText:paper,align:Align.Right);
         }
 
         // An overhead miniature of the same earth bank, open entrances and
@@ -1051,8 +1065,6 @@ namespace Siltline
             int count = rosterUnits.Count;
             var first = play.First;
             if (first!=detailGroup) detailGroup=null;
-            // Field labels already reserve this rectangle above the unit card.
-            // The roster now occupies the drawer, leaving the bar across the top.
             roster=new Rect(0,0,w,BarHeight);
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
                 companyHidden?NavRow+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
@@ -1074,6 +1086,17 @@ namespace Siltline
             rosterStart=Mathf.Clamp(rosterStart,0,Mathf.Max(0,count-1))/rows*rows;
             float objectiveHeight=page==Action.ToggleScore ? Game.Rules.Towns?148:112+ExtraObjectiveRow : HeaderBottom;
             objectiveBounds=new Rect(ObjectiveCenter-ScoreWidth*.5f,0,ScoreWidth,objectiveHeight);
+            quickRoster=default;
+            if (play.Prefs.Roster.Enabled && count>0 && play.Mode==Tool.Select && play.House==null &&
+                !UnitDetails && OpenPanel is (Action.Ground or Action.Recruit or Action.Build or Action.Support) &&
+                !play.Training.Active && !play.Training.Finished)
+            {
+                // Leave one report visible even when the roster overflows.
+                float bottom=card.width>0 ? card.y : h-48;
+                int available=Mathf.FloorToInt((bottom-BarHeight-10-52)/UnitHeight);
+                int lines=Mathf.Min(available,(count+UnitColumns-1)/UnitColumns);
+                if (lines>0) quickRoster=new Rect(8,BarHeight+6,Mathf.Min(count,UnitColumns)*UnitWidth,lines*UnitHeight);
+            }
             MeasureMessages();
         }
 
@@ -1143,6 +1166,39 @@ namespace Siltline
                 (g.Call.Length==name.Length || g.Call[name.Length]==' ') ? null : name;
         }
 
+        const int UnitColumns=6, UnitWidth=54, UnitHeight=36;
+
+        bool RosterHit(Rect row,Group g)
+        {
+            if (!Hitbox(row,Action.Group,null,g.Id)) return false;
+            hint=g.Riding!=null ? Join(g.Call,"  /  Click to select ",g.Riding.Call) :
+                Join(OrderInfo(g),UnitKey(g) ? Join("  /  Press ",g.Number," to select") : "",
+                "  /  Click again to locate");
+            return true;
+        }
+
+        void QuickRoster()
+        {
+            int capacity=UnitColumns*((int)quickRoster.height/UnitHeight);
+            for (int i=0;i<capacity && i<rosterUnits.Count;i++)
+            {
+                var cell=new Rect(quickRoster.x+i%UnitColumns*UnitWidth,quickRoster.y+i/UnitColumns*UnitHeight,UnitWidth,UnitHeight);
+                if (i==capacity-1 && rosterUnits.Count>capacity)
+                {
+                    TopPlate(Grow(cell,-2),Hitbox(cell,Action.ToggleRoster,"All units"));
+                    Code(Phrase("+{0}",rosterUnits.Count-i),cell.center.x,cell.center.y,ice,14,Align.Center);
+                    break;
+                }
+                var g=rosterUnits[i];
+                bool picked=play.Selection.Contains(g);
+                bool hot=RosterHit(cell,g);
+                var badge=new Rect(cell.x+18,cell.y+4,CounterWidth,CounterHeight);
+                Block(cell.x+2,badge.y,16,badge.height,picked?amber:hot?raised:fieldTint);
+                Code(g.Number,cell.x+10,cell.center.y,picked?ink:UnitKey(g)?white:quiet,12,Align.Center);
+                Counter(g,badge,picked,hot);
+            }
+        }
+
         // The roster shares the order drawer. Selection stays in the field,
         // so selecting a specialist never steals rows or moves the page buttons.
         void Roster()
@@ -1175,10 +1231,7 @@ namespace Siltline
                 var g=rosterUnits[i];
                 bool active = play.Selection.Contains(g);
                 var row = new Rect(x,y,width,RosterPitch);
-                bool over = Hitbox(row,Action.Group,null,g.Id);
-                if (over) hint = g.Riding!=null ? Join(g.Call,"  /  Click to select ",g.Riding.Call) :
-                    Join(OrderInfo(g),UnitKey(g) ? Join("  /  Press ",g.Number," to select") : "",
-                    "  /  Click again to locate");
+                bool over=RosterHit(row,g);
                 var tint = UnitTint(g);
                 if (active || over) Paint(row,Fade(raised,.65f));
                 if (active) Block(row.x,row.y,3,row.height,amber);
@@ -2281,7 +2334,7 @@ namespace Siltline
 
         Force ScoreArmy(int slot) => slot==0 ? Game.Own : RivalAt(slot-1);
 
-        float ScoreWidth => Mathf.Min(Game.Rules.Towns || Game.Rules.Deadline>0 || page==Action.ToggleScore ? 620 : 392,w-DockWidth-StockWidth-12);
+        float ScoreWidth => Mathf.Min(Game.Rules.Towns || Game.Rules.Deadline>0 || page==Action.ToggleScore ? 620 : 392,w-2*DockWidth-12);
         float HeaderBottom => BarHeight+(Game.Rules.Towns?34:4);
         static readonly string[] shortTowns={"Wells","Quarry","Market","Kilns","Gate"};
 
@@ -2674,6 +2727,7 @@ namespace Siltline
             {
                 float top=ShowsTraining && (play.Training.Active || play.Training.Finished) ? TrainingBounds.yMax+6 : BarHeight+8;
                 float bottom=card.width>0 ? card.y : h-48;
+                top=Mathf.Max(top,quickRoster.yMax+4);
                 int count=Mathf.Clamp((int)((bottom-top)/52),0,Mathf.Min(4,alerts.Count));
                 if (count>0) alertRail=new Rect(12,top,324,count*52-4);
             }

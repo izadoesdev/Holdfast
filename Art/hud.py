@@ -22,6 +22,10 @@ PRINT = FIELD/"Print.png"
 GLYPHS = FIELD/"Glyphs.png"
 MUSTER = ROOT/"Art"/"Muster.png"
 FREE_MUSTER = ROOT/"Art"/"FreeMuster.png"
+SQUADS = ROOT/"Art"/"Squads.png"
+SQUAD_ROLES = ("Line","Medic","Guard","AntiArmor","Mortar","Sniper","Drone")
+SQUAD_SIZE = (160,96)
+SQUAD_SHEET = (len(SQUAD_ROLES)*SQUAD_SIZE[0],3*SQUAD_SIZE[1])
 FREE_PREVIEWS = ROOT/"Builds"/"FreeTowns"
 PORTRAIT_SIZE = (384,384)
 SIZE = (2048,4096)
@@ -152,6 +156,23 @@ def muster_portraits(path, names=(), sheet=None):
             require_cutout(head,name)
             x,y,_,_ = face_box(row*FACES_PER_ROLE+face)
             yield name,(x,MUSTER_TOP+y),head
+
+
+def squads(sheet=None):
+    if sheet is None:
+        sheet = load(SQUADS,SQUAD_SHEET)
+    w,h = SQUAD_SIZE
+    # Spare grid beside the lower icons, indexed by Faction and InfantryIndex.
+    for faction in range(3):
+        for column,role in enumerate(SQUAD_ROLES):
+            n = faction*len(MUSTER_ROLES)+MUSTER_ROLES.index("Scout" if role=="Drone" else role)
+            cell = sheet.crop((column*w,faction*h,(column+1)*w,(faction+1)*h))
+            name = f"{role} squad {faction}"
+            require_cutout(cell,name)
+            x,y = 1032+n%6*168,ICON_TOP+4+n//6*104
+            if y+h>MUSTER_TOP:
+                raise SystemExit(f"{name} overlaps the muster faces")
+            yield name,(x,y),cell
 
 
 def portraits(names, cards=CARDS, folder=PORTRAIT_DIR):
@@ -342,6 +363,7 @@ def main(argv=None, *, rendered=None, sheets=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--free-towns",action="store_true",help="Refresh Free Towns only, optionally selecting portraits or muster")
     parser.add_argument("--icons",action="store_true")
+    parser.add_argument("--squads",action="store_true",help="Refresh recruitment teams for all factions")
     parser.add_argument("--marks",action="store_true")
     parser.add_argument("--maps",action="store_true")
     parser.add_argument("--portraits",nargs="*",action="extend",metavar="NAME",
@@ -356,10 +378,10 @@ def main(argv=None, *, rendered=None, sheets=None):
     folder = rendered or PORTRAIT_DIR
     pending = sheets if sheets is not None else {}
 
-    shared = args.icons or args.marks or args.maps or args.fonts
+    shared = args.icons or args.marks or args.maps or args.fonts or args.squads
     selected = args.portraits is not None or args.muster
     if args.free_towns and shared:
-        parser.error("--free-towns cannot edit shared maps, marks, icons or fonts")
+        parser.error("--free-towns cannot edit shared maps, marks, icons, squads or fonts")
     if args.portraits:
         # Keep source names until the face rows have been selected, including Scout.
         unknown = set(args.portraits).difference(FREE_EDITOR if args.free_towns else [*PORTRAITS,*BATTERIES])
@@ -370,6 +392,8 @@ def main(argv=None, *, rendered=None, sheets=None):
     files = {}
     if full or args.icons:
         regions.extend(icons())
+    if full or args.squads:
+        regions.extend(squads(pending.get(SQUADS)))
     if full or args.marks:
         regions.extend(marks.cells())
     if full or args.maps:

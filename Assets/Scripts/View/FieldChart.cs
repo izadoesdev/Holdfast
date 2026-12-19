@@ -150,14 +150,17 @@ namespace Siltline
             }
         }
 
-        // The drawer owns its inset. On the open field, use only the space
-        // below the current stack of navigation, air and pinned-layer controls.
+        Rect FieldInset(float top)
+        {
+            float width=Mathf.Clamp(h*.29f,196,258);
+            return new Rect(w-12-width,top+10,width,width*Game.Map.Height/Game.Map.Width);
+        }
+
         void MeasureFieldInset()
         {
             bool survey=play.Mode==Tool.Select;
             if (OpenPanel!=Action.Ground || play.House!=null || !survey && play.Mode!=Tool.AimMission) return;
-            float width=Mathf.Min(fieldControls.width-24,h*.27f);
-            chart=new Rect(fieldControls.xMax-12-width,fieldControls.yMax+10,width,width*Game.Map.Height/Game.Map.Width);
+            chart=FieldInset(fieldControls.yMax);
             fieldPanels.Add(chart);
         }
 
@@ -1188,6 +1191,7 @@ namespace Siltline
         void ReserveFieldPanels(bool convert)
         {
             fieldPanels.Add(roster);
+            if (quickRoster.width>0) fieldPanels.Add(quickRoster);
             fieldPanels.Add(fieldControls);
             MeasureFieldInset();
             if (Station!=null) fieldPanels.Add(stationPanel);

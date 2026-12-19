@@ -608,7 +608,10 @@ still queued for that base.
 **Support** and press **1**. It starts at your active base and follows your
 rally point. To change that base, choose **Deploy new units here**.
 
-At the top left, click the crate for the supply map, the people to recruit,
+Under the speed controls, click a numbered unit icon to select it. Click again
+to locate it, or Shift-click to add it to your selection.
+
+At the top right, click the crate for the supply map, the people to recruit,
 the tent for unit slots and the roster, or the truck to find your main base.
 Hover over the truck to see what the next delivery brings.
 

@@ -936,8 +936,9 @@ namespace Siltline
                 // until the canvas is flushed for the first field frame.
                 Canvas.ForceUpdateCanvases();
                 Require(hud.Inset==0 && hud.HasPanelControl(Action.Map,0) &&
-                    !hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Tab,0)
-                    ? null : "New battle opened with management controls");
+                    hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.Tab,0) &&
+                    !hud.HasPanelControl(Action.RosterPage,1)
+                    ? null : "Opening field lost its unit shortcuts or opened a drawer");
                 field.View.CheckGround();
                 Save(lens,target,"FieldStart");
                 var stock=hud.ControlCenter(Action.Delivery);
@@ -954,6 +955,7 @@ namespace Siltline
                 Save(lens,target,"BuildPanel");
                 float fullInset=hud.Inset;
                 var mapCenter=hud.ControlCenter(Action.Map);
+                Require(mapCenter==inset ? null : "Opening orders moved the minimap");
                 yield return Click(mouse,hud.ControlCenter(Action.Tab,1));
                 steady("Switch Build tabs");
                 Require(hud.Tab==1 && hud.ControlCenter(Action.Map)==mapCenter ? null : "Build tab moved the minimap");
@@ -982,7 +984,10 @@ namespace Siltline
                 field.Act(Action.Pause);
                 for (int i=0;i<10;i++) yield return null;
                 var fieldTruck=field.Game.OwnGroups.First(g=>g.Role==Role.Hauler);
-                field.Act(Action.Group,fieldTruck.Id);
+                int truckOrders=fieldTruck.Issued;
+                yield return Click(mouse,hud.ControlCenter(Action.Group,fieldTruck.Id));
+                Require(field.First==fieldTruck && fieldTruck.Issued==truckOrders && hud.Inset==0 ?
+                    null : "Quick selection issued an order or opened a drawer");
                 field.Act(Action.ToggleUnit);
                 yield return null;
                 Require(field.First==fieldTruck && hud.UnitDetails ? null : "Could not inspect Frontier truck");
@@ -9434,9 +9439,19 @@ namespace Siltline
                 CheckButton(Action.ToggleScore,0);
                 CheckButton(Action.Halt,0);
                 CheckButton(Action.Posture,-1);
-                Require(hud.Inset==0 && !hud.HasPanelControl(Action.Group,0) && hud.HasPanelControl(Action.Map,0)
-                    ? null : "Hidden unit controls over the field");
+                CheckButton(Action.Group,0);
+                CheckButton(Action.Group,6);
+                Require(hud.Inset==0 && !hud.HasPanelControl(Action.RosterPage,1) && hud.HasPanelControl(Action.Map,0)
+                    ? null : "Quick roster covered the field or opened the full roster");
                 Save(lens,small,"CompactField");
+                field.Prefs.Roster.Choose(0);
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(!hud.HasPanelControl(Action.Group,0) && !hud.HasPanelControl(Action.ToggleRoster,0)
+                    ? null : "Hidden roster still intercepted clicks");
+                field.Prefs.Roster.Choose(1);
+                yield return null;
+                CheckButton(Action.Group,0);
                 var pointer=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 var radioSquad=field.First;
                 int radioOrder=radioSquad.Issued;

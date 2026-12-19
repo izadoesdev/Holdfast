@@ -1042,11 +1042,11 @@ namespace Siltline.Editor
                 for (int i=0;i<count;i++)
                 {
                     var slot=grid.Slot(i);
-                    Require(slot.xMin==area.x+i%2*area.width*.5f && slot.width==area.width*.5f &&
-                        slot.yMin>=area.y && slot.yMax<=bottom+.01f && slot.height>=40 &&
-                        slot.width*scale>=75 && slot.width>=150,
+                    Require(slot.xMin==area.x+i%3*area.width/3 && slot.width==area.width/3 &&
+                        slot.yMin>=area.y && slot.yMax<=bottom+.01f &&
+                        slot.width*scale>=52 && slot.height*scale>=38,
                         "Order target out of bounds or too small");
-                    if (i%2==1) Require(grid.Slot(i-1).y==slot.y,"Order pair split across rows");
+                    if (i%3!=0) Require(grid.Slot(i-1).y==slot.y,"Order row split across lines");
                     for (int j=0;j<i;j++)
                         Require(!grid.Slot(j).Overlaps(slot),"One order covers another");
                 }

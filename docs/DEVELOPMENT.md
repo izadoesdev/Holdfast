@@ -426,7 +426,7 @@ the chart on the shared `Print.png` atlas.
 
 Run `.art-env/bin/python Art/hud.py --verify` to check the full sheet, widths
 and licenses without writing. Add any combination of `--maps`, `--marks`,
-`--icons`, `--portraits Command Depot` (omit names for all), `--muster` and
+`--icons`, `--portraits Command Depot` (omit names for all), `--squads`, `--muster` and
 `--fonts` to check just those regions. Drop `--verify` to repack them.
 The Holdfast crest, application icon and Barlow Semi Condensed lettering share the
 `--fonts` step. Only lettering needs the fonts (`--font-root` can point to another
@@ -446,6 +446,10 @@ share the BC7 `Print.png` atlas. New infantry faces update the corresponding `Ar
 Run `.art-env/bin/python Art/bake.py --batteries` after changing the artillery mounts or their
 chassis. This renders the deployed weapons on the existing vehicle models and updates the four
 smaller portraits at the end of the last row in `Print.png`. It leaves the vehicle FBXs alone.
+
+Run `.art-env/bin/python Art/bake.py --squads` after changing infantry equipment or poses.
+It renders the seven recruitment teams for each faction into `Art/Squads.png` and packs
+them beside the icons in `Print.png`. Individual portraits stay separate.
 
 Run `Art/hud.py --portraits --muster` for Union and Frontier edits or
 `Art/hud.py --free-towns --portraits --muster` for Free Towns edits.

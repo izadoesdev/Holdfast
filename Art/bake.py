@@ -3,6 +3,7 @@ import argparse
 import re
 from contextlib import contextmanager, nullcontext
 from itertools import chain, tee
+from math import radians, sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -63,13 +64,14 @@ def selection():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--batteries", action="store_true", help="Render the four deployed fire support portraits only")
+    target.add_argument("--squads", action="store_true", help="Render the recruitment teams for all three factions")
     target.add_argument("--free-towns", action="store_true", help="Pack the separate Free Towns collection")
     target.add_argument("--only", action="append", metavar="NAME[,NAME...]",
                         help="Model names or families: " + ", ".join(SOURCES))
     parser.add_argument("--skip-portraits", action="store_true")
     args = parser.parse_args()
-    if args.batteries and args.skip_portraits:
-        parser.error("--batteries requires portraits")
+    if (args.batteries or args.squads) and args.skip_portraits:
+        parser.error("--batteries and --squads require portraits")
     if args.only is not None:
         args.only = {name.strip() for group in args.only for name in group.split(",")}
         if "" in args.only:
@@ -153,7 +155,7 @@ class Paints:
         return self.cache[key]
 
 
-def studio(scene):
+def studio(scene, *, squads=False):
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 10
     scene.cycles.max_bounces = 3
@@ -169,7 +171,7 @@ def studio(scene):
     scene.world = bpy.data.worlds.new("Sky")
     scene.world.color = (.73, .85, 1.037)
     for position, power, tint in (((-5, 6, 9), 3.6, (1, .912, .771)),
-                                  ((3, -4, 2), 3, (.987, .94, .803))):
+                                  ((3, -4, 2), 6 if squads else 3, (.987, .94, .803))):
         lamp = bpy.data.lights.new("Soft sun", "SUN")
         lamp.energy = power
         lamp.color = tint
@@ -263,6 +265,20 @@ def portrait_files():
             ready.replace(path)
 
 
+def frame_portrait(scene,group,view):
+    q = view.to_track_quat("Z", "Y")
+    cam = scene.camera
+    cam.rotation_euler = q.to_euler()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    models = [o.evaluated_get(depsgraph) for o in group.objects if o.type=="MESH" and not o.hide_render]
+    points = [q.inverted() @ (obj.matrix_world @ v.co) for obj in models for v in obj.data.vertices]
+    bounds = np.array(points)
+    center = (bounds.min(0)+bounds.max(0))*.5
+    cam.location = q @ Vector(center) + view.normalized()*38
+    w,h = np.ptp(bounds,axis=0)[:2]
+    cam.data.ortho_scale = max(w,h*scene.render.resolution_x/scene.render.resolution_y)*1.092
+
+
 def portrait(scene, group, sheet=None, folder=hud.PORTRAIT_DIR, view=None, *, stage=None):
     if stage is None:
         with portrait_files() as (output,_):
@@ -273,16 +289,8 @@ def portrait(scene, group, sheet=None, folder=hud.PORTRAIT_DIR, view=None, *, st
         view = Vector((.48, 1, .235))
     if role == "Mole":
         view = Vector((1.52, .844, .739))
-    q = view.to_track_quat("Z", "Y")
+    frame_portrait(scene,group,view)
     cam = scene.camera
-    cam.rotation_euler = q.to_euler()
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    models = [o.evaluated_get(depsgraph) for o in group.objects if o.type=="MESH" and not o.hide_render]
-    points = [q.inverted() @ (obj.matrix_world @ v.co) for obj in models for v in obj.data.vertices]
-    bounds = np.array(points)
-    center = (bounds.min(0)+bounds.max(0))*.5
-    cam.location = q @ Vector(center) + view.normalized()*38
-    cam.data.ortho_scale = max(np.ptp(bounds, axis=0)[:2])*1.092
     render_still(scene,stage(folder / f"{group.name}.png")).close()
     if folder!=hud.PORTRAIT_DIR or role not in people.LIVERY:
         return (group.name,)
@@ -354,7 +362,7 @@ def free_collection(scene, mat, stage):
             if getattr(model,"articulated",False):
                 bpy.ops.object.select_all(action="DESELECT")
                 rig,rest = make_skin(model,group,paint)
-                key_motion(rig,rest,model.name.removeprefix("Free"),stand_only=True)
+                key_motion(rig,rest,model.name.removeprefix("Free"),still=("Stand",0))
             else:
                 model.assemble(paint,group)
             for obj in group.objects:
@@ -393,13 +401,103 @@ def batteries(scene, mat, stage):
         group.hide_render = True
 
 
+# Member, field clip, screen right, depth toward camera, heading.
+FORMATIONS = {
+    "Line": (("Line","Aim",-1.02,-.52,-40), ("Line","Walk",-.34,-.7,-3),
+             ("Line","Stand",.39,-.68,13), ("Line","Aim",1.05,-.52,42),
+             ("Line","Crouch",-.53,.38,19), ("Line","KneelAim",.37,.48,54)),
+    "Medic": (("Medic","Walk",-1,-.29,10), ("Medic","Carry",.03,.31,26),
+              ("Medic","Crouch",1.06,-.22,-145)),
+    "Guard": (("Line","Stand",-1.01,-.39,14), ("Line","Signal",-.31,-.62,6),
+              ("Line","Crouch",-.94,.47,13), ("Guard","Aim",.51,-.36,66),
+              ("Guard","KneelAim",.04,.49,81)),
+    "AntiArmor": (("Line","Stand",-.82,-.35,6), ("Guard","KneelAim",-.43,.49,-58),
+                  ("AntiArmor","Aim",.46,.19,76)),
+    "Mortar": (("Mortar","Stand",-1.01,-.45,8), ("Mortar","Signal",-.29,-.34,6),
+               ("Mortar","Work",-.82,.62,79)),
+    "Sniper": (("Line","Crouch",-.8,-.44,36), ("Sniper","ProneAim",-.1,.42,69)),
+    "Drone": (("Drone","Stand",-.79,-.15,35), ("Drone","Crouch",-.07,.39,49)),
+}
+
+
+def quadcopter():
+    # FieldEffects.Drone draws the aircraft procedurally, so it has no FBX.
+    code = (ROOT/"Assets"/"Scripts"/"Simulation"/"VehicleLibrary.cs").read_text()
+    d = {k:float(v) for k,v in re.findall(r"Drone(\w+)=([.\d]+)f",code)}
+    m = machines.FieldModel("Quad",machines.ATLAS)
+    span = d["UnfoldedWidth"]/2-d["MotorRadius"]
+    reach = sqrt((d["MotorDiagonal"]/2)**2-span**2)
+    nose = -d["FoldedLength"]/2
+    m.rounded((0,0,0),(d["FoldedWidth"],.068,-2*nose),"alloy",.016,top="steel")
+    m.bulb((0,-.037,nose),(.031,.032,.03),"coal")
+    m.pipe((0,-.037,nose-.026),(0,-.037,nose-.037),.017,"silver",cap="glass")
+    m.block((0,.015,nose),(.062,.018,.006),"lamp")
+    for x in (-span,span):
+        for z in (-reach,reach):
+            m.bar((0,0,z*.37),(x,0,z),.028,.026,"steel")
+            m.pipe((x,-.02,z),(x,.042,z),d["MotorRadius"],"coal",cap="silver")
+            m.block((x,.04,z),(d["RotorDiameter"],.008,.02),"steel",.005,
+                    rot=machines.rotation(0,29 if x*z>0 else -29))
+    return m
+
+
+def squads(scene,mat,folder):
+    w,h = hud.SQUAD_SIZE
+    scene.render.resolution_x,scene.render.resolution_y = w*3,h*3
+    scene.view_settings.exposure = .48
+    sheet = Image.new("RGBA",hud.SQUAD_SHEET)
+    for row,suffix in enumerate(("","_Rival","_Free")):
+        for column,role in enumerate(hud.SQUAD_ROLES):
+            name = role+suffix
+            group = bpy.data.collections.new(name)
+            scene.collection.children.link(group)
+            for i,(member,clip,x,y,yaw) in enumerate(FORMATIONS[role]):
+                workwear = free_people.Workwear(member) if suffix=="_Free" and member in hud.FREE_INFANTRY else None
+                model = people.trooper(member,rival=suffix=="_Rival",workwear=workwear)
+                model.name = name+str(i)
+                del model.lod1
+                bpy.ops.object.select_all(action="DESELECT")
+                rig,rest = make_skin(model,group,mat(UNIFORM,suffix))
+                key_motion(rig,rest,member,still=(clip,.12+i*.14))
+                rig.location = (-x,y,0)
+                rig.rotation_euler.z = radians(yaw)
+                shapes = rig.children[0].data.shape_keys.key_blocks
+                if i:
+                    shapes[f"Face{i}"].value = 1
+                if role=="Mortar":
+                    # The tube and plate are on the ground. Keep the ammunition pack.
+                    shapes["Pack2" if i==1 else "Load1"].value = 1
+            if role in ("Drone","Mortar"):
+                mortar = role=="Mortar"
+                model = works.mortar() if mortar else quadcopter()
+                for part in model.parts:
+                    part.name += suffix
+                    obj = part.object(mat(model.atlas,suffix),group)
+                    obj.location = (-.29,.53,0) if mortar else (-.9,.8,1.49)
+                    obj.rotation_euler = (0,0,radians(62)) if mortar else (radians(-21),0,radians(19))
+                    obj.scale = (1.65 if mortar else 3.25,)*3
+            bpy.context.view_layer.update()
+            frame_portrait(scene,group,Vector((0,1,.22)))
+            image = render_still(scene,folder/(name+".png"))
+            sheet.paste(image.resize((w,h),Image.Resampling.LANCZOS),(column*w,row*h))
+            group.hide_render = True
+    return sheet
+
+
 def bake():
     args = selection()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     mat = Paints()
-    studio(scene)
+    studio(scene,squads=args.squads)
     batch = nullcontext((None,None)) if args.skip_portraits else portrait_files()
+    if args.squads:
+        with batch as (_,folder):
+            sheets = {hud.SQUADS:squads(scene,mat,folder)}
+        hud.main(["--squads"],sheets=sheets)
+        for path,image in sheets.items():
+            hud.save(image,path)
+        return
     if args.batteries:
         with batch as (stage,folder):
             batteries(scene,mat,stage)

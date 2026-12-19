@@ -23,7 +23,7 @@ namespace Siltline.Editor
             for (int i=0;i<6;i++)
             {
                 var slot=grid.Slot(i);
-                Require(slot.width==area.width/2 && slot.height==area.height/3 && slot.yMax<=area.yMax,"compact build card clipped");
+                Require(slot.width==area.width/3 && slot.y==i/3*slot.height && slot.yMax<=area.yMax,"compact build card clipped");
                 for (int j=0;j<i;j++) Require(!slot.Overlaps(grid.Slot(j)),"compact build cards overlap");
             }
             var kit=new FieldView.ConstructionKit();
