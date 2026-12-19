@@ -2984,6 +2984,9 @@ namespace Siltline.Editor
                 var port=hub.Port(2);
                 map.Excavate(port+hub.Normal(2),port);
                 Require(map.Cuts[^1].b==hub.Sill(2),"outpost spur did not reach the ring");
+                foreach (var batch in map.Banks.Batches)
+                    foreach (var cut in batch.Cuts)
+                        Require(!cut.Pending,"connecting a trench to an existing outpost left unfinished cover");
             });
 
             foreach (bool branchFirst in new[]{false,true})

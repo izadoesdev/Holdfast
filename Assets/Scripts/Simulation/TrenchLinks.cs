@@ -79,7 +79,8 @@ namespace Siltline
                 else if (TrenchWalk.OnFloor(map,port,sill) || !ClearApproach(map,port,sill)) continue;
                 int count=Mathf.CeilToInt((port-sill).magnitude);
                 for (int i=0;i<count;i++)
-                    map.Dig(Vector2.Lerp(port,sill,i/(float)count),Vector2.Lerp(port,sill,(i+1f)/count));
+                    map.Dig(Vector2.Lerp(port,sill,i/(float)count),Vector2.Lerp(port,sill,(i+1f)/count),deferBanks:true);
+                map.Banks.Flush();
             }
         }
         public bool Contains(Vector2 p,float margin)

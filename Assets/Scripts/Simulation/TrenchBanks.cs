@@ -210,7 +210,7 @@ namespace Siltline
             if (!deferBanks) Flush();
         }
 
-        // An outpost digs its entire ring synchronously. Survey each affected bank once at closure.
+        // Rings and entrances are dug synchronously. Survey each affected bank once after the last cut.
         internal void Flush()
         {
             foreach (var (batch,cut) in pending)
