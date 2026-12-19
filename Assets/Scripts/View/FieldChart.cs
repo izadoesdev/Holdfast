@@ -244,6 +244,8 @@ namespace Siltline
             if (side!=0) hint=MatchRules.TeamName(side);
         }
 
+        Rect ChartInterior => new(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
+
         void Map()
         {
             if (SupplyOpen) { SupplyChart(); return; }
@@ -269,7 +271,7 @@ namespace Siltline
             if (!ExpandedMap) Dot(north,17,Fade(ink,.84f));
             Icon(24,north.x-6,north.y-6,12,white);
             ClearReservations();
-            var inside=new Rect(chart.x+24,chart.y+24,chart.width-26,chart.height-26);
+            var inside=ChartInterior;
             if (ExpandedMap && layer!=MapLayer.Field)
             {
                 ControlMarkers(inside);
@@ -1723,18 +1725,25 @@ namespace Siltline
         void Tag(string text,Vector2 position,Color32 color,int size,bool hover=false,Rect? bounds=null)
         {
             bool fieldTip=hover && !ExpandedMap && play.Mode==Tool.Select;
+            bool mapTip=hover && ExpandedMap;
             var area=bounds ?? (fieldTip ? FeedbackArea : FieldArea);
             var r=TagBox(text,position,size,area);
             float width=r.width;
             position.x=r.center.x;
             float ceiling=6, floor=h-6;
-            if (fieldTip)
+            if (fieldTip || mapTip)
             {
-                (ceiling,floor)=PanelClearance(r.x,width,4);
+                if (mapTip)
+                {
+                    var inside=SupplyOpen ? NetworkBounds : ChartInterior;
+                    (ceiling,floor)=(inside.y,inside.yMax);
+                    if (r.y<ceiling) r.y=mouse.y+r.height;
+                }
+                else (ceiling,floor)=PanelClearance(r.x,width,4);
                 r.y=Mathf.Clamp(r.y,ceiling,floor-r.height);
                 position.y=r.y+size*.82f;
             }
-            if (hover && mouse.x<w-Side && (ExpandedMap || play.Mode==Tool.Select) && !Clear(r))
+            if ((fieldTip || mapTip) && mouse.x<w-Side && !Clear(r))
             {
                 // Try the other side of the cursor before covering the label
                 // being inspected. Match the final, edge-clamped text width.
@@ -1750,6 +1759,7 @@ namespace Siltline
                 }
             }
             Debug.Assert(!fieldTip || Clear(r,panelsOnly:true),"Field tooltip overlaps a control");
+            Debug.Assert(!mapTip || r.y>=chart.y && r.yMax<=chart.yMax,"Map tooltip overlaps the controls");
             Paint(r,play.Modal?ink:glass);
             Text(text,position.x,position.y,size,color,Type.Heavy,Align.Center,max:width-18);
         }
