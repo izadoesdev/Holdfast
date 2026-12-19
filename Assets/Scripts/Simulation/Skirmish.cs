@@ -940,8 +940,12 @@ namespace Siltline
                 foreach (var site in f.Sites)
                 {
                     Real(site.Capture); Mix(site.Lost ? 1 : 0); Mix(site.Ammo);
-                    if (site.Run==null) continue;
-                    Mix(site.Run.Cargo); Mix((int)site.Run.State); Real(site.Run.Position.x); Real(site.Run.Position.y);
+                    var run=site.Run;
+                    if (run==null) continue;
+                    Mix(run.Cargo); Mix((int)run.State); Real(run.Position.x); Real(run.Position.y);
+                    var route=LanHash.Start;
+                    route.SupplyRoute(f,run);
+                    Mix(unchecked((int)route.Value));
                 }
                 var post=Desk(f.Side);
                 Mix(post.Fatalities);

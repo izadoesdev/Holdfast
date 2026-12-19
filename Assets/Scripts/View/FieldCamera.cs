@@ -69,7 +69,10 @@ namespace Siltline
         internal float SoundSpan => AirCenter.HasValue ? airSpan : Span;
         internal Vector2 SoundRight => AirCenter.HasValue ? Lens.transform.right.Ground() : Right;
 
-        const float Opening = 42, Closest = 4.3f;
+        const float Opening = 42;
+        internal const float Closest=2.5f, EdgeSlack=Battlefield.Border*.25f;
+        static float Slack(float span) => Mathf.Min(EdgeSlack,span*.25f);
+        internal float FocusSlack => Slack(Span);
         readonly Battlefield map;
         readonly float groundTop, groundBottom;
         readonly Vector2 home;
@@ -165,7 +168,7 @@ namespace Siltline
         {
             overview = false;
             zoomAt = null;
-            goal = Bound(at);
+            goal = BoundGoal(at);
             gliding = true;
             sinceCommand = 0;
         }
@@ -192,9 +195,9 @@ namespace Siltline
         {
             StopMotion();
             sinceCommand = 0;
-            goal = Bound(at);
-            gliding = true;
             spanGoal = Mathf.Clamp(span,Closest,Farthest(bearingGoal));
+            goal = BoundGoal(at);
+            gliding = true;
         }
 
         // Keep the approach in view through the first few zoom steps. The
@@ -212,9 +215,11 @@ namespace Siltline
         float Farthest(float bearing)
         {
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
-            float across = map.Width*c+map.Height*s;
-            float depth = map.Width*s+map.Height*c;
-            return Mathf.Max(across/Mathf.Max(.6f,Aspect()),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            // Fit the surveyed border as well, including in a narrow window.
+            float width=map.Width+2*Battlefield.Border, height=map.Height+2*Battlefield.Border;
+            float across = width*c+height*s;
+            float depth = width*s+height*c;
+            return Mathf.Max(across/Aspect(),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
         }
 
         float Aspect()
@@ -224,9 +229,10 @@ namespace Siltline
             return lastAspect;
         }
 
-        Vector2 Bound(Vector2 p) => map.Size.Clamp(p,0);
+        Vector2 Bound(Vector2 p) => map.Size.Clamp(p,-FocusSlack);
+        Vector2 BoundGoal(Vector2 p) => map.Size.Clamp(p,-Slack(spanGoal));
 
-        // Average height around the focus, water surface included.
+        // Sample the same ground height at the edge and on the apron beyond it.
         float GroundHeight(Vector2 p)
         {
             float sum = 0;
@@ -422,7 +428,7 @@ namespace Siltline
             return Sample(Lens.ViewportPointToRay(uv),ref corners[index]).Ground();
         }
 
-        // Bed interpolates the loaded survey, including the river. Get the
+        // Bed interpolates the loaded survey. Get the
         // extremes in world units from Bed itself. A full cut is deeper than
         // the spoil it raises, so one margin covers both, even after digging.
         static (float bottom,float top) GroundRange(Battlefield map)
@@ -786,6 +792,8 @@ namespace Siltline
 
             if (gliding)
             {
+                // Return to the saved edge position even when starting at close zoom.
+                if (resizing) goal=BoundGoal(goal);
                 // Interpolate both coordinates toward one fixed destination.
                 // Sampling relief at each intermediate point fed height changes
                 // back into the path, even after a command had almost settled.
@@ -801,6 +809,7 @@ namespace Siltline
             }
             else if (input.Pan != Vector2.zero)
                 Pan(dt,input);
+            if (resizing) Focus=Bound(Focus);
 
             bool dragging = input.Grab && Grabbing && input.Pointer != lastPointer;
             if (dragging || (resizing && (input.Grab || zoomAt.HasValue)))

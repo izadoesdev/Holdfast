@@ -32,7 +32,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
-            var team=game.StageCheck(1,Role.Line,f.Yard+Vector2.right*22);
+            var team=game.StageCheck(1,Role.Line,f.Yard+Vector2.right*44);
             var lost=team.People[1];
             lost.Health=Condition.Dead;
             Recover(game,lost);
@@ -41,7 +41,7 @@ namespace Siltline.Editor
             Advance(game,60);
             Require(team.ReplacementDue==0,"Ordinary replacement started beyond the assembly area");
 
-            foreach (var member in team.People) member.Position+=new Vector2(-8,-6);
+            foreach (var member in team.People) member.Position+=new Vector2(-30,-6);
             Advance(game,220);
             var recruit=team.People[1];
             Require(game.PersonIndex(recruit.Key)==lost.Key && game.PersonIndex(lost.Key)<0 &&
@@ -74,6 +74,44 @@ namespace Siltline.Editor
             recruit.Step(game.Map,game.Ticks+1);
             Require(recruit.Health==Condition.Fit && recruit.Fatigue<.5f && recruit.Strain<.15f,
                 "Rest did not help an exhausted recruit in a trench");
+        }
+
+        static void FieldRelief()
+        {
+            var layout=Vale.Load();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            layout.props=new[]{new Vale.Prop { model="PostOffice",x=210,z=211,size=1,radius=4 }};
+            var game=new Skirmish(layout);
+            game.StageEncounter(0);
+            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
+            var team=game.StageCheck(1,Role.Sniper,house.Door);
+            var group=game.Groups[team.Id];
+            var lost=team.People[1];
+            lost.Health=Condition.Dead;
+            lost.Position=game.Rival.Yard;
+            var survivor=team.Leader;
+            survivor.Position=survivor.Previous=house.Door;
+            Require(game.Garrison(group,house),"Garrison refused the survivor");
+            for (int i=0;i<400 && (!survivor.AtPost || group.Dead==0);i++) game.Tick();
+            Require(survivor.AtPost && group.Dead==1 && !lost.Recovered,"Missing unrecovered casualty");
+            var carrier=game.StageCheck(1,Role.IFV,house.Door+(house.Door-house.Center).normalized*6);
+            carrier.Reserve=0;
+            game.Company.Personnel=1;
+            game.Company.Supplies=team.Stats.ReplacementCost;
+            Advance(game,20);
+            Require(team.ReplacementDue==0,"Empty carrier provided relief");
+            carrier.Reserve=carrier.Capacity;
+            Advance(game,20);
+            int due=team.ReplacementDue, order=team.LastOrder;
+            Require(due>game.Ticks,"Stocked carrier did not start relief");
+            game.Stop(group);
+            Advance(game,due-game.Ticks);
+            var recruit=team.People[1];
+            Require(team.LastOrder>order && recruit!=lost && !recruit.Inside && recruit.Building==house &&
+                recruit.Post>=0 && survivor.AtPost,"Hold restarted the muster or bypassed the door");
+            for (int i=0;i<400 && !recruit.AtPost;i++) game.Tick();
+            Require(recruit.AtPost && recruit.Post!=survivor.Post && house.Holders[recruit.Post]==recruit &&
+                group.Fallen.Count==1 && !group.Fallen[0].Recovered,"Garrison failed to admit the replacement");
         }
 
         static void CommandHandover()
@@ -226,10 +264,13 @@ namespace Siltline.Editor
             replacement.Health=Condition.Dead;
             Advance(game,260);
             Require(game.Headquarters.Fatalities==2 && game.Groups[0].Fallen.Count==2 &&
-                game.Groups[0].Fallen[1].Key==replacement.Key && game.Groups[0].Dead==1 &&
-                game.Supplies==balance && game.Personnel==1+DeliverySchedule.FirstRecruits,"Unrecovered second death lost or replaced");
+                game.Groups[0].Fallen[1].Key==replacement.Key && !game.Groups[0].Fallen[1].Recovered &&
+                game.Groups[0].Dead==0 && game.Sections(1)[0].People[1]!=replacement &&
+                game.Supplies==balance-LineShare(game.Company) && game.Personnel==DeliverySchedule.FirstRecruits,
+                "Unrecovered death lost its record or blocked a second replacement");
 
             var blocked=new Skirmish(Vale.Load());
+            foreach (var unit in blocked.Sections(1)) if (!unit.Stats.Human) unit.Isolated=true;
             var team=blocked.Sections(1)[0];
             var casualty=team.People[0];
             casualty.Health=Condition.Dead;
@@ -261,6 +302,7 @@ namespace Siltline.Editor
             Require(team.Wiped && blocked.Groups[0].Dead==6 && blocked.Headquarters.Fatalities==6 &&
                 team.People[0]==casualty,"Wiped section revived");
             Relief();
+            FieldRelief();
             CommandHandover();
             TwoVacancies();
             LastReturn();

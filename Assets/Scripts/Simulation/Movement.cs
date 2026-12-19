@@ -800,14 +800,17 @@ namespace Siltline
                 if (driver.Wreck) wrecks.Add(driver);
             }
             foreach (var f in sides)
+            {
+                bool supplied=f.SupplyRoot!=null;
                 foreach (var site in f.Sites)
                     if (site.Run is { } run && !site.Lost && (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)))
                     {
                         run.Driver.Side=f.Side;
-                        run.Driver.Begin(run.Position,run.Facing,run.Moving && !f.Sites[0].Lost,run.RoadTarget,1,Map);
+                        run.Driver.Begin(run.Position,run.Facing,run.Moving && supplied,run.RoadTarget,1,Map);
                         traffic.Add(run.Driver);
                         if (run.Wrecked) wrecks.Add(run.Driver);
                     }
+            }
             // Stagger distant checks. Nearby traffic and physical clearance
             // are still checked on every step, including in reverse.
             if (wrecks.Count>0 || deliveries.Count>0)

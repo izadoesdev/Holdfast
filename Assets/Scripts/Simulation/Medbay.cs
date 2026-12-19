@@ -129,6 +129,29 @@ namespace Siltline
             return true;
         }
 
+        // The half-second service pass uses the same synchronized progress
+        // as first aid. A vehicle never enters the infantry patient list.
+        void RepairHull(Force f,Section unit)
+        {
+            var hull=unit.Leader;
+            if (!hull.Mobile || unit.Wiped || unit.Isolated || !Parked(unit) || unit.Work!=null ||
+                hull.Target!=null || hull.UnderFire(Ticks) || hull.PendingArmorDamage>0 ||
+                Ticks<hull.FireUntil || hull.DamageTick>=0 && Ticks-hull.DamageTick<4*Production.TicksPerSecond ||
+                ServiceSite(f,hull.Position,repair:true)==null && ServiceTruck(f,hull.Position,repair:true)==null)
+            {
+                hull.Aid=0;
+                return;
+            }
+            int price=Mathf.Max(1,Mathf.RoundToInt(.4f*unit.Stats.Cost/Profile.Durability(unit.Role)));
+            if (f.Supplies<price) return;
+            hull.Aid+=.125f; // Four seconds per point.
+            if (hull.Aid<1) return;
+            hull.Aid=0;
+            f.Supplies-=price;
+            --hull.Injuries;
+            unit.NextReport=Ticks+1;
+        }
+
         // Only the fastest available service supplies base aid. In overlapping
         // medbays credit the nearer one, keeping the treatment rate unchanged.
         void BaseCare(Force f,Person p)

@@ -2,6 +2,12 @@ using UnityEngine;
 
 namespace Siltline
 {
+    internal sealed partial class Person
+    {
+        // A retired identity can no longer be a medic's patient.
+        internal void EndRecovery() => Helper?.Release();
+    }
+
     internal sealed partial class Section
     {
         internal (Site Base,int Key,int Order) Replacement;
@@ -60,7 +66,7 @@ namespace Siltline
             int recruit=key-FirstReplacement;
             return (uint)recruit<replacementSides.Count ? replacementSides[recruit] : Opposing(Viewer);
         }
-        internal const int ReplacementTicks=200;
+        internal const int ReplacementTicks=6*Production.TicksPerSecond;
 
         // The drone overlay queries a roster slot, while visible poses carry permanent keys.
         internal int PersonIndex(int key)
@@ -72,90 +78,127 @@ namespace Siltline
             return -1;
         }
 
-        void Replacements(Force f)
+        void ServiceTeams(Force f)
         {
             var desk=Desk(f.Side);
-            const int radius=20;
             foreach (var s in Teams(f.Side))
             {
-                if (!s.Stats.Human || s.Party>=0 || s.Stats==Profile.Runner) continue;
-                var g=desk.Units[s.Id];
-                int cost=s.Stats.ReplacementCost;
-                var vacancy=s.Riding==null && g.Boarding==null && !s.Wiped && !s.Safe && !s.Isolated && g.Dead>0 && !g.Pending && f.Personnel>0 && f.Supplies>=cost
-                    ? Vacancy(s,g) : null;
-                var site=vacancy==null ? null : ReplacementSite(f,s,radius);
-                // A different vacancy or accepted order cannot inherit time
-                // spent assembling an earlier replacement at the same FOB.
-                var muster=site==null ? default : (site,vacancy.Key,s.LastOrder);
-                if (muster!=s.Replacement)
+                if (!s.Stats.Human)
                 {
-                    s.Replacement=muster;
-                    s.ReplacementDue=site==null ? 0 : Ticks+ReplacementTicks;
+                    if (s.Leader.Injuries>0) RepairHull(f,s);
+                    continue;
                 }
-                if (site==null || Ticks<s.ReplacementDue || !EntryPoint(f,s,site,radius,out var at)) continue;
+                if (s.Party>=0 || s.Stats==Profile.Runner) continue;
+                var g=desk.Units[s.Id];
+                if (g.Dead==0 && s.ReplacementDue==0) continue;
+                int cost=s.Stats.ReplacementCost;
+                var vacancy=s.Riding==null && g.Boarding==null && !s.Wiped && !s.Safe && !s.Isolated && f.Personnel>0 && f.Supplies>=cost
+                    ? Vacancy(s,g) : null;
+                var origin=s.Leader.Inside && s.Garrison!=null ? s.Garrison.Door : s.Position;
+                var site=vacancy==null ? null : ServiceSite(f,origin,repair:false);
+                var truck=vacancy!=null && site==null ? ServiceTruck(f,origin,repair:false) : null;
+                if (site==null && truck==null)
+                {
+                    s.Replacement=default;
+                    s.ReplacementDue=0;
+                    continue;
+                }
+                // The force supplies the recruit, even when a truck meets the team.
+                // Keep the original order stamp through stationary order changes.
+                if (s.ReplacementDue==0 || s.Replacement.Key!=vacancy.Key)
+                {
+                    s.Replacement=(site ?? f.Sites[0],vacancy.Key,s.LastOrder);
+                    s.ReplacementDue=Ticks+ReplacementTicks;
+                }
+                if (Ticks<s.ReplacementDue || g.Pending || s.MembersInTransit) continue;
+                if (s.Garrison is Structure house && (house.Inside>=house.Capacity ||
+                    house.Service is { Type:Works.Outpost } post && (!ServiceOpen(post) || post.Side!=f.Side || PostVacancies(f,post)==0))) continue;
+                if (!EntryPoint(f,origin,site?.Position ?? truck.Position,site!=null ? f.ResupplyReach : f.TruckReach,out var at)) continue;
 
                 // Commit only on arrival. The section, its orders, reserve and
                 // everyone else's array positions remain unchanged.
                 int index=people.IndexOf(vacancy);
-                int key=replacementKey++;
-                replacementSides.Add(f.Side);
+                int key=replacementKey;
                 string name=Section.Surname(key);
                 bool duplicate=false;
                 foreach (var p in s.People) duplicate|=p.Name==name;
                 foreach (var p in g.Fallen) duplicate|=p.Name==name;
                 if (duplicate) name+=" "+(key-FirstReplacement+1);
                 var recruit=new Person(name,s,at,key,vacancy.Slot) { LastOrder=s.LastOrder, Experience=0 };
+                // Reserve first. Hold alone may route to an outside waiting spot when full.
+                if (s.Garrison!=null && (s.Garrison.Reserve(recruit,Map)<0 || !recruit.Hold(Map,s.Garrison,s.LastOrder))) continue;
+                vacancy.EndRecovery();
+                ++replacementKey;
+                replacementSides.Add(f.Side);
                 people[index]=recruit;
                 s.AdmitRecruit(recruit,Ticks);
                 f.Supplies-=cost;
                 --f.Personnel;
-                desk.LogAt(Ticks,$"{s.Call} / {name} joined at {site.Name} (-{cost} supplies, -1 personnel)");
+                desk.LogAt(Ticks,$"{s.Call} / {name} joined at {site?.Name ?? truck?.Call} (-{cost} supplies, -1 personnel)");
             }
         }
 
         Person Vacancy(Section s,Group g)
         {
-            if (s.Work!=null || s.Garrison!=null || !s.Leader.Mobile) return null;
+            if (s.Work!=null || !s.Leader.Mobile || s.Garrison is { Collapsed:true } or { Contested:true }) return null;
             Person vacancy=null;
             foreach (var p in s.People)
             {
                 if (p.Health==Condition.Dead)
                 {
-                    // Wait for recovery AND its radio confirmation, so even a
-                    // delayed roll call records the loss before we fill the slot.
+                    // The matching roll call records the loss even if the body is inaccessible.
                     ref readonly var report=ref g.Reports[p.Slot];
-                    if ((vacancy==null || p.Key==s.Replacement.Key) && p.Recovered && p.Helper==null && report.Key==p.Key &&
-                        report.Condition==Condition.Dead && report.Recovered) vacancy=p;
+                    if ((vacancy==null || p.Key==s.Replacement.Key) && report.Key==p.Key &&
+                        report.Condition==Condition.Dead) vacancy=p;
                 }
-                else if (!p.HasTeamOrder || p.TravelPending || p.Inside || p.UnderFire(Ticks) || p.HasNews(Ticks) ||
+                else if (p.TravelPending || p.Inside && p.Building!=s.Garrison ||
+                         p.UnderFire(Ticks) || p.Target!=null ||
                          p.Duty is Duty.Assisting or Duty.Carrying or Duty.Working) return null;
             }
             return vacancy;
         }
 
-        Site ReplacementSite(Force f,Section s,int radius)
+        Site ServiceSite(Force f,Vector2 at,bool repair)
         {
             foreach (var site in f.Sites)
             {
-                if (site.Side!=f.Side || site.Type!=Works.ForwardBase || site.Lost || Contested(site) ||
-                    (site!=f.Sites[0] && (f.Sites[0].Lost || site.Run?.Linked!=true))) continue;
-                bool assembled=true;
-                foreach (var p in s.People)
-                    if (p.Health!=Condition.Dead && DistanceSquared(p.Position,site.Position)>radius*radius)
-                    { assembled=false; break; }
-                if (assembled) return site;
+                if (site.Side!=f.Side || !ServiceOpen(site) || DistanceSquared(at,site.Position)>f.ResupplyReach*f.ResupplyReach) continue;
+                bool serves=site.Type switch
+                {
+                    Works.ForwardBase => true,
+                    Works.Depot => repair,
+                    Works.Bunkhouse => !repair,
+                    Works.Outpost => !repair && site.Ammo>0,
+                    _ => false
+                };
+                if (serves && !Contested(site)) return site;
             }
             return null;
         }
 
-        bool EntryPoint(Force f,Section s,Site site,int radius,out Vector2 at)
+        Section ServiceTruck(Force f,Vector2 at,bool repair)
+        {
+            foreach (var driver in vehicles)
+            {
+                var truck=driver.Team;
+                if (truck.Side!=f.Side || truck.Role!=Role.Hauler && (repair || truck.Role!=Role.IFV) ||
+                    truck.Reserve<=0 || truck.Supply!=null || truck.Isolated || !driver.Mobile ||
+                    DistanceSquared(at,driver.Position)>f.TruckReach*f.TruckReach || !Parked(truck) ||
+                    driver.Target!=null || driver.UnderFire(Ticks) || Ticks<driver.FireUntil ||
+                    Contested(Desk(f.Side),driver.Position,Ticks)) continue;
+                return truck;
+            }
+            return null;
+        }
+
+        bool EntryPoint(Force f,Vector2 origin,Vector2 hub,int radius,out Vector2 at)
         {
             for (int i=0;i<48;++i)
             {
                 float angle=i*2.39996f;
-                at=s.Position+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(1.6f+i*.09f);
-                if (DistanceSquared(at,site.Position)>radius*radius || f.Inbound.Reserved(at,1) ||
-                    !Map.Routes.OpenSegment(s.Position,at,Travel.Foot)) continue;
+                at=origin+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(1.6f+i*.09f);
+                if (DistanceSquared(at,hub)>radius*radius || f.Inbound.Reserved(at,1) ||
+                    !Map.Routes.OpenSegment(origin,at,Travel.Foot)) continue;
                 bool clear=true;
                 foreach (var p in people)
                     if (!p.Recovered && !p.Team.Safe && (p.Team.Stats.Human || p.Mobile) &&

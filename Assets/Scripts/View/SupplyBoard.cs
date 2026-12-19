@@ -256,7 +256,7 @@ namespace Siltline
             shuttles.Clear();
             available=manual=0;
             hasRoadTruck=false;
-            if (!Game.Sites[0].Lost)
+            if (Game.Own.SupplyRoot!=null)
                 foreach (var site in Game.Sites)
                     if (!site.Lost && site.Run is { Wrecked:false }) { hasRoadTruck=true; break; }
             foreach (var g in Units)

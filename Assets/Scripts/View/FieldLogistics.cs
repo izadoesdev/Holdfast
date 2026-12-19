@@ -67,7 +67,7 @@ namespace Siltline
         {
             public FreightPose Pose;
             public Vector2 Bay, Aft, RollDirection;
-            public bool Handling, Received;
+            public bool Handling, Received, Idle;
             bool docked;
             int deliveries, due, cargo;
             Site receiver;
@@ -85,14 +85,14 @@ namespace Siltline
                 var target=edge ? owner.Sites[0] : run.Destination;
                 int count=edge ? arrival.Deliveries : run.Deliveries;
                 bool pickup=state==Freight.Loading;
-                bool online=!owner.Sites[0].Lost;
+                bool online=edge ? !owner.Sites[0].Lost : owner.SupplyRoot!=null;
                 float left=edge ? 0 : run.HandlingLeft-(online ? fraction : 1)*Skirmish.Step;
-                // Closing the yard stops both clocks. Reprioritising a road
-                // invalidates dispatch, but the cargo stays until reassigned.
+                // Reprioritising a road invalidates dispatch, but the cargo stays until reassigned.
                 docked=edge ? state==Freight.Unloading :
                     !run.Idle && !run.TurnedBack && target!=null && !target.Lost && run.Cargo>0 &&
                     (pickup ? left<=5.76f : state==Freight.Unloading && run.Loaded);
                 Handling=online && docked;
+                Idle=!online || !edge && run.Idle || (state is Freight.Loading or Freight.Unloading) && !Handling;
                 bool single=!edge && run.Payload is >0 and <=.5f;
                 if (docked)
                 {
@@ -179,8 +179,7 @@ namespace Siltline
             lift.Stop.Sample(game,run,fraction,owner);
             bool edge=run==null;
             var state=edge ? arrival.State : run.State;
-            bool idle=owner.Sites[0].Lost || !edge && run.Idle ||
-                (state is Freight.Loading or Freight.Unloading) && !lift.Stop.Handling;
+            bool idle=lift.Stop.Idle;
             var position=edge ? arrival.Position : run.Position;
             var at=idle ? position : Vector2.Lerp(edge ? arrival.Previous : run.Previous,position,fraction);
             var facing=edge ? arrival.Direction : idle ? run.Facing :

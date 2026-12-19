@@ -15,7 +15,7 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
             BehaviorChecks.ShotCandidates(game.Map);
-            Require(game.Map.Width==1280 && game.Map.Height==1024 && layout.Id==Siltline.District.RedSalt &&
+            Require(game.Map.Width==FieldSize.Standard.Width && game.Map.Height==FieldSize.Standard.Height && layout.Id==Siltline.District.RedSalt &&
                 !game.Company.OpenCountry && !game.Rival.OpenCountry,"wrong desert survey or opening services");
             Opening(game);
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3)));
@@ -1296,8 +1296,10 @@ namespace Siltline.Editor
             foreach (var unit in game.Sections(1))
                 Require(f.Offers(unit.Stats) && unit.Role==alder.Sections(1)[unit.Id].Role,
                     "different starting role at "+unit.Id);
-            Require(!f.Offers(Role.Scout) && !f.Offers(Role.Specialist) && !alder.Company.Offers(Role.Scout) &&
-                !game.Rival.Offers(Role.Scout),"district roster leaked across sides");
+            foreach (Role role in Enum.GetValues(typeof(Role)))
+                if (Profile.Retired(role))
+                    Require(!f.Offers(role) && !alder.Company.Offers(role) && !game.Rival.Offers(role),
+                        "retired role available for recruitment: "+role);
             // Compare base rates outside stocked Union posts.
             int BuildTime(Group crew) => game.BuildSeconds(Works.Clinic,0,crew,crew.Position+Vector2.up*48);
             int normal=BuildTime(game.ResidentDesk.Units[0]);
@@ -1308,14 +1310,16 @@ namespace Siltline.Editor
             Require(f.Inbound.Deliveries==1 && f.Personnel==DeliverySchedule.FirstRecruits &&
                 f.Supplies==initial+DeliverySchedule.Stores && f.NextRecruits==DeliverySchedule.Recruits,
                 "Free Towns did not receive the standard opening load");
-            Require(game.Enqueue(Role.Tank)!=null && f.Queue.Count==0,"tank bypassed the supply cost");
             for (int i=0;i<DeliverySchedule.Period*Production.TicksPerSecond;i++) game.Tick();
             Require(f.Inbound.Deliveries==2 && f.Personnel==DeliverySchedule.FirstRecruits+DeliverySchedule.Recruits &&
                 f.Supplies==initial+2*DeliverySchedule.Stores,"Free Towns follow-up delivery");
-            Require(game.RecruitError(Role.Tank)!=null && game.RecruitError(Role.AntiArmor)==null,
-                "armour and its cheaper counter opened together");
-            for (int i=0;i<2*DeliverySchedule.Period*Production.TicksPerSecond;i++) game.Tick();
-            Require(f.Inbound.Deliveries==4 && game.Enqueue(Role.Tank)==null,"standard armour unavailable after resupply");
+            int price=f.UnitCost(Role.Tank);
+            f.Supplies=price-1;
+            Require(game.Enqueue(Role.Tank)!=null && f.Queue.Count==0 && f.Supplies==price-1 &&
+                game.RecruitError(Role.AntiArmor)==null,"unfunded armour was charged or its cheaper counter unavailable");
+            for (int i=0;i<DeliverySchedule.Period*Production.TicksPerSecond;i++) game.Tick();
+            Require(game.Enqueue(Role.Tank)==null && f.Supplies==DeliverySchedule.Stores-1,
+                "armour purchase after resupply did not match its quote");
             game.CancelProduction(0);
             Require(game.Enqueue(Role.AntiArmor)==null,"could not order district AT team after refund");
             for (int i=0;i<120*Production.TicksPerSecond && f.Queue.Count>0;i++) game.Tick();
@@ -1327,7 +1331,7 @@ namespace Siltline.Editor
         internal static string Run(Vale vale)
         {
             var rules=new MatchRules(BattleMode.TownControl);
-            Require(rules.TownTarget==4500,"default points");
+            Require(rules.TownTarget==Town.Standard,"default points");
             foreach (int target in new[]{Town.Short,Town.Medium,Town.Standard,Town.Long})
             {
                 var match=new MatchRules(BattleMode.TownControl,townTarget:target);

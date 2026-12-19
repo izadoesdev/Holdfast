@@ -1521,17 +1521,32 @@ namespace Siltline
             return b.Cut>.5f || storey>Structure.Upstairs+1.2f && b.Open>.5f;
         }
 
-        static bool InFrame(Camera camera,Vector3 at,Role role)
+        // In the orthographic field lens the viewport margins are constant for the whole pass.
+        readonly struct FigureFrame
         {
-            var p=camera.WorldToViewportPoint(at);
-            if (Profile.Roster[(int)role].Human)
-                return p.x>-.16f && p.x<1.16f && p.y>-.4f && p.y<1.25f;
-            // A boom or raised barrel can remain in frame after its hull leaves.
-            float extent=(role==Role.Katyusha ? 8.6f : role==Role.Sokol ? 8 :
-                role is Role.Mole or Role.Branik ? 7.4f : 5.5f)/(2*camera.orthographicSize);
-            float x=Mathf.Max(.16f,extent/camera.aspect);
-            return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent) && p.y<1+Mathf.Max(.25f,extent);
+            readonly Matrix4x4 eye;
+            readonly float width,height;
+
+            public FigureFrame(Camera camera)
+            {
+                eye=camera.worldToCameraMatrix;
+                height=camera.orthographicSize;
+                width=height*camera.aspect;
+            }
+
+            public bool Contains(Vector3 at,Role role)
+            {
+                var p=eye.MultiplyPoint3x4(at);
+                // Heads, prone legs and booms can remain visible after the root leaves the close view.
+                float extent=Profile.Roster[(int)role].Human ? 1.8f :
+                    role==Role.Katyusha ? 8.6f : role==Role.Sokol ? 8 :
+                    role is Role.Mole or Role.Branik ? 7.4f : 5.5f;
+                return Mathf.Abs(p.x)<width+Mathf.Max(.32f*width,extent) &&
+                    p.y>-height-Mathf.Max(.8f*height,extent) && p.y<height+Mathf.Max(.5f*height,extent);
+            }
         }
+
+        static bool InFrame(Camera camera,Vector3 at,Role role) => new FigureFrame(camera).Contains(at,role);
 
         void Count(in Motion pose)
         {
@@ -1582,22 +1597,22 @@ namespace Siltline
             if (lampsChanged || stovesChanged) RefreshFixtures();
             t=Timings.Lap(Timings.Part.Buildings,t);
             Mortars(fraction);
+            var frame=new FigureFrame(camera);
             bool prepared=false;
             int distantCount=0,packed=0;
             for (int id = 0; id < groups.Count; ++id)
             {
                 Group g = game.OwnGroups[id];
-                bool visible = g.ReportedAt >= 0 && !g.Safe;
-                bool overview=g.Stats.Human && levels.Overview(g.Id);
                 var team = groups[id];
+                if (g.ReportedAt<0 || g.Safe)
+                {
+                    foreach (var member in team) Show(member,false);
+                    continue;
+                }
+                bool overview=g.Stats.Human && levels.Overview(g.Id);
                 for (int i=0; i<team.Length; ++i)
                 {
                     var f = team[i];
-                    if (!visible)
-                    {
-                        Show(f,false);
-                        continue;
-                    }
                     var pose = game.FriendlyMotion(g,i,fraction);
                     if (pose.Aboard)
                     {
@@ -1613,7 +1628,7 @@ namespace Siltline
                     f.Wear.Observe(game.Map,report.Key,f.ModelRole,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0,wearWeather);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose);
-                    bool inFrame=InFrame(camera,coordinate,g.Role) && !CutAway(pose);
+                    bool inFrame=frame.Contains(coordinate,g.Role) && !CutAway(pose);
                     // Keep the mesh that witnessed take-off until contact. A
                     // newly bound skeleton has no outgoing stride to launch.
                     bool distant=overview;
@@ -1667,17 +1682,11 @@ namespace Siltline
             if (distantCount>0)
             {
                 var batch=new RenderParams(distantPaint) { camera=camera, receiveShadows=false };
-                Draw(distantPerson,distantCount);
-                Draw(distantPack,packed);
-
-                void Draw(Mesh mesh,int total)
-                {
-                    for (int start=0;start<total;start+=Landscape.BatchSize)
-                        Graphics.RenderMeshInstanced(batch,mesh,0,distantPoses,Mathf.Min(Landscape.BatchSize,total-start),start);
-                }
+                Landscape.DrawInstances(batch,distantPerson,distantPoses,distantCount);
+                Landscape.DrawInstances(batch,distantPack,distantPoses,packed);
             }
             t=Timings.Lap(Timings.Part.Figures,t);
-            Contacts(camera,fraction,phase,dt,picture);
+            Contacts(frame,fraction,phase,dt,picture);
             MoveDoors(game.Ticks+fraction);
             footing.End();
             MatchRescues();
@@ -2769,7 +2778,7 @@ namespace Siltline
         // A paused view can change its roster without advancing Unity's frame or the fade clock.
         bool HeldContact(Figure f) => f.ActiveIndex>=0 && f.SeenPass!=wearPass;
 
-        void Contacts(Camera camera,float fraction,float phase,float dt,Dictionary<int,Sighting> picture)
+        void Contacts(in FigureFrame frame,float fraction,float phase,float dt,Dictionary<int,Sighting> picture)
         {
             bool changed=RevealEnemies!=revealedLastFrame || airLastFrame!=AirFeed || contactViewer!=game.Viewer;
             contactViewer=game.Viewer;
@@ -2817,7 +2826,7 @@ namespace Siltline
                 if (human && f==null) sightings.Add(enemy.Key,f=Register(enemy.Stats,enemy.Key,enemy.Motion.Kit));
                 if (dead) f.Died=enemy.Motion.InjuryTick;
                 var coordinate=Sample(f,enemy.Motion);
-                bool draw=InFrame(camera,coordinate,enemy.Role) && !CutAway(enemy.Motion);
+                bool draw=frame.Contains(coordinate,enemy.Role) && !CutAway(enemy.Motion);
                 if (f?.Renderers==null && (draw || !prepared && !enemy.Motion.Dead))
                 {
                     int paint=PaintSide(enemy.Side);
@@ -2883,7 +2892,7 @@ namespace Siltline
                 if (f.Died is int died) alpha=Mathf.Min(alpha,BodyAlpha(f.Person.Key,died,now));
                 Opacity(f,Mathf.Min(f.Opacity,alpha));
                 if (f.Vehicle!=null) DrawTracks(f.Vehicle);
-                if (!f.Animation || f.CarryHidden || !InFrame(camera,f.DisplayPoint,f.ModelRole)) continue;
+                if (!f.Animation || f.CarryHidden || !frame.Contains(f.DisplayPoint,f.ModelRole)) continue;
                 f.Contact.Detail=Mathf.Min(f.Contact.SampledDetail,contactBlend);
                 QueuePose(f);
             }

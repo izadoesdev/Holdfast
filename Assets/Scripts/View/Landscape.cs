@@ -1034,10 +1034,10 @@ namespace Siltline
                 var mesh = kind.Far && detail >= FarPlants ? kind.Far : kind.Mesh;
                 if (!kind.Grass && !kind.Brush)
                 {
-                    for (int start=0;start<total;start+=BatchSize)
-                        Graphics.RenderMeshInstanced(settings,mesh,0,kind.Visible,Mathf.Min(BatchSize,total-start),start);
+                    DrawInstances(settings,mesh,kind.Visible,total);
                     continue;
                 }
+                if (Foliage<=0) continue;
                 // Shear the vertical axis only. Roots stay planted and cached
                 // transforms never accumulate drift. Gusts travel down-valley.
                 float flex=kind.Grass ? .32f : .085f;
@@ -1045,7 +1045,7 @@ namespace Siltline
                 for (int i=0;i<total;i++)
                 {
                     ref readonly var rootPose=ref kind.Visible[i];
-                    if ((kind.Grass || kind.Brush) && Foliage<1 && Mathf.Repeat(rootPose.m03*7+rootPose.m23*13,1)>=Foliage) continue;
+                    if (Foliage<1 && Mathf.Repeat(rootPose.m03*7+rootPose.m23*13,1)>=Foliage) continue;
                     if (kind.Grass)
                     {
                         var at=eye.MultiplyPoint3x4(new Vector3(rootPose.m03,rootPose.m13,rootPose.m23));
@@ -1057,7 +1057,7 @@ namespace Siltline
                         pose.m11*=grassHeight;
                         if (i<kind.Count && Traffic!=null) BendGrass(ref pose,phase);
                     }
-                    else if (kind.Brush && brushScale<1)
+                    else if (brushScale<1)
                     {
                         pose.m00*=brushScale; pose.m01*=brushScale; pose.m02*=brushScale;
                         pose.m10*=brushScale; pose.m11*=brushScale; pose.m12*=brushScale;
@@ -1110,21 +1110,27 @@ namespace Siltline
             turf.SetFloat(FieldTime,phase);
         }
 
+        internal static void DrawInstances(in RenderParams settings,Mesh mesh,Matrix4x4[] poses,int total)
+        {
+            for (int start=0;start<total;start+=BatchSize)
+                Graphics.RenderMeshInstanced(settings,mesh,0,poses,Mathf.Min(BatchSize,total-start),start);
+        }
+
         void DrawTrees(in RenderParams settings, Kind kind,int total,float level,float phase)
         {
             var middle=kind.Far ? kind.Far : kind.Mesh;
             var crown=kind.Crown ? kind.Crown : middle;
+            if (level>=2)
+            {
+                // Sway is subpixel here. Submit cached transforms directly.
+                DrawInstances(settings,crown,kind.Visible,total);
+                return;
+            }
             var near=level<1 ? kind.Mesh : middle;
             var far=level<1 ? middle : crown;
             for (int start=0;start<total;start+=windBatch.Length)
             {
                 int count=Mathf.Min(windBatch.Length,total-start);
-                if (level>=2)
-                {
-                    // Sway is subpixel here. Submit cached transforms directly.
-                    Graphics.RenderMeshInstanced(settings,crown,0,kind.Visible,count,start);
-                    continue;
-                }
                 int split=TreeBatch(kind.Visible,start,count,windBatch,level,phase);
                 if (split>0) Graphics.RenderMeshInstanced(settings,near,0,windBatch,split);
                 if (split<count) Graphics.RenderMeshInstanced(settings,far,0,windBatch,count-split,split);
@@ -1178,7 +1184,7 @@ namespace Siltline
                 collect|=kind.Dirty;
             }
             plantDetail=detail;
-            if (collect) Collect(camera);
+            if (collect) Collect();
         }
 
         void UpdatePatches()
@@ -1213,9 +1219,10 @@ namespace Siltline
             }
         }
 
-        void Collect(Camera camera)
+        void Collect()
         {
-            float size=plantView.size, width=plantView.width;
+            float size=plantView.size;
+            var eye=plantView.eye;
             // Ease the inspection cutaway closed in world metres. Scenery
             // quality must not change which trunks hide a selected unit.
             float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));
@@ -1235,9 +1242,8 @@ namespace Siltline
                     }
                     foreach (var pose in batch.Poses)
                     {
-                        var q = camera.WorldToViewportPoint(pose.GetColumn(3));
-                        float bottom = (q.y-.5f)*size*2;
-                        if (Mathf.Abs(q.x-.5f)*width*2 < opening && bottom < 1.4f && bottom > -12) continue;
+                        var q=eye.MultiplyPoint3x4(new Vector3(pose.m03,pose.m13,pose.m23));
+                        if (Mathf.Abs(q.x)<opening && q.y<1.4f && q.y>-12) continue;
                         kind.Visible[kind.Count++]=pose;
                     }
                 }

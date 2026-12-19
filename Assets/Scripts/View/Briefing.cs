@@ -1056,9 +1056,9 @@ namespace Siltline
         static readonly string[] rivalHelp=new string[difficulties.Length];
         static readonly BattleMode[] setupModes={BattleMode.TownControl,BattleMode.Conquest,BattleMode.Holdout,BattleMode.Breakthrough};
         static readonly string[] setupTitles=System.Array.ConvertAll(setupModes,MatchRules.Title);
-        static readonly int[] durationOptions={5,10,15,20,30};
+        static readonly int[] durationOptions={5,10,15,20,30,45,60,MatchRules.MaxMinutes};
         static readonly int[] goalOptions={Town.Short,Town.Medium,Town.Standard,Town.Long};
-        static readonly int[] stockOptions={100,200,300};
+        static readonly int[] stockOptions={100,200,300,500,MatchRules.MaxSupplies};
 
         void BattleSetup()
         {
@@ -1095,7 +1095,7 @@ namespace Siltline
             for (int i=0;i<setupModes.Length;i++)
             {
                 var mode=setupModes[i];
-                if (multi && mode is BattleMode.Holdout or BattleMode.Breakthrough) continue;
+                if (!MatchRules.Supports(mode,rules.TeamCount)) continue;
                 Option(new Rect(x+137*i,y+235,133,44),setupTitles[i],Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
             if (multi) Text("Timed modes need two armies.",x+290,y+257,18,quiet,max:256);
@@ -1181,8 +1181,9 @@ namespace Siltline
                 var item=prefs.Rows[row];
                 float at=top+row*pitch,cy=at+height/2;
                 bool over=new Rect(x,at,r.xMax-x,pitch).Contains(mouse);
-                if (over) help=item.Help;
-                Text(item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:label-12);
+                bool savedFog=item==prefs.FogOfWar && Game.Rules.Versus;
+                if (over) help=savedFog ? "Fog stays on in versus. This setting applies to solo and co-op games." : item.Help;
+                Text(savedFog ? "Solo and co-op fog" : item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:label-12);
                 if (prefs.MixerSlider(item))
                 {
                     float left=controls+64,track=span-164;
@@ -1206,11 +1207,6 @@ namespace Siltline
                 }
                 else if ((item==prefs.Size || item==prefs.Refresh) && item.Labels.Length==1)
                     inactive=item==prefs.Size?"Auto   /   No other resolutions available":"Auto   /   No other rates for this resolution";
-                else if (item==prefs.FogOfWar && Game.Rules.Versus)
-                {
-                    inactive=Join("On in versus   /   Solo and co-op   ",item.Labels[item.Selected]);
-                    if (over) help="Fog of war stays on in versus. Change your solo and co-op setting from the main menu.";
-                }
                 else if (!prefs.Post.Enabled && (item==prefs.Bloom || item==prefs.Exposure || item==prefs.Contrast))
                     inactive=Join("Saved   ",item.Labels[item.Selected],"   /   Post-processing off");
                 if (inactive!=null)

@@ -942,10 +942,12 @@ namespace Siltline
                 float roll=lean*(19-12*fall)+f.Person.Drive*4+h.Breath*1.35f;
                 if (longPack && !h.FaceDown) roll*=1-.8f*fall;
                 roll+=tumble+brace*h.GuardSide*(h.FaceDown ? -1 : 1)*19;
-                var turn=back.sqrMagnitude>.001f ? Quaternion.AngleAxis(roll,axis)*Quaternion.LookRotation(back,axis) : chest.rotation;
-                turn=Quaternion.Slerp(chest.rotation,turn,Mathf.SmoothStep(0,1,h.Progress*1.75f));
-                float length=(chest.position-spine.position).magnitude;
-                var probe=spine.position+(ribs-spine.position).normalized*length;
+                chest.GetPositionAndRotation(out var chestAt,out var chestTurn);
+                var turn=back.sqrMagnitude>.001f ? Quaternion.AngleAxis(roll,axis)*Quaternion.LookRotation(back,axis) : chestTurn;
+                turn=Quaternion.Slerp(chestTurn,turn,Mathf.SmoothStep(0,1,h.Progress*1.75f));
+                var spineAt=spine.position;
+                float length=(chestAt-spineAt).magnitude;
+                var probe=spineAt+(ribs-spineAt).normalized*length;
                 float pad=h.FaceDown ? f.Person.Load==FieldLoad.NoVest ?
                     Mathf.Max(Edge(-.074f,-.135f),Edge(.105f,-.15f)) :
                     Mathf.Max(Edge(-.074f,-.241f),Edge(.105f,-.204f)) :
@@ -955,11 +957,15 @@ namespace Siltline
                 if (longPack && !h.FaceDown) pad=Mathf.Max(pad,Edge(-.281f,.46f,.243f));
                 float lift=scale*(brace*(.042f+.026f*h.Breath)+h.Pull*.096f);
                 ribs.y=Mathf.Max(ribs.y,pad)+lift;
-                float raise=pad+lift-spine.position.y-length*.966f;
-                if (raise>0) hips.position+=Vector3.up*raise;
-                var aim=(ribs-spine.position).normalized;
-                if (spine.position.y+aim.y*length<pad+lift)
-                    aim=Elevate(aim,(pad+lift-spine.position.y)/length);
+                float raise=pad+lift-spineAt.y-length*.966f;
+                if (raise>0)
+                {
+                    hips.position+=Vector3.up*raise;
+                    spineAt=spine.position;
+                }
+                var aim=(ribs-spineAt).normalized;
+                if (spineAt.y+aim.y*length<pad+lift)
+                    aim=Elevate(aim,(pad+lift-spineAt.y)/length);
                 spine.rotation=Quaternion.FromToRotation(spine.up,aim)*spine.rotation;
                 chest.rotation=turn;
 
@@ -967,15 +973,16 @@ namespace Siltline
                 // the shoulder or planted palm with it can swing a nearly
                 // straight elbow a long way across the slope.
                 crown.y+=.035f*scale*brace*h.Twitch;
-                var toCrown=crown-neck.position;
-                var orient=Quaternion.FromToRotation(head.position-neck.position,toCrown)*neck.rotation;
-                neck.rotation=Quaternion.RotateTowards(neck.rotation,orient,38);
-                var reach=Vector3.RotateTowards(chest.up,(crown-head.position).normalized,.98f,0);
+                neck.GetPositionAndRotation(out var neckAt,out var neckTurn);
+                var orient=Quaternion.FromToRotation(head.position-neckAt,crown-neckAt)*neckTurn;
+                neck.rotation=Quaternion.RotateTowards(neckTurn,orient,38);
+                head.GetPositionAndRotation(out var headAt,out var headTurn);
+                var reach=Vector3.RotateTowards(chest.up,(crown-headAt).normalized,.98f,0);
                 float radius=scale*(h.FaceDown ? .155f : .157f);
                 float arm=SkullOffset*scale;
-                float floor=ground.Floor(head.position+reach*arm)+radius;
-                if (head.position.y+reach.y*arm<floor) reach=Elevate(reach,(floor-head.position.y)/arm);
-                var look=Quaternion.FromToRotation(head.up,reach)*head.rotation;
+                float floor=ground.Floor(headAt+reach*arm)+radius;
+                if (headAt.y+reach.y*arm<floor) reach=Elevate(reach,(floor-headAt.y)/arm);
+                var look=Quaternion.FromToRotation(headTurn*Vector3.up,reach)*headTurn;
                 float side=f.Person.Bias>0 ? 1 : -1;
                 float loll=side*(h.FaceDown ? 65 : 29)+lean*17+h.Twitch*5-h.Brace*side*13;
                 head.rotation=Quaternion.AngleAxis(loll*fall,reach)*look;
@@ -997,10 +1004,11 @@ namespace Siltline
                 // Fit the shoulder first. A planted elbow can push the
                 // clavicle up, but cannot pull it through the rib cage.
                 var clavicle=bones[arm-1];
-                var socket=bones[arm].position-clavicle.position;
-                var shift=Position(index+Shoulder)-clavicle.position;
+                clavicle.GetPositionAndRotation(out var socketAt,out var socketTurn);
+                var socket=bones[arm].position-socketAt;
+                var shift=Position(index+Shoulder)-socketAt;
                 var shrug=Quaternion.FromToRotation(socket,shift);
-                clavicle.rotation=Quaternion.RotateTowards(Quaternion.identity,shrug,22*settle)*clavicle.rotation;
+                clavicle.rotation=Quaternion.RotateTowards(Quaternion.identity,shrug,22*settle)*socketTurn;
                 var wrist=bones[arm+2];
                 var joint=Position(index+Wrist);
                 var hand=Position(index+Palm);
@@ -1115,12 +1123,14 @@ namespace Siltline
                 // No hand or foot remains to plant on this side.
                 void Upper(Transform root,Transform end,Vector3 target,float radius)
                 {
-                    var link=end.position-root.position;
-                    var direction=(target-root.position).normalized;
-                    float clearance=ground.Support(root.position+direction*link.magnitude,radius*scale,out _);
-                    if (root.position.y+direction.y*link.magnitude<clearance)
-                        direction=Elevate(direction,(clearance-root.position.y)/link.magnitude);
-                    root.rotation=Quaternion.FromToRotation(link,direction)*root.rotation;
+                    root.GetPositionAndRotation(out var at,out var rotation);
+                    var link=end.position-at;
+                    float length=link.magnitude;
+                    var direction=(target-at).normalized;
+                    float clearance=ground.Support(at+direction*length,radius*scale,out _);
+                    if (at.y+direction.y*length<clearance)
+                        direction=Elevate(direction,(clearance-at.y)/length);
+                    root.rotation=Quaternion.FromToRotation(link,direction)*rotation;
                 }
 
                 void Solve(Transform root,Transform middle,Vector3 tip,Vector3 goal,Vector3 bend,float radius,float endPad)

@@ -46,12 +46,16 @@ namespace Siltline
         // Ticks at 20 Hz. Veteran uses the original command timing.
         internal int ReviewInterval => Rival switch { Difficulty.Easy=>200, Difficulty.Regular=>150, _=>100 };
         internal int StaffDelay => Rival switch { Difficulty.Easy=>40, Difficulty.Regular=>20, _=>0 };
+        public const int MaxMinutes=90, MaxSupplies=1000;
         public readonly int Minutes, Supplies;
         public readonly int TownTarget;
         readonly string townObjective;
         public bool Towns => Mode==BattleMode.TownControl;
         internal bool ProtectedYards => Mode!=BattleMode.Conquest;
-        public int Deadline => Mode is BattleMode.Holdout or BattleMode.Breakthrough ? Minutes*1200 : 0;
+        static bool Timed(BattleMode mode) => mode is BattleMode.Holdout or BattleMode.Breakthrough;
+        // The pickup windows and East Gate crossing each have one attacker and one defender.
+        internal static bool Supports(BattleMode mode,int armies) => armies==2 || !Timed(mode);
+        public int Deadline => Timed(Mode) ? Minutes*1200 : 0;
         public static string Title(BattleMode mode) => mode==BattleMode.TownControl ? "Town Control" : mode.ToString();
         public string Objective => ObjectiveFor(1);
         internal string ObjectiveFor(int side) => Mode switch
@@ -81,7 +85,7 @@ namespace Siltline
             flint=flintFaction;
             AlderFaction = alderFaction;
             Rival = rival;
-            Mode = teamCount>2 && mode is BattleMode.Breakthrough or BattleMode.Holdout ? BattleMode.TownControl : mode;
+            Mode = Supports(mode,teamCount) ? mode : BattleMode.TownControl;
             Minutes = minutes;
             Supplies = supplies;
         }

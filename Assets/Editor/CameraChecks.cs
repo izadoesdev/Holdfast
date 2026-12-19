@@ -680,10 +680,11 @@ namespace Siltline.Editor
             float towardWest = Mathf.Sign(rig.Right.x);
             grab.Pointer.x += 300*towardWest;
             rig.Steer(Dt,grab);
-            Require(rig.Focus.x == 0,"drag passed map boundary");
+            float west=-rig.FocusSlack;
+            Require(rig.Focus.x==west,"drag missed the west edge");
             grab.Pointer.x -= 10*towardWest;
             rig.Steer(Dt,grab);
-            Require(rig.Focus.x > .1f,"drag stuck after reversing at edge");
+            Require(rig.Focus.x>west,"drag stuck after reversing at edge");
             rig.Halt();
             Require(!rig.Grabbing && !rig.Steered,"grab survived focus loss");
             Still(rig);

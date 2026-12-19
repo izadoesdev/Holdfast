@@ -34,7 +34,6 @@ namespace Siltline
                 return "Choose a friendly transport";
             if (squad.Boarding==vehicle) return "Already boarding";
             if (Evacuating(vehicle)) return "Return the evacuees to FOB Alder first";
-            if (vehicle.Supply!=null) return "End the supply run first";
             if (vehicle.ActiveOrder) return "Stop the vehicle to board";
             foreach (ref readonly var member in squad.Reports)
                 if (member.Condition==Condition.Unable || member.Duty is Duty.Assisting or Duty.Carrying)
@@ -138,7 +137,7 @@ namespace Siltline
                 squad.NextReport=Ticks+1;
             }
 
-            if (!vehicle.Leader.Mobile || !Parked(vehicle) || target.Supply!=null ||
+            if (!vehicle.Leader.Mobile || !Parked(vehicle) ||
                 target.Pending && (target.Order!=Intent.Hold || target.Purpose==MovePurpose.Unload) ||
                 (vehicle.Position-squad.Destination).sqrMagnitude>36)
             {

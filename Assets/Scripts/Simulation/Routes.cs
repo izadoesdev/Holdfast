@@ -57,18 +57,15 @@ namespace Siltline
             walls=new List<(Vector2,Vector2)>[Blocks];
             layers=new[] { new Pieces(this,GridMask(Travel.Foot)), new Pieces(this,(int)Travel.Wheel) };
         }
-        // Grid cells a tick may expand on optional replanning (a route someone is
-        // already walking that a new obstacle crossed, a jam, a stall). Orders and
-        // first plans on foot also have a separate ceiling. A piece
-        // the guide settles costs about what a cell does and counts the same:
-        // on a big map the guide is a third of a long search.
-        public const int Budget = 4000;
+        // Count cells and guide pieces, never elapsed time, so peers resume the same orders.
+        public const int Budget = 16_384;
         public bool Spare => spent < Budget;
-        internal bool DetourSpare => spent<Blocks/4;
+        internal bool DetourSpare => Spare;
         // One in-flight search, not a map-sized heap per walker. Previews and
         // vehicles can use the immediate frontier while this one is suspended.
-        internal const int FootBudget = 960;
-        internal int WalkSlice { get; private set; } = FootBudget;
+        internal const int FootBudget = Budget/4;
+        internal int WalkSlice => FootBudget;
+        bool crowded;
         internal int FootSpent { get; private set; }
         readonly Queue<(Person walker,int request,Battlefield map)> waiting = new();
         // Warm both searches on the live field. A reachability-only map needs neither.
@@ -80,10 +77,8 @@ namespace Siltline
 
         public void NewTick(int tick=0,int participants=0)
         {
-            // In a crowded battle walking and avoidance take a larger share
-            // of the tick. Resume the same searches in smaller slices, using
-            // the roster size so replays are independent of CPU speed.
-            WalkSlice=participants>=128 ? 640 : FootBudget;
+            // Crowds affect the long-drive heuristic, not the time a walker waits.
+            crowded=participants>=128;
             spent = FootSpent = 0;
             now = tick;
             Landings.Clear();
@@ -1024,12 +1019,11 @@ namespace Siltline
 
         // A parked body is a temporary obstacle for one search, not a
         // terrain revision. Save only the bits we set and never cache them.
-        readonly List<int> temporary=new(128);
+        readonly List<int> temporary=new(1024);
         internal bool Around(Vector2 start,Vector2 goal,Vector2 center,Vector2 facing,Travel mode,List<Vector2> result,bool pedestrian=false,RoadUser driver=null)
         {
             result.Clear();
-            // Don't pay for several speculative detours in one tick.
-            if (!DetourSpare || mode==Travel.Foot && !FootSpare) return false;
+            if (!DetourSpare) return false;
             if (!Reachable(start,goal,mode)) return false;
             byte mask=(byte)mode;
             int first=Cell(start),last=Cell(goal);
@@ -1067,7 +1061,7 @@ namespace Siltline
                 // once and a way round them is steered like any other route.
                 touched=temporary.Count>0;
                 foreach (int cell in temporary) layer.Touch(cell);
-                if (PlanExact(start,goal,mode,result,Immediate,mode==Travel.Foot)!=true) return false;
+                if (PlanExact(start,goal,mode,result,Immediate,false,limit:Budget)!=true) return false;
                 // Search can leave the last cell centre just before the exact
                 // stop. Only bypass it if the approach is clear on this grid.
                 int bend=result.Count-2;
@@ -1100,11 +1094,12 @@ namespace Siltline
                     blocked[cell]&=(byte)~mask;
                     if (touched) layer.Touch(cell);
                 }
-                // Only the changed blocks need splitting again. Their original
-                // cells give the same piece indices, so the original labels are
-                // exact, even for a failed search. Keep the same work budget.
-                if (touched) layer.Rebuild(checkAreas:false);
-                if (temporary.Count != 0) spent += 2*(Blocks/8);
+                // Charge the blocks edited and restored, not the whole district for each parked cab.
+                if (touched)
+                {
+                    spent+=2*layer.DirtyCells;
+                    layer.Rebuild(checkAreas:false);
+                }
                 temporary.Clear();
             }
 
@@ -1200,12 +1195,10 @@ namespace Siltline
             return false;
         }
 
-        // Local alternatives are disposable: never resume a search through
-        // temporary vehicle footprints after those vehicles have moved.
-        bool FootSpare => waiting.Count==0 && FootSpent<WalkSlice;
+        // Local detours use the immediate frontier even when a long walk is suspended.
         internal bool TryFootDetour(Vector2 from,Vector2 to,List<Vector2> path)
         {
-            if (FootSpare) return PlanExact(from,to,Travel.Foot,path,Immediate,true)==true;
+            if (DetourSpare) return PlanExact(from,to,Travel.Foot,path,Immediate,false,limit:Budget)==true;
             path.Clear();
             return false;
         }
@@ -1304,15 +1297,10 @@ namespace Siltline
             // A long drive shares a crowded tick with the walkers. Weight
             // the district guide more there, keeping the normal wall and
             // turn tradeoff for manoeuvres near the destination.
-            bool busy=WalkSlice<FootBudget && guided && work.EstimateAtStart>Width*10/3;
+            bool busy=crowded && guided && work.EstimateAtStart>Width*10/3;
             int lean=mode==Travel.Wheel ? (busy ? 32 : 21) : 18;
-            // A detour round bodies in the road is optional work: it gives up
-            // when the tick's share runs out. The tick's first may use all of it,
-            // never more: a way round a queue that long is not worth a stall.
-            bool optional = temporary.Count != 0;
             while (cells.Open > 0)
             {
-                if (optional && !Spare) return false;
                 if (spent>=limit) return null;
                 int here = cells.Pop(out _);
                 ++Expanded;
@@ -1570,6 +1558,7 @@ namespace Siltline
             readonly int[] size = new int[Parts], tight = new int[Parts];
             readonly bool[] marked;
             readonly List<int> dirty;
+            internal int DirtyCells => dirty.Count*Side*Side;
             int[] stack;
 
             // Piece IDs are slot-major. Adding slots preserves every existing

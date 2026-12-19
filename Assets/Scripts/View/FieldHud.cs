@@ -429,7 +429,7 @@ namespace Siltline
 
         // Labels that change a few times a second are built once per value,
         // not once per frame, so the HUD produces almost no garbage.
-        static readonly string[] numbers = new string[10000], minutes = new string[3600], percents = new string[101];
+        static readonly string[] numbers = new string[10000], minutes = new string[MatchRules.MaxMinutes*60+1], percents = new string[101];
         static string Number(int n) => n >= 0 && n < numbers.Length ? numbers[n] ??= n.ToString() : n.ToString();
         static string Minutes(int seconds) => seconds >= 0 && seconds < minutes.Length ?
             minutes[seconds] ??= $"{seconds/60:00}:{seconds%60:00}" : "--:--";

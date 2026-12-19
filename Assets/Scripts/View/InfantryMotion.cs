@@ -84,13 +84,14 @@ namespace Siltline
                 var source=System.Array.Find(line.GetComponentsInChildren<SkinnedMeshRenderer>(true),
                     skin=>skin.name.EndsWith("_LOD1"));
                 var original=(SkinnedMeshRenderer)parts[0];
-                var prop=System.Array.Find(original.bones,joint=>joint.name=="Prop");
+                var originalBones=original.bones;
+                var prop=System.Array.Find(originalBones,joint=>joint.name=="Prop");
                 screen=new GameObject("Controller").transform;
                 screen.SetParent(prop,false);
                 foreach (var part in parts)
                 {
                     var skin=(SkinnedMeshRenderer)part;
-                    var joints=skin.bones;
+                    var joints=skin==original ? originalBones : skin.bones;
                     joints[System.Array.IndexOf(joints,prop)]=screen;
                     skin.bones=joints;
                 }
@@ -1742,14 +1743,16 @@ namespace Siltline
         static void Constrain(Transform pivot,Transform tip,Vector3 delta,Quaternion frame,
             Vector3 root,float clearance,float contact,float maxAngle)
         {
-            var axis=tip.position-pivot.position;
+            var start=pivot.position;
+            var end=tip.position;
+            var axis=end-start;
             float length=axis.magnitude;
             if (length<.001f) return;
             var target=(axis+delta).normalized*length;
             if (target.sqrMagnitude<.000001f) return;
             var up=frame*Vector3.up;
             float height=Vector3.Dot(target,up);
-            float floor=clearance-Vector3.Dot(pivot.position-root,up);
+            float floor=clearance-Vector3.Dot(start-root,up);
             if (height<floor && contact>0)
             {
                 float lift=Mathf.Min(length,Mathf.Lerp(height,floor,contact));
@@ -1761,7 +1764,7 @@ namespace Siltline
             var correction=Quaternion.RotateTowards(Quaternion.identity,Quaternion.FromToRotation(axis,target),maxAngle);
             // A shoulder can swing freely. A wrist pull has to bring the
             // upper arm with it or it bends the elbow sideways.
-            if (tip.parent==pivot) FitChain(pivot.parent,pivot,tip.position,pivot.position+correction*axis);
+            if (tip.parent==pivot) FitChain(pivot.parent,pivot,end,start+correction*axis);
             else pivot.rotation=correction*pivot.rotation;
         }
     }

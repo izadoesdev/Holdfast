@@ -43,7 +43,7 @@ namespace Siltline
     public sealed class Production
     {
         internal int Ticket;
-        internal const int QueueLimit=4, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30, ConvoyStaff=3;
+        internal const int QueueLimit=12, TicksPerSecond=(int)(1f/Skirmish.Step), RefundSeconds=30, ConvoySeconds=30, ConvoyStaff=3;
         internal const float VehicleRadius=3.2f;
         internal Profile Stats=Profile.Roster[0];
         public Role Role { get => Stats.Family; set => Stats=Profile.Roster[(int)value]; }
@@ -160,7 +160,8 @@ namespace Siltline
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 
-        internal static int TruckPrice(Force f) => 240+(f.Inbound.Fleet-1)*30;
+        const int TruckPremium=30;
+        internal static int TruckPrice(Force f) => 240+(f.PlannedFleet-1)*TruckPremium;
         public int FleetPrice => TruckPrice(Own);
         public string FleetError() => CheckRecruit(Own,Role.Hauler,true,null,out _).Error;
         public string RecruitError(Role role,Site post=null) => CheckRecruit(Own,role,false,post,out _).Error;
@@ -193,23 +194,26 @@ namespace Siltline
             {
                 if (role!=Role.Hauler || post!=null) return new OrderCheck("Invalid convoy order");
                 if (f.Sites[0].Lost) return new OrderCheck("Main FOB unavailable");
-                if (f.Inbound.FleetFull) return new OrderCheck("Convoy at maximum size");
-                foreach (var item in f.Queue) if (item.Fleet) return new OrderCheck("Convoy upgrade already queued");
+                if (f.PlannedFleet>=DeliverySchedule.FleetLimit) return new OrderCheck("Convoy at maximum size");
             }
             else
             {
                 if (!f.Offers(role)) return new OrderCheck("Unit unavailable for this faction");
                 if (post?.Type==Works.ForwardBase)
                 {
-                    if (role!=Role.Hauler || post.Side!=f.Side || post==f.Sites[0] || !CanSupplyTo(post))
+                    if (post.Side!=f.Side || post==f.Sites[0] || post.Lost || !f.Sites.Contains(post))
                         return new OrderCheck("Choose a friendly forward base");
-                    if (post.Parent!=f.Sites[0] || post.Parent.Lost) return new OrderCheck("Main FOB unavailable");
-                    if (post.Priority==Urgency.Paused) return new OrderCheck("Resume this road to add a truck");
+                    if (role==Role.Hauler)
+                    {
+                        if (post.Priority==Urgency.Paused) return new OrderCheck("Resume this road to add a truck");
+                    }
+                    else if (post.Run?.Linked!=true && post!=f.SupplyRoot)
+                        return new OrderCheck("Forward base not linked");
                 }
                 else if (post!=null && PostError(f,role,post) is string reason) return new OrderCheck(reason);
             }
 
-            var source=f.ProductionSite(out int depth,fleet,post);
+            var source=f.ProductionSite(out int depth,fleet,post,post?.Type==Works.ForwardBase && role!=Role.Hauler);
             if (source==null) return new OrderCheck("FOB unavailable");
             var profile=Profile.Roster[(int)role];
             order=(source,depth>0,fleet?TruckPrice(f):profile.Cost,fleet?Production.ConvoyStaff:profile.Personnel);
@@ -234,6 +238,8 @@ namespace Siltline
             var role=unit.Family;
             string error=CheckRecruit(f,role,fleet,post,out var order).Error;
             if (error!=null) return error;
+            // An explicit truck destination creates a supply line. Other units deploy here directly.
+            if (post==order.source) post=null;
             if (post?.Type==Works.ForwardBase && unit!=Profile.Roster[(int)Role.Hauler]) return "Choose a supply truck";
             if (!f.Offers(unit)) return "Unit unavailable for this faction";
             // The order keeps both endpoints even if the deployment base changes.
@@ -279,6 +285,14 @@ namespace Siltline
         void Refund(Force f,int index)
         {
             var item=f.Queue[index];
+            // Closing a gap moves each later upgrade down one price tier.
+            if (item.Fleet)
+                for (int i=index+1;i<f.Queue.Count;i++)
+                    if (f.Queue[i].Fleet)
+                    {
+                        f.Queue[i].Cost-=TruckPremium;
+                        f.Supplies+=TruckPremium;
+                    }
             f.Supplies+=item.Cost;
             f.Personnel+=item.Staff;
             RemoveOrder(f,index);

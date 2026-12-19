@@ -315,6 +315,13 @@ namespace Siltline
             void SiteRef(Force f,Site site) => Add(site==null ? -1 : f.Sites.IndexOf(site));
             void JobRef(Force f,Assignment job) => Add(job==null ? -1 : f.Works.IndexOf(job));
 
+            internal void SupplyRoute(Force f,SupplyRun run)
+            {
+                SiteRef(f,run.Source); SiteRef(f,run.Destination); SiteRef(f,run.Origin);
+                // Routing compares the active pickup with the original pad.
+                Exact(run.Base); Exact(run.Home);
+            }
+
             public void Staff(StaffRequest request)
             {
                 Add(request!=null);
@@ -368,7 +375,7 @@ namespace Siltline
                     if (run==null) continue;
                     Add((int)run.State); Add(run.Position); Add(run.Facing); Add(run.Cargo); Add(run.Deliveries);
                     Add(run.Linked); Add(run.Idle); Add(run.Decided); Add(run.TurnedBack); Add(run.ReplacementRemaining);
-                    SiteRef(f,run.Source); SiteRef(f,run.Destination); Point(run.Bay); Add(run.HandlingLeft);
+                    SupplyRoute(f,run); Point(run.Bay); Add(run.HandlingLeft);
                     // The remembered obstruction and commitment change the next turn.
                     var detour=run.Detour;
                     Point(detour.center); Add(detour.ticks);

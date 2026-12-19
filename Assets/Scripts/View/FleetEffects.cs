@@ -402,7 +402,6 @@ namespace Siltline
         void Vapour(Vector3 foot,Vector3 baseEdge,Vector3 tip,Vector3 tipEdge,Color low,Color high,
                     float radius=0,float phase=0,float detail=0)
         {
-            if (vertices.Count>=60000) return;
             // Weather recovers the ray weight from U's distance outside [0,1] before interpolation.
             vertices.Add(new(foot-baseEdge,low,new(-detail,0,radius,phase)));
             vertices.Add(new(tip-tipEdge,high,new(-detail,1,radius,phase)));

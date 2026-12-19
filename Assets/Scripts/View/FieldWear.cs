@@ -184,41 +184,31 @@ namespace Siltline
 
         int wearPass;
         (FieldEffects source,float phase) wearWeather;
-        // Directly visible, but not yet in the camera: no need to instantiate
-        // a rig. Move its history to the normal sighting on first draw. Bound
-        // the cache even if the camera never visits a succession of contacts.
-        const int PendingCoats=256;
-        readonly Dictionary<int,FieldWear> unriggedWear=new(PendingCoats);
-        readonly Queue<int> firstSight=new(PendingCoats);
-        readonly FieldWear[,] deliveryWear=new FieldWear[4,4];
+        // Remember both tyre paths until the vehicle first needs a rig.
+        readonly Dictionary<int,(FieldWear wear,float track)> unriggedWear=new(256);
+        readonly FieldWear[,] deliveryWear=new FieldWear[4,DeliverySchedule.FleetLimit];
 
         void ContactWear(Figure f,in VisibleEnemy enemy)
         {
             if (f==null)
             {
-                var layout=Chassis(enemy.Stats.ModelFor(game.Of(enemy.Side).Faction));
-                if (!unriggedWear.TryGetValue(enemy.Key,out var outside))
+                if (!unriggedWear.TryGetValue(enemy.Key,out var outside) || outside.wear.Model!=enemy.Stats.Family)
                 {
-                    if (firstSight.Count==PendingCoats) unriggedWear.Remove(firstSight.Dequeue());
-                    firstSight.Enqueue(enemy.Key);
-                    outside.BoomSide=layout.BoomSide;
+                    var layout=Chassis(enemy.Stats.ModelFor(game.Of(enemy.Side).Faction));
+                    outside.track=layout.WheelTrack;
+                    outside.wear.BoomSide=layout.BoomSide;
                 }
-                outside.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,layout.WheelTrack,wearWeather);
+                outside.wear.Observe(game.Map,enemy.Key,enemy.Stats.Family,enemy.Motion,game.Ticks,wearPass,outside.track,wearWeather);
                 unriggedWear[enemy.Key]=outside;
                 return;
             }
-            if (!f.Wear.Bound && unriggedWear.TryGetValue(enemy.Key,out var prior))
-            {
-                f.Wear=prior;
-                unriggedWear.Remove(enemy.Key);
-            }
+            if (!f.Wear.Bound && unriggedWear.Remove(enemy.Key,out var prior)) f.Wear=prior.wear;
             f.Wear.Observe(game.Map,enemy.Key,f.ModelRole,enemy.Motion,game.Ticks,wearPass,f.Vehicle?.Track ?? 0,wearWeather);
         }
 
         void FreightWear(Figure truck,in Motion pose,Force incoming)
         {
-            // The inbound schedule shares one rig across the four fleet
-            // numbers. Forward runs each have a rig, reused after a loss.
+            // The inbound fleet shares one rig. Forward runs each have a rig, reused after a loss.
             int key=incoming!=null ? incoming.Inbound.Truck-1 : (int)(truck.Phase*1024);
             if (incoming!=null && truck.Wear.Bound && truck.Wear.Key!=key)
             {
@@ -308,7 +298,8 @@ namespace Siltline
                 // bed disables the stack and leaves its material ready for reuse.
                 bool cargo=part==WearPart.Cargo;
                 float alpha=cargo && rig.CargoBlend>0 ? opacity*Mathf.SmoothStep(0,1,rig.CargoBlend) : opacity;
-                if (i==0 || part!=previous)
+                bool newPart=i==0 || part!=previous;
+                if (newPart)
                 {
                     previous=part;
                     var coat=part switch {
@@ -354,7 +345,8 @@ namespace Siltline
                 {
                     f.Original??=System.Array.ConvertAll(f.Renderers,partRenderer=>partRenderer.sharedMaterial);
                     if (!wasFaded) r.sharedMaterial=faded;
-                    FadeMaps(fade,f.Original[i],f.Heat>0 && !wreck);
+                    if (newPart || !ReferenceEquals(f.Original[i-1],f.Original[i]))
+                        FadeMaps(fade,f.Original[i],f.Heat>0 && !wreck);
                 }
                 else
                 {
