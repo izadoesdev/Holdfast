@@ -964,6 +964,8 @@ namespace Siltline
                 string action=check.Error ?? (depth>0 ? Phrase("Click to queue · #{0}",depth+1) : "Click to order");
                 string extra=last!=null ? Join("Right-click to cancel last order at ",BaseLabel(last.Source)," · ",RefundAmount(last)) :
                     replacement ? "One replacement allowed at capacity" : "Uses 1 unit slot";
+                if (last==null && !replacement && !Profile.Indirect(role) && role!=Role.Drone && unit.DirectRange>0)
+                    extra=Join(extra," · Range ",Metres(unit.DirectRange));
                 OrderHelp(name,schedule,description,action,extra,blocked);
             }
             // The card quotes the next click. Existing work keeps its own clock,

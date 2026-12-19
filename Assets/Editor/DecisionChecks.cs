@@ -645,12 +645,12 @@ namespace Siltline.Editor
             team.Position=from;
             reports.Receive(new Sighting(501,1,"Armour",town.Center,Vector2.left,Role.Warden),1);
             planner.Think(reports,1,false);
-            Require(planner.Orders.Count==1 && (planner.Orders[0].Point-town.Center).magnitude>105,
+            Require(planner.Orders.Count==1 && (planner.Orders[0].Point-town.Center).magnitude>VehicleLibrary.MountedRange,
                 "Unsupported infantry walked into the reported gun's reach");
             ReportMove(team,1,planner.Orders[0].Point);
             team.Position=team.Destination;
             team.EnRoute=false;
-            reports.Receive(new Sighting(501,201,"Armour",town.Center+Vector2.right*160,Vector2.left,Role.Warden),201);
+            reports.Receive(new Sighting(501,201,"Armour",town.Center+Vector2.right*(VehicleLibrary.MountedRange+55),Vector2.left,Role.Warden),201);
             planner.Think(reports,201,false);
             Require(planner.Orders.Exists(d=>d.Group==team.Id && town.Contains(d.Point)),
                 "A newer report of departing armour left the relief section waiting");
@@ -1628,7 +1628,8 @@ namespace Siltline.Editor
             escort.Position=house.Door;
             desk.Receive(ReachWindow(field,house,escort,upper,ref tick),tick);
             Require(!Commander.ReportedWatch(crew,house,0,tick) && Commander.ReportedWatch(crew,house,upper,tick) &&
-                !Commander.ReportedWatch(crew,house,upper,tick,house.Window(upper)+Vector2.right*120),
+                Commander.ReportedWatch(crew,house,upper,tick,house.Window(upper)+Vector2.right*(escort.Range-1)) &&
+                !Commander.ReportedWatch(crew,house,upper,tick,house.Window(upper)+Vector2.right*(escort.Range+1)),
                 "The escort's weapon reached the wrong floor or fired beyond its range");
             var spare=Station(desk,field,Role.Line,square+Vector2.up*3,tick);
             var entry=desk.Units[spare.Id];

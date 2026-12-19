@@ -10424,7 +10424,11 @@ namespace Siltline
             int id=shot.Vehicle;
             var shooter=id<0 ? null : shot.Side>0 ? blue[id].Leader : people[id];
             QueueFlight(shot,receiver,null,false,shot.Impact,shot.Strike,1,
-                shot.Weapon==Weapon.Launcher ? Person.AntiArmorRange : Person.ArmorRange,shooter:shooter);
+                shot.Weapon switch
+                {
+                    Weapon.Launcher=>Person.AntiArmorRange, Weapon.MountedGun=>VehicleLibrary.MountedRange,
+                    Weapon.Autocannon=>VehicleLibrary.AutocannonRange, _=>VehicleLibrary.ArmorRange
+                },shooter:shooter);
         }
 
         internal void AudioCheckPair(Vector2 at)

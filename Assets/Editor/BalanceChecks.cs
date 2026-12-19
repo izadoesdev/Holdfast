@@ -311,7 +311,7 @@ namespace Siltline.Editor
             foreach (int side in new[]{1,-1})
             {
                 foreach (var role in new[]{Role.Tank,Role.IFV,Role.AFV})
-                foreach (int gap in new[]{60,90,125})
+                foreach (int gap in new[]{60,90,(int)VehicleLibrary.AutocannonRange+5})
                     report.AppendLine().Append(Switches(flat,side,role,gap));
                 report.AppendLine().Append(Switches(flat,side,Role.AntiArmor,60));
                 // Natural acquisition can win the race before a first shot.
@@ -353,8 +353,8 @@ namespace Siltline.Editor
                 var attacker=game.StageCheck(-side,role,Spot(side,gap)).People[0];
                 if (new Look(observer,game.Ticks).Sees(game.Map,attacker)) ++visible;
                 int first=-1;
-                // 125 m is visible but outside the normal 110 m engagement
-                // range. Script only that opening shot, never the response.
+                // Include a contact visible just beyond the IFV's reach.
+                // Script only the opener when required, never the response.
                 if ((immediate || gap>attacker.Range) && attacker.SpendRound())
                 {
                     first=game.StageShot(attacker,observer).Tick;

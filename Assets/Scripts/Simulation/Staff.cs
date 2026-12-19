@@ -27,7 +27,7 @@ namespace Siltline
             // Taken to be parked until reported somewhere else, then again once
             // reported in one place for twenty seconds.
             public bool Still => Site || !Moved || Seen-Since>=400;
-            public float Reach => Armour ? 105 : 95;
+            public float Reach;
 
             public void Reset(Vector2 at,int tick,bool moved)
             {
@@ -40,7 +40,6 @@ namespace Siltline
         }
 
         const int Bearings=16;
-        static readonly float[] rings={30,50,70,90,105};
         const int ThreatLimit=16;
         readonly List<Threat> threats=new(ThreatLimit);
         readonly Stack<Threat> retiredThreats=new(ThreatLimit);
@@ -58,7 +57,7 @@ namespace Siltline
             return null;
         }
 
-        void Note(int key,Vector2 at,int tick,bool armour,bool site)
+        void Note(int key,Vector2 at,int tick,Profile weapon)
         {
             var t=Find(key);
             if (t==null)
@@ -75,8 +74,9 @@ namespace Siltline
                 }
                 else t=retiredThreats.Count>0 ? retiredThreats.Pop() : new Threat();
                 t.Key=key;
-                t.Armour=armour;
-                t.Site=site;
+                t.Armour=weapon?.DirectArmor==true;
+                t.Site=weapon==null;
+                t.Reach=weapon?.DirectRange ?? Person.FixedGunRange;
                 t.Reset(at,tick,false);
                 threats.Add(t);
             }
@@ -97,7 +97,7 @@ namespace Siltline
                     var b=buildings[i];
                     if (b.BuiltBy==0 || b.BuiltBy==own.Side || b.Collapsed || b.Model!="Outpost") continue;
                     int observed=reports.OccupiedAt(b.Center);
-                    if (observed>=0) Note(-1-i,b.Center,observed,false,true);
+                    if (observed>=0) Note(-1-i,b.Center,observed,null);
                 }
             }
             for (int i=threats.Count-1;i>=0;i--)
@@ -140,23 +140,14 @@ namespace Siltline
                     float angle=b*(360f/Bearings)*Mathf.Deg2Rad;
                     var dir=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
                     float clear=t.Clear[b]<0 ? 0 : t.Clear[b];
-                    int ring=0;
-                    while (ring<rings.Length && rings[ring]<=clear) ring++;
-                    if (ring<rings.Length)
+                    float ring=Mathf.Min(clear==0 ? 30 : clear+20,t.Reach);
+                    --budget;
+                    if (map.ClearView(t.At,eye,own.Size.Clamp(t.At+dir*ring),1.4f,Planning))
                     {
-                        --budget;
-                        if (map.ClearView(t.At,eye,own.Size.Clamp(t.At+dir*rings[ring]),1.4f,Planning))
-                        {
-                            t.Clear[b]=rings[ring];
-                            if (ring+1<rings.Length) continue;
-                        }
-                        else
-                        {
-                            // Blocked at this ring: it sees about halfway out from the last.
-                            float inner=ring==0 ? 0 : rings[ring-1];
-                            t.Clear[b]=(inner+rings[ring])*.5f;
-                        }
+                        t.Clear[b]=ring;
+                        if (ring<t.Reach) continue;
                     }
+                    else t.Clear[b]=(clear+ring)*.5f;
                     t.Surveyed++;
                 }
                 surveyTurn=(surveyTurn+n)%threats.Count;

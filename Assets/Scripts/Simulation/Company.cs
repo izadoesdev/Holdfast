@@ -124,6 +124,9 @@ namespace Siltline
         internal bool DirectArmor => Armored(Family) && !Battery(Family);
         internal bool MountedGun => Family is Role.Warden or Role.AFV;
         internal bool ArmoredSupply => Cargo>0 && DirectArmor;
+        // The primary weapon before taking a post. Shared chassis variants have the same reach.
+        internal float DirectRange => DirectArmor ? VehicleLibrary.For(this,Faction.Union).Gun.Range :
+            Family==Role.AntiArmor ? Person.AntiArmorRange : Person.RangeAgainstInfantry(Family);
         public static int Durability(Role role) => VehicleLibrary.Durability(role);
         public float Eye => Human ? 1.59f : 2.24f;
 

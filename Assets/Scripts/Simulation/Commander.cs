@@ -664,8 +664,8 @@ namespace Siltline
             foreach (var c in reportedContacts.Values)
             {
                 int age=tick-c.At;
-                bool heavy=Profile.Armored(c.Shape);
-                if (heavy || c.Shape==Role.Guard) Note(c.Key,c.Position,c.At,heavy,false);
+                bool heavy=c.Stats.DirectArmor;
+                if (heavy || c.Shape==Role.Guard) Note(c.Key,c.Position,c.At,c.Stats);
                 if (heavy) ++sawArmor;
                 if (age>=300 || threat is Sighting t && (c.At<t.At || c.At==t.At && c.Key>=t.Key)) continue;
                 foreach (var site in own.Sites)

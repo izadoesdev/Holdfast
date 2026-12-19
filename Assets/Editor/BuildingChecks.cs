@@ -616,7 +616,7 @@ namespace Siltline.Editor
             }
             var along=Vector2.Perpendicular(normal);
             if (Vector2.Dot(along,p.Aperture-house.Center)>0) along=-along;
-            var edge=p.Aperture+normal*74+along*31;
+            var edge=p.Aperture+(normal*74+along*31).normalized*(p.Range+.2f);
             Require(Choose(near+normal*60)<0 && Choose(edge,false)<0,"pointless move or changed automatic watch");
             map.AddSmoke(Vector2.Lerp(p.Aperture,edge,.9f).World(0),tick);
             map.AdvanceSmoke(tick+70);
@@ -661,7 +661,7 @@ namespace Siltline.Editor
             var normal=house.Facing(old);
             var along=Vector2.Perpendicular(normal);
             if (Vector2.Dot(along,p.Aperture-house.Center)>0) along=-along;
-            var edge=p.Aperture+normal*74+along*31;
+            var edge=p.Aperture+(normal*74+along*31).normalized*(p.Range+.2f);
             int Shift()
             {
                 tick+=60;
@@ -697,7 +697,7 @@ namespace Siltline.Editor
             Arrive(next);
             Require(house.Holders[old]==null,"old window remained reserved");
 
-            var back=p.Aperture+normal*74-along*31;
+            var back=p.Aperture+(normal*74-along*31).normalized*(p.Range+.2f);
             int Response(Vector2 point) => house.Response(p,map,(point,team.Stats,-normal,-1));
             Require(Response(back)==old,"shorter return to the original window missed");
             map.BlockSite(Vector2.Lerp(house.Port(old),back,.05f),.2f,2);
@@ -907,7 +907,7 @@ namespace Siltline.Editor
             var road=house.Port(escort.Post)+normal*40;
             var ifv=game.StageCheck(1,Role.IFV,road).Leader;
             ifv.NextRound=int.MaxValue;
-            Require(!house.Faces(p.Post,road) && house.Response(p,game.Map,(road+normal*60,ifv.Team.Stats,ifv.Facing,-1))<0,
+            Require(!house.Faces(p.Post,road) && house.Response(p,game.Map,(road+normal*(p.Range-30),ifv.Team.Stats,ifv.Facing,-1))<0,
                 "launcher abandoned the other wall for a distant IFV already under watch");
             p.Facing=(ifv.Position-p.Position).normalized;
             p.NextCheck=game.Ticks+1;
@@ -919,7 +919,7 @@ namespace Siltline.Editor
             // Same wall, just beyond reach from this sash and within reach from the next.
             var along=Vector2.Perpendicular(normal);
             if (Vector2.Dot(along,p.Aperture-house.Center)>0) along=-along;
-            var edge=p.Aperture+normal*69+along*30;
+            var edge=p.Aperture+(normal*69+along*30).normalized*(p.Range+.2f);
             int closer=house.Response(p,game.Map,(edge,ifv.Team.Stats,ifv.Facing,-1));
             Require(house.Faces(p.Post,edge) && (edge-p.Aperture).sqrMagnitude>p.RangeSquared &&
                 closer>=0 && (edge-house.Window(closer)).sqrMagnitude<=p.RangeSquared,
@@ -1011,7 +1011,7 @@ namespace Siltline.Editor
                     game.DirectFire(new() {game.Groups[p.Team.Id]},truck.Key,false,out _)==null,"missing escort designation");
                 return truck;
             }
-            Mark(100);
+            Mark(p.Range+10);
             for (int i=0;i<22;i++) game.Tick();
             Require(p.AtPost && p.Post==post && p.Target==null,"left the watch for an out-of-range truck");
             var near=Mark(65);

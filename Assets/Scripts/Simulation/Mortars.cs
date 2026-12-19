@@ -434,6 +434,10 @@ namespace Siltline
         static Vector2 ScreenPoint(Vector2 at,Vector2 bearing,int left,int count) =>
             at+Vector2.Perpendicular(bearing)*((count+1)*.5f-left)*6;
 
+        // Keep the plotted sweep intact. Only individual round error grows
+        // with range, with a residual laying error even on the shortest mission.
+        internal static float BatterySpread(float at320,float range) => at320*(.5f+range/640);
+
         void Battery(Section s,ref bool reportsReady)
         {
             if (s.Safe || s.Isolated || s.Party>=0) return;
@@ -495,11 +499,12 @@ namespace Siltline
                 float across=s.Role==Role.Branik ? (slot switch { 0=>-3,1=>1,2=>-1,_=>3 })*pattern.x/8 :
                     ((lane+.5f)/half-.5f)*pattern.x;
                 float along=(slot<half ? -1 : 1)*pattern.y/4;
-                landing=aim+Vector2.Perpendicular(bearing)*(across+Gauss()*1.5f)+bearing*(along+Gauss()*1.5f);
+                float scatter=BatterySpread(1.5f,line.magnitude);
+                landing=aim+Vector2.Perpendicular(bearing)*(across+Gauss()*scatter)+bearing*(along+Gauss()*scatter);
             }
             else
             {
-                float spread=mission.Adjusted>0 ? (s.Role==Role.Sokol ? 2.6f : 4) : 7;
+                float spread=BatterySpread(mission.Adjusted>0 ? (s.Role==Role.Sokol ? 2.6f : 4) : 7,line.magnitude);
                 landing=aim+bearing*(spread*Gauss())+Vector2.Perpendicular(bearing)*(.65f*spread*Gauss());
             }
             landing=Map.Size.Clamp(landing);

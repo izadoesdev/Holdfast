@@ -1512,7 +1512,15 @@ namespace Siltline.Editor
                 Require(seen==visible && acquired==selected,
                     $"{role} at {gap} m: observed {seen}, selected {acquired}");
             }
-            CheckReach(Role.Sniper,180,true,true);
+            CheckReach(Role.Line,Person.RifleRange-5,true,true);
+            CheckReach(Role.Guard,Person.GunRange-5,true,true);
+            CheckReach(Role.Sniper,Person.SniperRange-5,true,true);
+            foreach (var role in new[]{Role.AFV,Role.Warden,Role.IFV,Role.Tank})
+            {
+                float reach=Profile.Roster[(int)role].DirectRange;
+                CheckReach(role,reach-5,true,true);
+                CheckReach(role,reach+7,true,false);
+            }
             CheckReach(Role.Sniper,205,true,false);
             CheckReach(Role.Sniper,235,false,false);
             CheckReach(Role.Line,180,false,false);

@@ -129,12 +129,16 @@ namespace Siltline.Editor
                 return hits;
             }
             int adjacent=Hits(.5f), near=Hits(5), moving=Hits(5,true), medium=Hits(30), distant=Hits(65);
+            int first=Hits(200/Person.FootScale), second=Hits(300/Person.FootScale), limit=Hits(Person.RifleRange);
+            Check(first>trials*.12f && first<trials*.22f && second>trials*.06f && second<trials*.14f &&
+                medium>first && first>second && second>limit && limit>0,
+                $"aimed rifle hits of {trials}: 50m {first}, 75m {second}, limit {limit}");
             line.SuppressionOrdered=true;
             int suppressed=Hits(5);
             Check(suppressed>0 && suppressed<near/2,"suppression should reduce hits without guaranteeing immunity");
             Check(adjacent>near && near>trials/2 && near<trials*9/10 && near>moving && moving>trials/3 &&
                 moving>medium && medium>distant && distant>0 && reversed==0,$"pose draws {adjacent}, {near}, {moving}, {medium}, {distant}, reversed {reversed}");
-            return $"line hits of {trials} adjacent {adjacent}, near {near}, moving {moving}, 30 {medium}, 65 {distant}, reversed {reversed}";
+            return $"line hits of {trials} adjacent {adjacent}, near {near}, moving {moving}, 30 {medium}, 65 {distant}, 50 {first}, 75 {second}, {Person.RifleRange} {limit}, reversed {reversed}";
         }
 
         static string CloseResponses(Vale flat,Vector2 at)
@@ -853,7 +857,7 @@ namespace Siltline.Editor
             actor.Facing=Vector2.up;
             team.RunOrder=team.LastOrder;
             // Beyond the partner’s rifle range so the contact survives the run.
-            game.StageCheck(-1,Role.Hauler,at+Vector2.up*98);
+            game.StageCheck(-1,Role.Hauler,at+Vector2.up*(Person.RifleRange+18));
             for (int i=0;i<20;i++) game.Tick();
             Check(actor.Target!=null && actor.Position.y>at.y+1 && actor.FireUntil==0,
                 "run order stopped for a shot or ignored the contact");

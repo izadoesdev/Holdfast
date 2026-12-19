@@ -9,6 +9,9 @@ namespace Siltline
     // calls from its own garrison or sightings by the other side.
     public sealed class Structure
     {
+        internal bool GunPost(int post) => post>=0 &&
+            (Model=="MGNest" || Model=="Bunker" && post==1 && Service==null);
+
         public const int Fortified = 2, Price = 60;
         public readonly int Id;
         internal int BuiltBy;

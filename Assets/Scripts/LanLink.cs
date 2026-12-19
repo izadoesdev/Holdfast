@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Peers must agree on scout dives, impact damage and replacement timing.
-        internal const uint Protocol = 0x534C0048;
+        // Peers must agree on weapon reach, shot dispersion and threat surveys.
+        internal const uint Protocol = 0x534C0049;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

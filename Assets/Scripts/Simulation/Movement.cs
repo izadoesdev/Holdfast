@@ -359,7 +359,7 @@ namespace Siltline
         }
 
         // Look through short bends before committing to a narrow bridge.
-        float LookAhead => vehicle?.Sight ?? Person.NormalSight;
+        float LookAhead => vehicle?.Team.Vehicle?.RoadSight ?? Person.NormalSight;
         bool Crosses(RoadUser wreck) => vehicle!=null ? vehicle.Crosses(wreck) : truck.Crosses(wreck);
 
         internal void WatchRoad(Routes roads,int tick)

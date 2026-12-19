@@ -407,7 +407,7 @@ namespace Siltline
                 // The dangerous stretch is between the gun's reach and the launcher's,
                 // even when the midpoint of a reinforcement march is far outside both.
                 var mid=vehicle==null ? Vector2.Lerp(from,at,.5f) :
-                    Vector2.MoveTowards(at,from,vehicle.Reach-Person.AntiArmorRange);
+                    Vector2.MoveTowards(at,from,Mathf.Max(0,vehicle.Reach-Person.AntiArmorRange));
                 float score=-(Danger(at)+Danger(mid))*25-Mathf.Abs(angle)*.12f;
                 if (wide) score-=Vector2.Distance(at,center)*.2f;
                 if (score+60<=best) continue;
@@ -551,8 +551,8 @@ namespace Siltline
             if (!p.CanReport || p.Ammo<=0 || p.Pinned || p.EnRoute || p.At<0 ||
                 tick-p.At is <0 or >=CommandPost.Expiry || p.Duty is Duty.Working or Duty.Carrying or Duty.Assisting or Duty.Evacuated)
                 return false;
-            if (!crew.Stats.Human) return crew.Stats.DirectArmor;
-            float reach=Person.RangeAgainstInfantry(crew.Stats.Member(slot).Family,gunner);
+            float reach=crew.Stats.Human ? Person.RangeAgainstInfantry(crew.Stats.Member(slot).Family,gunner) :
+                crew.Stats.DirectRange;
             return reach>0 && distanceSquared<=reach*reach;
         }
 
@@ -571,7 +571,7 @@ namespace Siltline
                 else if (p.Building!=room.Id || p.Position!=point) continue;
                 if (!CurrentPost(room,window,p.At)) continue;
                 float distance=target.HasValue ? (target.Value-room.Window(window)).sqrMagnitude : 0;
-                if (CanCover(crew,slot,tick,distance,p.Post>=0 && room.Model=="MGNest")) return true;
+                if (CanCover(crew,slot,tick,distance,room.GunPost(p.Post))) return true;
             }
             return false;
         }

@@ -17,7 +17,9 @@ namespace Siltline
         public readonly VehicleGun Gun;
         public bool Tracked => PivotRate>0;
         public float TargetSize => Gun?.TargetSize ?? .9f;
-        public float Sight => Gun==null ? Person.NormalSight : VehicleLibrary.Optics;
+        // Spotting and the driver's obstacle horizon are independent.
+        public float Sight => Gun==null ? Person.NormalSight : Gun.Range+15;
+        internal float RoadSight => Gun==null ? Person.NormalSight : 145;
         public string RunningGear => Tracked ? "Tracks" : "Tyres";
         internal VehiclePlates Plates { get; private set; }
         internal void LoadPlates()
@@ -143,7 +145,7 @@ namespace Siltline
 
         internal VehicleGun(float traverse,int settle,float accuracy,float movementPenalty,
             float size=.9f,float elevation=26,float recoil=.145f,float recovery=.24f,int burst=3,int interval=5,
-            int reload=0,int spread=0,int capacity=180,float range=VehicleLibrary.ArmorRange)
+            int reload=0,int spread=0,int capacity=180,float range=VehicleLibrary.AutocannonRange)
         {
             Range=range;
             Traverse=traverse;
@@ -228,7 +230,8 @@ namespace Siltline
         public const int ReaperStrikeSeconds=3, ReaperPrice=750;
         public const float ReaperRadius=240;
 
-        public const float ArmorRange=110, Optics=145;
+        // Vehicle engagements use a tenth of the reference distances on this district.
+        public const float ArmorRange=3000/10f, AutocannonRange=2000/10f, MountedRange=1800/10f;
         public const float TrackThrust=1.55f, TrackBrake=2.35f, WheelThrust=2.25f, WheelBrake=3.25f;
         public const float RackRate=117, CornerAcceleration=2.6f;
         public const float TruckThrust=2.55f, ConvoySpeed=6.77f;
@@ -253,12 +256,12 @@ namespace Siltline
 
         // Accuracy is the base probability before range, target, movement and crew modifiers.
         static readonly VehicleGun cannon=new(Reference("Tank").SlewDegreesPerSecond.Value,8,.90f,.35f,1,
-            elevation:16,recoil:.49f,recovery:.56f,burst:1,interval:0,reload:120,spread:40,capacity:24);
+            elevation:16,recoil:.49f,recovery:.56f,burst:1,interval:0,reload:120,spread:40,capacity:24,range:ArmorRange);
         static readonly VehicleGun autocannon=new(Reference("IFV").SlewDegreesPerSecond.Value,5,.36f,.30f,elevation:35,recoil:.26f);
         static readonly VehicleGun pintle=new(Reference("Warden").SlewDegreesPerSecond.Value,4,.24f,.55f,
-            elevation:38,recoil:.024f,recovery:.09f,burst:6,interval:2,capacity:240,range:95);
+            elevation:38,recoil:.024f,recovery:.09f,burst:6,interval:2,capacity:240,range:MountedRange);
         static readonly VehicleGun station=new(90,4,.27f,.36f,.78f,
-            elevation:41,recoil:.029f,recovery:.09f,burst:8,interval:2,capacity:300,range:105);
+            elevation:41,recoil:.029f,recovery:.09f,burst:8,interval:2,capacity:300,range:MountedRange);
 
         static VehicleSpec Tank(string name,float idle,float full,string engine) =>
             new(name,4.6f,default,cannon,idle,full,1.49f,40,23,engine:engine);

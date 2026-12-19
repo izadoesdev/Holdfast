@@ -68,7 +68,7 @@ namespace Siltline
     public readonly struct Shot
     {
         // One simulation clock for the travelling effect, sound and impact.
-        internal const int MaxFlight=14, RetentionTicks=MaxFlight+10;
+        internal const int MaxFlight=26, RetentionTicks=MaxFlight+10;
         internal readonly int FlightTicks;
         internal int LandingTick => Tick+FlightTicks;
         internal float Flight => FlightTicks*Skirmish.Step;
@@ -143,8 +143,9 @@ namespace Siltline
         static int Duration(Weapon weapon,float span) => weapon switch
         {
             Weapon.Launcher => Mathf.Clamp(Mathf.RoundToInt(4+span*.15f),5,MaxFlight),
-            Weapon.Cannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.075f),3,9),
-            Weapon.Autocannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.036f),2,5),
+            Weapon.Cannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.075f),3,MaxFlight),
+            Weapon.Autocannon => Mathf.Clamp(Mathf.RoundToInt(2+span*.036f),2,MaxFlight),
+            Weapon.MountedGun => Mathf.Clamp(Mathf.RoundToInt(1+span*.03f),1,MaxFlight),
             _ => Mathf.Clamp(Mathf.RoundToInt(1+span*.03f),1,3)
         };
 
@@ -765,25 +766,29 @@ namespace Siltline
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
         internal const float NormalSight=130, SniperSight=220, ScoutRestraint=45;
-        public float Sight => MemberRole==Role.Sniper ? SniperSight : Team.Vehicle!=null ? Team.Vehicle.Sight :
-            Team.Role is Role.Scout or Role.Sniper ? 170 : NormalSight;
-        // The longest shot each will take. Hits fall off steeply with distance
-        // (see Shoot), so fire beyond close range mostly keeps heads down.
-        internal const float AntiArmorRange=75, SniperRange=190, ArmorRange=VehicleLibrary.ArmorRange;
+        public float Sight => Team.Vehicle!=null ? Team.Vehicle.Sight : Gunner ? FixedGunRange :
+            MemberRole==Role.Sniper ? SniperSight : Team.Role is Role.Scout or Role.Sniper ? 170 :
+            MemberRole==Role.Guard ? GunRange+10 : NormalSight;
+
+        // Infantry point targets use four reference metres per district metre.
+        // The launcher can attempt a longer shot than its effective distance.
+        internal const float FootScale=4, RifleRange=500/FootScale, GunRange=600/FootScale,
+            FixedGunRange=800/FootScale, SniperRange=800/FootScale,
+            AntiArmorEffective=300/FootScale, AntiArmorRange=500/FootScale;
         public float Range => Profile.Armored(MemberRole) ? Team.Vehicle.Gun?.Range ?? 0 :
             Launcher ? AntiArmorRange : RangeAgainstInfantry(MemberRole,Gunner);
 
         // A reported infantry slot can cover a lane only with its own direct weapon.
         internal static float RangeAgainstInfantry(Role member,bool gunner=false)
         {
-            float range=member switch
+            if (gunner && member!=Role.AntiArmor) return FixedGunRange;
+            return member switch
             {
-                Role.Line => 80, Role.Scout => 95, Role.Guard => 100,
-                Role.Sniper => SniperRange, Role.Specialist => 70,
+                Role.Line or Role.Scout or Role.Specialist => RifleRange, Role.Guard => GunRange,
+                Role.Sniper => SniperRange,
                 // Support crews carry rifles to defend themselves close in.
                 Role.Medic or Role.Mortar or Role.Drone => 40, _ => 0
             };
-            return gunner && range>0 ? range+14 : range;
         }
         internal float RangeSquared
         {
@@ -800,6 +805,15 @@ namespace Siltline
         int steadyTicks, pauseUntil, moveUntil, fallBackAt;
         const int KneelTicks=12;
         internal float GuardFocus => Mathf.Lerp(.26f,.62f,(steadyTicks-6*BurstInterval)/50f);
+        internal int BurstRound => Feed.Fired;
+
+        // Smooth fit to the PEO Soldier stressed-fire estimates at 200, 300 and
+        // 600 reference metres. An aimed first shot, before movement and cover.
+        internal static float RifleChance(float distance)
+        {
+            float ratio=distance*(FootScale/96);
+            return .03f+.79f/(1+ratio*ratio);
+        }
         bool MovingAway(int tick) => Walking && (Team.RunOrder==LastOrder || Withdrawing(tick));
 
         // Keep the route intact. Walking members take a short turn at rest,
@@ -2055,13 +2069,14 @@ namespace Siltline
             var gun=p.Team.Vehicle?.Gun;
             float accuracy=launcher ? .84f : gun.Accuracy;
             float size=enemy.Team.Vehicle?.TargetSize ?? .55f;
-            float range=distance/p.Range;
+            float range=distance/(launcher ? Person.AntiArmorEffective : gun.Range);
             float motion=launcher ? p.MovementAccuracy() :
                 1-gun.MovementPenalty*Mathf.Clamp01(p.Velocity.magnitude/p.Team.Speed);
             // Vehicles don't accumulate suppression. A recent hit briefly disrupts aim.
             float pressure=!launcher && p.DamageTick>=0 && Ticks-p.DamageTick<40 ? .85f : 1-.6f*p.Strain;
             float skill=1+Mathf.Min(p.Experience,80)*.002f;
-            return Mathf.Min(.95f,accuracy*size*skill*motion*pressure/(1+.9f*range*range));
+            // A smaller silhouette also loses more angular width as the range opens.
+            return Mathf.Min(.95f,accuracy*size*skill*motion*pressure/(1+.9f*range*range/(size*size)));
         }
 
         Vector3 DirectPoint(Person p)
@@ -2148,7 +2163,7 @@ namespace Siltline
             bool launcher=p.Launcher;
             bool guard=p.MemberRole==Role.Guard || p.Gunner;
             bool sniper=p.MemberRole==Role.Sniper && !p.Gunner;
-            bool scout=sniper || p.Team.Role==Role.Scout;
+            bool scout=sniper || !guard && p.Team.Role==Role.Scout;
             float pauseRoll=Roll();
             var mode=FireMode.Measured;
             bool mounted=p.Team.Stats.MountedGun;
@@ -2170,26 +2185,16 @@ namespace Siltline
             if (heavy || launcher) chance=VehicleEngagementChance(p,enemy,distance);
             else
             {
-                bool foot=enemy.Team.Stats.Human;
-                float half=sniper ? (foot?80:70) : scout ? 40 : 26;
-                if (foot && p.MemberRole==Role.Line && !guard)
-                    half+=6*Mathf.Clamp01((p.Range-distance)/(p.Range*.5f));
-                chance=sniper && foot ? .52f : scout ? .28f : guard ? .055f : .116f;
-                chance/=1+distance*distance/(half*half);
-                chance*=.88f+Mathf.Min(p.Experience,80)*.005f;
                 float movement=p.MovementAccuracy();
-                chance*=movement*(1-.78f*p.Strain);
-                // At close zoom a clear contact should be decisive, even during
-                // movement. Blend into the existing distant balance before cover.
-                if (enemy.Team.Stats.Human && distance<4*Look.Close)
+                float scale=sniper ? .42f : scout ? .8f : 1;
+                chance=Person.RifleChance(distance*scale);
+                if (guard) chance*=p.GuardFocus;
+                chance*=movement*(1-.78f*p.Strain)*(.88f+Mathf.Min(p.Experience,80)*.005f);
+                // At arm's length the target fills the sight even during a short rush.
+                if (distance<2*Look.Close)
                 {
-                    float ratio=distance/Look.Close;
-                    float close=Mathf.SmoothStep(1,0,ratio*.25f)/(1+ratio*ratio);
-                    float steady=Mathf.Clamp01(movement);
-                    // The long opening burst gives a gunner more chances.
-                    // Recover the sustained bonus only after holding the same contact.
-                    float clear=(guard ? p.GuardFocus : .82f)*(.66f+.34f*steady)*(1-.62f*p.Strain);
-                    chance=Mathf.Lerp(chance,clear,close);
+                    float clear=(guard ? p.GuardFocus : .82f)*(.66f+.34f*Mathf.Clamp01(movement))*(1-.62f*p.Strain);
+                    chance=Mathf.SmoothStep(clear,chance,distance/(2*Look.Close));
                 }
             }
             bool atWindow=enemy.AtPost;
@@ -2204,10 +2209,17 @@ namespace Siltline
             }
             else if (enemy.Team.Stats.Human && enemy.Sheltered && Person.Screens(Map,enemy.Position,p.Aperture)) chance*=.32f;
             if (enemy.Stance==Stance.Prone) chance*=.51f;
-            if (enemy.Velocity.sqrMagnitude>.25f || enemy.DiveUntil>Ticks) chance*=.8f;
-            // The order trades accuracy for pressure but never grants immunity.
+            if (enemy.DiveUntil>Ticks) chance*=.8f;
+            else if (enemy.Velocity.sqrMagnitude>.25f && distance>0)
+            {
+                // Running across the sight is harder to follow than closing straight in.
+                float crossing=Mathf.Abs(Vector2.Dot(enemy.Velocity,Vector2.Perpendicular(enemy.Aperture-p.Aperture)))/distance;
+                chance*=1-.35f*Mathf.Clamp01(crossing/4);
+            }
             if (mode==FireMode.Dump) chance*=p.PersonalFeed.Accuracy;
-            bool hit=Roll()<chance*(suppressing ? .2f : 1);
+            else if ((!heavy || mounted) && !launcher && p.BurstRound>1)
+                chance/=1+(p.BurstRound-1)*(guard || mounted ? .18f : .55f);
+            bool hit=Roll()<Mathf.Min(.95f,chance*(suppressing ? .2f : 1));
             var start=DirectPoint(p);
             var impact=DirectPoint(enemy);
             var origin=start.Ground();
@@ -2234,8 +2246,8 @@ namespace Siltline
             if (hit && !enemy.Team.Stats.Human) impact=HullPoint(Map,enemy,muzzle,impact);
             if (!hit)
             {
-                // Misses spread wider the further the shot.
-                float spread=Mathf.Min(.7f*span,atWindow ? 2 : 4.7f+distance*.05f);
+                // Scale the miss cloud with the same sight picture as the shot.
+                float spread=Mathf.Min(.7f*span,atWindow ? 2 : 4.7f+distance*(sniper ? .021f : scout ? .04f : .05f));
                 if (mounted && !atWindow)
                 {
                     float motion=Mathf.Clamp01(p.Velocity.magnitude/p.Team.Speed);

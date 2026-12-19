@@ -7,8 +7,7 @@ namespace Siltline
     {
         // At a post of a gun pit, or the gun slot of a bunker: crewing the
         // emplaced machine gun rather than firing a rifle from a window.
-        internal bool OnGun => AtPost && Building != null &&
-            (Building.Model == "MGNest" || Building.Model == "Bunker" && Post == 1 && Building.Service == null);
+        internal bool OnGun => AtPost && Building?.GunPost(Post)==true;
     }
 
     // Friendly outposts order their own teams through production. Other works
