@@ -481,10 +481,10 @@ namespace Siltline
             {
                 // Branik leaves gaps between pairs. Katyusha sweeps back across the far row.
                 int slot=s.VolleySpent, half=count/2;
-                int lane=s.Role==Role.Katyusha ? (slot<half ? slot : count-1-slot) :
-                    slot switch { 0=>0,1=>2,2=>1,_=>3 };
                 var pattern=RocketPattern(s.Role);
-                float across=((lane+.5f)/half-.5f)*pattern.x;
+                int lane=slot<half ? slot : count-1-slot;
+                float across=s.Role==Role.Branik ? (slot switch { 0=>-3,1=>1,2=>-1,_=>3 })*pattern.x/8 :
+                    ((lane+.5f)/half-.5f)*pattern.x;
                 float along=(slot<half ? -1 : 1)*pattern.y/4;
                 landing=aim+Vector2.Perpendicular(bearing)*(across+Gauss()*1.5f)+bearing*(along+Gauss()*1.5f);
             }
@@ -865,7 +865,8 @@ namespace Siltline
                     var record=Desk(team.Side).Units[team.Id];
                     var assigned=team.SendingMission(record) ? team.OrderedPoint : team.Mission?.Target ?? team.PendingAssignment;
                     if (!assigned.HasValue) continue;
-                    float separation=Mathf.Max(30,PatternRadius(s.Role)+PatternRadius(team.Role));
+                    float separation=s.Role==Role.Katyusha || team.Role==Role.Katyusha ?
+                        PatternRadius(s.Role)+PatternRadius(team.Role) : 30;
                     if (DistanceSquared(assigned.Value,c.position)<separation*separation) { taken=true; break; }
                 }
                 if (taken) continue;

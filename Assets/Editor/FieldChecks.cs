@@ -4104,6 +4104,12 @@ namespace Siltline.Editor
                     {
                         Require(shot.Smoke==smoke && shot.Launch && !shot.Adjusting,role+" wrong payload");
                         if (first<0) first=game.Ticks;
+                        if (role==Role.Branik)
+                        {
+                            float lane=fired switch { 0=>-12,1=>4,2=>-4,_=>12 };
+                            Require(Mathf.Abs(shot.Landing.Ground().y-target.y-lane)<8,
+                                "Rocket pair left the marked road crossing");
+                        }
                         if (role==Role.Katyusha)
                         {
                             var hit=shot.Landing.Ground()-target;
