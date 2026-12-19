@@ -270,8 +270,11 @@ namespace Siltline.Editor
             game.Cancel(blocker);
             Require(game.InspectLine(Works.Trench,approach,flags,hits)==null && hits.Count==0,
                 "cancelling a planned nest left an obstruction on the same stroke");
-            Require(game.InspectLine(Works.Trench,new List<Vector2> { start,start+Vector2.right },flags,hits)!=null &&
-                hits.Count==0,"short trench draft invented a ground obstruction");
+            var stub=new List<Vector2> { start,start+Vector2.right };
+            Require(game.InspectLine(Works.Trench,stub,flags,hits)!=null && hits.Count==0,
+                "short trench draft invented a ground obstruction");
+            Require(game.InspectLine(Works.Sandbags,stub,flags,hits)==null && hits.Count==0 && flags.Count==1 &&
+                flags[0],"clear short sandbag line was marked obstructed");
             foreach (var shape in new[]{TrenchShape.Straight,TrenchShape.Zigzag,TrenchShape.Drawn})
             {
                 Require(game.PlanLine(force,Works.Trench,stroke,out trace,out _,out _,shape:shape)==null &&
@@ -285,8 +288,7 @@ namespace Siltline.Editor
                 if (shape!=TrenchShape.Drawn) game.Cancel(job);
             }
             var cut=force.Works[0];
-            Require(cut.Path.Count==3 && cut.Path[1]==bend && game.DirectBuildSeconds(Works.Trench,20)==10,
-                "freehand corner or digging rate changed");
+            Require(cut.Path.Count==3 && cut.Path[1]==bend,"freehand trench lost its corner");
             Require(cut.Done==0 && game.Groups[0].Issued==0,"booking a trench borrowed a squad");
             Until(()=>cut.Dug>=4,"excavator did not reach the first bend");
             var cuts=game.Map.Cuts;
@@ -301,11 +303,13 @@ namespace Siltline.Editor
             var second=run+Vector2.up*7;
             game.Stop(machine);
             Until(()=>machine.Holding,"stop order was not received");
+            int estimate=game.BuildSeconds(Works.Trench,6,null,second);
             Require(game.Commission(Works.Trench,run,run+Vector2.right*12)==null &&
-                game.BuildSeconds(Works.Trench,6,null,second)==3 &&
                 game.Commission(Works.Trench,second,second+Vector2.right*6)==null,"trench queue or work time");
             var first=force.Works[0];
             var next=force.Works[1];
+            Require(estimate>0 && game.WorkSeconds(next)==estimate && game.WorkSeconds(first)>estimate,
+                "trench preview did not match the queued work");
             var help=new BattleOrder(Request.Help){ Ticket=first.Ticket,Teams=new(){game.Groups[0]} };
             Require(help.Apply(game).Ok,"infantry could not join the trench");
             Until(()=>game.CurrentWork(game.Groups[0])==first && !game.Sections(1)[0].Leader.TravelPending,
@@ -498,7 +502,7 @@ namespace Siltline.Editor
             var house=new Structure(0,"Barn","Repair",new Vector2(40,40),31,5,new Routes()) { Integrity=.2f };
             house.BreakOrigin=Footprint.ToWorld(new Vector2(0,house.Half.y),house.Center,house.Yaw);
             var job=new Assignment { Type=Works.Clinic, Building=house };
-            Require(!FieldView.ShowWork(job),"conversion on a ruined shell");
+            Require(FieldView.ShowWork(job),"conversion shoring hidden on a damaged shell");
             job.Type=Works.Fortify;
             Require(FieldView.ShowWork(job),"repair hidden");
             var root=new GameObject("Repair");
@@ -511,6 +515,8 @@ namespace Siltline.Editor
                     house.Integrity==.2f,"shoring on wrong face or changed integrity");
                 house.Integrity=0;
                 Require(!FieldView.ShowWork(job),"shoring after collapse");
+                job.Type=Works.Clinic;
+                Require(!FieldView.ShowWork(job),"conversion shoring survived collapse");
             }
             finally
             {

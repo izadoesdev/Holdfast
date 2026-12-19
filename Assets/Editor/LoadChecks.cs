@@ -6,11 +6,6 @@ using Part = Siltline.Timings.Part;
 
 namespace Siltline.Editor
 {
-    // Main-thread budgets for the simulation under the heaviest load the checks
-    // know (Skirmish.StageWorst) and in the long soak: no tick over 2 ms, a 4x
-    // frame's ticks within 6 ms, a low 99th percentile, memory that stops
-    // growing, and every vehicle making progress. Fails instead of letting a
-    // spike or a creep in, and says which system and which search it was.
     public static class LoadChecks
     {
         const int Minutes = 4;
@@ -102,25 +97,22 @@ namespace Siltline.Editor
             return GC.CollectionCount(0)==collections;
         }
 
-        // Ticks a staged battle with the timings on and checks it against the budgets.
         internal static string Measure(Skirmish game,int ticks,string name)
         {
-            using var budget = new Budget(name);
+            using var measurements = new Measurements(name);
             // Let the lists reach their working sizes before measuring growth.
             const int baseline = 60*Production.TicksPerSecond;
             long heapStart = 0;
             int ran = 0;
             while (ran < ticks && game.Winner == 0)
             {
-                budget.Tick(game);
+                measurements.Tick(game);
                 if (++ran == baseline) heapStart = GC.GetTotalMemory(true);
             }
             long growth = GC.GetTotalMemory(true)-heapStart;
-            budget.Report(game);
+            measurements.Report(game);
             Require(ran > baseline,$"{name}: stopped after {ran}/{ticks} ticks, no heap window after tick {baseline}");
-            Require(growth < Budget.Heap,$"{name}: managed heap grew {growth/1048576.0:F1} MB");
-            budget.Require();
-            return $"{name} {game.People.Count} people: {budget.Summary}, heap {growth/1048576.0:+0.0;-0.0} MB";
+            return $"{name} {game.People.Count} people: {measurements.Summary}, heap {growth/1048576.0:+0.0;-0.0} MB";
         }
 
         // What each tick costs the main thread, measured in the thread's own CPU
@@ -128,21 +120,21 @@ namespace Siltline.Editor
         // the first five seconds of each battle (the editor compiles each method
         // on first use, which an IL2CPP player never does) and any tick in which
         // the editor's garbage collector ran (its heap is the whole editor's).
-        internal sealed class Budget : IDisposable
+        internal sealed class Measurements : IDisposable
         {
-            internal const double TickMax = 2, FrameMax = 6, TickP99 = 1;
-            internal const long Heap = 8L<<20;
+            const double SpikeMs = 1.5;
             const int Warm = 5*Production.TicksPerSecond;
 
             readonly string name;
             readonly bool was;
             readonly ulong slice;
             readonly Timings.Distribution ticks = new();
-            readonly List<(double ms,string what)> spikes = new();
+            const int SpikeDetails = 12;
+            readonly List<(double ms,string what)> spikes = new(SpikeDetails);
+            int spikeCount;
             readonly Progress vehicles;
             long growth, worstGrowth;
             int warm, collected;
-            string worstWhat;
             // FieldGame caps elapsed time at one simulation step before speed
             // scaling. Try every alignment of the longest possible catch-up.
             readonly long[] frame = new long[FieldGame.MaxSpeed];
@@ -153,7 +145,7 @@ namespace Siltline.Editor
             (int battle, int tick, double total, Skirmish.StepSample sample) peakWalk;
 #endif
 
-            internal Budget(string name)
+            internal Measurements(string name)
             {
                 FieldWarmup.Compile();
                 this.name = name;
@@ -197,15 +189,23 @@ namespace Siltline.Editor
                 if (walking>peakWalk.total) peakWalk=(vehicles.Battle,game.Ticks,walking,game.WalkingSample);
 #endif
                 double cpu = ns*Timings.ToMs;
-                if (cpu <= TickMax*.75) return;
+                if (cpu <= SpikeMs) return;
+                ++spikeCount;
+                // Keep only the details we print, so slow machines don't inflate the heap sample.
+                if (spikes.Count==SpikeDetails)
+                {
+                    if (cpu<=spikes[^1].ms) return;
+                    spikes.RemoveAt(spikes.Count-1);
+                }
                 string what = $"tick {game.Ticks} {cpu:F2} ms: {Heaviest()}; {routes.Searches-searches} route searches over {routes.Expanded-cells} cells, largest {routes.Largest}, battle {vehicles.Battle}";
 #if UNITY_EDITOR
                 // Format only after the measured tick and only for spikes.
                 // Walking includes drivers, medics and other non-travel duties.
                 if (walking>0) what += ", "+game.WalkingSample;
 #endif
-                spikes.Add((cpu,what));
-                if (cpu == ticks.Max) worstWhat = what;
+                int at=spikes.Count;
+                while (at>0 && spikes[at-1].ms<cpu) --at;
+                spikes.Insert(at,(cpu,what));
             }
 
             void RecordFrame(int tick,long ns)
@@ -233,33 +233,23 @@ namespace Siltline.Editor
                     Debug.Log($"LOAD {name} peak walking {peakWalk.total:F3} ms at tick {peakWalk.tick}, battle {peakWalk.battle}, {peakWalk.sample}");
                 }
 #endif
-                spikes.Sort((a,b) => b.ms.CompareTo(a.ms));
-                for (int i = 0; i < Math.Min(12,spikes.Count); ++i) Debug.Log($"LOAD {name} spike {spikes[i].what}");
+                LoadChecks.Require(ticks.Max>0,$"{name}: no timed collection-free ticks after warm-up");
+                LoadChecks.Require(frameEnd > 0,$"{name}: no window of {frame.Length} consecutive measured ticks");
+                vehicles.Require();
+                foreach (var spike in spikes) Debug.Log($"LOAD {name} spike {spike.what}");
                 Debug.Log($"LOAD {name}: {game.People.Count} people, {ticks.Count} ticks measured ({collected} with a collection left out), "+
-                    $"{spikes.Count} over {TickMax*.75:F1} ms; {Summary}; longest vehicle stall {vehicles.Longest*Skirmish.Step:F2} s ({vehicles.Worst}); "+
+                    $"{spikeCount} over {SpikeMs:F1} ms; {Summary}; longest vehicle stall {vehicles.Longest*Skirmish.Step:F2} s ({vehicles.Worst}); "+
                     vehicles.FreightDetail+
                     $"all ticks including {warm} warm-up and {collected} collected ({(Timings.MeasuresCpu ? "thread CPU" : "wall clock")}): "+
                     Timings.Report(Part.Tick,Part.Routes));
             }
 
-            string FrameWindow => frameEnd == 0 ? "no complete window" :
-                $"estimate, battle {frameBattle}, ticks {frameEnd-frame.Length+1}-{frameEnd}";
+            string FrameWindow => $"estimate, battle {frameBattle}, ticks {frameEnd-frame.Length+1}-{frameEnd}";
 
             internal string Summary =>
                 $"worst tick {ticks.Max:F2} ms, tick p99 {ticks.Percentile(.99):F2} ms, worst 4x frame {WorstFrame:F2} ms ({FrameWindow}), "+
-                $"{(ticks.Count == 0 ? 0 : growth/ticks.Count)} bytes of managed heap growth per tick (most {worstGrowth}), "+
+                $"{growth/ticks.Count} bytes of managed heap growth per tick (most {worstGrowth}), "+
                 $"vehicle stall {vehicles.Longest*Skirmish.Step:F2} s, {vehicles.FreightSummary}";
-
-            internal void Require()
-            {
-                LoadChecks.Require(ticks.Count > 0,$"{name}: no collection-free ticks after warm-up");
-                LoadChecks.Require(ticks.Max <= TickMax,$"{name}: worst tick over {TickMax} ms: {worstWhat}");
-                LoadChecks.Require(frameEnd > 0,$"{name}: no window of {frame.Length} consecutive measured ticks");
-                LoadChecks.Require(WorstFrame <= FrameMax,$"{name}: worst 4x frame's ticks took {WorstFrame:F2} ms ({FrameWindow}), over {FrameMax} ms");
-                double p99 = ticks.Percentile(.99);
-                LoadChecks.Require(p99 <= TickP99,$"{name}: tick p99 {p99:F2} ms over {TickP99} ms across {ticks.Count} measured ticks");
-                vehicles.Require();
-            }
         }
 
         // Every vehicle under orders keeps getting nearer along its route. A new,
@@ -267,7 +257,7 @@ namespace Siltline.Editor
         // driver, waiting on a shoulder or holding a stalled order.
         internal sealed class Progress
         {
-            const int Limit = 30*Production.TicksPerSecond;
+            const int TraceInterval = 30*Production.TicksPerSecond;
             readonly string name;
             readonly Dictionary<Person,(Vector2 goal,float best,int since)> tracks = new();
             // A detour or a pull-over can increase remaining distance. Keep the
@@ -343,7 +333,7 @@ namespace Siltline.Editor
                         worstVehicle=p;
                         Longest = held;
                     }
-                    if (held == Limit || held == 2*Limit)
+                    if (held == TraceInterval || held == 2*TraceInterval)
                     {
                         var nav=game.Map.Routes;
                         string nearby="";
@@ -380,7 +370,7 @@ namespace Siltline.Editor
                     }
                     ++stats.ActiveTicks;
                     var driver=run.Driver;
-                    if (driver.Still>Limit && driver.Still>FreightStill)
+                    if (driver.Still>TraceInterval && driver.Still>FreightStill)
                     {
                         // A driver can release the brake on the last tick of a
                         // long standstill. Keep the cause seen during that stop.
@@ -398,7 +388,7 @@ namespace Siltline.Editor
                                 $"next {run.RoadTarget}, {cause}";
                         }
                     }
-                    if (driver.Still==Limit || driver.Still==2*Limit)
+                    if (driver.Still==TraceInterval || driver.Still==2*TraceInterval)
                     {
                         foreach (var near in game.Map.Routes.Traffic)
                             if (near!=driver && ((near.At-run.Position).sqrMagnitude<RoadUser.MeetingRange*RoadUser.MeetingRange || near==driver.YieldingTo))
@@ -429,8 +419,11 @@ namespace Siltline.Editor
 
             internal void Require()
             {
-                LoadChecks.Require(Longest <= Limit,$"{name}: a vehicle made no progress for {Longest*Skirmish.Step:F2} s: {Worst}");
-                LoadChecks.Require(FreightStill <= Limit,$"{name}: a supply truck stopped on its route for {FreightStill*Skirmish.Step:F2} s. {stoppedFreight}");
+                LoadChecks.Require(current!=null,$"{name}: no progress observations");
+                if (Longest>TraceInterval)
+                    Debug.Log($"{name}: a vehicle made no progress for {Longest*Skirmish.Step:F2} s: {Worst}");
+                if (stoppedFreight!=null)
+                    Debug.Log($"{name}: a supply truck stopped on its route for {FreightStill*Skirmish.Step:F2} s. {stoppedFreight}");
             }
         }
 

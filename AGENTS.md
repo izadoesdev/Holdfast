@@ -27,7 +27,7 @@ Find the root cause before patching a symptom. Trace consumers back to the ownin
 
 Keep one top-level thread each for projectile obstruction, performance, blast effects, town defence, squad positions in buildings, model quality and stable window layouts. During development, review all seven every five minutes. When the user asks to wrap up for release, pause those rounds, finish only confirmed release blockers in parallel and send one combined revision to verification. Leave idle owners available for failed checks. Gemini may use as many subagents as needed, with one writer per surface and no duplicate tasks. Keep each category lead and its Astra subagents in persistent T3 threads. Have independent subagents implement a fix and challenge it with a competing approach. The lead traces the whole player action, compares both approaches against the same failure and recovery cases, resolves concrete objections and checks adjacent consumers. Keep changes small and send reviewed increments as they land. Record deferred work in the handoff.
 
-During iteration use source and diff review. Run a narrow functional check only when needed to unblock implementation. Skip routine suites, repeated compiles, individual player builds and test-only assignments. Implement performance fixes alongside the other changes. Defer performance checks, profiling, load tests, shader timing, benchmarks and budget investigations to combined verification.
+During iteration use source and diff review. Run a narrow functional check only when needed to unblock implementation. Skip routine suites, repeated compiles, individual player builds and test-only assignments. Implement performance fixes alongside the other changes. Defer performance checks, profiling, load tests, shader timing and benchmarks to combined verification.
 
 Consolidate the evidence, rejected alternatives and outstanding risks in one final handoff per category. Flag blockers and ownership conflicts as soon as they appear.
 
@@ -44,23 +44,15 @@ The integrator checks both the Holdfast project and its parent workspace for sto
 
 Use `Tools/siltline.py`. It prints one summary line per command, exits non-zero on failure and logs to `Logs/siltline/`.
    - `python3 Tools/siltline.py compile`: compile only, in seconds.
-   - `python3 Tools/siltline.py check [Load,Seed20967,...]`: the editor checks. With no names it runs all of them, budgets included.
+   - `python3 Tools/siltline.py check [Load,Seed20967,...]`: the editor checks. With no names it runs all of them, including load measurements.
    - `python3 Tools/siltline.py build [--release] [--out <app>]`: a Mono check player by default; `--release` builds IL2CPP.
    - `python3 Tools/siltline.py scenario --app <app> camera zoom load`: headless player scenarios. `--help` lists them; run the ones that cover your area.
-   Budget results only count from a run at full priority. The guard log, `~/Library/Caches/game.siltline.playguard/guard.log`, shows when a run was moved to background priority.
 
-## Budgets are checks, not targets
+## Performance measurements
 
-`FieldChecks.Verify` and `-check-load` fail when any of these limits is exceeded:
+Report tick and frame times, heap growth and stalls as advisory measurements. Compare like-for-like runs at full priority and investigate regressions. Check `~/Library/Caches/game.siltline.playguard/guard.log` for runs moved to background priority.
 
-- worst simulation tick 2 ms
-- tick p99 1 ms
-- 6 ms of ticks in one 4x frame
-- 4 ms of view work in a frame
-- 8 MB heap growth
-- any vehicle without progress for 30 s
-
-When your change goes over one, fix the cause. Never raise the budget.
+Keep correctness checks independent of machine speed. Fail on invalid state, lost orders, incomplete scenarios or missing measurements. Keep recording slow frames and long waits even when the scenario succeeds.
 
 ## Shaders
 

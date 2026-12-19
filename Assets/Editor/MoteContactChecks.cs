@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Siltline.Editor
 {
@@ -21,6 +22,12 @@ namespace Siltline.Editor
                 var points=new List<FieldEffects.TintVertex>();
                 var clouds=new List<FieldEffects.CloudVertex>();
                 var glow=new Color(3,.2f,.1f,.75f);
+                void Fill(int count)
+                {
+                    points.Clear();
+                    for (int i=0;i<count;i++) points.Add(new(new Vector3(i%2,(i>>1)%2,count),glow));
+                    FieldEffects.Upload(mesh,points,indices);
+                }
                 FieldEffects.Upload(mesh,points,indices);
                 FieldEffects.Upload(smoke,clouds,indices);
                 Check(mesh.vertexCount==8192 && smoke.vertexCount==8192 &&
@@ -29,13 +36,10 @@ namespace Siltline.Editor
                 // then repopulate on the opposite side of the field.
                 foreach (int count in new[]{0,4,512,516,8192,8196,12288,32772,60000,4,0,0,8})
                 {
-                    points.Clear();
-                    for (int i=0;i<count;i++)
-                        points.Add(new(new Vector3(i%2,(i>>1)%2,count),glow));
                     int capacity=mesh.vertexCount;
-                    FieldEffects.Upload(mesh,points,indices);
+                    Fill(count);
                     Check((count<=capacity ? mesh.vertexCount==capacity : mesh.vertexCount>=Math.Min(capacity*2,60000)) &&
-                        mesh.vertexCount<=ushort.MaxValue && mesh.indexFormat==UnityEngine.Rendering.IndexFormat.UInt16 &&
+                        mesh.vertexCount<=ushort.MaxValue && mesh.indexFormat==IndexFormat.UInt16 &&
                         mesh.GetIndexCount(0)==count/4*6,"wrong effect buffer growth, index format or active draw range");
                     if (count==0) continue;
                     var tris=mesh.triangles;
@@ -48,6 +52,15 @@ namespace Siltline.Editor
                 smoke.GetUVs(0,uv);
                 Check(smoke.bounds==mesh.bounds && smoke.colors[0]==glow && uv[7]==new Vector4(1,0,4,.25f),
                     "smoke lost its position, tint, radius or phase");
+
+                // Once the mesh grows past 16-bit quads, reuse its wide indices even on quiet frames.
+                foreach (int count in new[]{65532,65536,4,0,8})
+                {
+                    Fill(count);
+                    Check(mesh.vertexCount>=count && mesh.GetIndexCount(0)==count/4*6 &&
+                        mesh.indexFormat==(count==65532 ? IndexFormat.UInt16 : IndexFormat.UInt32) &&
+                        (count==0 || mesh.triangles[^1]==count-1),"lost live quads or narrowed the effect index buffer");
+                }
             }
             finally { UnityEngine.Object.DestroyImmediate(mesh); UnityEngine.Object.DestroyImmediate(smoke); }
         }
@@ -148,10 +161,14 @@ namespace Siltline.Editor
             slots.Add(Vector3.left,16,house);
             Check(slots[7].tick==8 && slots[15].pieces==middle && middle[9].Flight.Hit==0 &&
                 first[0].Flight.Hit>0,"expiry retained a fragment or cleared a surviving collapse");
+            var live=new FieldEffects.TumblingPiece[slots.Count][];
+            for (int i=0;i<live.Length;i++) live[i]=slots[i].pieces;
             slots.Add(Vector3.up,17,house);
-            Check(slots.Count==16 && slots[0].tick==1 && slots[14].pieces==middle &&
-                slots[15].pieces==first && slots[15].front==front && first[0].Flight.Hit==0 && slots[15].origin==Vector3.up,
-                "eviction lost the newest collapse or reused an old flight");
+            Check(slots.Count==17 && slots[0].front==front && first[0].Flight.Hit>0 &&
+                slots[16].origin==Vector3.up && slots[16].pieces[0].Flight.Hit==0,
+                "a new collapse displaced live debris or inherited an old flight");
+            for (int i=0;i<live.Length;i++)
+                Check(slots[i].pieces==live[i] && slots[16].pieces!=live[i],"growth recycled a live flight buffer");
         }
 
         static void Excavation(Battlefield map,LandingSurface surface)

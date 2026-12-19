@@ -88,7 +88,9 @@ namespace Siltline.Editor
             order.Value=squad.Leader.Key;
             Require(!order.Apply(a).Ok && squad.ForcedTarget?.Key==ifv.Key,"friendly order replaced a valid target");
             a.Stop(unit);
-            Require(squad.ForcedTarget==null,"new order retained an old vehicle priority");
+            Require(squad.ForcedTarget?.Key==ifv.Key && squad.ForcedTarget?.Position==last && squad.Leader.Target==null,
+                "halt discarded priority or restored sight of a hidden target");
+            Require(auto.Apply(a).Ok && squad.ForcedTarget==null,"fire at will retained the vehicle priority");
         }
 
         static void Transport()

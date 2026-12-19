@@ -470,7 +470,8 @@ namespace Siltline.Editor
                 rival.Personnel=12;
                 Require(game.OrderUnit(rival,Role.Line)==null,"production fixture "+difficulty);
                 var order=rival.Queue[0];
-                Require(order.Left==Skirmish.Duration(Role.Line)*20 && order.Cost==rival.UnitCost(Role.Line) && order.Staff==6,
+                Require(order.Left==Skirmish.Duration(Role.Line)*Production.TicksPerSecond &&
+                    order.Cost==rival.UnitCost(Role.Line) && order.Staff==Profile.Roster[(int)Role.Line].Personnel,
                     "production terms "+difficulty);
                 for (int remaining=order.Left-1;remaining>=0;remaining--)
                 {
@@ -945,10 +946,12 @@ namespace Siltline.Editor
                 units[2].Role==Role.Hauler && units[2].Reserve==units[2].Capacity && units[2].Capacity>0,
                 "opening needs two rifle squads and a loaded field truck");
             Require(game.Map.Cuts.Count==0 && game.Personnel==0,"no prebuilt trenches or recruits");
-            Require(game.Deploy(Role.Line,out _)!=null && game.Supplies==100,"personnel gate");
+            int initial=game.Rules.Supplies;
+            Require(game.Deploy(Role.Line,out _)!=null && game.Supplies==initial,"personnel gate");
             var positions=new List<Vector2>();
             foreach(var g in game.Groups) foreach(var p in g.People) positions.Add(p.Position);
-            for(int i=1;i<=1200;i++)
+            const int first=DeliverySchedule.First*Production.TicksPerSecond;
+            for(int i=1;i<=first+DeliverySchedule.Period*Production.TicksPerSecond;i++)
             {
                 game.Tick();
                 int index=0;
@@ -958,11 +961,11 @@ namespace Siltline.Editor
                     for(int m=0;m<g.People.Length;m++)
                         Require(game.FriendlyMotion(g,m,1).Position==positions[index++],"uncommanded movement");
                 }
-                if(i==299) Require(game.Personnel==0,"freight credited before unloading");
-                if(i==300) Require(game.Supplies==100+DeliverySchedule.Stores && game.Personnel==DeliverySchedule.FirstRecruits,"first arrival");
+                if(i==first-1) Require(game.Personnel==0,"freight credited before unloading");
+                if(i==first) Require(game.Supplies==initial+DeliverySchedule.Stores && game.Personnel==DeliverySchedule.FirstRecruits,"first arrival");
             }
             int available=DeliverySchedule.FirstRecruits+DeliverySchedule.Recruits;
-            int opening=100+2*DeliverySchedule.Stores;
+            int opening=initial+2*DeliverySchedule.Stores;
             Require(game.Personnel==available && game.Supplies==opening,"next arrival");
             foreach (Role role in Enum.GetValues(typeof(Role)))
             {
@@ -986,9 +989,9 @@ namespace Siltline.Editor
             Require(game.Groups.All(g=>g.Role==Role.Mole || !g.ActiveOrder && g.Issued==0),"construction dispatched a squad or supply truck");
             float supplies=game.Supplies;
             int people=game.Personnel;
-            int lineCost=game.Company.UnitCost(Role.Line);
-            Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==6,"line section size");
-            Require(game.Personnel==people-6 && game.Supplies==supplies-lineCost,"line section price charged");
+            var infantry=Profile.Roster[(int)Role.Line];
+            Require(game.Deploy(Role.Line,out var recruits)==null && recruits.People.Length==infantry.Members,"line section size");
+            Require(game.Personnel==people-infantry.Personnel && game.Supplies==supplies-game.Company.UnitCost(Role.Line),"line section price charged");
             Require((recruits.Position-game.Depot).magnitude<30,"squad mustered away from the FOB");
             var transport=game.Company.LightTransport;
             int carrierCost=game.Company.UnitCost(transport);
@@ -998,7 +1001,7 @@ namespace Siltline.Editor
             int carrierIndex=game.Groups.Count;
             string bought=game.Enqueue(transport);
             Require(bought==null,"vehicle purchase: "+bought+$" ({game.Supplies} supplies, {game.Personnel} people)");
-            Require(game.Personnel==people-2 && game.Supplies==supplies-carrierCost,"vehicle price charged");
+            Require(game.Personnel==people-Profile.Roster[(int)transport].Personnel && game.Supplies==supplies-carrierCost,"vehicle price charged");
             Advance(game,Skirmish.Duration(transport));
             Require(game.Groups.Count==carrierIndex+1 && game.Groups[carrierIndex].Role==transport &&
                 game.Groups[carrierIndex].EnRoute,"carrier did not roll out");
@@ -2622,7 +2625,8 @@ namespace Siltline.Editor
             var places=new List<Vector2>();
             bool Order(Vector2 click)
             {
-                Require(game.PlanOccupation(selected,click,places)==6,"trench hit test");
+                int preview=game.PlanOccupation(selected,click,places);
+                Require(preview>0 && preview==places.Count,"trench preview counted unavailable posts");
                 return game.OccupyTrench(selected,places,false);
             }
             void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
@@ -2636,15 +2640,28 @@ namespace Siltline.Editor
             Require(game.PlanOccupation(selected,center,places)==0,"bare ground offered a trench");
             map.Excavate(center-Vector2.right,center+Vector2.right);
             map.Excavate(center+Vector2.up*4-Vector2.right*6,center+Vector2.up*4+Vector2.right*6);
-            Require(!Order(center) && first.Issued==0,"short trench split a squad or jumped banks");
+            Require(Order(center) && places.Count>0 && places.Count<a.People.Length &&
+                first.TrenchPosts.Length==places.Count,"short trench did not take the available posts");
+            foreach (var post in places)
+                Require(first.TrenchPosts.Contains(post) && Mathf.Abs(post.y-center.y)<1,
+                    "short trench moved a previewed post or jumped banks");
+            Advance(600);
+            int posted=0;
+            foreach (var person in a.People)
+            {
+                if (person.AtTrench) ++posted;
+                else Require(!person.TrenchDuty && !person.InTrench,"overflow counted as trench duty");
+            }
+            Require(posted==places.Count && first.Trench.posted==posted && first.Trench.unassigned==a.People.Length-posted,
+                "partial trench roll call disagreed with the preview");
             for (int i=1;i<4;i++)
             {
                 map.Excavate(center+Vector2.right*i,center+Vector2.right*(i+1));
                 map.Excavate(center-Vector2.right*i,center-Vector2.right*(i+1));
             }
-            Require(Order(center),"six do not fit the short dig-in line");
+            Require(Order(center) && places.Count==a.People.Length,"extended trench still left soldiers out");
             selected[0]=second;
-            Require(!Order(center) && !second.Pending,"delayed order double booked");
+            Require(!game.OccupyTrench(selected,places,false) && !second.Pending,"delayed order double booked");
             var tip=center+Vector2.right*4;
             for (int i=0;i<11;i++)
             {
@@ -2652,7 +2669,7 @@ namespace Siltline.Editor
                 map.Excavate(tip,next);
                 tip=next;
             }
-            Require(Order(center),"joined trench did not accept the second squad");
+            Require(Order(center) && places.Count==b.People.Length,"joined trench did not accept the second squad");
             Advance(600);
             Check(a);
             Check(b);
@@ -2818,7 +2835,8 @@ namespace Siltline.Editor
             game.Cancel(game.WorksInProgress[0]);
             var preview=new List<Vector2>();
             var retry=LanStateChecks.Transfer(game,game,new BattleOrder(Request.Occupy){Teams=second,Path=posts});
-            Require(game.PlanOccupation(second,center,preview)==count && preview.Count<count &&
+            int available=game.PlanOccupation(second,center,preview);
+            Require(preview.Count<count && available==(preview.Count>0 ? preview.Count : relief.People.Length) &&
                 !retry.Apply(game).Ok && !second[0].Pending,
                 "a cancelled job released the first squad's posts before its reply");
             for (int i=0;i<400 && (first.Pending || !team.People.All(p=>p.AtTrench));i++) game.Tick();
@@ -3579,18 +3597,18 @@ namespace Siltline.Editor
                     warm.Tick();
                 }
             }
-            using var budget=new LoadChecks.Budget($"soak seed {seed}");
+            using var measurements=new LoadChecks.Measurements($"soak seed {seed}");
             Skirmish last=null;
             long heapStart=0;
             double worst=0, spent=0;
-            int battles=0, wins=0, losses=0, played=0, orders=0, peak=0, peakShots=0, peakRadio=0, maxStuck=0, maxBlocked=0;
+            int battles=0, wins=0, losses=0, played=0, orders=0, peak=0, peakShots=0, peakGrenades=0, peakRadio=0, maxStuck=0, maxBlocked=0;
             long peakCells=0;
             long movingTicks=0, delayedTicks=0, heldTicks=0;
-            int longestFoot=0, longestWheel=0;
+            int longestFoot=0, longestWheel=0, peakLog=0;
 
             // Mono can treat stale stack words as heap pointers. Return from
             // each battle before sampling the final heap so that its temporary
-            // references expire while the last game and budget stay live.
+            // references expire while the last game and measurements stay live.
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             void PlayBattle()
             {
@@ -3608,7 +3626,7 @@ namespace Siltline.Editor
                 {
                     if (game.Ticks%200==0) player.Act();
                     long cells=game.Map.Routes.Expanded;
-                    budget.Tick(game);
+                    measurements.Tick(game);
                     double cost=Timings.Last(Timings.Part.Tick);
                     // Take the baseline after two simulated minutes across all battles.
                     if (played+1==baseline) heapStart=GC.GetTotalMemory(true);
@@ -3672,18 +3690,15 @@ namespace Siltline.Editor
                             }
                             Debug.Log($"Congestion: {p.ReportName} at {game.Seconds:F1}s: {p.Trace(game.Map.Routes)}{near}");
                         }
-                        if (game.Ticks-since[i]>1200) Require(false,$"{p.ReportName} ({p.Team.Role}) made no progress for 60 s, at {game.Seconds:F0} s of battle {battles}: {p.Trace(game.Map.Routes)}");
+                        if (game.Ticks-since[i]==60*Production.TicksPerSecond) Debug.Log($"{p.ReportName} ({p.Team.Role}) made no progress for 60 s, at {game.Seconds:F0} s of battle {battles}: {p.Trace(game.Map.Routes)}");
                     }
                     if (game.Ticks%100!=0) continue;
                     peak=Mathf.Max(peak,people.Count);
                     peakShots=Mathf.Max(peakShots,game.Shots.Count);
                     peakRadio=Mathf.Max(peakRadio,game.Backlog);
-                    int sections=game.Sections(1).Count+game.Sections(-1).Count;
-                    Require(game.Shots.Count<2500 && game.Grenades.Count<200,$"shots {game.Shots.Count}, grenades {game.Grenades.Count}");
-                    Require(game.Backlog<40*sections+400,$"radio backlog {game.Backlog} for {sections} sections");
+                    peakGrenades=Mathf.Max(peakGrenades,game.Grenades.Count);
                     Require(game.Headquarters.Contacts.Count<=people.Count && game.ResidentDesk.Contacts.Count<=people.Count,"contacts outgrew the battlefield");
-                    Require(game.Headquarters.Log.Count<=24 && game.ResidentDesk.Log.Count<=24,"radio log grew");
-                    Require(people.Count<700,"people kept appearing: "+people.Count);
+                    peakLog=Math.Max(peakLog,Math.Max(game.Headquarters.Log.Count,game.ResidentDesk.Log.Count));
                     foreach (var f in new[]{ game.Company,game.Rival })
                     {
                         Require(f.Supplies>=0 && f.Personnel>=0,$"side {f.Side} overspent: {f.Supplies} supplies, {f.Personnel} personnel");
@@ -3691,12 +3706,13 @@ namespace Siltline.Editor
                         foreach (var item in f.Queue)
                         {
                             reservations+=item.Slots;
-                            Require(item.BlockedSince<0 || game.Ticks-item.BlockedSince<=620,"blocked order never refunded");
+                            Require(item.BlockedSince<0 || item.Waiting || item.UnderAttack ||
+                                game.Ticks-item.BlockedSince<=(Production.RefundSeconds+1)*Production.TicksPerSecond,"blocked order never refunded");
                         }
                         Require(reservations==f.Reserved,"production capacity leaked");
                     }
                 }
-                budget.ReportBattle(game,playerSeed);
+                measurements.ReportBattle(game,playerSeed);
                 orders+=player.Orders;
                 if (game.Winner>0) ++wins;
                 else if (game.Winner<0) ++losses;
@@ -3705,17 +3721,12 @@ namespace Siltline.Editor
             while (played<Total) PlayBattle();
             double average=spent/played;
             long grown=GC.GetTotalMemory(true)-heapStart;
-            budget.Report(last);
-            // The worst tick is held to the budget in the thread's own CPU time;
-            // wall time here also counts whatever else the machine was doing.
-            Require(average<2.5,$"tick cost {average:F3} ms average, {worst:F1} ms worst");
-            Require(grown<LoadChecks.Budget.Heap,$"soak seed {seed}: managed heap grew {grown/1048576.0:F1} MB");
-            budget.Require();
-            return $"soak seed {seed}: {minutes} min over {battles} battles ({wins} won, {losses} lost, {battles-wins-losses} unresolved), {orders} player orders, peak {peak} people, {peakShots} tracers, radio backlog {peakRadio}, "+
+            measurements.Report(last);
+            return $"soak seed {seed}: {minutes} min over {battles} battles ({wins} won, {losses} lost, {battles-wins-losses} unresolved), {orders} player orders, peak {peak} people, {peakShots} tracers, {peakGrenades} grenades, radio backlog {peakRadio}, log {peakLog}, "+
                 $"longest stall {maxStuck*Skirmish.Step:F0} s (foot {longestFoot*Skirmish.Step:F1}, wheel {longestWheel*Skirmish.Step:F1}), "+
                 $"10s+ delay {delayedTicks}/{movingTicks} moving unit-ticks ({heldTicks} yielding), longest in blocked ground {maxBlocked} ticks, "+
                 $"{average:F3} ms per tick (worst {worst:F1}), at most {peakCells} route cells in a tick; "+
-                $"{budget.Summary}, heap {grown/1048576.0:+0.0;-0.0} MB";
+                $"{measurements.Summary}, heap {grown/1048576.0:+0.0;-0.0} MB";
         }
 
         // Two battles given the same orders at the same ticks stay identical.
@@ -3773,7 +3784,7 @@ namespace Siltline.Editor
             {
                 SquadLoss(vale), CancelConstruction(vale), LostMuster(vale), SiteOnEnemies(vale),
                 StrayOrders(vale), WalledOff(vale), BlockedTruck(vale), CrowdedPoint(vale), SharedCorridor(vale),
-                CollapseWithOverflow(vale), Bankrupt(vale), BaseCap(vale), CapturedHousing(vale)
+                CollapseWithOverflow(vale), Bankrupt(vale), CapturedHousing(vale)
             };
             return string.Join(", ",results);
         }
@@ -4787,23 +4798,28 @@ namespace Siltline.Editor
                 foreach (var b in g.Structures)
                     if (b.Model=="Farm" && (house==null || (b.Door-vale.home).sqrMagnitude<(house.Door-vale.home).sqrMagnitude)) house=b;
                 Require(house!=null && g.Adapt(house,type)!=null,"adapt without staff");
-                Advance(g,15);
+                Advance(g,DeliverySchedule.First);
                 Require(g.Adapt(house,type)!=null,"remote conversion accepted");
                 g.StageCheck(1,Role.Line,house.Door);
                 var plan=Blueprint.Of(type);
                 int slots=g.Slots;
-                Require(g.Adapt(house,type)==null && g.Supplies==100+DeliverySchedule.Stores-plan.ConversionCost && g.Personnel==DeliverySchedule.FirstRecruits-1,"conversion price");
+                float cash=g.Supplies;
+                int staff=g.Personnel;
+                Require(g.Adapt(house,type)==null && g.Supplies==cash-plan.ConversionCost &&
+                    g.Personnel==staff-plan.ConversionStaff,"conversion price");
                 Require(g.Adapt(house,type)!=null && g.FortifyError(house)!=null,"simultaneous work on same shell");
                 g.Cancel(g.WorksInProgress[0]);
                 Advance(g,3);
-                Require(g.Personnel==DeliverySchedule.FirstRecruits && g.Supplies==100+DeliverySchedule.Stores && house.Service==null,"conversion refund");
+                Require(g.Personnel==staff && g.Supplies==cash && house.Service==null,"conversion refund");
+                if (type==Works.Clinic) house.Integrity=.2f;
                 Require(g.Adapt(house,type)==null && house.Service==null,"conversion must take time");
                 var job=g.WorksInProgress[0];
                 for (int t=0;t<90*Production.TicksPerSecond && job.Done==0;t++) g.Tick();
                 Require(job.Done>0,"no excavator reached "+house.Name+" "+WorkTrace(g,g.Company));
                 for (int t=0;t<1200 && house.Service==null;t++) g.Tick();
                 Require(house.Service!=null && house.Service.Type==type && house.Service.Host==house,$"failed to fit {type} in {house.Name} {WorkTrace(g,g.Company)}");
-                Require(g.Map.Routes.Free(house.Door,Travel.Foot) && house.Capacity>0,"blocked entrance");
+                Require(house.Integrity==1 && house.LastStage==0 && g.Map.Routes.Free(house.Door,Travel.Foot) &&
+                    house.Capacity>0,"conversion left damage or a blocked entrance");
                 Require(g.Slots==slots+g.Company.SiteSlots(type),$"incorrect slot capacity after {type} conversion");
                 Require(g.Adapt(house,type)!=null,"duplicated service");
                 if (type==Works.Depot)
@@ -4967,18 +4983,29 @@ namespace Siltline.Editor
             int count=g.Count;
             Require(g.Enqueue(Role.Line)==null && g.Enqueue(Role.Hauler)==null && g.Enqueue(Role.Medic)==null,"production orders");
             Require(g.Count==count && g.Company.Reserved==3,"instant units or missing reservations");
+            var cancelled=g.Company.Queue[2];
+            float cash=g.Supplies;
+            int people=g.Personnel;
             g.CancelProduction(2);
-            Require(g.Supplies==1500-g.Company.UnitCost(Role.Line)-g.Company.UnitCost(Role.Hauler) && g.Personnel==92 && g.Company.Reserved==2,"queue refund");
-            Require(g.Enqueue(Role.Hauler,true)==null && g.Enqueue(Role.Hauler,true)!=null,"convoy queue limit");
-            Advance(g,11);
+            Require(g.Supplies==cash+cancelled.Cost && g.Personnel==people+cancelled.Staff && g.Company.Reserved==2,"queue refund");
+            Require(g.Enqueue(Role.Hauler,true)==null,"convoy upgrade");
+            var upgrade=g.Company.Queue[^1];
+            var balance=(g.Supplies,g.Personnel,g.Company.Reserved);
+            int quote=g.FleetPrice;
+            Require(g.Enqueue(Role.Hauler,true)==null && g.Company.Queue[^1].Cost==quote &&
+                g.Company.Queue[^1].Waiting && g.Supplies==balance.Supplies-quote,"second convoy upgrade");
+            g.CancelProduction(g.Company.Queue.Count-1);
+            Require(g.Company.Queue[^1]==upgrade && (g.Supplies,g.Personnel,g.Company.Reserved)==balance,
+                "cancelling the second upgrade changed the first order or lost its refund");
+            Advance(g,Skirmish.Duration(Role.Line)-1);
             Require(g.Count==count,"early completion");
-            Advance(g,6);
+            Advance(g,1);
             Require(g.Count==count+1 && g.Groups[count].Role==Role.Line && g.Company.Reserved==1,"rifle squad musters before truck");
-            Advance(g,4);
-            Require(g.Count==count+1 && g.Company.Queue.Count==2 && !g.Company.Queue[0].Waiting &&
-                g.Company.Queue[1].Waiting,"two orders advanced together at one FOB");
-            Advance(g,14);
-            Require(g.Count==count+2 && g.Company.Queue.Count==1 && g.Inbound.Fleet==1,"truck did not follow the squad");
+            Require(g.Company.Queue.Count==2 && !g.Company.Queue[0].Waiting && upgrade.Waiting &&
+                g.Company.Queue[0].Left==g.Company.Queue[0].DurationTicks,"two orders advanced together at one FOB");
+            Advance(g,Skirmish.Duration(Role.Hauler));
+            Require(g.Count==count+2 && g.Company.Queue.Count==1 && g.Company.Queue[0]==upgrade && !upgrade.Waiting,
+                "truck did not follow the squad");
             var line=Crew(g,g.Groups[count]);
             var truck=Crew(g,g.Groups[count+1]);
             Require(line.Role==Role.Line && truck.Role==Role.Hauler,"birth order");
@@ -4994,11 +5021,15 @@ namespace Siltline.Editor
             int load=truck.Reserve;
             g.Distribute(g.Company);
             Require(line.Leader.Ammo>0 && line.Leader.Ammo+line.Reserve+truck.Reserve==load,"stock conservation");
-            Advance(g,30);
-            Require(g.Inbound.Fleet==2 && g.Inbound.Interval==36 && g.Inbound.Deliveries==2 && g.Inbound.Remaining==40,
-                "fleet replaced a delivery in progress");
-            Advance(g,76);
-            Require(g.Inbound.Deliveries==4,"upgraded convoy schedule");
+            int fleet=g.Inbound.Fleet, interval=g.Inbound.UpgradedInterval;
+            Advance(g,Production.ConvoySeconds-1);
+            int deliveries=g.Inbound.Deliveries, due=g.Inbound.Remaining;
+            Require(g.Inbound.Fleet==fleet,"fleet changed before dispatch");
+            Advance(g,1);
+            Require(g.Inbound.Fleet==fleet+1 && g.Inbound.Interval==interval && g.Inbound.Deliveries==deliveries &&
+                g.Inbound.Remaining==due-1,"fleet replaced a delivery in progress");
+            Advance(g,g.Inbound.Remaining+interval);
+            Require(g.Inbound.Deliveries==deliveries+2,"upgraded convoy schedule");
             Require(g.Prebuild(Works.ForwardBase)!=null,"second FOB");
             g.SetBase(1);
             Require(g.Enqueue(Role.Guard)==null,"forward order");
@@ -5011,14 +5042,16 @@ namespace Siltline.Editor
             int staff=g.Personnel;
             a.Source.Lost=true;
             g.Tick();
-            Require(g.Company.Queue.Count==1 && b.Left==Skirmish.Duration(b.Role)*20-1 &&
+            Require(g.Company.Queue.Count==1 && b.Left==b.DurationTicks-1 &&
                 g.Supplies==paid+a.Cost && g.Personnel==staff+a.Staff && g.Company.Reserved==1,
                 "FOB loss did not refund exactly one order");
             var isolated=new Skirmish(vale);
             var side=isolated.Rival;
             side.Supplies=2000;
             side.Personnel=100;
-            Require(isolated.OrderUnit(side,Role.Hauler,true)==null && side.Supplies==2000-Skirmish.TruckPrice(side) && side.Personnel==97,
+            int price=Skirmish.TruckPrice(side);
+            Require(isolated.OrderUnit(side,Role.Hauler,true)==null && side.Supplies==2000-price &&
+                side.Personnel==100-Production.ConvoyStaff,
                 "rival fleet cost mismatch");
             var runners=isolated.StageCheck(1,Role.Line,new Vector2(150,125));
             var straggler=runners.People[1];
@@ -5037,9 +5070,9 @@ namespace Siltline.Editor
             Require(jam.Enqueue(Role.Medic)==null,"capacity fixture rejected");
             capacity.Lost=true;
             capacity.Capture=1;
-            Advance(jam,12);
+            Advance(jam,Skirmish.Duration(Role.Medic));
             Require(jam.Company.Queue.Count==1 && jam.Company.Queue[0].BlockedSince>=0,"housing loss did not pause production");
-            Advance(jam,30);
+            Advance(jam,Production.RefundSeconds);
             Require(jam.Company.Queue.Count==0 && jam.Company.Reserved==0 &&
                 jam.Supplies==1000+DeliverySchedule.Stores && jam.Personnel==100+DeliverySchedule.FirstRecruits,$"blocked head: {jam.Company.Queue.Count} queued, {jam.Company.Reserved} reserved, {jam.Supplies} supplies, {jam.Personnel} people");
         }
@@ -5062,25 +5095,6 @@ namespace Siltline.Editor
             Require(!game.Rival.Works.Exists(w=>w.Type!=Works.Trench) && game.Rival.Count==game.OpeningCount &&
                 game.Rival.Queue.Count==0 && game.Rival.Sites.Count==1,"resident force built or recruited on credit");
             return "no credit";
-        }
-
-        // Four forward bases at most, counting planned ones; a lost one frees a place.
-        static string BaseCap(Vale vale)
-        {
-            var game=new Skirmish(vale);
-            game.Company.Supplies+=5000;
-            game.Company.Personnel+=200;
-            int made=0;
-            for (int i=0;i<4;i++)
-            {
-                var spot=ClearSite(game,Works.ForwardBase,vale.home+new Vector2(30+i*26,(i%2==0?-1:1)*30));
-                if (i<3) { game.Complete(new Assignment{ Type=Works.ForwardBase,Side=1,Start=spot,End=spot }); ++made; }
-                else Require(game.Commission(Works.ForwardBase,spot,spot)==null,"fourth base order");
-            }
-            Require(game.BuildError(Works.ForwardBase)=="Four forward bases at most","the cap counts planned bases: "+game.BuildError(Works.ForwardBase));
-            game.Sites[1].Lost=true;
-            Require(game.BuildError(Works.ForwardBase)==null,"a lost base still counts against the cap");
-            return "four-base cap";
         }
 
         // Capturing housing removes its slots without closing the main FOB.

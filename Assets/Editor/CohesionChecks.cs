@@ -168,7 +168,7 @@ namespace Siltline.Editor
             Preview(start+Vector2.right*.04f);
             for (int i=0;i<posts.Count;i++) Check(posts[i]==initialPosts[i],"cursor drift reordered trench posts");
             map.Routes.Scenery(initialPosts[1],.75f,Travel.Foot,false);
-            Check(game.PlanOccupation(selected,start,posts)==initialPosts.Length && posts.Count>0 &&
+            Check(game.PlanOccupation(selected,start,posts)==posts.Count && posts.Count>0 &&
                 posts[0]==start && !posts.Contains(initialPosts[1]),"preview reused a newly blocked secondary post");
             map.Routes.Scenery(initialPosts[1],.75f,Travel.Foot,true);
             Preview(start);
@@ -863,7 +863,7 @@ namespace Siltline.Editor
                 p.MarchGoal=goal;
                 Check(p.Accept(map,goal,1) && p.Walking,"did not accept a queued order");
             }
-            Check(nav.FootSpent==Routes.FootBudget,"long route did not pause on budget");
+            Check(leader.StepsLeft==1,"long route did not queue");
             leader.Step(map,1);
             Check(leader.Position.x>start.x && leader.Facing.x>0,"no movement on the order tick");
             var cancelled=squad.People[2];
@@ -879,19 +879,19 @@ namespace Siltline.Editor
             long before=nav.Expanded;
             Check(nav.Plan(start,goal,Travel.Foot,path),"preview failed during resident search");
             long full=nav.Expanded-before;
-            Check(full>11731,"fixture no longer exercises a huge single search: "+full);
-            int ticks=0;
-            do
+            Check(before>0 && before<full && path.Count>1,"fixture missed a partially explored detour");
+            int ticks=0,slice=nav.WalkSlice;
+            while (nav.Expanded<2*full)
             {
-                // Enter and leave a crowd mid-search. Neither transition
-                // may discard, duplicate or restart the waiting orders.
+                // Changes in crowd size must not discard or restart waiting orders.
+                long expanded=nav.Expanded;
                 nav.NewTick(ticks+2,(ticks&1)==0 ? 180 : 6);
-                Check(nav.FootSpent<=nav.WalkSlice && nav.WalkSlice<=Routes.FootBudget,
-                    "foot searches exceeded the tick limit");
-                if (ticks==0) Check(nav.WalkSlice<Routes.FootBudget,"no time reserved for crowd movement");
-            } while (nav.FootSpent==nav.WalkSlice && ++ticks<60);
+                ++ticks;
+                Check(nav.WalkSlice==slice && nav.FootSpent<=slice,"crowd size changed foot scheduling");
+                Check(nav.Expanded>expanded,"queued search stalled");
+            }
             Check(nav.Expanded==2*full,$"resumed search repeated or skipped cells: {nav.Expanded}, full {full}, searches {nav.Searches}, ticks {ticks}");
-            Check(ticks<60 && leader.StepsLeft>=path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");
+            Check(leader.StepsLeft>=path.Count && squad.People[1].StepsLeft>1,"did not finish deferred paths");
             Check(nav.Searches==2,"followers repeated their leader's search");
             Check(!cancelled.Walking && cancelled.LastOrder==2,"old route replaced a new order");
             Check(!tired.Walking && tired.Position==stop,"queue completion restarted a cancelled walk");

@@ -1770,8 +1770,9 @@ namespace Siltline.Editor
                 return FieldGame.StructureUnder(game.Map,new Ray(at-tangent*3,tangent),at+tangent*3,out _);
             }
             Require(Corner(6.8f)!=first && Corner(5.82f)==first,"pointer missed the rotated eave or hit the air above it");
-            game.Company.Personnel=1;
-            game.Company.Supplies=2*Structure.Price+Blueprint.Of(Works.Clinic).ConversionCost;
+            var plan=Blueprint.Of(Works.Clinic);
+            game.Company.Personnel=plan.ConversionStaff;
+            game.Company.Supplies=Structure.Price+plan.ConversionCost;
             Require(game.FortifyError(first)==Skirmish.OutsideArea && game.AdaptError(next,Works.Clinic)==Skirmish.OutsideArea,
                 "an unoccupied building was in range of a distant base");
             game.StageCheck(1,Role.Line,first.Door);
@@ -1782,7 +1783,8 @@ namespace Siltline.Editor
             var conversion=game.WorkAt(next.Center);
             var other=houses.Find(b=>b.Model=="Caravanserai");
             var rival=game.Rival;
-            rival.Personnel=1;
+            int depotStaff=Blueprint.Of(Works.Depot).ConversionStaff;
+            rival.Personnel=depotStaff;
             Require(other!=null,"missing caravanserai");
             // The two doorways face one another within close-contact distance.
             // Secure the caravanserai from the east road before applying damage.
@@ -1801,18 +1803,27 @@ namespace Siltline.Editor
                 Require(group.Role==Role.Mole || group.Issued==0,"construction commandeered "+group.Call);
             first.PendingDamage=next.PendingDamage=other.PendingDamage=.004f;
             game.Tick();
-            Require(game.WorkAt(next.Center)==null && game.Supplies==supplies+conversion.CancellationRefund &&
-                game.Personnel==1,"unsafe conversion kept its staff or refunded completed work");
+            Require(game.WorkAt(first.Center)?.Type==Works.Fortify && game.WorkAt(next.Center)==conversion &&
+                game.Personnel==0 && game.Supplies==supplies && rival.Works.Contains(partial) &&
+                rival.Supplies==balance,"damage dropped a live conversion or changed its charge");
+
+            game.Cancel(conversion);
+            Require(game.Supplies==supplies+conversion.CancellationRefund && game.Personnel==plan.ConversionStaff &&
+                game.Adapt(next,Works.Clinic)==null,"damaged clinic could not be repaired and adapted in one order");
+            var rebooked=game.WorkAt(next.Center);
+            Require(rebooked?.Type==Works.Clinic && rebooked.Paid==plan.ConversionCost && game.Personnel==0 &&
+                game.Supplies==supplies,
+                "repair and adaptation did not charge one order");
+
             balance+=partial.CancellationRefund;
-            Require(rival.Works.Count==0 && rival.Supplies==balance && rival.Personnel==1,
-                "rival conversion kept its staff or refunded completed work");
-            Require(game.WorkAt(first.Center)?.Type==Works.Fortify && game.AdaptError(next,Works.Clinic)!=null &&
-                game.Fortify(next)==null,"damage blocked repair or allowed conversion");
-            first.Integrity=first.PendingDamage=.002f;
+            other.Integrity=other.PendingDamage=first.Integrity=first.PendingDamage=.002f;
             game.Tick();
             Require(Corner(5.82f)!=first,"collapsed roof still intercepted the pointer");
-            Require(game.WorkAt(first.Center)==null && game.WorkAt(next.Center)?.Type==Works.Fortify &&
-                rival.Supplies==balance && game.Personnel==1,"collapse removed the wrong job or refunded twice");
+            Require(game.WorkAt(first.Center)==null && game.WorkAt(next.Center)==rebooked && game.Personnel==0 &&
+                rival.Works.Count==0 && rival.Supplies==balance && rival.Personnel==depotStaff,
+                "collapse removed the wrong job or refunded completed work");
+            game.Tick();
+            Require(rival.Supplies==balance && rival.Personnel==depotStaff,"collapsed conversion refunded twice");
 
             var house=houses[3];
             game.Complete(new Assignment { Type=Works.Relay, Side=-1, Building=house, Start=house.Center, Yaw=house.Yaw });

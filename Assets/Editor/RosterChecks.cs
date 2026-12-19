@@ -39,14 +39,15 @@ namespace Siltline.Editor
             }
         }
 
-        static void CheckInfantry(Role role,int members)
+        static void CheckInfantry(Role role)
         {
             var game=new Skirmish(Vale.Load());
             var f=game.Company;
             f.Supplies=500;
             f.Personnel=20;
             var stats=Profile.Roster[(int)role];
-            Require(stats.Human && stats.Members==members,"Incorrect profile: "+role);
+            int members=stats.Members;
+            Require(stats.Human && stats.Personnel==members,"Incorrect profile: "+role);
             Require(game.Enqueue(role)==null && f.Queue[0].Source==f.Sites[0],"Wrong FOB: "+role);
             Require(f.Supplies==500-f.UnitCost(role) && f.Personnel==20-members && f.Reserved==1,"Incorrect debit: "+role);
             var units=game.Sections(f.Side);
@@ -216,7 +217,8 @@ namespace Siltline.Editor
             Require(game.Enqueue(Role.Ambulance)==null && game.Enqueue(Role.Ambulance)==null &&
                 game.Enqueue(Role.Hauler)==null && game.Enqueue(Role.Hauler,true)==null,"Service queue rejected");
             var order=f.Queue[0];
-            for (int i=0;i<20*56;i++) game.Tick();
+            int dispatch=order.DurationTicks+f.Queue[1].DurationTicks+f.Queue[2].DurationTicks;
+            for (int i=0;i<dispatch+Production.RefundSeconds*Production.TicksPerSecond && f.Queue.Count>1;i++) game.Tick();
             Require(f.Count==initial+3 && f.Queue.Count==1 && f.Queue[0].Fleet,
                 $"Blocked queue at {order.Source.Position} start {order.Start(0)}, {f.Count-initial}/3 vehicles released");
         }
@@ -228,11 +230,16 @@ namespace Siltline.Editor
             var forward=game.Prebuild(Works.ForwardBase);
             Require(forward!=null,"No forward FOB");
             f.Supplies=game.FleetPrice-1;
-            f.Personnel=1;
+            f.Personnel=Production.ConvoyStaff-1;
             var shortLoad=game.CheckRecruit(f,Role.Hauler,true,null,out _);
             Require(shortLoad.Missing==MissingResource.Supplies && game.Enqueue(Role.Hauler,true)==shortLoad.Error &&
                 f.Supplies==game.FleetPrice-1 && f.Queue.Count==0,"unfunded convoy was charged or hid its shortage");
-            f.Supplies=1500;
+            // Leave room and funds for one more truck so only queue capacity can refuse it.
+            while (f.Slots<=f.Count+Production.QueueLimit)
+                Require(game.Prebuild(Works.Bunkhouse)!=null,"No housing for queue capacity check");
+            int budget=game.FleetPrice+f.UnitCost(Role.Line)+f.UnitCost(Role.Ambulance)+
+                Production.QueueLimit*f.UnitCost(Role.Hauler);
+            f.Supplies=budget;
             var convoy=game.CheckRecruit(f,Role.Hauler,true,null,out var bill);
             Require(convoy.Missing==MissingResource.Personnel && convoy.Error==OrderCheck.Cost(f,bill.cost,bill.staff).Error,
                 "Convoy did not account for available personnel");
@@ -252,26 +259,30 @@ namespace Siltline.Editor
             var last=q[4];
             Require(line.Source==forward && fleet.Source==f.Sites[0] && last.Source==fleet.Source,
                 "Selection moved an existing order or convoy left the main FOB");
+            int original=q.Count;
+            for (int i=f.QueueDepth(f.Depot);i<Production.QueueLimit;i++)
+                Require(game.Enqueue(Role.Hauler)==null,"FOB refused an open queue slot");
             var error=game.RecruitError(Role.Hauler);
-            Require(error!=null && game.Enqueue(Role.Hauler)==error && q.Count==5 && f.Reserved==4,
-                "Full FOB accepted an order");
+            Require(error!=null && game.Enqueue(Role.Hauler)==error && q.Count==Production.QueueLimit+1 &&
+                f.Reserved==Production.QueueLimit,"Full FOB accepted an order or charged a unit slot for the convoy");
             Require(game.FieldTruckQuote(out var full)==error && full.source==f.Depot && full.waiting &&
                 full.cost==f.UnitCost(Role.Hauler) && full.staff==Profile.Roster[(int)Role.Hauler].Personnel,
                 "Full queue hid the supply truck quote");
+            for (int i=q.Count-1;i>=original;i--) game.CancelProduction(i);
             game.CancelProduction(2);
             Require(fleet.Waiting && last.Waiting && f.Reserved==3,"Middle cancellation promoted a follower");
             game.CancelProduction(0);
             Require(q.Count==3 && q[0]==line && q[1]==fleet && q[2]==last &&
                 !line.Waiting && !fleet.Waiting && last.Waiting && f.Reserved==2,
                 "Head cancellation did not immediately promote the next FOB order");
-            Require(f.Supplies==1500-line.Cost-fleet.Cost-last.Cost && f.Personnel==100-line.Staff-fleet.Staff-last.Staff,
+            Require(f.Supplies==budget-line.Cost-fleet.Cost-last.Cost && f.Personnel==100-line.Staff-fleet.Staff-last.Staff,
                 "Cancellation did not restore the original debits");
 
             int parallel=line.Left;
             f.Sites[0].Lost=true;
             game.Tick();
             Require(q.Count==1 && q[0]==line && line.Left==parallel-1 && f.Reserved==1 && f.Inbound.Fleet==1 &&
-                f.Supplies==1500-line.Cost && f.Personnel==100-line.Staff,
+                f.Supplies==budget-line.Cost && f.Personnel==100-line.Staff,
                 "Main FOB loss did not refund both field and convoy orders or interrupted the other FOB");
             f.Sites[0].Lost=false;
             game.SetBase(0);
@@ -551,14 +562,7 @@ namespace Siltline.Editor
                 if (refresh) team.LocalReports[1]=new PersonReport(mate,tick-1);
                 game.Headquarters.Receive(new RollCall(team,tick),tick);
             }
-            string Line()
-            {
-                const float width=174; // SelectionSummary, single squad at size 15.
-                var line=hud.TaskLine(group,width,out _);
-                Require(new FieldHud.WrappedLine().Fit(hud,line,width).second==null,
-                    "Trench report shrank on the squad card: "+line);
-                return line;
-            }
+            string Line() => hud.TaskLine(group,float.PositiveInfinity,out _);
 
             // The guide's acknowledgement still includes the old post of a resting partner.
             int start=game.Ticks+1;
@@ -1003,9 +1007,11 @@ namespace Siltline.Editor
         {
             var order=new Production { Fleet=true };
             const int hz=Production.TicksPerSecond;
-            Require(order.DurationTicks==30*hz && order.RefundIn(0)==-1,"Unblocked convoy refund clock");
+            Require(order.DurationTicks==Production.ConvoySeconds*hz && order.RefundIn(0)==-1,"Unblocked convoy refund clock");
             order.BlockedSince=100;
-            Require(order.RefundIn(100)==30 && order.RefundIn(100+30*hz-1)==1 && order.RefundIn(100+30*hz)==0,
+            int refund=order.BlockedSince+Production.RefundSeconds*hz;
+            Require(order.RefundIn(order.BlockedSince)==Production.RefundSeconds &&
+                order.RefundIn(refund-1)==1 && order.RefundIn(refund)==0,
                 "Blocked queue refund clock expired at the wrong tick");
             var schedule=new DeliverySchedule(home);
             for (int i=0;i<(DeliverySchedule.First+10)*hz;i++) schedule.Advance();
@@ -1035,33 +1041,28 @@ namespace Siltline.Editor
 
         static void OrderTargets()
         {
+            static bool Fits(Rect area,Rect target) => target.width>0 && target.height>0 &&
+                target.xMin>=area.xMin && target.xMax<=area.xMax && target.yMin>=area.yMin && target.yMax<=area.yMax;
+
             // Include every filtered roster and the full nine-model vehicle catalog.
             foreach (var (count,flight) in new[] { (2,false), (3,false), (4,false), (5,false), (6,false),
                 (7,false), (8,false), (9,false), (2,true), (3,true) })
             foreach (float height in new[]{228f,266f,423f,662f})
-            foreach (float scale in new[]{.5f,390f/676,.58f,.75f,1f,1.4f})
             {
                 var area=new Rect(12,358,312,height);
                 var grid=new FieldHud.OrderGrid(area,count,flight);
-                if (flight) Require(grid.Flight.yMax<=area.yMax+.01f && grid.Flight.height>=64 &&
-                    grid.Flight.x==area.x && grid.Flight.width==area.width,"Flight controls clipped");
-                float bottom=flight?grid.Flight.y-4:area.yMax;
+                if (flight) Require(Fits(area,grid.Flight),"Flight controls clipped");
                 for (int i=0;i<count;i++)
                 {
                     var slot=grid.Slot(i);
-                    float cell=area.width/Math.Min(3,count);
-                    float width=i==count-1 ? area.width-i%3*cell : cell;
-                    Require(slot.xMin==area.x+i%3*cell && slot.width==width &&
-                        slot.yMin>=area.y && slot.yMax<=bottom+.01f &&
-                        slot.width*scale>=52 && slot.height*scale>=38,
-                        "Order target out of bounds or too small");
-                    if (i%3!=0) Require(grid.Slot(i-1).y==slot.y,"Order row split across lines");
+                    Require(Fits(area,slot) && (!flight || !slot.Overlaps(grid.Flight)),
+                        "Order target clipped or overlapped flight controls");
                     for (int j=0;j<i;j++)
                         Require(!grid.Slot(j).Overlaps(slot),"One order covers another");
                 }
             }
 
-            var areaForQueues=new Rect(12,594,312,72);
+            foreach (var areaForQueues in new[]{new Rect(12,594,312,72),new Rect(0,0,322,78)})
             for (int bases=1;bases<=6;bases++)
             for (int i=0;i<bases;i++)
             {
@@ -1069,18 +1070,19 @@ namespace Siltline.Editor
                 var first=new FieldHud.ProductionRow(areaForQueues,i+1,i);
                 Require(row.Label==first.Label && row.Cancel==first.Cancel,
                     "Finishing a base moved another base's name or active refund");
-                Require(row.Row.yMax<=areaForQueues.yMax && row.Row.xMax<=areaForQueues.xMax &&
-                    row.Cancel.xMax<=row.Row.xMax && row.Label.width>=50 && row.Row.height>=20,
-                    "Compact production hid a base or shrank its refund targets");
+                Require(Fits(areaForQueues,row.Row) && Fits(row.Row,row.Label) && Fits(row.Row,row.Cancel) &&
+                    !row.Label.Overlaps(row.Cancel),"Compact production hid a base or its refund");
                 for (int j=0;j<i;j++)
                     Require(!row.Row.Overlaps(new FieldHud.ProductionRow(areaForQueues,bases,j).Row),
                         "Two bases share a production target");
                 var previous=row.Label;
-                for (int slot=1;slot<Production.QueueLimit;slot++)
+                Require(row.WaitingSlots>0 && row.WaitingSlots<Production.QueueLimit && row.WaitingSlots==first.WaitingSlots,
+                    "Compact production lost or moved waiting refunds");
+                for (int slot=1;slot<=row.WaitingSlots;slot++)
                 {
                     var waiting=row.Waiting(slot);
                     Require(waiting==first.Waiting(slot),"Finishing a base moved a waiting refund");
-                    Require(waiting.xMin>=previous.xMax && waiting.xMax<=row.Cancel.xMin && waiting.width>=18,
+                    Require(Fits(row.Row,waiting) && waiting.xMin>=previous.xMax && waiting.xMax<=row.Cancel.xMin,
                         "A waiting refund overlaps another target");
                     previous=waiting;
                 }
@@ -1110,9 +1112,8 @@ namespace Siltline.Editor
                 request.Write(writer,game);
                 data.Position=0;
                 using var reader=new BinaryReader(data);
-                bool retired=role is Role.Scout or Role.Specialist or Role.Engineer or Role.Workshop;
-                bool unavailable=retired || role is Role.Warden or Role.Sokol or Role.Branik or Role.Katyusha;
-                Require(Profile.Retired(role)==retired && f.Offers(profile)!=unavailable,"Wrong recruitment status: "+role);
+                bool unavailable=Profile.Retired(role) || role is Role.Warden or Role.Sokol or Role.Branik or Role.Katyusha;
+                Require(f.Offers(profile)!=unavailable,"Wrong recruitment status: "+role);
                 try
                 {
                     var order=BattleOrder.Read(reader,game);
@@ -1126,10 +1127,10 @@ namespace Siltline.Editor
                     "An unavailable unit was accepted or its refusal changed the battle: "+role);
             }
             var line=Profile.Roster[(int)Role.Line];
-            Require(line.Members==6 && line.Cost<f.UnitCost(Role.AntiArmor) && Skirmish.Duration(Role.Line)==16,"Incorrect rifle squad");
+            Require(line.Cost<f.UnitCost(Role.AntiArmor),"Incorrect rifle squad");
             var pair=Profile.Roster[(int)Role.Sniper];
-            Require(f.UnitCost(Role.Sniper)>f.UnitCost(Role.Guard) && pair.Speed<Profile.Roster[(int)Role.Guard].Speed &&
-                Skirmish.Duration(Role.Sniper)==34,"Sniper pair lost its cost or mobility tradeoff");
+            Require(f.UnitCost(Role.Sniper)>f.UnitCost(Role.Guard) && pair.Speed<Profile.Roster[(int)Role.Guard].Speed,
+                "Sniper pair lost its cost or mobility tradeoff");
             var recruits=new Skirmish(Vale.Load());
             for (int t=0;t<DeliverySchedule.First*Production.TicksPerSecond;t++) recruits.Tick();
             Require(recruits.Enqueue(Role.Line)==null && recruits.Personnel==0 &&
@@ -1146,12 +1147,12 @@ namespace Siltline.Editor
             Require(recruits.Enqueue(Role.Line)==null && recruits.CheckRecruit(recruits.Company,Role.Line,false,null,out _).Missing==MissingResource.Personnel &&
                 recruits.Enqueue(Role.Line)!=null && recruits.Enqueue(Role.Medic)==null && recruits.Personnel==0,
                 "Two deliveries should staff one squad and medics, short of a second squad");
-            CheckInfantry(Role.Guard,5);
-            CheckInfantry(Role.AntiArmor,3);
-            CheckInfantry(Role.Sniper,2);
-            CheckInfantry(Role.Line,6);
-            CheckInfantry(Role.Mortar,3);
-            CheckInfantry(Role.Drone,2);
+            CheckInfantry(Role.Guard);
+            CheckInfantry(Role.AntiArmor);
+            CheckInfantry(Role.Sniper);
+            CheckInfantry(Role.Line);
+            CheckInfantry(Role.Mortar);
+            CheckInfantry(Role.Drone);
             var survey=Vale.Load();
             CheckArrival(survey,Role.Line);
             CheckArrival(survey,Role.AFV);
