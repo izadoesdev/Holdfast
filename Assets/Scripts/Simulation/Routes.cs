@@ -1339,8 +1339,12 @@ namespace Siltline
                     Timings.Lap(Timings.Part.RouteFinish,finishStart);
                     return true;
                 }
-                int x = here % Width, y = here / Width;
-                int baseCost=cells[here].Cost, prior=cells[here].Parent;
+                int y=here/Width, x=here-y*Width;
+                var current=cells[here];
+                int incoming=here-current.Parent;
+                // Every parent is one cell away. Resolve the incoming step once per expansion.
+                int vy=incoming>1 ? 1 : incoming < -1 ? -1 : 0;
+                int vx=incoming-vy*Width;
                 // A closed cardinal blocks both diagonals on that side too.
                 // Test each side once and keep the same row-major visit order.
                 int left=x>0 && (blocked[here-1]&mask)==0 ? -1 : 0;
@@ -1354,7 +1358,7 @@ namespace Siltline
                     int next = here + dx + dy * Width;
                     bool diagonal = dx != 0 && dy != 0;
                     if (diagonal && (blocked[next]&mask)!=0) continue;
-                    int g = baseCost + (diagonal ? 14 : 10);
+                    int g = current.Cost + (diagonal ? 14 : 10);
                     // Turn and wall penalties can only raise this lower bound.
                     bool known=cells.TryGet(next,out var node);
                     if (known && (node.Slot<0 || g>=node.Cost)) continue;
@@ -1364,11 +1368,11 @@ namespace Siltline
                         if (Tight(blocked,next,nx)) g+=7;
                         if ((blocked[next]&Ditch)!=0) g+=DitchCost;
                         if ((blocked[next]&Slope)!=0) g+=2;
-                        if (here!=first && next-here!=here-prior)
+                        if (here!=first && next-here!=incoming)
                         {
                             // A turn of 90 degrees or more needs room to brake
                             // and swing out. A diagonal correction often rolls.
-                            int dot=dx*(x-prior%Width)+dy*(y-prior/Width);
+                            int dot=dx*vx+dy*vy;
                             g+=dot>0 ? 4 : 12;
                         }
                         if (known && g>=node.Cost) continue;
@@ -1525,7 +1529,8 @@ namespace Siltline
         // Join never links across the edge of the map.
         readonly int[] neighbour;
 
-        int BlockOf(int cell) => cell/Width/Side*Across+cell%Width/Side;
+        int BlockOf(int cell) => BlockOf(cell%Width,cell/Width);
+        int BlockOf(int x,int y) => y/Side*Across+x/Side;
 
         // Most blocks have one piece. Put those first pieces side by side
         // so long routes read consecutive weights, links and search records.
@@ -1617,7 +1622,11 @@ namespace Siltline
             }
 
             internal int Node(int cell) => grid.Piece(grid.BlockOf(cell),part[cell]-1);
-            internal bool Open(int cell) => part[cell] != 0;
+            internal int OpenNode(int cell,int x,int y)
+            {
+                int slot=part[cell]-1;
+                return slot<0 ? -1 : grid.Piece(grid.BlockOf(x,y),slot);
+            }
             internal int Area(int cell) => part[cell] == 0 ? 0 : area[Node(cell)];
 
             internal void Refresh()
@@ -1851,6 +1860,12 @@ namespace Siltline
                         bits &= ~seen;
                         if (bits == 0) continue;
                         seen |= (ushort)bits;
+                        if (bits==1)
+                        {
+                            if (other==target) return;
+                            stack[top++]=other;
+                            continue;
+                        }
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
                             if ((bits & 1) != 0)
                             {
@@ -1993,9 +2008,11 @@ namespace Siltline
             }
 
             int guideStart, guideStop;
+            int cachedPiece, exitX, exitY, exitCost, exitWeight;
             public void BeginGuide(Pieces layer, int first, int target)
             {
                 guideLayer = layer;
+                cachedPiece=-1;
                 guide.Begin();
                 guideTarget = layer.Node(target);
                 guideStart = layer.Node(first);
@@ -2031,6 +2048,7 @@ namespace Siltline
                         int bits = layer.touch[node * 4 + dir];
                         if (bits == 0) continue;
                         int other = first+grid.neighbour[dir];
+                        if (bits==1) { GuideReach(other,node,cost,Side*10); continue; }
                         for (int j = 0; bits != 0; ++j, bits >>= 1)
                             if ((bits & 1) != 0) GuideReach(grid.Piece(other,j), node, cost, Side*10);
                     }
@@ -2040,6 +2058,7 @@ namespace Siltline
                         {
                             int reach=layer.Diagonal(node,h,v);
                             int corner=first+grid.neighbour[h]+grid.neighbour[v];
+                            if (reach==1) { GuideReach(corner,node,cost,Side*14); continue; }
                             for (int j = 0; reach != 0; ++j, reach >>= 1)
                                 if ((reach & 1) != 0) GuideReach(grid.Piece(corner,j), node, cost, Side*14);
                         }
@@ -2075,17 +2094,19 @@ namespace Siltline
             public int Estimate(int cell, int x, int y, int tx, int ty)
             {
                 int direct = Octile(Mathf.Abs(tx - x), Mathf.Abs(ty - y));
-                if (!guideLayer.Open(cell)) return direct;
-                int node = guideLayer.Node(cell);
-                if (guide.TryGet(node,out var record) && record.Slot<0)
+                int node=guideLayer.OpenNode(cell,x,y);
+                if (node<0 || node==guideTarget) return direct;
+                // The guide is complete. Adjacent cells in one piece share the same exit.
+                if (node!=cachedPiece)
                 {
-                    int next = record.Parent;
-                    if (next < 0) return direct;
-                    Anchor(next, out int ax, out int ay);
-                    return Mathf.Max(direct,
-                                     guide[next].Cost + Octile(Mathf.Abs(ax - x), Mathf.Abs(ay - y)) * guideLayer.weight[node] / 100);
+                    if (!guide.TryGet(node,out var record) || record.Slot>=0)
+                        return Mathf.Max(direct, guideFloor - Octile(Mathf.Abs(x - guideStartX), Mathf.Abs(y - guideStartY)) - Side * 20);
+                    cachedPiece=node;
+                    Anchor(record.Parent,out exitX,out exitY);
+                    exitCost=guide[record.Parent].Cost;
+                    exitWeight=guideLayer.weight[node];
                 }
-                return Mathf.Max(direct, guideFloor - Octile(Mathf.Abs(x - guideStartX), Mathf.Abs(y - guideStartY)) - Side * 20);
+                return Mathf.Max(direct,exitCost+Octile(Mathf.Abs(exitX-x),Mathf.Abs(exitY-y))*exitWeight/100);
             }
         }
     }
