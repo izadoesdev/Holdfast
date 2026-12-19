@@ -1809,15 +1809,16 @@ namespace Siltline
                     DroneState.Recalling => "Drone returning to team",
                     DroneState.Diving => team.DroneTarget<0 ? "Diving on last sighting" : "Diving on target",
                     DroneState.Refitting => Phrase("New drone in {0}s",SecondsUntil(team.DroneUntil)),
-                    _ when g.Garrison>=0 || g.Posted => "Grounded  /  Move the team into the open",
                     _ when g.Busy => "Grounded  /  Team working",
                     _ when !team.Leader.Mobile => "Grounded  /  Operator unavailable",
-                    _ => "Grounded  /  Waiting for the team to stop"
+                    _ when team.Garrison!=null && !team.CanScout(Game.Ticks) => "Grounded  /  Need a roof or ring operator",
+                    _ when g.EnRoute => "Grounded  /  Waiting for the team to stop",
+                    _ => "Grounded  /  Awaiting launch"
                 };
                 if (g.FlightState is not (DroneState.Diving or DroneState.Refitting)) state=Join(state,"  /  ",DroneReach);
                 detail=g.FlightState==DroneState.Diving ? GridName(team.PatrolCenter) :
-                    g.FlightState==DroneState.Refitting ? "Launches when stopped outdoors." :
-                    report is Sighting seen ? ReportDetail(seen) : "Patrols when stationary outdoors.";
+                    g.FlightState!=DroneState.Refitting && report is Sighting seen ? ReportDetail(seen) :
+                    "Stop outdoors or hold a roof or outpost ring.";
                 bool airborne=Game.DronePose(g,1,out _);
                 bool stop=!airborne && g.EnRoute && !g.Busy && !g.Posted;
                 label=airborne ? "Find drone" : stop ? "Stop here" : "Find team";

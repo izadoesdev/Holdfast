@@ -648,7 +648,9 @@ namespace Siltline
             if (!companyHidden) Sidebar();
             else if (chart.width>0) InsetControls();
             if (chart.width>0) Map();
-            if (play.Prefs.Hints.Enabled && play.WarnMission(hover)) hint="Friendlies nearby  /  Alt + right-click to fire";
+            const string missionWarning="Friendlies nearby  /  Alt + right-click to fire";
+            bool warnMission=play.Prefs.Hints.Enabled && play.WarnMission(hover,fieldLabel);
+            if (warnMission) hint=missionWarning;
             if (play.Prefs.Hints.Enabled && play.BoardTarget(hover,hint:true) is Group vehicle) hint=BoardHint(vehicle);
             // Coach the actual final hit rectangles, including labels displaced on the map.
             TrainingCard();
@@ -699,7 +701,17 @@ namespace Siltline
             else if (play.Mode==Tool.ForceTarget) Toast(play.PriorityMessage && play.Message!=null ? play.Message : aimHint);
             else if (play.Mode==Tool.Occupy) Toast(hint);
             else if (play.Aiming) MoveArrow();
-            else if (house!=null) HouseOrders(house,job,convert);
+            else if (house!=null)
+            {
+                HouseOrders(house,job,convert);
+                if (warnMission && !houseBox.Contains(mouse))
+                {
+                    var lane=FieldArea;
+                    if (houseBox.center.x<lane.center.x) lane.xMin=houseBox.xMax;
+                    else lane.xMax=houseBox.xMin;
+                    Tag(missionWarning,mouse+Vector2.down*32,amber,15,true,lane);
+                }
+            }
             else if (play.Mode != Tool.Select)
             {
                 Placement();
