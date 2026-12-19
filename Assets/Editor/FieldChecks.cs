@@ -4209,7 +4209,7 @@ namespace Siltline.Editor
         static void RocketOpening(Vale vale)
         {
             var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true,
-                alderFaction:Faction.Frontier,birchFaction:Faction.Frontier));
+                alderFaction:Faction.Frontier,thornFaction:Faction.Frontier));
             var sides=new[]{game.Company,game.Rival};
             Advance(game,DeliverySchedule.First+3*DeliverySchedule.Period);
             foreach (var side in sides)
