@@ -815,8 +815,9 @@ and leaves your route alone. **Esc** or right-click cancels the picker.
 The card shows the order and the latest report. In a mixed selection, only
 units with suitable weapons take the order. Troops keep their current route
 and can switch windows for an angle. Each shooter still needs ammunition,
-range and a clear shot. An AT launcher can engage an IFV or truck within
-75 m. Ordinary infantry need grenades to attack armour, at 8–24 m.
+range and a clear shot. AT launchers are most effective within 75 m and can
+attempt a shot out to 125 m. Ordinary infantry need grenades to attack
+armour at 8–24 m.
 
 Against a full-strength tank, AT teams need three rocket hits from the
 front or two from the side or rear. A Dorna pickup, infantry support vehicle
@@ -851,7 +852,7 @@ A red frame on a unit means contact.
 Select a team and open the district map with **M** to see its reach.
 
 - [Mortars](#mortars) can fire at positions 70–750 m away.
-- **Marksmen** have a dashed ring at 190 m.
+- **Marksmen** and **AT teams** have dashed rings at 200 m and 125 m respectively.
   A report can appear beyond the ring or behind cover.
 - **Drones** (**Survey crew** for Free Towns) survey a 144 m radius around
   the aircraft. White dashes show the patrol route. **Find drone** centers
@@ -877,13 +878,28 @@ or **Drones** for Union and Frontier. The two-person team costs 180 supplies.
 
 ### Weapons and ammunition
 
-In open ground, most units spot a standing character at about 130 m.
-Vehicles see 145 m, the marksman's teammate 170 m, and the
-marksman 220 m. The marksman's dashed ring shows the shorter 190 m
-action range. Someone crouched, prone or dug in is seen only
-closer, and anyone firing much further. Rifles reach 80 m and infantry machine guns
-100 m, but hits fall off steeply with distance, so long-range fire mostly
-pins people down.
+A unit can spot an enemy beyond its weapon’s reach. These are the distances
+in the district for a standing target in daylight. Crouching, going prone
+and taking cover make people harder to see. Firing gives them away.
+
+| Weapon | Maximum shot | Open sight |
+|---|---:|---:|
+| Rifle | 125 m | 130 m |
+| Infantry machine gun | 150 m | 160 m |
+| AT launcher against vehicles | 125 m | 130 m |
+| Marksman’s rifle | 200 m | 220 m |
+| Fixed machine gun | 200 m | 200 m before the post’s sight bonus |
+| Dorna or MRAP roof gun | 180 m | 195 m |
+| IFV autocannon | 200 m | 215 m |
+| Tank gun | 300 m | 315 m |
+
+The marksman’s companion and scouts see 170 m but carry ordinary rifles.
+Medics, drone crews and mortar crews use their rifles for defence within 40 m.
+
+Holding the same target in sight improves aim. Turning to a new target or
+moving breaks that focus. A target crossing the sight is harder to hit than
+one running straight towards it. Riflemen usually switch to single shots
+beyond half their range. Longer bursts spread out, especially on the move.
 
 Infantry pause to aim, then continue along their route. A **Run** order
 keeps them moving. Vehicle turrets can track contacts while driving.
@@ -969,6 +985,10 @@ order a shot through a friendly-fire warning. The rounds can hit your own troops
 | Frontier Katyusha | 240–410 m | 18 / 10 s | 16 | 16 | 320 | 150 s |
 | Free Towns Branik Four | 215–435 m | 7 / 4 s | 4 | 4 | 120 | 95 s |
 
+Shots spread farther from their aim points on longer missions. A spotter
+can correct the Badger or Sokol. Rockets still cover the marked area, with
+each rocket scattering around its own point in the pattern.
+
 With standard deliveries and no other purchases, the first Badger can
 finish setup at **2:32**, the Branik at **3:17**, the Sokol at **3:30**
 and the Katyusha at **4:29**.
@@ -1036,7 +1056,7 @@ Rockets take the longest to cross the screen. Tank rounds have a bright
 leading edge and IFVs leave shorter, faster streaks. The flash and sound
 of impact follow the round’s arrival. Tanks fire their main gun with a dust ring
 round the muzzle and a rock of the hull. IFVs fire explosive autocannon bursts.
-The Dorna’s roof gun reaches 95 m. MRAPs reach 105 m.
+The Dorna and MRAP roof guns both reach 180 m.
 They use shorter bursts at long range and shoot more accurately at a halt.
 Use them against infantry and unarmoured vehicles. Their bullets bounce off
 armour. Anti-tank teams fire rockets

@@ -300,6 +300,43 @@ relative to the hull. Each army uses its own supply truck for deliveries. The so
 follows the cab and the wheel noise stops during unloading. Published sound levels below use
 different measurement conditions.
 
+### Range and accuracy calibration
+
+Red Salt is 1,280 by 1,024 m. The game divides infantry reference distances by
+four and vehicle distances by ten. The second scale keeps the longest guns from
+covering both starting yards. These are design choices for the district. Local
+distances such as door clearances and grenade throws still use literal metres.
+
+| Direct weapon | Published analogue and distance | Game limit |
+| --- | --- | ---: |
+| Rifle | [M4A1](https://cpeground.army.mil/Equipment/Equipment-Portfolio/PM-SL-Portfolio/M4A1-Carbine/) 500 m | 125 m |
+| Infantry machine gun | [M249](https://cpeground.army.mil/Equipment/Equipment-Portfolio/PM-SL-Portfolio/M249-Squad-Automatic-Weapon/) 600 m against a point target | 150 m |
+| Fixed gun | [M240 on a tripod](https://rdl.train.army.mil/catalog-ws/view/100.ATSC/D3E3917D-68D2-47D2-A0DD-F423C9F5338F-1493731899844/tc3_22x240.pdf#page=21) 800 m against a point target | 200 m |
+| Marksman | [M110](https://www.army.mil/article-amp/167711/soldiers_zero_in_on_sniper_training) 800 m | 200 m |
+| AT launcher | [M136, table 2-2](https://rdl.train.army.mil/catalog-ws/view/100.ATSC/540616D5-D063-4611-876F-8FB4F5188B97-1300783053878/3-23.25/tm3_23x25.pdf#page=54) 300 m effective, 500 m maximum engagement | 75 m effective, 125 m maximum |
+| Roof gun | [M2](https://rdl.train.army.mil/catalog-ws/view/100.ATSC/A736EED1-595B-4049-B7B5-1E0261D8E478-1495566423695/tc3_22x50.pdf#page=24) 1,829 m, rounded to 1,800 m | 180 m |
+| IFV | [YPR-765 25 mm](https://date.army.gov.au/equipment/ypr-765-ifv) 1,500–2,000 m, upper end | 200 m |
+| Tank | [120 mm M908, p. 124](https://www.cpeae.army.mil/Portals/94/MAS/Documents/MASHandbook_2025.pdf?ver=ldx6e69WnWk9ujK5iF55Eg%3D%3D#page=63) 3,000 m for this round | 300 m |
+
+[PEO Soldier, p. 14](https://api.army.mil/e2/c/downloads/215919.pdf#page=14)
+estimates hit rates under stress below 20% at 200 m, around 10% at 300 m and
+5% at 600 m. The smooth rifle curve gives 17.8%, 10.3% and 5.0% there before
+individual modifiers. The last point constrains the tail beyond the ordinary
+rifle limit. These estimates describe people under stress. They cannot predict
+a particular squad’s results. The game separately models aim time, experience,
+suppression, posture, cover, crossing speed and burst control.
+
+The sight bonuses, vehicle probabilities and artillery scatter are game tuning.
+Vehicle shots account for silhouette size. Mobile artillery keeps its existing
+320 m calibration and spreads farther on longer missions. The district’s
+protected starts constrain battery ranges. Foot mortars keep their separate
+range-dependent dispersion. Support crews retain a 40 m self-defence limit.
+
+Use `Encounters` for controlled first shots, `Combat` for live exposure and
+cover, `Counters` for mirrored fights and `Batteries` and `BatteryPressure`
+for single and staggered salvos. A recorded hit and a casualty measure different
+events.
+
 ### Vehicle references
 
 These are analogues for original machines. Numbers refer to the variant in the linked
