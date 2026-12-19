@@ -129,6 +129,9 @@ namespace Siltline
             Vector2? arc=null;
             var anchor=new Vector2(bounds.xMax,bounds.center.y);
             int count=radius>Game.Map.Height ? 144 : 72;
+            // Keep each dash and gap near 24 pixels when a range ring fills the map.
+            if (map && ZoomedDistrict && dashed)
+                count=3*Mathf.Clamp(Mathf.CeilToInt(2*Mathf.PI*radius*chart.width/DistrictWindow.width/24),24,96);
             for(int i=1;i<=count;i++)
             {
                 float angle=i*(2*Mathf.PI/count);

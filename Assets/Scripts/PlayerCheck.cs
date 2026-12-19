@@ -2175,11 +2175,15 @@ namespace Siltline
                 for (int i=0;i<6;i++) yield return null;
                 Save(lens,target,"SupportRange");
                 yield return PressKey(UnityEngine.InputSystem.Key.M);
-                var atPoint=OnChart(point);
-                Point(mouse,atPoint,field.Rig.ReverseWheel ? -2 : 2);
-                for (int i=0;i<15;i++) yield return null;
+                // Aim off the scroll anchor and click while the zoom is still moving.
+                Point(mouse,OnChart(point+Vector2.right*90),field.Rig.ReverseWheel ? -2 : 2);
+                yield return null;
                 Require(hud.ZoomedDistrict ? null : "Targeting blocked chart zoom");
-                yield return Click(mouse,OnChart(point));
+                var atPoint=OnChart(point);
+                Point(mouse,atPoint,left:true);
+                yield return null;
+                Point(mouse,atPoint);
+                yield return null;
                 Require(!hud.ExpandedMap && field.Mode==Tool.Select ? null : "Successful map order left targeting open");
                 for (int i=0;i<5;i++) yield return null;
                 Require(hud.SupportPoint(battery) is Vector2 assigned && Vector2.Distance(assigned,point)<4 ?
@@ -8172,7 +8176,7 @@ namespace Siltline
                 bool ok=float.IsFinite(rig.Focus.x) && float.IsFinite(rig.Focus.y) && float.IsFinite(rig.Span) &&
                     float.IsFinite(rig.Bearing) && float.IsFinite(at.x) && float.IsFinite(at.y) && float.IsFinite(at.z) &&
                     rig.Focus.x>=0 && rig.Focus.y>=0 && rig.Focus.x<=game.Map.Size.Width && rig.Focus.y<=game.Map.Size.Height &&
-                    rig.Span>=4.29f && rig.Span<1000;
+                    rig.Span>=4.29f && rig.Span<=rig.Widest;
                 Need(ok,$"{label}: the view broke or left the map (focus {rig.Focus}, span {rig.Span}, bearing {rig.Bearing}, lens {at})");
             }
             // The player's view of a fixed spot on the ground.
@@ -8643,6 +8647,7 @@ namespace Siltline
                 at=Open(new Vector2(lens.pixelWidth*.6f,lens.pixelHeight*.85f));
                 for (int i=0;i<40;i++) { Mouse(at,-3); yield return null; Finite("zoom out at a corner"); }
                 float widest=field.Rig.Span;
+                Need(widest==field.Rig.Widest,$"zoom stopped short of the full district ({widest:F2} of {field.Rig.Widest:F2})");
                 for (int i=0;i<5;i++) { Mouse(at,-3); yield return null; }
                 Need(field.Rig.Span==widest,"zoom passed the widest view");
                 Mouse(at);

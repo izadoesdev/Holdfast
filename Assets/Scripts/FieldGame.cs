@@ -1044,7 +1044,8 @@ namespace Siltline
                 {
                     bool heldPan=panningMap && mouse!=null && mouse.middleButton.isPressed && !blockPointer;
                     panningMap=heldPan || navigation.Grab && mouse.middleButton.wasPressedThisFrame;
-                    hud.SteerDistrict(navigation,navigationTime,heldPan ? Pointer-previousPointer : Vector2.zero);
+                    bool press=mouse!=null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame);
+                    hud.SteerDistrict(navigation,navigationTime,heldPan ? Pointer-previousPointer : Vector2.zero,press);
                 }
                 else panningMap=false;
                 if (Rig.Steered && draggingMap) ReleasePointer();

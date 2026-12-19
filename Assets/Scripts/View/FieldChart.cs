@@ -45,8 +45,10 @@ namespace Siltline
             district=new Rect(Vector2.Max(Vector2.zero,Vector2.Min(center-size*.5f,extent-size)),size);
         }
 
-        internal void SteerDistrict(CameraInput input,float dt,Vector2 drag)
+        internal void SteerDistrict(CameraInput input,float dt,Vector2 drag,bool press)
         {
+            // Resolve a tap against the street visible on the last rendered frame.
+            if (press || input.Grab) { zoomWidth=0; return; }
             if (chart.width<=0 || dt<=0) return;
             var window=DistrictWindow;
             if (drag!=Vector2.zero || input.Pan!=Vector2.zero)
@@ -363,7 +365,7 @@ namespace Siltline
                         RouteStroke(line.Source.Position,line.Destination?.Position??line.Target.Position,line.Destination?.Priority==Urgency.Paused?quiet:amber);
             if (play.Mode==Tool.Build) ConstructionAreas();
             if (ExpandedMap && layer==MapLayer.Control && chart.Contains(mouse))
-                ChartRing(ToMap(play.Pointer),InspectReach,Fade(white,.78f),true);
+                ChartRing(ToMap(play.Pointer),InspectReach,Fade(white,ZoomedDistrict ? .46f : .78f),true);
             if (ExpandedMap) Viewport();
             var north=chart.min+new Vector2(11,11);
             if (!ExpandedMap) Dot(north,17,Fade(ink,.84f));

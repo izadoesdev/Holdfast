@@ -149,7 +149,7 @@ namespace Siltline
         // step. The listener and particle detail follow this same lens.
         internal void Frame(Vector2 at,float span)
         {
-            Span=Mathf.Clamp(span,Closest,Farthest(Bearing));
+            Span=Mathf.Clamp(span,Closest,Widest);
             Center(at);
         }
 
@@ -200,6 +200,8 @@ namespace Siltline
             span*.09f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(18,Opening,span))*(1-MapBlend(span));
 
         // The HUD covers the picture. Only the window can change its aspect.
+        internal float Widest => Farthest(Bearing);
+
         float Farthest(float bearing)
         {
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
@@ -296,7 +298,7 @@ namespace Siltline
         internal void RefitField()
         {
             if (!gliding && Lens.aspect!=lastAspect && Lens.pixelWidth>=2 && Lens.pixelHeight>=2)
-                Span=spanGoal=Mathf.Min(Span,Farthest(Bearing));
+                Span=spanGoal=Mathf.Min(Span,Widest);
             Apply();
         }
 

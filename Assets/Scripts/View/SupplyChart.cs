@@ -124,7 +124,6 @@ namespace Siltline
         {
             panStart=screen;
             lastPan=null;
-            zoomWidth=0;
         }
 
         internal bool DragChart(Vector2 screen)
