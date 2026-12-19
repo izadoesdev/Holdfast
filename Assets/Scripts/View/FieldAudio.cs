@@ -1097,21 +1097,22 @@ namespace Siltline
 
             // The visible delivery and our depot trucks aren't roster groups.
             // Use the same interpolated movement and offline hold as FieldView.
-            bool offline = game.Sites[0].Lost;
             var arrival = game.Inbound;
             var truck=Profile.Roster[(int)Role.Hauler];
             if (arrival.Visible)
             {
+                bool offline=game.Sites[0].Lost;
                 var at = offline ? arrival.Position : Vector2.Lerp(arrival.Previous,arrival.Position,fraction);
                 var delivery=new Motion(at,arrival.Direction,arrival.Speed,arrival.State,arrival.Loaded,idle:offline);
                 Add(rig,int.MaxValue,truck,delivery,duck);
             }
+            bool supplied=game.Own.SupplyRoot!=null;
             for (int i = 0; i < game.Sites.Count; ++i)
             {
                 var site = game.Sites[i];
                 var run = site.Run;
                 if (site.Lost || run == null || run.Wrecked) continue;
-                bool idle=offline || run.Idle;
+                bool idle=!supplied || run.Idle;
                 var at = idle ? run.Position : Vector2.Lerp(run.Previous,run.Position,fraction);
                 var facing=idle ? run.Facing : Vector2.Lerp(run.PreviousFacing,run.Facing,fraction).normalized;
                 Add(rig,int.MaxValue-1-i,truck,new Motion(at,facing,run.Speed,run.State,run.Loaded,idle:idle),duck);
