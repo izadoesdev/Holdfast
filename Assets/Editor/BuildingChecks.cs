@@ -1002,7 +1002,7 @@ namespace Siltline.Editor
             for (int i=0;i<400 && (!p.AtPost || !escort.AtPost);i++) game.Tick();
             Require(p.AtPost && escort.AtPost,"missing transport watch");
             int post=p.Post;
-            Person Mark(int distance)
+            Person Mark(float distance)
             {
                 var at=house.Port(escort.Post)+house.Facing(escort.Post)*distance;
                 var truck=game.StageCheck(-1,Role.Hauler,at).Leader;
