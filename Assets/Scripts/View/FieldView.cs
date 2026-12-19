@@ -3587,8 +3587,8 @@ namespace Siltline
                 var elbow=side.elbow.position;
                 var delta=goal+turn*(Vector3.Lerp(grip,socket,weight)-pivot)-shoulder;
                 float near=JointReach((elbow-shoulder).magnitude,(grip-elbow).magnitude,0,false);
-                if (delta.sqrMagnitude<near*near)
-                    goal.y-=delta.y+Mathf.Sqrt(near*near-delta.x*delta.x-delta.z*delta.z);
+                float shortfall=near*near-delta.sqrMagnitude;
+                if (shortfall>0) goal.y-=delta.y+Mathf.Sqrt(delta.y*delta.y+shortfall);
             }
 
             bool Fold((Transform arm,Transform elbow,Transform hand) side,Vector3 grip,Vector3 socket)

@@ -19,44 +19,24 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
-        internal int CheckSill(Section squad,Structure tower,bool sample=false)
+        internal int CheckSill(Section squad,Structure tower)
         {
-            int breaches=0;
+            int sampled=0;
             foreach (var p in squad.People)
             {
                 var f=groups[squad.Id][p.Slot];
                 int i=f.LastPost;
-                if (f.LastRoom!=tower.Id || !tower.HasSill(i) || !f.Shown || f.TuckWeight<.999f ||
-                    !p.AtPost || f.ClipName!="Crouch" || !InfantryMuzzle(f,out var tip)) continue;
-                float through=Vector2.Dot(tip.Ground()-tower.Port(i),tower.Facing(i));
+                if (f.LastRoom!=tower.Id || !tower.HasSill(i) || !f.Shown || !p.AtPost ||
+                    !f.WindowBlend || f.TuckWeight<.999f || !InfantryMuzzle(f,out var tip)) continue;
                 float height=tip.y-tower.Foundation-tower.Floor-tower.Storey(i);
-                if (sample || through>0 && height<.86f)
-                    Debug.Log($"SILL slot {p.Slot} post {i} low {f.Rise:F3} through {through:F3} height {height:F3} frame {Time.frameCount}");
-                if (through<=0 || height>=.86f) continue;
-                ++breaches;
-                var prop=f.Upper.Bones[^1];
-                var bones=f.Upper.Bones;
-                var grip=f.Upper.Tall.LeftGrip;
-                var left=Reach.Glove(bones[6],bones[7]);
-                var right=Reach.Glove(bones[10],bones[11]);
-                var n=f.TuckNormal;
-                var axis=Vector3.Cross(Vector3.up,n)*f.Upper.Tall.Side;
-                var turn=Quaternion.AngleAxis(Vector3.SignedAngle(Vector3.ProjectOnPlane(-prop.forward,Vector3.up),axis,Vector3.up),Vector3.up);
-                var pivot=(left+right)*.5f;
-                var goal=f.DisplayPoint+n*(.24f*f.Stature);
-                goal.y=pivot.y;
-                string Measure(int index,Vector3 hand,Vector3 socket)
-                {
-                    var arm=bones[index].position;
-                    var elbow=bones[index+1].position;
-                    float a=Vector3.Distance(arm,elbow),b=Vector3.Distance(elbow,hand);
-                    var to=goal+turn*(socket-pivot)-arm;
-                    return $"gap={Vector3.Distance(hand,socket):F3} to={to:F3} dist={to.magnitude:F3} reach={JointReach(a,b,0,false):F3}-{a+b:F3}";
-                }
-                Debug.Log($"GRIPS slot {p.Slot} normal={n} body={f.Body.forward} pivot={pivot-f.DisplayPoint:F3} L {Measure(5,left,prop.TransformPoint(grip))} R {Measure(9,right,prop.position)}");
+                if (height>=.86f) continue;
+                float through=Vector2.Dot(tip.Ground()-tower.Port(i),tower.Facing(i));
+                if (through>0) throw new InvalidOperationException($"Low rifle crossed post {i} by {through:F3} m at {height:F3} m");
+                ++sampled;
             }
-            return breaches;
+            return sampled;
         }
+
         internal bool SurveySettled => sight.Settled;
         internal Mesh[] CheckRematchGround(Mesh[] previous)
         {
@@ -3121,6 +3101,7 @@ namespace Siltline
             var guards=game.StageCheck(1,Role.Line,tower.Door+(tower.Door-tower.Center).normalized*6);
             Require(game.Garrison(game.Groups[guards.Id],tower) ? null : "Apartment rejected squad");
             using var film=DetailFilm.Open(lens,target,"Foundry");
+            int tucked=0;
             IEnumerator Roll(int frames,Vector2 a,float start,Vector2 b,float finish)
             {
                 if (film==null) yield break;
@@ -3131,7 +3112,7 @@ namespace Siltline
                     field.Rig.Frame(Vector2.Lerp(a,b,t),Mathf.Lerp(start,finish,t));
                     yield return null;
                     yield return film.Record(true);
-                    if (start<=13 && finish<=13) field.View.CheckSill(guards,tower);
+                    if (start<=13 && finish<=13) tucked+=field.View.CheckSill(guards,tower);
                 }
                 field.Act(Action.Pause);
             }
@@ -3177,7 +3158,7 @@ namespace Siltline
             var hit=ShotPath.First(game.Map,from,to);
             Require(hit.Wall==tower ? null : $"No jamb at {port}");
             yield return Still("WallIntact",port,12);
-            field.View.CheckSill(guards,tower,true);
+            tucked+=field.View.CheckSill(guards,tower);
             yield return Roll(24,port,13,port,12);
             game.StageBreach(from,hit,tower);
             Require(!ShotPath.First(game.Map,from,to).Blocked && tower.FractureCount>0 ?
@@ -3190,7 +3171,8 @@ namespace Siltline
             else yield return Roll(150,port,12,port,10);
             Require(ShotPath.First(game.Map,from,to).Passed ? null : "The opening sealed before repair");
             yield return Still("WallCleared",port,10);
-            field.View.CheckSill(guards,tower,true);
+            tucked+=field.View.CheckSill(guards,tower);
+            Require(film==null || tucked>0 ? null : "The apartment film never showed a low guard");
             yield return Roll(66,port,10,frame,53);
             // Let the view see each damage stage before following the fall.
             field.Rig.Frame(frame,53);
@@ -3212,7 +3194,7 @@ namespace Siltline
             yield return Still("TowerRubble",tower.Center,34);
             yield return Roll(54,tower.Center,34,tower.Center,31);
             Time.captureFramerate=60;
-            Debug.Log($"FOUNDRY {tower.Model} at {tower.Center}, {tower.Holders.Length} posts, breach at {hit.Point}");
+            Debug.Log($"FOUNDRY {tower.Model} at {tower.Center}, {tower.Holders.Length} posts, {tucked} low rifle samples, breach at {hit.Point}");
         }
 
         static IEnumerator SettleSurvey(FieldGame field)
