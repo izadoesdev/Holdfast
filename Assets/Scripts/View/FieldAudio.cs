@@ -302,13 +302,13 @@ namespace Siltline
         {
             Weapon.Rifle when faction==Faction.Frontier => "RifleAK",
             Weapon.Marksman when shot.Sniper => "Sniper",
-            Weapon.Marksman => "Marksman", Weapon.Machinegun => "Machinegun", Weapon.Cannon => "Cannon",
+            Weapon.Marksman => "Marksman", Weapon.Machinegun or Weapon.MountedGun => "Machinegun", Weapon.Cannon => "Cannon",
             Weapon.Autocannon => "Autocannon", Weapon.Launcher => "Launcher", _ => "Rifle"
         };
 
         static float Strength(Weapon weapon) => weapon switch
         {
-            Weapon.Marksman => .61f, Weapon.Machinegun => .44f, Weapon.Cannon => 1.65f,
+            Weapon.Marksman => .61f, Weapon.Machinegun => .44f, Weapon.MountedGun => .63f, Weapon.Cannon => 1.65f,
             Weapon.Autocannon => 1.2f, Weapon.Launcher => .84f, _ => .4f
         };
 
@@ -365,10 +365,11 @@ namespace Siltline
         }
 
         void Hear(FieldCamera rig,Vector2 at,string sound,float strength,int lane = 0,
-            float delay = 0,Vector2 segment=default,float along=0,float? elevation=null)
+            float delay = 0,Vector2 segment=default,float along=0,float? elevation=null,float pitch=0)
         {
             var cue=Locate(rig,at,lane,elevation);
             cue.Sound=sound;
+            cue.PitchShift=pitch;
             cue.Gain=cue.ListenerGain*strength;
             cue.Delay+=delay;
             if (lane==Pass)
@@ -395,16 +396,17 @@ namespace Siltline
             {
                 var source=view != null ? view.LaunchPoint(shot) : shot.Muzzle;
                 var start=source.Ground();
-                Hear(rig,start,report,Strength(weapon),shot.Travelling ? Heavy : 0,elevation:source.y);
+                bool mounted=weapon==Weapon.MountedGun;
+                float strength=Strength(weapon)*(mounted ? OverlapLevel(speed) : 1);
+                Hear(rig,start,report,strength,FieldEffects.HeavyRound(shot) ? Heavy : 0,
+                    elevation:source.y,pitch:mounted ? -.14f : 0);
                 if (shot.Travelling || shot.DepartureOnly) return;
                 path=end-start;
                 if (path.sqrMagnitude==0) return;
                 along = Mathf.Clamp01(Vector2.Dot(rig.SoundFocus-start,path)/path.sqrMagnitude);
                 if (along==0) return; // no passing segment behind the source
                 closest = start+along*path;
-                // Right beside the shooter the pass would otherwise mask
-                // the attack at the very same screen position.
-                separation=Mathf.Lerp(.2f,1,Mathf.Clamp01((closest-start).sqrMagnitude/25));
+                separation=PassSeparation(start,closest);
             }
             else
             {
@@ -452,12 +454,16 @@ namespace Siltline
             {
                 var path=(tip-from).Ground();
                 var closest=from.Ground()+along*path;
-                bool trail=shot.Weapon==Weapon.Launcher;
-                Hear(rig,closest,trail ? "Trail" : "Rush",PassGain(rig,closest,28)*(trail ? .55f : .67f),
+                bool trail=shot.Weapon==Weapon.Launcher, belt=shot.Weapon==Weapon.MountedGun;
+                float gain=belt ? .53f*PassSeparation(from.Ground(),closest) : trail ? .55f : .67f;
+                Hear(rig,closest,belt ? "Snap" : trail ? "Trail" : "Rush",PassGain(rig,closest,belt ? 14 : 28)*gain,
                     Pass,segment:path,along:along,elevation:height);
             }
             else if (now<shot.LandingTick) nextFlying[key]=tip;
         }
+
+        // Right beside the shooter the pass would otherwise mask the report.
+        static float PassSeparation(Vector2 start,Vector2 closest) => Mathf.Lerp(.2f,1,(closest-start).sqrMagnitude/25);
 
         static float PassGain(FieldCamera rig,Vector2 point,float width) =>
             1/(1+(point-rig.SoundFocus).sqrMagnitude/(width*width));
@@ -495,34 +501,46 @@ namespace Siltline
         void Landed(FieldCamera rig,in Shot shot)
         {
             if (shot.Strike==Strike.Pass) return;
-            var end = shot.Impact.Ground();
+            var contact=shot.Impact;
             bool armor = shot.Strike == Strike.Armor, wall = shot.Strike == Strike.Wall;
-            bool heavy=shot.Travelling;
+            bool mounted=shot.Weapon==Weapon.MountedGun, heavy=FieldEffects.HeavyRound(shot);
+            bool visible=shot.Travelling && Visible(shot,view);
+            if (shot.Travelling && armor && view!=null && (visible || mounted))
+            {
+                var from=visible ? view.LaunchPoint(shot) : contact;
+                var hull=view.HullContact(shot,from,out contact,out _);
+                if (mounted && shot.StruckVehicle>=0 && hull==null) return;
+            }
+            var end=contact.Ground();
+            if (shot.Travelling && !visible)
+                Hear(rig,end,"Snap",.46f*PassGain(rig,end,14),Pass,along:1,elevation:contact.y);
             if (heavy)
             {
-                var contact=shot.Impact;
-                if (!Visible(shot,view))
-                    Hear(rig,end,"Snap",.46f*PassGain(rig,end,14),Pass,along:1,elevation:contact.y);
-                else if (armor && view!=null)
-                    view.HullContact(shot,view.LaunchPoint(shot),out contact,out _);
-                HeavyLanding(shot,Locate(rig,contact.Ground(),Heavy,contact.y),rig.SoundSpan,heard,view);
+                HeavyLanding(shot,Locate(rig,end,Heavy,contact.y),rig.SoundSpan,heard,view);
                 if (!wall) return;
             }
 
-            // Small details recede sooner than reports. Hard surfaces may
-            // throw a short after-ring; its side is independent of the shooter.
-            var cue=Locate(rig,end,Landing,shot.Impact.y);
+            // Small details recede sooner than reports. A witnessed glancing hit
+            // sweeps out along the reflection, never back toward a hidden gun.
+            bool metal=armor || mounted && shot.Material==CoverMaterial.Metal;
+            bool chip=wall || mounted && shot.Material is (CoverMaterial.Stone or CoverMaterial.Timber);
+            var cue=Locate(rig,end,Landing,contact.y);
             float detail=RangeGain(cue.Ground);
-            cue.Sound=armor ? "Plate" : wall ? "Chip" : "Thud";
-            cue.Gain=cue.ListenerGain*(detail*(armor ? .47f : wall ? .38f : .29f));
+            cue.Sound=metal ? "Plate" : chip ? "Chip" : "Thud";
+            cue.Gain=cue.ListenerGain*(detail*(metal ? .47f : chip ? .38f : .29f));
             if (heavy) cue.Delay=TravelDelay(cue.Ground)+.055f;
             heard.Add(cue);
-            if (!heavy && (armor || wall))
+            if (!heavy && (metal || wall) && (!mounted || visible && FieldEffects.Glances(shot)))
             {
                 cue.Sound="Ricochet";
                 cue.Gain=cue.ListenerGain*(.34f*detail);
                 cue.Delay+=.017f;
-                cue.EndPan=Mathf.Clamp(cue.Pan+(Roll()<.5f ? -.63f : .63f),-.92f,.92f);
+                if (mounted)
+                {
+                    cue.Segment=Vector3.Reflect(shot.ImpactTangent.normalized,shot.ImpactNormal).Ground()*9;
+                    cue.Sweep(listenerRight,rig.SoundSpan,cue.CenterPan);
+                }
+                else cue.EndPan=Mathf.Clamp(cue.Pan+(Roll()<.5f ? -.63f : .63f),-.92f,.92f);
                 heard.Add(cue);
             }
         }
@@ -854,11 +872,12 @@ namespace Siltline
 
         // At fast forward several motors and tails overlap in real time.
         // Share their energy without cutting off a single voice.
+        static float OverlapLevel(float overlap) => overlap>1 ? 1/Mathf.Sqrt(overlap) : 1;
+
         static float VolleyLevel(Role role,float speed)
         {
             if (!Profile.Battery(role)) return 1;
-            float overlap=Profile.RocketBattery(role) ? speed : speed/3;
-            return overlap>1 ? 1/Mathf.Sqrt(overlap) : 1;
+            return OverlapLevel(Profile.RocketBattery(role) ? speed : speed/3);
         }
 
         // Reuse the report's origin, occlusion trace and propagation delay.
@@ -1213,7 +1232,7 @@ namespace Siltline
                 p.Aim(target.Gain,target.Pan,target.Acoustic.Gain);
             }
             else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
-            if ((retrace || turned) && sound.Lane==Pass) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
+            if ((retrace || turned) && (sound.Lane==Pass || sound.Segment!=default)) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
             bool started=voice.Started;
             p.Level=cut || !started ? p.Target : Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;

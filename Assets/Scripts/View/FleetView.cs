@@ -693,14 +693,15 @@ namespace Siltline
             bool rolling=GroundRide(f,pose,heading,last,dt,age,hit,ref height);
             // The suspension loads quickly, then rebounds once before settling.
             float recoil=rig.Battery?.Suspension(gunner,game.Ticks+tickFraction) ?? 0;
-            if (pose.Firing && !pose.Dead && rig.Spec.Gun!=null)
+            bool mounted=pose.Firing && Profile.Roster[(int)role].MountedGun;
+            if (pose.Firing && !pose.Dead && rig.Spec.Gun is VehicleGun gun)
             {
-                float since=(game.Ticks+tickFraction-(pose.ActionUntil-Person.FireGestureTicks))*Skirmish.Step;
+                float since=(game.Ticks-(pose.ActionUntil-Person.FireGestureTicks)+tickFraction)*Skirmish.Step;
                 if (since>=0)
                 {
                     bool heavy=role==Role.Tank;
-                    float t=since/(heavy ? .55f : .31f);
-                    float weight=heavy ? 4.6f : role==Role.IFV ? 2.1f : .85f;
+                    float t=since/(mounted ? gun.RecoverySeconds : heavy ? .55f : .31f);
+                    float weight=mounted ? gun.Recoil*3 : heavy ? 4.6f : role==Role.IFV ? 2.1f : .85f;
                     // The chassis follows the first sharp impulse, then rocks back more slowly.
                     recoil=weight*Mathf.Sin(t*8.4f)*Mathf.Exp(-t*3.4f)*
                         (1-Mathf.SmoothStep(0,1,(t-.73f)/.27f));
@@ -723,7 +724,7 @@ namespace Siltline
                 rig.RockTracks(road,new Vector3(pitch,bank,height-f.GroundHeight),hit && !pose.Dead);
             footing.Add(game.Map,rig,f.Opacity);
             if (rig.Battery!=null) rig.Battery.Pose(gunner,game.Ticks+tickFraction,gunner?.Team.Side==game.Viewer,impact);
-            else if (rig.Turret && rig.Spec.Gun!=null) Traverse(f,role,pose,rotation,phase,dt,impact);
+            else if (rig.Turret && rig.Spec.Gun!=null) Traverse(f,mounted,pose,rotation,phase,dt,impact);
             float cargo=rig.CargoBlend;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
             if (pose.Dead)
@@ -754,7 +755,7 @@ namespace Siltline
             rig.Settled=pose.Dead && age>=.94f;
         }
 
-        void Traverse(Figure f,Role role,in Motion pose,Quaternion chassis,float phase,float dt,float impact)
+        void Traverse(Figure f,bool mounted,in Motion pose,Quaternion chassis,float phase,float dt,float impact)
         {
             var v=f.Vehicle;
             if (pose.Dead)
@@ -772,7 +773,6 @@ namespace Siltline
             var gun=v.Spec.Gun;
             v.Elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*gun.Elevation) : lift;
             v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);
-            v.Cradle.localRotation=Quaternion.Euler(v.Elevation,0,0);
             float stroke=0;
             int tick=-1;
             if (pose.Firing)
@@ -782,6 +782,8 @@ namespace Siltline
                 float t=Mathf.Clamp01(elapsed/gun.RecoverySeconds);
                 stroke=gun.Recoil*Mathf.SmoothStep(0,1,t/.09f)*(1-Mathf.SmoothStep(0,1,(t-.09f)/.91f));
             }
+            // The pintle tips up a fraction of a degree without disturbing the next lay.
+            v.Cradle.localRotation=Quaternion.Euler(v.Elevation+(mounted ? stroke*8 : 0),0,0);
             v.Recoil(tick,stroke);
         }
 
@@ -1026,6 +1028,7 @@ namespace Siltline
                     Weapon.Cannon => 1,
                     Weapon.Launcher => .9f,
                     Weapon.Autocannon => .54f,
+                    Weapon.MountedGun => .046f,
                     _ => .32f
                 };
                 var impulse=new Vector3(82*local.z,-140*local.x,-1.5f)*strength;

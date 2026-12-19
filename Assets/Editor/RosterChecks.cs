@@ -1190,36 +1190,33 @@ namespace Siltline.Editor
             }
 
             var infantry=units[0];
-            var carrier=units[start+1];
-            var relay=units[start+2];
             var home=f.Sites[0];
-            infantry.Reserve=0;
             infantry.Leader.Position=home.Position+Vector2.right*60;
-            carrier.Leader.Position=home.Position;
-            carrier.Reserve=0;
-            home.Ammo=36;
-            game.Distribute(f);
-            Require(home.Ammo==0 && carrier.Reserve==36 && infantry.Reserve==0,"IFV reload or distance check failed");
-            carrier.Leader.Position=infantry.Position;
-            game.Distribute(f);
-            Require(infantry.Reserve>0 && infantry.Reserve+carrier.Reserve==36,"IFV transfer lost or created stock");
-
-            relay.Leader.Position=home.Position;
-            Require(!game.MobileRelay(infantry),"Relay reached distant unit");
-            relay.Leader.Position=infantry.Position;
-            Require(game.MobileRelay(infantry),"Missing relay");
-            var rival=game.Sections(-1)[0];
-            rival.Leader.Position=infantry.Position;
-            Require(!game.MobileRelay(rival),"Relay crossed sides");
-            relay.Leader.Health=Condition.Dead;
-            Require(!game.MobileRelay(infantry),"Lost relay still active");
+            foreach (var carrier in new[]{units[start+1],units[start+2]})
+            {
+                infantry.Reserve=0;
+                carrier.Leader.Position=home.Position;
+                carrier.Reserve=0;
+                home.Ammo=36;
+                game.Distribute(f);
+                Require(home.Ammo==0 && carrier.Reserve==36 && infantry.Reserve==0,carrier.Role+" reload failed");
+                carrier.Leader.Position=infantry.Position+Vector2.right*(f.ArmorSupplyReach+1);
+                game.Distribute(f);
+                Require(infantry.Reserve==0,carrier.Role+" supplied beyond reach");
+                carrier.Leader.Position=infantry.Position+Vector2.right*f.ArmorSupplyReach;
+                game.Distribute(f);
+                Require(infantry.Reserve>0 && infantry.Reserve+carrier.Reserve==36 &&
+                    carrier.Leader.Ammo==carrier.Stats.PersonalStores && !game.MobileRelay(infantry),
+                    carrier.Role+" transfer changed ammunition, stock or radio coverage");
+                carrier.Leader.Position=home.Position;
+            }
             CheckReports(game);
             CheckSiteReports(Works.Outpost,1);
             CheckSiteReports(Works.Depot,-1);
             CheckHandover(game.Map);
             CheckService();
             CheckClocks(game.Map.Yard);
-            Debug.Log("ROSTER OK: infantry, FOB arrivals, stock, relay, delayed reports and delivery clocks");
+            Debug.Log("ROSTER OK: infantry, FOB arrivals, armoured resupply, delayed reports and delivery clocks");
         }
     }
 }

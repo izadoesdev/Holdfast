@@ -102,11 +102,12 @@ def ifv(p):
 
 
 def afv(p):
-    # Relay waves above the vehicle.
-    for r in (7, 4):
-        p.draw.arc(((8-r)*SCALE, (8-r)*SCALE, (8+r)*SCALE-1, (8+r)*SCALE-1),
-                   219, 321, 255, 2*SCALE)
-    p.poly((1, 10), (3, 8), (12, 8), (15, 10), (15, 10.5), (1, 10.5))
+    # Six-wheel MRAP with a high cab and a roof gun.
+    p.box(5, 1.5, 9, 5)
+    p.box(8, 2, 14, 3.5)
+    p.poly((1, 5.5), (2, 4.5), (10, 4.5), (12, 7.5), (15, 8.5), (15, 10), (1, 10))
+    p.poly((7, 6), (9.25, 6), (10.5, 8), (7, 8), fill=0)
+    p.box(3, 6, 5.5, 8, fill=0)
     p.wheels(3, 8, 13)
 
 

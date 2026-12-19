@@ -177,16 +177,19 @@ namespace Siltline.Editor
             bool Lit(Weapon weapon,int shot,int shooter=3) => FieldEffects.TracerRound(new Shot(
                 muzzle,muzzle+Vector3.forward*42,2,101+shot*Person.BurstInterval,false,true,
                 weapon,Strike.Ground,shooter,slot:2));
-            int rifle=0,gun=0;
+            int rifle=0,gun=0,mounted=0;
             for (int i=0;i<15;i++)
             {
                 if (Lit(Weapon.Rifle,i)) rifle++;
                 if (Lit(Weapon.Machinegun,i)) gun++;
+                var round=new Shot(muzzle,muzzle+Vector3.forward*42,1,101+i*2,true,true,Weapon.MountedGun,Strike.Armor);
+                if (FieldEffects.TracerRound(round)) mounted++;
+                Check(round.Travelling && !FieldEffects.HeavyRound(round),"Roof gun produced a shell blast");
                 Check(Lit(Weapon.Rifle,i)==Lit(Weapon.Rifle,i+5,19) &&
                     Lit(Weapon.Machinegun,i)==Lit(Weapon.Machinegun,i+3,19) && Lit(Weapon.Autocannon,i),
                     "a replay handle changed the tracer interval or hid a heavy round");
             }
-            Check(rifle==3 && gun==5 && FieldEffects.Tracer(1)!=FieldEffects.Tracer(2) &&
+            Check(rifle==3 && gun==5 && mounted==3 && FieldEffects.Tracer(1)!=FieldEffects.Tracer(2) &&
                 FieldEffects.Tracer(-1)!=FieldEffects.Tracer(-2),"small arms lost their cadence or shared team colours");
         }
 

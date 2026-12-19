@@ -20,6 +20,62 @@ namespace Siltline
 
     public sealed partial class PlayerCheck
     {
+        // -check-fire -mounted-guns [-clip]. Real acquisition, bursts and aim on the move.
+        static IEnumerator MountedGuns(FieldGame field,Camera lens,RenderTexture target,Role role,Faction faction)
+        {
+            field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
+            if (!field.Paused) field.Act(Action.Pause);
+            yield return null;
+            yield return CleanView(field);
+            var game=field.Game;
+            var rig=field.Rig;
+            var axis=rig.Right;
+            var lane=(axis-rig.North*.22f).normalized;
+            var forward=(axis-rig.North*.52f).normalized;
+            var open=game.OpenField(lane,q=>game.Map.ClearPlot(q+lane*36,6) &&
+                game.Map.ClearView(q,2.3f,q+lane*36,1.4f),district:true);
+            var team=game.StageCheck(1,role,open);
+            var gunner=team.Leader;
+            gunner.Facing=gunner.PreviousFacing=forward;
+            team.DirectFire(game.Ticks,hold:true);
+            var enemy=game.StageCheck(-1,Role.Line,open+lane*36);
+            enemy.DirectFire(game.Ticks,hold:true);
+            var name=team.Stats.SkinFor(faction);
+            int prior=game.Ticks,frames=0,rounds=0,tracers=0,moving=0;
+            void Frame()
+            {
+                float progress=Mathf.SmoothStep(0,1,frames/150f);
+                rig.Frame(gunner.Position+axis*(.5f+progress)+rig.North*1.6f,
+                    Mathf.Lerp(role==Role.Warden && faction==Faction.FreeTowns ? 7.2f : 6.4f,9,progress));
+            }
+            Frame();
+            for (int i=0;i<6;i++) yield return null;
+            Save(lens,target,name+"Ready");
+            void Observe()
+            {
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick<=prior || shot.Side!=1 || shot.Vehicle!=team.Id) continue;
+                    var tip=lens.WorldToViewportPoint(shot.Muzzle);
+                    Require(shot.Weapon==Weapon.MountedGun && shot.Charge==null && tip.z>0 &&
+                        tip.x>.02f && tip.x<.98f && tip.y>.02f && tip.y<.98f ? null : name+" missing roof gun at "+tip);
+                    if (++rounds==1) Save(lens,target,name+"Burst");
+                    if (FieldEffects.TracerRound(shot)) ++tracers;
+                    if (gunner.Velocity.sqrMagnitude>1 && ++moving==1) Save(lens,target,name+"Rolling");
+                }
+                prior=game.Ticks;
+                if (++frames==18) team.DirectFire(game.Ticks);
+                if (frames==62) Require(gunner.Accept(game.Map,open+forward*11,1) ? null : name+" could not pull away");
+                Frame();
+            }
+            field.Act(Action.Pause);
+            yield return Recording(name+"Guns",180,Flag("-clip") ? 1 : 0,lens,target,Observe,afterPose:true);
+            field.Act(Action.Pause);
+            Debug.Log($"MOUNT {name}: {rounds} shots, {tracers} tracers, {moving} on the move");
+            Require(rounds>=5 && tracers>0 && moving>0 && gunner.Ammo+rounds==team.Stats.PersonalStores ?
+                null : name+" failed live fire or ammunition accounting");
+        }
+
         static IEnumerator VehicleCheck(FieldGame field,Camera lens,RenderTexture target,Person p,
             Transform body,bool rival,System.Action<int,System.Action> render)
         {
@@ -218,7 +274,8 @@ namespace Siltline
                 if (frame==152)
                 {
                     float stroke=emitter.localPosition.z-extended.z;
-                    Require(stroke>.08f && stroke<.5f ? null : $"{role}: disconnected recoil");
+                    var gun=p.Team.Vehicle.Gun;
+                    Require(stroke>gun.Recoil*.1f && stroke<=gun.Recoil+.001f ? null : $"{role}: disconnected recoil {stroke}");
                     var paused=new StillPose(parts);
                     display(-1);
                     yield return null;

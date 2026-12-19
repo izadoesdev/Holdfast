@@ -210,7 +210,7 @@ namespace Siltline
             var cameraHome=lens.transform.position;
             bool packless=false;
             var models=Profile.SharedOrders.Where(unit=>unit.Human!=fleet && !Profile.Retired(unit.Family)).ToArray();
-            Require(models.Length==(fleet ? 6 : 7) ? null : "Update the model replay for the changed roster");
+            Require(models.Length==7 ? null : "Update the model replay for the changed roster");
             Require(fleet || models.Any(m=>m.Family==Role.Medic)
                 ? null : "Missing active medic for the carry replay");
             var axis=field.Rig.Right;

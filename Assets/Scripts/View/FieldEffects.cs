@@ -1534,8 +1534,13 @@ namespace Siltline
             _=>Spark
         };
 
+        // A belt round follows a live flight, but carries no shell effects.
+        internal static bool HeavyRound(in Shot shot) => shot.Travelling && shot.Weapon!=Weapon.MountedGun;
+
         internal static bool TracerRound(in Shot shot)
         {
+            // A two-tick feed visits each fifth tick once per five rounds, even on a moving mount.
+            if (shot.Weapon==Weapon.MountedGun) return (shot.Tick+shot.Side)%5==0;
             if (shot.Weapon is not (Weapon.Rifle or Weapon.Machinegun)) return true;
             // Shooter IDs vary by viewer. Stagger belts by the recorded firing position
             // and slot, advancing once per burst interval even on a skipped frame.
@@ -1620,6 +1625,8 @@ namespace Siltline
                 bool wake=!shot.DepartureOnly && shot.Weapon==Weapon.Launcher && previous>=0 && previous<lands && previous<game.Ticks &&
                     game.Ticks>shot.Tick && view.ShowsLaunch(shot);
                 if (!fire && !land && !wake) continue;
+                // The air feed can hide a launch that was visible to a ground observer.
+                if (shot.Weapon==Weapon.MountedGun && shot.Seen && !view.ShowsLaunch(shot)) shot=new Shot(shot);
                 var rig=view.ShotRig(shot);
                 var from=view.LaunchPoint(shot,rig,out _,sampleTip:false);
                 FieldView.VehicleRig hull=null;
@@ -1630,7 +1637,7 @@ namespace Siltline
                 if (fire)
                 {
                     Fired(camera,shot,rig);
-                    if (rig!=null && rig.Track>0 && InView(camera,rig.Turret.position))
+                    if (rig!=null && rig.Track>0 && HeavyRound(shot) && InView(camera,rig.Turret.position))
                         SettleDust(rig,shot.Tick,shot.Weapon==Weapon.Cannon);
                 }
                 if (wake && (InView(camera,shot.Muzzle) || InView(camera,shot.Impact)))
@@ -1952,6 +1959,10 @@ namespace Siltline
         internal static float RicochetFlight(Battlefield field,Vector3 at,Vector3 velocity,float life) =>
             life*ShotPath.First(field,at,at+velocity*life).Time;
 
+        // The glint and its after-ring share the witnessed angle of incidence.
+        internal static bool Glances(in Shot shot) => shot.ImpactNormal!=default &&
+            Mathf.Abs(Vector3.Dot(shot.ImpactTangent.normalized,shot.ImpactNormal))<.5f;
+
         // A glancing round goes on as a short bright streak.
         void Ricochet(Vector3 at,Vector3 along,Vector3 normal,float born,int side)
         {
@@ -2005,13 +2016,19 @@ namespace Siltline
                 {
                     // A brief jet shears away from a slower wisp. Keep bursts
                     // translucent so several people can share the same cover.
-                    bool gun=shot.Weapon==Weapon.Machinegun;
+                    bool mounted=shot.Weapon==Weapon.MountedGun;
+                    bool gun=mounted || shot.Weapon==Weapon.Machinegun;
                     var drift=Vector3.up*(.29f+.32f*Noise())+Scatter()*.22f;
-                    Cloud(shot.Muzzle+along*.16f,along*.87f+drift,born,(gun ? 1.1f : .73f)+.28f*Noise(),.05f,.38f,1.6f,
+                    Cloud(shot.Muzzle+along*.16f,along*(mounted ? 1.65f : .87f)+drift,born,(gun ? 1.1f : .73f)+.28f*Noise(),.05f,.38f,1.6f,
                         new Color(.62f,.64f,.66f,gun ? .22f : .16f));
                     if (camera.orthographicSize<16 && Particles>=8)
                         Cloud(shot.Muzzle+along*.32f,along*(2.3f+Noise())+drift,born,.45f,.085f,.58f,3.2f,
                             new Color(.72f,.72f,.69f,.3f));
+                    if (mounted)
+                    {
+                        if (rig!=null && camera.orthographicSize<22) Eject(rig,born);
+                        return;
+                    }
                     if ((gun || shot.Weapon==Weapon.Rifle) && camera.orthographicSize<40 &&
                         MuzzlePatch(map,shot.Muzzle,along,out var patch) && !InRiver(patch))
                     {
@@ -2025,6 +2042,17 @@ namespace Siltline
                     return;
                 }
             }
+        }
+
+        void Eject(FieldView.VehicleRig rig,float born)
+        {
+            // The gun faces local -Z. Brass and the freed link inherit the carrier's motion.
+            var port=rig.Cradle.TransformPoint(-.105f,.015f,.115f);
+            var carry=rig.SampleStep>0 ? rig.TravelStep.World(0)/rig.SampleStep : Vector3.zero;
+            var velocity=rig.Cradle.TransformDirection(-3.6f-Noise(),1.1f+Noise()*.7f,.65f+Noise());
+            Clod(port,carry+velocity,born+.35f,float.NegativeInfinity,.014f,new Color(.84f,.51f,.16f),.8f,Kind.Splinter);
+            if (Particles>=8)
+                Clod(port,carry+velocity*.8f+Vector3.up*.3f,born+.55f,float.NegativeInfinity,.015f,new Color(.19f,.17f,.14f));
         }
 
         // Reuse the existing smoke pool. A wide view needs only the core.
@@ -2139,7 +2167,7 @@ namespace Siltline
             var point=shot.Impact;
             var along=shot.ImpactTangent;
             along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
-            if (shot.Travelling)
+            if (HeavyRound(shot))
             {
                 Shell(camera,field,shot,point,along,born,hull,face);
                 return;
@@ -2147,6 +2175,8 @@ namespace Siltline
             bool shown=InView(camera,point);
             // A witnessed ricochet cannot identify an unseen gun.
             int side=field.ShowsLaunch(shot) ? shot.Side : 0;
+            bool mounted=shot.Weapon==Weapon.MountedGun;
+            if (mounted && side==0) along=-shot.ImpactNormal;
             switch (shot.Strike)
             {
                 case Strike.Person:
@@ -2155,18 +2185,20 @@ namespace Siltline
                 case Strike.Ground when shot.Material==CoverMaterial.Metal:
                 case Strike.Armor:
                 {
-                    if (!shown) return;
-                    var normal=shot.ImpactNormal==default ? -along : shot.ImpactNormal;
+                    if (!shown || mounted && shot.StruckVehicle>=0 && hull==null) return;
+                    var normal=face!=default ? face : shot.ImpactNormal==default ? -along : shot.ImpactNormal;
+                    if (mounted && hull!=null && hull.ImpactTick==shot.LandingTick && hull.ContactTick!=shot.LandingTick)
+                        MarkHull(hull,shot,normal,.075f);
                     MetalSpray(point,along,normal,born);
-                    if (Noise()<.5f) Ricochet(point,along,normal,born,side);
-                    Cloud(point,Vector3.up*.3f,born,.8f,.08f,.4f,2,new Color(.3f,.28f,.26f,.45f));
+                    if (mounted ? side!=0 && Glances(shot) : Noise()<.5f) Ricochet(point,along,normal,born,side);
+                    Cloud(point,Vector3.up*.3f,born,mounted ? .38f : .8f,.08f,.4f,2,new Color(.3f,.28f,.26f,mounted ? .26f : .45f));
                     return;
                 }
                 case Strike.Wall:
                 {
                     if (!WallMark(field,shot,0,out var at,out var normal))
                     {
-                        Dirt(point,along,born,shown,side,shot.ImpactNormal,CoverMaterial.Stone);
+                        Dirt(point,along,born,shown,side,shot.ImpactNormal,CoverMaterial.Stone,mounted);
                         return;
                     }
                     if (!shown) return;
@@ -2174,18 +2206,19 @@ namespace Siltline
                     var plaster=new Color(.7f,.66f,.58f,1);
                     for (int k=0; k<4; ++k)
                         Clod(at+normal*.05f,normal*(1+Noise()*1.4f)+Vector3.up*(.6f+Noise()*1.6f)+Scatter()*.5f,born,floor,.04f+Noise()*.025f,plaster);
-                    Cloud(at+normal*.12f,normal*.9f+Vector3.up*.12f,born,1.5f+Noise()*.5f,.16f,.6f,2.4f,new Color(.72f,.68f,.6f,.6f));
+                    Cloud(at+normal*.12f,normal*.9f+Vector3.up*.12f,born,(mounted ? .68f : 1.5f)+Noise()*.5f,
+                        .16f,.6f,2.4f,new Color(.72f,.68f,.6f,mounted ? .38f : .6f));
                     if (Noise()<.3f)
                         for (int k=0; k<2; ++k)
                         {
                             var exit=Outward(Vector3.Reflect(along,normal)+Scatter()*.6f,normal);
                             Ember(at+normal*.025f,exit.normalized*(3+Noise()*4),born,.15f+Noise()*.12f,9.8f,floor,.03f,Spark);
                         }
-                    if (Noise()<.2f) Ricochet(at,along,normal,born,side);
+                    if (mounted ? side!=0 && Glances(shot) : Noise()<.2f) Ricochet(at,along,normal,born,side);
                     return;
                 }
                 default:
-                    Dirt(point,along,born,shown,side,shot.ImpactNormal,shot.Material);
+                    Dirt(point,along,born,shown,side,shot.ImpactNormal,shot.Material,mounted);
                     return;
             }
         }
@@ -2319,7 +2352,7 @@ namespace Siltline
 
         // A round into the ground: a pock that stays, and where it can be
         // seen a jet of soil, a cloud that hangs and drifts, and clods.
-        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side,Vector3 face,CoverMaterial material)
+        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side,Vector3 face,CoverMaterial material,bool mounted)
         {
             if (InRiver(point))
             {
@@ -2385,15 +2418,26 @@ namespace Siltline
             bool road=cut<=.13f && map.OnRoad(spot);
             var jet=DirtJet(along,normal,road,3+Noise()*2,out away);
             var tint=road ? Soil(.59f) : new Color(.38f,.29f,.19f,.86f);
+            var haze=Soil(road ? .21f : .37f);
+            var grit=new Color(.2f,.15f,.1f,1);
+            if (mounted)
+            {
+                // Red Salt's pale crust lies in the low pans. Cut banks expose darker soil.
+                float salt=road || cut>.13f ? 0 : Mathf.InverseLerp(2.6f,1.65f,floor);
+                tint=Color.Lerp(road ? tint : new Color(.51f,.29f,.15f,.78f),new Color(.8f,.74f,.61f,.7f),salt);
+                haze=Color.Lerp(haze,new Color(.86f,.81f,.7f,.31f),salt);
+                grit=Color.Lerp(grit,new Color(.65f,.56f,.42f),salt);
+                jet*=1.25f;
+            }
             Cloud(point+normal*.05f,jet,born,.46f+Noise()*.24f,.09f,.76f,3.2f,tint);
             var tilt=Quaternion.FromToRotation(Vector3.up,normal);
             for (int k=0; k<2; ++k)
                 Cloud(point+normal*.1f,away*(.48f+Noise()*1.1f)+tilt*Spread()*.52f+normal*(.18f+k*.36f),
-                    born,1.06f+Noise()*.8f,.14f+Noise()*.08f,.48f+.23f*Noise(),1.6f,Soil(road ? .21f : .37f));
+                    born,1.06f+Noise()*.8f,.14f+Noise()*.08f,.48f+.23f*Noise(),1.6f,haze);
             int clods=road ? 1+(int)(Noise()*2) : 3+(int)(Noise()*3);
             for (int k=0; k<clods; ++k)
                 Clod(point+normal*.04f,tilt*Spread()*(.5f+Noise()*1.1f)+jet*.6f,born,floor,
-                    .023f+Noise()*.024f,new Color(.2f,.15f,.1f,1));
+                    .023f+Noise()*.024f,grit);
         }
 
         // Wrecks and hull hits supply their own fire and smoke. They share
@@ -3379,13 +3423,16 @@ namespace Siltline
                 if (age<0 || age>flight+.45f) continue;
                 // Retained history is longer than most visuals. Resolve a
                 // moving rig or wall contact only while something can draw.
-                bool marksman=shot.Weapon==Weapon.Marksman, cannon=shot.Weapon==Weapon.Cannon, gun=shot.Weapon==Weapon.Machinegun,
+                bool mounted=shot.Weapon==Weapon.MountedGun;
+                bool marksman=shot.Weapon==Weapon.Marksman, cannon=shot.Weapon==Weapon.Cannon, gun=mounted || shot.Weapon==Weapon.Machinegun,
                     auto=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
                 float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .091f : .076f;
                 const float hullFlash=.21f;
-                bool impact=shot.Travelling && shot.Strike!=Strike.Pass && game.Ticks>=shot.LandingTick &&
+                bool impact=HeavyRound(shot) && shot.Strike!=Strike.Pass && game.Ticks>=shot.LandingTick &&
                     age<flight+(shot.StruckVehicle>=0 ? hullFlash : FlashLife);
-                bool launch=(age<flash || !shot.DepartureOnly && age<flight+(marksman ? .45f : 0)) && view.ShowsLaunch(shot);
+                bool trace=!shot.DepartureOnly && age<flight && (!mounted || TracerRound(shot));
+                bool lingering=!shot.DepartureOnly && marksman && age<flight+.45f;
+                bool launch=(age<flash || trace || lingering) && view.ShowsLaunch(shot);
                 if (!impact && !launch) continue;
                 var rig=view.ShotRig(shot);
                 Vector3 from=view.LaunchPoint(shot,rig,out var liveTip,sampleTip:launch && age<flash),to=shot.Impact;
@@ -3418,7 +3465,7 @@ namespace Siltline
                 if (!launch) continue;
                 float length=Vector3.Distance(from,to);
                 var along=(to-from)/Mathf.Max(.01f,length);
-                if (!shot.DepartureOnly && age<flight)
+                if (trace)
                 {
                     float t=shot.Fraction(tick-shot.Tick);
                     if (rocket)
@@ -3442,7 +3489,7 @@ namespace Siltline
                             width=Mathf.Max(width,cannon ? .075f : .048f);
                         }
                         float span=Mathf.Min(travel,Mathf.Min(length*.38f,tail));
-                        if (TracerRound(shot))
+                        if (mounted || TracerRound(shot))
                             Round(head-along*span,head,along,toward,width,
                                 cannon ? 3.2f : auto ? 3.4f : gun ? 3.6f : 2.8f,Tracer(shot.Side),gun || cannon || auto);
                         else if (Landscape.DaylightFactor>0)
@@ -3451,7 +3498,7 @@ namespace Siltline
                     }
                 }
                 // A marksman's round leaves a faint trail that lingers a moment.
-                if (!shot.DepartureOnly && marksman && age<flight+.45f)
+                if (lingering)
                 {
                     float fade=age<flight ? 1 : 1-(age-flight)/.45f;
                     var end=age<flight ? from+along*(length*age/flight) : to;
@@ -3463,11 +3510,11 @@ namespace Siltline
                     float fade=1-age/flash;
                     from=liveTip;
                     if (rig!=null && !shot.Anchored) along=rig.Bore;
-                    float power=cannon ? 135 : auto ? 43 : rocket ? 13 : gun || marksman ? 10 : 7;
+                    float power=cannon ? 135 : auto ? 43 : mounted ? 16 : rocket ? 13 : gun || marksman ? 10 : 7;
                     Illuminate(camera,from+along*(cannon ? .7f : .18f),power*fade*fade);
                     if (cannon || auto) Plume(from,along,right,up,fade,(cannon ? 1.08f : .54f)*Mathf.Sqrt(scale),shot.Tick);
                     else if (rocket) Muzzle(from,along,toward,right,up,fade,1.15f,shot.Tick);
-                    else Muzzle(from,along,toward,right,up,fade,scale*(gun ? 1.15f : 1),shot.Tick);
+                    else Muzzle(from,along,toward,right,up,fade,scale*(mounted ? 1.48f : gun ? 1.15f : 1),shot.Tick);
                 }
             }
             var grenades=view.GrenadePoses;

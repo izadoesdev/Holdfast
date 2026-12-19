@@ -5577,6 +5577,14 @@ namespace Siltline
             }
             bool close=Flag("-cinematic");
             if (close) yield return CleanView(field);
+            if (Flag("-mounted-guns"))
+            {
+                foreach (var role in new[]{Role.AFV,Role.Warden})
+                foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+                    if (role==Role.Warden || faction!=Faction.FreeTowns)
+                        yield return MountedGuns(field,lens,target,role,faction);
+                yield break;
+            }
             if (Flag("-blast-replay"))
             {
                 yield return BlastReplay(field,lens,target);
