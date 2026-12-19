@@ -121,6 +121,23 @@ namespace Siltline
                     samples.Add(new VisibleEnemy(p,1,Ticks));
         }
 
+        // Keep the aim in the existing nonnegative order value and hashed sortie contact.
+        // Bit 30 distinguishes a fixed point from a personnel key. Each axis has 15 bits.
+        const int PointTag=1<<30, AxisMask=(1<<15)-1, PointsPerMetre=16;
+        internal static int StrikePointKey(Vector2 at)
+        {
+            if (!FieldSize.Standard.Inside(at)) return -1;
+            return PointTag | Mathf.FloorToInt(at.x*PointsPerMetre) | (Mathf.FloorToInt(at.y*PointsPerMetre)<<15);
+        }
+
+        internal static bool TryStrikePoint(int key,out Vector2 at)
+        {
+            at=default;
+            if (key<PointTag) return false;
+            at=new Vector2(key&AxisMask,(key>>15)&AxisMask)/PointsPerMetre;
+            return FieldSize.Standard.Inside(at);
+        }
+
         // A replacement can occupy the same slot with a different key.
         internal bool HasAirContact(int key) => AirContact(Own,key)!=null;
 
@@ -129,8 +146,17 @@ namespace Siltline
 
         Person AirContact(Force f,int key)
         {
+            if (key>=PointTag) return null;
             int index=PersonIndex(key);
             return index>=0 && AirSees(f,people[index]) ? people[index] : null;
+        }
+
+        bool TryStrikeAim(Force f,int key,out Vector2 at,out Person contact)
+        {
+            contact=AirContact(f,key);
+            if (contact==null) return TryStrikePoint(key,out at) && f.Air.Covers(Ticks,at);
+            at=contact.Position;
+            return true;
         }
 
         internal string StrikeError(Force f,int key,out bool dangerClose)
@@ -140,11 +166,11 @@ namespace Siltline
             if (!f.Air.OnStation(Ticks)) return "Reaper Drone en route";
             if (f.Air.Strike!=AirStrike.Ready) return "Strike already used";
             if (f.Air.Remaining(Ticks)<=Sortie.Delay) return "Drone departing too soon";
-            var p=AirContact(f,key);
-            if (p==null) return "Contact lost";
-            if (ProtectedYard(f,p.Position)) return YardNotice;
-            if (p.Team.Role is Role.Medic or Role.Ambulance) return "Medical unit";
-            dangerClose=Near(p.Position,f.Side,DangerClose);
+            if (!TryStrikeAim(f,key,out var at,out var contact))
+                return key>=PointTag ? "Outside patrol circle" : "Contact lost";
+            if (ProtectedYard(f,at)) return YardNotice;
+            if (contact?.Team.Role is Role.Medic or Role.Ambulance) return "Medical unit";
+            dangerClose=Near(at,f.Side,DangerClose);
             return null;
         }
 
@@ -168,23 +194,22 @@ namespace Siltline
             if (Ticks==air.Arrival)
                 Desk(f.Side).LogAt(Ticks,"Reaper Drone on station",position:air.Station);
             if (air.Strike!=AirStrike.Inbound) return;
-            var p=AirContact(f,air.Contact);
-            if (p!=null && ProtectedYard(f,p.Position))
-            {
-                air.Strike=AirStrike.Protected;
-                Desk(f.Side).LogAt(Ticks,"Strike stopped / "+YardNotice);
-                return;
-            }
-            if (p==null)
+            if (!TryStrikeAim(f,air.Contact,out var at,out _))
             {
                 air.Strike=AirStrike.Lost;
                 Desk(f.Side).LogAt(Ticks,"Strike stopped / Contact lost");
                 return;
             }
+            if (ProtectedYard(f,at))
+            {
+                air.Strike=AirStrike.Protected;
+                Desk(f.Side).LogAt(Ticks,"Strike stopped / "+YardNotice);
+                return;
+            }
             if (Ticks<air.Impact) return;
             air.Strike=AirStrike.Complete;
-            AirBurst(f,p.Position);
-            Desk(f.Side).LogAt(Ticks,"Reaper Drone / Strike complete",position:p.Position);
+            AirBurst(f,at);
+            Desk(f.Side).LogAt(Ticks,"Reaper Drone / Strike complete",position:at);
         }
 
         // Only publish the impact. The flight path and target stay private.

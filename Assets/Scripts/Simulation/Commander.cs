@@ -120,7 +120,7 @@ namespace Siltline
         readonly Battlefield map;
         readonly Vector2 home, ahead, side;
         readonly float facing;
-        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town,int block)> lastTask=new();
+        readonly Dictionary<int,(int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town,int block,bool waiting)> lastTask=new();
         readonly Dictionary<int,int> claimed=new();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
@@ -221,12 +221,7 @@ namespace Siltline
         int resumeAt, nextDiversion;
         readonly HashSet<int> visitedStructures=new();
         int visiting=-1;
-        // Fire and movement with two groups against an enemy objective, or an
-        // enemy met on the way (`mark`): one goes to ground where it can see the
-        // mark and fires on it (`support`); the other swings round to a flank,
-        // wide first, then close, out of the mark's sight where the ground allows
-        // (`flank`); then both go in, the flank first. `phase` counts those steps;
-        // -1 groups without a pair.
+        // One group covers the mark. The others take the wide turn and close together.
         int support=-1, flank=-1, phase, phaseAt, swung;
         // The pair was formed against an enemy met on the way, and ends with that fight.
         bool diverted;
@@ -234,7 +229,7 @@ namespace Siltline
         // Points on the outside of the mark that a flank group starting near it
         // walks through on its way round, so the route can't cut across.
         readonly List<Vector2> swing=new List<Vector2>(4);
-        // Where each of the pair was last sent.
+        // Each group's station on the current turn.
         readonly Dictionary<int,Vector2> goals=new Dictionary<int,Vector2>();
         // For checks, captures and the debrief: the pair under way and its plan.
         internal bool Flanking => flank>=0;
@@ -245,7 +240,7 @@ namespace Siltline
         internal Vector2 FirePost => firePost;
         internal Vector2 FlankWay => flankWay;
         internal Vector2 FlankPost => flankPost;
-        const float FireReach=62, WideReach=58, CloseReach=24;
+        const float FireReach=62, WideReach=58, CloseReach=24, TurnArrivalSquared=15*15;
         // An attack on an objective first assembles out of the enemy's reach
         // (`rally`, null once released at `released`). One group may probe ahead while the rest wait (`probing`),
         // or the fire group may be a feint the other waits on (`feintGo`).
@@ -588,6 +583,7 @@ namespace Siltline
             }
             if (planEconomy) System.Array.Clear(roster,0,roster.Length);
             mortarWarnings.Clear();
+            warningsAt=tick;
             expiredContacts.Clear();
             foreach (var seen in reportedContacts.Values)
                 if (now-seen.At>=PressureMemory || reports.Surrendered(seen.Key)) expiredContacts.Add(seen.Key);
@@ -598,13 +594,7 @@ namespace Siltline
             {
                 if (g.ReportedAt>=0 && tick-g.ReportedAt is >=0 and <CommandPost.Expiry)
                 {
-                    if (towns.Count>0 && g.Ready && g.OnMission && Profile.Indirect(g.Role))
-                    {
-                        // Share identical points for this decision only. Each crew expires independently.
-                        if (!mortarWarnings.Contains(g.MissionTarget)) mortarWarnings.Add(g.MissionTarget);
-                        if (g.MissionAim!=g.MissionTarget && !mortarWarnings.Contains(g.MissionAim))
-                            mortarWarnings.Add(g.MissionAim);
-                    }
+                    WarnOfFire(g);
                     if (g.Ready && g.Garrison>=0) Claim(g,g.Garrison);
                     if (g.Ready && g.Target>=0 && (g.Pending || g.EnRoute || towns.Count>0 && g.Order==Intent.Garrison && !StalledEntry(g)))
                         Claim(g,g.Target);
@@ -959,9 +949,9 @@ namespace Siltline
             return true;
         }
 
-        float Danger(Vector2 p)
+        float Danger(Vector2 p,bool againstArmour=false)
         {
-            float danger = Exposure(p);
+            float danger = Exposure(p,againstArmour);
             foreach (var scar in scars)
                 if ((scar.at-p).sqrMagnitude < 18*18) danger += 1;
             return danger;
@@ -977,10 +967,13 @@ namespace Siltline
         bool CheckpointReady()
         {
             if (own.OpenCountry) return true;
-            foreach (var b in buildings)
+            for (int i=0;i<buildings.Count;i++)
+            {
+                var b=buildings[i];
                 if (b.BuiltBy==own.Side && !b.Collapsed &&
                     (PostType==Works.Outpost ? b.Service is { Type: Works.Outpost, Lost: false } : b.Model=="Bunker") &&
                     (b.Center-objective).sqrMagnitude<25*25) return true;
+            }
             return false;
         }
 
@@ -1680,21 +1673,31 @@ namespace Siltline
             return yard && map!=null && map.Routes.NearestReachable(g.Position,point,Travel.Foot,out var open,3) ? open : point;
         }
 
-        // The pair's next step, from what they last reported: the flank group
-        // moves on once it reaches each point (or has been held up too long),
-        // the fire group holds until the flank is close, then follows it in.
+        // A reserve waiting out a barrage still owes its turn, even if the lead has arrived.
+        bool TurnReached(CommandPost reports,int tick)
+        {
+            var turn=phase==0 ? swung<swing.Count ? swing[swung] : flankWay : flankPost;
+            bool together=true;
+            foreach (int id in assault)
+            {
+                if (id==support) continue;
+                var g=reports.Units[id];
+                if (!goals.TryGetValue(id,out var at)) goals[id]=at=FlankStation(g,turn);
+                if ((g.Position-at).sqrMagnitude<TurnArrivalSquared) continue;
+                together=false;
+                if (mortarWarnings.Count>0 && CrossesFire(Departure(g),at,out _,nearest:false)) phaseAt=tick;
+            }
+            return together || tick-phaseAt>(phase==0 ? 1600 : 1000);
+        }
+
         void Maneuver(CommandPost reports,int tick)
         {
-            // A reported position represents a whole group. Use the same
-            // arrival area for all of its waypoints, including the last turn.
-            const float arrivalRadiusSquared=15*15;
             var holder=reports.Units[support];
-            var mover=reports.Units[flank];
             // A feint's main group holds until the fire group has drawn the
             // enemy's attention: in contact, or settled at its post a while.
             if (feint && !feintGo)
             {
-                feintGo=holder.Contact || (holder.Position-firePost).sqrMagnitude<arrivalRadiusSquared && tick-phaseAt>=400 || tick-phaseAt>=1600;
+                feintGo=holder.Contact || (holder.Position-firePost).sqrMagnitude<TurnArrivalSquared && tick-phaseAt>=400 || tick-phaseAt>=1600;
                 if (!feintGo)
                 {
                     // Keep the order alive without restarting the wait for its partner.
@@ -1706,13 +1709,12 @@ namespace Siltline
                 }
                 phaseAt=tick;
             }
-            while (phase==0 && swung<swing.Count && (mover.Position-swing[swung]).sqrMagnitude<arrivalRadiusSquared) ++swung;
-            if (phase==0 && ((mover.Position-flankWay).sqrMagnitude<arrivalRadiusSquared || tick-phaseAt>1600) ||
-                phase==1 && ((mover.Position-flankPost).sqrMagnitude<arrivalRadiusSquared || tick-phaseAt>1000))
+            while (phase<2 && TurnReached(reports,tick))
             {
-                ++phase;
-                phaseAt=tick;
-                progressAt=tick;
+                if (phase==0 && swung<swing.Count) ++swung;
+                else ++phase;
+                if (phase<2) goals.Clear();
+                phaseAt=progressAt=tick;
                 bestDistance=float.PositiveInfinity;
             }
             // A fire group trading shots short of its post stays where it is,
@@ -1723,37 +1725,62 @@ namespace Siltline
             // A feint's fire group keeps firing from its post; it never goes in.
             bool closing=phase==2 && tick-phaseAt>=300 && !feint;
             goals[support]=closing ? Breach(holder,firePost,mark) : firePost;
-            goals[flank]=phase==0 ? swung<swing.Count ? swing[swung] : flankWay : phase==1 ? flankPost : Breach(mover,flankPost,mark);
             foreach (var g in available)
             {
-                if (g.Id==flank) Task(g,phase==2 ? Direction.Attack(g.Id,goals[flank]) : new Direction(g.Id,goals[flank],"Flank"),tick,0,true);
+                if (!assault.Contains(g.Id)) continue;
+                if (g.Id!=support)
+                {
+                    var at=goals[g.Id];
+                    Task(g,phase==2 ? Direction.Attack(g.Id,Breach(g,at,mark)) : new Direction(g.Id,at,"Flank"),tick,0,true);
+                }
                 // Settled near its post, the fire group is left to find its own cover.
-                else if (g.Id==support && (closing || g.EnRoute || (g.Position-firePost).sqrMagnitude>=arrivalRadiusSquared))
+                else if (closing || g.EnRoute || (g.Position-firePost).sqrMagnitude>=TurnArrivalSquared)
                     Task(g,closing ? Direction.Attack(g.Id,goals[support]) : new Direction(g.Id,goals[support],feint ? "Feint" : "Support by fire"),tick,0,true);
             }
             Escort(reports,tick);
         }
 
-        // The machine gunners, else the group nearer the fire position, hold and fire.
+        // Keep the outside and inside files on their own side of the lead at each turn.
+        Vector2 FlankStation(Group g,Vector2 turn)
+        {
+            if (g.Id==flank) return turn;
+            int rank=0;
+            foreach (int id in assault)
+                if (id!=support && id!=flank && id<g.Id) ++rank;
+            float angle=(rank==0 ? 1 : -1)*(phase==0 ? 12 : 30);
+            var point=mark+Turn(turn-mark,angle);
+            return map.Routes.NearestReachable(turn,point,Travel.Foot,out var open,5) ? open : turn;
+        }
+
+        // Prefer a machine gun for support and the nearest remaining group for the wide turn.
         void Pair(CommandPost reports)
         {
-            Group a=null, b=null;
+            Group holder=null, lead=null;
             foreach (var g in reports.Units)
-                if (assault.Contains(g.Id)) { if (a==null) a=g; else b=g; }
-            bool aHolds=a.Role==Role.Guard || b.Role!=Role.Guard &&
-                (a.Position-firePost).sqrMagnitude<=(b.Position-firePost).sqrMagnitude;
-            support=aHolds ? a.Id : b.Id;
-            flank=aHolds ? b.Id : a.Id;
+            {
+                if (!assault.Contains(g.Id)) continue;
+                bool gun=holder?.Role==Role.Guard;
+                if (gun && g.Role!=Role.Guard) continue;
+                if (holder==null || !gun && g.Role==Role.Guard ||
+                    (g.Position-firePost).sqrMagnitude<(holder.Position-firePost).sqrMagnitude) holder=g;
+            }
+            foreach (var g in reports.Units)
+                if (g!=holder && assault.Contains(g.Id) &&
+                    (lead==null || (g.Position-flankWay).sqrMagnitude<(lead.Position-flankWay).sqrMagnitude)) lead=g;
+            Debug.Assert(holder!=null && lead!=null && holder!=lead);
+            support=holder.Id;
+            flank=lead.Id;
+            feintGo=false;
             phase=0;
             phaseAt=now;
-            goals.Clear();
-            Swing((aHolds ? b : a).Position);
+            Swing(lead.Position);
         }
 
         // From a start near the mark round to the wide point, in steps of at
         // most 35 degrees on the outside. A start far off needs none.
         void Swing(Vector2 start)
         {
+            goals.Clear();
             swing.Clear();
             swung=0;
             var from=start-mark;
@@ -1847,7 +1874,7 @@ namespace Siltline
                 // flank; a group alone only closes on what is near. Neither
                 // turns aside for the company's main FOB and whoever is at it:
                 // that is an attack of its own, planned as one.
-                float reach=assault.Count==2 && map!=null ? PairDiversionReach : 42, nearest=reach*reach;
+                float reach=assault.Count>=2 && map!=null ? PairDiversionReach : 42, nearest=reach*reach;
                 bool main=reports.KnownBases.TryGetValue(0,out var headquarters);
                 // Infantry without anti-armour or a tank leave reported armour,
                 // and the ground it was reported to cover, alone.
@@ -1895,7 +1922,7 @@ namespace Siltline
                     }
                     // Fire and flank against a machine gun, or where going
                     // straight in failed nearby; otherwise mostly straight in.
-                    bool round=assault.Count==2 && (GunNear(diversion.Value) || Record(diversion.Value,Approach.Contest)<0 || Luck(1)<.35f);
+                    bool round=assault.Count>=2 && (GunNear(diversion.Value) || Record(diversion.Value,Approach.Contest)<0 || Luck(1)<.35f);
                     if (round && PlanFlank(reports,diversion.Value,centre,near.Position))
                     {
                         Pair(reports);
@@ -1945,8 +1972,8 @@ namespace Siltline
                 regroupUntil=now+600;
                 return;
             }
-            if (plan==Approach.Flank && !(assault.Count==2 && PlanFlank(reports,objective,home))) plan=Approach.Advance;
-            if (plan==Approach.Feint && !(assault.Count==2 && PlanFeint(objective))) plan=Approach.Advance;
+            if (plan==Approach.Flank && !PlanFlank(reports,objective,home)) plan=Approach.Advance;
+            if (plan==Approach.Feint && !PlanFeint(objective)) plan=Approach.Advance;
             if (plan is Approach.Flank or Approach.Feint)
             {
                 feint=plan==Approach.Feint;
@@ -1970,7 +1997,15 @@ namespace Siltline
             // Against an enemy objective the groups first assemble out of its
             // reach on the side they will come from, where its observers can
             // see them gather; the smaller group probes when that is the plan.
-            if (objectiveKey!=0 && !checkpoint) rally=RallyFor(flank>=0 ? firePost : approaches[0]);
+            bool screened=false;
+            if (objectiveKey!=0 && !checkpoint)
+            {
+                rally=RallyFor(flank>=0 ? firePost : approaches[0]);
+                // All the usual assembly ground can be under a parked gun.
+                // Give the staff a chance to send its counter before any advance.
+                screened=map!=null && !rally.HasValue && CoveringArmour(objective,stationary:true)!=null;
+                if (screened) { assembly=Frontier; released=now; }
+            }
             axis.Clear();
             sent.Clear();
             committed.Clear();
@@ -1982,7 +2017,7 @@ namespace Siltline
                 if (smallest==null || Strength(g)<Strength(smallest)) smallest=g;
                 if (flank>=0)
                 {
-                    axis[g.Id]=g.Id==support ? firePost : flankWay;
+                    axis[g.Id]=g.Id==support ? firePost : FlankStation(g,flankWay);
                     continue;
                 }
                 var stage=approaches[axis.Count%approaches.Count];
@@ -1993,7 +2028,7 @@ namespace Siltline
                 if (checkpoint && (g.Position-objective).sqrMagnitude<(stage-objective).sqrMagnitude)
                     stage=g.Position;
                 axis[g.Id]=stage;
-                if (!rally.HasValue) Task(g,new Direction(g.Id,Around(g,stage),"Form up"),now,0);
+                if (!rally.HasValue && !screened) Task(g,new Direction(g.Id,Around(g,stage),"Form up"),now,0);
             }
             if (plan==Approach.Probe)
             {
@@ -2017,6 +2052,7 @@ namespace Siltline
                 op.Main=flank>=0 ? flankWay : approaches[0];
                 operations[current]=op;
             }
+            if (screened) return;
             if (rally.HasValue) Assemble(reports,now);
             else if (flank>=0) Maneuver(reports,now);
             else Escort(reports,now);
@@ -2049,7 +2085,10 @@ namespace Siltline
         Vector2 RallySpot(Group g)
         {
             var across=Vector2.Perpendicular((assembly-objective).normalized);
-            return assembly+across*((g.Id%3)-1)*6;
+            if (assault.Count<=2) return assembly+across*((g.Id%3)-1)*6;
+            int rank=0;
+            foreach (int id in assault) if (id<g.Id) ++rank;
+            return assembly+across*(rank-(assault.Count-1)*.5f)*6;
         }
 
         // One group goes forward to find what holds the objective while the
@@ -2182,8 +2221,7 @@ namespace Siltline
             return score!=0?score:a.Id.CompareTo(b.Id);
         }
 
-        // Specialists cover owned points, not the coordinates of a moving
-        // sighting. Keep a posting across several reports before reconsidering.
+        // Keep a support posting across several reports before reconsidering.
         bool Cover(Group g,CommandPost reports)
         {
             // Keep stationary support off the flag rotation. Entering a
@@ -2297,7 +2335,8 @@ namespace Siltline
             posted.Clear();
             hunters.Clear();
             if (towns.Count>0) System.Array.Clear(awaitingRelief,0,awaitingRelief.Length);
-            bool hunting=launched>=0 && objectiveKey!=0 && !checkpoint && CoveringArmour(objective,stationary:true)!=null;
+            var armourTarget=launched>=0 && objectiveKey!=0 && !checkpoint && map!=null ?
+                CoveringArmour(objective,stationary:true) : null;
             // A building of its own being overrun counts as a threat even unseen.
             Site pressed = null;
             bool lost=false;
@@ -2325,8 +2364,10 @@ namespace Siltline
                     if (assault.Remove(g.Id) && checkpoint && !NeedsRest(g)) committed.Remove(g.Id);
                     continue;
                 }
+                if (towns.Count==0 && DivertMarch(g)) continue;
                 if (g.Pending)
                 {
+                    if (armourTarget!=null && LauncherReady(g) && IncomingMove(g).ours) hunters.Add(g);
                     if (g.Stats.DirectArmor)
                     {
                         // Keep the same escort slot until the radio replies.
@@ -2339,7 +2380,7 @@ namespace Siltline
                     if (g.Purpose==MovePurpose.DefendBase) { ++pendingDefenders; pendingMembers+=g.Present; }
                     continue;
                 }
-                if (g.Role is Role.Hauler or Role.Ambulance || Profile.Retired(g.Role)) continue;
+                if (g.Role is Role.Hauler or Role.Ambulance) continue;
                 if (g.Role==Role.Medic && OnDuty(g)) continue;
                 bool casualties=NeedsRest(g);
                 bool low=g.LowAmmo;
@@ -2415,12 +2456,12 @@ namespace Siltline
                     if (!runs.TryGetValue(g.Id,out var run) || !run.Active) armour.Add(g);
                     continue;
                 }
-                if (hunting && LauncherReady(g)) { hunters.Add(g); continue; }
+                if (armourTarget!=null && LauncherReady(g)) { hunters.Add(g); continue; }
                 if (g.Role==Role.Medic || Cover(g,reports)) continue;
-                if (!g.Stats.Human) continue;
+                if (!g.Stats.CanCapture) continue;
                 if (towns.Count>0 || crossing!=null)
                 {
-                    if (g.Stats.CanCapture) available.Add(g);
+                    available.Add(g);
                     continue;
                 }
                 // Acknowledging a defence order must not free its place while the squad is still marching.
@@ -2568,7 +2609,7 @@ namespace Siltline
             {
                 var post = secured>0 ? Frontier : home+ahead*36;
                 if (Strongpoint(holder,post,reports,tick) is Structure hold)
-                    Task(holder,new Direction(holder.Id,hold.Door,"Hold "+hold.Name,hold.Id),tick,400);
+                    Task(holder,new Direction(holder.Id,hold.Door,NamedTask("Hold ",hold.Name),hold.Id),tick,400);
                 else Task(holder,new Direction(holder.Id,Around(holder,post),"Hold the crossroads"),tick,400);
             }
             if (canStart &&
@@ -2688,12 +2729,9 @@ namespace Siltline
             }
             if (flank>=0 && phase<2 && !(assault.Contains(support) && assault.Contains(flank)))
             {
-                // One of the pair has dropped out before the assault: nobody goes
-                // in alone. A fight met on the way ends as any other does (see
-                // VisitLocal); an attack is broken off. Once both are going in,
-                // whoever is left carries on.
-                support=flank=-1;
-                if (diversion.HasValue) resumeAt=now;
+                // A reserve can take over a missing role. Never send a lone survivor in.
+                if (assault.Count>=2) Pair(reports);
+                else if (diversion.HasValue) resumeAt=now;
                 else
                 {
                     Recall(reports,tick);
@@ -2702,8 +2740,13 @@ namespace Siltline
                 }
             }
             if (rally.HasValue && !diversion.HasValue && Assemble(reports,tick)) return;
+            if (armourTarget!=null && attacking<0 && !diversion.HasValue && arrived<0)
+            {
+                if (released<0) { assembly=Frontier; released=tick; }
+                ArmourFirst(reports,armourTarget,tick);
+                return;
+            }
             if (probing>=0 && Probe(reports,tick)) return;
-            if (released>=0 && attacking<0 && !diversion.HasValue && ArmourFirst(reports,tick)) return;
             if (flank>=0 && !diversion.HasValue)
             {
                 Maneuver(reports,tick);
@@ -2906,7 +2949,15 @@ namespace Siltline
             Task(vehicle,new Direction(vehicle.Id,at,reason),tick,refresh?100:200,refresh);
         }
 
-        void Escort(CommandPost reports, int tick, Vector2? armourPost=null)
+        // Repeated reviews of an unchanged posting share the same radio caption.
+        readonly Dictionary<(string,string),string> captions=new();
+        string NamedTask(string action,string name)
+        {
+            if (!captions.TryGetValue((action,name),out var label)) captions[(action,name)]=label=action+name;
+            return label;
+        }
+
+        void Escort(CommandPost reports, int tick)
         {
             Accompany(reports,tick);
             if (armour.Count==0) return;
@@ -2931,8 +2982,7 @@ namespace Siltline
                 escorted.Insert(at,g);
             }
             if (escorted.Count==0) return;
-            if (armourPost is Vector2 post) Task(primary,new Direction(primary.Id,post,"Engage armour"),tick,300,true);
-            else Support(primary,escorted[0].Position,"Support "+escorted[0].Call,0,tick);
+            Support(primary,escorted[0].Position,NamedTask("Support ",escorted[0].Call),0,tick);
             Group second=null;
             int slot=0;
             foreach (var vehicle in armour)
@@ -2953,7 +3003,7 @@ namespace Siltline
                     Support(vehicle,Frontier,"Support the line",slot,tick);
                     continue;
                 }
-                Support(vehicle,group.Position,"Support "+group.Call,slot,tick);
+                Support(vehicle,group.Position,NamedTask("Support ",group.Call),slot,tick);
             }
         }
 
@@ -2968,7 +3018,12 @@ namespace Siltline
             if (lead==null) return;
             var back=(home-lead.Position).sqrMagnitude>1 ? (home-lead.Position).normalized : -ahead;
             foreach (var h in hunters)
-                Task(h,new Direction(h.Id,lead.Position+back*8,"Hunt armour with "+lead.Call),tick,200);
+                Task(h,new Direction(h.Id,lead.Position+back*8,NamedTask("Hunt armour with ",lead.Call)),tick,200);
+            RecordHunters();
+        }
+
+        void RecordHunters()
+        {
             if (current>=0)
             {
                 var op=operations[current];
@@ -2997,8 +3052,9 @@ namespace Siltline
         void Defend(Group g, int tick,CommandPost reports)
         {
             Structure best=null;
-            foreach (var b in buildings)
+            for (int i=0;i<buildings.Count;i++)
             {
+                var b=buildings[i];
                 if (b.BuiltBy!=own.Side || b.Collapsed || Blocked(g,b) || Hostile(b,reports,tick)) continue;
                 if (!b.CrewWork || b.Service?.Lost==true) continue;
                 if (!AtHome(b.Center)) continue;
@@ -3006,7 +3062,7 @@ namespace Siltline
             }
             if (best!=null)
             {
-                Task(g,new Direction(g.Id,best.Door,"Man "+best.Name,best.Id),tick,600);
+                Task(g,new Direction(g.Id,best.Door,NamedTask("Man ",best.Name),best.Id),tick,600);
                 return;
             }
             Task(g,new Direction(g.Id,home+ahead*33,"Hold the line"),tick,600);
@@ -3030,7 +3086,7 @@ namespace Siltline
 
         // A handover can replace a dispatch in the same tick. A refusal can
         // acknowledge the new number while leaving the old order in effect.
-        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town,int block) last) =>
+        bool ReportedTask(Group g,out (int tick,int serial,int building,Vector2 point,bool response,int? regroup,int town,int block,bool waiting) last) =>
             lastTask.TryGetValue(g.Id,out last) && !g.Pending && g.Reply!=OrderReply.Refused &&
             last.serial==g.Acknowledged && last.tick==g.OrderedAt;
 
@@ -3050,7 +3106,8 @@ namespace Siltline
         }
 
         bool CanTask(Group g,int tick,int patience,bool urgent) =>
-            g.AllowsDispatch && (!lastTask.TryGetValue(g.Id,out var last) || tick-last.tick>=Mathf.Max(urgent?100:200,patience));
+            g.AllowsDispatch && (!lastTask.TryGetValue(g.Id,out var last) || tick-last.tick>=Mathf.Max(urgent?100:200,patience) ||
+                last.waiting && ReportedTask(g,out _));
 
         static bool SameGoal(Vector2 a,Vector2 b) => (a-b).sqrMagnitude<40;
 
@@ -3059,21 +3116,30 @@ namespace Siltline
 
         bool Task(Group g, Direction d, int tick, int patience, bool urgent=false,bool response=false)
         {
-            if (!CanTask(g,tick,patience,urgent)) return false;
-            if (d.Building>=0)
+            if (!CanTask(g,tick,patience,urgent) || d.Building>=0 &&
+                (g.Garrison==d.Building || g.EnRoute && g.Target==d.Building)) return false;
+            bool waiting=false;
+            if (towns.Count==0 && g.Stats.Human && FireReported())
             {
-                if (g.Garrison==d.Building || g.EnRoute && g.Target==d.Building) return false;
+                var from=Departure(g);
+                if (CrossesFire(from,d.Point,out var danger))
+                {
+                    var stop=WaitForFire(g,from,danger);
+                    if (!g.EnRoute && stop==from) return false;
+                    d=new Direction(g.Id,stop,WaitForMortars);
+                    waiting=true;
+                }
             }
-            else if (AtOrHeadingTo(g,d.Point)) return false;
-            QueueTask(g,d,tick,response);
+            if (d.Building<0 && AtOrHeadingTo(g,d.Point)) return false;
+            QueueTask(g,d,tick,response,waiting:waiting);
             return true;
         }
 
-        void QueueTask(Group g,Direction d,int tick,bool response=false,int? regroup=null,int town=-1,int block=-1)
+        void QueueTask(Group g,Direction d,int tick,bool response=false,int? regroup=null,int town=-1,int block=-1,bool waiting=false)
         {
             if (d.Building>=0) Claim(g,d.Building);
             Orders.Add(d);
-            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response,regroup,town,block);
+            lastTask[g.Id]=(tick,g.Issued+1,d.Building,d.Point,response,regroup,town,block,waiting);
         }
 
         // The nearest standing building to a post that no other section has taken
@@ -3082,8 +3148,9 @@ namespace Siltline
         {
             Structure best = null;
             float nearest = 46*46;
-            foreach (var b in buildings)
+            for (int i=0;i<buildings.Count;i++)
             {
+                var b=buildings[i];
                 if (b.BuiltBy!=0 && b.BuiltBy!=own.Side || b.Collapsed || !Structure.Enterable(b.Model) || Blocked(g,b)) continue;
                 float d = (b.Center-post).sqrMagnitude;
                 if (d >= nearest || secured==0 && (!AtHome(b.Door) || !AtHome(b.Center)) ||

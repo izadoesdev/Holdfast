@@ -22,7 +22,7 @@ namespace Siltline
         internal float Accuracy => Mode==FireMode.Dump && Fired>3 ? 1/(1+.32f*(Fired-3)) : 1;
 
         internal static (int capacity,int swap) Size(Role role,bool gun) =>
-            gun ? (60,100) : role is Role.Sniper or Role.Scout ? (10,60) : (30,48);
+            gun ? (60,100) : role==Role.Sniper ? (10,60) : (30,48);
 
         internal int Reload(int tick,int swap,bool dry)
         {
@@ -616,8 +616,9 @@ namespace Siltline
         internal bool ThrowingAt(int tick) => tick<ThrowUntil && !ThrowInterrupted && Mobile &&
             tick>=DiveUntil && (!Inside || AtPost);
         internal const int BurstInterval=3, PauseVariation=22;
+        const int DumpReserve=6;
         internal static (int burst,int pause) Cadence(Role role,bool guard,bool distant) =>
-            guard ? (distant ? 3 : 7,50) : (role is Role.Sniper or Role.Scout ? 1 : 2,33);
+            guard ? (distant ? 3 : 7,50) : (role==Role.Sniper ? 1 : 2,33);
         internal static int BurstPause(int pause,float distance,float roll) =>
             (int)((pause+(int)(roll*PauseVariation))*(1+Mathf.Max(0,distance-30)/50));
 
@@ -648,7 +649,7 @@ namespace Siltline
             bool moving=enemy.Velocity.sqrMagnitude>.25f;
             if (gun) return distance>45 && moving ? FireMode.Grazing : FireMode.Measured;
             if (Ammo<Refill) return FireMode.Single;
-            if (MemberRole is Role.Sniper or Role.Scout)
+            if (MemberRole==Role.Sniper)
                 return distance<18 ? FireMode.FollowUp : FireMode.Measured;
             bool covered=enemy.AtPost || enemy.InTrench || enemy.Sheltered || enemy.Stance==Stance.Prone;
             bool careful=Temper==Disposition.Careful;
@@ -707,7 +708,7 @@ namespace Siltline
             burst=Mathf.Min(burst-1,feed.Loaded);
             FireUntil=tick+FireGestureTicks;
             NextRound=tick+(burst>0 ? interval : BurstPause(pause,distance,roll));
-            if (feed.Loaded==0 || burst==0 && feed.Mode==FireMode.Dump)
+            if (feed.Loaded==0 || burst==0 && feed.Mode==FireMode.Dump && feed.Loaded<DumpReserve)
                 NextRound=Mathf.Max(NextRound,feed.Reload(tick,swap,stock==0));
             if (mount!=null)
             {
@@ -720,9 +721,10 @@ namespace Siltline
 
         internal void BreakBurst(int tick)
         {
-            // Losing sight after a long burst still costs a change. Keep unfired rounds.
+            // Losing sight mid-burst still requires settling the rifle.
             if (Burst>0 && PersonalFeed.Mode==FireMode.Dump && PersonalFeed.Fired>=6)
-                NextRound=Mathf.Max(NextRound,PersonalFeed.Reload(tick,Magazine.Size(MemberRole,false).swap,Ammo==0));
+                NextRound=Mathf.Max(NextRound,PersonalFeed.Loaded<DumpReserve ?
+                    PersonalFeed.Reload(tick,Magazine.Size(MemberRole,false).swap,Ammo==0) : tick+FireGestureTicks);
             Burst=PersonalFeed.Fired=PostBelt.Fired=0;
         }
 
@@ -766,9 +768,9 @@ namespace Siltline
         internal float FloorHeight => Inside ? Building.Floor+Lift : 0;
         // How far a person picks out someone standing in the open by day; vehicle
         // optics see further.
-        internal const float NormalSight=130, SniperSight=220, ScoutRestraint=45;
+        internal const float NormalSight=130, SniperSight=220;
         public float Sight => Team.Vehicle!=null ? Team.Vehicle.Sight : Gunner ? FixedGunRange :
-            MemberRole==Role.Sniper ? SniperSight : Team.Role is Role.Scout or Role.Sniper ? 170 :
+            MemberRole==Role.Sniper ? SniperSight : Team.Role==Role.Sniper ? 170 :
             MemberRole==Role.Guard ? GunRange+10 : NormalSight;
 
         // Infantry point targets use four reference metres per district metre.
@@ -785,7 +787,7 @@ namespace Siltline
             if (gunner && member!=Role.AntiArmor) return FixedGunRange;
             return member switch
             {
-                Role.Line or Role.Scout or Role.Specialist => RifleRange, Role.Guard => GunRange,
+                Role.Line => RifleRange, Role.Guard => GunRange,
                 Role.Sniper => SniperRange,
                 // Support crews carry rifles to defend themselves close in.
                 Role.Medic or Role.Mortar or Role.Drone => 40, _ => 0
@@ -1042,10 +1044,7 @@ namespace Siltline
                 Team.ForcedTarget is Sighting target && target.Key!=enemy.Key) return false;
             if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
             if (!DirectWeapon(enemy.Team.Stats)) return CanThrow(tick,distanceSquared);
-            if (Launcher) return Ammo>0;
-            // An explicit order releases a scout from its usual short-range restraint.
-            return Team.Role!=Role.Scout || Team.ForcedTarget.HasValue || distanceSquared<=ScoutRestraint*ScoutRestraint ||
-                Strain>=.1f || enemy==Target;
+            return !Launcher || Ammo>0;
         }
 
         internal float TargetScore(Person p,float distanceSquared,int tick) =>
@@ -2178,9 +2177,8 @@ namespace Siltline
             bool tank=p.Team.Role==Role.Tank;
             bool launcher=p.Launcher;
             bool guard=p.MemberRole==Role.Guard || p.Gunner;
-            bool sniper=p.MemberRole==Role.Sniper && !p.Gunner;
-            bool scout=sniper || !guard && p.Team.Role==Role.Scout;
-            float sightScale=sniper ? .42f : scout ? .8f : 1;
+            bool sniper=p.MemberRole==Role.Sniper && !guard;
+            float sightScale=sniper ? .42f : 1;
             float pauseRoll=Roll();
             var mode=FireMode.Measured;
             bool mounted=p.Team.Stats.MountedGun;
@@ -2290,7 +2288,7 @@ namespace Siltline
             var role=p.Team.Role;
             var weapon=mounted ? Weapon.MountedGun : heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 launcher ? Weapon.Launcher :
-                guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
+                guard ? Weapon.Machinegun : sniper ? Weapon.Marksman : Weapon.Rifle;
             var strike=path.Hull ? Strike.Armor : hit ? intended :
                 path.Wall!=null ? Strike.Wall : pass ? Strike.Pass : Strike.Ground;
             bool vehicle=strike==Strike.Armor && (heavy || launcher);
@@ -2493,22 +2491,29 @@ namespace Siltline
                     { cluster=true; break; }
                 if (!cluster) return false;
             }
-            if (!Clear(at)) return false;
+            if (!Clear(at,Map.SightBase(at,enemy.Inside ? enemy.Building : null)+enemy.FloorHeight)) return false;
             float angle=Roll()*Mathf.PI*2;
             at=Map.Size.Clamp(at+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(.8f+Roll()*3.8f));
             var round=GrenadeFlight(p,enemy,at,out var building);
             // The arc can clip a wall or settle on a different floor after scatter.
-            if (!Clear(round.Landing.Ground())) return false;
+            if (!Clear(round.Landing.Ground(),round.Landing.y)) return false;
             LaunchGrenade(p,at,round,building);
             return true;
 
-            bool Clear(Vector2 point)
+            bool Clear(Vector2 point,float height)
             {
                 foreach (var active in live)
                     if (active.round.Side==p.Team.Side && DistanceSquared(active.round.Landing.Ground(),point)<81) return false;
-                foreach (var mate in people)
-                    if (mate.Team.Side==p.Team.Side && !mate.Team.Isolated && !mate.Team.Safe && !mate.Aboard &&
-                        DistanceSquared(mate.Position,point)<25) return false;
+                foreach (var team in Teams(p.Team.Side))
+                {
+                    if (team.Isolated || team.Safe || team.Riding!=null) continue;
+                    foreach (var mate in team.People)
+                    {
+                        if (mate.Health==Condition.Dead || DistanceSquared(mate.Position,point)>=25) continue;
+                        float floor=Map.SightBase(mate.Position,mate.Inside ? mate.Building : null)+mate.FloorHeight;
+                        if (Mathf.Abs(floor-height)<FloorTolerance) return false;
+                    }
+                }
                 return true;
             }
         }

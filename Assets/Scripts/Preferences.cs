@@ -7,7 +7,8 @@ namespace Siltline
     // flow check persists values, in its own temporary directory.
     internal static class SavedOptions
     {
-        internal static bool Flag(string flag) => System.Array.IndexOf(System.Environment.GetCommandLineArgs(),flag)>=0;
+        static readonly string[] arguments=System.Environment.GetCommandLineArgs();
+        internal static bool Flag(string flag) => System.Array.IndexOf(arguments,flag)>=0;
         internal static readonly bool Check=Application.isBatchMode || Flag("-siltline-bench") ||
             Flag("-siltline-hitch") || Flag("-siltline-smoke") || Flag("-check-menus");
         static readonly string folder=Application.isBatchMode && Flag("-check-flow")
@@ -29,31 +30,31 @@ namespace Siltline
     internal sealed class Preference
     {
         readonly string key;
-        readonly int initial;
+        readonly int defaultIndex;
         readonly int[] values;
         internal readonly string Name, Help;
         internal readonly string[] Labels;
-        internal int Value { get; private set; }
+        internal int Value => values[Selected];
         internal bool Enabled => Value != 0;
         internal float Factor => Value*.01f;
-        internal int Selected => System.Array.IndexOf(values,Value);
+        internal int Selected { get; private set; }
 
         internal Preference(string key,string name,string help,int initial,int[] values,string[] labels)
         {
             this.key=key;
             Name=name;
             Help=help;
-            this.initial=initial;
             this.values=values;
             Labels=labels;
-            // Automated player captures should neither inherit nor change user settings.
-            int saved=SavedOptions.Read(key,initial);
-            Value=System.Array.IndexOf(values,saved)>=0?saved:initial;
+            defaultIndex=System.Array.IndexOf(values,initial);
+            Debug.Assert(defaultIndex>=0 && values.Length==labels.Length);
+            Selected=System.Array.IndexOf(values,SavedOptions.Read(key,initial));
+            if (Selected<0) Selected=defaultIndex;
         }
 
         internal void Choose(int index)
         {
-            Value=index<0?initial:values[index];
+            Selected=index<0?defaultIndex:index;
             SavedOptions.Write(key,Value);
         }
     }

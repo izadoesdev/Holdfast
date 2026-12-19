@@ -66,7 +66,7 @@ namespace Siltline
 
         internal void Start()
         {
-            if (Active || !Available || Current==Count) return;
+            if (running || !Available || Current==Count) return;
             running=true;
             focus=play.Rig.Focus;
             Panned=Zoomed=false;
@@ -237,13 +237,23 @@ namespace Siltline
                 preselected.Add(vehicle);
         }
 
+        bool SelectionChanged()
+        {
+            // Selection holds each squad once, regardless of selection order.
+            if (preselected.Count!=play.Selection.Count) return true;
+            foreach (var unit in play.Selection)
+                if (!preselected.Contains(unit)) return true;
+            return false;
+        }
+
         bool HoldsObjective()
         {
             var game=play.Game;
             if (game.Rules.Mode==BattleMode.Holdout) return game.Evacuated>0;
             if (game.Rules.Mode==BattleMode.Breakthrough) return game.RouteOpen;
             if (!Towns) return play.View.RivalSiteTaken(0);
-            foreach (var town in game.Towns) if (town.Income==game.Viewer) return true;
+            var towns=game.Towns;
+            for (int i=0;i<towns.Count;i++) if (towns[i].Income==game.Viewer) return true;
             return false;
         }
 
@@ -255,7 +265,7 @@ namespace Siltline
             if (!Complete((int)Step.Select))
             {
                 if (play.First==null) preselected.Clear();
-                else if (!preselected.SetEquals(play.Selection) && HasUnit) FinishStep(Step.Select);
+                else if (SelectionChanged() && HasUnit) FinishStep(Step.Select);
             }
             if (Lesson==Step.Look)
             {

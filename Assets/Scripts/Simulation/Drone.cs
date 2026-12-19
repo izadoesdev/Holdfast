@@ -16,17 +16,42 @@ namespace Siltline
         internal Patrol DroneTask;
         internal Vector2 PatrolCenter;
         internal int DroneTarget=-1, DroneUntil;
-        internal bool CanScout(int tick)
+
+        internal bool CanScout(int tick) => CanScout(tick,out _);
+
+        internal bool CanScout(int tick,out Vector2 pad)
         {
-            if (Isolated || Safe || Wiped || Garrison!=null || !Leader.Mobile)
+            var leader=Leader;
+            pad=leader.Position;
+            if (Isolated || Safe || Wiped || Work!=null || !leader.Mobile || Garrison?.Collapsed==true)
                 return false;
+            bool ring=Garrison?.Service is { Type:Works.Outpost, Lost:false } post && post.Side==Side;
             bool hasOperator=false;
             foreach (var p in People)
             {
                 if (!p.Mobile) continue;
-                if (p.TravelPending || p.Duty!=Duty.Waiting || p.Inside || p.PostedAt!=null || !p.HasTeamOrder)
+                if (!p.HasTeamOrder) return false;
+                if (Garrison!=null)
+                {
+                    if (p.Building!=Garrison || !p.AtPost || p.Duty!=Duty.Holding) return false;
+                    if (!ring && !(Garrison.RoofAccess && Garrison.IsRoof(p.Post))) continue;
+                }
+                else if (p.Building!=null || p.PostedAt!=null) return false;
+                else if (p.Duty==Duty.Resting && p.Sheltered && !p.TravelPending)
+                {
+                    if (p.Health!=Condition.Fit || p.UnderFire(tick)) continue;
+                }
+                else if (p.TravelPending || p.Duty!=Duty.Waiting)
+                {
+                    // One operator can keep flying during the other's local spacing adjustment.
+                    if (Flight==1 && p.Duty==Duty.Moving && p.Walking && !p.Stalled && !p.InPassage &&
+                        (p.Destination-p.Position).sqrMagnitude<=Battlefield.SlotGapSquared) continue;
                     return false;
-                if (!p.Pinned && tick>=p.DiveUntil) hasOperator=true;
+                }
+                if (hasOperator || p.Pinned || p.InCare || p.Gunner || tick<p.DiveUntil || tick<p.GrenadeCoverUntil) continue;
+                // The person on the open deck must be able to launch the aircraft.
+                if (Garrison!=null) pad=p.Position;
+                hasOperator=true;
             }
             return hasOperator;
         }
@@ -142,24 +167,24 @@ namespace Siltline
                 if (Ticks<s.DroneUntil) return;
                 record.FlightState=DroneState.Grounded;
             }
-            bool idle=record.Boarding==null && !s.AwaitingOrder(record) && s.CanScout(Ticks);
+            bool idle=s.CanScout(Ticks,out var pad) && record.Boarding==null && !s.AwaitingOrder(record);
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             var previousVelocity=s.Flight==0 ? Vector2.zero : (s.DronePoint-s.PreviousDronePoint)/Step;
             s.PreviousFlight=s.Flight;
-            s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;
+            s.PreviousDronePoint=s.Flight==0 ? pad : s.DronePoint;
             if (s.DroneTask==Patrol.Local)
             {
                 s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,Step/DroneTransferSeconds);
-                s.DronePoint=Vector2.Lerp(s.Position,PatrolPoint(s),Mathf.SmoothStep(0,1,s.Flight));
+                s.DronePoint=Vector2.Lerp(pad,PatrolPoint(s),Mathf.SmoothStep(0,1,s.Flight));
             }
             else
             {
                 // A distant aircraft must fly home before descending, even if the crew stops again.
                 idle&=s.DroneTask!=Patrol.Returning;
                 if (!idle) s.DroneTask=Patrol.Returning;
-                var destination=idle ? PatrolPoint(s) : s.Position;
+                var destination=idle ? PatrolPoint(s) : pad;
                 s.DronePoint=Vector2.MoveTowards(s.PreviousDronePoint,destination,DroneNormalSpeed*Step);
-                if (!idle && Vector2.Distance(s.DronePoint,s.Position)<=DroneNormalSpeed*DroneTransferSeconds)
+                if (!idle && Vector2.Distance(s.DronePoint,pad)<=DroneNormalSpeed*DroneTransferSeconds)
                 {
                     s.Flight=Mathf.MoveTowards(s.Flight,0,Step/DroneTransferSeconds);
                     if (s.Flight==0) s.DroneTask=Patrol.Local;
@@ -258,7 +283,16 @@ namespace Siltline
             if (flight<=0) return false;
             var at=Vector2.Lerp(s.PreviousDronePoint,s.DronePoint,fraction);
             // Clear the operator, then climb at up to 6 m/s over the normal three seconds.
-            point=at.World(Map.Elevation(at)+DroneAltitude(flight));
+            float ground=Map.Elevation(at);
+            float height=ground+DroneAltitude(flight);
+            // Losing the roof post can trigger recall while the terrace is still solid.
+            if (flight<1 && g.FlightState!=DroneState.Diving &&
+                s.Leader is { Inside:true, Building:{ HasTerrace:true, RoofRemains:true } roof })
+            {
+                float deck=Map.Natural(roof.Center)+roof.Floor+Structure.RoofLevel;
+                height=Mathf.SmoothStep(deck+DroneReleaseHeight,ground+DroneHeight,flight);
+            }
+            point=at.World(height);
             return true;
         }
     }

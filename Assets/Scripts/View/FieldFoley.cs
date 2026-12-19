@@ -21,9 +21,20 @@ namespace Siltline
             public float Load, Gain, Pitch;
         }
 
-        const int Step=0, Work=1, Breath=2, Lanes=3, Voices=4;
+        struct Contact
+        {
+            public FieldVoice Voice;
+            public Pick Pick;
+            public FieldAcoustics.Path Path;
+            public float Level;
+        }
+
+        const int Step=0, Work=1, Breath=2, Lanes=3;
+        readonly GameObject owner;
         readonly FieldAcoustics ear;
-        readonly FieldVoice[] voices=new FieldVoice[Voices];
+        // Six steps, four work strikes and a breath can overlap, plus the outgoing view.
+        Contact[] playing=new Contact[2*(6+4+1)];
+        int count;
         readonly FieldVoice echo, completion;
         Vector3 completedAt;
         internal AudioClip Clip(FoleyTone tone) => clips[(int)tone];
@@ -54,41 +65,51 @@ namespace Siltline
         internal readonly BattleBus.Sound Deck=new(Make(FoleyTone.Boards,true));
         internal readonly BattleBus.Sound Powder=new(Make(FoleyTone.Snow,true));
         internal readonly BattleBus.Sound Spray=new(Make(FoleyTone.Bank,true));
-        readonly Pick[] playing=new Pick[Voices], picks=new Pick[2*Lanes];
+        readonly Pick[] picks=new Pick[2*Lanes];
         readonly float[] next=new float[Lanes];
         float gain, clock, interval, breath, bounce;
         Vector2 image;
-        int reflecting=-1;
+        FieldVoice reflecting;
         Transform speaker;
         bool accepting, present, active;
 
         public FieldFoley(GameObject owner,FieldAcoustics ear)
         {
+            this.owner=owner;
             this.ear=ear;
-            for (int i=0;i<voices.Length;i++) voices[i]=new FieldVoice(owner,"Contact");
+            for (int i=0;i<playing.Length;i++) playing[i].Voice=new FieldVoice(owner,"Contact");
             echo=new FieldVoice(owner,"Early return");
             echo.Source.priority=210;
             completion=new FieldVoice(owner,"Site completion");
             for (int i=0;i<clips.Length;i++) clips[i]=Make((FoleyTone)i);
         }
 
+        void Retire(int i)
+        {
+            var voice=playing[i].Voice;
+            if (reflecting==voice) reflecting=null;
+            playing[i]=playing[--count];
+            playing[count]=new Contact { Voice=voice };
+        }
+
         public void Reset()
         {
-            foreach (var voice in voices) voice.Source.Stop();
+            for (int i=0;i<count;i++) playing[i].Voice.Source.Stop();
             echo.Source.Stop();
             completion.Source.Stop();
             gain=breath=0;
             accepting=active=false;
             ForgetContacts();
+            count=0;
         }
 
         void ForgetContacts()
         {
-            reflecting=-1;
+            reflecting=null;
             speaker=null;
             System.Array.Clear(next,0,next.Length);
             System.Array.Clear(picks,0,picks.Length);
-            System.Array.Clear(playing,0,playing.Length);
+            for (int i=0;i<count;i++) playing[i].Pick=default;
         }
 
         public void Begin(float phase,bool fast,bool stopped)
@@ -111,7 +132,8 @@ namespace Siltline
             if (active && !accepting)
             {
                 if (gain>0) ForgetContacts();
-                foreach (var voice in voices) voice.Release();
+                for (int i=count-1;i>=0;--i)
+                    if (playing[i].Voice.Release()==0) Retire(i);
                 echo.Release();
             }
             active|=mix>0;
@@ -193,39 +215,68 @@ namespace Siltline
         public void Flush()
         {
             if (!accepting) return;
-            if (reflecting<0) echo.Release();
-            for (int i=0;i<voices.Length;i++)
+            if (reflecting!=null && !echo.Source.isPlaying) reflecting=null;
+            float volume=FieldAudio.EffectsVolume;
+            float blend=count>0 ? FieldVoice.Blend(Time.unscaledDeltaTime) : 1;
+            float total=0, fading=0;
+            for (int i=count-1;i>=0;--i)
             {
-                if (!voices[i].Source.isPlaying) continue;
-                ref var pick=ref playing[i];
-                if (pick.Tone==FoleyTone.Breath)
+                ref var contact=ref playing[i];
+                var voice=contact.Voice;
+                if (!voice.Source.isPlaying)
                 {
-                    if (present) pick.Point=speaker.position;
-                    else pick=default;
-                }
-                float level=Level(pick.Tone,pick.Point,pick.Load);
-                if (level<.002f)
-                {
-                    voices[i].Release();
-                    if (reflecting==i) echo.Release();
+                    Retire(i);
                     continue;
                 }
-                Mix(i,level,ear.Trace(pick.Point));
+                ref var pick=ref contact.Pick;
+                bool trace=ear.PathsChanged || pick.Gain==0;
+                if (pick.Tone==FoleyTone.Breath)
+                {
+                    if (present && pick.Head==speaker)
+                    {
+                        var point=speaker.position;
+                        trace|=!pick.Point.Equals(point);
+                        pick.Point=point;
+                    }
+                    else pick=default;
+                }
+                pick.Gain=pick.Load>0 ? Level(pick.Tone,pick.Point,pick.Load) : 0;
+                if (pick.Gain<.002f)
+                {
+                    pick.Gain=0;
+                    contact.Level=voice.Release();
+                    if (reflecting==voice) contact.Level+=echo.Release();
+                    fading+=contact.Level;
+                    continue;
+                }
+                if (trace) contact.Path=ear.Trace(pick.Point);
+                else contact.Path.Pan=ear.Pan(pick.Point.Ground());
+                contact.Level=Mathf.Lerp(contact.Level,pick.Gain*contact.Path.Gain*volume,blend);
+                total+=contact.Level;
             }
-            Play(Work);
-            Play(Step);
-            Play(Breath);
+            if (reflecting==null) fading+=echo.Release();
+            int continuing=count;
+            total+=Select(Work,volume);
+            total+=Select(Step,volume);
+            total+=Select(Breath,volume);
+            // Limit after smoothing so new attacks share the previous mix's headroom with fading tails.
+            float available=Mathf.Max(0,4*.18f*volume-fading);
+            float scale=total>available ? available/total : 1;
+            for (int i=0;i<count;i++)
+            {
+                ref var contact=ref playing[i];
+                if (contact.Pick.Gain<=0) continue;
+                contact.Level*=scale;
+                Mix(contact.Voice,contact.Level,contact.Path,i>=continuing);
+            }
             accepting=false;
         }
 
-        void Play(int lane)
+        float Select(int lane,float volume)
         {
             var pick=picks[2*lane];
-            if (pick.Gain<=0) return;
-            int slot=0;
-            while (slot<voices.Length && voices[slot].Source.isPlaying) ++slot;
-            if (slot==voices.Length) return;
-            bool reflect=lane!=Breath && !echo.Source.isPlaying;
+            if (pick.Gain<=0) return 0;
+            bool reflect=lane!=Breath && reflecting==null && !echo.Source.isPlaying;
             var path=ear.Trace(pick.Point,reflect);
             var other=picks[2*lane+1];
             if (other.Gain>pick.Gain*path.Gain)
@@ -233,39 +284,44 @@ namespace Siltline
                 var alternative=ear.Trace(other.Point,reflect);
                 if (other.Gain*alternative.Gain>pick.Gain*path.Gain) { pick=other; path=alternative; }
             }
-            if (pick.Gain*path.Gain<.003f) return;
+            if (pick.Gain*path.Gain<.003f) return 0;
+            if (count==playing.Length) System.Array.Resize(ref playing,count*2);
+            ref var contact=ref playing[count++];
+            contact.Voice??=new FieldVoice(owner,"Contact");
             if (lane==Breath) speaker=pick.Head;
-            playing[slot]=pick;
-            var direct=voices[slot].Source;
-            direct.clip=clips[(int)pick.Tone];
+            contact.Pick=pick;
+            contact.Path=path;
+            var direct=contact.Voice.Source;
+            Debug.Assert(!direct.isPlaying);
+            var clip=clips[(int)pick.Tone];
+            direct.clip=clip;
             direct.pitch=pick.Pitch;
-            if (slot==reflecting) reflecting=-1;
             if (path.Echo*pick.Gain*path.Gain>.002f)
             {
-                reflecting=slot;
+                reflecting=contact.Voice;
                 image=path.Image;
                 bounce=path.Echo;
-                echo.Source.clip=direct.clip;
+                echo.Source.clip=clip;
                 echo.Source.pitch=pick.Pitch;
             }
-            Mix(slot,pick.Gain,path);
-            direct.Play();
-            if (slot==reflecting) echo.Source.PlayDelayed(path.Delay);
             next[lane]=clock+(lane==Breath ? 1.06f : interval*(lane==Step ? 1 : 1.75f));
+            contact.Level=pick.Gain*path.Gain*volume;
+            return contact.Level;
         }
 
-        void Mix(int slot,float level,FieldAcoustics.Path path)
+        void Mix(FieldVoice voice,float level,in FieldAcoustics.Path path,bool start)
         {
-            // Scale the chosen contact and its echo after the audibility checks.
-            level*=path.Gain*FieldAudio.EffectsVolume;
-            if (slot==reflecting)
+            if (voice==reflecting)
             {
                 // Share the original level between the direct sound and one
                 // darker, later image. No feedback loop or accumulated tail.
-                echo.Set(level*bounce,ear.Pan(image),Mathf.Min(6400,path.Cutoff*.72f));
+                echo.Set(level*bounce,ear.Pan(image),Mathf.Min(6400,path.Cutoff*.72f),start,mixed:true);
                 level*=1-bounce;
             }
-            voices[slot].Set(level,path.Pan,path.Cutoff);
+            voice.Set(level,path.Pan,path.Cutoff,start,mixed:true);
+            if (!start) return;
+            voice.Source.Play();
+            if (voice==reflecting) echo.Source.PlayDelayed(path.Delay);
         }
 
         // Bake the rail knock, accelerating whistle and exhaust into one

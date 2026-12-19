@@ -35,18 +35,22 @@ namespace Siltline
                 Stroke=stroke;
                 drive=Part("Drive"+side);
                 idler=Part("Idler"+side);
-                x=drive.localPosition.x;
+                var front=drive.localPosition;
+                x=front.x;
                 arms=new Transform[count];
                 wheels=new Transform[count];
                 pins=new Vector3[count];
                 spans=new float[count];
                 path=new Guide[count+2];
+                path[0].Hub=new Vector2(front.z,front.y);
                 for (int i=0;i<count;i++)
                 {
                     arms[i]=Part("Arm"+side+i);
                     wheels[i]=Part((side=="L" ? "Roll" : "RollR")+i);
                     pins[i]=arms[i].localPosition;
-                    spans[i]=wheels[i].localPosition.z-pins[i].z;
+                    var hub=wheels[i].localPosition;
+                    spans[i]=hub.z-pins[i].z;
+                    path[i+1].Hub=new Vector2(hub.z,hub.y);
                 }
                 var belt=Part("Belt"+side);
                 Radius=pins[0].y-belt.localPosition.y;
@@ -61,7 +65,9 @@ namespace Siltline
                 lift=Mathf.Clamp(lift,-Stroke,Stroke);
                 float reach=Mathf.Sqrt(spans[i]*spans[i]-lift*lift);
                 arms[i].localRotation=Quaternion.Euler(-Mathf.Atan2(lift,reach)*Mathf.Rad2Deg,0,0);
-                wheels[i].localPosition=pins[i]+new Vector3(0,lift,reach);
+                var hub=pins[i]+new Vector3(0,lift,reach);
+                wheels[i].localPosition=hub;
+                path[i+1].Hub=new Vector2(hub.z,hub.y);
             }
 
             public void Seat(Battlefield map)
@@ -79,18 +85,12 @@ namespace Siltline
                 drive.localRotation=Quaternion.Euler(turn,0,0);
                 var spin=Quaternion.Euler(roll,0,0);
                 idler.localRotation=spin;
-                var front=drive.localPosition;
-                path[0].Hub=new Vector2(front.z,front.y);
-                for (int i=0;i<wheels.Length;i++)
-                {
-                    wheels[i].localRotation=spin;
-                    var centre=wheels[i].localPosition;
-                    path[i+1].Hub=new Vector2(centre.z,centre.y);
-                }
+                var front=path[0].Hub;
+                foreach (var wheel in wheels) wheel.localRotation=spin;
                 // Moving the idler lengthens both the upper return and the
                 // final incline. Start from rest so a paused redraw is exact.
                 ref var rear=ref path[path.Length-1];
-                rear.Hub=new Vector2(-front.z,front.y);
+                rear.Hub=new Vector2(-front.x,front.y);
                 for (int i=0;i<3;i++)
                 {
                     float error=Length-Measure();
@@ -101,7 +101,7 @@ namespace Siltline
 
                 // Start at the top of the drive. The bind pose puts shoe zero
                 // under the hull centre. Follow each tangent and circular wrap.
-                float u=Length*.5f+front.z+travel;
+                float u=Length*.5f+front.x+travel;
                 int whole=Mathf.FloorToInt(u/pitch);
                 u-=whole*pitch;
                 int index=(shoes.Length-whole%shoes.Length)%shoes.Length;
@@ -116,21 +116,21 @@ namespace Siltline
                     while (left>0 && u<arc)
                     {
                         float a=angle+u/r;
-                        Place(centre+new Vector2(Mathf.Sin(a),-Mathf.Cos(a))*r,a);
+                        Place(centre+new Vector2(Mathf.Sin(a),-Mathf.Cos(a))*r,Quaternion.Euler(-a*Mathf.Rad2Deg,0,0));
                     }
                     u-=arc;
                     angle=segment.Angle;
                     var start=centre+Out(segment.Along)*r;
-                    while (left>0 && (u<segment.Line || i==path.Length-1)) Place(start+segment.Along*u,angle);
+                    var rotation=Quaternion.Euler(-angle*Mathf.Rad2Deg,0,0);
+                    while (left>0 && (u<segment.Line || i==path.Length-1)) Place(start+segment.Along*u,rotation);
                     u-=segment.Line;
                 }
 
                 static Vector2 Out(Vector2 v) => new Vector2(v.y,-v.x);
 
-                void Place(Vector2 at,float slope)
+                void Place(Vector2 at,Quaternion rotation)
                 {
-                    shoes[index].SetLocalPositionAndRotation(new Vector3(x,at.y,at.x),
-                        Quaternion.Euler(-slope*Mathf.Rad2Deg,0,0));
+                    shoes[index].SetLocalPositionAndRotation(new Vector3(x,at.y,at.x),rotation);
                     index=(index+1)%shoes.Length;
                     --left;
                     u+=pitch;
@@ -161,8 +161,9 @@ namespace Siltline
                     float dr=segment.Radius-next.Radius;
                     var delta=next.Centre-segment.Centre;
                     // Common tangent of two guides with signed radii.
-                    segment.Line=Mathf.Sqrt(delta.sqrMagnitude-dr*dr);
-                    segment.Along=(delta*segment.Line+Vector2.Perpendicular(delta)*dr)/delta.sqrMagnitude;
+                    float squared=delta.sqrMagnitude;
+                    segment.Line=Mathf.Sqrt(squared-dr*dr);
+                    segment.Along=(delta*segment.Line+Vector2.Perpendicular(delta)*dr)/squared;
                     segment.Angle=i==path.Length-1 ? Mathf.PI : Mathf.Atan2(segment.Along.y,segment.Along.x);
                     length+=segment.Line+segment.Radius*(segment.Angle-angle);
                     angle=segment.Angle;

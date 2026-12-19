@@ -1035,6 +1035,7 @@ namespace Siltline
                 if (g.Stats.Human && (g.Position-wells.Center).sqrMagnitude<140*140) escortNear=true;
                 if (g.Busy || g.Reserved || PlayerOrder(g)) continue;
                 assault.Add(g.Id);
+                if (DivertMarch(g)) continue;
                 if (g.Pending || g.EnRoute && g.Reply!=OrderReply.HeldUp) continue;
                 bool intercept=!defend && g.Id%2==1;
                 if (intercept ? (g.Position-road).sqrMagnitude<=16*16 : wells.Contains(g.Position)) continue;

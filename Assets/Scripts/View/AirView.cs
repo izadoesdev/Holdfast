@@ -13,6 +13,7 @@ namespace Siltline
         bool airDragging, centering;
         float airGoal,irisOpened;
         internal int AirSelection { get; private set; }=-1;
+        internal Vector3? AirImpact { get; private set; }
         internal bool AirFollowing { get; private set; }
         internal bool InAir => airTicket!=0;
         internal bool Infrared { get; private set; }
@@ -110,8 +111,9 @@ namespace Siltline
             if (airRequest?.State is LanOrderState.Failed or LanOrderState.Refused) PriorityMessage=true;
             airRequest=null;
             if (!InAir || AirSelection<0) return;
-            if (air.Strike==AirStrike.Inbound && air.Contact!=AirSelection || !Game.HasAirContact(AirSelection))
-                ClearAirContact();
+            bool keep=Skirmish.TryStrikePoint(AirSelection,out _) ?
+                air.Strike is AirStrike.Ready or AirStrike.Inbound : Game.HasAirContact(AirSelection);
+            if (!keep || air.Strike==AirStrike.Inbound && air.Contact!=AirSelection) ClearAirContact();
         }
 
         void ClearAirContact()
@@ -165,11 +167,11 @@ namespace Siltline
         void AirClick(Mouse mouse,(Action action,int value) hit,ref bool pause)
         {
             if (airDragging) return;
-            if (mouse.rightButton.wasPressedThisFrame) ClearAirContact();
+            if (mouse.rightButton.wasPressedThisFrame && !AirPending) ClearAirContact();
             else if (mouse.leftButton.wasPressedThisFrame)
             {
                 if (hit.action==Action.Pause) pause=true;
-                else if (hit.action==Action.Ground) ClearAirContact();
+                else if (hit.action==Action.Ground) PickAirGround();
                 else if (hit.action is Action.AirView or Action.Infrared or Action.AirZoom or Action.AirCenter or
                     Action.AirCycle or Action.AirScope or Action.AirTrack or
                     Action.AirContact or Action.AirStrike or Action.RecallAir or Action.Speed or Action.Menu)
@@ -272,15 +274,19 @@ namespace Siltline
             float response=MenuMotion && !Paused ?
                 Mathf.SmoothStep(-.66f,0,(Time.unscaledTime-irisOpened)/.32f) : 0;
             float age=(AirTick-air.Impact)*Skirmish.Step;
-            if (MenuMotion && air.Strike==AirStrike.Complete && age>=0 && age<.82f)
+            // The blast can destroy its own roof. Keep the viewer's recorded hit
+            // for the confirmation even when camera motion is disabled.
+            AirImpact=null;
+            if (air.Strike==AirStrike.Complete && age>=0 && age<2)
             {
-                // Light caught by the lens, then a damped return. A burst
-                // outside the picture must never shake or bleach this view.
                 var shells=Game.Shells;
                 for (int i=shells.Count-1;i>=0;i--)
                 {
                     var s=shells[i];
                     if (!s.Hellfire || s.Side!=Game.Viewer || s.Tick!=air.Impact || !s.Burst) continue;
+                    AirImpact=s.Landing;
+                    if (!MenuMotion || age>=.82f) break;
+                    // A burst outside the picture must never shake or bleach this view.
                     var local=Quaternion.Inverse(rotation)*(s.Landing-center.World(Game.Map.Elevation(center)));
                     float edge=Mathf.Max(Mathf.Abs(local.x)/Rig.Lens.aspect,Mathf.Abs(local.y))/AirSpan;
                     float weight=Mathf.InverseLerp(.5f,.26f,edge)*(.53f+.47f*AirZoomFraction);
@@ -293,6 +299,17 @@ namespace Siltline
             }
             Rig.SurveyShot(center,AirSpan,rotation,Game.Map.Elevation(center));
             video.AirLook(true,Infrared,response);
+        }
+    }
+
+    public sealed partial class FieldView
+    {
+        internal Vector3 AirSurface(Vector2 at,out bool roof)
+        {
+            // Match the chart's visible roofs. Launch geometry excludes passing hulls.
+            var surface=game.ShellLanding(at,out var b,launch:true);
+            roof=b!=null && (b.BuiltBy==0 || b.Service==null || ShowsSite(b.Service));
+            return roof ? surface : at.World(game.Map.Elevation(at));
         }
     }
 
@@ -335,12 +352,14 @@ namespace Siltline
                     }
                 }
             }
-            if (air.Strike!=AirStrike.Inbound || !view.InSight.Contains(air.Contact) ||
-                view.DisplayedAlpha(air.Contact,out var point)<=0) return;
+            if (air.Strike!=AirStrike.Inbound) return;
             // A drawn streak on the weather mesh, tied to the final second
             // of the order. No trajectory or camera state enters simulation.
             float left=(air.Impact-tick)*Skirmish.Step;
             if (left>1) return;
+            Vector3 point;
+            if (Skirmish.TryStrikePoint(air.Contact,out var ground)) point=view.AirSurface(ground,out _);
+            else if (!view.InSight.Contains(air.Contact) || view.DisplayedAlpha(air.Contact,out point)<=0) return;
             var rise=Vector3.ProjectOnPlane(Vector3.up,forward).normalized;
             var sweep=rise*32-Vector3.Cross(rise,forward)*24-forward*18;
             var head=point+sweep*(left*(1.4f-.4f*left));
@@ -482,7 +501,7 @@ namespace Siltline
         void AirLine(Vector2 a,Vector2 b,float width,Color32 tint)
         {
             width=Mathf.Max(width,1/Scale);
-            Stroke(a,b,width+2,backing);
+            Stroke(a,b,width+2*Mathf.Max(1,1/Scale),backing);
             Stroke(a,b,width,tint);
         }
 
@@ -616,7 +635,8 @@ namespace Siltline
                 Block(at.x-3,at.y-3,6,6,ice);
             }
             int vehicles=0,people=0;
-            Vector2? locked=null;
+            bool fixedPoint=Skirmish.TryStrikePoint(selected,out var aim);
+            Vector2? locked=fixedPoint ? Plot(aim) : null;
             var poses=play.View.EnemyPoses;
             for (int i=0;i<poses.Count;i++)
             {
@@ -639,7 +659,7 @@ namespace Siltline
                 Icon(Insignia(icon),cell.x+11,cell.y+10,22,can ? ember : quiet);
                 AirText(Number(count),cell.xMax-14,cell.center.y,18,can ? white : quiet,Align.Right);
             }
-            if (!inbound && selected>=0)
+            if (!inbound && selected>=0 && !fixedPoint)
             {
                 var track=new Rect(r.x,r.yMax+48,r.width,42);
                 Paint(track,backing);
@@ -698,13 +718,23 @@ namespace Siltline
             scope.yMax+=90;
             bool Covered(Rect area) => clock.Overlaps(area) || channel.Overlaps(area) ||
                 timer.Overlaps(area) || lens.Overlaps(area) || bottom.Overlaps(area) || scope.Overlaps(area);
+            bool Visible(Vector2 at) => picture.Contains(at) && !Covered(new Rect(at,Vector2.one));
             AirFrame();
             bool inbound=air.Strike==AirStrike.Inbound;
-            int pick=inbound ? air.Contact : play.AirSelection;
+            var impact=air.Strike==AirStrike.Complete && play.AirSelection<0 &&
+                Skirmish.TryStrikePoint(air.Contact,out _) ? play.AirImpact : null;
+            int pick=inbound || impact.HasValue ? air.Contact : play.AirSelection;
             Vector2 lockAt=default;
             float lockRadius=0;
             string name=null,hovered=null;
-            int available=0;
+            void Lock(Vector2 at,float radius,Vector2 target)
+            {
+                lockAt=at;
+                lockRadius=radius;
+                float core=h*BlastCharge.Hellfire.Core/play.AirSpan;
+                if ((inbound || air.Strike==AirStrike.Ready) && core>radius+15 && core<h)
+                    SupportRing(new Rect(0,90,w,h-172),false,target,BlastCharge.Hellfire.Core,brass,true);
+            }
             var poses=play.View.EnemyPoses;
             for (int i=0;i<poses.Count;i++)
             {
@@ -713,7 +743,7 @@ namespace Siltline
                 if (e.Motion.Dead || !play.View.InSight.Contains(e.Key)) continue;
                 if (play.View.DisplayedAlpha(e.Key,out var point)<=0 ||
                     !Place(point+Vector3.up*(e.Stats.Human ? .85f : 1.45f),out var at) ||
-                    !picture.Contains(at) || Covered(new Rect(at,Vector2.one))) continue;
+                    !Visible(at)) continue;
                 float span=Mathf.Clamp(h*(e.Stats.Human ? .75f : 2.3f)/play.AirSpan,16,52);
                 // Keep both the silhouette and its mark clickable. Flip the mark
                 // at the top, or tuck it in if caught between two readouts.
@@ -734,15 +764,10 @@ namespace Siltline
                     hot|=Hitbox(tab,Action.AirContact,null,e.Key);
                 }
                 if (hot) hovered=TargetName(e);
-                ++available;
                 if (chosen)
                 {
                     name=TargetName(e);
-                    lockAt=at;
-                    lockRadius=Mathf.Clamp(h*(e.Stats.Human ? .92f : 3.8f)/play.AirSpan,25,h*.30f);
-                    float core=h*BlastCharge.Hellfire.Core/play.AirSpan;
-                    if ((inbound || air.Strike==AirStrike.Ready) && core>lockRadius+15 && core<h)
-                        SupportRing(new Rect(0,90,w,h-172),false,point.Ground(),BlastCharge.Hellfire.Core,brass,true);
+                    Lock(at,Mathf.Clamp(h*(e.Stats.Human ? .92f : 3.8f)/play.AirSpan,25,h*.30f),point.Ground());
                     continue;
                 }
                 if (hot) Brackets(rect,brass);
@@ -761,8 +786,46 @@ namespace Siltline
                     }
                 }
             }
-            if (lockRadius>0) AirLock(lockAt,lockRadius,inbound);
             fieldHits=hits.Count;
+            // The lens may have moved since input. Preview the encoded point under
+            // this frame's cursor, giving the visible contact hitboxes first choice.
+            bool preview=pick<0 && air.Strike==AirStrike.Ready && !play.AirPending &&
+                Visible(mouse) && HitIndex(mouse,true)<0;
+            int key=preview ? play.AirGroundKey(play.Rig.Intersect(play.Pointer)) : pick;
+            bool dangerClose=false;
+            string error=key>=0 && air.Strike==AirStrike.Ready ? Game.StrikeError(Game.Own,key,out dangerClose) :
+                preview ? "Outside district" : null;
+            if (preview && error!=null)
+            {
+                var slash=new Vector2(8,8);
+                AirLine(mouse-slash,mouse+slash,2,accent);
+                slash.x=-slash.x;
+                AirLine(mouse-slash,mouse+slash,2,accent);
+            }
+            else if (impact is Vector3 hit)
+            {
+                Debug.Assert(Skirmish.TryStrikePoint(key,out var aim) && (hit.Ground()-aim).sqrMagnitude<.0001f,
+                    "Strike confirmation moved from the ordered point");
+                if (Place(hit,out var spot) && Visible(spot))
+                    Brackets(new Rect(spot.x-24,spot.y-24,48,48),brass);
+            }
+            else if (Skirmish.TryStrikePoint(key,out var ground))
+            {
+                var surface=play.View.AirSurface(ground,out bool roof);
+                if (Place(surface,out var spot) && Visible(spot))
+                {
+                    if (air.Strike==AirStrike.Ready && error==null)
+                    {
+                        var label=Join(roof ? "Building " : "Ground ",GridName(ground));
+                        if (preview) hovered=dangerClose ? Join(label," / Friendlies nearby") : Join("Click to mark ",label);
+                        else name=label;
+                    }
+                    if (preview || error!=null)
+                        Brackets(new Rect(spot.x-14,spot.y-14,28,28),error!=null ? accent : dangerClose ? brass : phosphor);
+                    else Lock(spot,24,ground);
+                }
+            }
+            if (lockRadius>0) AirLock(lockAt,lockRadius,inbound);
             Hitbox(clock,Action.Block);
             Hitbox(channel,Action.Block);
             Hitbox(timer,Action.Block);
@@ -771,11 +834,13 @@ namespace Siltline
             Hitbox(scope,Action.Block);
             AirReadouts(air,lens);
             DrawScope(air.Station,pick,inbound);
-            AirFooter(air,pick,name,hovered,available);
+            AirFooter(air,pick,name,hovered,error,dangerClose);
+            Debug.Assert(!HasPanelControl(Action.AirStrike,pick) || lockRadius>0 && Visible(lockAt) && error==null &&
+                pick==play.AirSelection && !play.AirPending,"Strike requires a visible, valid selection");
             VoteStrip(mid,76);
         }
 
-        void AirFooter(in Sortie air,int pick,string name,string hovered,int available)
+        void AirFooter(in Sortie air,int pick,string name,string hovered,string error,bool dangerClose)
         {
             float mid=w*.5f,y=h-39;
             var pause=new Rect(12,y-24,114,48);
@@ -804,9 +869,7 @@ namespace Siltline
             Paint(back,slate);
             AirKey(back,"Field  [Esc]",Action.AirView);
 
-            bool dangerClose=false;
-            string error=pick>=0 && air.Strike==AirStrike.Ready ? Game.StrikeError(Game.Own,pick,out dangerClose) : null;
-            bool ready=error==null && name!=null && air.Strike==AirStrike.Ready && !play.AirPending;
+            bool ready=pick>=0 && error==null && name!=null && air.Strike==AirStrike.Ready && !play.AirPending;
             float room=Mathf.Min(568,w-734);
             string status=air.Strike switch {
                 AirStrike.Inbound => Join("STRIKE INBOUND  ",Phrase("{0}s",Mathf.CeilToInt((air.Impact-Game.Ticks)*Skirmish.Step))),
@@ -814,8 +877,7 @@ namespace Siltline
                 AirStrike.Lost => "CONTACT LOST  /  STRIKE STOPPED",
                 AirStrike.Protected => Skirmish.YardNotice,
                 AirStrike.Complete => "STRIKE COMPLETE",
-                _ => error ?? name ?? (pick>=0 ? "OUT OF FRAME" : hovered ??
-                    (available==0 ? "NO CONTACTS  /  WASD TO PAN" : "SELECT A MARKED UNIT"))
+                _ => error ?? name ?? (pick>=0 ? "OUT OF FRAME" : hovered ?? "CLICK A UNIT OR GROUND")
             };
             if (play.AirPending) status="WAITING FOR HOST";
             else if (play.PriorityMessage && play.Message!=null) status=play.Message;
