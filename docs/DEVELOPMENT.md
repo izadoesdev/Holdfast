@@ -337,6 +337,11 @@ cover, `Counters` for mirrored fights and `Batteries` and `BatteryPressure`
 for single and staggered salvos. A recorded hit and a casualty measure different
 events.
 
+The [infantry and commander review](INFANTRY-AI.md) lists the range checks,
+individual outcomes and remaining AI concerns. Run `InfantryContact` to
+repeat the 168 opening contacts. It records squad slots as bit masks,
+with the lowest bit representing the first member.
+
 ### Vehicle references
 
 These are analogues for original machines. Numbers refer to the variant in the linked
