@@ -128,6 +128,7 @@ namespace Siltline.Editor
             ServiceRounds(vale,field);
             ReportedLoads(vale,field,Role.IFV);
             ReportedLoads(vale,field,Role.AFV);
+            LocalRecovery(vale,field);
             StagedDelivery(vale,field);
             ServiceBudget(vale,field);
             ServiceBudget(vale,field,new[]{new Town(field,2),new Town(field,3),new Town(field,4)});
@@ -2851,6 +2852,57 @@ namespace Siltline.Editor
             ai.Think(desk,1203,false);
             Require(ai.Orders.Exists(d=>d.Group==carrier.Id && (d.Point-team.Position).sqrMagnitude<1),
                 role+" failed to supply the empty launcher after the truck was lost");
+        }
+
+        static void LocalRecovery(Vale vale,Battlefield field)
+        {
+            var at=vale.home+Vector2.right*90;
+            // Compare the same casualty reports with a working provider and after its loss.
+            foreach (var provider in new[]{Works.Depot,Works.Outpost,Works.Bunkhouse})
+            {
+                var own=new Force(-1,vale.home,"Test",0) { Personnel=6 };
+                var desk=new CommandPost();
+                var ai=new Commander(own,vale.relays);
+                var post=new Site { Type=provider,Side=-1,Position=at,Ammo=120,Reported=120 };
+                own.Sites.Add(post);
+                bool repair=provider==Works.Depot;
+                var team=Register(desk,field,repair ? Role.Tank : Role.Line,at,1);
+                if (repair) team.Leader.Injuries=Profile.Durability(team.Role)/2;
+                else for (int i=team.People.Length/2;i<team.People.Length;i++)
+                {
+                    team.People[i].Health=Condition.Dead;
+                    team.LocalReports[i]=new PersonReport(team.People[i],2);
+                }
+                desk.Receive(new RollCall(team,2),2);
+                ai.Think(desk,2,false);
+                Require(!ai.Orders.Exists(d=>d.Group==team.Id),"Abandoned local recovery at "+provider);
+                post.Lost=true;
+                desk.Receive(new RollCall(team,202),202);
+                ai.Think(desk,202,false);
+                Require(ai.Orders.Exists(d=>d.Group==team.Id && (d.Point-vale.home).sqrMagnitude<30*30 &&
+                    d.Reason==(repair ? "Return for repairs" : "Recover and resupply")),
+                    "No fallback after losing "+provider);
+            }
+
+            var force=new Force(-1,vale.home,"Test",0);
+            var reports=new CommandPost();
+            var commander=new Commander(force,vale.relays);
+            var vehicle=Register(reports,field,Role.IFV,at,1);
+            var truck=Register(reports,field,Role.Hauler,at+Vector2.up*8,1,reserve:100);
+            void Review(int tick,int damage)
+            {
+                vehicle.Leader.Injuries=damage;
+                reports.Receive(new RollCall(vehicle,tick),tick);
+                reports.Receive(new RollCall(truck,tick),tick);
+                commander.Think(reports,tick,false);
+            }
+            Review(2,Profile.Durability(vehicle.Role)/2);
+            Require(!commander.Orders.Exists(d=>d.Group==vehicle.Id),"Abandoned repairs beside loaded truck");
+            Review(202,1);
+            Require(!commander.Orders.Exists(d=>d.Group==vehicle.Id),"Interrupted the last repair");
+            Review(402,0);
+            Require(commander.Orders.Exists(d=>d.Group==vehicle.Id && d.Reason.StartsWith("Support ")),
+                "Repaired vehicle did not return to duty");
         }
 
         static void StagedDelivery(Vale vale,Battlefield field)

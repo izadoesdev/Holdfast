@@ -142,7 +142,7 @@ namespace Siltline
                 hull.Aid=0;
                 return;
             }
-            int price=Mathf.Max(1,Mathf.RoundToInt(.4f*unit.Stats.Cost/Profile.Durability(unit.Role)));
+            int price=unit.Stats.RepairCost;
             if (f.Supplies<price) return;
             hull.Aid+=.125f; // Four seconds per point.
             if (hull.Aid<1) return;

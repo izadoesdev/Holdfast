@@ -66,12 +66,16 @@ namespace Siltline
             Path = path;
         }
 
+        static readonly string[] buildNames=new string[Blueprint.Catalog.Length], lineNames=new string[Blueprint.Catalog.Length];
+
         public static Direction Build(Works type, Vector2 near, float yaw) =>
-            new Direction(Directive.Build,type,default,near,yaw,null,"Build "+Blueprint.Of(type).Name.ToLowerInvariant());
+            new Direction(Directive.Build,type,default,near,yaw,null,
+                buildNames[(int)type]??="Build "+Blueprint.Of(type).Name.ToLowerInvariant());
         internal static Direction Refit(Works type,Structure house) =>
             new Direction(Directive.Refit,type,default,house.Center,0,null,Blueprint.Of(type).Name,house.Id);
         public static Direction Line(Works type, List<Vector2> path) =>
-            new Direction(Directive.Line,type,default,path[0],0,path,"Lay "+Blueprint.Of(type).Name.ToLowerInvariant());
+            new Direction(Directive.Line,type,default,path[0],0,path,
+                lineNames[(int)type]??="Lay "+Blueprint.Of(type).Name.ToLowerInvariant());
         public static Direction Recruit(Role role) => new Direction(Directive.Recruit,default,role,default,0,null,"Recruit");
         public static Direction Fleet() => new Direction(Directive.ExpandFleet,default,Role.Hauler,default,0,null,"Expand convoy");
         public static Direction Base(int index) => new Direction(Directive.Base,default,default,default,0,null,"Select FOB",building:index);
@@ -124,6 +128,7 @@ namespace Siltline
         readonly Dictionary<int,int> claimed=new();
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
+        readonly Dictionary<int,(int hull,float gap,int progress,int retry,int serial)> repairs=new();
         readonly HashSet<int> lightDuty=new();
         enum Service { Freight, Reload, Aid, Recovery, Standby }
         readonly struct Request
@@ -619,14 +624,13 @@ namespace Siltline
                 {
                     int losses=g.Wounded+g.Dead;
                     hurt.TryGetValue(g.Id,out int before);
-                    if (losses>before)
+                    if (losses!=before)
                     {
-                        scars.Add((g.Position,tick));
-                        lightDuty.Remove(g.Id);
+                        if (losses>before) scars.Add((g.Position,tick));
+                        else if (recovering.ContainsKey(g.Id)) recovering[g.Id]=tick+300;
+                        if (losses>before || losses*2<g.Reports.Length) lightDuty.Remove(g.Id);
+                        hurt[g.Id]=losses;
                     }
-                    if (losses<before && recovering.ContainsKey(g.Id)) recovering[g.Id]=tick+300;
-                    if (losses*2<g.Reports.Length) lightDuty.Remove(g.Id);
-                    hurt[g.Id]=losses;
                 }
                 if (!review || g.Party>=0 || g.Safe || g.Stats==Profile.Runner) continue;
                 // A lone survivor can no longer take a block.
@@ -638,7 +642,7 @@ namespace Siltline
                 }
                 if (g.Ready && !g.Busy && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry &&
                     (g.Role is Role.Hauler or Role.Ambulance or Role.Medic ||
-                     g.Stats.ArmoredSupply && g.Id!=escort))
+                     g.Stats.ArmoredSupply && g.Id!=escort && !Repairing(g)))
                     responders.Add(g);
                 if (g.ReportedAt<0 || tick-g.ReportedAt>=240) continue;
                 if (g.Stats.Human) Needs(g,ref casualties);
@@ -728,7 +732,7 @@ namespace Siltline
             if (Covered(g.Position,true,g.Stats.RoundCost)) return;
             if (low) ++shortages;
             ++fieldShortages;
-            if (recovering.ContainsKey(g.Id)) return;
+            if (recovering.ContainsKey(g.Id) || !g.Stats.Human && Repairing(g)) return;
             bool lastGuard=low && UnrelievedTown(g,desk,now)>=0;
             // Once relief reaches the flag the old guard collects stores on its way back.
             if (low && !lastGuard && reliefSince.ContainsKey(g.Id)) return;
@@ -789,6 +793,15 @@ namespace Siltline
                         run.Active=false;
                     }
                 }
+                // Finish an accepted delivery, but don't strand a damaged carrier
+                // waiting for cargo at a post whose remaining stores are reserved.
+                if (g.Stats.ArmoredSupply && RepairDue(g))
+                {
+                    if (run.Active && run.Job.Kind==Service.Freight && g.Reports[0].Reserve>=30) continue;
+                    run.Active=false;
+                    assigned.Add(g.Id);
+                    continue;
+                }
                 if (g.Stats.Cargo==0 || g.Reports[0].Reserve>=(run.Active && run.Job.Kind==Service.Reload ?
                     g.Stats.Cargo*3/4 : 30)) continue;
                 assigned.Add(g.Id);
@@ -832,7 +845,8 @@ namespace Siltline
                     if (!fits || g.Id==request.Team || run.Retry>now && (request.Kind==Service.Freight &&
                         run.FailedTeam==request.Team || (run.FailedAt-request.At).sqrMagnitude<16*16)) continue;
                     bool same=run.Matches(request);
-                    if (!same && lastTask.TryGetValue(g.Id,out var last) && now-last.tick<200) continue;
+                    if (!same && (lastTask.TryGetValue(g.Id,out var last) && now-last.tick<200 ||
+                        g.Stats.ArmoredSupply && RepairDue(g))) continue;
                     float score=Vector2.Distance(g.Position,request.At)-(same?40:0)-(g.Role==Role.Ambulance?15:0)
                         +(g.Stats.DirectArmor?30:0);
                     if (score>=best) continue;
@@ -1430,46 +1444,72 @@ namespace Siltline
         bool NeedsRest(Group g) => g.Stats.Human && (g.Wounded+g.Dead)*2>=g.Reports.Length &&
             !lightDuty.Contains(g.Id);
 
-        // An uncollected loss has no replacement on the way. The medic still
-        // gets the pickup from Needs, even after the survivors return to duty.
+        bool SafeService(Site site) => site.Side==own.Side && Skirmish.ServiceOpen(site) &&
+            !Skirmish.Contested(desk,site.Position,now);
+
+        bool LocalService(Group g,bool repair)
+        {
+            if (!repair && (g.Dead==0 || own.Personnel<=0 || own.Supplies<g.Stats.ReplacementCost)) return false;
+            var origin=Departure(g);
+            foreach (var site in own.Sites)
+                if (Skirmish.CanService(site.Type,repair) && (site.Type!=Works.Outpost || HasStores(site)) &&
+                    (origin-site.Position).sqrMagnitude<=own.ResupplyReach*own.ResupplyReach && SafeService(site))
+                    return true;
+            foreach (var truck in desk.Units)
+                if (Skirmish.CanService(truck.Role,repair) && truck.Ready && !truck.ActiveOrder &&
+                    truck.Supply==null && truck.ReportedAt>=0 && now-truck.ReportedAt<CommandPost.Expiry &&
+                    (origin-truck.Position).sqrMagnitude<=own.TruckReach*own.TruckReach && truck.ReportedReserve>0 &&
+                    !Skirmish.Contested(desk,truck,now)) return true;
+            return false;
+        }
+
         bool AwaitingCare(Group g)
         {
             foreach (ref readonly var p in g.Reports)
             {
                 if (p.Duty==Duty.Evacuated || p.CarePartner!=null) return true;
                 if (p.Condition is Condition.Unable or Condition.Injured && Covered(p.Position,false)) return true;
-                if (!p.Recovered || own.Personnel==0) continue;
-                if (own.Supplies>=g.Stats.ReplacementCost) return true;
+                if (p.Recovered && own.Personnel>0 && own.Supplies>=g.Stats.ReplacementCost) return true;
             }
             return false;
         }
 
-        Vector2? RecoveryPoint(Group g,bool stock,bool lastGuard)
+        Vector2? RecoveryPoint(Group g,bool stock,bool lastGuard,bool repair=false)
         {
+            if (repair && LocalService(g,true)) return g.Position;
             Vector2 start=default;
-            bool checkRoute=map!=null && (lastGuard || stock && (!g.Stats.Human || g.EmptyAmmo));
+            bool checkRoute=map!=null && (repair || lastGuard || stock && (!g.Stats.Human || g.EmptyAmmo));
             var mode=g.Stats.Human ? Travel.Foot : Travel.Wheel;
             if (checkRoute && !map.Routes.Nearest(Departure(g),mode,out start,4)) return null;
             Vector2? chosen=null;
             float nearest=float.MaxValue;
             foreach (var site in own.Sites)
             {
-                if (site.Lost || site.Capture>0) continue;
                 bool clinic=site.Type==Works.Clinic;
-                if (stock ? !HasStores(site,g.Stats.RoundCost) :
-                    site.Type!=Works.ForwardBase && !clinic) continue;
-                var at=ApproachSite(site);
+                if (repair)
+                {
+                    if (!Skirmish.CanService(site.Type,true) || !SafeService(site)) continue;
+                }
+                else if (site.Lost || site.Capture>0 ||
+                    (stock ? !HasStores(site,g.Stats.RoundCost) : site.Type!=Works.ForwardBase && !clinic)) continue;
+                float score=(site.Position-g.Position).sqrMagnitude*(clinic?.6f:1);
+                if (score>=nearest && !(g.Dead>0 && site.Type==Works.ForwardBase)) continue;
+                int reach=stock || repair ? own.ResupplyReach : own.CareReach(site);
+                // Let a parked vehicle stay put and keep a valid approach as it turns.
+                Vector2 at;
+                if (repair && (g.EnRoute || g.Pending) && (g.Destination-site.Position).sqrMagnitude<reach*reach) at=g.Destination;
+                else at=ApproachSite(site);
                 if (checkRoute)
                 {
-                    int reach=stock ? own.ResupplyReach : own.CareReach(site);
                     if (!map.Routes.NearestReachable(start,at,mode,out at,5) ||
                         (at-site.Position).sqrMagnitude>=reach*reach) continue;
                 }
+                if (repair && !SafeWithdrawal(g.Position,at)) continue;
                 if (g.Dead>0 && site.Type==Works.ForwardBase) return at;
-                float score=(site.Position-g.Position).sqrMagnitude*(clinic?.6f:1);
-                if (score<nearest) { nearest=score; chosen=at; }
+                nearest=score;
+                chosen=at;
             }
-            if (chosen.HasValue || lastGuard || checkRoute) return chosen;
+            if (chosen.HasValue || repair || lastGuard || checkRoute) return chosen;
             return ApproachSite(own.Depot);
 
             Vector2 ApproachSite(Site site)
@@ -1477,6 +1517,56 @@ namespace Siltline
                 var direction=(g.Position-site.Position).normalized;
                 return site.Position+(direction==Vector2.zero ? ahead : direction)*(site.Plan.Yard+3);
             }
+        }
+
+        bool Repairing(Group g) => repairs.TryGetValue(g.Id,out var visit) && visit.retry==0;
+
+        bool RepairDue(Group g)
+        {
+            if (!g.Damaged || g.OnMission) return false;
+            int full=Profile.Durability(g.Role), hull=g.Hull;
+            if (full<=1 || hull<=0) return false;
+            bool active=repairs.TryGetValue(g.Id,out var visit) && visit.retry==0;
+            if (now<visit.retry || !active && hull*2>full) return false;
+            // Repairs draw from company supplies, not the site's ammunition.
+            return own.Supplies>=g.Stats.RepairCost;
+        }
+
+        bool WithdrawForRepairs(Group g,bool defence)
+        {
+            bool active=repairs.TryGetValue(g.Id,out var visit) && visit.retry==0;
+            bool ours=active && visit.serial==g.Issued && (g.Pending || g.EnRoute) && IncomingMove(g).ours;
+            if (g.Pending && !ours || g.OnMission || runs.TryGetValue(g.Id,out var run) && run.Active) return false;
+            bool withdraw=!defence && (active || !supplied.ContainsKey(g.Id)) && RepairDue(g);
+            if (!active && !withdraw) return false;
+            if (withdraw && RecoveryPoint(g,false,false,repair:true) is Vector2 at)
+            {
+                int hull=g.Hull;
+                float gap=Vector2.Distance(g.Position,at);
+                if (!active || hull>visit.hull || gap<visit.gap-4 || gap==0 && visit.gap>0)
+                    visit=(hull,gap,now,0,active ? visit.serial : -1);
+                if (now-visit.progress<(gap>0 ? 900 : 300))
+                {
+                    // Only redirect a pending move if this desk sent it for repairs.
+                    if (ours && g.Destination!=at)
+                    {
+                        QueueTask(g,new Direction(g.Id,at,"Return for repairs"),now);
+                        visit.serial=g.Issued+1;
+                    }
+                    else if (!ours && (gap>0 || g.EnRoute) &&
+                        Task(g,new Direction(g.Id,at,"Return for repairs"),now,100,true)) visit.serial=g.Issued+1;
+                    repairs[g.Id]=visit;
+                    coverage.Remove(g.Id);
+                    return true;
+                }
+            }
+
+            // Don't let a stalled visit bench the crew or send it straight back.
+            if (g.Damaged) repairs[g.Id]=(0,0,0,now+900,-1);
+            else repairs.Remove(g.Id);
+            if (!ours) return false;
+            QueueTask(g,new Direction(g.Id,g.Position,"Hold for orders"),now,waiting:true);
+            return true;
         }
 
         bool Rebuild()
@@ -1547,8 +1637,7 @@ namespace Siltline
             map.Routes.Nearest(home,Travel.Foot,out var start,8);
             for (float angle = -80; angle <= 80; angle += 20)
             {
-                float r = angle*Mathf.Deg2Rad;
-                var dir = back*Mathf.Cos(r)+Vector2.Perpendicular(back)*Mathf.Sin(r);
+                var dir=Turn(back,angle);
                 if (!map.Routes.Nearest(target+dir*40,Travel.Foot,out var at,6) || !map.Routes.Reachable(at,start,Travel.Foot)) continue;
                 float cover = 0;
                 for (int k = 1; k <= 8; ++k)
@@ -1601,18 +1690,21 @@ namespace Siltline
             if (hold.HasValue && map.Routes.Nearest(hold.Value,Travel.Foot,out var here,4)) { firePost=here; best=0; }
             else
                 for (float angle=-60;angle<=60;angle+=15)
-                for (float reach=FireReach;reach>=FireReach-14;reach-=14)
                 {
-                    if (!Ground(target+Turn(back,angle)*reach,start,out var at)) continue;
-                    // Use the same remembered map sectors as the other plans.
-                    // Otherwise retries can pick the last failed route again.
-                    float score=(map.AtEdge(at) ? 12 : 0)-Danger(at)*25-Recent(reports,at,now)*20-
-                        Mathf.Abs(angle)*.08f+25*Record(target,Approach.Flank,Sector(target,at));
-                    // The sight line only filters: skip it for a post that can't win.
-                    if (score<=best) continue;
-                    // Planning on the starting terrain: a sample every two metres.
-                    if (!map.ClearView(at,1.5f,target+(at-target).normalized*7,1.2f,Planning)) continue;
-                    best=score; firePost=at;
+                    var bearing=Turn(back,angle);
+                    for (float reach=FireReach;reach>=FireReach-14;reach-=14)
+                    {
+                        if (!Ground(target+bearing*reach,start,out var at)) continue;
+                        // Use the same remembered map sectors as the other plans.
+                        // Otherwise retries can pick the last failed route again.
+                        float score=(map.AtEdge(at) ? 12 : 0)-Danger(at)*25-Recent(reports,at,now)*20-
+                            Mathf.Abs(angle)*.08f+25*Record(target,Approach.Flank,Sector(target,at));
+                        // The sight line only filters: skip it for a post that can't win.
+                        if (score<=best) continue;
+                        // Planning on the starting terrain: a sample every two metres.
+                        if (!map.ClearView(at,1.5f,target+(at-target).normalized*7,1.2f,Planning)) continue;
+                        best=score; firePost=at;
+                    }
                 }
             if (best==float.MinValue) return false;
             best=float.MinValue;
@@ -2071,12 +2163,15 @@ namespace Siltline
             // Nearest the line first; then further out or a little round,
             // never where its reports place the enemy's guns or armour in range.
             foreach (float turn in turns)
-            foreach (float step in steps)
-                if (Ground(objective+Turn(u,turn)*(reach+step),start,out var at) && Exposure(at)<=0)
-                {
-                    assembly=at;
-                    return at;
-                }
+            {
+                var bearing=Turn(u,turn);
+                foreach (float step in steps)
+                    if (Ground(objective+bearing*(reach+step),start,out var at) && Exposure(at)<=0)
+                    {
+                        assembly=at;
+                        return at;
+                    }
+            }
             return null;
         }
 
@@ -2187,8 +2282,9 @@ namespace Siltline
             if (map==null || approachesOnMap.Count==0) return false;
             map.Routes.Nearest(home,Travel.Foot,out var start,8);
             int front=0, main=-1;
-            for (int i=1;i<approachesOnMap.Count;i++)
-                if (Mathf.Abs(approachesOnMap[i].angle)<Mathf.Abs(approachesOnMap[front].angle)) front=i;
+            // SampleApproaches stores surviving bearings in ascending order.
+            while (front+1<approachesOnMap.Count &&
+                Mathf.Abs(approachesOnMap[front+1].angle)<Mathf.Abs(approachesOnMap[front].angle)) ++front;
             float best=float.MinValue;
             for (int i=0;i<approachesOnMap.Count;i++)
             {
@@ -2364,6 +2460,9 @@ namespace Siltline
                     if (assault.Remove(g.Id) && checkpoint && !NeedsRest(g)) committed.Remove(g.Id);
                     continue;
                 }
+                if (Profile.Armored(g.Role) && (g.Damaged || Repairing(g)) &&
+                    WithdrawForRepairs(g,pressed!=null || danger is Vector2 atRisk &&
+                        (g.Position-atRisk).sqrMagnitude<70*70 || UnrelievedTown(g,reports,tick)>=0)) continue;
                 if (towns.Count==0 && DivertMarch(g)) continue;
                 if (g.Pending)
                 {
@@ -2372,7 +2471,7 @@ namespace Siltline
                     {
                         // Keep the same escort slot until the radio replies.
                         // Support already skips issuing a second order.
-                        if (!g.EmptyAmmo && !recovering.ContainsKey(g.Id) &&
+                        if (!g.EmptyAmmo && !recovering.ContainsKey(g.Id) && !Repairing(g) &&
                             (!runs.TryGetValue(g.Id,out var job) || !job.Active)) armour.Add(g);
                         continue;
                     }
@@ -2401,12 +2500,23 @@ namespace Siltline
                 else if (towns.Count>0 && reliefSince.Remove(g.Id)) delivery=false;
                 // Give each replacement a muster and a roll call. Only a change
                 // in strength buys more time at the yard.
-                if (casualties && !low && recovering.TryGetValue(g.Id,out int due) && Covered(g.Position,false))
+                if (casualties && !low)
                 {
-                    if (tick<due && AwaitingCare(g)) continue;
-                    recovering.Remove(g.Id);
-                    lightDuty.Add(g.Id);
-                    casualties=false;
+                    bool resting=recovering.TryGetValue(g.Id,out int due);
+                    bool muster=(resting || !g.EnRoute) && LocalService(g,false);
+                    if (resting && (muster || Covered(g.Position,false)))
+                    {
+                        if (tick<due && (muster || AwaitingCare(g))) continue;
+                        recovering.Remove(g.Id);
+                        lightDuty.Add(g.Id);
+                        casualties=false;
+                    }
+                    else if (muster)
+                    {
+                        assault.Remove(g.Id);
+                        recovering[g.Id]=tick+300;
+                        continue;
+                    }
                 }
                 if (casualties || low && (!delivery || g.EmptyAmmo))
                 {
@@ -2938,7 +3048,7 @@ namespace Siltline
 
         void Support(Group vehicle,Vector2 anchor,string reason,int slot,int tick)
         {
-            if (vehicle.Pending) return;
+            if (!CanTask(vehicle,tick,100,true)) return;
             var back=(home-anchor).sqrMagnitude>1 ? (home-anchor).normalized : -ahead;
             float lane=(slot%2==0 ? -1 : 1)*((slot+1)/2)*8;
             bool trailing=Trailing(vehicle,anchor);

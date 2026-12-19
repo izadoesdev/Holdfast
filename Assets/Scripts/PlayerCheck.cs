@@ -2322,6 +2322,9 @@ namespace Siltline
                         Require(hud.FireStatus(unit,truck.Key,truck.Team.Stats,truck.Position)=="No direct sighting reported" ?
                             null : "Previous vehicle's aim carried over to the truck");
                         game.Stop(unit);
+                        Require(pair.ForcedTarget?.Key==truck.Key && !hud.SupportPoint(unit).HasValue ?
+                            null : "Halting movement cleared the marked truck");
+                        Require(field.Order(new(Request.FireAtWill){Teams=new(){unit}}).Error);
                         Require(hud.SupportPoint(unit)==previous &&
                             hud.FireStatus(unit,contact.Leader.Key,contact.Stats,previous.Value)=="Tracking" ?
                             null : "Clearing priority lost the launcher report");

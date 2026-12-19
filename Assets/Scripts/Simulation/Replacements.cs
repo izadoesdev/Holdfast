@@ -158,20 +158,20 @@ namespace Siltline
             return vacancy;
         }
 
+        // Commanders use the same providers, but must rely on reported stock and positions.
+        internal static bool CanService(Works type,bool repair) => repair
+            ? type is Works.ForwardBase or Works.Depot
+            : type is Works.ForwardBase or Works.Bunkhouse or Works.Outpost;
+
+        internal static bool CanService(Role role,bool repair) =>
+            role==Role.Hauler || !repair && role==Role.IFV;
+
         Site ServiceSite(Force f,Vector2 at,bool repair)
         {
             foreach (var site in f.Sites)
             {
                 if (site.Side!=f.Side || !ServiceOpen(site) || DistanceSquared(at,site.Position)>f.ResupplyReach*f.ResupplyReach) continue;
-                bool serves=site.Type switch
-                {
-                    Works.ForwardBase => true,
-                    Works.Depot => repair,
-                    Works.Bunkhouse => !repair,
-                    Works.Outpost => !repair && site.Ammo>0,
-                    _ => false
-                };
-                if (serves && !Contested(site)) return site;
+                if (CanService(site.Type,repair) && (site.Type!=Works.Outpost || site.Ammo>0) && !Contested(site)) return site;
             }
             return null;
         }
@@ -181,7 +181,7 @@ namespace Siltline
             foreach (var driver in vehicles)
             {
                 var truck=driver.Team;
-                if (truck.Side!=f.Side || truck.Role!=Role.Hauler && (repair || truck.Role!=Role.IFV) ||
+                if (truck.Side!=f.Side || !CanService(truck.Role,repair) ||
                     truck.Reserve<=0 || truck.Supply!=null || truck.Isolated || !driver.Mobile ||
                     DistanceSquared(at,driver.Position)>f.TruckReach*f.TruckReach || !Parked(truck) ||
                     driver.Target!=null || driver.UnderFire(Ticks) || Ticks<driver.FireUntil ||

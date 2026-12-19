@@ -66,6 +66,7 @@ namespace Siltline
         internal readonly int RelayRange;
         public readonly int Members, Cost, Personnel, Cargo;
         internal int ReplacementCost => (Cost+Members-1)/Members;
+        internal int RepairCost => Mathf.Max(1,Mathf.RoundToInt(.4f*Cost/Durability(Family)));
         public int StockLimit(int members) => this==Runner ? 0 : Human ? members*12 : Cargo;
         internal int PersonalStores { get; private set; }
         internal int RoundCost => Family switch
