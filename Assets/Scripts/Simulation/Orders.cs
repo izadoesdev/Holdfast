@@ -1710,7 +1710,9 @@ namespace Siltline
             foreach (var team in teams)
                 if (team.Role==Role.Mole && team.Work is Assignment job)
                 {
+                    long start=Timings.Now;
                     job.Excavating=Operate(team,job);
+                    Timings.Lap(Timings.Part.WorkOperate,start);
                     if (job.Excavating && job.Sappers!=null) StandDownSappers(job);
                 }
             foreach (var team in teams)
@@ -1753,15 +1755,18 @@ namespace Siltline
                 if (dug>w.Dug) Excavate(w,dug);
             }
             if (w.Progress<1) return;
+            long finishingAt=Timings.Now;
             // Two armies can reserve the same unseen ground. Only the first footprint can stand.
             if (!w.Line && (w.Building==null || w.Hardening) &&
                 Placement(f,w.Type,w.Start,w.Yaw,finishing:true,nest:w.Building)!=null)
             {
                 CancelJob(w);
+                Timings.Lap(Timings.Part.WorkFinish,finishingAt);
                 return;
             }
             w.Done=w.Total;
             Finish(w);
+            Timings.Lap(Timings.Part.WorkFinish,finishingAt);
         }
 
         // A metre can cross several short legs. Never cut the chord across a bend.

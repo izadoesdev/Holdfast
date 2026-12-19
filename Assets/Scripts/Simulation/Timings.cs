@@ -20,7 +20,8 @@ namespace Siltline
             // is every route search wherever it runs.
             Tick, Motion, Radios, RadioOrders, RadioContacts, RadioReports, RadioExpiry,
             Commander, Planning, Siting, Company, Resident, Sight, Walking, Bodies,
-            Combat, Siege, Dispatch, Sites, Deliveries, Bastions, Reap, Scout, RouteGuide, RouteFinish, Routes,
+            Combat, Siege, Dispatch, WorkOperate, WorkFinish, Sites, Deliveries, Bastions, Reap, Scout,
+            RouteLabel, RouteGuide, RouteFinish, Routes,
             // One sample per drawn frame. View is the game's own drawing work
             // (Display, Marks and Hud); Earthworks (terrain rebuilt after
             // digging) and Trenches (trench meshes) are inside Ground; Raising

@@ -1631,7 +1631,10 @@ namespace Siltline
 
             internal void Refresh()
             {
-                if (!Rebuild(checkAreas:true)) Label();
+                if (Rebuild(checkAreas:true)) return;
+                long start=Timings.Now;
+                Label();
+                Timings.Lap(Timings.Part.RouteLabel,start);
             }
 
             internal bool Rebuild(bool checkAreas)
