@@ -13,6 +13,7 @@ namespace Siltline
         bool airDragging, centering;
         float airGoal,irisOpened;
         internal int AirSelection { get; private set; }=-1;
+        internal bool AirFollowing { get; private set; }
         internal bool InAir => airTicket!=0;
         internal bool Infrared { get; private set; }
         internal bool AirPending => airRequest?.State==LanOrderState.Pending;
@@ -74,6 +75,7 @@ namespace Siltline
             HaltInput();
             airTicket=0;
             AirSelection=-1;
+            AirFollowing=false;
             Infrared=false;
             video.AirLook(false,false);
             Rig.EndSurveyShot();
@@ -108,8 +110,45 @@ namespace Siltline
             if (airRequest?.State is LanOrderState.Failed or LanOrderState.Refused) PriorityMessage=true;
             airRequest=null;
             if (!InAir || AirSelection<0) return;
-            // The live footer tracks re-entry. Reserve loss notices for an actual strike.
-            if (air.Strike!=AirStrike.Ready || !Game.HasAirContact(AirSelection)) AirSelection=-1;
+            if (air.Strike==AirStrike.Inbound && air.Contact!=AirSelection || !Game.HasAirContact(AirSelection))
+                ClearAirContact();
+        }
+
+        void ClearAirContact()
+        {
+            AirSelection=-1;
+            AirFollowing=false;
+        }
+
+        void PickAirContact(int key,bool follow)
+        {
+            if (!InAir || AirPending || Game.Own.Air.Strike==AirStrike.Inbound || !Game.HasAirContact(key)) return;
+            AirSelection=key;
+            AirFollowing=follow;
+            if (follow)
+            {
+                StopAirMotion();
+                airGoal=Mathf.Min(AirSpan,StationSpan);
+            }
+            SelectSound();
+            Message=null;
+        }
+
+        // Step through the entire footprint, including tracks beyond the current crop.
+        void CycleAir(int category,bool reverse)
+        {
+            if (!InAir || AirPending || Game.Own.Air.Strike==AirStrike.Inbound) return;
+            var list=View.EnemyPoses;
+            int start=reverse ? 0 : -1;
+            for (int i=0;i<list.Count;i++)
+                if (list[i].Key==AirSelection) { start=i; break; }
+            for (int n=1;n<=list.Count;n++)
+            {
+                var e=list[(start+(reverse ? -n : n)+list.Count)%list.Count];
+                if (e.Motion.Dead || category!=0 && category!=(e.Stats.Human ? 2 : 1) || !Game.HasAirContact(e.Key)) continue;
+                PickAirContact(e.Key,true);
+                return;
+            }
         }
 
         void AirKeys(Keyboard k)
@@ -117,6 +156,8 @@ namespace Siltline
             if (k.f1Key.wasPressedThisFrame) Act(Action.Guide);
             else if (k.escapeKey.wasPressedThisFrame || k.yKey.wasPressedThisFrame) LeaveAir();
             else if (k.iKey.wasPressedThisFrame) Act(Action.Infrared);
+            else if (k.tabKey.wasPressedThisFrame) Act(Action.AirCycle);
+            else if (k.fKey.wasPressedThisFrame) Act(Action.AirTrack);
             else if (k.homeKey.wasPressedThisFrame) Act(Action.AirCenter);
             else if (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) Act(Action.AirStrike);
         }
@@ -124,12 +165,13 @@ namespace Siltline
         void AirClick(Mouse mouse,(Action action,int value) hit,ref bool pause)
         {
             if (airDragging) return;
-            if (mouse.rightButton.wasPressedThisFrame) AirSelection=-1;
+            if (mouse.rightButton.wasPressedThisFrame) ClearAirContact();
             else if (mouse.leftButton.wasPressedThisFrame)
             {
                 if (hit.action==Action.Pause) pause=true;
-                else if (hit.action==Action.Ground) AirSelection=-1;
+                else if (hit.action==Action.Ground) ClearAirContact();
                 else if (hit.action is Action.AirView or Action.Infrared or Action.AirZoom or Action.AirCenter or
+                    Action.AirCycle or Action.AirScope or Action.AirTrack or
                     Action.AirContact or Action.AirStrike or Action.RecallAir or Action.Speed or Action.Menu)
                     Act(hit.action,hit.value);
             }
@@ -145,6 +187,7 @@ namespace Siltline
         void ReturnToStation()
         {
             StopAirMotion();
+            AirFollowing=false;
             airGoal=StationSpan;
             centering=true;
         }
@@ -153,7 +196,8 @@ namespace Siltline
         {
             airGoal=Mathf.Clamp(airGoal*factor,AirClose,AirWide);
             centering=airGoal==AirWide;
-            airAnchor=centering ? default : anchor;
+            if (centering) AirFollowing=false;
+            airAnchor=centering || AirFollowing ? default : anchor;
         }
 
         // One circuit per station. Counter-rotate the picture to hold the field bearing.
@@ -180,6 +224,7 @@ namespace Siltline
             if (middle!=null && middle.wasPressedThisFrame && input.Grab)
             {
                 StopAirMotion();
+                AirFollowing=false;
                 airDragging=true;
                 airDragStart=input.Pointer;
             }
@@ -203,6 +248,7 @@ namespace Siltline
             if (input.Pan!=Vector2.zero)
             {
                 centering=false;
+                AirFollowing=false;
                 float speed=AirSpan*.68f*Rig.PanSpeed*(input.Fast ? Rig.ShiftBoost : 1);
                 airOffset+=AirShift(lens,input.Pan).normalized*(dt*speed);
             }
@@ -218,6 +264,12 @@ namespace Siltline
         void AirShot()
         {
             var air=Game.Own.Air;
+            if (AirFollowing && Game.AirTrackPoint(AirSelection,remainder/Skirmish.Step) is Vector2 target)
+            {
+                var desired=target-air.Station;
+                float mix=MenuMotion ? 1-Mathf.Exp(-14*Mathf.Min(.05f,Time.unscaledDeltaTime)) : 1;
+                airOffset=Vector2.Lerp(airOffset,desired,mix);
+            }
             var center=Game.Map.Size.Clamp(air.Station+airOffset);
             var rotation=AirRotation(Rig.Bearing,MenuMotion ? AirProgress : 0);
             float response=MenuMotion && !Paused ?
@@ -480,76 +532,164 @@ namespace Siltline
             Block(w-351,h-56,1,36,steel);
         }
 
-        // A clock on the rim counts down in game time. The last ten seconds
-        // change colour without flashing, including when motion is disabled.
-        void AirClock(in Sortie air)
-        {
-            int remaining=air.Remaining(Game.Ticks);
-            bool low=remaining<=10*Production.TicksPerSecond;
-            var tone=low ? ember : brass;
-            var pivot=new Vector2(w-64,58);
-            float share=1-play.AirProgress;
-            Dot(pivot,65,Fade(backing,.68f));
-            const int segments=30;
-            for (int i=0;i<segments;i++)
-            {
-                float a=2*Mathf.PI*i/segments;
-                var spoke=new Vector2(Mathf.Sin(a),-Mathf.Cos(a));
-                var color=i<share*segments ? tone : Fade(paper,.30f);
-                Stroke(pivot+spoke*(i%5==0 ? 25 : 28),pivot+spoke*35,4,color);
-            }
-            float angle=share*2*Mathf.PI;
-            AirLine(pivot,pivot+new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle))*18,3,phosphor);
-            Dot(pivot,7,tone);
-            AirText(FlightTime(remaining),w-116,42,34,low ? ember : phosphor,Align.Right);
-            AirText(play.Paused ? "PAUSED" : "ON STATION",w-116,77,18,play.Paused ? brass : dim,Align.Right);
-        }
-
         void AirReadouts(in Sortie air,Rect lens)
         {
-            var tone=play.Infrared ? ember : brass;
-            Wings(new Vector2(64,57),76,tone);
-            Text(Upper(Sortie.Name),119,41,25,backing,Type.Heavy,spacing:1.8f);
-            Text(Upper(Sortie.Name),118,39,25,white,Type.Heavy,spacing:1.8f);
-            var mode=new Rect(109,56,225,46);
+            var tone=play.Infrared ? ice : brass;
+            Wings(new Vector2(50,41),56,tone);
+            AirText("REAPER",94,33,24,phosphor);
+            AirText(GridName(play.Rig.SoundFocus),94,58,16,dim);
+            var mode=new Rect(205,21,112,46);
             bool hot=Hitbox(mode,Action.Infrared);
-            if (hot) Paint(mode,raised);
-            string picture=play.Infrared ? "INFRARED" : "OPTICAL";
-            if (hot) picture=play.Infrared ? "TO OPTICAL" : "TO INFRARED";
-            AirText(picture,118,78,19,tone);
-            float width=Length(picture,19,Type.Mono,.55f);
-            AirText("[I]",135+width,78,18,dim);
-            Block(mode.x+9,mode.yMax-3,width,2,tone);
+            Paint(mode,hot ? raised : Fade(backing,.68f));
+            Block(mode.x,mode.y,3,mode.height,tone);
+            AirText(play.Infrared ? "IR   [I]" : "TV   [I]",mode.center.x,mode.center.y,18,tone,Align.Center);
+            if (hot) AirText(play.Infrared ? "OPTICAL" : "INFRARED",mode.center.x,84,16,phosphor,Align.Center);
 
-            string place=Join(Upper(Game.Map.Layout.Name),"   /   ",GridName(air.Station));
-            float span=Mathf.Min(280,Length(place,19,Type.Mono,.55f));
-            AirText(place,w*.5f,44,19,phosphor,Align.Center,span);
-            for (int side=-1;side<=1;side+=2)
+            // The gimbal holds the field bearing as the aircraft circles.
+            float bearing=Mathf.Repeat(play.Rig.Bearing,360);
+            float middle=w*.5f;
+            for (int i=-7;i<=7;i++)
             {
-                var end=new Vector2((w+span*side)*.5f+side*16,44);
-                AirLine(end,end+Vector2.right*(side*37),1,dim);
-                AirLine(end,end+new Vector2(4*side,-5),2,tone);
+                int angle=5*(Mathf.RoundToInt(bearing/5)+i);
+                float x=middle+(angle-bearing)*5;
+                if (Mathf.Abs(x-middle)<38 || Mathf.Abs(x-middle)>180) continue;
+                bool major=angle%15==0;
+                Block(x,22,2,major ? 15 : 7,dim);
+                if (major) AirText(Number((angle+360)%360),x,51,15,dim,Align.Center);
             }
-            AirClock(air);
+            AirText(Number(Mathf.RoundToInt(bearing)%360),middle,36,23,phosphor,Align.Center);
+            Block(middle-3,55,6,6,brass);
+            bool low=air.Remaining(Game.Ticks)<=10*Production.TicksPerSecond;
+            AirText(play.Paused ? "PAUSED" : "ON STATION",w-133,37,17,play.Paused ? brass : dim,Align.Right);
+            AirText(FlightTime(air.Remaining(Game.Ticks)),w-28,36,28,low ? ember : phosphor,Align.Right);
+            Block(w-248,61,220,4,steel);
+            Block(w-248,61,220*(1-play.AirProgress),4,low ? ember : tone);
 
-            // The thumb travels on the same arc as the magnification marks.
             float y=lens.center.y-22;
-            Vector2 ScalePoint(float t) => new(lens.x+31+23*(1-t*t),y+82*t);
-            for (int i=-10;i<=10;i++)
+            for (int i=0;i<=20;i++)
             {
-                var tick=ScalePoint(i*.1f);
-                AirLine(tick-Vector2.right*(i%5==0 ? 21 : 10),tick,i%5==0 ? 2 : 1,dim);
+                float line=i%5==0 ? 22 : 10;
+                Block(lens.x+32-line,y+80-i*8,line,2,dim);
             }
-            AirKey(new Rect(lens.x,y-137,62,48),"+",Action.AirZoom,80,size:30);
-            AirKey(new Rect(lens.x,y+89,62,48),"−",Action.AirZoom,125,size:30);
-            var thumb=ScalePoint(1-2*play.AirZoomFraction);
-            AirLine(thumb-Vector2.right*27,thumb+Vector2.right*5,4,tone);
+            AirKey(new Rect(lens.x,y-137,54,48),"+",Action.AirZoom,80,size:30);
+            AirKey(new Rect(lens.x,y+89,54,48),"−",Action.AirZoom,125,size:30);
+            float thumb=y+80-play.AirZoomFraction*160;
+            Block(lens.x+6,thumb-1,32,4,brass);
             int tenth=Mathf.RoundToInt(play.AirMagnification*10);
-            AirText(Join(Number(tenth/10),".",Number(tenth%10),"×"),thumb.x+15,thumb.y,21,tone);
+            AirText(Join(Number(tenth/10),".",Number(tenth%10),"×"),lens.x+46,thumb,18,phosphor);
             var center=new Rect(lens.x,lens.yMax-46,96,46);
             Paint(center,Fade(backing,.63f));
             if (AirKey(center,"Center",Action.AirCenter))
                 AirText("[HOME]",center.center.x,lens.yMax+16,18,phosphor,Align.Center);
+        }
+
+        // The scope uses the same held bearing as the picture, even at maximum zoom.
+        Rect AirScope => new(w-202,h*.5f-118,178,178);
+        internal Vector2 ScopeOffset(Vector2 pointer)
+        {
+            var scope=AirScope;
+            var uv=(ToHud(pointer)-scope.center)/(scope.width*.5f-9);
+            return Vector2.ClampMagnitude(play.Rig.Right*uv.x-play.Rig.North*uv.y,1)*Sortie.Radius;
+        }
+
+        void DrawScope(Vector2 station,int selected,bool inbound)
+        {
+            var r=AirScope;
+            var c=r.center;
+            float radius=r.width*.5f-9, pixels=radius/Sortie.Radius;
+            Vector2 right=play.Rig.Right, north=play.Rig.North;
+            Vector2 Plot(Vector2 at)
+            {
+                var d=at-station;
+                return c+pixels*new Vector2(Vector2.Dot(d,right),-Vector2.Dot(d,north));
+            }
+            Paint(r,Fade(backing,.78f));
+            Hitbox(r,Action.AirScope);
+            Dot(c,radius*2,Fade(ice,.09f));
+            Dot(c,radius*2,Fade(ice,.62f),true);
+            Dot(c,radius,Fade(ice,.28f),true);
+            Block(c.x-1,c.y-radius,2,2*radius,Fade(ice,.18f));
+            Block(c.x-radius,c.y-1,2*radius,2,Fade(ice,.18f));
+            var eye=Plot(play.Rig.SoundFocus);
+            float vertical=.5f*play.AirSpan*pixels;
+            var frame=Rect.MinMaxRect(Mathf.Max(r.x+1,eye.x-vertical*play.Rig.Lens.aspect),
+                Mathf.Max(r.y+1,eye.y-vertical),Mathf.Min(r.xMax-1,eye.x+vertical*play.Rig.Lens.aspect),
+                Mathf.Min(r.yMax-1,eye.y+vertical));
+            Paint(frame,Fade(ice,.10f));
+            Brackets(frame,ice);
+            foreach (var group in Game.OwnGroups)
+            {
+                if (!group.Ready || group.Riding!=null || group.ReportedAt<0 ||
+                    (group.Position-station).sqrMagnitude>Sortie.Radius*Sortie.Radius) continue;
+                var at=Plot(group.Position);
+                Block(at.x-3,at.y-3,6,6,ice);
+            }
+            int vehicles=0,people=0;
+            Vector2? locked=null;
+            var poses=play.View.EnemyPoses;
+            for (int i=0;i<poses.Count;i++)
+            {
+                var e=poses[i];
+                if (e.Motion.Dead || !play.View.InSight.Contains(e.Key)) continue;
+                var p=Plot(e.Motion.Position);
+                if (e.Stats.Human) people++; else vehicles++;
+                Dot(p,e.Stats.Human ? 5 : 9,ember);
+                if (e.Key==selected) locked=p;
+            }
+            if (locked.HasValue) Dot(locked.Value,18,phosphor,true);
+            Bin(0,Role.Tank,vehicles);
+            Bin(1,Role.Line,people);
+            void Bin(int i,Role icon,int count)
+            {
+                var cell=new Rect(r.x+i*91,r.yMax+3,87,42);
+                bool can=count>0 && !inbound && !play.AirPending;
+                bool hot=can && Hitbox(cell,Action.AirCycle,null,i+1);
+                Paint(cell,hot ? raised : backing);
+                Icon(Insignia(icon),cell.x+11,cell.y+10,22,can ? ember : quiet);
+                AirText(Number(count),cell.xMax-14,cell.center.y,18,can ? white : quiet,Align.Right);
+            }
+            if (!inbound && selected>=0)
+            {
+                var track=new Rect(r.x,r.yMax+48,r.width,42);
+                Paint(track,backing);
+                AirKey(track,play.AirFollowing ? "Tracking   [F]" : "Track   [F]",Action.AirTrack,active:play.AirFollowing,size:17);
+            }
+            else if (!inbound && vehicles+people>0)
+                AirText("NEXT   [TAB]",c.x,r.yMax+68,16,dim,Align.Center);
+        }
+
+        void Brackets(Rect r,Color32 tone)
+        {
+            float leg=Mathf.Min(20,Mathf.Min(r.width,r.height)*.25f);
+            for (int i=0;i<4;i++)
+            {
+                float x=(i&1)==0 ? 1 : -1, y=i<2 ? 1 : -1;
+                var corner=new Vector2(x>0?r.x:r.xMax,y>0?r.y:r.yMax);
+                AirLine(corner,corner+Vector2.right*(leg*x),2,tone);
+                AirLine(corner,corner+Vector2.up*(leg*y),2,tone);
+            }
+        }
+
+        void AirLock(Vector2 at,float radius,bool inbound)
+        {
+            var tint=inbound ? ember : phosphor;
+            if (inbound)
+            {
+                float left=Mathf.Clamp01((Game.Own.Air.Impact-play.AirTick)/Sortie.Delay);
+                float rim=radius+10+left*14;
+                for (int i=0;i<24;i++)
+                {
+                    float angle=i*Mathf.PI/12;
+                    var d=new Vector2(Mathf.Sin(angle),Mathf.Cos(angle));
+                    AirLine(at+d*rim,at+d*(rim+6),2,i<left*24 ? brass : steel);
+                }
+            }
+            Brackets(new Rect(at.x-radius,at.y-radius,2*radius,2*radius),tint);
+            for (int side=-1;side<=1;side+=2)
+            {
+                var arm=Vector2.right*side;
+                AirLine(at+arm*(radius-5),at+arm*(radius+12),2,tint);
+            }
         }
 
         void AirHud()
@@ -563,10 +703,15 @@ namespace Siltline
             var channel=new Rect(mid-201,0,402,76+VoteSpace);
             var timer=new Rect(w-298,0,298,100);
             var bottom=new Rect(0,h-102,w,102);
+            var scope=AirScope;
+            scope.yMax+=90;
             bool Covered(Rect area) => clock.Overlaps(area) || channel.Overlaps(area) ||
-                timer.Overlaps(area) || lens.Overlaps(area) || bottom.Overlaps(area);
+                timer.Overlaps(area) || lens.Overlaps(area) || bottom.Overlaps(area) || scope.Overlaps(area);
             AirFrame();
-            int pick=air.Strike==AirStrike.Inbound ? air.Contact : play.AirSelection;
+            bool inbound=air.Strike==AirStrike.Inbound;
+            int pick=inbound ? air.Contact : play.AirSelection;
+            Vector2 lockAt=default;
+            float lockRadius=0;
             string name=null,hovered=null;
             int available=0;
             var poses=play.View.EnemyPoses;
@@ -574,7 +719,7 @@ namespace Siltline
             {
                 var e=poses[i];
                 bool chosen=e.Key==pick;
-                if (e.Motion.Dead) continue;
+                if (e.Motion.Dead || !play.View.InSight.Contains(e.Key)) continue;
                 if (play.View.DisplayedAlpha(e.Key,out var point)<=0 ||
                     !Place(point+Vector3.up*(e.Stats.Human ? .85f : 1.45f),out var at) ||
                     !picture.Contains(at) || Covered(new Rect(at,Vector2.one))) continue;
@@ -592,34 +737,49 @@ namespace Siltline
                 var mark=tab.center;
                 var rect=new Rect(at.x-span,at.y-span,span*2,span*2);
                 bool hot=false;
-                if (air.Strike==AirStrike.Ready && !play.AirPending)
+                if (!inbound && !play.AirPending)
                 {
                     hot=Hitbox(rect,Action.AirContact,null,e.Key);
                     hot|=Hitbox(tab,Action.AirContact,null,e.Key);
                 }
-                if (chosen) name=TargetName(e);
                 if (hot) hovered=TargetName(e);
                 ++available;
-                if (!chosen && !hot)
+                if (chosen)
                 {
-                    Dot(mark,13,backing);
-                    Dot(mark,8,phosphor);
+                    name=TargetName(e);
+                    lockAt=at;
+                    lockRadius=Mathf.Clamp(h*(e.Stats.Human ? .92f : 3.8f)/play.AirSpan,25,h*.30f);
+                    float core=h*BlastCharge.Hellfire.Core/play.AirSpan;
+                    if ((inbound || air.Strike==AirStrike.Ready) && core>lockRadius+15 && core<h)
+                        SupportRing(new Rect(0,90,w,h-172),false,point.Ground(),BlastCharge.Hellfire.Core,brass,true);
                     continue;
                 }
-                var side=Vector2.right*12;
-                var toward=below ? Vector2.down : Vector2.up;
-                var tip=mark+toward*7;
-                AirLine(mark-side,tip,4,chosen ? amber : phosphor);
-                AirLine(mark+side,tip,4,chosen ? amber : phosphor);
-                if (chosen) AirLine(mark-side-toward*7,mark+side-toward*7,3,amber);
+                if (hot) Brackets(rect,brass);
+                if (e.Stats.Human)
+                {
+                    Dot(mark,12,backing);
+                    Dot(mark,7,hot ? brass : phosphor);
+                }
+                else
+                {
+                    for (int side=-1;side<=1;side+=2)
+                    {
+                        var corner=mark+Vector2.right*(9*side);
+                        AirLine(corner,mark+Vector2.up*9,2,hot ? brass : phosphor);
+                        AirLine(corner,mark-Vector2.up*9,2,hot ? brass : phosphor);
+                    }
+                }
             }
+            if (lockRadius>0) AirLock(lockAt,lockRadius,inbound);
             fieldHits=hits.Count;
             Hitbox(clock,Action.Block);
             Hitbox(channel,Action.Block);
             Hitbox(timer,Action.Block);
             Hitbox(lens,Action.Block);
             Hitbox(bottom,Action.Block);
+            Hitbox(scope,Action.Block);
             AirReadouts(air,lens);
+            DrawScope(air.Station,pick,inbound);
             AirFooter(air,pick,name,hovered,available);
             VoteStrip(mid,76);
         }
@@ -659,6 +819,7 @@ namespace Siltline
             float room=Mathf.Min(568,w-734);
             string status=air.Strike switch {
                 AirStrike.Inbound => Join("STRIKE INBOUND  ",Phrase("{0}s",Mathf.CeilToInt((air.Impact-Game.Ticks)*Skirmish.Step))),
+                AirStrike.Lost or AirStrike.Protected or AirStrike.Complete when name!=null => Join(name,"   /   MISSILE SPENT"),
                 AirStrike.Lost => "CONTACT LOST  /  STRIKE STOPPED",
                 AirStrike.Protected => Skirmish.YardNotice,
                 AirStrike.Complete => "STRIKE COMPLETE",

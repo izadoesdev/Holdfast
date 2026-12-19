@@ -1357,7 +1357,9 @@ namespace Siltline
                 ("Backtick","Show the whole district"),
             }),
             ("Map, radio and Reaper Drone",new[] {
+                ("U","Scout patrol / Shift+click to hover"),
                 ("Y","Call or view the Reaper Drone"),
+                ("Tab / F","Reaper, next contact / track"),
                 ("I / Enter","Reaper Drone, infrared / strike"),
                 ("M","Map / choose Supply for stores"),
                 ("L","Open or close Radio"),

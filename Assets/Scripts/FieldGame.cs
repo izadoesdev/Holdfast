@@ -22,6 +22,7 @@ namespace Siltline
         FindReport, VisitReport, NextAlert, ReturnView, ReportFilter, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
+        AirCycle, AirTrack, AirScope,
         TrenchShape, Support, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll, Delivery, RadioRange,
         AddSupplyTruck
@@ -2298,11 +2299,19 @@ namespace Siltline
                     if (InAir) { ReturnToStation(); LensSound(); }
                     break;
                 case Action.AirContact:
-                    if (InAir && Game.Own.Air.Strike==AirStrike.Ready && !AirPending)
+                    PickAirContact(id,AirSelection==id);
+                    break;
+                case Action.AirCycle: CycleAir(id,ShiftHeld); break;
+                case Action.AirTrack:
+                    if (InAir && AirSelection>=0) PickAirContact(AirSelection,!AirFollowing);
+                    break;
+                case Action.AirScope:
+                    if (InAir)
                     {
-                        AirSelection=Game.HasAirContact(id) ? id : -1;
-                        if (AirSelection>=0) SelectSound();
-                        Message=null;
+                        StopAirMotion();
+                        AirFollowing=false;
+                        airOffset=hud.ScopeOffset(Pointer);
+                        airGoal=Mathf.Min(StationSpan,AirSpan);
                     }
                     break;
                 case Action.AirStrike:

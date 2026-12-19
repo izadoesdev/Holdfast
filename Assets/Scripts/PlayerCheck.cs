@@ -6393,6 +6393,25 @@ namespace Siltline
                 hud.HasContactMark(truck.Key) && (rig.SoundFocus-game.Own.Air.Station).sqrMagnitude<.01f ?
                 null : "Full Reaper view missed a contact at the edge of the station");
             Save(lens,target,"AirStation");
+            yield return Click(mouse,hud.ControlCenter(Action.AirCycle,1));
+            for (int i=0;i<60 && (rig.SoundFocus-truck.Position).sqrMagnitude>1;i++) yield return null;
+            Require(field.AirSelection==truck.Key && field.AirFollowing && field.AirMagnification>9 &&
+                (rig.SoundFocus-truck.Position).sqrMagnitude<=1 ? null : "Vehicle cycle missed the edge contact");
+            truck.Previous=truck.Position=truck.Position+Vector2.right*10;
+            for (int i=0;i<48 && (rig.SoundFocus-truck.Position).sqrMagnitude>.1f;i++) yield return null;
+            Require((rig.SoundFocus-truck.Position).sqrMagnitude<=.1f && game.Ticks==start ?
+                null : "Tracking did not follow the truck while paused");
+            Save(lens,target,"AirTrack");
+            yield return PressKey(UnityEngine.InputSystem.Key.Tab);
+            Require(field.AirSelection!=truck.Key && field.AirFollowing && game.HasAirContact(field.AirSelection) ?
+                null : "Next contact failed to acquire infantry outside the picture");
+            yield return PressKey(UnityEngine.InputSystem.Key.LeftShift,UnityEngine.InputSystem.Key.Tab);
+            Require(field.AirSelection==truck.Key && field.AirFollowing ? null : "Previous contact failed to return to truck");
+            yield return PressKey(UnityEngine.InputSystem.Key.F);
+            Require(!field.AirFollowing && field.AirSelection==truck.Key ? null : "Untracking cleared the selection");
+            yield return Click(mouse,hud.ControlCenter(Action.AirScope));
+            Require((rig.SoundFocus-game.Own.Air.Station).sqrMagnitude<.1f &&
+                !hud.HasPanelControl(Action.AirStrike,truck.Key) ? null : "Scope left an offscreen strike available");
             truck.Previous=truck.Position=at;
             yield return null;
             Require(field.View.DisplayedAlpha(truck.Key,out _)==1 ? null : "Paused contact did not return");

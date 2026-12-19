@@ -811,6 +811,10 @@ Select a team and open the district map with **M** to see its reach.
 - **Drones** (**Survey crew** for Free Towns) survey a 144 m radius around
   the aircraft. White dashes show the patrol route. **Find drone** centers
   the view on the moving circle.
+  Once airborne, press **U** or choose **Set patrol**. Click the field or map
+  to fly a 42 m orbit around a point within 180 m of the crew. **Shift+click**
+  holds the aircraft over the point instead. You can redirect it in flight.
+  Sight follows the aircraft as it travels. Moving the crew recalls it.
 
 Choose **Recruit → Infantry** and order a **Survey crew** for Free Towns
 or **Drones** for Union and Frontier. The two-person team costs 180 supplies.
@@ -1099,6 +1103,13 @@ Reaper view. Your squads still need their own sight or radio reports.
 Wrecks appear on the feed but cannot be selected.
 The feed opens in **infrared** each time. Press **I** to switch to optical or back.
 
+The overview on the right shows the whole station. Click it to jump to a spot.
+On the picture, diamonds mark vehicles and dots mark people. Click either
+count under the overview to follow a contact of that type. **Tab** cycles all
+contacts, even outside the picture. Hold **Shift** to cycle backwards.
+Click a contact again or press **F** to follow it. Press **F** again or pan
+to release the camera. Tracking stays available after the strike.
+
 Drag with the middle mouse button or use **WASD** to pan. Scroll over
 the part of the scene you want to inspect. The wheel follows your
 zoom preference, and the **+ / −** buttons zoom around the center.
@@ -1293,6 +1304,9 @@ cards. **Num** means the numeric keypad.
 | Shift | Placing work | Repeat the plan. Clicked trench ends chain together. |
 | Delete / Backspace | Outside placement | Cancel unfinished work under the pointer. |
 | Y | Field | Choose a station for the Reaper Drone or reopen its view. |
+| U | Survey crew | Click to orbit a point or Shift+click to hover. |
+| Tab / Shift+Tab | Reaper Drone | Follow the next or previous contact. |
+| F | Reaper Drone | Start or stop following the selected contact. |
 | WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |
 | Middle-drag / Home | Reaper Drone | Drag the picture or return to the station and its starting zoom. |
 | I | Reaper Drone | Toggle infrared. |

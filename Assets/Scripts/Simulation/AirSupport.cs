@@ -124,6 +124,9 @@ namespace Siltline
         // A replacement can occupy the same slot with a different key.
         internal bool HasAirContact(int key) => AirContact(Own,key)!=null;
 
+        internal Vector2? AirTrackPoint(int key,float fraction) => AirContact(Own,key) is Person p ?
+            Vector2.Lerp(p.Previous,p.Position,fraction) : null;
+
         Person AirContact(Force f,int key)
         {
             int index=PersonIndex(key);
