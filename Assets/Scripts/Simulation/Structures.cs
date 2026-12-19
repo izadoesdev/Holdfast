@@ -1689,7 +1689,7 @@ namespace Siltline
         Vector2 Outside(Battlefield map, int tick)
         {
             var b = Building;
-            var threat = tick < alarmUntil ? danger : map.Front(Team.Side);
+            var threat = tick < alarmUntil ? danger : Position+map.Outward(Team.Side,Position);
             var away = (b.Center-threat).sqrMagnitude > .01f ? (b.Center-threat).normalized : -b.Facing(0);
             float Score(Vector2 at) => 3*Vector2.Dot((at-b.Center).normalized,away)
                 -.12f*(at-b.Door).magnitude+(map.Sheltered(at) ? 1.5f : 0);

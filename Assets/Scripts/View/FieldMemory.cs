@@ -56,7 +56,7 @@ namespace Siltline
                 var pad=Vector2.one*Landscape.CutReach;
                 for (int i=first;i<field.Cuts.Count;i++)
                 {
-                    var (a,b)=field.Cuts[i];
+                    var (a,b,_)=field.Cuts[i];
                     var min=Vector2.Min(a,b)-pad;
                     var max=Vector2.Max(a,b)+pad;
                     if (occupied && Overlap(low,high) || writing && Overlap(nextLow,nextHigh)) return true;

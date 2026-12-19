@@ -2915,7 +2915,7 @@ namespace Siltline.Editor
                         while (first<map.Cuts.Count)
                         {
                             var cut=map.Cuts[first++];
-                            works.Add(cut.a,cut.b);
+                            works.Add(cut.a,cut.b,cut.front);
                         }
                         works.Update();
                     }

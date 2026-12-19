@@ -225,7 +225,7 @@ namespace Siltline
                     foreach (var request in crew.Watch) h.Staff(request);
             }
             h.Add(Map.Cuts.Count);
-            foreach (var cut in Map.Cuts) { h.Exact(cut.a); h.Exact(cut.b); }
+            foreach (var cut in Map.Cuts) { h.Exact(cut.a); h.Exact(cut.b); h.Add(cut.front); }
             h.Add(Map.Defences.Count);
             foreach (var line in Map.Defences)
             {

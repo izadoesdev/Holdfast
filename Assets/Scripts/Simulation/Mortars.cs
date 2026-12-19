@@ -567,7 +567,7 @@ namespace Siltline
             if (s.LaidAt<0)
             {
                 s.Baseplate=gunner.Position+gunner.Facing*.9f;
-                var enemy=Of(Opposing(s.Side)).Sites[0].Position-s.Baseplate;
+                var enemy=Map.Outward(s.Side,s.Baseplate);
                 s.Lay=enemy.sqrMagnitude>1 ? enemy.normalized : gunner.Facing;
                 // Fewer hands, slower drill.
                 s.LaidAt=Ticks+LayTicks*3/Mathf.Max(1,Mathf.Min(3,crew));

@@ -1105,7 +1105,7 @@ namespace Siltline
             float yaw=facing;
             if (type is Works.MGNest or Works.Bunker)
             {
-                var toward=own.Size.Mirror(home)-at;
+                var toward=map?.Outward(own.Side,at) ?? own.Size.Mirror(home)-at;
                 if (toward.sqrMagnitude<1) toward=ahead;
                 yaw=Mathf.Atan2(toward.x,toward.y)*Mathf.Rad2Deg;
                 // Keep the firing arc toward the enemy when a nearby ring can support this gun.

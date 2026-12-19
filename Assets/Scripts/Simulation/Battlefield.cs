@@ -220,7 +220,7 @@ namespace Siltline
         public readonly Vale Layout;
         internal readonly (string model,Vector2 at,float yaw,int side)[] FixedWorks;
         public readonly Routes Routes;
-        public readonly List<(Vector2 a, Vector2 b)> Cuts = new List<(Vector2, Vector2)>();
+        public readonly List<(Vector2 a, Vector2 b,int front)> Cuts = new();
         internal readonly List<TrenchHub> TrenchHubs = new();
         internal TrenchBanks Banks { get; private set; }
         internal void AddHub(TrenchHub hub)
@@ -243,6 +243,14 @@ namespace Siltline
         public Vector2 Opposite => aprons[1];
         internal Vector2 Apron(int side) => aprons[MatchRules.IndexOf(side)];
         internal Vector2 Front(int side) => aprons.Length>2 ? Size.Center : side==1 ? Opposite : Yard;
+        internal Vector2 Outward(int side,Vector2 at)
+        {
+            var home=Apron(side);
+            var toward=Front(side)-at;
+            // Past the objective the map centre can be directly behind the formation.
+            if (toward.sqrMagnitude>1 && Vector2.Dot(toward,at-home)>=0) return toward;
+            return (at-home).sqrMagnitude>1 ? at-home : Front(side)-home;
+        }
         // Most sight samples clear the entire cell. Maintain the top when
         // terrain changes so the inner loop only needs a single comparison.
         struct SightCell
@@ -1181,7 +1189,7 @@ namespace Siltline
             // search if the new floor could be in its reach.
             for (int i=since.cuts;i<now.cuts;i++)
             {
-                var (a,b)=Cuts[i];
+                var (a,b,_)=Cuts[i];
                 if (DistanceToLine(at,a,b)<=RefugeReach+TrenchFloorRadius) return true;
             }
             return false;
@@ -2007,17 +2015,25 @@ namespace Siltline
             return false;
         }
 
-        public void Excavate(Vector2 a, Vector2 b)
+        public void Excavate(Vector2 a, Vector2 b,int side=0)
         {
-            Dig(a,b);
+            Dig(a,b,side:side);
             foreach (var hub in TrenchHubs) hub.JoinPost(this,a,b);
         }
 
-        internal void Dig(Vector2 a,Vector2 b,bool deferBanks=false)
+        internal void Dig(Vector2 a,Vector2 b,bool deferBanks=false,int side=0)
         {
             NextSightRevision();
             hasExcavation = true;
-            Cuts.Add((a, b));
+            var mid=(a+b)*.5f;
+            // Unowned survey cuts have no builder. Player works keep their own front across midfield.
+            var away=side!=0 ? mid-Apron(side) :
+                ((mid-Yard).sqrMagnitude<(mid-Opposite).sqrMagnitude ? Opposite : Yard)-mid;
+            var left=Vector2.Perpendicular(b-a);
+            float facing=Vector2.Dot(left,away);
+            if (side!=0 && Mathf.Abs(facing)<.001f) facing=Vector2.Dot(left,Outward(side,mid));
+            int front=facing>=0 ? 1 : -1;
+            Cuts.Add((a,b,front));
             ExtendFloor(a,b);
             Routes.Trench(a,b);
             int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x)*2)-5);
@@ -2042,7 +2058,7 @@ namespace Siltline
                     row[x]=Mathf.Max(row[x],weight);
                 }
             }
-            (Banks??=new TrenchBanks(this)).Add(a,b,deferBanks);
+            (Banks??=new TrenchBanks(this)).Add(a,b,front,deferBanks);
         }
     }
 }

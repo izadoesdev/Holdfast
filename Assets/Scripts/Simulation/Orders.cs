@@ -972,8 +972,7 @@ namespace Siltline
             var f = Own;
             if (plan.Garrison)
             {
-                var threat = NearestThreat(f,at,150,out var seen) ? seen : sides.Length>2 ? Map.Size.Center : Foe.Yard;
-                var toward = threat-at;
+                var toward=NearestThreat(f,at,150,out var seen) ? seen-at : Map.Outward(f.Side,at);
                 if (toward.sqrMagnitude > .01f)
                 {
                     // The models' fronts: a gun pit's and a bunker's slit face +z.
@@ -1790,7 +1789,7 @@ namespace Siltline
             Map.ClearGrowth(excavation,Ticks);
             for (int i=1;i<excavation.Path.Count;i++)
                 if (excavation.Path[i-1]!=excavation.Path[i])
-                    Map.Excavate(excavation.Path[i-1],excavation.Path[i]);
+                    Map.Excavate(excavation.Path[i-1],excavation.Path[i],w.Side);
             w.Dug=dug;
         }
 

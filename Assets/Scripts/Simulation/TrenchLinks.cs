@@ -79,7 +79,7 @@ namespace Siltline
                 else if (TrenchWalk.OnFloor(map,port,sill) || !ClearApproach(map,port,sill)) continue;
                 int count=Mathf.CeilToInt((port-sill).magnitude);
                 for (int i=0;i<count;i++)
-                    map.Dig(Vector2.Lerp(port,sill,i/(float)count),Vector2.Lerp(port,sill,(i+1f)/count),deferBanks:true);
+                    map.Dig(Vector2.Lerp(port,sill,i/(float)count),Vector2.Lerp(port,sill,(i+1f)/count),deferBanks:true,side:Side);
                 map.Banks.Flush();
             }
         }
@@ -345,7 +345,7 @@ namespace Siltline
             if (map.CutWeight(at)>=Battlefield.TrenchFloor) return at;
             float nearest=reach*reach;
             var landing=at;
-            foreach (var (a,b) in map.Cuts)
+            foreach (var (a,b,_) in map.Cuts)
             {
                 var point=Battlefield.NearestOnLine(at,a,b);
                 float gap=(point-at).sqrMagnitude;
@@ -706,7 +706,7 @@ namespace Siltline
             for (int i=2;i<=PostRingSides+1;i++)
             {
                 var next=PostRingPoint(hub.Center,yaw,i);
-                Map.Dig(last,next,deferBanks:true);
+                Map.Dig(last,next,deferBanks:true,side:hub.Side);
                 last=next;
             }
             Map.Banks.Flush();
@@ -1063,7 +1063,7 @@ namespace Siltline
         {
             for (;indexedCuts<Map.Cuts.Count && limit>0;limit--)
             {
-                var (a,b)=Map.Cuts[indexedCuts++];
+                var (a,b,_)=Map.Cuts[indexedCuts++];
                 int run=runs.Count;
                 runs.Add(run);
                 // Two samples per cell avoid holes at half-cell rounding ties.

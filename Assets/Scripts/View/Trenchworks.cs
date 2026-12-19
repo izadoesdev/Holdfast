@@ -116,14 +116,14 @@ namespace Siltline
 
         // One more dug metre. It extends the run it continues, or starts a run,
         // opening a gap in any trench it starts on or reaches.
-        public void Add(Vector2 a, Vector2 b)
+        public void Add(Vector2 a, Vector2 b,int front)
         {
             if ((b-a).sqrMagnitude < 1e-6f) return;
             var run=Line.Continuation(runs,a);
             if (run == null)
             {
                 run=new Run { Order=runs.Count };
-                run.Begin(field,a,b);
+                run.Begin(a,front);
                 runs.Add(run);
             }
             // Use the same seam for the clearance checks and the built mesh.

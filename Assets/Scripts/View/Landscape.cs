@@ -861,9 +861,9 @@ namespace Siltline
         {
             while (renderedCuts < field.Cuts.Count)
             {
-                var (a,b) = field.Cuts[renderedCuts++];
+                var (a,b,front) = field.Cuts[renderedCuts++];
                 Mark(a,b);
-                Trenches.Add(a,b);
+                Trenches.Add(a,b,front);
             }
         }
 

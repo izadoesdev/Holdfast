@@ -266,7 +266,7 @@ namespace Siltline
             float reach=radius+width*.5f+Landscape.CutReach;
             for (int i=cuts;i<count;i++)
             {
-                var (a,b)=field.Cuts[i];
+                var (a,b,_)=field.Cuts[i];
                 if ((center-Battlefield.NearestOnLine(center,a,b)).sqrMagnitude<=reach*reach) return false;
             }
             return true;

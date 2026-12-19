@@ -33,14 +33,11 @@ namespace Siltline
                 return null;
             }
 
-            internal void Begin(Battlefield field,Vector2 a,Vector2 b)
+            internal void Begin(Vector2 a,int front)
             {
                 Seed=Hash(a);
                 points.Add((a,default));
-                // Sandbags go on the side that faces the other side's main FOB.
-                var mid = (a+b)*.5f;
-                var enemy = (mid-field.Yard).sqrMagnitude < (mid-field.Opposite).sqrMagnitude ? field.Opposite : field.Yard;
-                Front = Vector2.Dot(Vector2.Perpendicular(b-a),enemy-mid) >= 0 ? 1 : -1;
+                Front=front;
             }
 
             // Only the old tip gains a neighbour. On closure the two ends may
@@ -182,14 +179,14 @@ namespace Siltline
             for (int i=before;i<steps.Count;i++) Refresh(steps[i].a,steps[i].b);
         }
 
-        internal void Add(Vector2 a,Vector2 b,bool deferBanks=false)
+        internal void Add(Vector2 a,Vector2 b,int front,bool deferBanks=false)
         {
             if ((b-a).sqrMagnitude<1e-6f) return;
             var run=Line.Continuation(lines,a);
             if (run==null)
             {
                 run=new Line();
-                run.Begin(map,a,b);
+                run.Begin(a,front);
                 lines.Add(run);
             }
             a=run[^1];
