@@ -191,6 +191,11 @@ namespace Siltline.Editor
             if (!PrefersShooter(tick) || shooter.Threatens(team.People[1],tick) ||
                 PrefersShooter(tick+Person.ContactMemory))
                 throw new InvalidOperationException("Response missed its shooter, spread to a neighbour or outlived the contact");
+            // At the same distance two visible attackers pose equal danger regardless of roster order.
+            var other=shooter.Team.People[1];
+            observer.NoticeFire(game.Map,other,tick);
+            if (!other.Threatens(observer,tick) || observer.TargetScore(other,2500,tick)!=observer.TargetScore(shooter,2500,tick))
+                throw new InvalidOperationException("Squad fire distribution biased a personal response");
             observer.Burst=1;
             if (PrefersShooter(tick)) throw new InvalidOperationException("New threat interrupted a burst");
             observer.Burst=0;

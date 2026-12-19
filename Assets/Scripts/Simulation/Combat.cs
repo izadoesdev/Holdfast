@@ -1079,8 +1079,10 @@ namespace Siltline
             // Prefer an existing contact and spread the section's attention.
             // Engage the escort before the evacuees it is bringing home.
             float priority=p.Team.Party>=0 ? 6 : p.Team.Role==Role.Medic ? 2 : 1;
+            bool answering=false;
             if (p.Team.Party<0 && p.Team.Stats.Human)
             {
+                answering=p.Threatens(this,tick) && (p==Target || ActiveBurst==0);
                 if (MemberRole==Role.Sniper && (p.Gunner || p.Spotter ||
                     p.MemberRole is Role.Sniper or Role.Guard or Role.AntiArmor)) priority*=.35f;
                 else
@@ -1088,11 +1090,11 @@ namespace Siltline
                     bool crossing=(Gunner || MemberRole==Role.Guard) && !p.Inside && !p.Sheltered &&
                         p.Velocity.sqrMagnitude>.25f;
                     // One preference, even if a moving gunner is also firing at us.
-                    if (crossing || p.Threatens(this,tick) && (p==Target || ActiveBurst==0)) priority*=.45f;
+                    if (crossing || answering) priority*=.45f;
                 }
             }
-            float score=distance*priority*(p==Target ? 1 : 1+.09f*((p.Key*7+Key*3)%5));
-            return score;
+            // Only one soldier can answer this attacker. Spreading squad fire here just biases the duel by ID.
+            return distance*priority*(p==Target || answering ? 1 : 1+.09f*((p.Key*7+Key*3)%5));
         }
 
         // The decorative window point can extend beyond a passing character.
