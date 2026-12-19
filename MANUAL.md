@@ -807,6 +807,11 @@ guns use 60-round belts. Reloads take 2.4, 3 and 5 seconds respectively.
 At close range, infantry can fire rapidly at the cost of accuracy. A
 relief gunner takes over the remaining belt at a fixed gun.
 
+On **Fire at will**, a soldier who sees someone shoot at them gives that
+enemy extra attention for about a second. A closer enemy or a specialist
+can still take priority. If a target ducks below a window, the soldier
+can engage another visible enemy while the first one stays down.
+
 Select one or more units and **right-click a visible enemy soldier or vehicle**
 to make it their only target. For a precise pick, press **P** or choose
 **Force target**, then left-click. A miss in this mode keeps the picker open
@@ -818,6 +823,13 @@ and can switch windows for an angle. Each shooter still needs ammunition,
 range and a clear shot. AT launchers are most effective within 75 m and can
 attempt a shot out to 125 m. Ordinary infantry need grenades to attack
 armour at 8–24 m.
+
+**Escorts only** means the launcher cannot engage the marked infantry.
+**No direct sighting reported** means nobody able to take the shot has
+reported seeing the target recently. Another squad may still see it.
+**Awaiting aim** means a shooter saw the target but hasn't reported
+tracking it. **Tracking** means at least one shooter has picked that
+target. They may still be steadying their aim or reloading.
 
 Against a full-strength tank, AT teams need three rocket hits from the
 front or two from the side or rear. A Dorna pickup, infantry support vehicle
@@ -901,8 +913,10 @@ moving breaks that focus. A target crossing the sight is harder to hit than
 one running straight towards it. Riflemen usually switch to single shots
 beyond half their range. Longer bursts spread out, especially on the move.
 
-Infantry pause to aim, then continue along their route. A **Run** order
-keeps them moving. Vehicle turrets can track contacts while driving.
+Infantry pause to aim, then continue along their route. After reaching
+cover and moving on, they can take cover again if a new threat appears
+farther along the march. A **Run** order keeps them moving. Vehicle
+turrets can track contacts while driving.
 
 Select a vehicle to check the last load its crew reported. A tank starts
 with 12 **Punch** and 12 **Blast** rounds. The crew chooses Punch against
