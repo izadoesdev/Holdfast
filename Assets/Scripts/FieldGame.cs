@@ -123,6 +123,7 @@ namespace Siltline
         float settledYaw;
         float? held;
         internal Structure House { get; private set; }
+        bool OverHouse => House!=null && hud.OnHouse(Pointer);
         internal bool PreviewUpgrade { get; private set; }
         internal Vector2 HousePointer { get; private set; }
         internal bool DiggingIn { get; private set; }
@@ -1384,7 +1385,7 @@ namespace Siltline
 
         internal Group BoardTarget((Action action,int value) hit,bool hint=false)
         {
-            if (Mode!=Tool.Select || Dragging || draggingMap || Aiming || House!=null || hud.SupplyOpen || Rig.Grabbing ||
+            if (Mode!=Tool.Select || Dragging || draggingMap || Aiming || OverHouse || hud.SupplyOpen || Rig.Grabbing ||
                 Keyboard.current is Keyboard k && (k.shiftKey.isPressed || k.altKey.isPressed)) return null;
             var vehicle=hit.action is (Action.Group or Action.Unit) && (uint)hit.value<Game.OwnGroups.Count
                 ? Game.OwnGroups[hit.value] : hit.action==Action.Ground ? Hovered : null;
@@ -1730,16 +1731,22 @@ namespace Siltline
             bool modifier = Prefs.Modifier.Enabled && CommandHeld;
             bool click = mouse.leftButton.wasPressedThisFrame;
             bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
+            if (House!=null && order)
+            {
+                // Only a field destination can both dismiss inspection and receive the order.
+                bool panel=OverHouse || OverHud && !fieldLabel && hit.action!=Action.Map;
+                House=null;
+                if (panel) return;
+            }
             // A sidebar destination replaces the popup on the first click.
-            if (House!=null && click && !order && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
+            if (House!=null && click && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
                 Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Town or Action.TownLabel or Action.LocateBase or Action.Delivery or
                 Action.Group or Action.Unit or Action.Person or Action.Inspect or Action.Care or Action.Outpost or Action.Base or Action.Structure)
                 House=null;
-            if (House!=null && (order || click && hit.action is not (Action.Pause or Action.Speed)))
+            if (House!=null && click && hit.action is not (Action.Pause or Action.Speed))
             {
-                if (order) { House=null; return; }
-                if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
-                if (hud.OnHouse(Pointer) && hit.action is (Action.Reinforce or Action.Fortify or Action.Man or Action.Route or Action.Adapt or Action.WorkSite or Action.DismissHouse))
+                if (OverHouse && hit.action==Action.Block) return;
+                if (OverHouse && hit.action is (Action.Reinforce or Action.Fortify or Action.Man or Action.Route or Action.Adapt or Action.WorkSite or Action.DismissHouse))
                     Act(hit.action,hit.value);
                 else House=null;
                 return;
@@ -1950,19 +1957,19 @@ namespace Siltline
                 if (box || (pressedUnit<0 && Hovered==null)) lastClicked=null;
                 if (box) SelectBox(shift);
                 else if (pressedUnit >= 0) Click(Game.OwnGroups[pressedUnit], shift);
+                else if (Minimal && Hovered!=null) Click(Hovered,shift);
                 else if (!shift && HoveredWork!=null && (HoveredWork.Type==Works.Outpost || HoveredStructure==null && Hovered==null))
                     Act(HoveredWork.Type==Works.Outpost ? Action.PlanWatch : Action.WorkSite,HoveredWork.Ticket);
-                else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Lost: false } clinic && clinic.Side==Game.Viewer &&
-                    (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
-                    Act(Action.Care,Game.Sites.IndexOf(clinic));
-                else if (!shift && HoveredStructure?.Service is { Type: Works.Outpost, Lost: false } post && post.Side==Game.Viewer &&
-                    (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
-                    Act(Action.Outpost,Game.Sites.IndexOf(post));
-                else if (!shift && !Minimal && HoveredStructure is { Collapsed:false } &&
-                    (Hovered==null || Hovered.Garrison==HoveredStructure.Id)) OpenHouse(HoveredStructure);
+                else if (!shift && HoveredStructure is { Collapsed:false } building &&
+                    (Hovered==null || Hovered.Garrison==building.Id))
+                {
+                    if (building.Service is { Type:Works.Clinic or Works.Outpost, Lost:false } site && site.Side==Game.Viewer)
+                        Act(site.Type==Works.Clinic ? Action.Care : Action.Outpost,Game.Sites.IndexOf(site));
+                    else OpenHouse(building);
+                }
                 else if (Hovered != null) Click(Hovered, shift);
                 else if (HoveredStructure != null && SelectGarrison(HoveredStructure,shift)) { }
-                else if (!shift && !Minimal && hoveredSite is { Lost:false, Type:Works.ForwardBase or Works.Clinic })
+                else if (!shift && hoveredSite is { Lost:false, Type:Works.ForwardBase or Works.Clinic })
                     Act(hoveredSite.Type==Works.Clinic ? Action.Care : Action.Base,Game.Sites.IndexOf(hoveredSite));
                 else if (!shift) Selection.Clear();
             }
@@ -2409,6 +2416,7 @@ namespace Siltline
                     bool forward=action==Action.Base;
                     if (site.Type!=(forward?Works.ForwardBase:Works.Outpost) || !Game.CanSupplyTo(site)) break;
                     bool locate=forward && (hud.ExpandedMap || hud.OverChart(Pointer));
+                    Minimal=false;
                     Cancel();
                     BeginNavigation();
                     if (locate) Rig.Frame(site.Position);
@@ -2449,6 +2457,7 @@ namespace Siltline
                     var job=Game.Own.WorkByTicket(id);
                     if (job==null || (job.Type==Works.Outpost)!=(action==Action.PlanWatch)) { Notify(BattleOrder.Stale); break; }
                     bool locate=hud.InspectedJob!=null;
+                    Minimal=false;
                     Cancel();
                     hud.InspectedJob=job;
                     if (locate) { BeginNavigation(); Rig.Frame(job.Focus); }
@@ -2464,8 +2473,10 @@ namespace Siltline
                     break;
                 }
                 case Action.Care:
+                    if ((uint)id>=Game.Sites.Count) break;
                     var medbay=Game.Sites[id];
                     if (medbay.Lost || medbay.Type!=Works.Clinic) break;
+                    Minimal=false;
                     Cancel();
                     hud.Clinic=medbay;
                     hud.CarePage=0;
@@ -2722,12 +2733,12 @@ namespace Siltline
                     break;
                 case Action.Structure:
                     var held = Game.Structures[id];
-                    if (!Minimal && !held.Collapsed && Keyboard.current?.shiftKey.isPressed!=true)
+                    if (!held.Collapsed && !ShiftHeld)
                     {
                         OpenHouse(held);
                         break;
                     }
-                    if (!SelectGarrison(held,Keyboard.current?.shiftKey.isPressed==true))
+                    if (!SelectGarrison(held,ShiftHeld))
                     {
                         BeginNavigation();
                         Rig.Frame(held.Center);
@@ -3287,6 +3298,7 @@ namespace Siltline
 
         void OpenHouse(Structure house)
         {
+            Minimal=false;
             if (hud.DetailsOpen) hud.Fold();
             House=house;
             HousePointer=Pointer;
@@ -3370,7 +3382,7 @@ namespace Siltline
 
         internal bool WarnMission((Action action,int value) hit)
         {
-            if (Mode!=Tool.Select || Keyboard.current?.altKey.isPressed!=true || MissionSmoke || House!=null ||
+            if (Mode!=Tool.Select || Keyboard.current?.altKey.isPressed!=true || MissionSmoke || OverHouse ||
                 Rig.Grabbing || Dragging || draggingMap || Aiming || hud.SupplyOpen || MissionShortcut(hit) is not Vector2 at)
                 return false;
             foreach (var g in Selection)
