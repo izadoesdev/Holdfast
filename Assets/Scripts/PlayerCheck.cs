@@ -32,6 +32,26 @@ namespace Siltline
                 var height=tip.y-tower.Foundation-tower.Floor-tower.Storey(i);
                 var prop=f.Upper.Bones[^1];
                 Debug.Log($"SILL slot {p.Slot} post {i} {p.Duty} duck {p.Ducked} exposed {p.Exposed} clip {f.ClipName} tip through {through:F3} side {side:F3} high {height:F3} rise {f.Rise:F3} reach {f.ReachWeight:F3} tuck {f.TuckWeight:F3} aim {Vector3.Dot(-prop.forward,normal.World(0)):F3} at {p.Position} floor {f.DisplayPoint.y:F3}");
+                if (f.TuckWeight<.999f || through<-.2f) continue;
+                var bones=f.Upper.Bones;
+                var grip=f.Upper.Tall.LeftGrip;
+                var left=Reach.Glove(bones[6],bones[7]);
+                var right=Reach.Glove(bones[10],bones[11]);
+                var n=f.TuckNormal;
+                var axis=Vector3.Cross(Vector3.up,n)*f.Upper.Tall.Side;
+                var turn=Quaternion.AngleAxis(Vector3.SignedAngle(Vector3.ProjectOnPlane(-prop.forward,Vector3.up),axis,Vector3.up),Vector3.up);
+                var pivot=(left+right)*.5f;
+                var goal=f.DisplayPoint+n*(.24f*f.Stature);
+                goal.y=pivot.y;
+                string Measure(int index,Vector3 hand,Vector3 socket)
+                {
+                    var arm=bones[index].position;
+                    var elbow=bones[index+1].position;
+                    float a=Vector3.Distance(arm,elbow),b=Vector3.Distance(elbow,hand);
+                    var to=goal+turn*(socket-pivot)-arm;
+                    return $"gap={Vector3.Distance(hand,socket):F3} to={to:F3} dist={to.magnitude:F3} reach={JointReach(a,b,0,false):F3}-{a+b:F3}";
+                }
+                Debug.Log($"GRIPS slot {p.Slot} normal={n} body={f.Body.forward} pivot={pivot-f.DisplayPoint:F3} L {Measure(5,left,prop.TransformPoint(grip))} R {Measure(9,right,prop.position)}");
             }
         }
         internal bool SurveySettled => sight.Settled;
