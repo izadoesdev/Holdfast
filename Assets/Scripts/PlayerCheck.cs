@@ -101,6 +101,7 @@ namespace Siltline
         }
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
         internal bool CounterGround(Vector2 screen) => OnField(ToHud(screen));
+        internal bool ReportProtected(Vector2 world) => !Clear(new Rect(SupportScreen(world,false),Vector2.one));
         internal Vector2 StationCenter => new Vector2(stationPanel.center.x,h-stationPanel.center.y)*Scale;
 
         internal bool ShowsPauseHighlights(Action pointed)
@@ -2286,6 +2287,8 @@ namespace Siltline
                     Canvas.ForceUpdateCanvases();
                     Require(hud.SupportPoint(unit).HasValue ? null : "No current report for "+role);
                     Require(hud.HasPanelControl(Action.FindReport,0) ? null : "No report control for "+role);
+                    Require(hud.ReportProtected(hud.SupportPoint(unit).Value) ? null :
+                        "Minimap left the "+role+" report open to field tooltips");
                     Save(lens,target,role+"Support");
                     if (role==Role.Sniper) yield return Reach(unit,unit.Reports[0].Position,pair.People[0].Range);
                     else

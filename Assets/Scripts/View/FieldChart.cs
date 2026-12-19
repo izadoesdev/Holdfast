@@ -425,7 +425,10 @@ namespace Siltline
             var north=chart.min+new Vector2(11,11);
             if (!ExpandedMap) Dot(north,17,Fade(ink,.84f));
             Icon(24,north.x-6,north.y-6,12,white);
-            ClearReservations();
+            // The inset draws inside a reserved field panel. Its labels only
+            // compete with other inset labels, then field tooltips resume.
+            if (ExpandedMap) ClearReservations();
+            else insetStart=reserved.Count;
             var inside=ChartInterior;
             if (ExpandedMap && layer!=MapLayer.Field)
             {
@@ -608,9 +611,8 @@ namespace Siltline
             if (Game.Towns.Count>0) TownMarkers(inside,true);
             if (!ExpandedMap)
             {
-                // The marker pass reused the reservation list. Keep field
-                // tooltips clear of the floating map as well.
-                if (companyHidden) reserved.Add(InsetFrame);
+                reserved.RemoveRange(insetStart,reserved.Count-insetStart);
+                insetStart=-1;
                 return;
             }
             // The roster keeps stacked units selectable. Only one call sign needs a leader line.
@@ -838,11 +840,10 @@ namespace Siltline
         }
         bool Project(Vector3 pos,out Vector2 screen) => Place(pos,out screen) && OnField(screen);
 
-        // The map reuses the label reservations before tooltips are drawn.
         readonly List<Rect> fieldPanels=new(8);
         readonly Dictionary<(int x,int y),int> reservedCells=new(128);
         readonly List<(Rect box,int next)> reservedEntries=new(256);
-        int indexedRects;
+        int indexedRects,insetStart=-1;
 
         void ClearReservations()
         {
@@ -850,14 +851,16 @@ namespace Siltline
             reservedCells.Clear();
             reservedEntries.Clear();
             indexedRects=0;
+            insetStart=-1;
         }
 
         bool Clear(Rect box,bool panelsOnly=false)
         {
-            if (panelsOnly || reserved.Count<=24)
+            if (panelsOnly || insetStart>=0 || reserved.Count<=24)
             {
                 var obstacles=panelsOnly ? fieldPanels : reserved;
-                for (int i=0;i<obstacles.Count;i++) if (obstacles[i].Overlaps(box)) return false;
+                int first=panelsOnly || insetStart<0 ? 0 : insetStart;
+                for (int i=first;i<obstacles.Count;i++) if (obstacles[i].Overlaps(box)) return false;
                 return true;
             }
 
