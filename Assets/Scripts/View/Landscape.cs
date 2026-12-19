@@ -477,6 +477,8 @@ namespace Siltline
                 if (field.Size.Inside(start)) ++count;
                 else if (!patch.Fine) continue;
                 var mesh=patch.Mesh;
+                if (mesh.isReadable!=patch.Fine)
+                    throw new System.InvalidOperationException($"Unexpected CPU mesh storage at {patch.Key}, dug {patch.Fine}");
                 int edges=patch.Fine ? Edges : Size;
                 var bounds=mesh.bounds;
                 if (mesh.vertexCount!=(edges+1)*(edges+1) || mesh.subMeshCount!=1 ||

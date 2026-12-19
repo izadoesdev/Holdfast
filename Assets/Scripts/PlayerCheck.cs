@@ -75,6 +75,12 @@ namespace Siltline
 
     public sealed partial class FieldHud
     {
+        internal void ReadBattleReports()
+        {
+            ReadProduction();
+            ReadNetwork();
+        }
+
         internal int ChartQuads => vertexCount/4;
         internal string ChartHint => hint;
         internal Vector2 InsetSize => mapInset.size*Scale;
@@ -4522,7 +4528,7 @@ namespace Siltline
         [DllImport("libSystem.B.dylib")] static extern int getpid();
         [DllImport("libSystem.B.dylib")] static extern int proc_pid_rusage(int pid,int version,out Usage usage);
 
-        // Run redsalt -- -memory on both player backends. No forced collection
+        // Run redsalt -- -memory on both player backends. No extra collection
         // or screenshot encoding between samples. Measure normal menu restarts.
         static IEnumerator Memory(FieldGame field,Camera lens,RenderTexture target)
         {
@@ -4589,11 +4595,7 @@ namespace Siltline
                 Sample($"battle-{run}");
                 for (int i=0;i<120;i++) yield return null;
                 Sample($"steady-{run}");
-                if (detail)
-                {
-                    field.Display.ReadProduction();
-                    field.Display.CheckTruckOrder();
-                }
+                if (detail) field.Display.ReadBattleReports();
             }
             Passed("Headless check passed: memory");
             Application.Quit();

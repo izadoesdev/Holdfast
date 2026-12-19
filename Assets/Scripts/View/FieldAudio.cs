@@ -1153,7 +1153,9 @@ namespace Siltline
             if (clip==null) return;
             loop.Gain=loop.Pan=0;
             loop.Pitch=1;
-            float seek=clip.Samples!=null ? Roll()*clip.Length*.95f : 0;
+            float length=clip.Samples!=null ? clip.Length :
+                clip.Clip.loadState==AudioDataLoadState.Loaded ? clip.Clip.length : 0;
+            float seek=length>0 ? Roll()*length*.95f : 0;
             mixer.StartVoice(loop,clip,0,seek,true);
         }
 
