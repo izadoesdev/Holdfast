@@ -57,14 +57,14 @@ namespace Siltline
         }
 
 #if !UNITY_WEBGL || UNITY_EDITOR
-        async Task Submit(MatchReport report,CancellationToken token)
+        static async Task Submit(MatchReport report,CancellationToken token)
         {
             try
             {
                 var message=JsonUtility.ToJson(new Envelope { properties=report });
                 // Never wait for DNS or a TLS handshake on the game thread. A failed
                 // receipt may already have been counted, so don't replay it.
-                var response=await Task.Run(()=>Post(Endpoint,message,token),token);
+                var response=await Task.Run(()=>Post(message,token),token);
                 if (!token.IsCancellationRequested && !Accepted(response))
                     Debug.LogWarning("Databuddy did not accept the match summary.");
             }
@@ -91,7 +91,7 @@ namespace Siltline
                 Accepted(null) || Accepted("{}") || Accepted("{\"status\":\"success\",\"count\":0}"))
                 throw new InvalidOperationException("Incorrect match summary or receipt");
             if (!live) return "automated sessions offline, aggregate format verified";
-            var response=Task.Run(()=>Post(Endpoint,json,CancellationToken.None)).GetAwaiter().GetResult();
+            var response=Task.Run(()=>Post(json,CancellationToken.None)).GetAwaiter().GetResult();
             if (!Accepted(response)) throw new InvalidOperationException("No Databuddy receipt");
             return "received one integration_check event";
         }
@@ -104,13 +104,13 @@ namespace Siltline
             return receipt?.status=="success" && receipt.count==1;
         }
 
-        static async Task<string> Post(string address,string message,CancellationToken token)
+        static async Task<string> Post(string message,CancellationToken token)
         {
             using var client=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false })
                 { Timeout=TimeSpan.FromSeconds(10), MaxResponseContentBufferSize=8192 };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Siltline");
             using var body=new StringContent(message,Encoding.UTF8,"application/json");
-            using var reply=await client.PostAsync(address,body,token).ConfigureAwait(false);
+            using var reply=await client.PostAsync(Endpoint,body,token).ConfigureAwait(false);
             return reply.IsSuccessStatusCode ? await reply.Content.ReadAsStringAsync().ConfigureAwait(false) : null;
         }
 

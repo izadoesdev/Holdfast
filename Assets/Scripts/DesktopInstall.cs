@@ -9,7 +9,7 @@ namespace Siltline
     // stays open. The helper needs both explicit consent and a clean exit.
     internal sealed class DesktopInstall
     {
-        string stage;
+        string stage, ready, finished;
         IDisposable archiveLock;
         const int StallSeconds=180;
         double deadline,nextPoll;
@@ -51,6 +51,14 @@ namespace Siltline
             update.Cancel();
         }
 
+        void CreateStage(string path)
+        {
+            stage=path;
+            ready=Path.Combine(stage,"ready");
+            finished=Path.Combine(stage,"finished");
+            Directory.CreateDirectory(stage);
+        }
+
         internal void Begin(DesktopUpdate update)
         {
             if (Busy || update.State!=DesktopUpdate.Phase.Ready || Application.isBatchMode || Application.isEditor) return;
@@ -67,8 +75,7 @@ namespace Siltline
                 var folder=root;
 #endif
                 archiveLock=update.LockArchive();
-                stage=Path.Combine(folder,".siltline-"+Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(stage);
+                CreateStage(Path.Combine(folder,".siltline-"+Guid.NewGuid().ToString("N")));
                 Start(root,update);
                 deadline=Time.realtimeSinceStartupAsDouble+StallSeconds;
             }
@@ -95,10 +102,9 @@ namespace Siltline
             bool stopped=WorkerExited;
             try
             {
-                string ready=Path.Combine(stage,"ready");
                 // Both helpers close the error file before signalling finished.
                 // An early exit can leave no files at all.
-                if (stopped || File.Exists(Path.Combine(stage,"finished")))
+                if (stopped || File.Exists(finished))
                 {
                     string failed=Path.Combine(stage,"failed");
                     var lines=File.Exists(failed) ? File.ReadAllLines(failed) : Array.Empty<string>();
@@ -147,7 +153,7 @@ namespace Siltline
             try
             {
                 File.Move(Path.Combine(stage,"closing"),Path.Combine(stage,"apply"));
-                stage=null;
+                stage=ready=finished=null;
                 closingUpdate.RecordInstall();
                 closingUpdate=null;
             }
@@ -186,7 +192,7 @@ namespace Siltline
                 else File.WriteAllText(cancel,"");
                 // If the helper is still unwinding, it owns cleanup. Never
                 // recursively delete a stage that may contain a backup.
-                if (stopped || File.Exists(Path.Combine(stage,"finished")))
+                if (stopped || File.Exists(finished))
                 {
                     foreach (var file in new[]{"cancel","failed","ready","closing","apply","progress","finished"})
                         File.Delete(Path.Combine(stage,file));
@@ -195,7 +201,7 @@ namespace Siltline
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            stage=null;
+            stage=ready=finished=null;
         }
 
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
@@ -221,8 +227,7 @@ namespace Siltline
             if (!Application.isBatchMode || update.State!=DesktopUpdate.Phase.Ready)
                 throw new InvalidOperationException();
             string folder=Path.Combine(Path.GetTempPath(),"Siltline-"+Guid.NewGuid().ToString("N"));
-            stage=Path.Combine(folder,"stage");
-            Directory.CreateDirectory(stage);
+            CreateStage(Path.Combine(folder,"stage"));
             var app=Path.Combine(folder,"Probe.app");
             Directory.CreateDirectory(Path.Combine(app,"Contents"));
             Start(app,update);

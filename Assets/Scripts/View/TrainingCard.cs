@@ -15,7 +15,11 @@ namespace Siltline
         {
             var unit=Profile.Orders[(int)Role.Line];
             var quote=RecruitQuote(unit);
-            var check=quote.result;
+            return RecruitProgress(unit,quote.result,quote.staff);
+        }
+
+        string RecruitProgress(Profile unit,OrderCheck check,int staff)
+        {
             if (check.Shortage)
             {
                 int gain=check.Missing==MissingResource.Personnel?Game.Own.NextRecruits:Game.Own.NextSupplies;
@@ -27,7 +31,7 @@ namespace Siltline
             if (!InfantryOpen) return "Choose Infantry, then press 1 for a squad.";
             string name=Game.Own.UnitName(unit);
             string order=Join("Press 1 to order ",name);
-            return Game.Personnel==quote.staff ? Join(order," · Uses all recruits") : order;
+            return Game.Personnel==staff ? Join(order," · Uses all recruits") : order;
         }
 
         Rect TrainingBounds => new(12,BarHeight+8,354,play.Training.Finished?36:play.Training.Lesson==Lesson.Reports?68:88);
@@ -35,10 +39,10 @@ namespace Siltline
         // Reuse the real, visible control. These corner marks never claim a click.
         bool GuideMark(Action action,int id=0)
         {
-            for (int i=hits.Count-1;i>=0;i--)
+            int end=action==Action.TownLabel && !ExpandedMap ? fieldHits : hits.Count;
+            for (int i=end-1;i>=0;i--)
             {
                 var hit=hits[i];
-                if (action==Action.TownLabel && !ExpandedMap && i>=fieldHits) continue;
                 if (hit.action!=action || hit.id!=id || HitIndex(hit.rect.center,true)!=i) continue;
                 var box=Grow(hit.rect,3);
                 for (int corner=0;corner<4;corner++)
@@ -66,11 +70,11 @@ namespace Siltline
             var training=play.Training;
             var lesson=training.Lesson;
             string clock=play.Paused ? "Resume   Space" : "Pause   Space";
-            var status=training.Progress(training.Current);
+            string Status() => training.Progress(training.Current);
             if (play.Mode!=Tool.Select && lesson is Lesson.Select or Lesson.Move or Lesson.Capture)
-                return ("Return to unit orders.",status,"Cancel tool",Action.Back,0);
+                return ("Return to unit orders.",Status(),"Cancel tool",Action.Back,0);
             if (ExpandedMap && lesson==Lesson.Look)
-                return (training.Title(training.Current),status,"Close map",Action.Chart,0);
+                return (training.Title(training.Current),Status(),"Close map",Action.Chart,0);
 
             switch (lesson)
             {
@@ -82,6 +86,7 @@ namespace Siltline
                 case Lesson.Recruit:
                     var unit=Profile.Orders[(int)Role.Line];
                     var quote=RecruitQuote(unit);
+                    string status=RecruitProgress(unit,quote.result,quote.staff);
                     if (play.Paused && (quote.result.Shortage || quote.depth>=Production.QueueLimit))
                     {
                         GuideMark(Action.Pause);
@@ -112,13 +117,13 @@ namespace Siltline
                     }
                     if (OpenPanel!=Action.Build || Tab!=1) GuideMark(Action.Tab,1);
                     else GuideMark(Action.Blueprint,(int)Works.Trench);
-                    return ("Press T to draw a trench.",status,"Draw trench   T",Action.Trench,0);
+                    return ("Press T to draw a trench.",Status(),"Draw trench   T",Action.Trench,0);
                 case Lesson.Reports:
                     GuideMark(Action.Traffic);
-                    return ("Open Radio to review reports.",status,"Open radio   L",Action.Traffic,0);
+                    return ("Open Radio to review reports.",Status(),"Open radio   L",Action.Traffic,0);
             }
 
-            return OrderPrompt(status);
+            return OrderPrompt(Status());
         }
 
         (string task,string hint,string button,Action action,int id) OrderPrompt(string status)
@@ -146,8 +151,9 @@ namespace Siltline
                     if (take && !single)
                     {
                         int posted=0;
-                        foreach (var unit in Game.OwnGroups)
-                            if (Training.Committed(unit,town)) ++posted;
+                        var groups=Game.OwnGroups;
+                        for (int i=0;i<groups.Count && posted<2;i++)
+                            if (Training.Committed(groups[i],town)) ++posted;
                         if (posted==1 && training.SuggestedSquad() is Group second)
                         {
                             if (!play.Selection.Contains(second))
@@ -273,15 +279,16 @@ namespace Siltline
                 var row=new Rect(x,y+42+i*pitch,box.width,pitch-2);
                 bool current=i==training.Current;
                 bool skipped=training.Skipped(i);
+                bool complete=training.Complete(i);
                 if (current) Paint(row,slate);
                 else Block(x,row.y,box.width,1,steel);
-                var color=current ? amber : training.Complete(i) && !skipped ? calm : quiet;
+                var color=current ? amber : complete && !skipped ? calm : quiet;
                 float cy=row.center.y;
                 if (current) Block(x,row.y,3,row.height,amber);
                 Code(Number(i+1),x+17,cy,color,15);
                 Text(training.Title(i),x+48,cy,19,current?white:paper,Type.Heavy,max:188);
                 Text(training.Detail(i),x+246,cy,17,current?white:quiet,max:box.width-278-statusWidth);
-                string status=skipped ? "Skipped" : training.Complete(i) ? "Done" :
+                string status=skipped ? "Skipped" : complete ? "Done" :
                     current ? training.Progress(i) ?? "Next" : null;
                 Text(status,box.xMax-15,cy,16,color,Type.Heavy,Align.Right,max:statusWidth);
             }
