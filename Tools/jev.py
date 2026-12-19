@@ -23,8 +23,10 @@ MODEL = "jev-latest"
 HOST = "api.typesafe.ai"
 CHECKS = {"stock": "JevStock", "live": "Jev", "replay": "JevReplay"}
 RULES = ("Holdfast Town Control has five towns, each with four blocks. A squad holds one block "
-         "with at least two fit members on foot. Each town pays one point per second to the army "
-         "leading with at least two blocks. A contested block does not count. A 2-2 split pays nobody. "
+         "with at least two fit members on foot. A town pays one point per second to the army leading "
+         "in uncontested blocks. One block is enough if friendly ground surrounds the town, the "
+         "approaches are clear of enemy control and no rival holds or challenges a block. "
+         "Otherwise the leader needs at least two blocks. A tie pays nobody. "
          "The forecast accounts for empty blocks expiring. A lead at or above the goal wins. Ties play on. "
          "We play as 'us'. Pick one town to favour for the next 180 game seconds or leave the normal "
          "game AI in control. A preference does not guarantee ownership.")
