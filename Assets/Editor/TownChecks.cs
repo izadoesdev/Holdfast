@@ -1167,6 +1167,28 @@ namespace Siltline.Editor
                 return ai.Orders.Exists(d=>d.Group==0 && game.Towns[0].Contains(d.Point));
             }
             Require(!Redirected(Role.Line) && Redirected(Role.IFV),"town response ignored reported mix");
+
+            var town=new Town(game.Map,2);
+            var house=new Structure(0,"Farm","North",town.Center+new Vector2(12,16),0,3.7f,new Routes(),town.Center);
+            void WindowCover(Role role,float offset,bool covered)
+            {
+                var desk=new CommandPost();
+                var at=house.Window(0)+house.Facing(0)*offset;
+                var support=DecisionChecks.Station(desk,game.Map,role,at,100);
+                // A vehicle can cover the entry but cannot hold a block. Keep its guard behind the house.
+                if (role==Role.IFV) DecisionChecks.Station(desk,game.Map,Role.Line,town.Center+new Vector2(-15,24),100);
+                var entry=DecisionChecks.Station(desk,game.Map,Role.Line,house.Center+Vector2.up*8,100);
+                desk.Receive(new Sighting(701,100,"Window",house.Post(0),house.Facing(0),Role.Line),100);
+                var ai=new Commander(new Force(-1,game.Map.Opposite,"Test",0),game.Map.Layout.relays,new[]{house},towns:new[]{town});
+                ai.Think(desk,100,false);
+                bool sent=ai.Orders.Exists(d=>d.Group==entry.Id && d.Building==house.Id);
+                bool moved=ai.Orders.Exists(d=>d.Group==support.Id && d.Kind==Directive.Move);
+                Require(sent==covered && moved!=covered,$"{role} at {at} covering window: entry {sent}, moved support {moved}");
+            }
+            WindowCover(Role.Line,60,true);
+            WindowCover(Role.IFV,VehicleLibrary.AutocannonRange-1,true);
+            WindowCover(Role.IFV,VehicleLibrary.AutocannonRange+1,false);
+            WindowCover(Role.IFV,-60,false); // In range on the blind side of the house.
         }
 
         static Skirmish LoneCarrier(Vale vale)

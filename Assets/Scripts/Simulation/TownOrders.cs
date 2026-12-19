@@ -602,8 +602,7 @@ namespace Siltline
             for (int slot=0;slot<g.Reports.Length;slot++)
             {
                 ref readonly var p=ref g.Reports[slot];
-                if (p.Building>=0 || (p.Position-house.Center).sqrMagnitude>=45*45 ||
-                    !CanCover(g,slot,now,(p.Position-target).sqrMagnitude)) continue;
+                if (p.Building>=0 || !CanCover(g,slot,now,(p.Position-target).sqrMagnitude)) continue;
                 if (Watches(index,p.Position,g,p.Stance)) return true;
             }
             return false;
