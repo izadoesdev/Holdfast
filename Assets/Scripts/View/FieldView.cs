@@ -3542,15 +3542,20 @@ namespace Siltline
 
         // Move both glove contacts with the prop. A failed second reach must undo the first.
         internal static bool FoldWeapon(Transform prop,(Transform arm,Transform elbow,Transform hand) left,
-            (Transform arm,Transform elbow,Transform hand) right,Vector3 leftGrip,Vector3 goal,Vector3 along,float weight)
+            (Transform arm,Transform elbow,Transform hand) right,Vector3 leftGrip,Vector3 goal,Vector3 along,float weight,
+            bool bothHands=false)
         {
             var l=Reach.Glove(left.elbow,left.hand);
             var r=Reach.Glove(right.elbow,right.hand);
-            // An interrupted throw carries the gun in one hand until both grips return.
-            var local=prop.worldToLocalMatrix;
-            float gap=Mathf.Max((local.MultiplyPoint3x4(l)-leftGrip).sqrMagnitude,local.MultiplyPoint3x4(r).sqrMagnitude);
-            weight*=GripContact(gap);
-            if (weight<=0) return false;
+            // A blended rise can separate a glove from the stock even though the
+            // soldier never let go. Preserve actual releases, such as a throw.
+            if (!bothHands)
+            {
+                var local=prop.worldToLocalMatrix;
+                float gap=Mathf.Max((local.MultiplyPoint3x4(l)-leftGrip).sqrMagnitude,local.MultiplyPoint3x4(r).sqrMagnitude);
+                weight*=GripContact(gap);
+                if (weight<=0) return false;
+            }
             var barrel=Vector3.ProjectOnPlane(-prop.forward,Vector3.up);
             var turn=Quaternion.AngleAxis(Vector3.SignedAngle(barrel,along,Vector3.up)*weight,Vector3.up);
             var pivot=(l+r)*.5f;
@@ -3976,7 +3981,8 @@ namespace Siltline
                 var normal=f.TuckNormal;
                 var along=Vector3.Cross(Vector3.up,normal)*Tall.Side;
                 var goal=f.DisplayPoint+normal*(.24f*f.Stature);
-                FoldWeapon(prop,(Bones[5],Bones[6],Bones[7]),(Bones[9],Bones[10],Bones[11]),Tall.LeftGrip,goal,along,f.TuckWeight);
+                FoldWeapon(prop,(Bones[5],Bones[6],Bones[7]),(Bones[9],Bones[10],Bones[11]),Tall.LeftGrip,goal,along,f.TuckWeight,
+                    bothHands:f.WindowBlend && !f.Blend.HasClip("Throw"));
             }
 
             public Vector3 Mouth(Figure f) => Bones[3].position+
