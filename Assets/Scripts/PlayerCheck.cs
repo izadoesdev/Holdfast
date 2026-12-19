@@ -9111,12 +9111,22 @@ namespace Siltline
                 Need(!field.Following,wholeUnit ? "following survived the unit's loss" : "following survived the person's death");
                 Need(hud.Dispatches,"loss of the followed person closed the log");
                 field.Act(Action.Traffic);
+                // Calm waits in wall time. A fast player can replace the fallen leader and hand
+                // command back to the new recruit before we inspect the original vacancy.
+                int leader=squad.LeaderSlot, vacancy=squad.Reports[0].Key;
+                bool holdVacancy=!wholeUnit && !field.Paused;
+                if (!wholeUnit)
+                {
+                    Need(leader!=0 && squad.Reports[leader].CanFollow && squad.Reports[0].Condition==Condition.Dead,
+                        $"missing reported handover at {game.Ticks}, leader {leader}, member {vacancy} {squad.Reports[0].Condition}");
+                    if (holdVacancy) field.Act(Action.Pause);
+                }
                 // Measure the stop before selecting the squad starts a new camera glide.
                 yield return Calm(wholeUnit ? "followed unit destroyed" : "followed person died");
                 if (!wholeUnit)
                 {
-                    int leader=squad.LeaderSlot;
-                    Need(leader!=0 && squad.Reports[leader].CanFollow,"missing reported handover");
+                    Need(squad.LeaderSlot==leader && squad.Reports[0].Key==vacancy && !squad.Reports[0].CanFollow,
+                        $"changed handover during pause at {game.Ticks}, leader {squad.LeaderSlot}, slot 0 {squad.Reports[0].Key}");
                     Need(!hud.HasPanelControl(Action.Inspect,0),"A fallen soldier's portrait still offered Follow");
                     field.Act(Action.Group,squad.Id);
                     if (!hud.UnitDetails) field.Act(Action.ToggleUnit);
@@ -9144,6 +9154,7 @@ namespace Siltline
                     field.Act(Action.Group,squad.Id);
                     Need(!field.Following,"returning to the squad did not end Follow");
                     if (hud.UnitDetails) field.Act(Action.ToggleUnit);
+                    if (holdVacancy) field.Act(Action.Pause);
                 }
             }
 
