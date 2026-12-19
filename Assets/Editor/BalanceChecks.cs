@@ -238,11 +238,14 @@ namespace Siltline.Editor
                 }
                 else second.HoldFire=true;
                 if (!observer.Mobile) { ++down; continue; }
-                // Allow a full scan before releasing only the observer's next round.
-                observer.NextRound=game.Ticks+Production.TicksPerSecond;
-                bool fired=false;
+                // At range the next burst can come several seconds later. Give the
+                // observer a full second to scan after the shot being measured.
+                const int secondTicks=Production.TicksPerSecond;
+                if (!continuing) observer.NextRound=game.Ticks+secondTicks;
+                int remaining=(continuing ? 6 : 3)*secondTicks;
+                bool fired=false, waiting=continuing;
                 var previous=first;
-                for (int t=0;t<3*Production.TicksPerSecond && !fired;t++)
+                while (remaining-- > 0 && !fired && observer.Mobile)
                 {
                     game.Tick();
                     if (observer.Target?.Team is Section picked && picked!=previous)
@@ -254,7 +257,16 @@ namespace Siltline.Editor
                     {
                         if (shot.Tick!=game.Ticks) continue;
                         if (continuing && shot.Side==-side && shot.Slot==shooter.Slot && Near(second,shot.Muzzle))
-                        { ++followups; continue; }
+                        {
+                            ++followups;
+                            if (waiting)
+                            {
+                                waiting=false;
+                                observer.NextRound=game.Ticks+secondTicks;
+                                remaining=3*secondTicks;
+                            }
+                            continue;
+                        }
                         if (shot.Side!=side || shot.Slot!=observer.Slot || !Near(team,shot.Muzzle))
                             throw new InvalidOperationException("Unrelated shot during rifle response");
                         if (Near(first,shot.Impact)) ++stayed;
@@ -263,6 +275,8 @@ namespace Siltline.Editor
                         fired=true;
                     }
                 }
+                if (waiting && observer.Mobile)
+                    throw new InvalidOperationException($"Missing follow-up at {gap} m, side {side}, trial {trial}, target {shooter.Target?.Key}, ready {shooter.NextRound} at {game.Ticks}");
                 if (!fired)
                 {
                     if (!observer.Mobile) ++down;
