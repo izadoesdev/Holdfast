@@ -160,14 +160,16 @@ namespace Siltline
         static bool Covers(Threat t,Vector2 p)
         {
             var d=p-t.At;
-            float distance=d.magnitude;
-            if (distance>t.Reach) return false;
-            if (distance<12) return true;
+            float distance=d.sqrMagnitude;
+            if (distance>t.Reach*t.Reach) return false;
+            if (distance<12*12) return true;
             float angle=Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg;
             if (angle<0) angle+=360;
             int b=Mathf.RoundToInt(angle/(360f/Bearings))%Bearings;
             // An unfinished bearing stores the last successful probe, not an obstruction.
-            return b>=t.Surveyed || distance<=t.Clear[b]+10;
+            if (b>=t.Surveyed) return true;
+            float clear=t.Clear[b]+10;
+            return distance<=clear*clear;
         }
 
         // How much reported fire covers a point, in units of the kill zones
@@ -328,7 +330,16 @@ namespace Siltline
             now-g.ReportedAt<CommandPost.Expiry && now-g.Reports[0].At<CommandPost.Expiry &&
             !recovering.ContainsKey(g.Id);
 
-        Group ArmourGun() => armour.Find(g=>g.Role==Role.Tank) ?? armour.Find(g=>!g.Stats.MountedGun);
+        Group ArmourGun()
+        {
+            Group first=null;
+            foreach (var g in armour)
+            {
+                if (g.Role==Role.Tank) return g;
+                if (!g.Stats.MountedGun) first??=g;
+            }
+            return first;
+        }
 
         bool CanFightArmour(CommandPost reports)
         {
@@ -367,7 +378,6 @@ namespace Siltline
             if (sides==float.MinValue) sides=-60;
             bool pair=assault.Count>=2;
             bool uncontested=CoveringArmour(target,stationary:true)!=null && !CanFightArmour(reports);
-            float Best(float a,float b) => a>b ? a : b;
             // A direct advance takes the best covered way in (see Plan); fire
             // and flank needs covered ground out to the sides. Ground counts
             // for at most ten either way: it informs the choice, not makes it.
@@ -390,7 +400,7 @@ namespace Siltline
             Take(Approach.Flank,flank);
             Take(Approach.Feint,feint);
             Take(Approach.Probe,probe);
-            if (wait>Best(best,0)) choice=Approach.Wait;
+            if (wait>Mathf.Max(best,0)) choice=Approach.Wait;
             return choice;
         }
 
@@ -418,42 +428,86 @@ namespace Siltline
             return n;
         }
 
-        // Reported armour standing by the objective is dealt with first: the
-        // anti-armour teams (or, without them, a tank or IFV) go for it
-        // from the rally side while the infantry waits out of its sight, for
-        // up to two minutes, until no report places it there any more.
-        bool ArmourFirst(CommandPost reports,int tick)
+        // Split launchers around the reported gun. A cannon can support from its own range.
+        static readonly float[] soloAngles={0,-30,30,-60,60}, pairedAngles={30,50,70,0,-45};
+        readonly List<Vector2> firingLines=new(3);
+
+        Vector2? FiringAngle(Group g,Threat target,int file)
         {
-            if (map==null) return false;
-            var gun=hunters.Count==0 ? ArmourGun() : null;
-            if (hunters.Count==0 && gun==null) return false;
-            var target=CoveringArmour(objective,stationary:true);
-            if (target==null) return false;
-            if (tick-released>=2400)
+            var from=Departure(g);
+            float reach=g.Stats.Human ? Person.AntiArmorEffective : g.Stats.DirectRange;
+            bool InReach(Vector2 p) => (p-target.At).sqrMagnitude<=reach*reach &&
+                map.ClearView(p,g.Stats.Eye,target.At,2.24f,Planning);
+            bool Separate(Vector2 p)
             {
-                // Still there after two minutes: no infantry goes into it. Break
-                // off; the failure counts against this objective and approach.
-                foreach (var g in available)
-                    if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,Around(g,secured>0?Frontier:home+ahead*30),"Fall back"),tick,0);
-                Finish(true);
+                var bearing=(p-target.At).normalized;
+                foreach (var line in firingLines)
+                    if (Vector2.Dot(bearing,line)>.866f) return false; // Within 30 degrees.
                 return true;
             }
-            var away=(assembly-target.At).sqrMagnitude>1 ? (assembly-target.At).normalized : (home-target.At).normalized;
-            map.Routes.Nearest(home,Travel.Foot,out var start,8);
-            var post=Ground(target.At+away*60,start,out var open) ? open : assembly;
-            var across=Vector2.Perpendicular(away);
+            var failed=FailedMove(g);
+            var current=g.EnRoute || g.Pending ? g.Destination : from;
+            bool established=g.Garrison<0 && !failed.HasValue && InReach(current) &&
+                !CrossesFire(from,current,out _,nearest:false);
+            if (established && Separate(current)) return current;
+            if (!CanTask(g,now,300,!g.Stats.Human)) return established ? current : null;
+            var back=assembly-target.At;
+            back=back.sqrMagnitude>1 ? back.normalized : -ahead;
+            float best=float.NegativeInfinity;
+            Vector2? chosen=null;
+            // Work from a fixed axis so a new position report cannot send a team round in circles.
+            var angles=file==0 ? soloAngles : pairedAngles;
+            for (int i=0;i<angles.Length;i++)
+            {
+                if (file!=0 && i>=3 && chosen.HasValue) break;
+                float angle=file%2==0 ? -angles[i] : angles[i];
+                var point=target.At+Turn(back,angle)*(reach-6);
+                if (!map.Routes.NearestReachable(from,point,g.Stats.Travel,out var at,6) ||
+                    failed.HasValue && SameGoal(at,failed.Value) || !Separate(at) || CrossesFire(from,at,out _,nearest:false)) continue;
+                // Sample the exposed part of the approach rather than the entire march from home.
+                var approach=Vector2.MoveTowards(at,from,Mathf.Max(0,target.Reach-reach)*.5f);
+                float score=(map.Sheltered(at) ? 12 : 0)-25*(Danger(at,true)+Danger(approach,true))-
+                    Vector2.Distance(from,at)*.1f;
+                if (score<=best || !InReach(at)) continue;
+                best=score;
+                chosen=at;
+            }
+            return chosen ?? (established ? current : (Vector2?)null);
+        }
+
+        void ArmourFirst(CommandPost reports,Threat target,int tick)
+        {
+            if (tick-released>=2400)
+            {
+                Recall(reports,tick);
+                Finish(true);
+                return;
+            }
+            var gun=ArmourGun();
+            firingLines.Clear();
             for (int i=0;i<hunters.Count;i++)
-                Task(hunters[i],new Direction(hunters[i].Id,post+across*(i*8-4),"Hunt armour"),tick,300);
-            // Give the cannon its firing position instead of sending a routine
-            // escort order first and locking it out for the rest of the review.
-            Vector2? armourPost=null;
-            if (gun!=null) { escort=gun.Id; armourPost=post; }
-            hunters.Clear();
-            Escort(reports,tick,armourPost);
+            {
+                var hunter=hunters[i];
+                int file=hunters.Count==1 && gun==null ? 0 : i+1;
+                if (FiringAngle(hunter,target,file) is not Vector2 post) continue;
+                firingLines.Add((post-target.At).normalized);
+                Task(hunter,new Direction(hunter.Id,post,"Hunt armour"),tick,300);
+            }
+            if (firingLines.Count>0) RecordHunters();
+            if (gun!=null && CanTask(gun,tick,300,true) && FiringAngle(gun,target,hunters.Count>0 ? 2 : 0) is Vector2 fire)
+            {
+                escort=gun.Id;
+                Task(gun,new Direction(gun.Id,fire,"Engage armour"),tick,300,true);
+            }
             foreach (var g in available)
-                if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,RallySpot(g),"Wait for the armour to be cleared"),tick,600);
+            {
+                if (!assault.Contains(g.Id)) continue;
+                var wait=RallySpot(g);
+                if (ArmourCovers(wait) || Covers(target,Battlefield.NearestOnLine(target.At,g.Position,wait)))
+                    wait=g.Position;
+                Task(g,new Direction(g.Id,wait,"Wait for the armour to be cleared"),tick,0,true);
+            }
             progressAt=phaseAt=tick;
-            return true;
         }
 
         // ---- Routes round reported fire ----

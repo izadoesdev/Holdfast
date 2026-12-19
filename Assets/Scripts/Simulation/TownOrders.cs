@@ -19,7 +19,10 @@ namespace Siltline
         readonly int[] townPosts, townBlocks, townSupport;
         readonly float[] townPressure;
         readonly List<Sighting> townApproaches=new();
-        readonly List<Vector2> mortarWarnings=new(4);
+        readonly List<(Vector2 point,float radius)> mortarWarnings=new(4);
+        int warningsAt=-1;
+        const string WaitForMortars="Wait for mortar fire";
+        const float FireMargin=9;
         int reportedTown;
         Threat reportedVehicle;
         readonly Group[] townGuards;
@@ -103,7 +106,7 @@ namespace Siltline
             return index;
         }
 
-        static bool TownTrip(Group g) => g.Order==Intent.Move || g.Order==Intent.Garrison && g.Target>=0;
+        static bool MarchOrder(Group g) => g.Order==Intent.Move || g.Order==Intent.Garrison && g.Target>=0;
 
         static bool CanHoldFlag(in PersonReport p) => p.OnField && p.Condition==Condition.Fit;
 
@@ -129,7 +132,7 @@ namespace Siltline
             // sentries already at the assigned windows across a block edge.
             if (post<0 || !g.EnRoute || g.Reply==OrderReply.HeldUp || !marching && OnDuty(g) ||
                 g.Order==Intent.Garrison && AtTarget(g)) return post;
-            return TownTrip(g) && town.BlockAt(g.Destination)==post ? post : -1;
+            return MarchOrder(g) && town.BlockAt(g.Destination)==post ? post : -1;
         }
 
         bool CanRelieve(Group g,int tick,bool allowLow=false) => g.Party<0 && g.Ready && !g.Reserved && !g.Busy &&
@@ -295,9 +298,11 @@ namespace Siltline
         }
 
         // An intermediate stop reserves the destination, never the flag itself.
-        int IncomingTown(Group g) => g.Order==Intent.Move && g.Purpose!=MovePurpose.Direct &&
+        (bool ours,int town) IncomingMove(Group g) => MarchOrder(g) && g.Purpose!=MovePurpose.Direct &&
             lastTask.TryGetValue(g.Id,out var trip) && trip.serial==g.Issued && trip.tick==g.OrderedAt &&
-            (g.Pending || g.Reply!=OrderReply.Refused) ? trip.town : -1;
+            (g.Pending || g.Reply!=OrderReply.Refused) ? (true,trip.town) : (false,-1);
+
+        int IncomingTown(Group g) => IncomingMove(g).town;
 
         (int index,Vector2 goal) FailedTown(Group g)
         {
@@ -312,63 +317,90 @@ namespace Siltline
         }
 
         // Keep the rest of the formation clear as well as the reported leader.
-        const float FireClearance=Skirmish.DangerClose+8;
-        bool CrossesFire(Vector2 from,Vector2 to,out Vector2 danger,bool nearest=true)
+        void WarnOfFire(Group crew)
+        {
+            if (!crew.Ready || !crew.OnMission || !Profile.Indirect(crew.Role)) return;
+            float radius=Skirmish.DangerClose+8+Skirmish.PatternRadius(crew.Role);
+            if (!mortarWarnings.Contains((crew.MissionTarget,radius))) mortarWarnings.Add((crew.MissionTarget,radius));
+            if (crew.MissionAim!=crew.MissionTarget && !mortarWarnings.Contains((crew.MissionAim,radius)))
+                mortarWarnings.Add((crew.MissionAim,radius));
+        }
+
+        bool CrossesFire(Vector2 from,Vector2 to,out (Vector2 point,float radius) danger,bool nearest=true)
         {
             danger=default;
             float closest=float.PositiveInfinity;
-            foreach (var point in mortarWarnings)
+            foreach (var (point,radius) in mortarWarnings)
             {
                 float d=(point-from).sqrMagnitude;
                 if (d>=closest) continue;
                 // A correction can put a marching section inside the warning.
-                if (Vector2.Dot(from-point,to-from)>=0 && (to-point).sqrMagnitude>=FireClearance*FireClearance) continue;
+                if (Vector2.Dot(from-point,to-from)>=0 && (to-point).sqrMagnitude>=radius*radius) continue;
                 var pass=Battlefield.NearestOnLine(point,from,to);
                 float gap=(pass-point).sqrMagnitude;
-                if (gap>=FireClearance*FireClearance)
+                if (gap>=radius*radius)
                 {
-                    if (map==null || gap>=FireReach*FireReach) continue;
+                    float standOff=radius+FireMargin;
+                    if (map==null || gap>=standOff*standOff) continue;
                     // A wall near the closest pass can force the march into fire.
                     // shortcut: probe the starting survey near the pass, use route bends if roll calls carry them.
-                    float reach=Mathf.Sqrt(FireReach*FireReach-gap);
+                    float reach=Mathf.Sqrt(standOff*standOff-gap);
                     if (map.Routes.OpenSegment(Vector2.MoveTowards(pass,from,reach),
                         Vector2.MoveTowards(pass,to,reach),Travel.Foot)) continue;
                 }
-                danger=point;
+                danger=(point,radius);
                 if (!nearest) return true;
                 closest=d;
             }
             return closest<float.PositiveInfinity;
         }
 
-        Vector2 WaitForFire(Vector2 from,Vector2 danger)
+        Vector2 WaitForFire(Group g,Vector2 from,(Vector2 point,float radius) danger)
         {
-            var back=from-danger;
-            if (back.sqrMagnitude>=FireClearance*FireClearance && back.sqrMagnitude<=FireReach*FireReach) return from;
+            // A temporary stop does not fulfil a support posting.
+            coverage.Remove(g.Id);
+            var back=from-danger.point;
+            float standOff=danger.radius+FireMargin;
+            if (back.sqrMagnitude>=danger.radius*danger.radius && back.sqrMagnitude<=standOff*standOff) return from;
             back=back.sqrMagnitude>1 ? back.normalized : -ahead;
             var start=from;
             if (map!=null && !map.Routes.Nearest(from,Travel.Foot,out start,4)) return from;
             for (int i=0;i<5;i++)
             {
                 var dir=Turn(back,((i+1)/2)*(i%2==0 ? 45 : -45));
-                var at=own.Size.Clamp(danger+dir*FireReach);
+                var at=own.Size.Clamp(danger.point+dir*standOff);
                 if (map!=null && !Ground(at,start,out at) || CrossesFire(from,at,out _,nearest:false) || ArmourCovers(at)) continue;
                 return at;
             }
             return from;
         }
 
+        // Holdout reviews marches between ordinary staff reviews.
+        bool FireReported()
+        {
+            if (warningsAt!=now)
+            {
+                mortarWarnings.Clear();
+                warningsAt=now;
+                foreach (var crew in desk.Units)
+                    if (crew.ReportedAt>=0 && now-crew.ReportedAt is >=0 and <CommandPost.Expiry) WarnOfFire(crew);
+            }
+            return mortarWarnings.Count>0;
+        }
+
         // A correction can beat the order's acknowledgement back to the desk.
-        // IncomingTown matches our serial even while the old reply is still showing.
+        bool DivertMarch(Group g) => g.Stats.Human && (g.Pending || g.EnRoute) && FireReported() &&
+            IncomingMove(g).ours && DivertFromFire(g,-1);
+
         bool DivertFromFire(Group g,int assigned)
         {
-            if (assigned<0 || mortarWarnings.Count==0 || g.Entry.Active ||
-                OnPost(g,towns[assigned],now)==lastTask[g.Id].block) return false;
+            if (mortarWarnings.Count==0 || g.Entry.Active || towns.Count>0 &&
+                (assigned<0 || OnPost(g,towns[assigned],now)==lastTask[g.Id].block)) return false;
             var from=Departure(g);
             if (!CrossesFire(from,g.Destination,out var danger)) return false;
-            var stop=WaitForFire(from,danger);
+            var stop=WaitForFire(g,from,danger);
             if (stop!=g.Destination)
-                QueueTask(g,new Direction(g.Id,stop,"Wait for mortar fire"),now,town:assigned,block:lastTask[g.Id].block);
+                QueueTask(g,new Direction(g.Id,stop,WaitForMortars),now,town:assigned,block:lastTask[g.Id].block,waiting:true);
             return true;
         }
 
@@ -434,13 +466,14 @@ namespace Siltline
             var goal=station ?? (Defended(g,index,block) ?
                 TownFlank(g,index,block,from) ?? from : Around(g,town.BlockCenter(block)));
             if (!town.Contains(goal)) reason="Approach town from cover";
-            if (CrossesFire(from,goal,out var danger))
+            bool waiting=CrossesFire(from,goal,out var danger);
+            if (waiting)
             {
-                goal=WaitForFire(from,danger);
-                reason="Wait for mortar fire";
+                goal=WaitForFire(g,from,danger);
+                reason=WaitForMortars;
             }
             if (!g.EnRoute && goal==from) return false;
-            if (!AtOrHeadingTo(g,goal)) QueueTask(g,new Direction(g.Id,goal,reason),now,town:index,block:block);
+            if (!AtOrHeadingTo(g,goal)) QueueTask(g,new Direction(g.Id,goal,reason),now,town:index,block:block,waiting:waiting);
             return true;
         }
 
@@ -670,7 +703,7 @@ namespace Siltline
             var (approach,house,_,live)=townReports[index];
             (bool checkedStart,Vector2? start) route=default;
             if (live && house.CanAdapt && CanTask(g,now,200,false) && CanEnter(g,house,town,ref route,block) && KeepCover(index) &&
-                Task(g,new Direction(g.Id,house.Door,"Contest "+house.Name,house.Id),now,200,response:true))
+                Task(g,new Direction(g.Id,house.Door,NamedTask("Contest ",house.Name),house.Id),now,200,response:true))
             {
                 townEntries[index]=(g,g.Garrison,g.Position);
                 return true;
@@ -748,7 +781,7 @@ namespace Siltline
             if (!WaitingForCover(g,town).HasValue && TownShelter(g,index,pitOnly:posted && !contact,block:block) is Structure best)
             {
                 if (posted && CrewOverflow(g,best)>CrewOverflow(g,buildings[g.Garrison])) return;
-                var order=new Direction(g.Id,best.Door,best.CrewWork ? "Man "+best.Name : "Hold town",best.Id);
+                var order=new Direction(g.Id,best.Door,best.CrewWork ? NamedTask("Man ",best.Name) : "Hold town",best.Id);
                 // A member still there does not cancel the rest of the squad's blocked trip.
                 if (stalled && g.Garrison==best.Id) QueueTask(g,order,now);
                 else Task(g,order,now,300);
@@ -794,7 +827,7 @@ namespace Siltline
             }
             foreach (var g in reports.Units)
             {
-                if (!g.Pending || !TownTrip(g) || !CanRelieve(g,now) || NeedsRest(g)) continue;
+                if (!g.Pending || !MarchOrder(g) || !CanRelieve(g,now) || NeedsRest(g)) continue;
                 int assigned=IncomingTown(g);
                 DivertFromFire(g,assigned);
                 for (int i=0;i<towns.Count;++i)
@@ -948,7 +981,7 @@ namespace Siltline
                     available.RemoveAt(j);
                     continue;
                 }
-                if (!CanRelieve(g,now) || g.Entry.Active || Engaged(g,now) || g.EnRoute && !TownTrip(g))
+                if (!CanRelieve(g,now) || g.Entry.Active || Engaged(g,now) || g.EnRoute && !MarchOrder(g))
                 {
                     available.RemoveAt(j);
                     continue;
