@@ -71,6 +71,7 @@ namespace Siltline
         Vector2 listenerRight;
         float heightSq, panWidth, lastVolume;
         readonly List<Playing> playing=new();
+        bool fading;
         readonly Stack<Playing> free=new();
         readonly Dictionary<(Vector2 at,float? elevation,bool incoming),Direct> direct=new(128);
         readonly Stack<Direct> sparePaths=new();
@@ -687,17 +688,28 @@ namespace Siltline
             Gather(rig,fraction,seen,inSight,elapsed);
             Fire(rig,burning,dt,cut);
             Radio();
-            bool changed=retrace || turned || CombatVolume!=lastVolume;
+            bool volumeChanged=CombatVolume!=lastVolume;
+            bool changed=retrace || turned || volumeChanged;
             lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight,detailed);
             lastVolume=CombatVolume;
             lastEffects=EffectsVolume;
             if (retrace) ++revision;
             long following=Timings.Now;
-            for (int i=0;i<playing.Count;i++)
+            // Once the last fade or stereo pass has settled, a still camera
+            // only needs to place newly scheduled sounds.
+            int first=changed || fading ? 0 : continuing;
+            fading=false;
+            for (int i=first;i<playing.Count;i++)
             {
                 var p=playing[i];
                 if (!changed && p.Settled) continue;
+                if (p.Cue.Distant)
+                {
+                    if (volumeChanged) p.Voice.Gain=p.Level*CombatVolume;
+                    continue;
+                }
                 FollowListener(rig,p,time,dt,retrace && i<continuing,turned && i<continuing,cut,zoomOnly);
+                fading|=!p.Settled;
             }
             Timings.Lap(Timings.Part.AudioFollow,following);
             UpdateMachines(dt,cut);
@@ -1215,11 +1227,6 @@ namespace Siltline
         {
             ref var sound=ref p.Cue;
             var voice=p.Voice;
-            if (sound.Distant)
-            {
-                voice.Gain=p.Level*CombatVolume;
-                return;
-            }
             if (retrace)
             {
                 var target=p.Path;

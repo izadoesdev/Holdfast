@@ -196,8 +196,11 @@ namespace Siltline
                 if (Far!=null) live|=Render(ref distant,Far,Far.Trim*Mathf.Sqrt(Perspective));
                 return live;
 
-                bool Render(ref Track track,Sound source,float weight)
+                bool Render(ref Track state,Sound source,float weight)
                 {
+                    // Only the mixer uses this cursor and filter history. Keep
+                    // them local across the block, including the last partial one.
+                    var track=state;
                     var pcm=source.Samples;
                     int stride=source.Channels, count=pcm.Length/stride;
                     double step=(double)source.Rate*pitch/rate;
@@ -212,12 +215,33 @@ namespace Siltline
                         // seek into the middle of a waveform needs a fade-in.
                         if (!Loop && Seek==0) { track.Left=toLeft; track.Right=toRight; }
                     }
+                    // Every field report is mono. The usual block has no loop
+                    // boundary, second channel or early reflections left.
+                    if (stride==1 && channels==2 && track.Cursor>=pulse &&
+                        track.Cursor+step*(frames-start/2)<count-1)
+                    {
+                        double cursor=track.Cursor;
+                        float low=track.LowL, l=track.Left, r=track.Right;
+                        for (int i=start;i<data.Length;i+=2)
+                        {
+                            int a=(int)cursor;
+                            float blend=(float)(cursor-a);
+                            low+=filter*(pcm[a]+(pcm[a+1]-pcm[a])*blend-low);
+                            l+=(toLeft-l)*smooth;
+                            r+=(toRight-r)*smooth;
+                            data[i]+=l*low;
+                            data[i+1]+=r*low;
+                            cursor+=step;
+                        }
+                        state=new Track { Cursor=cursor, Left=l, Right=r, LowL=low, LowR=low };
+                        return true;
+                    }
                     int other=stride>1?1:0;
                     for (int i=start;i<data.Length;i+=channels)
                     {
                         if (track.Cursor>=count)
                         {
-                            if (!Loop) return false;
+                            if (!Loop) { state=track; return false; }
                             track.Cursor%=count;
                         }
                         int sample=(int)track.Cursor;
@@ -237,6 +261,7 @@ namespace Siltline
                         if (sample<pulse) room.Add(frame++,(l+r)*.5f*(1-sample*fade),Return);
                         track.Cursor+=step;
                     }
+                    state=track;
                     return true;
                 }
             }

@@ -29,14 +29,15 @@ namespace Siltline.Editor
                 };
                 var source=Play(mono);
                 var reference=Play(stereo);
-                foreach (float pan in new[]{-.9f,0f,.8f})
+                // Cross between short uninterrupted blocks and blocks that wrap.
+                foreach (var (pan,frames) in new[]{(-.9f,128),(0f,512),(.8f,64),(-.5f,512)})
                 {
-                    var a=new float[1024];
-                    var b=new float[1024];
+                    var a=new float[frames*2];
+                    var b=new float[a.Length];
                     source.Pan=reference.Pan=pan;
                     source.Mix(a,2,48000);
                     reference.Mix(b,2,48000);
-                    Check(Mathf.Abs(a[1000])+Mathf.Abs(a[1001])>0,"silent pan");
+                    Check(Mathf.Abs(a[^2])+Mathf.Abs(a[^1])>0,"silent pan");
                     for (int i=0;i<a.Length;i++) Check(a[i]==b[i],"mono filter changed the stereo image");
                 }
             }
