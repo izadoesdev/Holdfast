@@ -106,6 +106,7 @@ namespace Siltline
         public float Speed { get; private set; }
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
+        internal bool CanCapture => this!=Runner && Family is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
         // Passenger places are separate from the permanent vehicle crew.
         internal readonly int Seats;
         // The section owns orders and reports. Equipment belongs to the slot,

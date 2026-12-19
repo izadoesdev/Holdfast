@@ -69,9 +69,11 @@ namespace Siltline
                 BattleMode.Breakthrough when Game.IsGate(town)=>Game.Viewer==1 ?
                     "Get two fit soldiers from each of two squads across on foot. Keep your route open." :
                     "Keep Alder’s squads out of the two eastern blocks.",
+                _ when play.OuterStreets=>"Right-click to spread along the outer streets.",
+                _ when play.Selection.Exists(g=>g.Stats.Human && !g.Stats.CanCapture)=>
+                    "Support can defend or contest. Send a combat squad to capture.",
                 BattleMode.Breakthrough=>Game.Viewer==1 ? "Hold one block to open a route to East Gate." :
                     "Contest Alder’s block here to cut this route.",
-                _ when play.OuterStreets=>"Right-click to spread along the outer streets.",
                 _ when play.VehiclesOnly=>"Dismount infantry to take blocks.",
                 _ when play.First!=null && play.First.Stats.Human && !Profile.Indirect(play.First.Role)=>
                     "Right-click to spread squads. Alt + right-click for outer streets.",

@@ -194,14 +194,15 @@ namespace Siltline
         internal struct Presence
         {
             internal int Side;
-            internal bool Contested, Defended, Pressing;
+            internal bool Contested, Defended, Combat, Pressing;
 
-            internal void Add(int side,BlockState block)
+            internal void Add(int side,BlockState block,bool canCapture)
             {
                 Contested|=Side!=0 && Side!=side;
                 Side=side;
                 Defended|=side==block.Owner;
-                Pressing|=side==block.Claimant;
+                Combat|=canCapture;
+                Pressing|=canCapture && side==block.Claimant;
             }
         }
 
@@ -238,7 +239,7 @@ namespace Siltline
                 int best=0;
                 for (int i=1;i<BlockCount;i++)
                     if (counts[i]>counts[best]) best=i;
-                if (counts[best]>=2) votes[best].Add(entry.Key.Side,control[best]);
+                if (counts[best]>=2) votes[best].Add(entry.Key.Side,control[best],entry.Key.Stats.CanCapture);
                 Array.Clear(counts,0,counts.Length);
             }
             groups.Clear();
@@ -252,8 +253,8 @@ namespace Siltline
             votes.Clear();
             for (int i=0;i<FrontBlocks;i++)
             {
-                if (blue) votes[i].Add(1,control[i]);
-                if (red) votes[i].Add(-1,control[i]);
+                if (blue) votes[i].Add(1,control[i],true);
+                if (red) votes[i].Add(-1,control[i],true);
             }
             Advance(votes);
         }
@@ -368,13 +369,14 @@ namespace Siltline
                 if (guarded && !Contested && vote.Defended && !vote.Contested && GraceUsed>0) --GraceUsed;
                 guarded=vote.Defended;
                 Abandoned=Receding=false;
-                Contested=vote.Contested;
+                // Support can deny a rival's block, but cannot clear it or keep an attack alive.
+                Contested=vote.Contested || Owner!=0 && vote.Side!=0 && !guarded && !vote.Combat;
                 Scoring=0;
                 // Rival attackers can hold each other up. Defenders push a
                 // claim back, and a fight never preserves an absent army's claim.
                 if (Contested && vote.Pressing && !guarded) return;
                 int side=vote.Side;
-                bool challenging=!Contested && side!=0 && side!=Owner;
+                bool challenging=!Contested && vote.Combat && side!=Owner;
                 if (challenging && (claimSeconds==0 || Claimant==side))
                 {
                     Claimant=side;

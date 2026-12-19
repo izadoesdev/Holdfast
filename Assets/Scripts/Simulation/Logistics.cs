@@ -867,13 +867,13 @@ namespace Siltline
         // A large yard can hide a last occupant behind its solid centre.
         // A two-to-one majority there can make slower progress. At exactly
         // 2:1 the surplus is one third of those present, so it takes a minute.
-        internal static float AdvanceClaim(Site site,int attackers,int defenders)
+        internal static float AdvanceClaim(Site site,int attackers,int defenders,bool canCapture=true)
         {
             int taking=site.Lost ? defenders : attackers;
             int holding=site.Lost ? attackers : defenders;
             bool majority=site.Type==Works.ForwardBase && taking>=2*holding;
             float step=1f/Site.CaptureSeconds;
-            if (taking>0 && (holding==0 || majority))
+            if (canCapture && taking>0 && (holding==0 || majority))
                 step*=(float)(taking-holding)/(taking+holding);
             else
                 step*=!site.Lost && holding>0 ? -2 : -1;
@@ -896,12 +896,17 @@ namespace Siltline
                     if (site.Host!=null && site.Host.Collapsed) continue;
                     float reach=site.CaptureReach,guard=reach+5;
                     int defenders=0, attackers=0, attacker=0;
+                    bool canCapture=false;
                     foreach (var p in people)
                     {
                         if (!p.Mobile || p.Team.Isolated || !p.Team.Stats.Human || p.Team.Stats==Profile.Runner || p.Duty==Duty.Evacuated || p.Recovered) continue;
                         float d = (p.Position-site.Position).sqrMagnitude;
-                        if (p.Team.Side == f.Side) { if (d < (site.Lost ? reach*reach : guard*guard)) ++defenders; }
-                        else if (d < (site.Lost ? guard*guard : reach*reach))
+                        // A lost site's original army is now attacking. Support still counts in the odds.
+                        bool friendly=p.Team.Side==f.Side, taking=friendly==site.Lost;
+                        if (d>=(taking ? reach*reach : guard*guard)) continue;
+                        if (taking && p.Team.Stats.CanCapture) canCapture=true;
+                        if (friendly) ++defenders;
+                        else
                         {
                             if (attackers==0) attacker=p.Team.Side;
                             else if (attacker!=p.Team.Side) attacker=0;
@@ -917,7 +922,7 @@ namespace Siltline
                         if (before>0 && site.Claimant!=attacker) attackers=0;
                         else site.Claimant=attacker;
                     }
-                    site.Capture=AdvanceClaim(site,attackers,defenders);
+                    site.Capture=AdvanceClaim(site,attackers,defenders,canCapture);
                     if (site.Capture==0) site.Claimant=0;
                     if (site.Lost)
                     {
@@ -994,7 +999,7 @@ namespace Siltline
             foreach (var g in reports.Units)
             {
                 if (g.Party>=0 || !g.Ready || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry ||
-                    g.Riding!=null || g.Boarding!=null || !TownSection(g.Role) && !g.Stats.DirectArmor) continue;
+                    g.Riding!=null || g.Boarding!=null || !g.Stats.CanCapture && !g.Stats.DirectArmor) continue;
                 if (g.Stats.Human && (g.Position-wells.Center).sqrMagnitude<140*140) escortNear=true;
                 if (g.Busy || g.Reserved || PlayerOrder(g)) continue;
                 assault.Add(g.Id);

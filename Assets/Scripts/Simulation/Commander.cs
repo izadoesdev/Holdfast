@@ -640,7 +640,7 @@ namespace Siltline
                 if (!review || g.Party>=0 || g.Safe || g.Stats==Profile.Runner) continue;
                 // A lone survivor can no longer take a block.
                 if (planEconomy && (g.ReportedAt<0 || g.Dead<g.Reports.Length &&
-                    (towns.Count>0 ? !TownSection(g.Role) || g.Reports.Length-g.Dead>=2 : !lightDuty.Contains(g.Id))))
+                    (towns.Count>0 ? !g.Stats.CanCapture || g.Reports.Length-g.Dead>=2 : !lightDuty.Contains(g.Id))))
                 {
                     var role=g.Role==Role.AntiArmor && g.ReportedAt>=0 && !g.ArmedLauncher ? Role.Line : g.Role;
                     if (role==g.Role || g.Ready) ++roster[(int)role];
@@ -1121,7 +1121,7 @@ namespace Siltline
                 {
                     var rank=(g.Present,exposure);
                     // A full squad already in a house won't trade it for a three-person pit.
-                    if (rank.CompareTo(best)>=0 || !TownSection(g.Role) || g.Garrison>=0 && g.Present>3 ||
+                    if (rank.CompareTo(best)>=0 || !g.Stats.CanCapture || g.Garrison>=0 && g.Present>3 ||
                         g.Pending || !CanRelieve(g,now) ||
                         NeedsRest(g) || g.Posted && !ReportedTask(g,out _)) continue;
                     int post=OnPost(g,town,now);
@@ -2239,7 +2239,7 @@ namespace Siltline
             int squads=0;
             foreach (var g in desk.Units)
             {
-                if (!TownSection(g.Role) || g.Present<2 || g.Safe || g.Party>=0 || g.Reserved ||
+                if (!g.Stats.CanCapture || g.Present<2 || g.Safe || g.Party>=0 || g.Reserved ||
                     g.Busy || now-g.ReportedAt>=CommandPost.Expiry || PlayerOrder(g)) continue;
                 ++squads;
                 float d=((g.EnRoute || g.Pending ? g.Destination : g.Position)-post).sqrMagnitude;
@@ -2391,7 +2391,7 @@ namespace Siltline
                 if (!g.Stats.Human) continue;
                 if (towns.Count>0 || crossing!=null)
                 {
-                    if (TownSection(g.Role)) available.Add(g);
+                    if (g.Stats.CanCapture) available.Add(g);
                     continue;
                 }
                 // Acknowledging a defence order must not free its place while the squad is still marching.

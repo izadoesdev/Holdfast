@@ -558,13 +558,16 @@ namespace Siltline.Editor
             Require(campaign.OrderUnit(us,Role.Line)==null,"raid recruitment setup");
             var recruit=us.Queue[0];
             var entry=campaign.YardApproach(campaign.ResidentDesk.Units[0],main);
+            campaign.StageCheck(-1,Role.Medic,entry);
+            Advance(campaign,1);
+            Require(main.Capture==0 && !recruit.UnderAttack,"medics alone interrupted recruitment");
             var raiders=campaign.StageCheck(-1,Role.Line,entry);
-            for (int i=0;i<20;i++) campaign.Tick();
+            Advance(campaign,1);
             Require(main.Capture>0 && recruit.UnderAttack,"infantry did not interrupt recruitment at the yard");
             int held=recruit.Left;
             raiders.Safe=true;
-            for (int i=0;i<20;i++) campaign.Tick();
-            Require(main.Capture==0 && !recruit.UnderAttack && recruit.Left==held,"raid lost time or never cleared");
+            Advance(campaign,1);
+            Require(main.Capture==0 && !recruit.UnderAttack && recruit.Left==held,"medics sustained a raid after infantry left");
             campaign.Tick();
             Require(recruit.Left==held-1,"clearing the yard did not resume the paid order");
 
@@ -5029,7 +5032,7 @@ namespace Siltline.Editor
             var away=(housing.Position-game.Map.Yard).normalized;
             foreach (var g in game.Groups) game.Move(g,game.Map.Yard-away*10);
             Advance(game,30);
-            game.StageCheck(-1,Role.Line,housing.Position+away*9);
+            var raiders=game.StageCheck(-1,Role.Line,housing.Position+away*9);
             for (int t=0;t<20*40 && !housing.Lost;t++) game.Tick();
             int near=0;
             foreach (var p in game.People) if (p.Team.Side>0 && (p.Position-housing.Position).magnitude<17) ++near;
@@ -5037,6 +5040,14 @@ namespace Siltline.Editor
             Require(f.Slots==slots && game.Enqueue(Role.Sniper)==null && game.Enqueue(Role.Line)==null,
                 "lost housing kept its slots or blocked the FOB");
             Require(game.Prebuild(Works.Bunkhouse)!=null && f.Slots==slots+f.SiteSlots(Works.Bunkhouse),"new housing did not restore capacity");
+            raiders.Safe=true;
+            var entry=game.YardApproach(game.Groups[0],housing);
+            game.StageCheck(1,Role.Drone,entry);
+            Advance(game,1);
+            Require(housing.Capture==1,"drone crew began retaking a lost site");
+            game.StageCheck(1,Role.Guard,entry);
+            Advance(game,1);
+            Require(housing.Capture<1,"gunners failed to start retaking a lost site");
             return "bunkhouse capacity lost and restored";
         }
 

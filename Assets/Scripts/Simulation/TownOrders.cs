@@ -103,8 +103,6 @@ namespace Siltline
             return index;
         }
 
-        static bool TownSection(Role role) => role is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
-
         static bool TownTrip(Group g) => g.Order==Intent.Move || g.Order==Intent.Garrison && g.Target>=0;
 
         static bool CanHoldFlag(in PersonReport p) => p.OnField && p.Condition==Condition.Fit;
@@ -135,7 +133,7 @@ namespace Siltline
         }
 
         bool CanRelieve(Group g,int tick,bool allowLow=false) => g.Party<0 && g.Ready && !g.Reserved && !g.Busy &&
-            (!TownSection(g.Role) || g.Reports.Length-g.Wounded-g.Dead>=2) &&
+            (!g.Stats.CanCapture || g.Reports.Length-g.Wounded-g.Dead>=2) &&
             g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) &&
             g.Reports[g.LeaderSlot].CanReport && !g.PinnedDown && (allowLow || !g.LowAmmo) && !OnDuty(g);
 
@@ -484,7 +482,7 @@ namespace Siltline
         // open in the plan until another section actually reports in there.
         int UnrelievedTown(Group guard,CommandPost reports,int tick,Structure destination=null,Town staying=null)
         {
-            if (towns.Count==0 || !TownSection(guard.Role)) return -1;
+            if (towns.Count==0 || !guard.Stats.CanCapture) return -1;
             for (int i=0;i<towns.Count;++i)
             {
                 var town=towns[i];
@@ -496,7 +494,7 @@ namespace Siltline
                 foreach (var g in reports.Units)
                 {
                     // If both sections are short, send one back at a time.
-                    if (g==guard || g==entering || !TownSection(g.Role) || g.Pending || g.Entry.Active || StalledEntry(g) ||
+                    if (g==guard || g==entering || !g.Stats.CanCapture || g.Pending || g.Entry.Active || StalledEntry(g) ||
                         !CanRelieve(g,tick,guard.LowAmmo && g.Id<guard.Id)) continue;
                     if (!PlayerOrder(g) && OnPost(g,town,tick)==block &&
                         (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard)))
@@ -803,7 +801,7 @@ namespace Siltline
                 DivertFromFire(g,assigned);
                 for (int i=0;i<towns.Count;++i)
                 {
-                    if (TownSection(g.Role) && (assigned>=0 ? assigned==i : towns[i].Contains(g.Destination)) &&
+                    if (g.Stats.CanCapture && (assigned>=0 ? assigned==i : towns[i].Contains(g.Destination)) &&
                         g!=ApproachingHouse(i)) Post(g,i,assigned>=0 ? lastTask[g.Id].block : towns[i].BlockAt(g.Destination));
                     if (g.Stats.DirectArmor && towns[i].Contains(g.Destination)) ++townSupport[i];
                 }

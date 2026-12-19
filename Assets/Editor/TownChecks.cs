@@ -312,13 +312,69 @@ namespace Siltline.Editor
             foreach (var p in team.People) p.Position=point;
         }
 
-        static Section Post(Battlefield map,List<Person> people,int side,Vector2 point)
+        static Section Post(Battlefield map,List<Person> people,int side,Vector2 point,Role role=Role.Line)
         {
-            var team=new Section(people.Count,side,Profile.Roster[(int)Role.Line],"Guard",point,-1,map,
+            var team=new Section(people.Count,side,Profile.Roster[(int)role],"Guard",point,-1,map,
                 people.Count,faction:Faction.FreeTowns);
             Place(team,point);
             people.AddRange(team.People);
             return team;
+        }
+
+        static void SupportPosts(Battlefield map)
+        {
+            foreach (var (support,combat) in new[]{(Role.Medic,Role.Guard),(Role.Mortar,Role.AntiArmor),(Role.Drone,Role.Sniper)})
+            {
+                var town=new Town(map,0);
+                var block=town.Block(0);
+                var at=town.BlockCenter(0);
+                var people=new List<Person>();
+                var crew=Post(map,people,2,at,support);
+                var squad=Post(map,people,2,map.Yard,combat);
+                var rival=Post(map,people,-1,map.Yard);
+                void Hold(int seconds)
+                {
+                    for (int i=0;i<seconds;i++) town.Sample(people);
+                }
+
+                squad.Leader.Position=at;
+                Hold(Town.Seconds);
+                Require(block.Owner==0 && block.Claimant==0 && !block.Contested,support+" captured with one combat soldier");
+                Place(squad,at);
+                Hold(Town.Seconds-1);
+                Place(rival,at);
+                Hold(1);
+                Require(block.Contested && block.PhaseLeft==1,combat+" lost a live claim during a contest");
+                Place(squad,map.Yard);
+                people.Reverse();
+                Hold(1);
+                Require(block.Contested && block.Receding && block.PhaseLeft==Town.Seconds-2,support+" froze a departed squad's claim");
+                Place(rival,map.Yard);
+                Hold(1);
+                Require(block.Receding && block.PhaseLeft==Town.Seconds-3,support+" advanced an abandoned claim");
+                Place(squad,at);
+                Hold(3);
+                Require(block.Owner==2 && block.Scoring==0,combat+" failed to finish the capture on time");
+
+                Place(squad,map.Yard);
+                Place(crew,map.Yard);
+                Hold(2);
+                Place(crew,at);
+                Hold(2);
+                Require(block.Scoring==2 && !block.Empty && block.GraceUsed==1,support+" failed to relieve the post");
+                Place(crew,map.Yard);
+                Place(rival,at);
+                Hold(2);
+                Place(crew,at);
+                Hold(2);
+                Require(block.Contested && block.Claimant==0 && block.Owner==2,support+" failed to repel the attack");
+                Place(rival,map.Yard);
+                Place(crew,map.Yard);
+                Post(map,people,-2,at,support);
+                Hold(Town.Seconds);
+                Require(block.Contested && block.Owner==2 && block.Claimant==0 && block.Income==0,
+                    support+" failed to contest without neutralizing");
+            }
         }
 
         static void Flags(Skirmish game)
@@ -1275,6 +1331,7 @@ namespace Siltline.Editor
             Territory();
             FriendlyTown(vale);
             Flags(replay);
+            SupportPosts(replay.Map);
             Forecast(game.Map);
             var loss=new Skirmish(vale,rules,17);
             var held=loss.Towns[0];
