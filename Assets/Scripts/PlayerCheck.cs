@@ -7042,7 +7042,17 @@ namespace Siltline
             for (int i=0;i<600 && team.Leader.Ammo==stats.PersonalStores;i++) game.Tick();
             Require(team.Mission!=null && team.Mission.Ordered && team.Mission.Smoke==stats.CanScreen &&
                 team.Leader.Ammo==stats.PersonalStores-1 ? null : role+" did not fire the chosen payload");
-            field.Rig.Frame(open,18);
+            // The opening bearing puts the raised rails behind the score strip.
+            var focus=open;
+            if (role==Role.Katyusha)
+            {
+                var rig=field.Rig;
+                for (int i=0;i<80 && Vector2.Dot(team.Lay,rig.North)>-.42f;i++)
+                    rig.Steer(.05f,new CameraInput { Spin=-1 });
+                focus+=rig.Right*3.5f+rig.North*2;
+            }
+            float span=role==Role.Katyusha ? 22 : 18;
+            field.Rig.Frame(focus,span);
             for (int i=0;i<5;i++) yield return null;
             Require(hud.SelectedSupply(game.Groups[team.Id])==(team.Leader.Ammo,stats.PersonalStores) ?
                 null : role+" supply card missed the first shot");
@@ -7050,6 +7060,11 @@ namespace Siltline
             yield return CompactSupport(hud,lens,target,Action.AimMission,role+"Compact");
             if (role==Role.Katyusha)
             {
+                var launch=game.Shells.First(s=>s.Source==role && s.Launch);
+                var clear=new Rect(.08f,.22f,.74f,.64f);
+                Require(clear.Contains(lens.WorldToViewportPoint(launch.Muzzle)) &&
+                    clear.Contains(lens.WorldToViewportPoint(launch.At(launch.Tick+3))) ?
+                    null : "Rocket launch hidden by the map or score strip");
                 // Run at normal speed so the launch rush and its tail overlap the next shot.
                 int empty=-1;
                 bool half=false,overTown=false,impacts=false;
@@ -7077,7 +7092,7 @@ namespace Siltline
                 yield return Recording("KatyushaView",17*30,Flag("-clip") ? 1 : 0,lens,target,Observe);
                 field.Act(Action.Pause);
                 Require(half && impacts ? null : "Katyusha stopped before completing both sweeps");
-                field.Rig.Frame(open,18);
+                field.Rig.Frame(focus,span);
             }
             for (int i=0;i<500 && team.Mission!=null;i++) game.Tick();
             Require(team.Leader.Ammo==stats.PersonalStores-stats.MissionRounds ? null : role+" salvo size");
