@@ -643,6 +643,12 @@ namespace Siltline
                 mount.GunBelt.Advance(tick,mount.GunStock,MemberRole,true);
         }
 
+        float SingleShotRange => RifleRange*(Temper==Disposition.Careful ? .4f : .5f);
+
+        internal bool SettlingOnMarch(float distanceSquared) =>
+            steadyTicks<ContactInterval && MemberRole==Role.Line && !Gunner && !Pinned && ActiveBurst==0 &&
+            distanceSquared>SingleShotRange*SingleShotRange && Walking && Duty==Duty.Moving && OnMarch;
+
         FireMode SelectFire(Person enemy,int tick,float distance,bool gun,bool suppressing)
         {
             if (suppressing) return FireMode.Suppress;
@@ -657,7 +663,7 @@ namespace Siltline
             if (distance<18 || distance<=24 && (alarmed || Temper==Disposition.Impulsive || enemy.InTrench || enemy.AtPost))
                 return FireMode.Dump;
             // Beyond half rifle range, settle each shot instead of pairing rounds.
-            if (distance>RifleRange*(careful ? .4f : .5f) || covered && (careful || Experience>=Profile.Grades[2].xp))
+            if (distance>SingleShotRange || covered && (careful || Experience>=Profile.Grades[2].xp))
                 return FireMode.Single;
             if (distance<=45 && !careful &&
                 (moving || enemy.Exposed || !covered && (tick<enemy.FireUntil || Temper==Disposition.Impulsive)))
@@ -837,24 +843,25 @@ namespace Siltline
             return true;
         }
 
-        internal bool ReadyToFire(int tick)
+        bool CanAim(int tick)
         {
             if (!CanShoot || Ducked || Target.Ducked ||
                 Inside && (Building.CanAdapt || Building.Model=="Bunker") &&
-                (tick>=LookUntil || Vector2.Dot(Facing,LookFacing)<.95f))
+                (tick>=LookUntil || Vector2.Dot(Facing,LookFacing)<.95f)) return false;
+            return !Team.Stats.Human || tick>=DiveUntil && tick>=ThrowUntil && !MovingAway(tick) &&
+                Velocity.sqrMagnitude<=.04f && (Position-Previous).sqrMagnitude<=.0001f &&
+                (!Launcher || Inside || Team.OrderedStance!=null || Stance==Stance.Crouch) &&
+                (!Pinned || !Launcher && MemberRole!=Role.Sniper);
+        }
+
+        internal bool ReadyToFire(int tick)
+        {
+            if (!CanAim(tick))
             {
                 steadyTicks=0;
                 return false;
             }
             if (!Team.Stats.Human) return Ready(tick);
-            if (tick<DiveUntil || tick<ThrowUntil || MovingAway(tick) ||
-                Velocity.sqrMagnitude>.04f || (Position-Previous).sqrMagnitude>.0001f ||
-                Launcher && !Inside && Team.OrderedStance==null && Stance!=Stance.Crouch ||
-                Pinned && (Launcher || MemberRole==Role.Sniper))
-            {
-                steadyTicks=0;
-                return false;
-            }
             ++steadyTicks;
             int settle=Launcher ? KneelTicks : MemberRole==Role.Sniper ? 8 : Walking ? 3 : 1;
             return steadyTicks>=settle && Ready(tick);
@@ -943,8 +950,8 @@ namespace Siltline
             float score=Willingness(tick);
             foreach (var other in Team.People)
             {
-                if (other==this || other.ActiveBurst>0 || !other.CanShoot || other.Ducked ||
-                    !other.Ready(tick) || other.Ammo==0 || !other.Target.Mobile || !other.Target.Team.Stats.Human ||
+                if (other==this || other.ActiveBurst>0 || !other.Ready(tick) || other.Ammo==0 ||
+                    !other.CanAim(tick) || !other.Target.Mobile || !other.Target.Team.Stats.Human ||
                     !other.CanVolunteer(pressured)) continue;
                 float alternative=other.Willingness(tick);
                 if (alternative>score || alternative==score && other.LastSuppression<LastSuppression) return false;
@@ -1943,6 +1950,7 @@ namespace Siltline
                 float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
                 bool suppressing=p.ShouldSuppress(enemy,Ticks);
+                if (!suppressing && p.SettlingOnMarch(d)) continue;
                 if (suppressing && p.Burst>0 && p.PersonalFeed.Mode==FireMode.Dump)
                 {
                     p.BreakBurst(Ticks);

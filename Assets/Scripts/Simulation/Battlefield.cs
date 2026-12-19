@@ -1142,7 +1142,8 @@ namespace Siltline
                         if (slots==null) return true;
                         slots.Add(other.Position);
                     }
-                    if (walking && (other.Destination-point).sqrMagnitude<rangeSquared)
+                    // Only our own orders reserve space. An opponent can occupy a spot on arrival.
+                    if (walking && team.Side==walker.Team.Side && (other.Destination-point).sqrMagnitude<rangeSquared)
                     {
                         if (slots==null) return true;
                         slots.Add(other.Destination);

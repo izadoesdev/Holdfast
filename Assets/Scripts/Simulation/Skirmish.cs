@@ -509,6 +509,7 @@ namespace Siltline
         {
             bool wasCovering=s.Overwatch;
             s.Overwatch = false;
+            s.Relief=null;
             if (!s.Stats.Human) return;
             s.Spacing=Mathf.Max(0,s.Spacing-Step/180);
             var leader = s.Leader;
@@ -525,7 +526,8 @@ namespace Siltline
                 }
             }
             if (s.RunOrder==s.LastOrder || s.Role is not (Role.Line or Role.Guard)) return;
-            int mobile=0, movingHalves=0, watching=0;
+            int mobile=0, movingHalves=0, watching=0, advancing=0;
+            bool handingOver=wasCovering && Ticks<s.NextBound && Ticks+Person.ContactInterval>=s.NextBound;
             bool alert=false;
             foreach (var p in s.People)
             {
@@ -535,12 +537,21 @@ namespace Siltline
                 {
                     int half=1 << (p.Slot&1);
                     movingHalves|=half;
-                    if (!wasCovering && p.CanShoot) watching|=half;
+                    if (!wasCovering && p.CanShoot && p.Ammo>0) watching|=half;
+                    // One incoming rifle brakes before the others leave, without delaying the swap.
+                    if (handingOver && (p.Slot&1)!=s.Bound)
+                    {
+                        ++advancing;
+                        if (p.CanShoot && p.Ammo>0 && Ticks<p.LookUntil && !p.InPassage && p.OnMarch &&
+                            p.PersonalFeed.ReloadUntil<=s.NextBound && (s.Relief==null || p.NextRound<s.Relief.NextRound))
+                            s.Relief=p;
+                    }
                 }
                 if ((p.Seen.HasValue && Ticks-p.Seen.Value.At<60) || p.Strain>.3f) alert=true;
             }
             // Don't wait for a handover from a half that can't move.
             s.Overwatch = mobile>=4 && movingHalves==3 && alert;
+            if (!s.Overwatch || advancing<2) s.Relief=null;
             if (s.Overwatch && (!wasCovering || Ticks>=s.NextBound))
             {
                 // Time each handover from the squad's contact, not a global beat.

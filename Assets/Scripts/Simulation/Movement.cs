@@ -1314,8 +1314,9 @@ namespace Siltline
         // latter lasts for the whole march.
         const float RunBonus=1.94f;
         bool rushing;
+        bool OrderedRun => Team.RunOrder==LastOrder && Duty==Duty.Moving && OnMarch;
         float RunEffort => Walking && Health==Condition.Fit && Stance==Stance.Stand && !Pinned &&
-            (rushing || Team.RunOrder==LastOrder && Duty==Duty.Moving && OnMarch)
+            (rushing || OrderedRun)
                 ? Mathf.InverseLerp(.81f,.4f,Fatigue) : 0;
         internal bool Running => RunEffort>.05f && Velocity.sqrMagnitude>3.4f*3.4f;
 
@@ -1992,7 +1993,7 @@ namespace Siltline
 
         internal bool CanBound => LastOrder==Team.LastOrder && Duty==Duty.Moving && Walking &&
             !pendingFoot && !Inside && Health==Condition.Fit && !Pinned;
-        bool Covering => Team.Overwatch && Slot%2==Team.Bound && CanBound;
+        bool Covering => Team.Overwatch && (Slot%2==Team.Bound || Team.Relief==this) && CanBound;
 
         bool Coast(Battlefield map)
         {

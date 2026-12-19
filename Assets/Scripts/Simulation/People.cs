@@ -1186,9 +1186,9 @@ namespace Siltline
             if (underFire && Withdrawing(tick)) return;
             if (!underFire && nextBreakRange>0 && tick-alarmUntil>=ContactMemory &&
                 Duty==Duty.Moving && Walking) lastClearAdvance=tick;
-            // A sighting alone must not break a post or an ordered launcher sprint.
-            if (alert && tick>=pressureUntil && (HoldingStation || Serving || Covering || Launcher && MovingAway(tick)) &&
-                Health==Condition.Fit && Fatigue<=.91f && Strain<RestThreshold) return;
+            // A fit runner commits to the crossing. Pressure can still break their nerve.
+            if (alert && Health==Condition.Fit && Strain<RestThreshold &&
+                (Walking && OrderedRun || tick>=pressureUntil && (HoldingStation || Serving || Covering))) return;
             if (review && ready && ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
                 !HoldingStation && !InPassage && !pendingFoot && interruptedOrder!=LastOrder && tick>=committedUntil &&
                 (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0)
@@ -1363,6 +1363,7 @@ namespace Siltline
         internal int ReportInterval => 16-Radio*2;
         // Which half of the section covers and when to hand over.
         internal int Bound, NextBound;
+        internal Person Relief;
         internal bool Overwatch, Wiped;
         internal MarchGround PreferredGround;
         internal int NextGroundCheck, CautiousUntil;

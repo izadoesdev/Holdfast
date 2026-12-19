@@ -125,6 +125,8 @@ namespace Siltline.Editor
                 Check(p.Target==target && p.Ammo<ammo && p.Walking && from.y>at.y+1,"missing shot on the march");
                 for (int i=0;i<45;i++) game.Tick();
                 Debug.Log($"MARCH at {distance} m fired at tick {fired}, steady {aim} ticks, resumed {p.Position.y-from.y:F2} m");
+                Check(distance==30 ? aim<Person.ContactInterval : aim>=Person.ContactInterval,
+                    $"marching rifle took {aim} steady ticks at {distance} m");
                 Check(p.Goal==p.MarchGoal && p.Position.y>from.y+1,"shooting cancelled the march");
             }
 
@@ -155,7 +157,10 @@ namespace Siltline.Editor
                 if (advanced) ++moving;
             }
             Debug.Log($"MARCH handover at {swap}, {gaps} ticks without aim, {moving} advancing");
-            Check(line.Overwatch && line.Bound!=old && moving>0,"handover stalled");
+            Check(line.Overwatch && line.Bound!=old && moving>0 && gaps==0,"handover stalled or left the line unwatched");
+            line.DirectFire(match.Ticks,hold:true);
+            match.Tick();
+            Check(line.Relief==null && Array.TrueForAll(line.People,p=>p.Target==null),"held rifles kept covering a contact");
         }
 
         static string PoseDraws(Vale flat,Vector2 at)
@@ -759,6 +764,12 @@ namespace Siltline.Editor
             resolute.Acquire(contact,0);
             Check(!steady.ShouldSuppress(contact,50) && resolute.ShouldSuppress(contact,50),
                 "equally ready volunteers ignored composure");
+            resolute.Velocity=Vector2.up;
+            Check(steady.ShouldSuppress(contact,50),"moving volunteer prevented covering fire");
+            resolute.Velocity=Vector2.zero;
+            contact.Ducked=true;
+            Check(!resolute.ReadyToFire(50),"volunteer fired at a hidden target");
+            contact.Ducked=false;
             resolute.LastSuppression=0;
             Check(steady.ShouldSuppress(contact,50) && !resolute.ShouldSuppress(contact,50),
                 "recent volunteer never handed over");
@@ -4077,6 +4088,7 @@ namespace Siltline.Editor
 
         static void OpenGround(Vale flat,Vector2 at)
         {
+            OrderedCrossing(flat,at);
             var map=new Battlefield(flat);
             var team=new Section(0,-1,Role.Line,"Crossing",at,-1,map,0);
             var runner=team.Leader;
@@ -4145,6 +4157,41 @@ namespace Siltline.Editor
                 if (p.Slot%2!=squad.Leader.Slot%2) p.Accept(game.Map,p.Position,1);
             game.Tick();
             Check(!squad.Overwatch && squad.Leader.Walking,"waited for a half that had already arrived");
+        }
+
+        static void OrderedCrossing(Vale flat,Vector2 at)
+        {
+            foreach (bool pin in new[]{false,true})
+            {
+                var map=new Battlefield(flat);
+                map.Excavate(at+new Vector2(5,-2),at+new Vector2(5,10));
+                var p=new Section(0,1,Role.Line,"Crossing",at,-1,map,0).Leader;
+                StartLeg(map,p,at);
+                p.Team.RunOrder=p.Team.LastOrder;
+                var threat=at+new Vector2(20,55);
+                p.See(new Sighting(77,1,"Contact",threat,Vector2.left,Role.IFV));
+                p.Suppress(threat,.15f,1);
+                for (int t=1;t<=20;t++) p.Step(map,t);
+                Check(p.Duty==Duty.Moving && p.Running && p.Position.y>at.y+2 && p.Destination==p.MarchGoal,
+                    $"fit runner abandoned a crossing at {p.Position} for {p.Duty}");
+                if (pin) p.Suppress(threat,1,21);
+                else
+                {
+                    p.Team.MarchOrder=p.Team.LastOrder=2;
+                    p.Team.RunOrder=-1;
+                    Check(p.Accept(map,p.MarchGoal,2),"could not change run to move");
+                }
+                bool tookCover=false;
+                for (int t=21;t<=600;t++)
+                {
+                    p.Previous=p.Position;
+                    p.Step(map,t);
+                    tookCover|=p.Duty==Duty.Resting && p.InTrench;
+                    if (!p.TravelPending && p.Duty==Duty.Waiting) break;
+                }
+                Check(tookCover && !p.Pinned && !p.TravelPending && (p.Position-p.MarchGoal).sqrMagnitude<.1f,
+                    $"runner failed to take cover and resume after {(pin ? "pin" : "move")} at {p.Position}, {p.Duty}, covered {tookCover}");
+            }
         }
 
         static void HoldGround(Vale flat,Vector2 at)

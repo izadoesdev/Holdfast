@@ -16,9 +16,9 @@ namespace Siltline.Editor
             var map=new Battlefield(vale);
             var start=new Vector2(25.5f,213.5f);
             var goal=start+Vector2.right*18;
-            Person Walker(int id,Vector2 at)
+            Person Walker(int id,Vector2 at,int side=1)
             {
-                var p=new Section(id,1,Role.Sniper,"Check",goal,-1,map,id*20).Leader;
+                var p=new Section(id,side,Role.Sniper,"Check",goal,-1,map,id*20).Leader;
                 p.Previous=p.Position=p.Goal=at;
                 return p;
             }
@@ -162,6 +162,14 @@ namespace Siltline.Editor
                 "A distant walker's destination was missed");
             Require(distant.Accept(map,distant.Position+Vector2.up,2),"Could not redirect the incoming walker");
             ExpectRefuge(scout,slot);
+
+            var rival=Walker(14,slot+Vector2.down*16,-1);
+            Require(rival.Accept(map,slot,1) && rival.Walking && map.RoomFor(scout,slot,reserved:true),
+                "An opposing order reserved our cover");
+            ExpectRefuge(scout,slot);
+            for (int t=1;rival.Walking && t<=200;t++) rival.Step(map,t);
+            Require(!rival.Walking && !map.RoomFor(scout,slot,reserved:true) && map.Refuge(scout,1,out _)!=slot,
+                "An opponent already in the trench did not occupy it");
 
             var middle=origin-Vector2.right*2;
             map.Fence(Works.Sandbags,middle-Vector2.up*4,middle+Vector2.up*4);
