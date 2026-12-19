@@ -158,8 +158,11 @@ namespace Siltline.Editor
             NormalProgression(vale);
             HoldoutEvacuation(vale);
             ContestedProgression(vale);
-            InterruptedExpansion(vale,3);
-            InterruptedExpansion(vale,8);
+            foreach (int offset in new[]{3,8})
+            {
+                InterruptedExpansion(vale,offset,defended:false);
+                InterruptedExpansion(vale,offset,defended:true);
+            }
             Debug.Log("Commander decision checks passed");
         }
 
@@ -2265,10 +2268,16 @@ namespace Siltline.Editor
                 "An expired guard report or a second blocked entry froze the remaining section");
         }
 
-        static void InterruptedExpansion(Vale vale,int warmup)
+        static void InterruptedExpansion(Vale vale,int warmup,bool defended)
         {
             var game=new Skirmish(vale);
             var alder=game.Company.Yard;
+            float yard=Skirmish.BaseReach(game.Company.Sites[0]);
+            // Test the full march separately from an attack on a defended yard.
+            // Defenders can now repel the attackers before they reach 48 m.
+            if (!defended)
+                foreach (var team in game.Teams(1)) team.HoldFire=true;
+            int incoming=0,outgoing=0;
             var thorn=game.Rival.Yard;
             // A local interruption must not stall the rest of the match.
             for (int i=0;i<270*20+warmup;++i) game.Tick();
@@ -2291,11 +2300,19 @@ namespace Siltline.Editor
                         responded|=order.Reason=="Defend the base";
                         resumed|=responded && order.Reason=="Form up";
                     }
+                if (defended && game.Resident.Secured==3)
+                    foreach (var shot in game.AllShots)
+                    {
+                        if (shot.Tick!=game.Ticks || shot.Weapon!=Weapon.Rifle) continue;
+                        if (shot.Side==-1 && (shot.Impact.Ground()-alder).sqrMagnitude<=yard*yard) ++incoming;
+                        if (shot.Side==1 && (shot.Muzzle.Ground()-alder).sqrMagnitude<=yard*yard) ++outgoing;
+                    }
                 if ((advance-game.Ticks)%Production.TicksPerSecond!=0) continue;
                 foreach (var team in game.Teams(-1))
                     if (team.Role==Role.Line && !team.Safe && team.Leader.Mobile)
                         closest=Mathf.Min(closest,Vector2.Distance(team.Position,alder));
-                if (game.Ticks==advance && closest>=48)
+                bool reached=defended ? closest<=Person.RifleRange && incoming>0 && outgoing>0 : closest<48;
+                if (game.Ticks==advance && !reached)
                 {
                     var operations=game.Resident.Operations;
                     float leg=0;
@@ -2308,8 +2325,9 @@ namespace Siltline.Editor
                     // Allow one attack from its actual start, including that probe.
                     limit=operations[^1].Start+Commander.AdvanceTicks;
                 }
-                if (closest>=48) continue;
+                if (!reached) continue;
                 Require(resumed && game.Resident.Secured==3,"Skipped local response, regrouping or checkpoint progression");
+                Debug.Log($"Expansion offset {warmup} defended {defended}, nearest Line {closest:F1} m at {game.Seconds:F0}s, yard rifle shots in/out {incoming}/{outgoing}");
                 return;
             }
             string trace="";
@@ -2317,7 +2335,7 @@ namespace Siltline.Editor
                 trace+=$" [{op.Start*Skirmish.Step:F0}–{op.End*Skirmish.Step:F0}s {op.Kind} at {op.Objective} {(op.Failed ? "failed" : "")}]";
             foreach (var g in game.ResidentDesk.Units)
                 if (g.Ready && g.Stats.Human) trace+=$" [{g.Id} {g.Role} {g.Position} to {g.Destination} {g.Activity}]";
-            Require(false,$"Expansion stalled after distraction (offset {warmup}): {game.Resident.Secured} stops, "+
+            Require(false,$"Expansion stalled after distraction (offset {warmup}, defended {defended}, shots {incoming}/{outgoing}): {game.Resident.Secured} stops, "+
                 $"nearest Line {closest:F1} m at {game.Seconds:F0}s, response {responded}, resumed {resumed}.{trace}");
         }
 
