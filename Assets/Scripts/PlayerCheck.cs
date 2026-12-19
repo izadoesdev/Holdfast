@@ -32,7 +32,28 @@ namespace Siltline
                 float height=tip.y-tower.Foundation-tower.Floor-tower.Storey(i);
                 if (sample || through>0 && height<.86f)
                     Debug.Log($"SILL slot {p.Slot} post {i} low {f.Rise:F3} through {through:F3} height {height:F3} frame {Time.frameCount}");
-                if (through>0 && height<.86f) ++breaches;
+                if (through<=0 || height>=.86f) continue;
+                ++breaches;
+                var prop=f.Upper.Bones[^1];
+                var bones=f.Upper.Bones;
+                var grip=f.Upper.Tall.LeftGrip;
+                var left=Reach.Glove(bones[6],bones[7]);
+                var right=Reach.Glove(bones[10],bones[11]);
+                var n=f.TuckNormal;
+                var axis=Vector3.Cross(Vector3.up,n)*f.Upper.Tall.Side;
+                var turn=Quaternion.AngleAxis(Vector3.SignedAngle(Vector3.ProjectOnPlane(-prop.forward,Vector3.up),axis,Vector3.up),Vector3.up);
+                var pivot=(left+right)*.5f;
+                var goal=f.DisplayPoint+n*(.24f*f.Stature);
+                goal.y=pivot.y;
+                string Measure(int index,Vector3 hand,Vector3 socket)
+                {
+                    var arm=bones[index].position;
+                    var elbow=bones[index+1].position;
+                    float a=Vector3.Distance(arm,elbow),b=Vector3.Distance(elbow,hand);
+                    var to=goal+turn*(socket-pivot)-arm;
+                    return $"gap={Vector3.Distance(hand,socket):F3} to={to:F3} dist={to.magnitude:F3} reach={JointReach(a,b,0,false):F3}-{a+b:F3}";
+                }
+                Debug.Log($"GRIPS slot {p.Slot} normal={n} body={f.Body.forward} pivot={pivot-f.DisplayPoint:F3} L {Measure(5,left,prop.TransformPoint(grip))} R {Measure(9,right,prop.position)}");
             }
             return breaches;
         }
