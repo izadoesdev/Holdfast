@@ -77,15 +77,19 @@ namespace Siltline
             // A moving report affects its old and new cells. Reordering can
             // mark extra runs, but a stationary source needn't start a sweep.
             bool changed=false;
-            int count=Mathf.Max(previous.Count,seeds.Count);
-            for (int i=0;i<count;i++)
+            int common=Mathf.Min(previous.Count,seeds.Count);
+            for (int i=0;i<common;i++)
             {
-                if (i<previous.Count && i<seeds.Count && previous[i]==seeds[i]) continue;
-                if (i<previous.Count) Mark(previous[i].cell,dirty,dirtyRows);
-                if (i<seeds.Count) Mark(seeds[i].cell,dirty,dirtyRows);
+                var old=previous[i];
+                var next=seeds[i];
+                if (old==next) continue;
+                Mark(old.cell,dirty,dirtyRows);
+                if (next.cell!=old.cell) Mark(next.cell,dirty,dirtyRows);
                 changed=true;
             }
-            if (!changed) return false;
+            if (!changed && previous.Count==seeds.Count) return false;
+            var longer=previous.Count>seeds.Count ? previous : seeds;
+            for (int i=common;i<longer.Count;i++) Mark(longer[i].cell,dirty,dirtyRows);
             // Several reports can share a cell. Keep the strongest remaining one.
             foreach (var (cell,_) in previous) sources[cell]=default;
             foreach (var (cell,strength) in seeds)
@@ -108,20 +112,22 @@ namespace Siltline
             {
                 if (!dirtyRows[y]) continue;
                 dirtyRows[y]=false;
+                int row=y*across, start=y*runs;
+                bool hasPrevious=(uint)(y-direction)<down;
                 for (int k=direction>0?0:runs-1;(uint)k<runs;k+=direction)
                 {
-                    int run=y*runs+k;
+                    int run=start+k;
                     if (!dirty[run]) continue;
                     bool changed=false;
                     int left=k*Run, right=Mathf.Min(left+Run,across);
                     for (int x=direction>0?left:right-1;x>=left && x<right;x+=direction)
                     {
-                        int i=y*across+x, step=cost[i];
+                        int i=row+x, step=cost[i];
                         if (step==255) continue;
                         bool side=(uint)(x-direction)<across;
                         var a=side ? output[i-direction] : default;
                         int r=a.own, g=a.foe;
-                        if ((uint)(y-direction)<down)
+                        if (hasPrevious)
                         {
                             int prev=i-rowStep;
                             var b=output[prev];
@@ -151,8 +157,10 @@ namespace Siltline
                     if ((uint)(k+direction)<runs) dirty[run+direction]=true;
                     if ((uint)(y+direction)>=down) continue;
                     dirtyRows[y+direction]=true;
-                    for (int j=Mathf.Max(0,k-1);j<=Mathf.Min(k+1,runs-1);j++)
-                        dirty[(y+direction)*runs+j]=true;
+                    int adjacent=run+direction*runs;
+                    dirty[adjacent]=true;
+                    if (k>0) dirty[adjacent-1]=true;
+                    if (k+1<runs) dirty[adjacent+1]=true;
                 }
             }
         }
@@ -185,10 +193,15 @@ namespace Siltline
             for (int x=0;x<width;x++)
             {
                 var p=new Vector2((x+.5f)*Cell,(y+.5f)*Cell);
+                int cell=y*width+x;
+                if (map.OnRoad(p))
+                {
+                    costs[cell]=3;
+                    continue;
+                }
                 float rise=Mathf.Abs(map.Bed(p+Vector2.right*2)-map.Bed(p-Vector2.right*2))+
                     Mathf.Abs(map.Bed(p+Vector2.up*2)-map.Bed(p-Vector2.up*2));
-                costs[y*width+x]=(byte)(map.Bridge(p) ? 3 : map.Shore(p)<0 ? 255 :
-                    map.OnRoad(p) ? 3 : 5+Mathf.Min(6,Mathf.RoundToInt(rise*3)));
+                costs[cell]=(byte)(5+Mathf.Min(6,Mathf.RoundToInt(rise*3)));
             }
             foreach (var prop in map.Layout.props)
                 if (Battlefield.Tree(prop.model) && map.Size.Inside(prop.Point))

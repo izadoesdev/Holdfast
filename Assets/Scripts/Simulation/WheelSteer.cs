@@ -185,9 +185,10 @@ namespace Siltline
             float bend=Vector2.SignedAngle(facing,to), abs=Mathf.Abs(bend);
             // Is the target inside the minimum turning circle? Back up to
             // open the angle, then brake to a stop before changing gear.
-            float lateral=Mathf.Abs(Vector2.Dot(to,Vector2.Perpendicular(facing)));
+            float lateral=Vector2.Dot(to,Vector2.Perpendicular(facing));
             float along=Vector2.Dot(facing,to);
-            float room=to.sqrMagnitude+2*axles.Rear*along-2*radius*lateral;
+            float curvatureDenominator=to.sqrMagnitude+2*axles.Rear*along;
+            float room=curvatureDenominator-2*radius*Mathf.Abs(lateral);
             bool reverse=Reversing, tail=backingToGoal;
             // A bypass can start behind a stopped vehicle. Its old minimum
             // stroke is no longer possible with someone blocking that end.
@@ -224,15 +225,18 @@ namespace Siltline
                 if (!shift) return Result.Held;
             }
             bool approach=!Reversing || backingToGoal;
-            float aim=backingToGoal ? Vector2.SignedAngle(-facing,to) : bend;
-            float lockSpeed=Mathf.Sqrt(CornerAcceleration*radius);
-            float limit=Mathf.Lerp(cruise,Mathf.Min(cruise,lockSpeed),Mathf.InverseLerp(6,38,abs));
+            float limit;
             if (Reversing)
             {
                 // A straight pull-back down a clear lane has room to
                 // build speed. Keep tight manoeuvres at parking pace.
                 limit=(backingToGoal && (!final || yielding) ? Mathf.Lerp(2.4f,3.6f,Mathf.InverseLerp(radius*.5f,radius,distance)) : 2.4f)*pace;
                 if (backingToGoal) limit=Routes.StopSpeed(distance-.025f,brake,limit);
+            }
+            else
+            {
+                float lockSpeed=Mathf.Sqrt(CornerAcceleration*radius);
+                limit=Mathf.Lerp(cruise,Mathf.Min(cruise,lockSpeed),Mathf.InverseLerp(6,38,abs));
             }
             // Look one braking distance around a tight corner. Brake
             // along the bend before the next section of road goes blind.
@@ -279,11 +283,14 @@ namespace Siltline
             // full lock kicks the cab out. Unwind, then trim the last metre.
             else if (dock && backingToGoal && distance>axles.Rear && distance<3*axles.Rear) lockAngle=0;
             else if (backingToGoal && distance>2*axles.Rear)
-                lockAngle=Mathf.Atan2(2*axles.Wheelbase*Vector2.Dot(to,Vector2.Perpendicular(facing)),
-                    to.sqrMagnitude+2*axles.Rear*along)*Mathf.Rad2Deg;
-            else if (Mathf.Abs(aim)>=90) lockAngle=Mathf.Sign(aim)*axles.MaxRack;
-            else lockAngle=Mathf.Atan(Mathf.Tan(aim*Mathf.Deg2Rad)*axles.Wheelbase/
-                (axles.Rear+(Reversing ? -.5f : .5f)*travel))*Mathf.Rad2Deg;
+                lockAngle=Mathf.Atan2(2*axles.Wheelbase*lateral,curvatureDenominator)*Mathf.Rad2Deg;
+            else
+            {
+                float aim=backingToGoal ? Vector2.SignedAngle(-facing,to) : bend;
+                lockAngle=Mathf.Abs(aim)>=90 ? Mathf.Sign(aim)*axles.MaxRack :
+                    Mathf.Atan(Mathf.Tan(aim*Mathf.Deg2Rad)*axles.Wheelbase/
+                        (axles.Rear+(Reversing ? -.5f : .5f)*travel))*Mathf.Rad2Deg;
+            }
             // A wall forced a change of direction. With the target ahead,
             // unwind opposite lock before rolling back into the same corner.
             if (blocks>0 && along>0 && Rack*lockAngle<0)
@@ -318,9 +325,9 @@ namespace Siltline
                 // Commit to the opposite stroke, even if the goal is far
                 // ahead. Otherwise the driver changes straight back at the wall.
                 Shift(!Reversing,Mathf.Max(1.8f,correction));
-                // When the clear leg is almost directly behind us, full lock
-                // can lose it on every stroke. Back along the leg instead.
-                if (Reversing && abs>=160 && !dock && driver is { Still:>=40 }) backingToGoal=true;
+                // If the reverse arc fits, follow the clear leg on the first refusal.
+                // Full lock can lose the same corner on every corrective stroke.
+                if (Reversing && abs>=160 && !dock && (room>=0 || driver is { Still:>=40 })) backingToGoal=true;
                 return Result.Held;
             }
             if (travel>0) blocks=0;

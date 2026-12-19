@@ -218,10 +218,9 @@ namespace Siltline
         {
             foreach (var p in people)
             {
-                var team=p.Team;
-                if (!CanHold(p)) continue;
                 int index=BlockAt(p.Position);
-                if (index<0) continue;
+                if (index<0 || !CanHold(p)) continue;
+                var team=p.Team;
                 if (!groups.TryGetValue(team,out var counts))
                 {
                     if (groups.Count==rows.Count) rows.Add(new int[BlockCount]);
@@ -264,9 +263,10 @@ namespace Siltline
             previousClaimant=Claimant;
             int previous=Owner;
             bool disputed=false,lapsed=false;
-            Span<int> owned=stackalloc int[4], paid=stackalloc int[4];
+            Span<int> owned=stackalloc int[4], paid=stackalloc int[4], income=stackalloc int[4];
             owned.Clear();
             paid.Clear();
+            income.Clear();
             for (int i=0;i<BlockCount;i++)
             {
                 var block=control[i];
@@ -276,10 +276,11 @@ namespace Siltline
                 lapsed|=heldBefore && block.Abandoned;
                 if (block.Owner!=0) ++owned[MatchRules.IndexOf(block.Owner)];
                 if (block.Scoring!=0) ++paid[MatchRules.IndexOf(block.Scoring)];
+                int side=block.Income;
+                if (side!=0) ++income[MatchRules.IndexOf(side)];
             }
             Scoring=Leader(paid,out _);
-            int span=int.MaxValue;
-            Income=ProjectedIncome(0,ref span);
+            Income=Leader(income,out _,0);
             // Retain the holder during neutralization. In a split town only
             // the side with a clear lead in paying blocks can take control.
             Owner=Leader(owned,out int most);

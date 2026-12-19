@@ -39,24 +39,33 @@ namespace Siltline
         readonly int[] impact;
         internal CoverMaterial Material(int face) => impact==null ? CoverMaterial.None : (CoverMaterial)impact[face];
 
-        internal CoverMesh(Masonry model,CoverMesh shell=null)
+        // Only the finished trees outlive the survey. Reuse these buffers across models.
+        internal sealed class Scratch
+        {
+            internal Vector3[] Vertices=Array.Empty<Vector3>(), Centers=Array.Empty<Vector3>();
+            internal readonly List<(Vector3 low,Vector3 high,int next,int first,int end)> Nodes=new();
+        }
+
+        internal CoverMesh(Masonry model,CoverMesh shell=null,Scratch scratch=null)
         {
             WallPath=model.wallPath;
             var v=model.vertices;
-            Vector3 Vertex(int i)
-            {
-                int j=model.faces[i]*3;
-                return new Vector3(v[j],v[j+1],v[j+2])*.001f;
-            }
-            Triangles=new (Vector3,Vector3,Vector3,Vector3)[model.faces.Length/3];
+            var faces=model.faces;
+            scratch??=new Scratch();
+            if (scratch.Vertices.Length<v.Length/3) scratch.Vertices=new Vector3[v.Length/3];
+            var vertices=scratch.Vertices.AsSpan(0,v.Length/3);
+            for (int i=0;i<v.Length;i+=3)
+                vertices[i/3]=new Vector3(v[i],v[i+1],v[i+2])*.001f;
+            Triangles=new (Vector3,Vector3,Vector3,Vector3)[faces.Length/3];
             SightFaces=new int[Triangles.Length];
             ShotLeaf=new int[Triangles.Length];
-            var centers=new Vector3[Triangles.Length];
+            if (scratch.Centers.Length<Triangles.Length) scratch.Centers=new Vector3[Triangles.Length];
+            var centers=scratch.Centers;
             for (int i=0;i<Triangles.Length;i++)
             {
-                var a=Vertex(i*3);
-                var b=Vertex(i*3+1);
-                var c=Vertex(i*3+2);
+                var a=vertices[faces[i*3]];
+                var b=vertices[faces[i*3+1]];
+                var c=vertices[faces[i*3+2]];
                 Triangles[i]=(a,b,c,Vector3.Cross(b-a,c-a).normalized);
                 SightFaces[i]=i;
                 centers[i]=(a+b+c)/3;
@@ -86,7 +95,8 @@ namespace Siltline
                 }
                 return middle==first || middle==end ? (first+end)/2 : middle;
             }
-            var nodes=new List<(Vector3 low,Vector3 high,int next,int first,int end)>();
+            var nodes=scratch.Nodes;
+            nodes.Clear();
             int Build(int first,int end,bool sight)
             {
                 int here=nodes.Count;
@@ -183,8 +193,9 @@ namespace Siltline
                     throw new InvalidOperationException("Invalid stairwell in the masonry survey");
                 Stairwell=Rect.MinMaxRect(well[0],well[1],well[2],well[3]);
                 Steps=data.steps;
+                var scratch=new CoverMesh.Scratch();
                 foreach (var shell in data.models)
-                    if (shell.faces is {Length:>0}) scenery.Add(shell.name,new CoverMesh(shell));
+                    if (shell.faces is {Length:>0}) scenery.Add(shell.name,new CoverMesh(shell,scratch:scratch));
                     else shells.Add(shell.name,shell);
             }
             else Debug.LogWarning("Masonry survey missing. Shots will use building bounds.");

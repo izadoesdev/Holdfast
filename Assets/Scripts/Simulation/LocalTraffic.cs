@@ -49,7 +49,10 @@ namespace Siltline
         {
             Reset(traffic.Count,9);
             for (int i=traffic.Count-1;i>=0;i--)
-                Insert(i,traffic[i].At,traffic[i].Parked ? ParkedRange : Range);
+            {
+                var driver=traffic[i];
+                Insert(i,driver.At,driver.Parked ? ParkedRange : Range);
+            }
         }
 
         internal void BuildPairs(List<RoadUser> traffic)
@@ -69,12 +72,14 @@ namespace Siltline
 
         readonly List<RoadUser> requests=new(32);
 
-        internal void ReserveStreets(Routes roads,int tick)
+        internal bool ReserveStreets(Routes roads,int tick)
         {
             requests.Clear();
             roads.Streets.Clear();
+            bool active=false;
             foreach (var driver in roads.Traffic)
             {
+                active=active || driver.Moving || driver.YieldingTo!=null;
                 if (!driver.RequestStreet(roads,tick))
                 {
                     if (driver.OwnsStreet) roads.Streets.Add(driver);
@@ -85,12 +90,14 @@ namespace Siltline
                 requests.Insert(i,driver);
             }
             foreach (var driver in requests) driver.ReserveStreet(roads,tick);
+            return active;
         }
 
         internal void Meet(Routes roads,int tick)
         {
             var traffic=roads.Traffic;
-            ReserveStreets(roads,tick);
+            // Parked hulls still update street ownership, but have no pairs to resolve.
+            if (!ReserveStreets(roads,tick)) return;
             // For tiny convoys there are fewer pairs than grid insertions.
             bool indexed=traffic.Count>=8;
             if (indexed) BuildPairs(traffic);
@@ -107,7 +114,7 @@ namespace Siltline
                     // driver's row can contain the pair.
                     traffic[Mathf.Min(driver.TrafficIndex,index)].PairHead=-1;
             }
-            for (int i=0;i<traffic.Count;i++)
+            for (int i=0;i<traffic.Count-1;i++)
             {
                 var driver=traffic[i];
                 if (!indexed || driver.PairHead<0)
@@ -246,7 +253,9 @@ namespace Siltline
                 var axis=length>.001f ? (to-from)/length : Forward;
                 var start=from;
                 var previous=from;
-                for (int sample=0;sample<=Mathf.CeilToInt(length);sample++)
+                var lastPinch=from;
+                int samples=Mathf.CeilToInt(length);
+                for (int sample=0;sample<=samples;sample++)
                 {
                     float step=Mathf.Min(sample,length);
                     var p=from+axis*step;
@@ -260,7 +269,7 @@ namespace Siltline
                             found=true;
                         }
                         pinchLeg=street.Count;
-                        pinchEnd=new Routes.Strip(start,p,LaneWidth,.55f);
+                        lastPinch=p;
                         clear=distance+step+ExitRoom;
                     }
                     previous=p;
@@ -268,13 +277,14 @@ namespace Siltline
                 }
                 if (found)
                 {
+                    if (pinchLeg==street.Count) pinchEnd=new Routes.Strip(start,lastPinch,LaneWidth,.55f);
                     // A short order can end in the lane. Reserve clearance
                     // beyond the stop without adding a waypoint to the order.
                     if (index+1>=path.Count && distance+length<clear)
                         to+=axis*(clear-distance-length);
                     street.Add(new Routes.Strip(start,to,LaneWidth,.55f));
                 }
-                distance+=Vector2.Distance(from,to);
+                distance+=found ? Vector2.Distance(from,to) : length;
                 from=to;
                 if (found && distance>=clear) break;
             }
@@ -285,15 +295,14 @@ namespace Siltline
         internal void ReserveStreet(Routes roads,int tick)
         {
             RoadUser blocker=null;
-            var approach=new Routes.Strip(At,mouth,Routes.WreckSize(Chassis).y);
+            var half=Routes.WreckSize(Chassis);
+            var approach=new Routes.Strip(At,mouth,half.y);
             foreach (var other in roads.Traffic)
             {
-                if (other==this) continue;
+                if (other==this || blocker!=null && !other.Precedes(blocker)) continue;
                 if (other.OwnsStreet && OverlapsStreet(other) || InStreet(other) ||
                     approach.Touches(other.At,other.Facing,Routes.WreckSize(other.Chassis)))
-                {
-                    if (blocker==null || other.Precedes(blocker)) blocker=other;
-                }
+                    blocker=other;
             }
             if (blocker==null)
             {
@@ -305,7 +314,7 @@ namespace Siltline
             Behind=blocker;
             // Leave room for the winner to pull right out. Opposing drivers
             // must clear its exit before a reservation can be awarded.
-            float room=entrance-Routes.WreckSize(Chassis).x-ExitRoom-1;
+            float room=entrance-half.x-ExitRoom-1;
             Brake(room,0);
             if (Still>=100 && tick>=retry && Vector2.Dot(Forward,blocker.Forward)<-.5f &&
                 blocker.Moving && (blocker.OwnsStreet || blocker.Precedes(this)) &&
@@ -325,11 +334,21 @@ namespace Siltline
             if (Still>=200 && Still%100==0 && Vector2.Dot(Forward,Facing)>.8f &&
                 (vehicle!=null ? vehicle.Walking : truck.Moving))
             {
-                var back=At-Facing*Routes.WreckSize(Chassis).x;
-                if (CanReverse(roads,At,back))
+                var back=At-Facing*half.x;
+                bool clear=CanReverse(roads,At,back);
+                if (!clear && blocker is { Moving:true, OwnsStreet:false, ReverseStop:null, YieldingTo:null } &&
+                    blocker.Precedes(this) && blocker.InStreet(this))
+                {
+                    // Clear a competing request before it is granted. A queued driver
+                    // behind us can force a stop even when the hulls would fit.
+                    back=At-Facing*(half.x*.5f);
+                    clear=!blocker.StreetBlocks(back,Facing,half) && CanReverse(roads,At,back) && RearLaneFree(roads,back);
+                }
+                if (clear)
                 {
                     if (vehicle!=null) vehicle.BackOut(back);
                     else truck.BackOut(back);
+                    Debug.Assert(ReverseStop==back && (vehicle!=null ? vehicle.RoadTarget : truck.RoadTarget)==back);
                     return;
                 }
             }
@@ -338,6 +357,14 @@ namespace Siltline
             var avoid=Still>=300 ? mouth : blocker.At;
             if (vehicle!=null) vehicle.PassVehicle(roads,avoid,blocker.Facing,tick);
             else truck.PassVehicle(roads,avoid,blocker.Facing);
+        }
+
+        bool RearLaneFree(Routes roads,Vector2 back)
+        {
+            var lane=new Routes.Strip(At,back-Facing*ExitRoom,LaneWidth+HalfWidth);
+            foreach (var other in roads.Traffic)
+                if (other!=this && lane.Touches(other.At,other.Facing,Routes.WreckSize(other.Chassis))) return false;
+            return true;
         }
     }
 

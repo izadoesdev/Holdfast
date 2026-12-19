@@ -10,25 +10,50 @@ namespace Siltline
         internal const float TopHalf=1.17f, LipHalf=1.46f, LipRise=.2f;
         internal const float CrestOuter=LipHalf-.04f, Spill=.45f, JoinRadius=.501f, StepWidth=.57f;
         internal const float CutReach=3.25f;
+        internal const int ChunkCuts=10;
 
         internal class Line
         {
-            internal readonly List<Vector2> Points=new(), Openings=new();
+            readonly List<(Vector2 at,(Vector2 floor,Vector2 bank) joint)> points=new();
+            internal readonly List<Vector2> Openings=new();
             internal Vector2 Mid;
             internal float Reach;
             internal uint Seed;
             internal int Front;
             internal bool Ring;
-            internal bool Closed => Points.Count>1 && Points[0]==Points[^1];
+            internal int Count => points.Count;
+            internal Vector2 this[int i] => points[i].at;
+            internal (Vector2 floor,Vector2 bank) Joint(int i) => points[i].joint;
+            internal bool Closed { get; private set; }
+
+            internal static T Continuation<T>(List<T> lines,Vector2 a) where T:Line
+            {
+                foreach (var line in lines)
+                    if (!line.Closed && (line[^1]-a).sqrMagnitude<1e-4f) return line;
+                return null;
+            }
 
             internal void Begin(Battlefield field,Vector2 a,Vector2 b)
             {
                 Seed=Hash(a);
-                Points.Add(a);
+                points.Add((a,default));
                 // Sandbags go on the side that faces the other side's main FOB.
                 var mid = (a+b)*.5f;
                 var enemy = (mid-field.Yard).sqrMagnitude < (mid-field.Opposite).sqrMagnitude ? field.Opposite : field.Yard;
                 Front = Vector2.Dot(Vector2.Perpendicular(b-a),enemy-mid) >= 0 ? 1 : -1;
+            }
+
+            // Only the old tip gains a neighbour. On closure the two ends may
+            // be within the join tolerance without being bit-for-bit identical.
+            internal void Append(Vector2 b)
+            {
+                int tip=Count-1;
+                points.Add((b,default));
+                if (tip>0) points[tip]=(this[tip],Mitre(this,tip));
+                Closed=this[0]==b;
+                if (!Closed) return;
+                points[0]=(this[0],Mitre(this,0));
+                points[tip+1]=(b,Mitre(this,tip+1));
             }
 
             // Record the area tested by this cut, even before its first
@@ -65,13 +90,13 @@ namespace Siltline
         {
             internal Line Run;
             internal int Index;
-            internal Vector2 A => Run.Points[Index];
-            internal Vector2 B => Run.Points[Index+1];
+            internal Vector2 A => Run[Index];
+            internal Vector2 B => Run[Index+1];
             internal Vector2 Mid => (A+B)*.5f;
             internal float Reach;
-            internal readonly List<Sack> Bags=new(6);
+            internal readonly List<Sack> Bags=new();
             internal bool Pending;
-            internal readonly List<int> Cells=new(8);
+            internal readonly List<int> Cells=new();
             internal (Structure building,float top,int bag,Cut bank)[] Wall;
 
             internal bool Unchanged(List<Sack> next)
@@ -90,7 +115,7 @@ namespace Siltline
 
         internal sealed class Batch
         {
-            internal readonly List<Cut> Cuts=new(10);
+            internal readonly List<Cut> Cuts=new(ChunkCuts);
             internal Vector2 Low,High;
             internal bool Near(Vector2 a,Vector2 b) =>
                 Low.x<=b.x && Low.y<=b.y && High.x>=a.x && High.y>=a.y;
@@ -142,6 +167,7 @@ namespace Siltline
         internal void Connect(TrenchHub hub)
         {
             if (hub.Plan.Type==Works.Outpost) return;
+            if (!hub.HasLanding) { Flush(); return; }
             int before=steps.Count;
             var pad=Vector2.one*(hub.Plan.Radius+4);
             foreach (var batch in Batches)
@@ -159,19 +185,17 @@ namespace Siltline
         internal void Add(Vector2 a,Vector2 b,bool deferBanks=false)
         {
             if ((b-a).sqrMagnitude<1e-6f) return;
-            Line run=null;
-            foreach (var line in lines)
-                if (!line.Closed && (line.Points[^1]-a).sqrMagnitude<1e-4f) { run=line; break; }
+            var run=Line.Continuation(lines,a);
             if (run==null)
             {
                 run=new Line();
                 run.Begin(map,a,b);
                 lines.Add(run);
             }
-            a=run.Points[^1];
+            a=run[^1];
             if ((b-a).sqrMagnitude<1e-6f) return;
-            int index=run.Points.Count-1;
-            run.Points.Add(b);
+            int index=run.Count-1;
+            run.Append(b);
             int before=steps.Count;
             if (run.Closed && index+1==Skirmish.PostRingSides)
                 foreach (var hub in map.TrenchHubs)
@@ -186,26 +210,13 @@ namespace Siltline
                 }
             var low=Vector2.Min(a,b);
             var high=Vector2.Max(a,b);
-            foreach (var batch in Batches)
-            {
-                if (!batch.Near(low,high)) continue;
-                foreach (var cut in batch.Cuts)
-                {
-                    var other=cut.Run;
-                    if (other==run) continue;
-                    if (index==0) Join(run,a,other,cut.A,cut.B);
-                    Join(run,b,other,cut.A,cut.B);
-                    if (cut.Index==0) Join(other,cut.A,run,a,b);
-                    if (cut.Index==other.Points.Count-2) Join(other,cut.B,run,a,b);
-                }
-            }
             var added=new Cut { Run=run,Index=index,Reach=(b-a).magnitude*.5f+JoinRadius };
-            if (Batches.Count==0 || Batches[^1].Cuts.Count==10 || Batches[^1].Cuts[^1].Run!=run)
+            if (Batches.Count==0 || Batches[^1].Cuts.Count==ChunkCuts || Batches[^1].Cuts[^1].Run!=run)
                 Batches.Add(new Batch { Low=low,High=high });
             Batches[^1].Cuts.Add(added);
             Batches[^1].Include(added);
+            Refresh(a,b,added);
             foreach (var hub in map.TrenchHubs) Connect(hub,added);
-            Refresh(a,b,run.Ring ? run : null);
             RefreshSteps(before);
             if (!deferBanks) Flush();
         }
@@ -222,17 +233,29 @@ namespace Siltline
             pending.Clear();
         }
 
-        void Refresh(Vector2 a,Vector2 b,Line ring=null)
+        void Refresh(Vector2 a,Vector2 b,Cut added=null)
         {
             var low=Vector2.Min(a,b);
             var high=Vector2.Max(a,b);
+            var run=added?.Run;
+            var ring=run!=null && run.Ring ? run : null;
             foreach (var batch in Batches)
             {
                 if (batch.Cuts[0].Run!=ring && !batch.Near(low,high)) continue;
                 foreach (var cut in batch.Cuts)
                 {
-                    if (cut.Run!=ring && Battlefield.DistanceToLine(cut.Mid,a,b)>cut.Reach) continue;
-                    if (cut.Pending) continue;
+                    // A deferred cut can gain another opening before its survey.
+                    var other=cut.Run;
+                    if (added!=null && other!=run)
+                    {
+                        var start=cut.A;
+                        var end=cut.B;
+                        if (added.Index==0) Join(run,a,other,start,end);
+                        Join(run,b,other,start,end);
+                        if (cut.Index==0) Join(other,start,run,a,b);
+                        if (cut.Index==other.Count-2) Join(other,end,run,a,b);
+                    }
+                    if (cut.Pending || other!=ring && Battlefield.DistanceToLine(cut.Mid,a,b)>cut.Reach) continue;
                     cut.Pending=true;
                     pending.Add((batch,cut));
                 }
@@ -248,8 +271,8 @@ namespace Siltline
             float length=(b-a).magnitude;
             var dir=(b-a)/length;
             var left=Vector2.Perpendicular(dir);
-            var start=Joint(run,i).bank;
-            var end=Joint(run,i+1).bank;
+            var start=run.Joint(i).bank;
+            var end=run.Joint(i+1).bank;
             if (start==default) start=left;
             if (end==default) end=left;
             run.Mid=cut.Mid;
@@ -314,11 +337,9 @@ namespace Siltline
 
         // The boards can keep their mitre after the wider lip runs out of room.
         internal const float WallInset = .06f;
-        internal static (Vector2 floor,Vector2 bank) Joint(Line run, int j)
+        static (Vector2 floor,Vector2 bank) Mitre(Line points,int j)
         {
-            var points = run.Points;
             int last = points.Count-1;
-            if ((j == 0 || j == last) && !run.Closed) return default;
             var back = points[j]-points[j == 0 ? last-1 : j-1];
             var next = points[j == last ? 1 : j+1]-points[j];
             var u = back.normalized;

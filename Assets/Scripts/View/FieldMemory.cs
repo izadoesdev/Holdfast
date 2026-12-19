@@ -17,6 +17,7 @@ namespace Siltline
         const int Bin=4;
         readonly int Columns, Rows;
         readonly int[] firstPath;
+        int pastureCount;
         readonly Vector2[] wraps=new Vector2[Wrappers];
         int wrapNext,trackCuts,trackRevision;
         float trackTime,nextWeather,trackLight;
@@ -179,13 +180,13 @@ namespace Siltline
             {
                 if (patch.Printed>0) return;
                 if (patch.Cell!=0) RetirePath(slot);
-                patch.Pasture=snow==null && !map.OnRoad(p) && map.Shore(p)>=3 && Intact(p);
+                patch.Pasture=!map.OnRoad(p) && Intact(p);
                 if (patch.Pasture)
                 {
                     ref int head=ref firstPath[PathBin(cell)];
                     patch.Next=head;
                     head=slot+1;
-                    landscape.Traffic=this;
+                    if (++pastureCount==1) landscape.Traffic=this;
                 }
             }
             var direction=patch.Pasture && travel.sqrMagnitude>1e-8f ? travel : along;
@@ -207,6 +208,8 @@ namespace Siltline
                 ref int link=ref firstPath[PathBin(patch.Cell)];
                 while (link!=slot+1) link=ref paths[link-1].Next;
                 link=patch.Next;
+                // Road prints still weather, but no tuft needs to search empty bins.
+                if (--pastureCount==0) landscape.Traffic=null;
             }
             patch=default;
         }
@@ -250,8 +253,7 @@ namespace Siltline
         }
 
         bool Uncut(Vector2 p) => map.CutWeight(p)<.08f;
-        bool Intact(Vector2 p) => map.Routes.Free(p,Travel.Foot) && !map.Sheltered(p) &&
-            Uncut(p) && !map.Bridge(p) && map.Shore(p)>.08f;
+        bool Intact(Vector2 p) => map.Routes.Free(p,Travel.Foot) && !map.Sheltered(p) && Uncut(p);
 
         // An excavation running parallel to a lane can take just one shoulder.
         const float Taper=.68f;
@@ -353,7 +355,7 @@ namespace Siltline
                 }
                 int offset=Count*4+PatchSize*i;
                 hasPaths|=strength>0;
-                bool road=map.OnRoad(p);
+                bool road=!patch.Pasture && map.OnRoad(p);
                 byte alpha=patch.Opacity(strength,road);
                 if (alpha==patch.Printed && (!patch.Pasture || trackTint[offset].r==earth.r)) continue;
                 first=Mathf.Min(first,i);
@@ -363,9 +365,7 @@ namespace Siltline
                     Crease(offset,p,along,side);
                     geometry=true;
                 }
-                bool wet=map.Shore(p)<3;
-                var tint=patch.Pasture ? earth : wet ? new Color32(21,21,17,0) :
-                    road ? new Color32(41,34,26,0) : new Color32(62,44,24,0);
+                var tint=patch.Pasture ? earth : road ? new Color32(41,34,26,0) : new Color32(62,44,24,0);
                 tint.a=alpha;
                 // Keep the grass texture through the transparent shoulders.
                 // Neighbouring ends overlap in soil colour along the lane.
@@ -378,7 +378,7 @@ namespace Siltline
                 patch.Printed=alpha;
                 if (strength==0) RetirePath(i);
             }
-            if (!hasPaths) landscape.Traffic=null;
+            Debug.Assert(pastureCount>=0 && (hasPaths || pastureCount==0));
             if (end>first) Publish(Count*4+first*PatchSize,(end-first)*PatchSize,geometry);
         }
 
@@ -394,14 +394,18 @@ namespace Siltline
         void Crease(int offset,Vector2 p,Vector2 along,Vector2 side)
         {
             var middle=Grass(p,.011f);
+            var left=Grass(p+side,.007f);
+            var right=Grass(p-side,.007f);
+            var front=Grass(p+along,.007f);
+            var back=Grass(p-along,.007f);
             for (int i=0;i<4;i++)
             {
                 var forward=i<2 ? along : -along;
                 var edge=(i&1)==0 ? side : -side;
                 imprints[offset++]=middle;
-                imprints[offset++]=Grass(p+forward,.007f);
+                imprints[offset++]=i<2 ? front : back;
                 imprints[offset++]=Grass(p+forward+edge*Taper,.007f);
-                imprints[offset++]=Grass(p+edge,.007f);
+                imprints[offset++]=(i&1)==0 ? left : right;
             }
         }
 

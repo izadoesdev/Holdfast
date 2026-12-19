@@ -33,8 +33,6 @@ namespace Siltline
             Role.Hauler when this!=FieldBus => "Branik Flatbed",
             _ => Name
         };
-        // A delivered report describes the opposing vehicle, even after
-        // the contact has left sight. The two sides share the order rules.
         internal string RivalName => Family switch
         {
             Role.Warden => "Zubr carrier",
@@ -104,6 +102,7 @@ namespace Siltline
         internal int PackTicks => (Family switch { Role.Branik=>4, Role.Badger=>7, Role.Katyusha=>10, _=>8 })*Production.TicksPerSecond;
         internal int BlastCapacity => Family==Role.Tank ? PersonalStores/2 : 0;
         public float Speed { get; private set; }
+        internal (VehicleSpec union,VehicleSpec frontier,VehicleSpec free) Vehicles { get; private set; }
         public readonly Travel Travel;
         public bool Human => Travel == Travel.Foot;
         internal bool CanCapture => this!=Runner && Family is Role.Line or Role.Guard or Role.AntiArmor or Role.Sniper;
@@ -125,7 +124,7 @@ namespace Siltline
         internal bool MountedGun => Family is Role.Warden or Role.AFV;
         internal bool ArmoredSupply => Cargo>0 && DirectArmor;
         // The primary weapon before taking a post. Shared chassis variants have the same reach.
-        internal float DirectRange => DirectArmor ? VehicleLibrary.For(this,Faction.Union).Gun.Range :
+        internal float DirectRange => DirectArmor ? Vehicles.union.Gun.Range :
             Family==Role.AntiArmor ? Person.AntiArmorRange : Person.RangeAgainstInfantry(Family);
         public static int Durability(Role role) => VehicleLibrary.Durability(role);
         public float Eye => Human ? 1.59f : 2.24f;
@@ -187,10 +186,13 @@ namespace Siltline
         internal static readonly Profile Runner=new("Runner","Outpost supplies and reports",Travel.Foot,1,40,3.15f)
             { Family=Role.Line, Model="Line" };
         internal static readonly Profile[] SharedOrders, Batteries;
-        internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus, Runner }.ToArray();
+        internal static readonly Profile[] Orders=new Profile[Roster.Length+2];
 
         static Profile()
         {
+            Roster.CopyTo(Orders,0);
+            Orders[Roster.Length]=FieldBus;
+            Orders[Roster.Length+1]=Runner;
             for (int i=0;i<Orders.Length;i++)
             {
                 var profile=Orders[i];
@@ -203,16 +205,25 @@ namespace Siltline
                         Role.Badger=>"IFV", Role.Sokol or Role.Branik or Role.Katyusha=>"Hauler", _=>profile.Family.ToString()
                     };
                 }
-                if (profile!=Runner && (profile.Human || Armored(profile.Family) || Battery(profile.Family)))
-                    profile.PersonalStores=Person.StartingStores(profile.Family);
-                profile.RivalModel="Rival"+profile.Model;
-                profile.FreeModel="Free"+profile.Model;
-                if (Battery(profile.Family))
+                bool battery=Battery(profile.Family);
+                if (battery)
                     profile.RivalModel=profile.FreeModel=profile.Family switch
                     {
                         Role.Sokol or Role.Katyusha=>"RivalHauler", Role.Branik=>"FreeHauler", _=>profile.Model
                     };
-                if (!profile.Human) profile.Speed=VehicleLibrary.For(profile,Faction.Union).Speed;
+                else
+                {
+                    profile.RivalModel="Rival"+profile.Model;
+                    profile.FreeModel="Free"+profile.Model;
+                }
+                // Starting stores for armour read the gun on the resolved chassis.
+                if (!profile.Human)
+                {
+                    profile.Vehicles=VehicleLibrary.Variants(profile);
+                    profile.Speed=profile.Vehicles.union.Speed;
+                }
+                if (profile!=Runner && (profile.Human || Armored(profile.Family) || battery))
+                    profile.PersonalStores=Person.StartingStores(profile.Family);
             }
             Batteries=System.Array.FindAll(Roster,p=>Battery(p.Family));
             SharedOrders=System.Array.FindAll(Roster,p=>!Battery(p.Family));
@@ -238,10 +249,10 @@ namespace Siltline
         public readonly float Scale;
         public readonly int Slots;
         internal readonly int StockGoal;
-        public float Radius => Line ? Width*.5f : .5f*Mathf.Sqrt(Width*Width+Depth*Depth);
-        // The yard a site claims round it: capture, regrouping and resupply keep
-        // the reach they had before the buildings were made compact.
-        public float Yard => Radius/Scale;
+        public float Radius { get; }
+        // Capture, regrouping and resupply use the unscaled footprint.
+        public float Yard { get; }
+        readonly string freeModel;
         public bool Placeable => Type != Works.Fortify;
         public bool ProvidesCare => Type is Works.ForwardBase or Works.Clinic or Works.Outpost;
         public bool Adaptable => Type is Works.Clinic or Works.Depot or Works.Relay or Works.Bunkhouse;
@@ -259,6 +270,7 @@ namespace Siltline
             Type = type;
             Name = name;
             Model = model;
+            if (model is "Command" or "Clinic" or "Depot" or "Bunkhouse" or "Relay") freeModel="Free"+model;
             Description = description;
             if (Adaptable) ConversionLabel="Fit out "+Service;
             Defence = defence;
@@ -269,24 +281,27 @@ namespace Siltline
             Width = width*scale;
             Depth = depth*scale;
             Line = line;
+            Radius=Line ? Width*.5f : .5f*Mathf.Sqrt(Width*Width+Depth*Depth);
+            Yard=Radius/Scale;
             Slots = slots;
             StockGoal = stockGoal;
         }
 
         public static Blueprint Of(Works type) => Catalog[(int)type];
 
-        internal static string ModelFor(string name,Faction faction) =>
-            faction==Faction.FreeTowns && name is ("Command" or "Clinic" or "Depot" or "Bunkhouse" or "Relay") ? "Free"+name : name;
-
-        // The ground scale of a model, shared by every blueprint that uses it.
-        public static float ModelScale(string model)
+        static readonly Dictionary<string,Blueprint> models;
+        static Blueprint()
         {
-            foreach (var plan in Catalog) if (plan.Model == model) return plan.Scale;
-            return 1;
+            models=new(Catalog.Length,System.StringComparer.Ordinal);
+            foreach (var plan in Catalog) models.TryAdd(plan.Model,plan);
         }
 
-        // Service buildings go up only inside a base area;
-        // forward bases, outposts and field defences wherever our people are.
+        internal static string ModelFor(string name,Faction faction) =>
+            faction==Faction.FreeTowns && name!=null && models.TryGetValue(name,out var plan) ? plan.freeModel ?? name : name;
+
+        public static float ModelScale(string model) =>
+            model!=null && models.TryGetValue(model,out var plan) ? plan.Scale : 1;
+
         public bool NeedsBase => !Line && !Defence && Type != Works.ForwardBase;
 
         internal float RequiredWork(float length) => Line ? Work*Mathf.Max(1,length) : Work;

@@ -17,7 +17,6 @@ namespace Siltline
         // 0.68 m from the line, ground level again at about 1.16 m, and a spoil
         // lip about 0.2 m high around 1.42 m out.
         const float Depth = 1.23f, FloorHalf = .66f;
-        const int ChunkCuts = 10;
         internal const float LandingHalfWidth = StepWidth;
 
         enum Revetment { Planks, Sheet, Wattle, Earth }
@@ -26,6 +25,7 @@ namespace Siltline
         {
             public readonly Mesh Mesh;
             public readonly List<Vector2> BagPositions = new(32);
+            public readonly List<Vector2> Rims = new(ChunkCuts*16);
             public bool Dirty;
             public readonly int First;
             public int End;
@@ -59,9 +59,11 @@ namespace Siltline
             {
                 for (int i=First;i<End;i++)
                 {
-                    var a=run.Points[i];
-                    var b=run.Points[i+1];
-                    if (!Overlaps(a,a,0) || !Overlaps(b,b,0) || Reach<run.Cuts[i].reach ||
+                    var a=run[i];
+                    var b=run[i+1];
+                    var cut=run.Cuts[i];
+                    if (!Overlaps(a,a,0) || !Overlaps(b,b,0) || Reach<cut.reach ||
+                        cut.first>cut.end || cut.end>Rims.Count ||
                         (run.Ring && Reach<RingReach(a,b))) return false;
                 }
                 return true;
@@ -70,12 +72,12 @@ namespace Siltline
 
         sealed class Run : Line
         {
-            public readonly List<(int bay,float reach,List<Vector2> rims)> Cuts = new();
+            public readonly List<(int bay,float reach,int first,int end)> Cuts = new();
             public readonly List<Chunk> Chunks = new();
             // Where the last cut begins in its mesh, before the end cap and steps.
             public (int cut,int vertices,int indices,int bags) Tail;
             public readonly List<(int chunk,Vector2 foot,Vector2 sill,Structure gun)> Steps = new();
-            public int Waiting;
+            public int Order;
         }
 
         readonly Battlefield field;
@@ -117,38 +119,32 @@ namespace Siltline
         public void Add(Vector2 a, Vector2 b)
         {
             if ((b-a).sqrMagnitude < 1e-6f) return;
-            Run run = null;
-            foreach (var r in runs)
-                if (!r.Closed && (r.Points[^1]-a).sqrMagnitude < 1e-4f) { run = r; break; }
+            var run=Line.Continuation(runs,a);
             if (run == null)
             {
-                run=new Run();
+                run=new Run { Order=runs.Count };
                 run.Begin(field,a,b);
                 runs.Add(run);
             }
             // Use the same seam for the clearance checks and the built mesh.
-            a=run.Points[^1];
+            a=run[^1];
             if ((b-a).sqrMagnitude < 1e-6f) return;
-            int cut = run.Points.Count-1;
+            int cut = run.Count-1;
             var heading = b-a;
             int bay = 0;
             if (cut > 0)
             {
-                var before = run.Points[cut]-run.Points[cut-1];
+                var before = run[cut]-run[cut-1];
                 bay = run.Cuts[cut-1].bay+(Vector2.Angle(before,heading) > 12 ? 1 : 0);
             }
-            run.Points.Add(b);
-            run.Cuts.Add((bay,0,new List<Vector2>(8)));
+            run.Append(b);
+            run.Cuts.Add((bay,0,0,0));
             int chunk = cut/ChunkCuts;
             if (run.Chunks.Count <= chunk)
             {
                 var mesh = new Mesh { name = "Trench works" };
                 mesh.MarkDynamic();
-                var body = new GameObject("Trench works",typeof(MeshFilter),typeof(MeshRenderer));
-                body.transform.SetParent(parent,false);
-                body.GetComponent<MeshFilter>().sharedMesh = mesh;
-                var renderer = body.GetComponent<MeshRenderer>();
-                renderer.sharedMaterial = material;
+                var renderer=FieldView.AttachMesh(parent,mesh,material,"Trench works");
                 renderer.shadowCastingMode = ShadowCastingMode.On;
                 run.Chunks.Add(new Chunk(mesh,cut,a));
             }
@@ -176,7 +172,7 @@ namespace Siltline
                         {
                             var part=run.Chunks[c];
                             for (int i=part.First;i<part.End;i++)
-                                part.Reach=Mathf.Max(part.Reach,RingReach(run.Points[i],run.Points[i+1]));
+                                part.Reach=Mathf.Max(part.Reach,RingReach(run[i],run[i+1]));
                             Mark(run,c);
                         }
                         break;
@@ -200,8 +196,8 @@ namespace Siltline
                     for (int i=part.First;i<part.End;i++)
                     {
                         if (other==run && i>=cut-1) break;
-                        var p=other.Points[i];
-                        var q=other.Points[i+1];
+                        var p=other[i];
+                        var q=other[i+1];
                         if (other!=run)
                         {
                             if (cut==0) Join(run,a,other,p,q);
@@ -213,8 +209,8 @@ namespace Siltline
                     }
                 }
                 if (other==run || !overlaps) continue;
-                Join(other,other.Points[0],run,a,b);
-                Join(other,other.Points[^1],run,a,b);
+                Join(other,other[0],run,a,b);
+                Join(other,other[^1],run,a,b);
             }
             for (int i=0;i<knownHubs;i++) Connect(field.TrenchHubs[i],run,cut);
         }
@@ -223,11 +219,12 @@ namespace Siltline
 
         void RefreshBank(Run run,int i,Vector2 a,Vector2 b,float width)
         {
-            var (_,reach,edges)=run.Cuts[i];
-            if (Battlefield.DistanceToLine((run.Points[i]+run.Points[i+1])*.5f,a,b)>reach) return;
-            foreach (var rim in edges)
+            var (_,reach,first,end)=run.Cuts[i];
+            if (first==end || Battlefield.DistanceToLine((run[i]+run[i+1])*.5f,a,b)>reach) return;
+            var edges=run.Chunks[i/ChunkCuts].Rims;
+            for (int j=first;j<end;j++)
             {
-                if (!Undercut(rim,a,b,width)) continue;
+                if (!Undercut(edges[j],a,b,width)) continue;
                 if (i<run.Tail.cut) run.Tail=default;
                 Mark(run,i/ChunkCuts);
                 return;
@@ -250,12 +247,14 @@ namespace Siltline
             run.Openings.Add(at);
             foreach (var part in run.Chunks)
             {
-                if (!part.Overlaps(at,at,part.Reach)) continue;
+                if (part.Dirty || !part.Overlaps(at,at,part.Reach)) continue;
                 for (int i=part.First;i<part.End;i++)
                 {
                     float reach = run.Cuts[i].reach;
-                    var mid = (run.Points[i]+run.Points[i+1])*.5f;
-                    if ((at-mid).sqrMagnitude < reach*reach) Mark(run,i/ChunkCuts);
+                    var mid = (run[i]+run[i+1])*.5f;
+                    if ((at-mid).sqrMagnitude>=reach*reach) continue;
+                    Mark(run,i/ChunkCuts);
+                    break;
                 }
             }
         }
@@ -276,12 +275,12 @@ namespace Siltline
 
             void TryCut(int i)
             {
-                var a=run.Points[i];
+                var a=run[i];
                 if ((hub.Center-a).sqrMagnitude>reach*reach) return;
                 for (int face=0;face<hub.Faces;face++)
                 {
                     var port=hub.Port(face);
-                    if (Battlefield.DistanceToLine(port,a,run.Points[i+1])>JoinRadius || !landings.Add((port,hub.Sill(face)))) continue;
+                    if (Battlefield.DistanceToLine(port,a,run[i+1])>JoinRadius || !landings.Add((port,hub.Sill(face)))) continue;
                     AddSteps(run,i/ChunkCuts,port,hub.Sill(face),hub.Entrance);
                 }
             }
@@ -307,11 +306,14 @@ namespace Siltline
             var part=run.Chunks[chunk];
             if (part.Dirty) return;
             part.Dirty = true;
-            ++run.Waiting;
-            ++waiting;
+            // Preserve run/chunk order for ties regardless of which bank changed first.
+            int i=dirty.Count;
+            while (i>0 && (dirty[i-1].run.Order>run.Order ||
+                dirty[i-1].run==run && dirty[i-1].chunk>chunk)) --i;
+            dirty.Insert(i,(run,chunk));
         }
 
-        int waiting;
+        readonly List<(Run run,int chunk)> dirty=new();
         readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
         // What one frame may spend rebuilding trench meshes. At least one goes each frame.
         const double FrameMs = .6;
@@ -326,34 +328,32 @@ namespace Siltline
                 var hub=field.TrenchHubs[knownHubs++];
                 foreach (var run in runs) Connect(hub,run);
             }
-            if (waiting == 0) return;
+            if (dirty.Count==0) return;
+            if (!camera)
+            {
+                foreach (var (run,chunk) in dirty) Build(run,chunk);
+                dirty.Clear();
+                return;
+            }
             clock.Restart();
-            var eye = camera != null ? camera.transform.position.Ground() : Vector2.zero;
+            var eye=camera.transform.position.Ground();
             do
             {
-                Run nearest = null;
-                int chunk = 0;
+                int nearest=0;
                 float best = float.MaxValue;
-                foreach (var run in runs)
+                for (int i=0;i<dirty.Count;i++)
                 {
-                    if (run.Waiting == 0) continue;
-                    for (int c = 0; c < run.Chunks.Count; ++c)
-                    {
-                        var part=run.Chunks[c];
-                        if (!part.Dirty) continue;
-                        float d = camera == null ? 0 : (run.Points[part.First]-eye).sqrMagnitude;
-                        if (d >= best) continue;
-                        best = d;
-                        nearest = run;
-                        chunk = c;
-                    }
+                    var (run,chunk)=dirty[i];
+                    float d=(run[run.Chunks[chunk].First]-eye).sqrMagnitude;
+                    if (d>=best) continue;
+                    best=d;
+                    nearest=i;
                 }
-                nearest.Chunks[chunk].Dirty = false;
-                --nearest.Waiting;
-                --waiting;
-                Build(nearest,chunk);
+                var next=dirty[nearest];
+                dirty.RemoveAt(nearest);
+                Build(next.run,next.chunk);
             }
-            while (waiting > 0 && (camera == null || clock.Elapsed.TotalMilliseconds < FrameMs));
+            while (dirty.Count>0 && clock.Elapsed.TotalMilliseconds<FrameMs);
         }
 
         static Revetment Style(uint seed, int bay)
@@ -388,10 +388,13 @@ namespace Siltline
             return (Color32)(c*shade);
         }
 
+        Mesh buffered;
+
         void Build(Run run, int chunk)
         {
-            int cuts = run.Points.Count-1;
+            int cuts = run.Count-1;
             var part=run.Chunks[chunk];
+            part.Dirty=false;
             int from = part.First, to = part.End;
             Debug.Assert(from==chunk*ChunkCuts && to==Mathf.Min(cuts,from+ChunkCuts));
             var mesh = part.Mesh;
@@ -401,11 +404,15 @@ namespace Siltline
             int kept = 0;
             if (open && tail.cut > from && tail.cut < to)
             {
-                mesh.GetVertices(positions);
-                mesh.GetNormals(normals);
-                mesh.GetColors(colors);
-                mesh.GetUVs(0,grains);
-                mesh.GetTriangles(triangles,0);
+                // Consecutive metres usually extend the mesh still in these lists.
+                if (buffered!=mesh)
+                {
+                    mesh.GetVertices(positions);
+                    mesh.GetNormals(normals);
+                    mesh.GetColors(colors);
+                    mesh.GetUVs(0,grains);
+                    mesh.GetTriangles(triangles,0);
+                }
                 int trim = positions.Count-tail.vertices;
                 positions.RemoveRange(tail.vertices,trim);
                 normals.RemoveRange(tail.vertices,trim);
@@ -419,6 +426,9 @@ namespace Siltline
             {
                 positions.Clear(); normals.Clear(); colors.Clear(); grains.Clear(); triangles.Clear();
             }
+            rims=part.Rims;
+            int firstRim=from==part.First ? 0 : run.Cuts[from].first;
+            rims.RemoveRange(firstRim,rims.Count-firstRim);
             // A new junction can remove part of a parapet. Retire the old
             // contacts together with the mesh, including its upper course.
             laying=part.BagPositions;
@@ -431,11 +441,11 @@ namespace Siltline
             }
             laying.RemoveRange(kept,laying.Count-kept);
             seed = run.Seed;
-            var start = Joint(run,from);
+            var start = run.Joint(from);
             for (int i = from; i < to; ++i)
             {
                 if (i == cuts-1) run.Tail = open ? (i,positions.Count,triangles.Count,laying.Count) : default;
-                var end = Joint(run,i+1);
+                var end = run.Joint(i+1);
                 Segment(run,i,cuts,start,end);
                 // Prefix cuts can survive a tail rebuild, so never shrink their reach.
                 part.Reach=Mathf.Max(part.Reach,run.Reach);
@@ -445,6 +455,7 @@ namespace Siltline
             foreach (var step in run.Steps)
                 if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring,step.gun);
             Upload(mesh);
+            buffered=mesh;
         }
 
         void Upload(Mesh mesh)
@@ -461,8 +472,6 @@ namespace Siltline
 
         void Surroundings(Run run,int cut,float radius)
         {
-            rims=run.Cuts[cut].rims;
-            rims.Clear();
             nearby.Clear();
             run.Reach=radius+CrestOuter;
             foreach (var other in runs)
@@ -473,8 +482,8 @@ namespace Siltline
                     for (int i=part.First;i<part.End;i++)
                     {
                         if (other==run && i==cut) continue;
-                        var a=other.Points[i];
-                        var b=other.Points[i+1];
+                        var a=other[i];
+                        var b=other[i+1];
                         if (Battlefield.DistanceToLine(run.Mid,a,b)<=run.Reach) nearby.Add((a,b,CrestOuter));
                     }
                 }
@@ -503,8 +512,9 @@ namespace Siltline
         // One dug metre: floor, walls and banks, including the rounded end of the cut.
         void Segment(Run run, int i, int cuts, (Vector2 floor,Vector2 bank) entry, (Vector2 floor,Vector2 bank) exit)
         {
-            var a = run.Points[i];
-            var b = run.Points[i+1];
+            int firstRim=rims.Count;
+            var a = run[i];
+            var b = run[i+1];
             float length = (b-a).magnitude;
             var dir = (b-a)/length;
             var left = Vector2.Perpendicular(dir);
@@ -514,7 +524,7 @@ namespace Siltline
             Surroundings(run,i,length*.5f+(LipHalf+Spill)*Mathf.Max(start.magnitude,end.magnitude));
             if (entry.bank==default && (i>0 || run.Closed))
             {
-                var incoming = (a-run.Points[i == 0 ? cuts-1 : i-1]).normalized;
+                var incoming = (a-run[i == 0 ? cuts-1 : i-1]).normalized;
                 float outside = Mathf.Sign(Vector2.Dot(incoming,left));
                 RoundBank(a,Vector2.Perpendicular(incoming)*outside,(incoming-dir).normalized,left*outside);
             }
@@ -587,7 +597,7 @@ namespace Siltline
                 if (i == 0 && !run.Open(a,.6f)) RoundBank(a,left,-dir,-left);
                 if (i == cuts-1 && !run.Open(b,.6f)) RoundBank(b,-left,dir,left);
             }
-            run.Cuts[i] = (bay,run.Reach,rims);
+            run.Cuts[i]=(bay,run.Reach,firstRim,rims.Count);
         }
 
         // The narrowing cut admits much less sky at the foot. Shade the actual

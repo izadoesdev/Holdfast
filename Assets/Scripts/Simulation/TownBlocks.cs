@@ -7,6 +7,8 @@ namespace Siltline
     {
         internal const int BlockCount=4;
         readonly Vector2[][] blocks=new Vector2[BlockCount][];
+        readonly (Vector2 low,Vector2 high)[] bounds=new (Vector2,Vector2)[BlockCount];
+        readonly (int first,int last)[] lots=new (int,int)[BlockCount];
         readonly Vector2[] posts=new Vector2[BlockCount], outerPosts=new Vector2[BlockCount];
         readonly string[] names=new string[BlockCount];
 
@@ -15,7 +17,9 @@ namespace Siltline
 
         // Each outline starts at the junction and shares its first and last
         // street with the adjacent blocks. Only the outer lots bound a pickup.
-        internal (int first,int last) OuterLots(int index)
+        internal (int first,int last) OuterLots(int index) => lots[index];
+
+        (int first,int last) FindOuterLots(int index)
         {
             var path=blocks[index];
             var previous=blocks[(index+BlockCount-1)%BlockCount];
@@ -135,6 +139,8 @@ namespace Siltline
             if ((at-Center).sqrMagnitude>SearchRadius*SearchRadius) return -1;
             for (int i=0;i<BlockCount;i++)
             {
+                var (low,high)=bounds[i];
+                if (at.x<low.x || at.x>high.x || at.y<low.y || at.y>high.y) continue;
                 var path=blocks[i];
                 bool inside=false;
                 var a=path[path.Length-1];
@@ -159,7 +165,15 @@ namespace Siltline
             {
                 names[next]=name;
                 posts[next]=Center+post;
-                for (int i=0;i<outline.Length;i++) outline[i]+=Center;
+                var low=Center;
+                var high=Center;
+                for (int i=0;i<outline.Length;i++)
+                {
+                    outline[i]+=Center;
+                    low=Vector2.Min(low,outline[i]);
+                    high=Vector2.Max(high,outline[i]);
+                }
+                bounds[next]=(low,high);
                 blocks[next++]=outline;
             }
 
@@ -218,6 +232,7 @@ namespace Siltline
             }
             for (int i=0;i<BlockCount;i++)
             {
+                lots[i]=FindOuterLots(i);
                 if (!map.Routes.NearestReachable(map.Yard,posts[i],Travel.Foot,out var at,8) || BlockAt(at)!=i)
                     throw new System.InvalidOperationException("No approach to "+Name+" / "+names[i]);
                 posts[i]=at;

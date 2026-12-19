@@ -259,7 +259,7 @@ namespace Siltline
             internal readonly bool Blocks(Battlefield map,double low,Vector3 a,Vector3 b,Structure from,Structure into,ref (Structure room,int prop) tested,
                 SurveyMask survey=null,int slot=-1)
             {
-                foreach (var wall in Walls)
+                foreach (ref readonly var wall in Walls.AsSpan())
                 {
                     if (wall.top<=low) continue;
                     if (wall.bank!=null)
@@ -399,10 +399,10 @@ namespace Siltline
 
         // Cell ceilings already include the full spoil allowance. Only edits
         // to scenery and walls can change a tile's bound, in either direction.
-        float RefreshTop(int x,int z)
+        float RefreshTop(int x,int z,int tile)
         {
             float high=float.NegativeInfinity;
-            if (sight[Tile(x,z)] is { } cells)
+            if (sight[tile] is { } cells)
             {
                 foreach (ref readonly var cell in cells.AsSpan()) high=Mathf.Max(high,cell.Top);
             }
@@ -412,20 +412,20 @@ namespace Siltline
                 for (int i=x;i<x+TileSize;++i)
                     high=Mathf.Max(high,ceilings[j*Width+i]);
             }
-            tileTops[Tile(x,z)]=high;
-            return high;
+            return tileTops[tile]=high;
         }
 
-        void RefreshBlock(int x,int z)
+        float RefreshBlock(int x,int z)
         {
             float high=float.NegativeInfinity;
             for (int j=z;j<z+GrowthCell;j+=TileSize)
             for (int i=x;i<x+GrowthCell;i+=TileSize)
             {
-                float top=tileTops[Tile(i,j)];
-                high=Mathf.Max(high,top==float.PositiveInfinity ? RefreshTop(i,j) : top);
+                int tile=Tile(i,j);
+                float top=tileTops[tile];
+                high=Mathf.Max(high,top==float.PositiveInfinity ? RefreshTop(i,j,tile) : top);
             }
-            blockTops[SightBlock(x,z)]=high;
+            return blockTops[SightBlock(x,z)]=high;
         }
 
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
@@ -1185,8 +1185,8 @@ namespace Siltline
         {
             shelter=floor=false;
             if (!Routes.Free(p,Travel.Foot) || RailInside(p)) return false;
-            shelter=Sheltered(p,out floor);
-            return shelter ? floor || CutWeight(p)<=TrenchBank : NearBarrier(p);
+            shelter=ShelteredInside(p,out floor,out float cut);
+            return shelter ? floor || cut<=TrenchBank : NearBarrier(p);
         }
 
         internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
@@ -1324,19 +1324,15 @@ namespace Siltline
         internal bool ClearSight(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from=null,Structure into=null,
             SurveyMask survey=null)
         {
-            // A moving cloud changes the haze, not the solid terrain underneath.
-            if (survey!=null)
+            if (survey==null)
             {
-                if (!Size.Inside(a) || !Size.Inside(b)) return false;
-                float start=SightBase(a,from)+aHeight, end=SightBase(b,into)+bHeight;
-                if (!ClearCells(a,start,b,end,from,into,survey:survey)) return false;
-                return Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end));
+                SightHint blocker=default;
+                return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker,Smoke.Count!=0);
             }
-            if (!ClearView(a,aHeight,b,bHeight,from,into)) return false;
-            if (Smoke.Count==0) return true;
-            var eye=a.World(SightBase(a,from)+aHeight);
-            var point=b.World(SightBase(b,into)+bHeight);
-            return ClearSmoke(eye,point);
+            if (!Size.Inside(a) || !Size.Inside(b)) return false;
+            float start=SightBase(a,from)+aHeight, end=SightBase(b,into)+bHeight;
+            return ClearCells(a,start,b,end,from,into,survey:survey) &&
+                (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end)));
         }
 
         internal bool ClearSmoke(Vector3 eye,Vector3 point)
@@ -1412,8 +1408,7 @@ namespace Siltline
             if ((uint)cell<(uint)ceilings.Length && blocker.Panel>0 && ReadSight(cell%Width,cell/Width).Walls is {Length:1} walls &&
                 walls[0].building is {} room && Size.Inside(a) && Size.Inside(b) &&
                 BlockedByRoom(a,aBase+aHeight,b,bBase+bHeight,cell,room,walls[0].top,ref blocker.Panel)) return false;
-            return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker) &&
-                (Smoke.Count==0 || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
+            return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0);
         }
 
         bool BlockedByRoom(Vector2 a,float start,Vector2 b,float end,int cell,Structure room,float top,ref int panel)
@@ -1456,7 +1451,7 @@ namespace Siltline
         }
 
         bool CachedView(Vector2 a,float aHeight,Vector2 b,float bHeight,Structure from,Structure into,
-            bool sampled,float aBase,float bBase,ref SightHint blocker)
+            bool sampled,float aBase,float bBase,ref SightHint blocker,bool smoke=false)
         {
             // Opposite views share the solid trace, including the room at each end.
             if (ReverseSight(a,aHeight,b,bHeight))
@@ -1482,22 +1477,22 @@ namespace Siltline
                 match=Matches(in sightLines[recent]);
             }
             ref var line=ref sightLines[recent];
-            if (match && SightCurrent(ref line))
-            {
-                blocker=line.Blocker;
-                return line.Clear;
-            }
-            ++SightTraces;
-            if (!sampled)
+            bool current=match && SightCurrent(ref line);
+            // Smoke is live. Reuse the endpoint samples on a miss and skip them on a blocked hit.
+            if (!sampled && (!current || smoke && line.Clear))
             {
                 aBase=SightBase(a,from);
                 bBase=SightBase(b,into);
             }
-            line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
-                From=from, Into=into, Blocker=blocker };
-            line.Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,recent);
+            if (!current)
+            {
+                ++SightTraces;
+                line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
+                    From=from, Into=into, Blocker=blocker };
+                line.Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,recent);
+            }
             blocker=line.Blocker;
-            return line.Clear;
+            return line.Clear && (!smoke || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
         }
 
         // Live sight follows the grid. Route and post planning keep their sparse samples.
@@ -1590,10 +1585,10 @@ namespace Siltline
                 if (cell.Top<=start) return false;
                 if (!ClipCell(a,dx,dz,x,z,out double enter,out double leave)) return false;
                 double low=HeightAt(enter);
-                return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave);
+                return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave,hasExcavation && dugTiles[Tile(x,z)]);
             }
 
-            bool Walk(int x,int z,int size,double enter,double stop)
+            bool Walk(int x,int z,int size,double enter,double stop,SightCell[] entries=null,bool dug=false)
             {
                 int stepX=dx>0 ? size : -size, stepZ=dz>0 ? size : -size;
                 int edgeX=dx>0 ? size : 0, edgeZ=dz>0 ? size : 0;
@@ -1609,19 +1604,22 @@ namespace Siltline
                         double low=start+rise*enter;
                         if (size==1)
                         {
-                            int tile=Tile(x,z);
-                            var entries=sight[tile];
                             bool clear;
-                            if (entries==null && (!hasExcavation || !dugTiles[tile]))
-                                clear=layer==SightLayer.Walls || ceilings[z*width+x]<=low || ClearGround(enter,leave,false);
+                            if (entries==null)
+                            {
+                                float ceiling=ceilings[z*width+x];
+                                clear=ceiling<=low || (dug
+                                    ? ClearCell(new SightCell(ceiling),x,z,low,enter,leave,true)
+                                    : ClearGround(enter,leave,false));
+                            }
                             else
                             {
-                                var cell=entries!=null ? entries[LocalCell(x,z)] : new SightCell(ceilings[z*width+x]);
+                                ref readonly var cell=ref entries[LocalCell(x,z)];
                                 // An unobstructed shell was checked against the whole ray.
                                 clear=cell.Top<=low || cell.Ceiling<=low && cell.Obstacle<=low &&
                                     (layer==SightLayer.Terrain || tested.room!=null &&
                                      cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room) ||
-                                    ClearCell(in cell,x,z,low,enter,leave);
+                                    ClearCell(in cell,x,z,low,enter,leave,dug);
                             }
                             if (!clear)
                             {
@@ -1632,20 +1630,22 @@ namespace Siltline
                         else if (size==GrowthCell)
                         {
                             float top=blockTops[SightBlock(x,z)];
-                            if (survey==null && top==float.PositiveInfinity) RefreshBlock(x,z);
-                            // Rays ascend. Dirty or grazing blocks still take the original tile walk.
+                            if (survey==null && top==float.PositiveInfinity) top=RefreshBlock(x,z);
+                            // Rays ascend. Grazing blocks still take the original tile walk.
                             if (top>=low-.0001 && !Walk(
                                 Mathf.Clamp(cellX&~(TileSize-1),x,x+size-TileSize),
                                 Mathf.Clamp(cellZ&~(TileSize-1),z,z+size-TileSize),TileSize,enter,leave)) return false;
                         }
                         else
                         {
-                            float top=tileTops[Tile(x,z)];
-                            if (survey==null && top==float.PositiveInfinity) top=RefreshTop(x,z);
+                            int tile=Tile(x,z);
+                            float top=tileTops[tile];
+                            if (survey==null && top==float.PositiveInfinity) top=RefreshTop(x,z,tile);
                             // Resume from the last cell, clamped past any skipped tiles.
                             // Rounding the entry point could miss a sliver at a corner.
-                            if (top>low && !Walk(Mathf.Clamp(cellX,x,x+size-1),Mathf.Clamp(cellZ,z,z+size-1),
-                                1,enter,leave)) return false;
+                            if (top>low && (layer!=SightLayer.Walls || sight[tile]!=null) &&
+                                !Walk(Mathf.Clamp(cellX,x,x+size-1),Mathf.Clamp(cellZ,z,z+size-1),
+                                    1,enter,leave,sight[tile],hasExcavation && dugTiles[tile])) return false;
                         }
                         enter=leave;
                     }
@@ -1663,7 +1663,7 @@ namespace Siltline
                 return true;
             }
 
-            bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop)
+            bool ClearCell(in SightCell cell,int x,int z,double low,double enter,double stop,bool dug)
             {
                 float top=layer==SightLayer.All ? cell.Obstacle : float.NegativeInfinity;
                 if (top>low && from==null && into==null) return false;
@@ -1672,7 +1672,7 @@ namespace Siltline
                 if (layer==SightLayer.Walls) return true;
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);
-                bool cut=hasExcavation && cell.Ceiling>low && dugTiles[Tile(x,z)];
+                bool cut=dug && cell.Ceiling>low;
                 double halfX=cut ? CrossX(x+.5) : 0, halfZ=cut ? CrossZ(z+.5) : 0;
                 do
                 {
@@ -1823,12 +1823,16 @@ namespace Siltline
             return false;
         }
 
-        public float CutWeight(Vector2 p)
+        public float CutWeight(Vector2 p) => hasExcavation && Size.Inside(p) ? CutInside(p) : 0;
+
+        float CutInside(Vector2 p)
         {
-            if (!hasExcavation || !Size.Inside(p) || !dugTiles[Tile((int)p.x,(int)p.y)]) return 0;
+            if (!dugTiles[Tile((int)p.x,(int)p.y)]) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
             var low=brush[j];
+            // Refuge rings and trench paths often land exactly on a brush sample.
+            if (x==i && z==j) return low[i];
             var high=brush[j+1];
             return Mathf.Lerp(Mathf.Lerp(low[i], low[i+1], x-i),
                 Mathf.Lerp(high[i], high[i+1], x-i), z-j);
@@ -1855,9 +1859,15 @@ namespace Siltline
 
         internal bool Sheltered(Vector2 p,out bool onFloor)
         {
-            float cut=CutWeight(p);
+            onFloor=false;
+            return Size.Inside(p) && ShelteredInside(p,out onFloor,out _);
+        }
+
+        bool ShelteredInside(Vector2 p,out bool onFloor,out float cut)
+        {
+            cut=hasExcavation ? CutInside(p) : 0;
             onFloor=cut>=TrenchFloor;
-            return cut>TrenchBank || (Size.Inside(p) && cover[(int)(p.y*2)]?[(int)(p.x*2)]==true);
+            return cut>TrenchBank || cover[(int)(p.y*2)]?[(int)(p.x*2)]==true;
         }
 
         public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)

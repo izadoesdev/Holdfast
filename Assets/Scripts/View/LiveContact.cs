@@ -44,7 +44,8 @@ namespace Siltline
                     return;
                 }
                 SampledDetail=Detail=detail;
-                Low=f.Flat>0 || LevelTake(f.ClipName) || f.ClipName=="Dive";
+                bool changingLevel=LevelTake(f.ClipName);
+                Low=f.Flat>0 || changingLevel || f.ClipName=="Dive";
                 Grade=0;
                 // Keep the same floor when zooming through the IK cutoff.
                 Approach(f,map,room);
@@ -52,7 +53,7 @@ namespace Siltline
                 var ground=f.Fall.Surface;
                 ground.Sample(map,f.DisplayPoint,f.LastRoom>=0,f.SampleWeight,true,
                     room:f.LastPost>=0 && room!=null && !room.IsRoof(f.LastPost) ? room : null,storey:f.LastFloor);
-                Knee=LevelTake(f.ClipName) ? Stroke(f.Depth,.16f,KneeDepth,.53f,.73f) :
+                Knee=changingLevel ? Stroke(f.Depth,.16f,KneeDepth,.53f,.73f) :
                     f.WindowBlend ? 1-f.Standing : Depth(f.ClipName)==KneeDepth ? f.Clip.weight : 0;
                 Palm=Low && !f.Releasing ? PalmLoad(f.ClipName,f.Depth,f.Clip.normalizedTime)*f.Clip.weight*(1-f.ReachWeight) : 0;
                 if (!f.Placed || Palm<.68f || f.RejoinOffset!=Vector2.zero) pinned=false;
@@ -181,11 +182,13 @@ namespace Siltline
                 {
                     var seat=hips.position;
                     var ribs=bones[1].position;
+                    var up=f.Body.up;
+                    float vertical=Mathf.Max(.8f,up.y);
                     float residual=Mathf.Max(Offset(seat),Offset(ribs));
-                    hips.position+=Vector3.up*(Mathf.Clamp(residual,-.055f,.09f)*Detail*f.Flat);
+                    hips.position=seat+Vector3.up*(Mathf.Clamp(residual,-.055f,.09f)*Detail*f.Flat);
 
                     float Offset(Vector3 p) =>
-                        ground.Floor(p)-p.y+Vector3.Dot(p-f.DisplayPoint,f.Body.up)/Mathf.Max(.8f,f.Body.up.y);
+                        ground.Floor(p)-p.y+Vector3.Dot(p-f.DisplayPoint,up)/vertical;
                 }
                 var rest=f.Upper.ArmRest;
                 if (rest.Weight>0) SupportArms(f,bones,rest.Pivot,rest.Weight);
@@ -196,11 +199,11 @@ namespace Siltline
             // this side of the bags until it actually clears the crest.
             void TuckBarrel(Figure f)
             {
+                if (f.Upper.Tall==null || f.ModelRole==Role.Drone && !f.MotionDetail.Operator.Armed) return;
                 var bones=f.Upper.Bones;
                 var prop=bones[^1];
                 var grip=prop.position;
                 var model=f.ModelRole==Role.Drone ? Role.Line : f.ModelRole;
-                if (f.Upper.Tall==null || f.ModelRole==Role.Drone && !f.MotionDetail.Operator.Armed) return;
                 var tip=PropTip(model,prop);
                 float radius=KitRadius(model)*f.Stature;
                 float top=bags.Top+radius;
@@ -250,6 +253,8 @@ namespace Siltline
 
             void Plant(Figure f,Transform[] bones,LandingSurface ground)
             {
+                float load=Detail*Mathf.SmoothStep(0,1,(Palm-PlantStart)/.5f);
+                if (load<=0) return;
                 var wrist=bones[7];
                 var arm=bones[5];
                 var elbow=bones[6];
@@ -269,8 +274,6 @@ namespace Siltline
                     at+=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(anchor-glove,Vector3.up),.083f*scale);
                 at=ground.Inside(at,.064f*scale);
                 at.y=ground.Floor(at)+(crawl ? .064f : .056f)*scale;
-                float load=Detail*Mathf.SmoothStep(0,1,(Palm-PlantStart)/.5f);
-                if (load<=0) return;
                 var delta=Vector3.ClampMagnitude(at-glove,.13f*scale)*load;
                 var rotation=wrist.rotation;
                 if (!crawl)
@@ -324,19 +327,23 @@ namespace Siltline
             float scale=f.Stature;
             Boot(f.Left);
             Boot(f.Right);
-            if (!f.Contact.Low || f.Upper==null || !f.Upper.Valid) return;
+            if (!f.Contact.Low || f.Upper==null || !f.Upper.Valid || f.Flat<=0 && f.Contact.Palm<=0) return;
             var b=f.Upper.Bones;
+            var wrist=b[7].position;
             if (f.Flat>0)
             {
-                Shadow(b[0].parent.position,b[1].position,.34f,.235f,.62f*f.Flat);
-                Shadow(b[1].position,b[2].position,.28f,.21f,.54f*f.Flat);
-                Shadow(b[9].position,b[10].position,.15f,.092f,.42f*f.Flat);
-                Shadow(b[10].position,b[11].position,.125f,.078f,.49f*f.Flat);
-                Shadow(b[5].position,b[6].position,.15f,.092f,.42f*f.Flat);
-                Shadow(b[6].position,b[7].position,.125f,.078f,.49f*f.Flat);
+                var chest=b[1].position;
+                var right=b[10].position;
+                var left=b[6].position;
+                Shadow(b[0].parent.position,chest,.34f,.235f,.62f*f.Flat);
+                Shadow(chest,b[2].position,.28f,.21f,.54f*f.Flat);
+                Shadow(b[9].position,right,.15f,.092f,.42f*f.Flat);
+                Shadow(right,b[11].position,.125f,.078f,.49f*f.Flat);
+                Shadow(b[5].position,left,.15f,.092f,.42f*f.Flat);
+                Shadow(left,wrist,.125f,.078f,.49f*f.Flat);
             }
             if (f.Contact.Palm>0)
-                Shadow(b[7].position,b[7].position+b[7].up*(.091f*scale),.105f,.067f,.61f*f.Contact.Palm);
+                Shadow(wrist,wrist+b[7].up*(.091f*scale),.105f,.067f,.61f*f.Contact.Palm);
 
             void Boot(Leg leg)
             {
@@ -384,19 +391,14 @@ namespace Siltline
                 }
                 else
                 {
-                    // Only trench support or raised bridge planks can lift the shadow off the floor.
-                    float lift=f.LastRoom<0 ? Footing.BoardLift(game.Map,mid.Ground()) : 0;
-                    float support=0;
-                    if (probeBank || lift>0)
+                    if (probeBank)
                     {
-                        float floor=surface.Floor(mid);
-                        support=probeBank ? surface.WalkFloor(mid,out _) : floor;
-                        at.y=support+lift;
-                        tread=at.y>floor+.01f;
+                        at.y=surface.WalkFloor(mid,out _);
+                        tread=at.y>surface.Floor(mid)+.01f;
                     }
                     if (!tread) { rear=heel; fore=toe; }
-                    back=tread ? support : surface.Floor(rear);
-                    tip=tread ? support : surface.Floor(fore);
+                    back=tread ? at.y : surface.Floor(rear);
+                    tip=tread ? at.y : surface.Floor(fore);
                 }
                 float load=SoleContact(ref rear,ref fore,back,tip,scale);
                 if (load<=0) return;

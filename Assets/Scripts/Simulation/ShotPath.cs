@@ -41,14 +41,6 @@ namespace Siltline
             return 2*u/(initial+Mathf.Sqrt(initial*initial+4*acceleration*u));
         }
 
-        void Trim(Vector3 from,float t)
-        {
-            Anchored=true;
-            Point=At(from,Point,Bend,t);
-            // Reparameterize just the flown portion, without a second lift.
-            Bend*=t*t;
-        }
-
         internal static bool Crosses(Battlefield map,Structure building,Vector3 start,Vector3 end,bool rocket=false)
         {
             int panel=0;
@@ -80,7 +72,7 @@ namespace Siltline
         {
             var path=new ShotPath { Time=1, anyHit=true };
             var bag=map.Sandbags[index];
-            return path.OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,Battlefield.BagHalfWidth,Battlefield.BagHeight);
+            return path.OrientedBox(from,to,bag.at,bag.axis,bag.ground,bag.half,Battlefield.BagHalfWidth,Battlefield.BagHeight,sightOnly:true);
         }
 
         internal static bool Crosses(TrenchBanks.Cut cut,Vector3 from,Vector3 to)
@@ -95,7 +87,7 @@ namespace Siltline
             foreach (var bag in cut.Bags)
             {
                 if (!OrientedBox(from,to,bag.At.Ground(),bag.Along,bag.At.y-bag.Rise,
-                    bag.Half,bag.Width,2*bag.Rise,grade:bag.Tilt/bag.Half)) continue;
+                    bag.Half,bag.Width,2*bag.Rise,grade:bag.Tilt/bag.Half,sightOnly:anyHit)) continue;
                 Ground=true;
                 Wall=null;
                 Contact=null;
@@ -125,23 +117,23 @@ namespace Siltline
         internal static ShotPath Remaining(Battlefield map,Vector3 from,Vector3 aim,bool rocket,
             float after,float range,Skirmish game=null,Person shooter=null,Person target=null,bool checkTarget=false)
         {
-            var travel=aim-from;
-            float end=Mathf.Max(1,range/Mathf.Max(.01f,travel.magnitude));
+            float end=range>0 ? Mathf.Max(1,range/Mathf.Max(.01f,(aim-from).magnitude)) : 1;
             var path=new ShotPath { after=after, Time=rocket ? Clock(end) : end,
-                Point=aim, Bend=rocket ? Arc(travel) : default };
+                Point=aim, Bend=rocket ? Arc(aim-from) : default };
             if (checkTarget)
             {
                 if (target.Team.Stats.Human) path.CheckBody(map,target,from,aim,game?.Ticks ?? -1);
                 else path.CheckHull(map,target,from,aim);
             }
             var a=At(from,aim,path.Bend,after);
-            var b=At(from,aim,path.Bend,path.Time);
+            float until=path.Time;
+            var b=At(from,aim,path.Bend,until);
             // The accuracy roll already decided a miss on the intended target.
             // Other chassis can physically intercept either a hit or a miss.
             if (game!=null)
                 foreach (var vehicle in game.ShotHulls(a.Ground(),b.Ground()))
                     if (vehicle!=shooter && vehicle!=target) path.CheckHull(map,vehicle,from,aim);
-            if (path.Hull) b=At(from,aim,path.Bend,path.Time);
+            if (path.Time!=until) b=At(from,aim,path.Bend,path.Time);
             path.Find(map,from,aim,map.ShotCandidates(a.Ground(),b.Ground()),a,b);
             return path;
         }
@@ -154,11 +146,12 @@ namespace Siltline
             foreach (var b in candidates)
             {
                 var off=b.Center-a;
-                var near=off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse);
+                float distance2=(off-d*Mathf.Clamp01(Vector2.Dot(off,d)*inverse)).sqrMagnitude;
                 // A posed barrel or moving hull can shift a clear line into a corner.
-                if (near.sqrMagnitude<PoseRadiusSquared(b)) Anchored=true;
+                if (distance2>=PoseRadiusSquared(b)) continue;
+                Anchored=true;
                 float reach=ShellMargin(b);
-                if (near.sqrMagnitude>(b.Half+Vector2.one*reach).sqrMagnitude) continue;
+                if (distance2>(b.Half+Vector2.one*reach).sqrMagnitude) continue;
                 Trace(map,b,from,to);
             }
             var low=Vector2.Min(a,end.Ground());
@@ -195,15 +188,23 @@ namespace Siltline
                     }
                 }
             map.TraceScenery(ref this,from,to,a,d,inverse);
-            if (Surface(map,from,to,after,Time,begin,At(from,to,Bend,Time)))
+            var last=At(from,to,Bend,Time);
+            if (Surface(map,from,to,after,Time,begin,last))
             {
+                last=At(from,to,Bend,Time);
                 Ground=!Outside;
                 Material=default;
                 Wall=null;
                 Contact=null;
                 Normal=Outside ? default : Vector3.up;
             }
-            if (Blocked || Outside || Time!=1) Trim(from,Time);
+            if (Blocked || Outside || Time!=1)
+            {
+                Anchored=true;
+                Point=last;
+                // Reparameterize just the flown portion, without a second lift.
+                Bend*=Time*Time;
+            }
         }
 
         internal static bool Crosses(in Battlefield.Scenery shape,Vector3 a,Vector3 b)
@@ -228,7 +229,8 @@ namespace Siltline
             Bend=shape.Direction(curve);
             // Bound the curve about its chord in all three local axes. A
             // pitched obstacle sees some of the vertical lift along its length.
-            var margin=Vector3.one*.0002f+Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
+            var margin=Vector3.one*.0002f;
+            if (!Bend.Equals(Vector3.zero)) margin+=Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
             // A command canopy shares the shell below it. Keep the nearer face across both.
             var mesh=shape.Mesh;
             bool hit=mesh.Shell!=null && Faces(mesh.Shell,margin);
@@ -397,7 +399,7 @@ namespace Siltline
             LocalRay(from,aim,vehicle.Position,axis,ground);
             var low=plates.Envelope.min;
             var high=plates.Envelope.max;
-            if (!Intersects(low.x,low.y,low.z,high.x,high.y,high.z,out _,out _)) return;
+            if (!Overlaps(low.x,low.y,low.z,high.x,high.y,high.z)) return;
             var travel=aim-from;
             foreach (var plate in plates.Fixed) Part(vehicle,travel,axis,plate.min,plate.max);
             if (plates.Cargo.size.y>0 && vehicle.Health!=Condition.Dead && vehicle.Payload>0)
@@ -420,22 +422,30 @@ namespace Siltline
         void LocalRay(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground)
         {
             var across=Vector2.Perpendicular(axis);
-            Vector3 Local(Vector3 p) => new(Vector2.Dot(p.Ground()-center,axis),p.y-ground,
-                Vector2.Dot(p.Ground()-center,across));
+            Vector3 Local(Vector3 p)
+            {
+                var offset=p.Ground()-center;
+                return new(Vector2.Dot(offset,axis),p.y-ground,Vector2.Dot(offset,across));
+            }
             start=Local(from);
             delta=Local(aim)-start;
         }
 
         bool OrientedBox(Vector3 from,Vector3 aim,Vector2 center,Vector2 axis,float ground,float halfLength,float halfWidth,float top,
-            Structure wall=null,float grade=0)
+            Structure wall=null,float grade=0,bool sightOnly=false)
         {
             LocalRay(from,aim,center,axis,ground);
             // Flatten the bag along its own grade. Rockets also accelerate
             // along that axis, so the vertical curve changes in this frame.
-            start.y-=grade*start.x;
-            delta.y-=grade*delta.x;
             float lift=Bend.y;
-            if (Bend.x!=0 || Bend.z!=0) lift+=Acceleration*grade*delta.x;
+            if (grade!=0)
+            {
+                start.y-=grade*start.x;
+                delta.y-=grade*delta.x;
+                if (Bend.x!=0 || Bend.z!=0) lift+=Acceleration*grade*delta.x;
+            }
+            if (sightOnly)
+                return StraightBox(-halfLength,0,-halfWidth,halfLength,top,halfWidth);
             if (!Intersects(-halfLength,0,-halfWidth,halfLength,top,halfWidth,out float enter,out int face,lift)) return false;
             if (wall!=null && enter==Time && Wall!=null && Wall.Id<=wall.Id) return false;
             Time=enter;
@@ -490,10 +500,11 @@ namespace Siltline
                 TraceEmplacement(b,from,to,ground);
                 return;
             }
-            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact) ||
-                Blocks(map,b,shell.floors) || Blocks(map,b,shell.rooms) ||
-                b.Fortification>0 && Blocks(map,b,shell.bags) ||
-                b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards)) return;
+            bool straight=Bend.Equals(Vector3.zero);
+            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact,straight) ||
+                Blocks(map,b,shell.floors,straight) || Blocks(map,b,shell.rooms,straight) ||
+                b.Fortification>0 && Blocks(map,b,shell.bags,straight) ||
+                b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards,straight)) return;
             DoorAndRoof(b);
         }
 
@@ -507,7 +518,7 @@ namespace Siltline
                 else if (!b.Collapsed && b.Model=="MGNest")
                 {
                     const float rim=4*.271f;
-                    if (!Intersects(-h.x,0,-h.y,h.x,rim,h.y,out _,out _)) return;
+                    if (!Overlaps(-h.x,0,-h.y,h.x,rim,h.y)) return;
                     float width=Battlefield.BagHalfWidth*Blueprint.Of(Works.MGNest).Scale;
                     foreach (var run in Fixtures.Rim)
                     {
@@ -574,11 +585,10 @@ namespace Siltline
                 }
             }
             if (!b.RoofRemains) return;
-            float roof=b.Floor+b.Overhead;
             float eaves=b.Plan?.top ?? (b.TwoStorey ? 5.75f : b.Model=="Barn" ? 3.4285f : 3.83f);
             if (!b.HasTerrace)
             {
-                if (!Intersects(-h.x-1.12f,eaves-.7f,-h.y-1.12f,h.x+1.12f,eaves+3.4f,h.y+1.12f,out _,out _)) return;
+                if (!Overlaps(-h.x-1.12f,eaves-.7f,-h.y-1.12f,h.x+1.12f,eaves+3.4f,h.y+1.12f)) return;
                 switch (b.Model)
                 {
                     // Principal skins and torn corners from Art/district.py.
@@ -630,22 +640,25 @@ namespace Siltline
                         }
                         break;
                     case "GoodsHall": Barrel(b,eaves); break;
-                    default: Box(b,-h.x,eaves,-h.y,h.x,roof,h.y); break;
+                    default: Box(b,-h.x,eaves,-h.y,h.x,b.Floor+b.Overhead,h.y); break;
                 }
                 return;
             }
 
             // Both terrace kits repeat the upper storey's stairwell. The
             // generated residential slab projects nine centimetres beyond it.
+            float roof=b.Floor+b.Overhead;
             var well=Architecture.Stairwell;
             var deck=b.Plan==null ? h+Vector2.one*.09f : h;
             float baseY=b.Plan==null ? roof-.3f : eaves;
+            if (Bend.Equals(Vector3.zero) &&
+                !StraightBox(-deck.x,Mathf.Min(baseY,roof-Structure.Upstairs),-deck.y,deck.x,roof+.86f,deck.y)) return;
             if (Box(b,-deck.x,baseY,-deck.y,well.xMin,roof,deck.y) ||
                 Box(b,well.xMax,baseY,-deck.y,deck.x,roof,deck.y) ||
                 Box(b,well.xMin,baseY,-deck.y,well.xMax,roof,well.yMin) ||
                 Box(b,well.xMin,baseY,well.yMax,well.xMax,roof,deck.y)) return;
             // DistrictArchitecture.Flight leaves the underside open.
-            if (Intersects(well.xMin,roof-Structure.Upstairs,well.yMin,well.xMax,roof+.025f,well.yMax,out _,out _))
+            if (Overlaps(well.xMin,roof-Structure.Upstairs,well.yMin,well.xMax,roof+.025f,well.yMax))
             {
                 int steps=Architecture.Steps;
                 float run=well.height/steps;
@@ -766,7 +779,7 @@ namespace Siltline
 
         void Ruin(Structure b)
         {
-            if (!Intersects(-3.1f,-.15f,-3.9f,2.9f,3.4f,2.7f,out _,out _)) return;
+            if (!Overlaps(-3.1f,-.15f,-3.9f,2.9f,3.4f,2.7f)) return;
             // The two brick returns step back by one header each course.
             // Loose ground dressing does not fill the open footprint.
             for (int i=0;i<13;i++)
@@ -903,17 +916,16 @@ namespace Siltline
             }
         }
 
-        bool Blocks(Battlefield map,Structure b,float[] blocks)
+        bool Blocks(Battlefield map,Structure b,float[] blocks,bool straight)
         {
             // A straight segment intersects a box only if it intersects its
             // enclosing course. Keep both roots of every curved shot untouched.
             if (blocks.Length==0) return false;
-            bool straight=Bend.Equals(Vector3.zero);
             // Moving observers often hit the same jamb again. Retest only against the
             // live set of boxes, so a breach or an aliased hint cannot hide an opening.
             if (anyHit && straight && panelEnd>0 && panelEnd<=blocks.Length &&
                 BlockRange(b,blocks,panelEnd-6,panelEnd,true)) return true;
-            if (straight && map.Courses.TryGetValue(blocks,out var courses) && courses!=null)
+            if (straight && blocks.Length>6 && map.Courses.TryGetValue(blocks,out var courses) && courses!=null)
             {
                 int first=0;
                 for (int i=0;i<courses.Length;)
@@ -951,6 +963,10 @@ namespace Siltline
         }
 
         const float Parallel=.000001f;
+
+        bool Overlaps(float x0,float y0,float z0,float x1,float y1,float z1) =>
+            Bend.Equals(Vector3.zero) ? StraightBox(x0,y0,z0,x1,y1,z1) :
+                Intersects(x0,y0,z0,x1,y1,z1,out _,out _);
 
         // Course rejection and sight need only a non-empty interval, never a face.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

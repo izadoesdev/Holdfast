@@ -320,7 +320,7 @@ namespace Siltline
 
             internal int[] Count(Color32[] fronts,float blend)
             {
-                if (blend==last) return totals;
+                if (blend==last || last>=0 && changing.Count==0) return totals;
                 if (last<0)
                 {
                     System.Array.Clear(settled,0,settled.Length);
@@ -346,7 +346,9 @@ namespace Siltline
             {
                 var town=Game.Towns[i];
                 var row=new Rect(area.x,top+i*pitch,area.width,pitch);
-                if (Hitbox(row,action,TownHint(town),i) || hover==(Action.TownLabel,i)) Paint(row,fieldHover);
+                bool hot=Hitbox(row,action,id:i);
+                if (hot) hint=TownHint(town);
+                if (hot || hover==(Action.TownLabel,i)) Paint(row,fieldHover);
                 TownDiamond(i,new Vector2(row.x+12,row.center.y),11);
                 Text(town.Name,row.x+30,row.center.y,16,white,Type.Heavy,max:122);
                 if (Game.Rules.Towns && town.Owner==0 && !town.Contested && !town.Empty && town.Claimant==0)
@@ -412,8 +414,9 @@ namespace Siltline
                 r.x+12,top+38,15,paper);
             string block=null;
             if (ZoomedDistrict && Game.Rules.Mode!=BattleMode.Holdout)
-                foreach (var town in Game.Towns)
+                for (int t=0;t<Game.Towns.Count;t++)
                 {
+                    var town=Game.Towns[t];
                     int i=town.BlockAt(point);
                     if (i<0 || Game.IsGate(town) && i is not (1 or 2)) continue;
                     block=BlockCaption(town,i);
@@ -480,13 +483,13 @@ namespace Siltline
                     if (!refresh[run] && !(switched && touched[run])) continue;
                     touched[run]=true;
                     refresh[run]=false;
+                    if (fronts==null) continue;
                     int first=row+k*Run;
                     int end=Mathf.Min(first+Run,row+across);
                     while (next<count && flags[next].Cell<first) ++next;
                     for (int i=first;i<end;i++)
                     {
                         var (own,foe)=At(i);
-                        if (fronts==null) continue;
                         ref var f=ref fronts[i];
                         var value=FieldHud.NextFront(f,own,foe,blend,switched);
                         while (next<count && flags[next].Cell==i) value=flags[next++].Limit(value);

@@ -45,15 +45,15 @@ namespace Siltline
                 if (!final) return;
             }
 
+            int rank=p.GradeIndex;
             if (name==null || Key!=p.Key)
             {
                 var former=name;
                 this=default;
                 Key=p.Key;
                 name=p.Name;
-                grade=p.GradeIndex;
-                // Newly mustered members can still have a tick-zero local
-                // sample. Never backdate service to before their section.
+                grade=rank;
+                // A new member's first local sample can predate the section.
                 Note(packet,former==null ? Milestone.Joined : Milestone.Replaced,former);
             }
             else if (health is not (Condition.Unable or Condition.Dead) &&
@@ -61,9 +61,7 @@ namespace Siltline
                 Metres+=Vector2.Distance(point,p.Position);
 
             Through=Mathf.Max(p.At,Latest.At);
-            bool newPartner=partner!=p.CarePartner;
-            int rank=p.GradeIndex;
-            if (rank>grade) Note(Through,Milestone.Promoted,p.Grade);
+            if (rank>grade) Note(Through,Milestone.Promoted,Profile.Grades[rank].name);
             if (health!=p.Condition)
             {
                 if (p.Condition==Condition.Dead) Note(Through,Milestone.Lost);
@@ -73,6 +71,7 @@ namespace Siltline
                 else if (health is Condition.Unable or Condition.Injured) Note(Through,Milestone.Returned);
             }
             if (duty!=Duty.Working && p.Duty==Duty.Working) Note(Through,Milestone.Working);
+            bool newPartner=partner!=p.CarePartner;
             if (p.CarePartner!=null && (newPartner || duty!=p.Duty))
             {
                 if (p.Duty==Duty.Carrying) Note(Through,Milestone.Carried,p.CarePartner);

@@ -122,8 +122,13 @@ namespace Siltline
             bool picked=human && track.Picked;
             bool squad=human && n>1 && g.Party<0 && g.Ready;
             var core=squad ? SquadCore(g) : default;
-            bool fresh=!track.Known || track.Influence==null || track.Influence.Length!=n;
-            if (squad && fresh) track.Influence=new float[n];
+            bool fresh=!track.Known;
+            if (squad && track.Influence?.Length!=n)
+            {
+                track.Influence=new float[n];
+                fresh=true;
+            }
+            else if (squad && fresh) System.Array.Clear(track.Influence,0,n);
             for (int i = 0; i < n; ++i)
             {
                 if (!g.Reports[i].OnField) continue;
@@ -330,13 +335,14 @@ namespace Siltline
             const float previousMargin=10, previousPad=14;
             float maxReach=clusterWidth+3+(halo+previousMargin+(clusterGrace>0 ? approach : 0));
             float heldReach=clusterWidth*3;
+            bool checkPlacement=false;
             IndexCounterPairs(heldPair ? heldReach : clusterWidth+(previousPad+halo),false);
             for (int a = 0; a < shownCount; ++a)
             {
                 int i=shown[a];
                 ref var p = ref tracks[i];
                 // During pullback a previous grid stays together even across distant columns.
-                if (clusterGrace>0 && p.Previous>=0) Join(i,sums[p.Previous].Next);
+                if (clusterGrace>0 && p.Previous>=0) checkPlacement |= Join(i,sums[p.Previous].Next);
                 for (int link=p.PairHead;link!=0;link=counterPairs[link].next)
                 {
                     int j=counterPairs[link].id;
@@ -348,8 +354,12 @@ namespace Siltline
                     float pad = (together ? previousPad : 3)+(settling ? 0 : halo);
                     float reachX = holding ? heldReach : clusterWidth+pad;
                     float reachY = holding ? CounterHeight*3 : clusterHeight+pad;
-                    if (Mathf.Abs(p.Anchor.x-q.Anchor.x)<reachX && Mathf.Abs(p.Anchor.y-q.Anchor.y)<reachY)
-                        Join(i,j);
+                    float dx=Mathf.Abs(p.Anchor.x-q.Anchor.x);
+                    float dy=Mathf.Abs(p.Anchor.y-q.Anchor.y);
+                    if (dx<reachX && dy<reachY) checkPlacement |= Join(i,j);
+                    // Singletons stay at their anchors. The placed pass can still
+                    // merge them within its wider vertical margin.
+                    else if (dx<maxReach && dy<maxReach) checkPlacement=true;
                 }
             }
             // A grown cluster can cover a neighbour: merge and lay out again.
@@ -368,7 +378,7 @@ namespace Siltline
                     ++sum.Size;
                 }
                 for (int k = 0; k < shownCount; ++k) Arrange(shown[k]);
-                if (sums[shown[0]].Size==shownCount) break;
+                if (!checkPlacement || sums[shown[0]].Size==shownCount) break;
                 bool merged = false;
                 IndexCounterPairs(maxReach,true);
                 for (int a = 0; a < shownCount; ++a)
@@ -470,7 +480,8 @@ namespace Siltline
                 ref var t=ref tracks[shown[k]];
                 // Keep the grid intact under a window. A covered plate must
                 // never leave a clickable strip of padding outside the window.
-                t.PlateVisible=OnField(t.Ground) && OnField(t.Rect.center);
+                var center=t.Rect.center;
+                t.PlateVisible=OnField(t.Ground) && (center.Equals(t.Ground) || OnField(center));
                 if (t.PlateVisible) reserved.Add(Grow(t.Rect,2));
             }
         }

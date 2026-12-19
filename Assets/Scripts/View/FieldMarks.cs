@@ -17,7 +17,7 @@ namespace Siltline
         List<Vector3> points=new(6000), previous=new(6000);
         readonly List<Color> colors = new List<Color>(6000);
         readonly List<int> indices = new List<int>(9000);
-        readonly List<((Vector2,float,float,int,int) shape,int start,int end)> rings=new(128);
+        readonly List<((Vector2 center,float radius,float width,int gap,int steps) shape,int start,int end,bool cut)> rings=new(128);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start,int end)> lines=new(128);
         readonly List<float> splits=new(32);
         int treadRevision;
@@ -300,7 +300,15 @@ namespace Siltline
             radius=Mathf.Min(radius,limit-halo*.5f);
             Debug.Assert(radius>halo*.5f && radius+halo*.5f<=limit+.0001f);
             float outer=radius+halo*.5f;
-            bool cut=field.NearExcavation(center,Mathf.CeilToInt(outer)+1);
+            // The wider layer owns the excavation query for both strokes.
+            bool cut=false;
+            if (ringCuts>0)
+            {
+                var prior=ringCount<previousRings ? rings[ringCount] : default;
+                cut=previousCuts==ringCuts && prior.shape.center.Equals(center) &&
+                    prior.shape.radius==radius && prior.shape.width==halo ? prior.cut :
+                    field.NearExcavation(center,Mathf.CeilToInt(outer)+1);
+            }
             var directions=radius>12 ? wideRing : SmallRing;
             // At district zoom a contact grows in metres but stays tiny on screen.
             // Keep the dash pattern and all bank crossings at their original resolution.
@@ -352,7 +360,7 @@ namespace Siltline
                 }
             }
             if (ringCount==rings.Count) rings.Add(default);
-            rings[ringCount++]=(shape,start,VertexCount);
+            rings[ringCount++]=(shape,start,VertexCount,cut);
         }
 
         // A solid keyline stays readable across both the salt and dark courtyards.
@@ -773,16 +781,28 @@ namespace Siltline
                     float u=j/(float)across, v=(j+1f)/across;
                     var x=Vector2.Lerp(p,q,u);
                     var y=Vector2.Lerp(p,q,v);
+                    var fromLeft=trench ? default : Drape(x);
+                    var fromRight=trench ? default : Drape(y);
                     for (int i=1;i<=steps;i++)
                     {
                         var l=Vector2.Lerp(p,r,i/(float)steps);
                         var h=Vector2.Lerp(q,s,i/(float)steps);
                         var nx=Vector2.Lerp(l,h,u);
                         var ny=Vector2.Lerp(l,h,v);
-                        if (trench) SurfaceBand(x,y,nx,ny,tint,false);
-                        else Quad(Drape(x),Drape(y),Drape(ny),Drape(nx),tint);
-                        x=nx;
-                        y=ny;
+                        if (trench)
+                        {
+                            SurfaceBand(x,y,nx,ny,tint,false);
+                            x=nx;
+                            y=ny;
+                        }
+                        else
+                        {
+                            var toLeft=Drape(nx);
+                            var toRight=Drape(ny);
+                            Quad(fromLeft,fromRight,toRight,toLeft,tint);
+                            fromLeft=toLeft;
+                            fromRight=toRight;
+                        }
                     }
                 }
             }
@@ -1089,8 +1109,9 @@ namespace Siltline
             if (wide > 0)
             {
                 play.View.ShownContacts(contacts);
+                float radius=Mathf.Max(.6f,play.Rig.Span*.012f);
                 foreach (var (at,alpha) in contacts)
-                    Ring(at.Ground(), Mathf.Max(.6f,play.Rig.Span*.012f), stroke*1.2f,
+                    Ring(at.Ground(),radius,stroke*1.2f,
                         new Color(opposing.r,opposing.g,opposing.b,.9f*alpha*wide));
             }
             // Draw each footprint once. A placement preview takes precedence over work and open roofs.

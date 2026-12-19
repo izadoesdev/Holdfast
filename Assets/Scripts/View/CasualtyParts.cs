@@ -49,27 +49,29 @@ namespace Siltline
                     joint.localScale=unfold*.0001f;
                 }
 
-                var a=Position(looseRoot);
-                var b=Position(looseTip);
-                var axis=(b-a).normalized;
-                if (axis.sqrMagnitude<.5f) axis=along;
-                // The two end masses supply pitch and yaw. The fabric rolls
-                // free in flight and the boot comes to rest on its side.
-                var normal=ground.Normal((a+b)*.5f,.14f);
-                var right=Vector3.ProjectOnPlane(normal,axis);
-                if (right.sqrMagnitude<.0001f) right=Vector3.ProjectOnPlane(across,axis);
-                float clearance=Mathf.Min(a.y-ground.Floor(a),b.y-ground.Floor(b));
-                float air=step==Last ? 0 : Mathf.InverseLerp(.095f,.22f,clearance/scale);
-                var rotation=Quaternion.LookRotation(Vector3.Cross(right,axis),axis)*
-                    Quaternion.AngleAxis((left ? 1 : -1)*(air*f.Hit.Age*495)+(left ? 0 : 180),Vector3.up);
                 var material=f.Renderers[0];
                 var paint=view.casualtyPaint;
                 material.GetPropertyBlock(paint);
                 var draw=new RenderParams(material.sharedMaterial) {
                     matProps=paint, receiveShadows=true, shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.On
                 };
+                Vector3 a=default;
+                Quaternion rotation=default;
                 if (!retrieved)
                 {
+                    a=Position(looseRoot);
+                    var b=Position(looseTip);
+                    var axis=(b-a).normalized;
+                    if (axis.sqrMagnitude<.5f) axis=along;
+                    // The two end masses supply pitch and yaw. The fabric rolls
+                    // free in flight and the boot comes to rest on its side.
+                    var normal=ground.Normal((a+b)*.5f,.14f);
+                    var right=Vector3.ProjectOnPlane(normal,axis);
+                    if (right.sqrMagnitude<.0001f) right=Vector3.ProjectOnPlane(across,axis);
+                    float air=step==Last ? 0 : Mathf.InverseLerp(.095f,.22f,
+                        Mathf.Min(a.y-ground.Floor(a),b.y-ground.Floor(b))/scale);
+                    rotation=Quaternion.LookRotation(Vector3.Cross(right,axis),axis)*
+                        Quaternion.AngleAxis((left ? 1 : -1)*(air*f.Hit.Age*495)+(left ? 0 : 180),Vector3.up);
                     int tile=Garment(f,lowerLeg);
                     var section=view.SectionMesh(lowerLeg ? -tile-1 : tile+1);
                     if (material is SkinnedMeshRenderer skin) draw.rendererShaderUserValue=skin.GetShaderUserValue();
@@ -83,8 +85,9 @@ namespace Siltline
                 paint.SetFloat(WearGloss,.59f);
                 var cap=view.SectionMesh(0);
                 var size=Vector3.one*((lowerLeg ? .09f : .074f)*scale);
-                var end=Quaternion.FromToRotation(Vector3.up,joint.position-joint.parent.position);
-                Graphics.RenderMesh(draw,cap,0,Matrix4x4.TRS(joint.position,end,size));
+                var at=joint.position;
+                var end=Quaternion.FromToRotation(Vector3.up,at-joint.parent.position);
+                Graphics.RenderMesh(draw,cap,0,Matrix4x4.TRS(at,end,size));
                 if (!retrieved) Graphics.RenderMesh(draw,cap,0,Matrix4x4.TRS(a,rotation*Quaternion.Euler(180,0,0),size));
             }
         }
@@ -95,12 +98,10 @@ namespace Siltline
             int dress=f.Person.Dress;
             if (leg) return dress is 1 or 3 or 4 ? 24 : 0;
             if (dress is 2 or 4) return 5;
-            // Art/people.py dresses drone operators in the scout uniform.
-            var uniform=f.ModelRole==Role.Drone ? Role.Scout : f.ModelRole;
-            if (dress is 1 or 5) return uniform==Role.Scout ? 32 : 24;
-            return uniform switch {
-                Role.Medic=>37, Role.Scout or Role.AntiArmor=>33,
-                Role.Sniper=>24, Role.Specialist=>30, _=>32
+            if (dress is 1 or 5) return f.ModelRole==Role.Drone ? 32 : 24;
+            return f.ModelRole switch {
+                Role.Medic=>37, Role.Drone or Role.AntiArmor=>33,
+                Role.Sniper=>24, _=>32
             };
         }
 
@@ -111,7 +112,7 @@ namespace Siltline
             if (casualtyParts.TryGetValue(key,out var piece)) return piece;
             var vertices=new List<Vector3>(240);
             var uv=new List<Vector2>(240);
-            var faces=new List<int>(720);
+            var faces=new List<int>(key==0 ? 360 : 864);
             if (key==0)
             {
                 // Radius-relative. A recessed centre and frayed outer rim
