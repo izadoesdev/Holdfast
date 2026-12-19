@@ -226,6 +226,7 @@ namespace Siltline.Editor
         {
             bool paused=AudioListener.pause;
             float effects=FieldAudio.EffectsVolume;
+            var chatter=SquadVoices.Chatter;
             var fog=(RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
                 RenderSettings.fogStartDistance,RenderSettings.fogEndDistance);
             var host=new GameObject("Listener resume");
@@ -374,14 +375,18 @@ namespace Siltline.Editor
 
                 var radio=host.GetComponentsInChildren<AudioSource>()
                     .Single(s=>!s.ignoreListenerPause && !s.GetComponent<BattleBus>());
-                AudioClip Dispatch()
+                AudioClip Dispatch(bool urgent=false)
                 {
                     radio.Stop();
-                    game.OwnDesk.LogAt(game.Ticks,"Update");
+                    radio.clip=null;
+                    game.OwnDesk.LogAt(game.Ticks,"Update",urgent);
                     Listen(false);
                     return radio.clip;
                 }
                 FieldAudio.EffectsVolume=1;
+                SquadVoices.Chatter=Chatter.Reduced;
+                Check(!Dispatch() && Dispatch(true),"reduced net keyed a routine update or muted an alert");
+                SquadVoices.Chatter=Chatter.Full;
                 var first=Dispatch();
                 Check(first && Dispatch()!=first,"same-tick dispatch missed or repeated its squelch");
                 FieldAudio.EffectsVolume=0;
@@ -431,6 +436,7 @@ namespace Siltline.Editor
             {
                 AudioListener.pause=paused;
                 FieldAudio.EffectsVolume=effects;
+                SquadVoices.Chatter=chatter;
                 (RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
                     RenderSettings.fogStartDistance,RenderSettings.fogEndDistance)=fog;
                 UnityEngine.Object.DestroyImmediate(host);

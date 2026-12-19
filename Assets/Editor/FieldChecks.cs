@@ -2250,9 +2250,12 @@ namespace Siltline.Editor
 
             // Exercise actual order delivery, crowd movement and the round trip
             // to the command post, then stop a live challenge via the player API.
-            var game=new Skirmish(flat);
+            // Isolate the door challenge. The visitors must survive the nine seconds
+            // outside after Stop so the same squad can contest the entrance again.
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
             house=game.Map.Structures.Find(b=>b.Model=="Farm");
             var home=game.StageCheck(-1,Role.Line,house.Door);
+            home.DirectFire(game.Ticks,hold:true);
             foreach (var p in home.People)
             {
                 p.Position=p.Previous=house.Door;
@@ -2260,6 +2263,7 @@ namespace Siltline.Editor
             }
             for (int i=0;i<240;i++) game.Tick();
             var guests=game.StageCheck(1,Role.Line,house.Door);
+            guests.DirectFire(game.Ticks,hold:true);
             var group=game.Groups[guests.Id];
             Require(game.Garrison(group,house),"occupied building order refused");
             for (int i=0;i<300 && !group.Entry.Active;i++) game.Tick();

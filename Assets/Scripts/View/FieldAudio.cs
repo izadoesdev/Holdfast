@@ -1219,8 +1219,7 @@ namespace Siltline
             }
         }
 
-        // A squelch for each new line on the radio log: orders going out,
-        // answers and reports coming in. Lines from before the battle are not.
+        // Ignore old entries and coalesce a burst of calls into a single squelch.
         void Radio()
         {
             var log = game.OwnDesk.Log;
@@ -1230,8 +1229,6 @@ namespace Siltline
             var top = log[0];
             if (top.Serial==radioSerial) return;
             radioSerial=top.Serial;
-            // Coalesce rapid log entries into one squelch, not a series of
-            // attacks that repeatedly truncate the same clip.
             // Spoken calls key their own handset. Routine log updates stay quiet on a reduced net.
             if (!fresh || !top.Urgent && SquadVoices.Chatter!=Chatter.Full ||
                 !takes.TryGetValue("Radio",out var bank) || radio.isPlaying) return;
