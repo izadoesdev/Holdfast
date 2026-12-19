@@ -19,6 +19,21 @@ namespace Siltline
 {
     public sealed partial class FieldView
     {
+        internal void CheckSill(Section squad,Structure tower)
+        {
+            foreach (var p in squad.People)
+            {
+                var f=groups[squad.Id][p.Slot];
+                int i=f.LastPost;
+                if (!tower.HasPort(i) || !InfantryMuzzle(f,out var tip)) continue;
+                var offset=tip.Ground()-tower.Port(i);
+                var normal=tower.Facing(i);
+                float through=Vector2.Dot(offset,normal),side=Vector2.Dot(offset,Vector2.Perpendicular(normal));
+                var height=tip.y-tower.Foundation-tower.Floor-tower.Storey(i);
+                var prop=f.Upper.Bones[^1];
+                Debug.Log($"SILL slot {p.Slot} post {i} {p.Duty} duck {p.Ducked} exposed {p.Exposed} clip {f.ClipName} tip through {through:F3} side {side:F3} high {height:F3} rise {f.Rise:F3} reach {f.ReachWeight:F3} tuck {f.TuckWeight:F3} aim {Vector3.Dot(-prop.forward,normal.World(0)):F3} at {p.Position} floor {f.DisplayPoint.y:F3}");
+            }
+        }
         internal bool SurveySettled => sight.Settled;
         internal Mesh[] CheckRematchGround(Mesh[] previous)
         {
@@ -3134,6 +3149,7 @@ namespace Siltline
             var hit=ShotPath.First(game.Map,from,to);
             Require(hit.Wall==tower ? null : $"No jamb at {port}");
             yield return Still("WallIntact",port,12);
+            field.View.CheckSill(guards,tower);
             yield return Roll(24,port,13,port,12);
             game.StageBreach(from,hit,tower);
             Require(!ShotPath.First(game.Map,from,to).Blocked && tower.FractureCount>0 ?
@@ -3146,6 +3162,7 @@ namespace Siltline
             else yield return Roll(150,port,12,port,10);
             Require(ShotPath.First(game.Map,from,to).Passed ? null : "The opening sealed before repair");
             yield return Still("WallCleared",port,10);
+            field.View.CheckSill(guards,tower);
             yield return Roll(66,port,10,frame,53);
             // Let the view see each damage stage before following the fall.
             field.Rig.Frame(frame,53);
