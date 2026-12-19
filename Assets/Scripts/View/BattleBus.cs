@@ -325,6 +325,13 @@ namespace Siltline
             return sound;
         }
 
+        internal static void ReleaseGenerated(AudioClip clip)
+        {
+            if (!clip) return;
+            library.Remove(clip);
+            Object.Destroy(clip);
+        }
+
         internal void Configure(int sampleRate,int frames)
         {
             rate=sampleRate;

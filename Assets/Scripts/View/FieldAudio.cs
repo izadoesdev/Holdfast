@@ -56,7 +56,7 @@ namespace Siltline
             public Heard Cue;
             public Direct Path;
             public float Start, Initial, Level, Target, Pan, Duration;
-            public bool Settled;
+            public Playing NextFade;
 
             public void Aim(float gain,float pan,float through)
             {
@@ -71,7 +71,7 @@ namespace Siltline
         Vector2 listenerRight;
         float heightSq, panWidth, lastVolume;
         readonly List<Playing> playing=new();
-        bool fading;
+        Playing fading;
         readonly Stack<Playing> free=new();
         readonly Dictionary<(Vector2 at,float? elevation,bool incoming),Direct> direct=new(128);
         readonly Stack<Direct> sparePaths=new();
@@ -198,7 +198,7 @@ namespace Siltline
         // and the work it does, so they can have a different acoustic path.
         sealed class Bed
         {
-            public BattleBus.Channel Engine, Gear, Work, Deck, Powder, Spray, Reflection;
+            public BattleBus.Channel Engine, Gear, Work, Spray, Reflection;
             public int Key = int.MinValue;
             public Rumble Now;
             public FieldFoley.WheelPhase Phase;
@@ -598,7 +598,8 @@ namespace Siltline
             // Pending starts and propagation delays can outlast many view frames.
             // Only the mixer finishing a tail or Skip stopping it frees a channel.
             int completed=mixer.Finished;
-            if (completed!=finished || skipped)
+            bool retired=completed!=finished || skipped;
+            if (retired)
             {
                 finished=completed;
                 for (int i=playing.Count-1;i>=0;--i)
@@ -679,6 +680,30 @@ namespace Siltline
             // A pause without a move should also hold a crossfade halfway through.
             cut|=mixer.Suspended && (retrace || turned || lastEffects!=EffectsVolume);
             if (cut) mixer.ListenerCut();
+            bool volumeChanged=CombatVolume!=lastVolume;
+            lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight,detailed);
+            lastVolume=CombatVolume;
+            lastEffects=EffectsVolume;
+            bool changed=retrace || turned || volumeChanged;
+            if (changed) fading=null;
+            else if (fading!=null && (dt>0 || retired || cut))
+            {
+                // Drain before Play can reuse a retired entry. Only unfinished
+                // sweeps and fades rejoin the list while the listener is still.
+                long following=Timings.Now;
+                var next=fading;
+                fading=null;
+                while (next!=null)
+                {
+                    var p=next;
+                    next=p.NextFade;
+                    if (p.Path==null) continue;
+                    if (!p.Voice.Started) Fade(p);
+                    else FollowListener(rig,p,time,dt,false,false,cut,false);
+                }
+                Timings.Lap(Timings.Part.AudioFollow,following);
+            }
+            // Publish attacks before a camera move retraces the old reports.
             int continuing=playing.Count;
             foreach (var item in heard)
             {
@@ -689,30 +714,22 @@ namespace Siltline
             Gather(rig,fraction,seen,inSight,elapsed);
             Fire(rig,burning,dt,cut);
             Radio();
-            bool volumeChanged=CombatVolume!=lastVolume;
-            bool changed=retrace || turned || volumeChanged;
-            lastListener=(rig.SoundFocus,rig.SoundSpan,listenerRight,detailed);
-            lastVolume=CombatVolume;
-            lastEffects=EffectsVolume;
-            if (retrace) ++revision;
-            long following=Timings.Now;
-            // Once the last fade or stereo pass has settled, a still camera
-            // only needs to place newly scheduled sounds.
-            int first=changed || fading ? 0 : continuing;
-            fading=false;
-            for (int i=first;i<playing.Count;i++)
+            if (changed)
             {
-                var p=playing[i];
-                if (!changed && p.Settled) continue;
-                if (p.Cue.Distant)
+                long following=Timings.Now;
+                ++revision;
+                for (int i=0;i<continuing;i++)
                 {
-                    if (volumeChanged) p.Voice.Gain=p.Level*CombatVolume;
-                    continue;
+                    var p=playing[i];
+                    if (p.Cue.Distant)
+                    {
+                        if (volumeChanged) p.Voice.Gain=p.Level*CombatVolume;
+                        continue;
+                    }
+                    FollowListener(rig,p,time,dt,retrace,turned,cut,zoomOnly);
                 }
-                FollowListener(rig,p,time,dt,retrace && i<continuing,turned && i<continuing,cut,zoomOnly);
-                fading|=!p.Settled;
+                Timings.Lap(Timings.Part.AudioFollow,following);
             }
-            Timings.Lap(Timings.Part.AudioFollow,following);
             UpdateMachines(dt,cut);
             skipped=false;
             // Publish the new listener and queued stops before the first resumed block.
@@ -844,10 +861,11 @@ namespace Siltline
             }
             p.Start=time+item.Delay;
             p.Initial=p.Target=gain;
-            p.Settled=item.Distant;
             p.Duration=item.Segment==default && item.Pan==item.EndPan ? 0 : item.Sound=="Snap" ? .077f :
                 item.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;
             if (!item.Distant) p.Aim(item.ListenerGain,item.CenterPan,item.Path.Gain);
+            // The initial gain, cutoff and pan already use this frame's listener.
+            if (p.Duration>0 && !item.Distant) Fade(p);
             p.Level=p.Target;
             voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+item.PitchShift+Roll()*.12f;
             voice.Pan=item.Pan;
@@ -1225,6 +1243,13 @@ namespace Siltline
         internal static float ListenerScale(float gain,float original,bool protectedCue) =>
             Mathf.Clamp(gain/Mathf.Max(.001f,original),protectedCue ? .8f : 0,1);
 
+        void Fade(Playing p)
+        {
+            Debug.Assert(p.Path!=null && p!=fading);
+            p.NextFade=fading;
+            fading=p;
+        }
+
         void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool retrace,bool turned,bool cut,bool zoomOnly)
         {
             ref var sound=ref p.Cue;
@@ -1250,15 +1275,33 @@ namespace Siltline
                 voice.Cutoff=target.Cutoff;
                 p.Aim(target.Gain,target.Pan,target.Acoustic.Gain);
             }
-            else if (turned) p.Pan=Pan(sound.At-rig.SoundFocus);
-            if ((retrace || turned) && (sound.Lane==Pass || sound.Segment!=default)) sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
+            else if (turned)
+            {
+                var target=p.Path;
+                if (target.Revision!=revision)
+                {
+                    target.Pan=Pan(sound.At-rig.SoundFocus);
+                    target.Revision=revision;
+                }
+                p.Pan=target.Pan;
+            }
             bool started=voice.Started;
+            if (p.Duration==0 && (cut || !started))
+            {
+                // Stationary sources have an already bounded centre pan and no sweep to resume.
+                p.Level=p.Target;
+                voice.Gain=p.Level*CombatVolume;
+                voice.Pan=p.Pan;
+                return;
+            }
             p.Level=cut || !started ? p.Target : Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
             voice.Gain=p.Level*CombatVolume;
             float pan=p.Pan;
             bool swept=true;
             if (p.Duration>0)
             {
+                if ((retrace || turned) && (sound.Lane==Pass || sound.Segment!=default))
+                    sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
                 float progress=started ? (time-p.Start)*voice.Pitch/p.Duration : 0;
                 swept=progress>=1;
                 pan+=Mathf.SmoothStep(sound.Pan,sound.EndPan,progress)-sound.CenterPan;
@@ -1266,7 +1309,7 @@ namespace Siltline
             pan=Mathf.Clamp(pan,-.92f,.92f);
             float old=voice.Pan;
             if (old!=pan) voice.Pan=old=cut || !started ? pan : Mathf.MoveTowards(old,pan,dt*20);
-            p.Settled=swept && old==pan && p.Level==p.Target;
+            if (!swept || old!=pan || p.Level!=p.Target) Fade(p);
         }
 
         void StopLayer(BattleBus.Channel layer,float blend=1)
@@ -1279,8 +1322,6 @@ namespace Siltline
         void StopWheels(Bed bed,float blend=1)
         {
             bed.Gear.Gain=Mathf.Lerp(bed.Gear.Gain,0,blend);
-            StopLayer(bed.Deck,blend);
-            StopLayer(bed.Powder,blend);
             StopLayer(bed.Spray,blend);
             StopLayer(bed.Reflection,blend);
         }
@@ -1298,21 +1339,17 @@ namespace Siltline
             }
             var tyre=bed.Gear;
             float level=path.Gain*bed.Motor.SpeedFraction*EffectsVolume;
-            // Keep the dirt-road recording running across boundaries. Soft
-            // ground absorbs its gravel clicks, timber and snow replace them.
-            float amount=1-.32f*tread.Soft-.46f*tread.Deck-.58f*tread.Snow;
-            float grit=1-tread.Soft-tread.Deck-tread.Snow;
+            // Soft ground damps gravel clicks without restarting the tyre loop.
+            float amount=1-.32f*tread.Soft;
+            float grit=1-tread.Soft;
             float cutoff=Mathf.Min(path.Cutoff,950+grit*grit*21050);
             tyre.Pan=tyre.Gain==0 ? path.Pan : Mathf.Lerp(tyre.Pan,path.Pan,blend);
             tyre.Cutoff=cutoff;
             tyre.Gain=Mathf.Lerp(tyre.Gain,level*amount,blend);
             tyre.Pitch=bed.Motor.GearPitch;
 
-            var foley=view?.Foley;
-            Layer(ref bed.Deck,foley?.Deck,tread.Deck*.87f,path.Pan,now.Speed/FieldFoley.DeckSpeed,path.Cutoff);
-            Layer(ref bed.Powder,foley?.Powder,tread.Snow*.76f,path.Pan,tyre.Pitch,path.Cutoff);
             // The tyre still rolls at a crawl, but throws little water.
-            Layer(ref bed.Spray,foley?.Spray,tread.Spray*.85f*bed.Motor.SpeedFraction,tread.SprayPan,tyre.Pitch,path.Cutoff);
+            Layer(ref bed.Spray,view?.Foley?.Spray,tread.Spray*.85f*bed.Motor.SpeedFraction,tread.SprayPan,tyre.Pitch,path.Cutoff);
             // A diffuse, darker copy of continuous tread noise from the
             // strongest wall. Keep it off the combat-only impulse return.
             Layer(ref bed.Reflection,tyre.Source.Sound,path.Echo*amount,path.EchoPan,tyre.Pitch,
@@ -1326,7 +1363,7 @@ namespace Siltline
                 layer??=mixer.Create();
                 if (!layer.Playing)
                 {
-                    float seek=bed.Phase.Seek(sound.Length,layer==bed.Deck);
+                    float seek=bed.Phase.Seek(sound.Length);
                     layer.Gain=0;
                     layer.Pan=pan;
                     mixer.StartVoice(layer,sound,delay,seek,true);

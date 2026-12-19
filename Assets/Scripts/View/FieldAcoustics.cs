@@ -360,7 +360,7 @@ namespace Siltline
         internal struct WheelContact
         {
             public Path Sound;
-            public float Soft, Deck, Snow, Spray, SprayPan;
+            public float Soft, Spray, SprayPan;
 
             // Damp grit settles with the dust. Water in the ruts keeps
             // hissing under a tyre after the rain itself has moved on.
@@ -409,8 +409,6 @@ namespace Siltline
                         float water=weather.source?.RoadWater(at,surface) ?? 0;
                         contact.Ground(tone,surface,water,weight,Pan(at));
                         break;
-                    case FoleyTone.Boards when map.Bridge(at): contact.Deck+=weight; break;
-                    case FoleyTone.Snow: contact.Snow+=weight; break;
                     default: contact.Soft+=weight; break;
                 }
             }
@@ -501,16 +499,13 @@ namespace Siltline
             if (distance>2)
             {
                 var mid=Focus+d*.5f;
-                bool hard=house!=null && house.Contains(mid) || map.OnRoad(mid) || map.CutWeight(mid)>Battlefield.TrenchBank;
+                float cut=map.CutWeight(mid);
+                bool hard=cut>Battlefield.TrenchBank || map.OnRoad(mid) || house!=null && house.Contains(mid);
                 through*=1-(hard ? .025f : .13f)*Mathf.InverseLerp(2,20,distance);
-                // A bank or the lip of a cut can stand above a low source.
-                for (int j=1;j<=3;j++)
-                {
-                    float t=j*.25f;
-                    if (map.Elevation(Focus+d*t)<=height+t*dy+.12f) continue;
-                    through*=.6f;
-                    break;
-                }
+                // Reuse the midpoint cut for the same three terrain probes. Only one bank loss applies.
+                if (map.Natural(mid)+Battlefield.Deformation(cut)>height+.5f*dy+.12f ||
+                    map.Elevation(Focus+d*.25f)>height+.25f*dy+.12f ||
+                    map.Elevation(Focus+d*.75f)>height+.75f*dy+.12f) through*=.6f;
             }
             // A direct ray only meets marked footprints. A reflection can
             // also reach a building off the ray, within the extra path budget.

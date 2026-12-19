@@ -37,7 +37,7 @@ namespace Siltline
         int count;
         readonly FieldVoice echo, completion;
         Vector3 completedAt;
-        internal AudioClip Clip(FoleyTone tone) => clips[(int)tone];
+        internal AudioClip Clip(FoleyTone tone) => clips[(int)(tone==FoleyTone.Snow ? FoleyTone.Turf : tone)];
         readonly AudioClip[] clips=new AudioClip[(int)FoleyTone.Concrete+1];
         // Art/district.py lays a cross timber every .372 m. At normal
         // pitch the deck loop passes 18 per second, with staggered joints
@@ -59,11 +59,9 @@ namespace Siltline
                 deck+=elapsed*speed/DeckSpeed;
             }
 
-            public float Seek(float length,bool timber) => length>0 ? (float)((timber ? deck : tread)%length) : 0;
+            public float Seek(float length,bool timber=false) => length>0 ? (float)((timber ? deck : tread)%length) : 0;
         }
 
-        internal readonly BattleBus.Sound Deck=new(Make(FoleyTone.Boards,true));
-        internal readonly BattleBus.Sound Powder=new(Make(FoleyTone.Snow,true));
         internal readonly BattleBus.Sound Spray=new(Make(FoleyTone.Bank,true));
         readonly Pick[] picks=new Pick[2*Lanes];
         readonly float[] next=new float[Lanes];
@@ -81,7 +79,9 @@ namespace Siltline
             echo=new FieldVoice(owner,"Early return");
             echo.Source.priority=210;
             completion=new FieldVoice(owner,"Site completion");
-            for (int i=0;i<clips.Length;i++) clips[i]=Make((FoleyTone)i);
+            // Keep the tone IDs and their noise seeds stable for FieldActivity and the listening pack.
+            for (int i=0;i<clips.Length;i++)
+                if (i!=(int)FoleyTone.Snow) clips[i]=Make((FoleyTone)i);
         }
 
         void Retire(int i)
@@ -192,7 +192,7 @@ namespace Siltline
         }
 
         public void Offer(FoleyTone tone,Vector3 point,float load,float seed) =>
-            Propose(tone<=FoleyTone.Cloth || tone==FoleyTone.Snow ? Step : Work,tone,point,load,seed,null);
+            Propose(tone<=FoleyTone.Cloth ? Step : Work,tone,point,load,seed,null);
 
         // Two finalists per lane: a muffled step behind a wall can lose to
         // one in the open. A crowd never costs more than six path traces.
@@ -293,7 +293,7 @@ namespace Siltline
             contact.Path=path;
             var direct=contact.Voice.Source;
             Debug.Assert(!direct.isPlaying);
-            var clip=clips[(int)pick.Tone];
+            var clip=Clip(pick.Tone);
             direct.clip=clip;
             direct.pitch=pick.Pitch;
             if (path.Echo*pick.Gain*path.Gain>.002f)
@@ -417,14 +417,17 @@ namespace Siltline
             return dives[role]=(name,clip);
         }
 
-        // One contact per material and continuous wheel textures,
-        // made once with private noise streams, shared across matches.
+        // One contact per material and a continuous wet tyre loop, with independent noise streams.
         internal static AudioClip Make(FoleyTone tone,bool rolling=false)
         {
+            Debug.Assert(!rolling || tone==FoleyTone.Bank);
             const int rate=22050;
             var data=new float[rolling ? rate*2 : tone==FoleyTone.Breath ? rate*43/100 : rate/4];
             var random=new System.Random(9053+(int)tone);
-            float low=0,mid=0,high=0,crust=0,jet=0;
+            float low=0,mid=0,high=0,jet=0;
+#if UNITY_EDITOR
+            float crust=0;
+#endif
             for (int i=0;i<data.Length;i++)
             {
                 float t=i/(float)rate;
@@ -432,7 +435,7 @@ namespace Siltline
                 low+=(n-low)*.033f;
                 mid+=(n-mid)*.21f;
                 high+=(n-high)*.74f;
-                if (rolling && tone==FoleyTone.Bank)
+                if (rolling)
                 {
                     // Each pocket of water briefly opens up the high hiss
                     // above the softer wash from the contact patch.
@@ -440,16 +443,6 @@ namespace Siltline
                     if (random.NextDouble()<.003) jet=Mathf.Max(jet,Mathf.Abs(n));
                     float spray=(mid-low)*.18f+(high-mid)*(.30f+.42f*jet)+(n-high)*.16f*jet;
                     data[i]=Mathf.Clamp(spray,-.76f,.76f);
-                    continue;
-                }
-                if (rolling && tone==FoleyTone.Boards)
-                {
-                    const int plank=rate/Timbers;
-                    float age=(i%plank)/(float)rate;
-                    float joint=(i/plank)%9 is 0 or 4 ? 1 : .5f;
-                    float knock=.42f*Mathf.Sin(659*age)+.26f*Mathf.Sin(1245*age)+mid;
-                    data[i]=joint*knock*Mathf.Exp(-45*age)*Mathf.Clamp01(age*900)*
-                        Mathf.Clamp01((plank-i%plank)*.01f);
                     continue;
                 }
                 if (tone==FoleyTone.Breath)
@@ -463,24 +456,19 @@ namespace Siltline
                 float thump=(.35f*Mathf.Sin((658-2200*t)*t)+1.4f*low)*Mathf.Exp(-36*t);
                 float u=Mathf.Max(0,t-.054f);
                 float follow=Mathf.Clamp01(u*340)*Mathf.Exp(-37*u);
-                // A boot breaks the crust in little clusters, then the
-                // forefoot rolls through a second, softer layer of crystals.
+#if UNITY_EDITOR
+                // FieldChecks.Foley exports one step for every named tone, including snow.
                 if (tone==FoleyTone.Snow)
                 {
                     crust*=.941f;
                     if (random.NextDouble()<.014) crust=.2f+.8f*Mathf.Abs(n);
                     float grains=(high-mid)*(.18f+.93f*crust)+(mid-low)*(.82f+.45f*crust);
-                    if (rolling)
-                    {
-                        // Continuous compression, without the heel strike.
-                        data[i]=Mathf.Clamp(.72f*grains,-.76f,.76f);
-                        continue;
-                    }
                     float press=Mathf.Clamp01(t*115)*Mathf.Exp(-23*t)+.68f*follow;
                     data[i]=Mathf.Clamp(.57f*thump+press*grains,-.76f,.76f)*
                         Mathf.Clamp01(t*570)*Mathf.Clamp01((.25f-t)*35);
                     continue;
                 }
+#endif
                 float scrape=(mid-low)*Mathf.Exp(-15*t)*Mathf.Clamp01(t*45);
                 float tick=(high-mid)*Mathf.Exp(-64*t);
                 float sound=tone switch
@@ -509,9 +497,8 @@ namespace Siltline
                 };
                 data[i]=Mathf.Clamp(sound,-.75f,.75f)*Mathf.Clamp01(t*660)*Mathf.Clamp01((.25f-t)*39);
             }
-            // Timber knocks already taper at every joint.
             const int edge=50;
-            if (rolling && tone!=FoleyTone.Boards)
+            if (rolling)
                 for (int i=0;i<edge;i++)
                 {
                     float fade=(float)i/edge;
@@ -527,9 +514,13 @@ namespace Siltline
         {
             Reset();
             foreach (var clip in clips) Object.Destroy(clip);
-            Object.Destroy(Deck.Clip);
-            Object.Destroy(Powder.Clip);
             Object.Destroy(Spray.Clip);
+            // The ambience owner spans battle restarts. Release its shared reports only at final teardown.
+            BattleBus.ReleaseGenerated(rocketRush);
+            BattleBus.ReleaseGenerated(pressure);
+            rocketRush=pressure=null;
+            foreach (var dive in dives.Values) BattleBus.ReleaseGenerated(dive.clip);
+            dives.Clear();
         }
     }
 }
