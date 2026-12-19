@@ -1537,10 +1537,9 @@ namespace Siltline
             public bool Contains(Vector3 at,Role role)
             {
                 var p=eye.MultiplyPoint3x4(at);
-                if (Profile.Roster[(int)role].Human)
-                    return Mathf.Abs(p.x)<1.32f*width && p.y>-1.8f*height && p.y<1.5f*height;
-                // A boom or raised barrel can remain in frame after its hull leaves.
-                float extent=role==Role.Katyusha ? 8.6f : role==Role.Sokol ? 8 :
+                // Heads, prone legs and booms can remain visible after the root leaves the close view.
+                float extent=Profile.Roster[(int)role].Human ? 1.8f :
+                    role==Role.Katyusha ? 8.6f : role==Role.Sokol ? 8 :
                     role is Role.Mole or Role.Branik ? 7.4f : 5.5f;
                 return Mathf.Abs(p.x)<width+Mathf.Max(.32f*width,extent) &&
                     p.y>-height-Mathf.Max(.8f*height,extent) && p.y<height+Mathf.Max(.5f*height,extent);

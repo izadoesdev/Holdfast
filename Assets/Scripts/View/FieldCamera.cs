@@ -71,7 +71,8 @@ namespace Siltline
 
         const float Opening = 42;
         internal const float Closest=2.5f, EdgeSlack=Battlefield.Border*.25f;
-        internal float FocusSlack => Mathf.Min(EdgeSlack,Span*.25f);
+        static float Slack(float span) => Mathf.Min(EdgeSlack,span*.25f);
+        internal float FocusSlack => Slack(Span);
         readonly Battlefield map;
         readonly float groundTop, groundBottom;
         readonly Vector2 home;
@@ -167,7 +168,7 @@ namespace Siltline
         {
             overview = false;
             zoomAt = null;
-            goal = Bound(at);
+            goal = BoundGoal(at);
             gliding = true;
             sinceCommand = 0;
         }
@@ -194,9 +195,9 @@ namespace Siltline
         {
             StopMotion();
             sinceCommand = 0;
-            goal = Bound(at);
-            gliding = true;
             spanGoal = Mathf.Clamp(span,Closest,Farthest(bearingGoal));
+            goal = BoundGoal(at);
+            gliding = true;
         }
 
         // Keep the approach in view through the first few zoom steps. The
@@ -229,6 +230,7 @@ namespace Siltline
         }
 
         Vector2 Bound(Vector2 p) => map.Size.Clamp(p,-FocusSlack);
+        Vector2 BoundGoal(Vector2 p) => map.Size.Clamp(p,-Slack(spanGoal));
 
         // Sample the same ground height at the edge and on the apron beyond it.
         float GroundHeight(Vector2 p)
@@ -787,14 +789,11 @@ namespace Siltline
             // camera commands interpolate across frames.
             Span = zoom || !gliding ? spanGoal : Mathf.Lerp(Span,spanGoal,1-Mathf.Exp(-25*dt));
             if (Mathf.Abs(spanGoal-Span) <= .002f) Span = spanGoal;
-            if (resizing)
-            {
-                Focus=Bound(Focus);
-                goal=Bound(goal);
-            }
 
             if (gliding)
             {
+                // Return to the saved edge position even when starting at close zoom.
+                if (resizing) goal=BoundGoal(goal);
                 // Interpolate both coordinates toward one fixed destination.
                 // Sampling relief at each intermediate point fed height changes
                 // back into the path, even after a command had almost settled.
@@ -810,6 +809,7 @@ namespace Siltline
             }
             else if (input.Pan != Vector2.zero)
                 Pan(dt,input);
+            if (resizing) Focus=Bound(Focus);
 
             bool dragging = input.Grab && Grabbing && input.Pointer != lastPointer;
             if (dragging || (resizing && (input.Grab || zoomAt.HasValue)))
