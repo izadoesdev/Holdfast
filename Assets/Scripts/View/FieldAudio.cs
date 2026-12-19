@@ -692,12 +692,14 @@ namespace Siltline
             lastVolume=CombatVolume;
             lastEffects=EffectsVolume;
             if (retrace) ++revision;
+            long following=Timings.Now;
             for (int i=0;i<playing.Count;i++)
             {
                 var p=playing[i];
                 if (!changed && p.Settled) continue;
                 FollowListener(rig,p,time,dt,retrace && i<continuing,turned && i<continuing,cut,zoomOnly);
             }
+            Timings.Lap(Timings.Part.AudioFollow,following);
             UpdateMachines(dt,cut);
             skipped=false;
             // Publish the new listener and queued stops before the first resumed block.

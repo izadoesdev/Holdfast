@@ -28,7 +28,7 @@ namespace Siltline
             // meshes bent) inside Buildings; Counters inside Hud.
             Frame, View, Simulation, Display, SelectionCamera, Ambience, PreGround, Ground, Earthworks, Trenches,
             Buildings, Raising, Fracturing, Figures, Contacts, Speech, VoiceClips, VoiceEffects, VoiceFilter, VoiceUpload,
-            Preview, FitFeet, Effects, Shake, FieldAudio, ContactsFoley, Marks, Hud, Counters,
+            Preview, FitFeet, Effects, Shake, FieldAudio, AudioFollow, ContactsFoley, Marks, Hud, Counters,
         }
         public const Part FirstView = Part.Frame;
         const int Parts = (int)Part.Counters+1;
