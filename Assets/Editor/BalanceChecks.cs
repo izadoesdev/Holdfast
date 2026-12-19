@@ -173,6 +173,47 @@ namespace Siltline.Editor
             return report.ToString();
         }
 
+        // Follow the diagonal street so the end of the line stays inside the Bazaar.
+        static readonly Vector2 MarketAxis=new Vector2(-1,1).normalized;
+
+        static Section MarketLine(Skirmish game,Vector2 at)
+        {
+            var squad=game.StageCheck(-1,Role.Line,at);
+            for (int i=0;i<squad.People.Length;i++)
+            {
+                var p=squad.People[i];
+                p.Position=p.Goal=p.Previous=at+MarketAxis*((i-2.5f)*1.4f);
+            }
+            return squad;
+        }
+
+        static void Bombard(Skirmish game,Town town,int settleSeconds,params (Section gun,Vector2 target)[] orders)
+        {
+            const int second=Production.TicksPerSecond, spacing=15*second;
+            var first=orders[0].gun;
+            int fired=0,last=0,expected=orders.Length*first.Stats.MissionRounds;
+            for (int t=0;t<(60+settleSeconds)*second+(orders.Length-1)*spacing;t++)
+            {
+                if (t%spacing==0 && t/spacing<orders.Length)
+                {
+                    var (gun,target)=orders[t/spacing];
+                    if (game.FireMission(game.Groups[gun.Id],target) is string error)
+                        throw new InvalidOperationException($"{gun.Role} at {target}: {error}");
+                }
+                game.Tick();
+                foreach (var shot in game.Shells)
+                    if (shot.Tick==game.Ticks && shot.Source==first.Role && shot.Side==first.Side)
+                    {
+                        ++fired;
+                        last=Math.Max(last,shot.Explosion);
+                    }
+                if (town.Owner==first.Side || town.Scoring==first.Side)
+                    throw new InvalidOperationException("Artillery took an unoccupied flag");
+                if (fired==expected && game.Ticks>=last+settleSeconds*second) return;
+            }
+            throw new InvalidOperationException($"{first.Role} bombardment incomplete, {fired}/{expected} fired");
+        }
+
         // Keep terrain flat to isolate the cut. The second squad is in the
         // same block, at its outer rally point. Neither reports for the gun.
         internal static string Batteries(Vale vale)
@@ -192,32 +233,15 @@ namespace Siltline.Editor
                     var town=game.Towns[2];
                     int block=trial%Town.BlockCount;
                     var target=town.BlockCenter(block);
-                    // Follow the diagonal street so the end of the line stays inside the Bazaar.
-                    var axis=new Vector2(-1,1).normalized;
                     var gun=game.StageCheck(1,role,target+Vector2.right*(320*direction));
-                    if (trench) game.Map.Excavate(target-axis*9,target+axis*9);
-                    var center=Line(target);
-                    var flank=Line(town.OuterPost(block));
+                    if (trench) game.Map.Excavate(target-MarketAxis*9,target+MarketAxis*9);
+                    var center=MarketLine(game,target);
+                    var flank=MarketLine(game,town.OuterPost(block));
                     for (int i=0;i<4;i++) game.Tick();
                     int start=Count(center),reserve=Count(flank);
                     if (start!=6 || reserve!=6)
                         throw new InvalidOperationException($"{town.BlockName(block)} defenders at {target} and {town.OuterPost(block)}: {start}/{reserve}");
-                    if (game.FireMission(game.Groups[gun.Id],target) is string error)
-                        throw new InvalidOperationException($"{role} against {town.BlockName(block)}: {error}");
-                    int fired=0,last=0;
-                    for (int t=0;t<1200;t++)
-                    {
-                        game.Tick();
-                        foreach (var shot in game.Shells)
-                            if (shot.Tick==game.Ticks && shot.Source==role && shot.Side==1)
-                            {
-                                ++fired;
-                                last=shot.Explosion;
-                            }
-                        if (fired==gun.Stats.MissionRounds && game.Ticks==last+5*Production.TicksPerSecond) break;
-                    }
-                    if (fired!=gun.Stats.MissionRounds || game.Ticks<last+5*Production.TicksPerSecond)
-                        throw new InvalidOperationException($"{role} incomplete salvo, {fired} fired");
+                    Bombard(game,town,5,(gun,target));
                     int inner=Count(center),outer=Count(flank);
                     fit+=inner;
                     outerFit+=outer;
@@ -226,19 +250,52 @@ namespace Siltline.Editor
                     if (inner<2 && outer<2) ++bothLost;
 
                     int Count(Section team) => Array.FindAll(team.People,p=>Town.CanHold(p) && town.BlockAt(p.Position)==block).Length;
-                    Section Line(Vector2 at)
-                    {
-                        var squad=game.StageCheck(-1,Role.Line,at);
-                        for (int i=0;i<squad.People.Length;i++)
-                        {
-                            var p=squad.People[i];
-                            p.Position=p.Goal=p.Previous=at+axis*((i-2.5f)*1.4f);
-                        }
-                        return squad;
-                    }
                 }
                 report.AppendLine().Append($"{role} {(trench?"trench":"open")}: able to hold center {held}, outer {relief}, both lost {bothLost}, fit {fit}/{outerFit}");
                 if (bothLost==2*Trials) throw new InvalidOperationException(report.ToString());
+            }
+            return report.ToString();
+        }
+
+        // Equal defenders and identical aim points. Wait out the claim grace
+        // after the last impact so empty flags can't count as a successful hold.
+        internal static string BatteryPressure(Vale vale)
+        {
+            const int second=Production.TicksPerSecond;
+            var flat=Flat(vale);
+            var report=new StringBuilder($"Salt Market, three salvos 15 s apart, four rifle squads, {2*Town.BlockCount} trials per row");
+            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            foreach (bool spread in new[]{false,true})
+            {
+                var role=Profile.FireSupport(faction);
+                int held=0,denied=0;
+                for (int block=0;block<Town.BlockCount;block++)
+                foreach (int direction in new[]{1,-1})
+                {
+                    var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
+                    game.StageEncounter(block*1021);
+                    var town=game.Towns[2];
+                    int next=(block+1)%Town.BlockCount;
+                    foreach (int index in new[]{block,next})
+                    {
+                        var at=town.BlockCenter(index);
+                        MarketLine(game,at);
+                        MarketLine(game,spread ? town.OuterPost(index) : at+Vector2.Perpendicular(MarketAxis)*2);
+                    }
+                    var orders=new (Section gun,Vector2 target)[3];
+                    for (int i=0;i<orders.Length;i++)
+                    {
+                        var gun=game.StageCheck(1,role,town.Center+new Vector2(320*direction,15*(i-1)));
+                        orders[i]=(gun,town.BlockCenter(i%2==0 ? block : next));
+                    }
+                    while (game.Ticks<(Town.Seconds+2)*second) game.Tick();
+                    if (town.Scoring!=-1 || town.Held(-1)!=2) throw new InvalidOperationException("Two blocks not secured before bombardment");
+                    Bombard(game,town,Town.Grace+2,orders);
+                    if (town.Held(-1)==2) ++held;
+                    if (town.Scoring==0) ++denied;
+                }
+                report.AppendLine().Append($"{role} {(spread?"spread":"massed")}: held both {held}, scoring denied {denied}");
+                if (spread && held==0) throw new InvalidOperationException(report.ToString());
             }
             return report.ToString();
         }
