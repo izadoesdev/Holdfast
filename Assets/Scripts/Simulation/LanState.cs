@@ -78,6 +78,14 @@ namespace Siltline
         {
             var h=Skirmish.LanHash.Start;
             h.Add(pinned);
+            if (interruptedOrder==LastOrder)
+            {
+                h.Add(interruptedOrder); h.Add(settleOrder==LastOrder); h.Add(committedUntil);
+                if (nextBreakRange>0)
+                {
+                    h.Add(nextBreakRange); h.Add(lastBreakDanger); h.Add(lastClearAdvance);
+                }
+            }
             if (tick<glanceUntil) h.Add(glanceUntil);
             if (relief>=0) { h.Add(relief); h.Add(reliefOrder); }
             if (tick<alarmUntil)
