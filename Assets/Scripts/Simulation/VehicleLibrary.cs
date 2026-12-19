@@ -245,7 +245,6 @@ namespace Siltline
             Role.Tank=>20, Role.Warden or Role.IFV=>12, Role.AFV=>9, Role.Badger=>8, _=>1
         };
 
-        // Same role, same road and combat envelope across the two armies.
         // The Dorna has two steering axles and two fixed axles.
         static readonly AxleLayout carrier=new(1.7f,1.58f,1.069f);
         static readonly AxleLayout protectedTruck=new(1.68f,(.48f+1.79f)*.5f,1.052f);
@@ -291,15 +290,30 @@ namespace Siltline
         static readonly Dictionary<string,VehicleSpec> models=Index();
         static Dictionary<string,VehicleSpec> Index()
         {
-            var result=new Dictionary<string,VehicleSpec>(StringComparer.Ordinal);
-            foreach (var spec in Field) result.Add(spec.Model,spec);
+            var result=new Dictionary<string,VehicleSpec>(Field.Count,StringComparer.Ordinal);
+            for (int i=0;i<Field.Count;i++)
+            {
+                var spec=Field[i];
+                result.Add(spec.Model,spec);
+            }
             return result;
         }
 
         // Same tracked running gear and collision markers, with the IFV turret removed.
         static readonly VehicleSpec badger=new("IFV",6.4f,default,null,.73f,1.28f,1.255f,48,26,engine:"EngineBlower");
         public static VehicleSpec For(string model) => models[model];
-        public static VehicleSpec For(Profile profile,Faction faction) =>
-            profile.Family==Role.Badger ? badger : For(profile==Profile.FieldBus ? profile.FreeModel : profile.ModelFor(faction));
+        internal static (VehicleSpec union,VehicleSpec frontier,VehicleSpec free) Variants(Profile profile)
+        {
+            VehicleSpec Resolve(Faction faction) => profile.Family==Role.Badger ? badger :
+                For(profile==Profile.FieldBus ? profile.FreeModel : profile.ModelFor(faction));
+            return (Resolve(Faction.Union),Resolve(Faction.Frontier),Resolve(Faction.FreeTowns));
+        }
+
+        public static VehicleSpec For(Profile profile,Faction faction)
+        {
+            if (profile.Human) return For(profile.ModelFor(faction));
+            var variants=profile.Vehicles;
+            return faction switch { Faction.Frontier=>variants.frontier, Faction.FreeTowns=>variants.free, _=>variants.union };
+        }
     }
 }

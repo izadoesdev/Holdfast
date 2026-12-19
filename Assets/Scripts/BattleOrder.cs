@@ -18,13 +18,13 @@ namespace Siltline
     internal struct Receipt
     {
         internal string Error;
-        internal bool Ok => Error==null;
+        internal readonly bool Ok => Error==null;
         internal bool Pending, Linked, HoldingFire;
         internal bool? Suppressing;
         internal int Directed, Selected;
         internal SupplyLine Line;
 
-        internal string Detail => Directed>0 && Selected>1 ? $"  /  {Directed} of {Selected} units" : null;
+        internal readonly string Detail => Directed>0 && Selected>1 ? $"  /  {Directed} of {Selected} units" : null;
     }
 
     internal struct BattleOrder
@@ -42,6 +42,8 @@ namespace Siltline
         internal List<Group> Teams;
         internal List<Vector2> Path;
         internal PostRoster Watch;
+        readonly int Issuer => Side==0 ? 1 : Side;
+        readonly int MemberCount => Teams?.Count ?? 0;
 
         // A route survives many driving orders. With no route, a newer Hold
         // or Move must also invalidate an earlier truck selection.
@@ -86,9 +88,9 @@ namespace Siltline
 
         // Only the host sequences these. A queue slot, unlike a company group
         // or site, can refer to a different item by the time an order arrives.
-        internal Receipt Apply(Skirmish game)
+        internal readonly Receipt Apply(Skirmish game)
         {
-            int side=Side==0 ? 1 : Side;
+            int side=Issuer;
             if (!game.Rules.HasSide(side) || game.Rules.IsAI(side) ||
                 Unit!=null && Unit.Side!=side || Target!=null && Target.Side!=side ||
                 Site!=null && Site.Side!=side || Source!=null && Source.Side!=side)
@@ -118,13 +120,16 @@ namespace Siltline
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.ForceTarget: case Request.HoldFire: case Request.FireAtWill:
                     // Resolve a toggle in command order, including two presses before a guest gets a reply.
-                    result.Selected=Teams?.Count ?? 0;
+                    result.Selected=MemberCount;
                     result.HoldingFire=Kind==Request.HoldFire && (!Flag || game.ShouldHoldFire(Teams));
                     result.Error=game.DirectFire(Teams,Kind==Request.ForceTarget ? Value : null,
                         result.HoldingFire,out result.Directed);
                     break;
                 case Request.Posture: accepted=game.SetPosture(Unit,Value<0 ? null : (Stance)Value); break;
-                case Request.Suppress: result.Suppressing=game.ToggleSuppression(Teams); accepted=result.Suppressing!=null; break;
+                case Request.Suppress:
+                    result.Suppressing=Teams==null ? null : game.ToggleSuppression(Teams);
+                    accepted=result.Suppressing!=null;
+                    break;
                 case Request.Mission: result.Error=game.FireMission(Unit,Point,Flag); break;
                 case Request.Board: result.Error=game.Board(Unit,Target); break;
                 case Request.Unload: result.Error=game.Unload(Unit); break;
@@ -161,7 +166,7 @@ namespace Siltline
                 case Request.Rally: accepted=game.SetRally(Point,side); break;
                 case Request.ClearRally: game.ClearRally(side); break;
                 case Request.Recruit:
-                    // A teammate can change muster while the station purchase is in flight.
+                    // A teammate can switch deployment bases before the order arrives.
                     if (Source!=null && (Site!=null || Source.Lost || Source!=force.Depot)) result.Error=Stale;
                     else if ((uint)Value>=Profile.Orders.Length || Flag && (Site!=null || !game.NeedsFieldTruck(force))) result.Error=Stale;
                     else result.Error=game.OrderUnit(force,Profile.Orders[Value],false,Site);
@@ -204,9 +209,15 @@ namespace Siltline
         static int UnitId(Group g) => g==null ? -1 : Reference(g.Id,g.Side);
         static int SiteId(Skirmish game,Site s) => s==null ? -1 : Reference(game.Of(s.Side).Sites.IndexOf(s),s.Side);
 
-        internal void Write(BinaryWriter w,Skirmish game)
+        static void WritePoint(BinaryWriter w,Vector2 point)
         {
-            w.Write(Side==0 ? 1 : Side);
+            w.Write(point.x);
+            w.Write(point.y);
+        }
+
+        internal readonly void Write(BinaryWriter w,Skirmish game)
+        {
+            w.Write(Issuer);
             w.Write((byte)Kind);
             w.Write(UnitId(Unit));
             w.Write(UnitId(Target));
@@ -215,18 +226,19 @@ namespace Siltline
             w.Write(House?.Id ?? -1);
             w.Write(Value);
             w.Write(Ticket);
-            w.Write(Point.x); w.Write(Point.y);
-            w.Write(Heading.x); w.Write(Heading.y);
+            WritePoint(w,Point);
+            WritePoint(w,Heading);
             w.Write(Yaw);
             w.Write(Flag); w.Write(Connect);
             int watch=0;
-            foreach (var role in Skirmish.WatchRoles)
-                if (Watch.Has(role)) watch|=1<<(int)role;
+            if (Watch.Slots!=0)
+                foreach (var role in Skirmish.WatchRoles)
+                    if (Watch.Has(role)) watch|=1<<(int)role;
             w.Write(watch);
-            w.Write(Teams?.Count ?? 0);
+            w.Write(MemberCount);
             if (Teams!=null) foreach (var g in Teams) w.Write(UnitId(g));
             w.Write(Path?.Count ?? 0);
-            if (Path!=null) foreach (var p in Path) { w.Write(p.x); w.Write(p.y); }
+            if (Path!=null) foreach (var p in Path) WritePoint(w,p);
         }
 
         static T At<T>(IReadOnlyList<T> list,int id,int side=0) where T:class
@@ -276,6 +288,7 @@ namespace Siltline
             int watch=r.ReadInt32();
             foreach (var role in Skirmish.WatchRoles)
             {
+                if (watch==0) break;
                 int bit=1<<(int)role;
                 if ((watch & bit)!=0) order.Watch=order.Watch.With(role,true);
                 watch&=~bit;
@@ -283,7 +296,7 @@ namespace Siltline
             if (watch!=0) throw new InvalidDataException();
             int members=r.ReadInt32();
             if ((uint)members>groups.Count) throw new InvalidDataException();
-            order.Teams=new List<Group>(members);
+            if (members>0) order.Teams=new List<Group>(members);
             for (int i=0;i<members;i++)
             {
                 var g=At(groups,r.ReadInt32(),side);
@@ -301,7 +314,7 @@ namespace Siltline
             return order;
         }
 
-        bool Valid(Skirmish game)
+        readonly bool Valid(Skirmish game)
         {
             if (!(Mathf.Abs(Yaw)<100000) || (Kind!=Request.Commission && Kind!=Request.Occupy && Path!=null)) return false;
             switch (Kind)
@@ -311,26 +324,26 @@ namespace Siltline
                 case Request.DroneStrike: return Unit?.Role==Role.Drone && Ticket>=0 && Value>=0;
                 case Request.Move: case Request.Hold:
                 case Request.Detach: return Unit!=null;
-                case Request.ForceTarget: return Teams.Count>0 && Value>=0;
-                case Request.HoldFire: case Request.FireAtWill: return Teams.Count>0;
+                case Request.ForceTarget: return MemberCount>0 && Value>=0;
+                case Request.HoldFire: case Request.FireAtWill: return MemberCount>0;
                 case Request.Posture: return Unit!=null && Value>=-1 && Value<=(int)Stance.Prone;
-                case Request.Board: return Unit?.Stats.Human==true && Target?.Stats.Seats>0 && Teams.Count==0;
-                case Request.Unload: return Unit?.Stats.Seats>0 && Target==null && Teams.Count==0;
+                case Request.Board: return Unit?.Stats.Human==true && Target?.Stats.Seats>0 && MemberCount==0;
+                case Request.Unload: return Unit?.Stats.Seats>0 && Target==null && MemberCount==0;
                 case Request.Garrison: return House!=null && Unit!=null;
                 case Request.Fortify: return House!=null;
-                case Request.Help: return Ticket>0 && Teams.Count>0;
+                case Request.Help: return Ticket>0 && MemberCount>0;
                 case Request.Man: return House!=null;
-                case Request.Occupy: return Path!=null && Teams.Count>0;
+                case Request.Occupy: return Path!=null && MemberCount>0;
                 case Request.Convert: return House!=null && (uint)Value<Blueprint.Catalog.Length && Blueprint.Of((Works)Value).CanRefit;
                 case Request.Commission:
                     if ((uint)Value>=Blueprint.Catalog.Length) return false;
                     var plan=Blueprint.Of((Works)Value);
-                    if (Flag && (plan.Type!=Works.Trench || Teams.Count!=1 || Connect)) return false;
+                    if (Flag && (plan.Type!=Works.Trench || MemberCount!=1 || Connect)) return false;
                     if (plan.Type==Works.Trench ? (uint)Shape>(uint)TrenchShape.Straight :
                         Shape is not (TrenchShape.Drawn or TrenchShape.Zigzag)) return false;
                     return plan.Placeable && (Connect ? !plan.Line && Path?.Count>=2 :
                         plan.Line ? Path?.Count>=2 : Path==null);
-                case Request.HireRunner: return Site is { Type:Works.Outpost } && Unit==null && Teams.Count==0;
+                case Request.HireRunner: return Site is { Type:Works.Outpost } && Unit==null && MemberCount==0;
                 case Request.PostTeam: return Site!=null && Skirmish.IsWatchRole((Role)Value);
                 case Request.Medic: return Site!=null;
                 case Request.Care: return Unit!=null && Site!=null;
