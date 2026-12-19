@@ -3250,6 +3250,15 @@ namespace Siltline
                 return Vector2.Lerp(Vector2.Lerp(Texel(x0,y0),Texel(x1,y0),u-x0),
                     Vector2.Lerp(Texel(x0,y1),Texel(x1,y1),u-x0),v-y0);
             }
+            float Light(Texture2D pixels)
+            {
+                float ground=0;
+                for (int x=4;x<=6;x++)
+                for (int y=4;y<=6;y++)
+                    ground+=pixels.GetPixel(pixels.width*x/10,pixels.height*y/10).grayscale/9;
+                return ground;
+            }
+            float clear=0;
             for (int pass=0;pass<3;pass++)
             {
                 bool reveal=pass==1;
@@ -3282,12 +3291,13 @@ namespace Siltline
                 Require(field.View.InSight.Contains(scout.Key)==reveal && alpha==(reveal?1:0) &&
                     marker==reveal && dot==reveal && (!dot || sighting.At==game.Ticks && sighting.Position==scout.Position) ?
                     null : $"Fog pass {pass} alpha={alpha} dot={dot} base={marker}");
-                if (pass!=0) Save(lens,target,reveal?"FogOff":"FogOn");
+                if (reveal) Save(lens,target,"FogOff",inspect:pixels=>clear=Light(pixels));
+                else if (pass!=0) Save(lens,target,"FogOn");
             }
             // Move only the reports. No friendly eyes can see the scout or the base.
             var patrol=game.Groups[0];
             var home=patrol.Position;
-            float darkestHeld=1, brightestFog=0;
+            float darkestHeld=1, brightestHeld=0, brightestFog=0;
             foreach (var (name,ours,theirs,expected) in new[] {
                 ("FogHeld",true,false,1), ("FogDeparted",false,false,1),
                 ("FogContested",true,true,3), ("FogLost",false,true,2), ("FogRecovered",true,false,1)
@@ -3308,16 +3318,17 @@ namespace Siltline
                     null : $"{name} zone {zone} exposed an unseen patrol or lost the frontier");
                 Save(lens,target,name,inspect:pixels=>
                 {
-                    float ground=0;
-                    for (int x=4;x<=6;x++)
-                    for (int y=4;y<=6;y++)
-                        ground+=pixels.GetPixel(pixels.width*x/10,pixels.height*y/10).grayscale/9;
-                    if (zone==1) darkestHeld=Mathf.Min(darkestHeld,ground);
+                    float ground=Light(pixels);
+                    if (zone==1)
+                    {
+                        darkestHeld=Mathf.Min(darkestHeld,ground);
+                        brightestHeld=Mathf.Max(brightestHeld,ground);
+                    }
                     else brightestFog=Mathf.Max(brightestFog,ground);
                 });
             }
-            Require(darkestHeld>brightestFog+.025f ? null :
-                $"Darkest friendly ground {darkestHeld:F3}, brightest contested or lost ground {brightestFog:F3}");
+            Require(darkestHeld>brightestFog+.025f && brightestHeld<clear ? null :
+                $"Ground light clear {clear:F3}, held {darkestHeld:F3}–{brightestHeld:F3}, contested or lost {brightestFog:F3}");
             // At its own loading bay the rival truck must use the rival's
             // schedule and model, then leave the view when fog returns.
             var delivery=game.Rival.Inbound;

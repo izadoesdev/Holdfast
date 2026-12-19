@@ -86,7 +86,7 @@ namespace Siltline
                 _ when play.VehiclesOnly=>"Dismount infantry to take blocks.",
                 _ when play.First is Group first && first.Stats.Human && !Profile.Indirect(first.Role)=>
                     "Right-click to spread squads. Alt + right-click for outer streets.",
-                _ when play.View.Observe(town).Required(Game.Viewer)==1=>"Friendly territory. Hold 1 block for +1/s.",
+                _ when play.View.Observe(town).Required(Game.Viewer)==1=>"One block earns +1/s if unopposed.",
                 _=>"Right-click to spread squads. Lead with 2 blocks for +1/s."
             };
             return Join(Join(town.Name,"  /  ",TownStatus(town)),"  /  ",tip);

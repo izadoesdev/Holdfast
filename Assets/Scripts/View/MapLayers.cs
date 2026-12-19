@@ -368,7 +368,8 @@ namespace Siltline
             var totals=controlTotals.Count(fronts,FrontBlend(play.AirTick));
             bool controlRevealed=control.revealed;
             Text("Map control",r.x+4,r.y+21,24,white,Type.Heavy);
-            Text(controlRevealed?"Live enemy positions and friendly reports":"Reported control holds until contested",r.x+4,r.y+47,16,quiet);
+            Text(controlRevealed?"Live enemy positions and friendly reports":
+                Game.Rules.Towns?"Dashes mark streets outside your view":"Reported control holds until contested",r.x+4,r.y+47,16,quiet);
             float x=r.x;
             int total=0,rounded=0;
             for (int i=1;i<=4;i++)
@@ -403,25 +404,25 @@ namespace Siltline
                     ++foe;
                     latest=Mathf.Max(latest,report.At);
                 }
+            string block=null, status=zones[zone];
+            for (int t=0;t<Game.Towns.Count && Game.Rules.Mode!=BattleMode.Holdout;t++)
+            {
+                var town=Game.Towns[t];
+                int i=town.BlockAt(point);
+                if (i<0 || Game.IsGate(town) && i is not (1 or 2)) continue;
+                if (!Game.IsGate(town) && play.View.Observe(town).Block(i)==null) status="Unobserved";
+                if (ZoomedDistrict) block=BlockCaption(town,i);
+                break;
+            }
             float top=r.y+158;
             Paint(new Rect(r.x,top,r.width,73),slate);
             Block(r.x,top,3,73,zoneInk[zone]);
-            Text(Join(GridName(point),"  /  ",zones[zone]),r.x+12,top+16,17,zoneInk[zone],Type.Heavy);
+            Text(Join(GridName(point),"  /  ",status),r.x+12,top+16,17,zoneInk[zone],Type.Heavy);
             Text(Phrase("Within {0} m",InspectReach),r.xMax-10,top+16,14,quiet,align:Align.Right);
             Text(Join(own==1?"1 friendly group":Phrase("{0} friendly groups",own),
                 controlRevealed ? (foe==1?"   /   1 enemy":Phrase("   /   {0} enemies",foe)) :
                 foe==1?"   /   1 enemy report":Phrase("   /   {0} enemy reports",foe)),
                 r.x+12,top+38,15,paper);
-            string block=null;
-            if (ZoomedDistrict && Game.Rules.Mode!=BattleMode.Holdout)
-                for (int t=0;t<Game.Towns.Count;t++)
-                {
-                    var town=Game.Towns[t];
-                    int i=town.BlockAt(point);
-                    if (i<0 || Game.IsGate(town) && i is not (1 or 2)) continue;
-                    block=BlockCaption(town,i);
-                    break;
-                }
             string age=controlRevealed?"Fog of war off":latest>=0?ReportLabel(latest):null;
             if (block!=null)
                 Text(block,r.x+12,top+58,15,focusGold,Type.Heavy,max:r.width-(age==null ? 18 : 112));
