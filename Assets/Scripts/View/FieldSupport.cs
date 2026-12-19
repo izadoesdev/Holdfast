@@ -320,16 +320,21 @@ namespace Siltline
             }
         }
 
+        static bool EscortsOnly(Section team,Profile enemy) =>
+            team.People[0].Launcher && !team.People[0].DirectWeapon(enemy);
+
         // Use the last roll call for readiness, even when the target is live.
         // Another squad seeing it is not proof this weapon has a clear shot.
-        string FireStatus(Group g,int key,Profile enemy,Vector2 point)
+        internal string FireStatus(Group g,int key,Profile enemy,Vector2 point)
         {
             if (!g.HasReports) return "Awaiting report";
             var team=Game.Sections(Game.Viewer)[g.Id];
-            bool equipped=false, loaded=false, close=false, ready=false;
+            bool stale=false, equipped=false, loaded=false, close=false, ready=false;
+            string aim="No direct sighting reported";
             for (int i=0;i<g.Reports.Length;i++)
             {
                 ref readonly var report=ref g.Reports[i];
+                if (!Sighting.Recent(report.At,-1,Game.Ticks)) { stale=true; continue; }
                 if (!report.CanReport) continue;
                 var member=team.People[i];
                 bool direct=member.DirectWeapon(enemy);
@@ -342,11 +347,14 @@ namespace Siltline
                 close=true;
                 if (report.Pinned && (!direct || member.Launcher || member.MemberRole==Role.Sniper)) continue;
                 ready=true;
-                if (report.Focused && report.Direct?.Key==key && Sighting.Recent(report.SawAt,-1,Game.Ticks))
-                    return "Tracking";
+                if (report.Direct?.Key!=key || !Sighting.Recent(report.SawAt,-1,Game.Ticks)) continue;
+                aim=report.Focused ? "Tracking" : "Awaiting aim";
+                if (report.Focused) break;
             }
-            return !equipped ? "No suitable weapon" : !loaded ? "Out of ammo" :
-                !close ? "Out of range" : !ready ? "Pinned" : "Awaiting aim";
+            if (!equipped && stale) return "Awaiting report";
+            string reason=!equipped ? "No suitable weapon" : !loaded ? "Out of ammo" :
+                !close ? "Out of range" : !ready ? "Pinned" : aim;
+            return EscortsOnly(team,enemy) ? Join("Escorts only  /  ",reason) : reason;
         }
 
         internal VisibleEnemy? EnemyUnderPointer(out Vector3 center)

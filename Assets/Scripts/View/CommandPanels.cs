@@ -1832,16 +1832,17 @@ namespace Siltline
                 if (team.ForcedTarget is Sighting priority)
                 {
                     status=report.HasValue ? "Target reported" : "Target set";
-                    detail=Join("Target  /  ",ContactName(priority));
+                    detail=Join(issue==null && EscortsOnly(team,priority.Stats) ? "Launcher targets vehicles only" : "Target",
+                        "  /  ",ContactName(priority));
                 }
                 else detail=report is Sighting focus ? ReportDetail(focus) : issue!=null ? "Select a team member for details." :
                     g.Role==Role.Sniper ? PairRoles(g.Stats) : "Right-click a visible vehicle to target it.";
                 state=Join(issue ?? AmmoReadout(g) ?? g.Stats.NameFor(Game.Own.Faction),
-                    issue==null ? Join("  /  ",Metres(team.People[0].Range)," reach") : "", "  /  ",status);
+                    issue==null ? Join("  /  ",Metres(g.Reports[0].WeaponRange)," reach") : "", "  /  ",status);
                 action=locate ? Action.FindReport : issue==null ? Action.MapLayer : Action.Frame;
                 label=locate ? "Find report" : issue==null ? "Show range" : "Find team";
                 tip=locate ? "Go to the last reported target position" : issue==null ? "Show range on the map" : "Center on the team";
-                if (g.Role==Role.Sniper && issue==null) tip=Join(tip,"  /  ",Metres(team.People[0].Range));
+                if (g.Role==Role.Sniper && issue==null) tip=Join(tip,"  /  ",Metres(g.Reports[0].WeaponRange));
             }
             else
             {

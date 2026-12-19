@@ -2299,10 +2299,31 @@ namespace Siltline
                         var previous=hud.SupportPoint(unit);
                         Require(previous.HasValue && unit.Reports[0].Direct?.Key==contact.Leader.Key
                             ? null : "Last launcher report missing before retargeting");
+                        // At 145 m only the gunner can engage infantry. Keep the live team untouched.
+                        var gun=pair.People[1];
+                        var foot=new Sighting(-1,game.Ticks,"Patrol",gun.Position+Vector2.right*145,Vector2.left,Role.Line);
+                        var observer=new Person(gun.Name,pair,gun.Position,gun.Key,gun.Slot) {
+                            Heard=foot, Seen=new Sighting(foot.Key,game.Ticks-5*Production.TicksPerSecond,"Earlier",foot.Position,foot.Facing,Role.Line)
+                        };
+                        var sample=new Group(unit.Id,unit.Call,role,unit.Party,0) { People=unit.Reports.ToArray() };
+                        string InfantryStatus()
+                        {
+                            sample.People[1]=new PersonReport(observer,game.Ticks);
+                            return hud.FireStatus(sample,foot.Key,foot.Stats,foot.Position);
+                        }
+                        Require(InfantryStatus()=="Escorts only  /  No direct sighting reported" ?
+                            null : "Shared contact refreshed the gunner's expired sighting");
+                        observer.Seen=foot;
+                        Require(InfantryStatus()=="Escorts only  /  Awaiting aim" ?
+                            null : "Gunner's own sighting missed or credited to the launcher");
                         Require(field.Order(new(Request.ForceTarget,value:truck.Key){Teams=new(){unit}}).Error);
                         Require(!hud.SupportPoint(unit).HasValue ? null : "Marked truck linked to the previous vehicle");
+                        Require(hud.FireStatus(unit,truck.Key,truck.Team.Stats,truck.Position)=="No direct sighting reported" ?
+                            null : "Previous vehicle's aim carried over to the truck");
                         game.Stop(unit);
-                        Require(hud.SupportPoint(unit)==previous ? null : "Clearing priority lost the launcher report");
+                        Require(hud.SupportPoint(unit)==previous &&
+                            hud.FireStatus(unit,contact.Leader.Key,contact.Stats,previous.Value)=="Tracking" ?
+                            null : "Clearing priority lost the launcher report");
                     }
                 }
                 var armor=game.StageCheck(1,Role.Tank,origin+new Vector2(0,18));
