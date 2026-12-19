@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -10,7 +11,7 @@ namespace Siltline
     // weather mesh carries both flat sprites and bounds for ray-marched smoke.
     public sealed partial class FieldEffects
     {
-        const int Count = 2400, MoteCount = 3072;
+        const int Count = 2400;
         // Keep each pool aligned to whole excavation blocks and every blast in one slot.
         const int CraterSectors=8;
         internal const int CraterQuads=CraterSectors*5/2, PockCount=2048, CraterCount=256*CraterQuads;
@@ -35,7 +36,7 @@ namespace Siltline
             public float Radius;
             public byte Alpha;
         }
-        readonly Mote[] motes = new Mote[MoteCount];
+        Mote[] motes=new Mote[3072];
         readonly Mesh tracks, scars, clouds, fire, contacts;
         readonly Material dust, smoke;
         readonly Texture3D turbulence;
@@ -68,7 +69,7 @@ namespace Siltline
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         readonly Vector3[] rim = new Vector3[9];
         (int shape,bool cut,bool changed,bool geometry)[] wallStates=new (int,bool,bool,bool)[64];
-        int cursor, pending, nextMote, moteSpan;
+        int cursor, pending, moteCount;
         ScarRing pocks=new(0,PockCount), craters=new(PockCount,CraterCount);
         readonly List<(int start,int end)> scarTints=new(16);
         int firedThrough=-1;
@@ -197,22 +198,30 @@ namespace Siltline
         // byte colours in another, so a mark rewrites only its own entries.
         void Ring(Mesh mesh,Vector3[] points,Color32[] tints)
         {
-            int quads = points.Length/4;
             mesh.SetVertexBufferParams(points.Length,
                 new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3,0),
                 new VertexAttributeDescriptor(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4,1));
             mesh.SetVertexBufferData(points,0,0,points.Length);
             mesh.SetVertexBufferData(tints,0,0,tints.Length,1);
-            var triangles = new int[quads*6];
-            for (int i=0; i<quads; ++i)
-            {
-                int a=i*4, t=i*6;
-                triangles[t]=a; triangles[t+1]=a+1; triangles[t+2]=a+2;
-                triangles[t+3]=a; triangles[t+4]=a+2; triangles[t+5]=a+3;
-            }
-            mesh.triangles=triangles;
+            QuadIndices(mesh,points.Length);
             mesh.bounds = new Bounds(new Vector3(map.Width*.5f,0,map.Height*.5f),
                 new Vector3(map.Width+15,45,map.Height+14));
+        }
+
+        static void QuadIndices(Mesh mesh,int vertices)
+        {
+            int length=vertices/4*6;
+            var triangles=ArrayPool<int>.Shared.Rent(length);
+            try
+            {
+                for (int t=0,a=0;t<length;t+=6,a+=4)
+                {
+                    triangles[t]=a; triangles[t+1]=a+1; triangles[t+2]=a+2;
+                    triangles[t+3]=a; triangles[t+4]=a+2; triangles[t+5]=a+3;
+                }
+                mesh.SetTriangles(triangles,0,length,0,false);
+            }
+            finally { ArrayPool<int>.Shared.Return(triangles); }
         }
 
         public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f,
@@ -313,7 +322,7 @@ namespace Siltline
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up,field.Thermal);
             if (waves.Count>0) DrawWaves(tick,pixel);
-            if (moteSpan>0) Motes(tick,toward,right,up,pixel,dug);
+            if (moteCount>0) Motes(tick,toward,right,up,pixel,dug);
             // Landings in Spawn and Motes can write the last marks before pause.
             if (scarTints.Count>0 || (pending>0 || pocks.Pending>0 || craters.Pending>0) && time-lastUpload>.081f)
             {
@@ -955,14 +964,16 @@ namespace Siltline
 
         internal sealed class CollapseSlots
         {
-            readonly (Vector3 origin,int tick,float radius,TumblingPiece[] pieces,Vector3[] front,bool wood)[] slots=
-                new (Vector3,int,float,TumblingPiece[],Vector3[],bool)[16];
+            (Vector3 origin,int tick,float radius,TumblingPiece[] pieces,Vector3[] front,bool wood)[] slots;
             internal int Count { get; private set; }
             internal (Vector3 origin,int tick,float radius,TumblingPiece[] pieces,Vector3[] front,bool wood) this[int i] => slots[i];
 
-            internal CollapseSlots()
+            internal CollapseSlots() => Grow();
+
+            void Grow()
             {
-                for (int i=0;i<slots.Length;i++)
+                System.Array.Resize(ref slots,Count==0 ? 16 : Count*2);
+                for (int i=Count;i<slots.Length;i++)
                 {
                     slots[i].pieces=new TumblingPiece[10];
                     slots[i].front=new Vector3[10];
@@ -971,7 +982,7 @@ namespace Siltline
 
             internal void Add(Vector3 origin,int tick,Structure house)
             {
-                if (Count==slots.Length) RemoveAt(0);
+                if (Count==slots.Length) Grow();
                 var front=slots[Count].front;
                 slots[Count]=(origin,tick,house.Radius,slots[Count].pieces,front,house.Plan?.wall is "log" or "timber");
                 Count++;
@@ -1061,8 +1072,7 @@ namespace Siltline
         // No particle objects, and no cues for unseen opposing work orders.
         void Clearing(Camera camera,float tick,float phase,Vector3 right,Vector3 up,int viewer)
         {
-            int budget=32;
-            for (int i=map.Cleared.Count-1;i>=0 && budget>0;i--)
+            for (int i=map.Cleared.Count-1;i>=0;i--)
             {
                 var item=map.Cleared[i];
                 float t=(tick-item.tick)/42;
@@ -1072,7 +1082,6 @@ namespace Siltline
                 var origin=at.World(map.Natural(at)+.08f);
                 var screen=camera.WorldToViewportPoint(origin);
                 if (screen.x<-.1f || screen.x>1.1f || screen.y<-.15f || screen.y>1.1f) continue;
-                --budget;
                 float wind=Landscape.Gust(phase,at.x,at.y);
                 float radius=.37f+1.42f*t;
                 var drift=(Wind*(.85f+wind)+Vector3.up*.93f+item.direction.World(0))*t;
@@ -1104,7 +1113,7 @@ namespace Siltline
             var c=(a+b)*.5f;
             float height=Mathf.Max(0,c.y-ground.Floor(c)-depth);
             float strength=weight*Mathf.Clamp01(1-height/(.16f+radius));
-            if (strength<.012f || contactPoints.Count>=60000) return;
+            if (strength<.012f) return;
             c+=Landscape.LightRay*(.25f*depth+.32f*height);
             var span=(b-a)*.5f;
             span.y=0;
@@ -1152,22 +1161,29 @@ namespace Siltline
             int count=points.Count,capacity=mesh.vertexCount;
             if (capacity==0 || count>capacity)
             {
-                // Leave 0xffff unused and always reserve whole quads.
-                int size=Mathf.Min(ushort.MaxValue & ~3,Mathf.NextPowerOfTwo(Mathf.Max(WorkingQuads*4,count)));
-                if (count>size) throw new System.ArgumentOutOfRangeException(nameof(points));
+                // Promote just the overflowing layer. Retain it across quiet frames.
+                int size=Mathf.NextPowerOfTwo(Mathf.Max(WorkingQuads*4,Mathf.Max(count,capacity*2)));
+                if (count<=ushort.MaxValue) size=Mathf.Min(size,ushort.MaxValue & ~3);
+                else if (capacity<=ushort.MaxValue) mesh.indexFormat=IndexFormat.UInt32;
                 mesh.SetVertexBufferParams(size,typeof(T)==typeof(CloudVertex) ? CloudLayout : FlatLayout);
-                int length=size/4*6;
-                if (indices.Capacity<length) indices.Capacity=length;
-                while (indices.Count<length)
+                if (size>ushort.MaxValue) QuadIndices(mesh,size);
+                else
                 {
-                    int k=indices.Count/6*4;
-                    indices.Add((ushort)k); indices.Add((ushort)(k+1)); indices.Add((ushort)(k+2));
-                    indices.Add((ushort)k); indices.Add((ushort)(k+2)); indices.Add((ushort)(k+3));
+                    int length=size/4*6;
+                    if (indices.Capacity<length) indices.Capacity=length;
+                    while (indices.Count<length)
+                    {
+                        int k=indices.Count/6*4;
+                        indices.Add((ushort)k); indices.Add((ushort)(k+1)); indices.Add((ushort)(k+2));
+                        indices.Add((ushort)k); indices.Add((ushort)(k+2)); indices.Add((ushort)(k+3));
+                    }
+                    mesh.SetIndexBufferParams(length,IndexFormat.UInt16);
+                    mesh.SetIndexBufferData(indices,0,0,length,MeshUpdateFlags.DontRecalculateBounds);
+                    mesh.subMeshCount=1;
                 }
-                mesh.SetIndexBufferParams(length,IndexFormat.UInt16);
-                mesh.SetIndexBufferData(indices,0,0,length,MeshUpdateFlags.DontRecalculateBounds);
-                mesh.subMeshCount=1;
+                Debug.Assert(count<=mesh.vertexCount && (count<=ushort.MaxValue || mesh.indexFormat==IndexFormat.UInt32));
             }
+            Debug.Assert(count%4==0);
             if (count==0)
             {
                 if (capacity==0 || mesh.GetIndexCount(0)!=0)
@@ -1308,7 +1324,8 @@ namespace Siltline
         Billow[] billows=new Billow[WorkingQuads];
         Depth[] smokeOrder=new Depth[WorkingQuads], smokeScratch=new Depth[WorkingQuads];
         readonly int[] smokeOffsets=new int[256];
-        int smokeCount;
+        int smokeCount, volumeSteps=-1;
+        AirView smokeView;
         Vector3 smokeForward;
         float minRadius, smokeFade, smokeBudget, smokeArea;
         static readonly int Steps=Shader.PropertyToID("_VolumeSteps");
@@ -1319,9 +1336,15 @@ namespace Siltline
         void BeginSmoke(Vector3 forward,AirView air,float pixel)
         {
             smokeCount=0;
+            smokeView=air;
             smokeForward=forward;
             smokeFade=SmokeFade(Particles,air.Height);
-            smoke.SetFloat(Steps,SmokeSteps(Particles));
+            int steps=SmokeSteps(Particles);
+            if (steps!=volumeSteps)
+            {
+                smoke.SetFloat(Steps,steps);
+                volumeSteps=steps;
+            }
             minRadius=smokeFade>0 ? pixel*8 : float.PositiveInfinity;
             // Bound marched quads in screen equivalents, fading to relief
             // before the budget runs out. All parcels still draw once.
@@ -1384,6 +1407,8 @@ namespace Siltline
                 return;
             }
             float detail=SmokeDetail(radius,minRadius,smokeFade,ref smokeArea,smokeBudget);
+            // Cull after accounting for detail so panning cannot re-light a later plume.
+            if (!smokeView.Contains(center,radius)) return;
             // Anchor turbulence to the moving parcel. Neither a camera turn
             // nor the wall clock can advance it while the field is paused.
             // Wind uses the sign to erode the outline of impact smoke only.
@@ -1400,7 +1425,6 @@ namespace Siltline
                 if (b.Clump)
                 {
                     // Two facets share a ridge that rolls across the chunk.
-                    if (vertices.Count+8>60000) break;
                     var rim=new ClodRim(b.Center,b.Across,b.Rise,b.Phase);
                     var shade=b.Low*.51f;
                     shade.a=b.Low.a;
@@ -1496,7 +1520,6 @@ namespace Siltline
 
         void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color ca,Color cb,Color cc,Color cd)
         {
-            if (sparks.Count>=60000) return;
             sparks.Add(new(a,ca)); sparks.Add(new(b,cb)); sparks.Add(new(c,cc)); sparks.Add(new(d,cd));
         }
 
@@ -1738,9 +1761,8 @@ namespace Siltline
                 spare=default;
                 return ref spare;
             }
-            ref var m=ref motes[nextMote];
-            nextMote=(nextMote+1)%MoteCount;
-            if (moteSpan<MoteCount) ++moteSpan;
+            if (moteCount==motes.Length) System.Array.Resize(ref motes,moteCount*2);
+            ref var m=ref motes[moteCount++];
             m=default;
             m.Kind=kind; m.At=at; m.Velocity=velocity; m.Born=born; m.Life=life; m.Size=size; m.Tint=tint;
             m.Land=float.MaxValue;
@@ -2597,7 +2619,6 @@ namespace Siltline
         {
             var wave=new Wave(at,born,size,medium,face);
             if (medium==BurstMedium.Elevated) return wave;
-            if (waves.Count==waves.Capacity) waves.RemoveAt(0);
             waves.Add(wave);
             return wave;
         }
@@ -2722,7 +2743,7 @@ namespace Siltline
         void PlumeShade(Vector3 center,float radius,float ground,float strength,float phase,Vector3 right)
         {
             var ray=Landscape.LightRay;
-            if (radius<minRadius || strength<.035f || ray.y>-.12f || vertices.Count>=60000) return;
+            if (radius<minRadius || strength<.035f || ray.y>-.12f) return;
             var edge=Vector3.Cross(ray,smokeForward);
             edge=(edge.sqrMagnitude>.0001f ? edge.normalized : right)*radius;
             var end=Vector3.Cross(smokeForward,edge);
@@ -3221,13 +3242,11 @@ namespace Siltline
         {
             // Clods and sparks stay a pixel or so across however far out the view is.
             float speck=pixel*1.3f, thread=Mathf.Max(.012f,pixel*.9f), scale=Mathf.Clamp(pixel*24,1,3.5f);
-            // Oldest first, even across a wrap. Keep the span from the first
-            // survivor, including delayed births, after settling any skipped landings.
-            int first=nextMote-moteSpan;
-            moteSpan=0;
-            for (int i=first; i<nextMote; ++i)
+            // Compact in emission order after resolving landings, including skipped frames.
+            int live=0;
+            for (int i=0;i<moteCount;++i)
             {
-                ref var m=ref motes[i<0 ? i+MoteCount : i];
+                ref var m=ref motes[i];
                 if (m.Life<=0) continue;
                 float age=(tick-m.Born)*Skirmish.Step;
                 // A cut during flight can remove the predicted landing surface.
@@ -3246,11 +3265,11 @@ namespace Siltline
                 {
                     if (!m.Bounce.Wet)
                         Stain(m.Bounce.Contact.Ground(),m.Velocity.Ground().normalized,m.Size*4,.87f);
-                    m.Life=0;
                     continue;
                 }
-                if (age>=m.Life) { m.Life=0; continue; }
-                if (moteSpan==0) moteSpan=nextMote-i;
+                if (age>=m.Life) continue;
+                if (i!=live) motes[live]=m;
+                ++live;
                 if (age<0) continue;
                 if (m.Kind==Kind.Column)
                 {
@@ -3403,6 +3422,7 @@ namespace Siltline
                     }
                 }
             }
+            moteCount=live;
         }
 
         // Rounds in flight and the flash of the guns that fired them. Rounds

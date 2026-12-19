@@ -76,7 +76,7 @@ namespace Siltline
         readonly Dictionary<(Vector2 at,float? elevation,bool incoming),Direct> direct=new(128);
         readonly Stack<Direct> sparePaths=new();
         long revision;
-        readonly Dictionary<int,Heard> warnings=new();
+        readonly Dictionary<int,(Heard cue,Playing player)> warnings=new();
         // Contact can change in place and whole ticks expire together. Only a
         // witnessed round that has yet to pass carries its last tip forward.
         Dictionary<(int tick,int ordinal),Vector3> flying=new(), nextFlying=new();
@@ -624,12 +624,13 @@ namespace Siltline
             {
                 var events=new FieldEffects.FrameEvents(heardTo,landedTo,now,tick);
                 var shots = game.Shots;
-                int ordinal=0;
+                int ordinal=-1,laterTick=0;
                 for (int i = shots.Count-1; i >= 0; --i)
                 {
                     var shot = shots[i];
                     if (shot.Tick+Shot.MaxFlight <= heardTo) break;
-                    ordinal=i+1<shots.Count && shots[i+1].Tick==shot.Tick ? ordinal+1 : 0;
+                    ordinal=laterTick==shot.Tick ? ordinal+1 : 0;
+                    laterTick=shot.Tick;
                     bool launch=events.Launch(shot.Tick);
                     if (launch) Fired(rig,shot,speed,tick);
                     if (now>heardTo && shot.Travelling && !shot.DepartureOnly) Flyby(rig,shot,now,ordinal,launch);
@@ -856,6 +857,7 @@ namespace Siltline
             mixer.StartVoice(voice,clip,item.Delay,item.Offset,false,layer,perspective,item.Path,send,emitted,
                 duck:!warning && item.Lane!=Pass);
             playing.Add(p);
+            if (warning) warnings[item.Round]=(item,p);
             ++Scheduled;
         }
 
@@ -946,6 +948,7 @@ namespace Siltline
                 (skipped || round.Tick>heardTo || warn>heardTo || speed>lastSpeed && round.Explosion-WarningTicks(lastSpeed)>heardTo);
             bool hit=round.Explosion>heardTo && round.Explosion<=now;
             if (!incoming && !hit) return;
+            if (incoming && !warnings.TryAdd(round.AudioId,default)) return;
             // An enemy's intended landing is not a visible event. Only a
             // witnessed impact may resolve it into a positional sound.
             bool hidden=round.Side!=game.Viewer && !(hit && round.Burst);
@@ -954,8 +957,6 @@ namespace Siltline
             var (gain,pan,distance,ground)=hidden ?
                 (RangeGain(heardAt),0f,heardAt,heardAt) : Place(rig,at);
             float listenerGain=gain;
-            if (warnings.TryGetValue(round.AudioId,out var prior) && incoming) return;
-            if (hit) warnings.Remove(round.AudioId);
             // Never identify a concealed gun from the sound of a visible
             // landing. Enemy approaches stay on the anonymous whistle.
             bool known=!hidden && round.Flight>0 && SawLaunch(round);
@@ -978,12 +979,13 @@ namespace Siltline
             float delay;
             if (hit)
             {
-                (gain,delay)=BlastMix(gain,ground,prior,hidden);
-                // Only a witnessed landing can shorten an anonymous warning.
-                if (!hidden && prior.Distant && delay<prior.Delay)
-                    foreach (var p in playing)
-                        if (p.Cue.Lane==Incoming && p.Cue.Round==round.AudioId)
-                            mixer.Retime(p.Voice,delay);
+                warnings.Remove(round.AudioId,out var prior);
+                (gain,delay)=BlastMix(gain,ground,prior.cue,hidden);
+                // The whistle can finish and its voice be reused before the witnessed hit.
+                var p=prior.player;
+                if (!hidden && p!=null && prior.cue.Distant && delay<prior.cue.Delay &&
+                    p.Cue.Lane==Incoming && p.Cue.Round==round.AudioId && p.Voice.Playing)
+                    mixer.Retime(p.Voice,delay);
             }
             else delay=hidden ? AnonymousDelay : TravelDelay(ground);
             var sound=new Heard
@@ -996,7 +998,6 @@ namespace Siltline
                 Pan=pan, EndPan=pan, CenterPan=pan, ListenerGain=listenerGain, Delay=delay,
                 Offset=incoming ? Mathf.Min(IncomingSeconds-.01f,(now-warn+fraction)*Skirmish.Step/speed) : 0
             };
-            if (incoming) warnings.Add(round.AudioId,sound);
             heard.Add(sound);
             if (hit && !round.Smoke && Profile.Battery(source))
                 Pressure(sound,source==Role.Sokol ? .43f : .37f);
