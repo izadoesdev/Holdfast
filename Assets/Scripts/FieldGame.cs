@@ -1696,16 +1696,24 @@ namespace Siltline
             ReleasePointer();
         }
 
-        // Pick the surface under the reticle. Only the displayed Strike control or Enter fires.
+        // A tilted lens can see a roof in front of the ground under the pointer.
+        internal int AirGroundKey(Vector2 terrain)
+        {
+            var lens=Rig.Lens;
+            if (!lens.pixelRect.Contains(Pointer)) return -1;
+            var ray=lens.ScreenPointToRay(Pointer);
+            var end=terrain.World(Game.Map.Elevation(terrain));
+            var point=StructureUnder(Game.Map,ray,end,out float depth)!=null ? ray.GetPoint(depth).Ground() : terrain;
+            return Skirmish.StrikePointKey(point);
+        }
+
+        // Only the displayed Strike control or Enter fires.
         void PickAirGround()
         {
             if (!InAir || AirPending || Game.Own.Air.Strike==AirStrike.Inbound) return;
             ClearAirContact();
-            if (Game.Own.Air.Strike!=AirStrike.Ready || !Rig.Lens.pixelRect.Contains(Pointer)) return;
-            var ray=Rig.Lens.ScreenPointToRay(Pointer);
-            var end=WorldMouse.World(Game.Map.Elevation(WorldMouse));
-            var point=StructureUnder(Game.Map,ray,end,out float depth)!=null ? ray.GetPoint(depth).Ground() : WorldMouse;
-            int key=Skirmish.StrikePointKey(point);
+            if (Game.Own.Air.Strike!=AirStrike.Ready) return;
+            int key=AirGroundKey(WorldMouse);
             if (!Skirmish.TryStrikePoint(key,out var aim)) { Notify("Choose a point on the battlefield",true); return; }
             if (Game.StrikeError(Game.Own,key,out _) is string error) { Notify(error,true); return; }
             Debug.Assert(Skirmish.StrikePointKey(aim)==key);
