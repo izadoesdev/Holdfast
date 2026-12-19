@@ -94,8 +94,9 @@ namespace Siltline
                 int cost=s.Stats.ReplacementCost;
                 var vacancy=s.Riding==null && g.Boarding==null && !s.Wiped && !s.Safe && !s.Isolated && f.Personnel>0 && f.Supplies>=cost
                     ? Vacancy(s,g) : null;
-                var site=vacancy==null ? null : ServiceSite(f,s.Position,repair:false);
-                var truck=vacancy!=null && site==null ? ServiceTruck(f,s.Position,repair:false) : null;
+                var origin=s.Leader.Inside && s.Garrison!=null ? s.Garrison.Door : s.Position;
+                var site=vacancy==null ? null : ServiceSite(f,origin,repair:false);
+                var truck=vacancy!=null && site==null ? ServiceTruck(f,origin,repair:false) : null;
                 if (site==null && truck==null)
                 {
                     s.Replacement=default;
@@ -109,8 +110,10 @@ namespace Siltline
                     s.Replacement=(site ?? f.Sites[0],vacancy.Key,s.LastOrder);
                     s.ReplacementDue=Ticks+ReplacementTicks;
                 }
-                if (Ticks<s.ReplacementDue || g.Pending || s.MembersInTransit ||
-                    !EntryPoint(f,s,site?.Position ?? truck.Position,site!=null ? f.ResupplyReach : f.TruckReach,out var at)) continue;
+                if (Ticks<s.ReplacementDue || g.Pending || s.MembersInTransit) continue;
+                if (s.Garrison is Structure house && (house.Inside>=house.Capacity ||
+                    house.Service is { Type:Works.Outpost } post && (!ServiceOpen(post) || post.Side!=f.Side || PostVacancies(f,post)==0))) continue;
+                if (!EntryPoint(f,origin,site?.Position ?? truck.Position,site!=null ? f.ResupplyReach : f.TruckReach,out var at)) continue;
 
                 // Commit only on arrival. The section, its orders, reserve and
                 // everyone else's array positions remain unchanged.
@@ -122,7 +125,8 @@ namespace Siltline
                 foreach (var p in g.Fallen) duplicate|=p.Name==name;
                 if (duplicate) name+=" "+(key-FirstReplacement+1);
                 var recruit=new Person(name,s,at,key,vacancy.Slot) { LastOrder=s.LastOrder, Experience=0 };
-                if (s.Garrison!=null && !recruit.Hold(Map,s.Garrison,s.LastOrder)) continue;
+                // Reserve first. Hold alone may route to an outside waiting spot when full.
+                if (s.Garrison!=null && (s.Garrison.Reserve(recruit,Map)<0 || !recruit.Hold(Map,s.Garrison,s.LastOrder))) continue;
                 vacancy.EndRecovery();
                 ++replacementKey;
                 replacementSides.Add(f.Side);
@@ -159,9 +163,15 @@ namespace Siltline
             foreach (var site in f.Sites)
             {
                 if (site.Side!=f.Side || !ServiceOpen(site) || DistanceSquared(at,site.Position)>f.ResupplyReach*f.ResupplyReach) continue;
-                if (site.Type!=Works.ForwardBase && (repair ? site.Type!=Works.Depot :
-                    site.Type!=Works.Bunkhouse && !(site.Type==Works.Outpost && site.Ammo>0))) continue;
-                if (!Contested(site)) return site;
+                bool serves=site.Type switch
+                {
+                    Works.ForwardBase => true,
+                    Works.Depot => repair,
+                    Works.Bunkhouse => !repair,
+                    Works.Outpost => !repair && site.Ammo>0,
+                    _ => false
+                };
+                if (serves && !Contested(site)) return site;
             }
             return null;
         }
@@ -181,9 +191,8 @@ namespace Siltline
             return null;
         }
 
-        bool EntryPoint(Force f,Section s,Vector2 hub,int radius,out Vector2 at)
+        bool EntryPoint(Force f,Vector2 origin,Vector2 hub,int radius,out Vector2 at)
         {
-            var origin=s.Garrison?.Door ?? s.Position;
             for (int i=0;i<48;++i)
             {
                 float angle=i*2.39996f;

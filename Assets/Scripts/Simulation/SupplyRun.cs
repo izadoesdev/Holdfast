@@ -64,7 +64,8 @@ namespace Siltline
         public bool Idle { get; internal set; }
         public string Reason { get; internal set; }
         public Vector2 Home => home;
-        // The pad at the main yard this truck was first given.
+        // Trucks dispatched during a yard loss start at the surviving FOB.
+        internal Site Origin { get; private set; }
         internal Vector2 Base { get; private set; }
         internal bool Decided;
         internal SupplyWait WaitKind;
@@ -102,9 +103,9 @@ namespace Siltline
 
         readonly Skirmish game;
 
-        internal static SupplyRun Dispatch(Skirmish game,Vector2 site,Vector2 yard) =>
+        internal static SupplyRun Dispatch(Skirmish game,Vector2 site,Vector2 yard,Site origin=null) =>
             game.Map.Routes.LoadingPad(YardPad(site,yard),game) is Vector2 pad ?
-                new SupplyRun(pad,site,yard,game,game.Map.Routes) : null;
+                new SupplyRun(pad,site,yard,game,game.Map.Routes) { Origin=origin } : null;
 
         public SupplyRun(Battlefield map,Vector2 site,Vector2 yard) :
             this(map.Routes.LoadingPad(YardPad(site,yard)) ??
@@ -190,7 +191,6 @@ namespace Siltline
             if (State==Freight.Blocked && next==home) return;
             if (home==Base) Base=next;
             Retarget(next,baseCenter);
-            if (!outbound) revision=-1;
         }
 
         // Give a parked truck a new job. If the pickup is another pad it drives
@@ -201,6 +201,7 @@ namespace Siltline
             Idle=false;
             if ((pad-home).sqrMagnitude<.01f) return;
             home=pad;
+            if (!outbound) revision=-1;
             if (State!=Freight.Loading || Wrecked) return;
             outbound=false;
             State=Freight.Homebound;
@@ -899,20 +900,20 @@ namespace Siltline
             truck is { Side:1, Role:Role.Hauler } && truck.Id==EvacuationTruck;
 
         public bool CanHaul(Group truck) => Orderable(truck) && truck.Role==Role.Hauler && !Evacuating(truck) &&
-            truck.Stats.Cargo>0 && SeatsUsed(truck)==0 && SeatsReserved(truck)==0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
+            truck.Stats.Cargo>0 && SeatsReserved(truck)==0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
 
-        // Only an explicit assignment may divert a held truck.
+        // Only an explicit assignment may divert a held truck or its passengers.
         internal bool AvailableTruck(Group truck,bool selected=false)
         {
             if (!CanHaul(truck) || truck.ActiveOrder || truck.Supply!=null) return false;
             if (selected) return true;
-            if (!truck.AllowsDispatch) return false;
+            if (!truck.AllowsDispatch || SeatsUsed(truck)>0) return false;
             if (Rules.Mode!=BattleMode.Holdout || truck.Side!=1 || EvacuationTruck>=0 ||
                 truck.Stats!=Profile.Roster[(int)Role.Hauler]) return true;
             // Keep a truck for the next pickup even when the depot requests supplies.
             foreach (var other in Headquarters.Units)
                 if (other!=truck && other.Stats==truck.Stats && other.AllowsDispatch && !other.ActiveOrder &&
-                    other.Supply==null && CanHaul(other))
+                    other.Supply==null && CanHaul(other) && SeatsUsed(other)==0)
                     return true;
             return false;
         }
@@ -929,7 +930,8 @@ namespace Siltline
 
         // Pickup and map passes walk the owner's list. Orders still need a membership check.
         bool CanSupply(Site site,bool pickup,Force listedBy=null) => site!=null && site.Node &&
-            (!pickup || site.Type!=Works.Outpost) && PlayerSide(site.Side) && !site.Lost && site.Host?.Collapsed!=true &&
+            PlayerSide(site.Side) && !site.Lost && site.Host?.Collapsed!=true &&
+            (!pickup || site.Type!=Works.Outpost || ReportedStores(site)>Floor(Of(site.Side),site)) &&
             (Of(site.Side)==listedBy || Of(site.Side).Sites.Contains(site));
 
         // A partly loaded truck already in reach tops up before starting the trip.
@@ -1019,10 +1021,10 @@ namespace Siltline
         internal SupplyRun IncomingRoad(Site site,out int stores)
         {
             stores=site.RunnerCarry;
-            var sites=Of(site.Side).Sites;
-            if (sites[0].Lost) return null;
+            var f=Of(site.Side);
+            if (f.SupplyRoot==null) return null;
             SupplyRun assigned=null;
-            foreach (var owner in sites)
+            foreach (var owner in f.Sites)
             {
                 var run=owner.Run;
                 if (run==null || run.Destination!=site || owner.Lost || run.Idle || run.Wrecked) continue;
@@ -1083,7 +1085,7 @@ namespace Siltline
         public string AssignSupply(Group truck,Site source,Site destination=null,Group target=null)
         {
             if (!CanHaul(truck)) return "Select an available supply truck";
-            if (!CanSupplyFrom(source) || source.Side!=truck.Side) return "Choose a friendly FOB or depot for pickup";
+            if (!CanSupplyFrom(source) || source.Side!=truck.Side) return "Choose a friendly base, depot or stocked outpost";
             if ((destination==null)==(target==null)) return "Choose one site or group to supply";
             if (destination!=null && (!CanSupplyTo(destination) || destination.Side!=truck.Side || destination==source))
                 return "Choose a different friendly FOB, depot or outpost";
@@ -1173,7 +1175,7 @@ namespace Siltline
         internal static bool NeedsStores(Group group)
         {
             var (stock,capacity)=group.ReportedSupply;
-            if (stock>=0 && stock*4<capacity*3) return true;
+            if (stock>=0 && stock<capacity) return true;
             if (group.Stats.Human) return false;
             var rounds=group.ReportedAmmo;
             return rounds.stock>=0 && rounds.stock<rounds.capacity;

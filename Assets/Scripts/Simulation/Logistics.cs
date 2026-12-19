@@ -11,8 +11,8 @@ namespace Siltline
         public static int FirstRecruits => Profile.Roster[(int)Role.Line].Personnel;
         public static int Reserve => 2*FirstRecruits;
         // Pack supplies into spare seats. Spending or refunds cannot change a truck already on the road.
-        int tripRecruits;
-        internal int RecruitsDue(int personnel) => Visible && Loaded ? tripRecruits :
+        internal int TripRecruits { get; private set; }
+        internal int RecruitsDue(int personnel) => Visible && Loaded ? TripRecruits :
             Deliveries==0 ? FirstRecruits : Mathf.Clamp(Reserve-personnel,0,Recruits);
         internal static int SuppliesFor(int recruits) => Stores+Mathf.Max(0,Recruits-recruits)*StoresPerSeat;
         // Allow four more seconds on either leg for the road beyond the
@@ -21,10 +21,11 @@ namespace Siltline
         readonly Vector2 gate, bay, approach, terminus;
         internal Vector2 Approach => approach;
         int tick, due=First*20, last=-10000;
-        internal const int FleetLimit=4;
+        internal const int FleetLimit=8;
         public int Fleet { get; internal set; }=1;
         internal bool FleetFull => Fleet>=FleetLimit;
-        static int IntervalFor(int fleet) => fleet switch { 1=>Period,2=>36,3=>31,_=>28 };
+        // Leave at least one second between the returning cab and the next load.
+        static int IntervalFor(int fleet) => fleet switch { 1=>Period,2=>36,_=>34-Mathf.Min(fleet,FleetLimit) };
         public int Interval => IntervalFor(Fleet);
         internal int UpgradedInterval => IntervalFor(Fleet+1);
         // Fleet upgrades affect the next dispatch, never the rig already on the road.
@@ -104,7 +105,7 @@ namespace Siltline
 
         public bool Advance() => Advance(null);
 
-        internal bool Advance(Skirmish game,bool offline=false,int personnel=0)
+        internal bool Advance(Skirmish game,bool offline=false,Force force=null)
         {
             Previous=Position;
             int left=Due-(tick+1), since=tick+1-last;
@@ -132,7 +133,8 @@ namespace Siltline
             if (visible && !Visible)
             {
                 tripTruck=Truck;
-                tripRecruits=RecruitsDue(personnel);
+                // Count outstanding reservations only when the truck actually leaves.
+                TripRecruits=RecruitsDue(force?.ReserveUsed ?? 0);
             }
             Visible=visible;
             Loaded=!leaving && left>0;
@@ -300,6 +302,34 @@ namespace Siltline
             return depth;
         }
 
+        internal int PlannedFleet
+        {
+            get
+            {
+                int count=Inbound.Fleet;
+                foreach (var item in Queue) if (item.Fleet) ++count;
+                return count;
+            }
+        }
+
+        internal Site SupplyRoot
+        {
+            get
+            {
+                foreach (var site in Sites)
+                    if (site.Type==Siltline.Works.ForwardBase && site.Side==Side && !site.Lost) return site;
+                return null;
+            }
+        }
+
+        // Stores may travel through several depots. Crews still muster at an FOB.
+        internal static Site SupplyBase(Site post)
+        {
+            var source=post.Parent;
+            while (source is { Lost:false, Type:Siltline.Works.Depot }) source=source.Parent;
+            return source is { Lost:false, Type:Siltline.Works.ForwardBase } ? source : null;
+        }
+
         internal static bool ReliefCancelled(Production item) =>
             item is { Outpost:not null, Request:{ Cancelled:true } };
 
@@ -325,9 +355,9 @@ namespace Siltline
 
         // Only new requests follow the current selection. A convoy always
         // belongs to the main yard and an outpost calls its own supply FOB.
-        internal Site ProductionSite(out int depth,bool fleet=false,Site post=null)
+        internal Site ProductionSite(out int depth,bool fleet=false,Site post=null,bool direct=false)
         {
-            var source=fleet ? Sites[0] : post==null ? Depot : post.Parent;
+            var source=fleet ? Sites[0] : post==null ? Depot : direct ? post : SupplyBase(post);
             depth=QueueDepth(source);
             return source?.Lost==false ? source : null;
         }
@@ -763,17 +793,17 @@ namespace Siltline
 
         void DispatchTruck(Force f,Site site)
         {
-            site.Run=SupplyRun.Dispatch(this,site.Position,f.Yard);
+            var root=f.SupplyRoot;
+            site.Run=root==null ? null : SupplyRun.Dispatch(this,site.Position,root.Position,root);
             site.AwaitingTruck=site.Run==null;
         }
 
         void ReceiveDeliveries(Force f)
         {
             var desk = Desk(f.Side);
-            int held=f.ReserveUsed;
-            int recruits=f.Inbound.RecruitsDue(held);
-            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost,personnel:held))
+            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost,force:f))
             {
+                int recruits=f.Inbound.TripRecruits;
                 int supplies=DeliverySchedule.SuppliesFor(recruits);
                 f.Supplies+=supplies;
                 f.Personnel+=recruits;

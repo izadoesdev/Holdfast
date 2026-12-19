@@ -102,12 +102,12 @@ namespace Siltline.Editor
             Require(team.ReplacementDue==0,"Empty carrier provided relief");
             carrier.Reserve=carrier.Capacity;
             Advance(game,20);
-            int due=team.ReplacementDue;
+            int due=team.ReplacementDue, order=team.LastOrder;
             Require(due>game.Ticks,"Stocked carrier did not start relief");
             game.Stop(group);
             Advance(game,due-game.Ticks);
             var recruit=team.People[1];
-            Require(team.LastOrder>1 && recruit!=lost && !recruit.Inside && recruit.Building==house &&
+            Require(team.LastOrder>order && recruit!=lost && !recruit.Inside && recruit.Building==house &&
                 recruit.Post>=0 && survivor.AtPost,"Hold restarted the muster or bypassed the door");
             for (int i=0;i<400 && !recruit.AtPost;i++) game.Tick();
             Require(recruit.AtPost && recruit.Post!=survivor.Post && house.Holders[recruit.Post]==recruit &&

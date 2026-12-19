@@ -62,14 +62,14 @@ namespace Siltline
         internal bool Spotter => Posting==PostDuty.Observer && AtPost && PostedAt!=null && !PostedAt.Lost;
     }
 
-    // The supply network runs itself. Every FOB, depot and outpost draws from
-    // a parent: the main FOB, or a FOB nearer to it. Trucks pick the road whose
-    // site is shortest of stores by what headquarters has heard, weighted by
+    // Each supply road draws from a parent closer to the surviving root FOB.
+    // Trucks pick the site shortest of stores by what headquarters has heard, weighted by
     // distance. A paused road gets no trucks. Sites report their
     // stock by radio; an outpost whose radio is cut sends a runner instead.
     public sealed partial class Skirmish
     {
         internal const int Load = 120, RadioReach = 150;
+        const int MinimumShipment=Load/4;
         // What one person carries on foot, and how far a runner will walk for it.
         public const int RunnerLoad = Load/2, RunnerReach = 260;
         public static int Capacity(PostDuty duty) => duty switch
@@ -109,6 +109,7 @@ namespace Siltline
             if (site==null || !site.Node || !PlayerSide(site.Side)) return;
             if (site.Priority==priority) return;
             site.Priority=priority;
+            if (site.Type==Works.Depot) Link(Of(site.Side));
             // A truck loading at its source can still take the new priority.
             // Dispatch returns its reserved cargo there before choosing again.
             // Keep the loading clock and leave trips on the road alone.
@@ -125,21 +126,22 @@ namespace Siltline
             SetPriority(site,site.Priority==Urgency.Normal ? Urgency.Paused : Urgency.Normal);
         }
 
-        // Keep live FOBs in site order so equally near pickups keep the same winner.
-        readonly List<(Site site,float home)> supplyBases=new(4);
+        // Keep relays in site order so equally near pickups keep the same winner.
+        readonly List<(Site site,float home)> supplyBases=new(8);
         void Link(Force f)
         {
-            var root=f.Sites[0].Lost ? null : f.Sites[0];
+            var root=f.SupplyRoot;
             supplyBases.Clear();
             foreach (var n in f.Sites)
             {
-                n.Parent=root==null || n==root || n.Lost || !n.Node ? null : root;
-                if (n.Parent!=null && n.Type==Works.ForwardBase)
+                n.Parent=root==null || n==root || n.Lost || n.Side!=f.Side || !n.Node || n.Host?.Collapsed==true ? null : root;
+                if (n.Parent!=null && (n.Type==Works.ForwardBase || n.Type==Works.Depot &&
+                    n.Priority!=Urgency.Paused && n.Goal-Floor(f,n)>=MinimumShipment))
                     supplyBases.Add((n,(n.Position-root.Position).sqrMagnitude));
             }
             if (supplyBases.Count==0) return;
-            // Every FOB draws from the main yard. Depots and outposts can
-            // draw from a nearer FOB only if it is closer to the yard.
+            // Strict progress toward the root prevents relay cycles. FOBs
+            // stay on direct roads so forwarding cargo cannot repeat income.
             foreach (var n in f.Sites)
             {
                 if (n.Parent==null || n.Type==Works.ForwardBase) continue;
@@ -154,18 +156,19 @@ namespace Siltline
             }
         }
 
-        // A FOB keeps an eighth of its target for itself before passing stores on.
+        // Forward pickups keep an eighth of their target for local use.
         static int Floor(Force f,Site source) => source==f.Sites[0] ? 0 : source.Goal/8;
 
         // Headquarters knows its own yard; every other site only by report.
         static int Known(Force f,Site site) => site==f.Sites[0] ? site.Ammo : Mathf.Max(0,site.Reported);
 
         static Vector2 ForwardPad(Force f,Site source) =>
-            source.Position+(f.Sites[0].Position-source.Position).normalized*12;
+            source==f.Sites[0] ? SupplyRun.YardPad(source.Position,f.Yard) :
+            source.Position+(f.Yard-source.Position).normalized*12;
 
         Vector2? Pad(Force f,SupplyRun run,Site source)
         {
-            if (source==f.Sites[0]) return run.Base;
+            if (source==(run.Origin ?? f.Sites[0])) return run.Base;
             foreach (var entry in pads)
                 if (entry.run==run && entry.source==source) return entry.pad;
             if (Map.Routes.LoadingPad(ForwardPad(f,source),this) is not Vector2 pad) return null;
@@ -200,8 +203,7 @@ namespace Siltline
         {
             roadsCounted=true;
             roadLoads.Clear();
-            // SupplyTrucks parks every automatic road while the main yard is lost.
-            if (f.Sites[0].Lost) return;
+            if (f.SupplyRoot==null) return;
             foreach (var other in f.Sites)
             {
                 var run=other.Run;
@@ -221,7 +223,6 @@ namespace Siltline
         // A parked, empty truck picks its next road. Returns the reason it waits.
         void Choose(Force f,SupplyRun run)
         {
-            const int minimum=30;
             var desk=Desk(f.Side);
             Site best=null, opening=null;
             int want=0, openingLoad=0;
@@ -233,14 +234,14 @@ namespace Siltline
             Site about=null;
             foreach (var n in f.Sites)
             {
-                if (!n.Node || n.Lost || n.Parent==null) continue;
+                if (!n.Node || n.Lost || n.Parent is not { Lost:false }) continue;
                 bool first=n.Run==run && !run.Linked && n.Type==Works.ForwardBase;
                 // Inbound loads can only reduce the room left by reports and actual stock.
                 // Only an opening trip can leave below the usual minimum.
                 int known=Known(f,n);
                 int need=n.Goal-Mathf.Max(n.Ammo,known);
-                if (need>=minimum || first && need>0) need-=Pending(f,n,except:run);
-                if (need<minimum && !first) continue;
+                if (need>=MinimumShipment || first && need>0) need-=Pending(f,n,except:run);
+                if (need<MinimumShipment && !first) continue;
                 if (n.Priority==Urgency.Paused)
                 {
                     if (best==null && wait!=SupplyWait.Contact) { wait=SupplyWait.Paused; about=n; }
@@ -258,9 +259,10 @@ namespace Siltline
                     continue;
                 }
                 if (first) { opening=n; openingLoad=need; }
-                if (need<minimum) continue;
-                int available=(from==f.Sites[0] ? from.Ammo : Known(f,from))-Floor(f,from);
-                if (available<minimum)
+                if (need<MinimumShipment) continue;
+                // A driver at the shelf can correct a stale radio report.
+                int available=(run.Source==from && run.AtHome ? from.Ammo : Known(f,from))-Floor(f,from);
+                if (available<MinimumShipment)
                 {
                     if (best==null && wait!=SupplyWait.Contact) { wait=SupplyWait.NoStores; about=from; }
                     continue;
@@ -283,13 +285,13 @@ namespace Siltline
             // Once linked, wait at the yard until there is cargo to move.
             bool linking=best==null && opening!=null;
             if (linking) { best=opening; want=openingLoad; }
-            if (best==null && (run.Home-run.Base).sqrMagnitude>.01f)
+            if (best==null && f.SupplyRoot is Site root && Pad(f,run,root) is Vector2 home &&
+                (run.Home-home).sqrMagnitude>.01f)
             {
-                // Nothing to carry: wait in the main yard, never on a forward
-                // pad that may sit in a lane other vehicles need.
-                run.Source=run.Destination=null;
-                run.Reason="Returning to the yard";
-                run.Retarget(run.Base,f.Sites[0].Position);
+                run.Source=root;
+                run.Destination=null;
+                run.Reason="Returning to base";
+                run.Retarget(home,root.Position);
                 return;
             }
             if (best==null)
@@ -327,13 +329,14 @@ namespace Siltline
             var source=best.Parent;
             run.Cargo=Mathf.Max(0,Mathf.Min(Load,Mathf.Min(source.Ammo-Floor(f,source),want)));
             source.Ammo-=run.Cargo;
+            if (run.Cargo>0 && source!=f.Sites[0]) ReportStock(f,source);
             run.Decided=true;
         }
 
         void SupplyTrucks(Force f)
         {
             var desk=Desk(f.Side);
-            var yard=f.Sites[0];
+            var yard=f.SupplyRoot;
             bool Friendly(Site site) => site!=null && !site.Lost && site.Side==f.Side;
 
             if (Ticks%20==(f.Side>0 ? 5 : 15)) Link(f);
@@ -348,9 +351,10 @@ namespace Siltline
             for (int i=0;i<f.Sites.Count;i++)
             {
                 var site=f.Sites[i];
-                if (site.AwaitingTruck && !site.Lost && !yard.Lost && (Ticks+i)%10==0) DispatchTruck(f,site);
+                if (site.Lost || yard==null) continue;
+                if (site.AwaitingTruck && (Ticks+i)%10==0) DispatchTruck(f,site);
                 var run=site.Run;
-                if (run==null || site.Lost || yard.Lost || run.DamageTick==Ticks) continue;
+                if (run==null || run.DamageTick==Ticks) continue;
                 // Dispatch the first truck one tick after the site opens.
                 if (run.Seen<0) { run.Seen=Ticks; continue; }
                 // Construction closes a pad immediately. Give parked traffic
@@ -362,7 +366,7 @@ namespace Siltline
                     // Reuse the original pickup area when traffic blocks a pad.
                     // When construction removes ground, search from its edge.
                     var origin=covered ? oldPad :
-                        oldPad==run.Base || run.Source==null ? SupplyRun.YardPad(site.Position,f.Yard) : ForwardPad(f,run.Source);
+                        oldPad==run.Base || run.Source==null ? SupplyRun.YardPad(site.Position,run.Origin?.Position ?? f.Yard) : ForwardPad(f,run.Source);
                     if (Map.Routes.LoadingPad(origin,this,run) is Vector2 replacement)
                     {
                         for (int k=0;k<pads.Count;++k)
@@ -379,17 +383,20 @@ namespace Siltline
 
                 // A pickup can fall between parking and handing back the load.
                 // With no pickup, only a truck carrying stores needs the yard.
-                var pickup=run.Home==run.Base ? yard : run.Source;
+                var pickup=run.Home==run.Base ? run.Origin ?? f.Sites[0] : run.Source;
+                if (run.AtHome && pickup?.Lost==true) run.Decided=false;
                 bool handoff=run.AtHome && (run.TurnedBack || run.Cargo>0 && !run.Decided);
                 bool returning=old==Freight.Homebound || old==Freight.Blocked && (run.TurnedBack || run.Destination==null);
-                if ((handoff || review && returning) && pickup!=yard && (pickup!=null || run.Cargo>0) &&
+                if ((handoff || review && returning || run.Wrecked && pickup?.Lost==true) &&
+                    pickup!=yard && (pickup!=null || run.Cargo>0) &&
                     (!Friendly(pickup) || Contested(desk,pickup,Ticks)))
                 {
+                    if (Pad(f,run,yard) is not Vector2 home) continue;
                     run.Reason=Friendly(pickup) ? $"Turned back: fighting at {pickup.Name}" : "Returning to the yard";
                     run.Source=yard;
                     // A failed delivery still needs its road marked on return.
                     if (!run.TurnedBack) run.Destination=null;
-                    run.ReplacePad(run.Base);
+                    run.Retarget(home,yard.Position);
                 }
                 else if (handoff)
                 {
@@ -440,7 +447,7 @@ namespace Siltline
                         int room=Mathf.Max(0,target.Goal-target.Ammo-target.RunnerCarry);
                         int cargo=Mathf.Min(room,run.Cargo);
                         run.Cargo-=cargo;
-                        shipment=target.Type==Works.ForwardBase ? shipment*cargo/Load : 0;
+                        shipment=target.Type==Works.ForwardBase && run.Source==f.Sites[0] ? shipment*cargo/Load : 0;
                         f.Supplies+=shipment;
                         target.Ammo+=cargo;
                         // The driver's word reaches headquarters by radio.
@@ -600,7 +607,7 @@ namespace Siltline
             if (team.ExitPost==post) { team.ExitPost=null; return; }
             var g=Desk(team.Side).Units[team.Id];
             if (g.Staffing!=request || g.Target!=post.Host.Id || !Orderable(g)) return;
-            var home=post.Parent;
+            var home=Force.SupplyBase(post);
             if (home!=null && !home.Lost &&
                 Map.Routes.Nearest(home.Position+(post.Position-home.Position).normalized*(home.Plan.Yard+3),
                     Travel.Foot,out var door,8) && Move(g,door)) return;
@@ -761,7 +768,7 @@ namespace Siltline
             return Mathf.Max(0,places);
         }
 
-        static string PostSourceError(Site post) => post.Parent is { Lost:false } ? null : "No supply FOB";
+        static string PostSourceError(Site post) => Force.SupplyBase(post)!=null ? null : "No supply FOB";
 
         string PostSeatError(Force f,Site post,int members) =>
             members<=PostVacancies(f,post) ? null : members==1 ? "Needs 1 free seat" : $"Needs {members} free seats";
