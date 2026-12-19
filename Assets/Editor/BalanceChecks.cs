@@ -164,6 +164,10 @@ namespace Siltline.Editor
                 log.AppendLine().Append(ReturnFire(flat,gap,true));
                 if (gap is 50 or 60) log.AppendLine().Append(ReturnFire(flat,gap,true,continuing:true));
             }
+            // Reverse the bearings separately from the army to expose a formation advantage.
+            log.AppendLine().Append(ReturnFire(flat,50,false,reverse:true));
+            log.AppendLine().Append(ReturnFire(flat,50,true,reverse:true));
+            log.AppendLine().Append(ReturnFire(flat,50,true,continuing:true,reverse:true));
             FireDiscipline(flat);
             return log.ToString();
         }
@@ -207,9 +211,10 @@ namespace Siltline.Editor
 
         // Give a rifleman a silent target at 50 m. Add a second section on
         // the other bearing, with or without one opening shot at the rifleman.
-        static string ReturnFire(Vale flat,int gap,bool incoming,bool continuing=false)
+        static string ReturnFire(Vale flat,int gap,bool incoming,bool continuing=false,bool reverse=false)
         {
-            int stayed=0,switched=0,down=0,silent=0,followups=0,changes=0;
+            int stayed=0,switched=0,positive=0,down=0,silent=0,followups=0,changes=0;
+            int flank=reverse ? -1 : 1;
             foreach (int side in new[]{1,-1})
             for (int trial=0;trial<Trials;trial++)
             {
@@ -218,10 +223,10 @@ namespace Siltline.Editor
                 var team=game.StageCheck(side,Role.Line,Spot(side));
                 var observer=team.Leader;
                 foreach (var p in team.People) p.NextRound=int.MaxValue;
-                var first=game.StageCheck(-side,Role.Line,Spot(side,40,30));
+                var first=game.StageCheck(-side,Role.Line,Spot(side,40,30*flank));
                 first.HoldFire=true;
                 for (int t=0;t<Production.TicksPerSecond;t++) game.Tick();
-                var second=game.StageCheck(-side,Role.Line,Spot(side,4*gap/5,-3*gap/5));
+                var second=game.StageCheck(-side,Role.Line,Spot(side,4*gap/5,-3*gap/5*flank));
                 var shooter=second.Leader;
                 if (observer.Target?.Team!=first || !new Look(observer,game.Ticks).Sees(game.Map,shooter))
                     throw new InvalidOperationException($"Missing rifle contact at {gap} m on side {side}");
@@ -270,7 +275,11 @@ namespace Siltline.Editor
                         if (shot.Side!=side || shot.Slot!=observer.Slot || !Near(team,shot.Muzzle))
                             throw new InvalidOperationException("Unrelated shot during rifle response");
                         if (Near(first,shot.Impact)) ++stayed;
-                        else if (Near(second,shot.Impact)) ++switched;
+                        else if (Near(second,shot.Impact))
+                        {
+                            ++switched;
+                            if (side>0) ++positive;
+                        }
                         else throw new InvalidOperationException("Unattributed rifle response");
                         fired=true;
                     }
@@ -283,16 +292,15 @@ namespace Siltline.Editor
                     else ++silent;
                 }
             }
-            if (continuing)
-            {
-                if (followups==0) throw new InvalidOperationException($"No follow-up rifle fire at {gap} m");
-                return $"PRESSURE gap={gap} followups={followups} changes={changes} stayed={stayed} switched={switched} down={down} silent={silent}";
-            }
+            if (continuing && followups==0) throw new InvalidOperationException($"No follow-up rifle fire at {gap} m");
             if (!incoming && (silent!=0 || down!=0 || gap<50 && switched==0))
                 throw new InvalidOperationException($"No reliable control at {gap} m, switched {switched}, silent {silent}, down {down}");
-            if (gap==50 && incoming && switched==0 || gap==90 && switched!=0)
+            if (!reverse && !continuing && gap==50 && incoming && switched==0 || gap==90 && switched!=0)
                 throw new InvalidOperationException($"Unexpected response at {gap} m, incoming {incoming}, switched {switched}");
-            return $"RESPONSE gap={gap} incoming={incoming} stayed={stayed} switched={switched} down={down} silent={silent}";
+            string setting=continuing ? $"PRESSURE gap={gap} followups={followups} changes={changes}" :
+                $"RESPONSE gap={gap} incoming={incoming}";
+            return (reverse ? "REVERSE " : "")+setting+
+                $" stayed={stayed} switched={switched} down={down} silent={silent} switchesBySide={positive}/{switched-positive}";
         }
 
         // Both sides can shoot. Keep trades and timeouts separate from outright wins.
