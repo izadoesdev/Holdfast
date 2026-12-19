@@ -7042,6 +7042,8 @@ namespace Siltline
                 team.Leader.Ammo==stats.PersonalStores-1 ? null : role+" did not fire the chosen payload");
             field.Rig.Frame(open,18);
             for (int i=0;i<5;i++) yield return null;
+            Require(hud.SelectedSupply(game.Groups[team.Id])==(team.Leader.Ammo,stats.PersonalStores) ?
+                null : role+" supply card missed the first shot");
             Save(lens,target,role+"Firing");
             yield return CompactSupport(hud,lens,target,Action.AimMission,role+"Compact");
             for (int i=0;i<500 && team.Mission!=null;i++) game.Tick();
@@ -7049,6 +7051,8 @@ namespace Siltline
             if (role==Role.Branik)
             {
                 for (int i=0;i<4;i++) yield return null;
+                Require(hud.SelectedSupply(game.Groups[team.Id])==(0,stats.PersonalStores) ?
+                    null : "Empty rocket rack showed rounds on the supply card");
                 Save(lens,target,"BranikEmpty");
             }
             if (stats.CanScreen)

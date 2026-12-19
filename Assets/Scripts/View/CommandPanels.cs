@@ -1147,13 +1147,16 @@ namespace Siltline
             return Join(g.Role==Role.AntiArmor?"Launcher ":"Rounds ",Pair(lead.Ammo,g.Stats.Member(0).PersonalStores));
         }
 
+        static string AmmoAlert(int stock,int capacity) => capacity>0 && stock==0 ? "Out of ammo" :
+            Group.LowSupply(stock,capacity) ? "Low ammo" : null;
+
         static string StockAlert(Group g)
         {
             if (!g.Ready || g.Pending || g.ReportedAt<0) return null;
             if (ReportsAmmo(g))
             {
-                if (g.EmptyAmmo) return "Out of ammo";
-                if (g.LowAmmo) return "Low ammo";
+                var rounds=g.ReportedAmmo;
+                if (AmmoAlert(rounds.stock,rounds.capacity) is string alert) return alert;
             }
             var (stock,capacity)=g.ReportedSupply;
             if (capacity==0 || stock<0) return null;
@@ -1816,9 +1819,14 @@ namespace Siltline
 
         int SecondsUntil(int tick) => (tick-Game.Ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond;
 
+        // The selected gun and its visible rack update on launch. Dispatch still uses the radio report.
+        internal (int stock,int capacity) SelectedSupply(Group g) =>
+            g.Side==Game.Viewer && g.Ready && Profile.Battery(g.Role) ?
+                (Game.Sections(g.Side)[g.Id].AvailableRounds,g.Stats.PersonalStores) : VisibleSupply(g);
+
         void UnitStock(Rect stock,Group g,int stores,int capacity)
         {
-            string alert=StockAlert(g);
+            string alert=Profile.Battery(g.Role) ? AmmoAlert(stores,capacity) : StockAlert(g);
             bool recipient=Game.CanSupplyGroup(g);
             DisplayedDispatch=false;
             var (label,state,help)=recipient ? TruckAction(null,g) : ("Routes",null,"Manage supply trucks and cargo in Supply");
@@ -1859,7 +1867,7 @@ namespace Siltline
             UnitBadge(g,new Rect(left,r.y+11,22,22),true);
             string call = Upper(g.Call);
             float cx = key.x;
-            var (stores,capacity)=VisibleSupply(g);
+            var (stores,capacity)=SelectedSupply(g);
             float nameEnd=cx-(capacity>0?198:10);
             Text(call,left+30,r.y+22,19,white,Type.Heavy,spacing:.6f,max:nameEnd-left-30);
             float nameX=left+38+Length(call,19,Type.Heavy,.6f);
@@ -1921,7 +1929,7 @@ namespace Siltline
                 Code(Upper(crew.Grade),left,r.y+92,quiet,10);
                 Code(Upper(crew.Name),left+36,r.y+92,white,10);
                 Code(g.Dead>0?"LOST":Upper(Status(crew)),left+184,r.y+92,StatusTint(crew),10);
-                if (AmmoReadout(g) is string ammo)
+                if (!Profile.Battery(g.Role) && AmmoReadout(g) is string ammo)
                 {
                     string extra=g.Role==Role.Tank ? "   /   Auto" :
                         g.Stats.Cargo>0 ? Join("   /   Cargo ",stores<0?"?":Pair(stores,capacity)) : null;
@@ -2253,7 +2261,7 @@ namespace Siltline
             var name=new Rect(r.x,r.y,hold.x-4-r.x,r.height);
             if (single)
             {
-                var (stores,capacity)=VisibleSupply(g);
+                var (stores,capacity)=SelectedSupply(g);
                 if (capacity>0)
                 {
                     name.xMax-=190;

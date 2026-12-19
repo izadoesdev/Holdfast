@@ -1041,7 +1041,9 @@ namespace Siltline
             if (pickup && stock>=minimum && (Game.ReportedSurplus(source)==0 || Game.Contested(source)))
                 pickup=false;
             if (Game.DispatchWait(site,target,pickup)!=SupplyWait.None)
-                return (null,0,"Truck waits until stores run low","Stocked");
+                return target!=null && Profile.Battery(target.Role) ?
+                    (null,0,"Truck waits for the crew to report spent rounds","On report") :
+                    (null,0,"Truck waits until stores run low","Stocked");
             var anchor=Skirmish.SupplyHalt(site,target);
             if (Game.ContactAtStop(site,target,pickup?source:null,anchor,out var danger))
                 return (null,0,Join("Contact near ",danger?.Name??target?.Call),"Contact");
