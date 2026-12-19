@@ -126,7 +126,7 @@ namespace Siltline.Editor
 
         static void TruckProduction(FieldGame field,FieldHud hud,Faction faction)
         {
-            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,supplies:500,alderFaction:faction));
+            var game=new Skirmish(Vale.Load(),new MatchRules(BattleMode.Conquest,alderFaction:faction));
             typeof(FieldGame).GetProperty(nameof(FieldGame.Game)).SetValue(field,game);
             var f=game.Company;
             var forward=game.Prebuild(Works.ForwardBase);
@@ -156,6 +156,7 @@ namespace Siltline.Editor
                 "draft sent a truck into reported contact");
             forward.Capture=0;
             game.Stop(game.Groups[2]);
+            f.Supplies=(f.FreeTowns ? Profile.FieldBus.Cost : game.FleetPrice)+2*f.UnitCost(Role.Hauler);
             var shortStaff=hud.CheckTruckOrder();
             Require(shortStaff.purchase==null && shortStaff.wait!=null,"unstaffed truck was offered");
             f.Personnel=30;
@@ -177,7 +178,9 @@ namespace Siltline.Editor
                 f.Supplies==supplies-queued.Cost && f.Personnel==staff-queued.Staff,
                 "a second supply map click bought another truck");
             game.SetBase(f.Sites.IndexOf(forward));
-            Require(game.Enqueue(Role.Hauler)==null && hud.CheckTruckOrder().order==f.Queue[2],
+            var error=game.Enqueue(Role.Hauler);
+            Require(error==null,"second truck order rejected: "+error);
+            Require(hud.CheckTruckOrder().order==f.Queue[2],
                 "a queued truck hid the earlier dispatch from the other base");
             forward.Lost=true;
             forward.Capture=1;
