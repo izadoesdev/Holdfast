@@ -1244,7 +1244,7 @@ namespace Siltline
             if (rosterUnits.Count==0)
             {
                 Text("No units in the field",x+4,y+20,18,paper,Type.Heavy);
-                Text("Open Recruit to order a unit.",x+4,y+44,16,quiet);
+                Text("Open Infantry to order a squad.",x+4,y+44,16,quiet);
                 return;
             }
             if (rosterUnits.Count>rosterRows)

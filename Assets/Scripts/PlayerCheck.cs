@@ -9693,6 +9693,21 @@ namespace Siltline
                 yield return null;
                 CheckButton(Action.Group,last);
                 CheckButton(Action.RosterPage,-1);
+
+                // Losing the last unit must leave a direct route back to recruitment.
+                field.Selection.Clear();
+                foreach (var unit in game.Sections(game.Viewer))
+                    foreach (var p in unit.People)
+                        if (unit.Stats.Human) p.ResolveInjury(game.Map,true,0);
+                        else p.Wound(false,game.Ticks,damage:Profile.Durability(unit.Role));
+                for (int i=0;i<20*60 && game.OwnGroups.Any(g=>!g.Archived(game.Ticks));i++) game.Tick();
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                Require(hud.OpenPanel==Action.ToggleRoster && game.OwnGroups.All(g=>g.Archived(game.Ticks)) &&
+                    !hud.HasPanelControl(Action.RosterPage,-1) ? null : "Empty roster kept a page of lost units");
+                Save(lens,small,"CompactRosterEmpty");
+                yield return Click(pointer,hud.ControlCenter(Action.Tab,2));
+                CheckButton(Action.Buy,(int)Role.Line);
             }
             finally
             {
