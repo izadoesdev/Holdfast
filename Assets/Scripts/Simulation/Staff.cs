@@ -337,7 +337,7 @@ namespace Siltline
 
         bool CanFightArmour(CommandPost reports)
         {
-            if (armour.Count>0) return true;
+            if (armour.Exists(g=>!g.Stats.MountedGun)) return true;
             foreach (var g in reports.Units)
                 if (LauncherReady(g)) return true;
             return false;
@@ -424,7 +424,7 @@ namespace Siltline
         }
 
         // Reported armour standing by the objective is dealt with first: the
-        // anti-armour teams (or, without them, the escorting tank) go for it
+        // anti-armour teams (or, without them, a tank or IFV) go for it
         // from the rally side while the infantry waits out of its sight, for
         // up to two minutes, until no report places it there any more.
         bool ArmourFirst(CommandPost reports,int tick)
@@ -452,17 +452,16 @@ namespace Siltline
             var across=Vector2.Perpendicular(away);
             for (int i=0;i<hunters.Count;i++)
                 Task(hunters[i],new Direction(hunters[i].Id,post+across*(i*8-4),"Hunt armour"),tick,300);
+            // Give the cannon its firing position instead of sending a routine
+            // escort order first and locking it out for the rest of the review.
+            Vector2? armourPost=null;
             if (hunters.Count==0)
             {
-                Escort(reports,tick);
-                foreach (var v in armour)
-                    if (v.Id==escort) Task(v,new Direction(v.Id,post,"Engage armour"),tick,300,true);
+                var gun=armour.Find(g=>g.Role==Role.Tank) ?? armour.Find(g=>!g.Stats.MountedGun);
+                if (gun!=null) { escort=gun.Id; armourPost=post; }
             }
-            else
-            {
-                hunters.Clear();
-                Escort(reports,tick);
-            }
+            hunters.Clear();
+            Escort(reports,tick,armourPost);
             foreach (var g in available)
                 if (assault.Contains(g.Id)) Task(g,new Direction(g.Id,RallySpot(g),"Wait for the armour to be cleared"),tick,600);
             progressAt=phaseAt=tick;

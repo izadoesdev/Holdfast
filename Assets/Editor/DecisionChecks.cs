@@ -125,7 +125,8 @@ namespace Siltline.Editor
             ContestedCheckpoint();
             RetryWithReserves();
             ServiceRounds(vale,field);
-            ReportedLoads(vale,field);
+            ReportedLoads(vale,field,Role.IFV);
+            ReportedLoads(vale,field,Role.AFV);
             StagedDelivery(vale,field);
             ServiceBudget(vale,field);
             ServiceBudget(vale,field,new[]{new Town(field,2),new Town(field,3),new Town(field,4)});
@@ -1985,6 +1986,22 @@ namespace Siltline.Editor
             ai.Think(desk,1203,false);
             Require(ai.Orders.Exists(d=>d.Group==vehicle.Id && d.Reason=="Support town" && town.Contains(d.Point) &&
                 (d.Point-forward.Position).magnitude>forward.Plan.Yard),"IFV parked on the town FOB apron");
+
+            var flank=new Town(field,0);
+            var patrol=new CommandPost();
+            var carrier=Register(patrol,field,Role.Warden,home,1);
+            var mrap=Register(patrol,field,Role.AFV,home,1);
+            var cannon=Register(patrol,field,Role.IFV,home,1);
+            patrol.Receive(new Sighting(501,1,"Armour",town.Center,Vector2.left,Role.Tank),1);
+            var planner=new Commander(force,vale.relays,towns:new[]{town,flank});
+            planner.Think(patrol,1,false);
+            bool Supports(Section unit,Town flag) => planner.Orders.Exists(d=>d.Group==unit.Id && flag.Contains(d.Point));
+            Require(Supports(carrier,flank) && Supports(mrap,flank) && Supports(cannon,town),
+                "Machine guns followed armour into town or the IFV abandoned the armoured approach");
+            patrol.Receive(new Sighting(502,501,"Armour",flank.Center,Vector2.left,Role.Tank),501);
+            planner.Think(patrol,501,false);
+            Require(!planner.Orders.Exists(d=>d.Group==carrier.Id || d.Group==mrap.Id),
+                "An escort was sent into reported armour when both flags were covered");
         }
 
         static void BaseGuns(Vale vale)
@@ -2379,6 +2396,8 @@ namespace Siltline.Editor
             Require(Wants(Role.AntiArmor),faction+" ignored affordable anti-armour");
             LauncherLoss(own,vale,field);
 
+            desk=new CommandPost();
+            desk.Receive(new Sighting(43,4,"Patrol",vale.home+Vector2.right*100,Vector2.left,Role.Line),4);
             foreach (var role in new[]{Role.Line,Role.Line,Role.Guard,Role.AntiArmor,Role.Warden})
                 Register(desk,field,role,vale.home,4);
             own.Count=desk.Units.Count;
@@ -2394,6 +2413,12 @@ namespace Siltline.Editor
             ai.Think(desk,5,reviewField:false);
             Require(Wants(next) && !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && !own.Offers(d.Role)),
                 faction+" waited for unavailable vehicles or skipped "+next);
+            desk.Receive(new Sighting(44,6,"Armour",vale.home+Vector2.right*100,Vector2.left,Role.Tank),6);
+            ai.Think(desk,6,reviewField:false);
+            Require(!ai.Orders.Exists(d=>d.Kind==Directive.Recruit),faction+" spent the tank reserve on a machine gun");
+            own.Supplies=own.UnitCost(Role.Tank);
+            ai.Think(desk,7,reviewField:false);
+            Require(Wants(Role.Tank),faction+" did not back the launcher with a tank");
         }
 
         static void LauncherLoss(Force own,Vale vale,Battlefield field)
@@ -2608,7 +2633,7 @@ namespace Siltline.Editor
                 "Ignored stocked depot or dispatched to stale work or reports");
         }
 
-        static void ReportedLoads(Vale vale,Battlefield field)
+        static void ReportedLoads(Vale vale,Battlefield field,Role role)
         {
             var home=vale.home;
             var own=new Force(-1,home,"Test",0);
@@ -2616,7 +2641,7 @@ namespace Siltline.Editor
             var desk=new CommandPost();
             var ai=new Commander(own,vale.relays);
             var team=Register(desk,field,Role.AntiArmor,home+Vector2.up*80,1);
-            var carrier=Register(desk,field,Role.IFV,home+Vector2.right*90,1);
+            var carrier=Register(desk,field,role,home+Vector2.right*90,1);
             var truck=Register(desk,field,Role.Hauler,home,1);
             own.Sites.Add(new Site { Type=Works.Depot,Side=-1,Position=carrier.Position,Ammo=200,Reported=0 });
             // A point with less than one usable refill must not cancel the dispatch.
@@ -2652,6 +2677,17 @@ namespace Siltline.Editor
             ai.Think(desk,803,false);
             Require(ai.Orders.Exists(d=>d.Group==truck.Id && (d.Point-carrier.Position).sqrMagnitude is >=36 and <100) &&
                 !ai.Orders.Exists(d=>d.Group==carrier.Id),"Delivery missed the empty carrier or sent it away");
+
+            truck.Leader.Health=Condition.Dead;
+            carrier.Leader.Ammo=carrier.Stats.PersonalStores;
+            desk.Receive(new RollCall(truck,1003),1003);
+            desk.Receive(new RollCall(carrier,1003),1003);
+            ai.Think(desk,1003,false);
+            team.Leader.Ammo=0;
+            desk.Receive(new RollCall(team,1203),1203);
+            ai.Think(desk,1203,false);
+            Require(ai.Orders.Exists(d=>d.Group==carrier.Id && (d.Point-team.Position).sqrMagnitude<1),
+                role+" failed to supply the empty launcher after the truck was lost");
         }
 
         static void StagedDelivery(Vale vale,Battlefield field)
@@ -3222,7 +3258,8 @@ namespace Siltline.Editor
             own.Queue.Clear();
             own.Reserved=0;
             AddVehicles(own,field,reports,tick,models);
-            reports.BaseReport(0,vale.home+Vector2.right*100,true,tick);
+            var near=vale.home+Vector2.right*100;
+            reports.BaseReport(0,near,true,tick);
             var ai=new Commander(own,vale.relays);
             ai.Think(reports,tick);
             int members=0,groups=0;
@@ -3239,6 +3276,22 @@ namespace Siltline.Editor
                 reports.Units[d.Group].Role==Role.Tank),$"Expected one Line, one Guard and all vehicles: {groups} groups, {members} members, {support.Count} support; "+string.Join(", ",ai.Orders.ConvertAll(d=>$"{d.Group}:{d.Reason}")));
             ai.Think(reports,tick+100);
             Require(!ai.Orders.Exists(d=>d.Group>=0),"Mixed roster reordered after five seconds");
+
+            var clear=vale.home+Vector2.up*190;
+            reports.BaseReport(1,clear,true,tick+100);
+            reports.Receive(new Sighting(2001,tick+100,"Armour",near,Vector2.left,Role.Tank),tick+100);
+            Vector2 Target()
+            {
+                var planner=new Commander(own,vale.relays);
+                planner.Think(reports,tick+100,false);
+                return planner.Operations[0].Objective;
+            }
+            Require(Target()==near,"A cannon escort avoided the closer defended objective");
+            foreach (var g in reports.Units)
+                if (g.Role is Role.Tank or Role.IFV) g.Present=0;
+            Require(Target()==clear,"Machine guns counted as an answer to reported armour");
+            Register(reports,field,Role.AntiArmor,vale.home,tick+100);
+            Require(Target()==near,"A fresh launcher did not restore the armoured approach");
         }
 
         static void EscortCoverage(Vale vale,Battlefield field)
@@ -3305,8 +3358,7 @@ namespace Siltline.Editor
             var push=ai.Operations[^1];
             Require(push.Key>0 && push.Kind==Approach.Advance && push.Start==tick && ai.Secured==3,"Expected a direct advance as the first push on the reported base");
             CheckEscorts(2,firstPush:true);
-            // Radio coverage at the staging point keeps the AFV free to escort.
-            own.Sites.Add(new Site { Side=own.Side,Type=Works.Relay,Position=push.Axis });
+            // The MRAP stays on escort duty even beyond the last radio post.
             foreach (var d in ai.Orders)
                 if (d.Reason=="Form up") reports.Units[d.Group].Position=d.Point;
             Review(200);

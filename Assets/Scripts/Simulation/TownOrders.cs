@@ -1072,6 +1072,7 @@ namespace Siltline
                         town.Center+Turn(offset,(turn-angles)*45);
                     if (map!=null && !map.Routes.NearestReachable(g.Position,at,Travel.Wheel,out at,watch ? 6 : 12) ||
                         failed.HasValue && SameGoal(at,failed.Value) || !ClearArmourStation(at) ||
+                        g.Stats.MountedGun && ArmourCovers(at) ||
                         watch && !Watches(index,at,g)) continue;
                     ++townSupport[index];
                     Task(g,new Direction(g.Id,at,"Support town"),now,500);
@@ -1132,7 +1133,7 @@ namespace Siltline
                 else if (town.Owner!=0) cost-=35;
                 if (support)
                 {
-                    if (i==reportedTown) cost-=350;
+                    if (i==reportedTown && !g.Stats.MountedGun) cost-=350;
                     else if (townPosts[i]==0 && !danger) cost+=400;
                     if (danger) cost-=180;
                     cost+=townSupport[i]*450;
@@ -1160,7 +1161,8 @@ namespace Siltline
                 }
                 // Finish staffing a town before opening another front. A spare
                 // breaks a 2-2 split or replaces one tied up in a firefight.
-                int priority=support || relief ? 0 : NeedsReserve(i) ? 1 : townPosts[i]>0 && townPosts[i]<needed ? 2 :
+                int priority=support && g.Stats.MountedGun && ArmourCovers(town.Center) ? 1 :
+                    support || relief ? 0 : NeedsReserve(i) ? 1 : townPosts[i]>0 && townPosts[i]<needed ? 2 :
                     QuietPost(i) && !danger && !lightDuty.Contains(g.Id) ? 4 : 3;
                 var rank=(priority,cost);
                 if (rank.CompareTo(best)>=0) continue;

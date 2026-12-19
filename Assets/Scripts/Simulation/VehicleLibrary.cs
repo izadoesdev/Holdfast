@@ -67,6 +67,8 @@ namespace Siltline
     {
         internal readonly Bounds Hull,Turret,Cargo,Envelope;
         internal readonly Vector2 Pivot;
+        internal readonly Vector3 Cradle;
+        internal readonly float Barrel;
         internal readonly Bounds[] Fixed;
         internal readonly float Reach;
 
@@ -92,6 +94,9 @@ namespace Siltline
             if (spec.Gun!=null)
             {
                 Pivot=Local(Part("Turret")).Ground();
+                Cradle=Local(Part("Cradle"))-Pivot.World(0);
+                // Mounted guns put the emitter pivot at the face of the barrel.
+                Barrel=Local(Part("Emitter")).x-Pivot.x-Cradle.x;
                 var turret=Plate("Turret");
                 turret.center-=Pivot.World(0);
                 Turret=turret;
@@ -134,12 +139,13 @@ namespace Siltline
     {
         public readonly float Traverse, Elevation, Recoil, RecoverySeconds, Accuracy, MovementPenalty, TargetSize;
         public readonly int Capacity, SettleTicks, Burst, IntervalTicks, ReloadTicks, ReloadSpread;
-        public float Range => VehicleLibrary.ArmorRange;
+        public readonly float Range;
 
         internal VehicleGun(float traverse,int settle,float accuracy,float movementPenalty,
             float size=.9f,float elevation=26,float recoil=.145f,float recovery=.24f,int burst=3,int interval=5,
-            int reload=0,int spread=0,int capacity=180)
+            int reload=0,int spread=0,int capacity=180,float range=VehicleLibrary.ArmorRange)
         {
+            Range=range;
             Traverse=traverse;
             Elevation=elevation;
             Recoil=recoil;
@@ -239,7 +245,7 @@ namespace Siltline
         // Same role, same road and combat envelope across the two armies.
         // The Dorna has two steering axles and two fixed axles.
         static readonly AxleLayout carrier=new(1.7f,1.58f,1.069f);
-        static readonly AxleLayout relay=new(1.68f,(.48f+1.79f)*.5f,1.052f);
+        static readonly AxleLayout protectedTruck=new(1.68f,(.48f+1.79f)*.5f,1.052f);
         static readonly AxleLayout van=new(1.505f,1.468f,.924f);
         static readonly AxleLayout workshop=new(1.99f,1.85f,.987f);
         static readonly AxleLayout dorna=new(2.63f,(.98f+2.48f)*.5f,1.206f);
@@ -249,8 +255,10 @@ namespace Siltline
         static readonly VehicleGun cannon=new(Reference("Tank").SlewDegreesPerSecond.Value,8,.90f,.35f,1,
             elevation:16,recoil:.49f,recovery:.56f,burst:1,interval:0,reload:120,spread:40,capacity:24);
         static readonly VehicleGun autocannon=new(Reference("IFV").SlewDegreesPerSecond.Value,5,.36f,.30f,elevation:35,recoil:.26f);
-        static readonly VehicleGun pintle=new(Reference("Warden").SlewDegreesPerSecond.Value,4,.27f,.48f);
-        static readonly VehicleGun station=new(90,4,.31f,.38f,.78f);
+        static readonly VehicleGun pintle=new(Reference("Warden").SlewDegreesPerSecond.Value,4,.24f,.55f,
+            elevation:38,recoil:.024f,recovery:.09f,burst:6,interval:2,capacity:240,range:95);
+        static readonly VehicleGun station=new(90,4,.27f,.36f,.78f,
+            elevation:41,recoil:.029f,recovery:.09f,burst:8,interval:2,capacity:300,range:105);
 
         static VehicleSpec Tank(string name,float idle,float full,string engine) =>
             new(name,4.6f,default,cannon,idle,full,1.49f,40,23,engine:engine);
@@ -260,7 +268,7 @@ namespace Siltline
         static VehicleSpec Digger(string name,float idle) =>
             new(name,3.35f,default,null,idle,1.12f,1.127f,36,20,Reference(name).SlewDegreesPerSecond.Value,"EngineCrawler");
         static VehicleSpec Supply(string name,float idle) => new(name,6.8f,Truck,idle:idle,full:1.21f);
-        static VehicleSpec Radio(string name,float idle) => new(name,8.1f,relay,station,idle);
+        static VehicleSpec Mrap(string name,float idle) => new(name,8.1f,protectedTruck,station,idle);
         static VehicleSpec Rescue(string name,float idle,string engine) => new(name,8.4f,van,idle:idle,engine:engine);
         static VehicleSpec Repair(string name,float idle,string engine) => new(name,6.2f,workshop,idle:idle,engine:engine);
 
@@ -269,7 +277,7 @@ namespace Siltline
             Tank("Tank",.84f,1.14f,"EngineTurbine"), Tank("RivalTank",.73f,1.08f,"EngineTrack"),
             FightingVehicle("IFV",.73f,"EngineBlower"), FightingVehicle("RivalIFV",.81f,"EngineTrack"),
             Carrier("Warden",carrier,.78f), Carrier("RivalWarden",carrier,.82f), Carrier("FreeWarden",dorna,.68f),
-            Radio("AFV",.76f), Radio("RivalAFV",.72f),
+            Mrap("AFV",.76f), Mrap("RivalAFV",.72f),
             Digger("Mole",.68f), Digger("RivalMole",.71f), Digger("FreeMole",.74f),
             Supply("Hauler",.72f), Supply("RivalHauler",.67f), Supply("FreeHauler",.75f),
             Rescue("Ambulance",.81f,"EngineTruck"), Rescue("RivalAmbulance",.86f,"EnginePetrol"),

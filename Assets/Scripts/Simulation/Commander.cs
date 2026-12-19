@@ -125,7 +125,7 @@ namespace Siltline
         readonly HashSet<int> assault = new HashSet<int>();
         readonly Dictionary<int,int> recovering=new();
         readonly HashSet<int> lightDuty=new();
-        enum Service { Freight, Reload, Aid, Recovery, Relay, Standby }
+        enum Service { Freight, Reload, Aid, Recovery, Standby }
         readonly struct Request
         {
             public readonly Service Kind;
@@ -647,7 +647,7 @@ namespace Siltline
                 }
                 if (g.Ready && !g.Busy && g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry &&
                     (g.Role is Role.Hauler or Role.Ambulance or Role.Medic ||
-                     (g.Role is Role.IFV or Role.AFV) && g.Id!=escort))
+                     g.Stats.ArmoredSupply && g.Id!=escort))
                     responders.Add(g);
                 if (g.ReportedAt<0 || tick-g.ReportedAt>=240) continue;
                 if (g.Stats.Human) Needs(g,ref casualties);
@@ -726,19 +726,6 @@ namespace Siltline
             {
                 if (priority>50) ++fieldPatients;
                 requests.Add(new Request(priority>50?Service.Aid:Service.Recovery,at,priority,g.Id,immobile));
-            }
-            if (!g.Ready) return;
-            if (secured>0 && !g.EnRoute && !g.Pending && !g.Busy && (g.Role is Role.Line or Role.Guard) &&
-                (g.Position-home).sqrMagnitude>50*50)
-            {
-                bool linked=false;
-                foreach (var site in own.Sites)
-                {
-                    if (site.Lost) continue;
-                    float range=own.RadioReach(site);
-                    if ((g.Position-site.Position).sqrMagnitude<range*range) { linked=true; break; }
-                }
-                if (!linked) requests.Add(new Request(Service.Relay,g.Position,30,g.Id));
             }
         }
 
@@ -848,7 +835,6 @@ namespace Siltline
                     bool fits=request.Kind switch
                     {
                         Service.Freight=>g.Stats.Cargo>0,
-                        Service.Relay=>g.Role==Role.AFV,
                         Service.Recovery=>g.Role==Role.Medic,
                         _=>g.Role is Role.Ambulance or Role.Medic
                     };
@@ -857,7 +843,7 @@ namespace Siltline
                     bool same=run.Matches(request);
                     if (!same && lastTask.TryGetValue(g.Id,out var last) && now-last.tick<200) continue;
                     float score=Vector2.Distance(g.Position,request.At)-(same?40:0)-(g.Role==Role.Ambulance?15:0)
-                        +(g.Role==Role.IFV?30:0);
+                        +(g.Stats.DirectArmor?30:0);
                     if (score>=best) continue;
                     best=score;
                     chosen=g;
@@ -918,12 +904,10 @@ namespace Siltline
             // Keep the recipient as the progress reference, but park clear
             // of the patient or vehicle and inside service range.
             if (park) ParkBeside(g,request.At,out goal);
-            if (request.Kind==Service.Relay) goal+=(home-goal).normalized*9;
             string reason=request.Kind switch
             {
                 Service.Freight=>"Deliver stores",
                 Service.Reload=>"Collect stores",
-                Service.Relay=>"Extend service link",
                 Service.Standby=>"Staff service point",
                 _=>g.Role==Role.Medic?"Recover casualties":"Provide field care"
             };
@@ -1219,8 +1203,7 @@ namespace Siltline
             {
                 foreach (var role in vehicleMix)
                 {
-                    // The first carrier already fills the relay role. Reserve
-                    // the next crew and slot for the next combat vehicle.
+                    // Keep the next slot for a cannon before doubling up on machine guns.
                     if (role==Role.AFV && roster[(int)Role.Warden]>0 && roster[(int)Role.IFV]==0) continue;
                     if (roster[(int)role]!=0 || !Eligible(role)) continue;
                     vehicle=role;
@@ -1276,8 +1259,8 @@ namespace Siltline
                     // On a quiet front a light team can leave a delivery earlier.
                     if (reportedContacts.Count==0 && posts<towns.Count) Need(Role.AntiArmor,2);
                     if (posts<=towns.Count) Need(Role.Line,line+1);
-                    // On a quiet map get the last pair walking before spending a delivery on the relay.
-                    if (sawArmor>0 || reportedContacts.Count>0) Need(Role.AFV);
+                    // Rush the MRAP against infantry. Its machine gun cannot stop armour.
+                    if (sawArmor==0 && reportedContacts.Count>0) Need(Role.AFV);
                     if (fieldPatients>0) Need(Role.Medic);
                     if (sawArmor>0) Need(Role.Tank);
                     FieldSupport();
@@ -2374,7 +2357,7 @@ namespace Siltline
                             if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
                             continue;
                         }
-                        int reach=driver.Role==Role.IFV ? own.IfvReach : own.TruckReach;
+                        int reach=driver.Stats.ArmoredSupply ? own.ArmorSupplyReach : own.TruckReach;
                         if ((g.Position-driver.Position).sqrMagnitude<=reach*reach)
                         {
                             if (g.EnRoute && (g.Destination-driver.Position).sqrMagnitude>reach*reach)
@@ -2889,11 +2872,12 @@ namespace Siltline
             bool trailing=Trailing(vehicle,anchor);
             var at=own.Size.Clamp(anchor+back*(trailing ? 8 : 12)+Vector2.Perpendicular(back)*lane);
             if (map!=null && map.Routes.NearestReachable(vehicle.Position,at,Travel.Wheel,out var road,12)) at=road;
+            if (vehicle.Stats.MountedGun && ArmourCovers(at)) return;
             bool refresh=trailing && (vehicle.Destination-at).sqrMagnitude>12*12;
             Task(vehicle,new Direction(vehicle.Id,at,reason),tick,refresh?100:200,refresh);
         }
 
-        void Escort(CommandPost reports, int tick)
+        void Escort(CommandPost reports, int tick, Vector2? armourPost=null)
         {
             Accompany(reports,tick);
             if (armour.Count==0) return;
@@ -2918,7 +2902,8 @@ namespace Siltline
                 escorted.Insert(at,g);
             }
             if (escorted.Count==0) return;
-            Support(primary,escorted[0].Position,"Support "+escorted[0].Call,0,tick);
+            if (armourPost is Vector2 post) Task(primary,new Direction(primary.Id,post,"Engage armour"),tick,300,true);
+            else Support(primary,escorted[0].Position,"Support "+escorted[0].Call,0,tick);
             Group second=null;
             int slot=0;
             foreach (var vehicle in armour)

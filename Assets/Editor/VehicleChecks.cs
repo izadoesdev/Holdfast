@@ -23,6 +23,7 @@ namespace Siltline.Editor
             PictureHistory();
             Turrets();
             ArmorEngagements();
+            MountedGuns();
             FiniteLoads();
             LastBurst();
             Reports();
@@ -67,10 +68,9 @@ namespace Siltline.Editor
                 if (role==Role.AFV)
                 {
                     var scout=game.Teams(1)[0];
-                    scout.Leader.Position=unit.Position+Vector2.right*(model.RelayRange-1);
-                    Require(game.MobileRelay(scout),"relay failed inside its range");
-                    scout.Leader.Position+=Vector2.right*2;
-                    Require(!game.MobileRelay(scout),"relay reached beyond its model's range");
+                    scout.Leader.Position=unit.Position+Vector2.right*5;
+                    Require(model.Seats>=scout.People.Length && unit.Reserve>0 && !game.MobileRelay(scout),
+                        "MRAP failed to carry a squad and supplies or still extended the radio network");
                 }
             }
         }
@@ -242,7 +242,7 @@ namespace Siltline.Editor
             }
         }
 
-        // Use the shipped pivots, including the relay's rear bogie.
+        // Use the shipped pivots, including the MRAP's rear bogie.
         // The rig reparents moving parts, so never bind the resource itself.
         static void RunningGear(Battlefield map)
         {
@@ -875,10 +875,54 @@ namespace Siltline.Editor
             Hit(tank,Weapon.Cannon);
             Require(tank.Mobile && tank.Injuries==8 && tank.DamageTick==game.Ticks,
                 "opposing Punch failed to damage a fresh tank without destroying it");
+            Hit(light,Weapon.MountedGun);
+            Require(light.Injuries==0 && light.DamageTick<0,"Machine gun penetrated the hull or shook the gunner");
             Hit(light,Weapon.Cannon);
             Require(light.Mobile && light.Injuries>0,"fresh light armor lost on first hit");
             Hit(light,Weapon.Autocannon);
             Require(light.Health==Condition.Dead,"damaged light armor immune to burst fire");
+        }
+
+        static void MountedGuns()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            foreach (var role in new[]{Role.Warden,Role.AFV})
+            {
+                var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,alderFaction:faction));
+                var at=new Vector2(60.5f,120.5f);
+                var team=game.StageCheck(1,role,at);
+                var p=team.Leader;
+                var gun=team.Vehicle.Gun;
+                var target=game.StageCheck(-1,Role.Line,at+Vector2.right*36).Leader;
+                var armor=game.StageCheck(-1,Role.Tank,at+Vector2.down*20).Leader;
+                Require(p.DirectWeapon(target.Team.Stats) && !p.DirectWeapon(armor.Team.Stats) &&
+                    p.DirectWeapon(Profile.Roster[(int)Role.Hauler]),role+" confused soft and hard targets");
+                int stock=team.Reserve;
+                p.PersonalFeed.Loaded=2;
+                for (int i=0;i<2;i++)
+                {
+                    Require(p.SpendRound(),"Missing machine gun ammunition");
+                    var shot=game.StageShot(p,target);
+                    Require(shot.Weapon==Weapon.MountedGun && shot.Travelling && shot.Charge==null &&
+                        shot.Muzzle.y>team.Vehicle.Plates.Hull.max.y && shot.ArmorDamage==0,
+                        $"{faction} {role} launched an explosive or buried round at {shot.Muzzle}");
+                    if (i==0) Require(p.NextRound==game.Ticks+gun.IntervalTicks,"Wrong burst spacing");
+                }
+                int resume=p.NextRound;
+                Require(team.Reserve==stock && p.Burst==0 && !p.Ready(resume-1) &&
+                    resume>=game.Ticks+Magazine.Size(role,true).swap,"Belt change consumed freight or skipped the pause");
+                p.AdvanceReload(resume);
+                Require(p.Ready(resume) && p.PersonalFeed.Loaded>0,"Gun failed to feed after changing belts");
+                var low=p.Position.World(.08f);
+                game.Blast(new Grenade(low,low,-1,game.Ticks-Grenade.Fuse),null);
+                Require(p.Injuries==(role==Role.AFV ? 0 : 1),$"{faction} {role} low burst did {p.Injuries}");
+                var high=p.Position.World(1.5f);
+                game.Blast(new Grenade(high,high,-1,game.Ticks-Grenade.Fuse),null);
+                Require(p.Injuries==(role==Role.AFV ? 1 : 2),"Cab unreasonably protected by the blast floor");
+            }
         }
 
         static void Turrets()
@@ -892,9 +936,10 @@ namespace Siltline.Editor
                 var at=new Vector2(60.5f,120.5f);
                 var unit=game.StageCheck(1,role,at).Leader;
                 unit.Facing=Vector2.right;
-                var armor=game.StageCheck(-1,Role.Tank,at-Vector2.right*36).Leader;
-                armor.NextRound=int.MaxValue;
-                game.StageCheck(-1,Role.Line,at+Vector2.down*16);
+                bool mg=unit.Team.Stats.MountedGun;
+                var rear=game.StageCheck(-1,mg ? Role.Line : Role.Tank,at-Vector2.right*36);
+                var near=game.StageCheck(-1,mg ? Role.Tank : Role.Line,at+Vector2.down*16);
+                foreach (var p in rear.People.Concat(near.People)) p.NextRound=int.MaxValue;
                 bool turned=false,moved=false;
                 for (int i=0;i<160;i++)
                 {
@@ -903,11 +948,11 @@ namespace Siltline.Editor
                     unit.NextRound=i<100 || turned && unit.Velocity.sqrMagnitude<1 ? int.MaxValue : 0;
                     var facing=unit.Facing;
                     game.Tick();
-                    if (i>=12) Require(unit.Target==armor,role+" dropped rear armor for closer infantry");
+                    if (i>=12) Require(unit.Target?.Team==rear,role+" dropped the rear target for a closer "+near.Role);
                     float arc=Vector2.Angle(unit.PreviousTurret,unit.TurretFacing);
                     Require(arc<=unit.Team.Vehicle.Gun.Traverse*Skirmish.Step+.01f,role+" turret snapped");
                     if (unit.FireUntil!=game.Ticks+Person.FireGestureTicks) continue;
-                    Require(Vector2.Angle(unit.TurretFacing,armor.Position-unit.Position)<.1f,role+" fired off axis");
+                    Require(Vector2.Angle(unit.TurretFacing,unit.Target.Position-unit.Position)<.1f,role+" fired off axis");
                     turned|=Vector2.Angle(facing,unit.Facing)>.1f;
                     moved|=unit.Velocity.sqrMagnitude>=1;
                     if (turned && moved) break;
@@ -929,7 +974,7 @@ namespace Siltline.Editor
             Require(group.Ready && group.Damaged && group.Hull==Profile.Durability(team.Role)-1 && group.Wounded==0,
                 "vehicle damage missing or counted as a human casualty");
 
-            foreach (var role in new[]{Role.Hauler,Role.IFV})
+            foreach (var role in new[]{Role.Hauler,Role.IFV,Role.AFV})
             {
                 var carrier=game.StageCheck(1,role,game.Map.Yard);
                 carrier.Reserve=0;

@@ -229,7 +229,7 @@ namespace Siltline
 
         internal int ResupplyReach => 20;
         internal int TruckReach => 15;
-        internal int IfvReach => 15;
+        internal int ArmorSupplyReach => 15;
         internal int WorkshopPercent => 35;
         internal int MedbayReach => 16;
         internal int CareReach(Site site) => site==Sites[0] ? 19 : MedbayReach;

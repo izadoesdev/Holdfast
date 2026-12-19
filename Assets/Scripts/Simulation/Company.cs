@@ -39,7 +39,7 @@ namespace Siltline
         {
             Role.Warden => "Zubr carrier",
             Role.IFV => "Veles IFV",
-            Role.AFV => "Sova relay",
+            Role.AFV => "Sova MRAP",
             Role.Tank => "Grom heavy tank",
             Role.Hauler => "Kedr supply truck",
             Role.Ambulance => "Lipa ambulance", Role.Mole => "Krot excavator",
@@ -59,7 +59,7 @@ namespace Siltline
         internal string OrderName(Faction faction) => Human ? NameFor(faction) : Family switch
         {
             Role.Hauler when this==FieldBus => "Command bus",
-            Role.AFV => "Radio relay",
+            Role.AFV => "MRAP",
             Role.IFV => "Infantry support",
             Role.Warden when faction==Faction.FreeTowns => "Utility pickup",
             _ => Name
@@ -121,6 +121,8 @@ namespace Siltline
 
         public static bool Armored(Role role) => role is Role.Warden or Role.Tank or Role.IFV or Role.AFV or Role.Badger;
         internal bool DirectArmor => Armored(Family) && !Battery(Family);
+        internal bool MountedGun => Family is Role.Warden or Role.AFV;
+        internal bool ArmoredSupply => Cargo>0 && DirectArmor;
         public static int Durability(Role role) => VehicleLibrary.Durability(role);
         public float Eye => Human ? 1.59f : 2.24f;
 
@@ -154,15 +156,15 @@ namespace Siltline
             new Profile("Medics", "Treat nearby wounded soldiers and carry those who cannot walk.", Travel.Foot, 3, 105, 2.72f),
             new Profile("Engineers", "", Travel.Foot, 4, 70, 2.46f),
             new Profile("Gunners", "Two gunners and three riflemen.", Travel.Foot, 5, 200, 2.28f),
-            new Profile("Carrier", "Move infantry quickly across the map, even over trenches.", Travel.Wheel, 1, 240,crew:2,seats:6),
+            new Profile("Carrier", "Cross trenches under machine gun cover.", Travel.Wheel, 1, 240,crew:2,seats:6),
             new Profile("Excavator", "Builds every structure and digs trenches. Order infantry to help at the work site.", Travel.Wheel, 1, 150),
             new Profile("Supply truck", "Park to resupply units. Refill at stocked bases or depots.", Travel.Wheel,1,150,crew:2,cargo:360,seats:12),
             new Profile("Ambulance", "Park to treat nearby casualties out of danger.", Travel.Wheel,1,180,crew:3,seats:4),
             new Profile("Workshop", "", Travel.Wheel,1,145,crew:2,seats:4),
             new Profile("AT team", "One launcher, one gunner and one rifleman.", Travel.Foot,3,195,2.48f),
             new Profile("Tank", "Slow, heavy armor. Cannot claim a base alone.", Travel.Wheel,1,580,crew:4),
-            new Profile("Badger IFV", "Park to resupply nearby infantry.", Travel.Wheel,1,390,crew:3,cargo:120,seats:8),
-            new Profile("Swift relay", "Drive near your units to speed up orders and reports.", Travel.Wheel,1,280,crew:2,relay:35,seats:6),
+            new Profile("Badger IFV", "Autocannon. Park to resupply.", Travel.Wheel,1,390,crew:3,cargo:120,seats:8),
+            new Profile("Swift MRAP", "Blast floor and roof MG. Park to resupply.", Travel.Wheel,1,280,crew:2,cargo:120,seats:6),
             new Profile("Marksmen", $"Pins exposed infantry out to {Person.SniperRange:0} m.", Travel.Foot,2,280,1.95f),
             new Profile("Specialists", "", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.

@@ -6,7 +6,7 @@ namespace Siltline
     // What fired a round, for how it looks and sounds: a tank's main gun is
     // the Cannon, the lighter armour's quick-firing gun the Autocannon, and an
     // anti-tank team's shot at a vehicle a Launcher.
-    public enum Weapon { Rifle, Marksman, Machinegun, Cannon, Autocannon, Launcher }
+    public enum Weapon { Rifle, Marksman, Machinegun, Cannon, Autocannon, Launcher, MountedGun }
     // A round leaving the field through open air has no landing effect.
     public enum Strike { Ground, Wall, Person, Armor, Pass }
 
@@ -82,9 +82,9 @@ namespace Siltline
         // sight shows only where it lands and is heard only as it goes by.
         public readonly bool Seen;
         public readonly Weapon Weapon;
-        internal bool Travelling => Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher;
+        internal bool Travelling => Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher or Weapon.MountedGun;
         public readonly Strike Strike;
-        internal int ArmorDamage => Strike!=Strike.Armor || !Hit ? 0 :
+        internal int ArmorDamage => Strike!=Strike.Armor || !Hit || Weapon==Weapon.MountedGun ? 0 :
             Weapon==Weapon.Cannon ? (BlastRound ? 2 : 8) : Weapon==Weapon.Launcher ? 7+flank : 1;
         // Measure the incoming bearing against the hull, independent of turret traverse.
         static byte Flank(Weapon weapon,Person plate,Vector3 muzzle,Vector3 impact)
@@ -634,7 +634,7 @@ namespace Siltline
         {
             if (Burst>0 && tick>=FireUntil) BreakBurst(tick);
             if (PersonalFeed.ReloadUntil!=0 || PersonalFeed.Loaded>Ammo || MemberRole==Role.Mortar && Ammo==0)
-                PersonalFeed.Advance(tick,Ammo,MemberRole,MemberRole==Role.Guard);
+                PersonalFeed.Advance(tick,Ammo,MemberRole,MemberRole==Role.Guard || Team.Stats.MountedGun);
             if (PostBelt.ReloadUntil!=0 || PostBelt.Loaded>Ammo) PostBelt.Advance(tick,Ammo,MemberRole,true);
             if (Emplacement is { } mount && mount.GunBelt.ReloadUntil!=0)
                 mount.GunBelt.Advance(tick,mount.GunStock,MemberRole,true);
@@ -663,7 +663,8 @@ namespace Siltline
 
         internal FireMode Cycle(int tick,float distance,float roll,Person enemy,bool suppressing=false)
         {
-            bool gun=MemberRole==Role.Guard || Gunner;
+            bool mounted=Team.Stats.MountedGun;
+            bool gun=mounted || MemberRole==Role.Guard || Gunner;
             var mount=Emplacement;
             int stock=mount?.GunStock ?? Ammo;
             ref var feed=ref Feed;
@@ -689,6 +690,13 @@ namespace Siltline
                     count=Strain>=.4f || Temper==Disposition.Impulsive ? feed.Loaded : 15;
                     interval=2;
                     break;
+            }
+            if (mounted)
+            {
+                var station=Team.Vehicle.Gun;
+                interval=station.IntervalTicks;
+                count=distance>station.Range*.6f ? station.Burst/2 : station.Burst;
+                pause=33;
             }
             if (burst==0) burst=count;
             ++feed.Fired;
@@ -981,7 +989,8 @@ namespace Siltline
 
         internal bool NeedsGrenade(Profile enemy) => Profile.Armored(enemy.Family) && Team.Stats.Human && !Launcher;
 
-        internal bool DirectWeapon(Profile enemy) => Launcher ? !enemy.Human : !NeedsGrenade(enemy);
+        internal bool DirectWeapon(Profile enemy) => Launcher ? !enemy.Human :
+            Team.Stats.MountedGun ? !Profile.Armored(enemy.Family) : !NeedsGrenade(enemy);
 
         internal Sighting? DirectedTarget => Ammo>0 && Team.ForcedTarget is Sighting target &&
             DirectWeapon(target.Stats) ? target : null;
@@ -1031,8 +1040,7 @@ namespace Siltline
                 {
                     Role.Tank => role==Role.Tank ? 0 : armor ? 1 : p.Launcher ? 2 : 3,
                     Role.IFV => p.Launcher ? 0 : armor ? 1 : 2,
-                    Role.AFV => armor && role!=Role.Tank ? 0 : p.Launcher || armor ? 1 : 2,
-                    _ => p.Launcher || armor ? 0 : 1
+                    _ => p.Launcher ? 0 : p.MemberRole==Role.Guard || p.Gunner ? 1 : 2
                 };
                 if (p.Team.Party>=0) rank=5;
                 else if (role==Role.Medic || !armor && !p.Team.Stats.Human) rank=4;
@@ -1887,7 +1895,7 @@ namespace Siltline
             {
                 if (Ticks<=1) p.NextCheck=Ticks+1+p.Key%6;
                 if (p.Team.Stats==Profile.Runner || Profile.Battery(p.Team.Role)) continue;
-                if (p.Team.Stats.Human) p.AdvanceReload(Ticks);
+                if (p.Team.Stats.Human || p.Team.Stats.MountedGun) p.AdvanceReload(Ticks);
                 p.Cover(Ticks);
                 p.Track(Map,Ticks,this);
                 if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;
@@ -2033,7 +2041,7 @@ namespace Siltline
             return at.World(Map.SightBase(at,p.Inside ? p.Building : null)+BodyHeight(Map,p,Ticks));
         }
 
-        // Single shots have a higher chance than each round in a three-shot burst.
+        // Single shots have a higher chance than each round in a burst.
         // Target size and distance are accounted for before shared cover and evasion.
         internal float VehicleEngagementChance(Person p,Person enemy,float distance)
         {
@@ -2122,7 +2130,8 @@ namespace Siltline
             bool scout=sniper || p.Team.Role==Role.Scout;
             float pauseRoll=Roll();
             var mode=FireMode.Measured;
-            if (!heavy && !launcher) mode=p.Cycle(Ticks,distance,pauseRoll,enemy,suppressing);
+            bool mounted=p.Team.Stats.MountedGun;
+            if (mounted || !heavy && !launcher) mode=p.Cycle(Ticks,distance,pauseRoll,enemy,suppressing);
             else
             {
                 var gun=p.Team.Vehicle?.Gun;
@@ -2189,6 +2198,14 @@ namespace Siltline
             // aperture still owns incoming shots and the clearance to the tip.
             bool fixedGun=p.MountedNest!=null;
             float barrel=heavy ? 2 : .68f;
+            if (mounted)
+            {
+                var plates=p.Team.Vehicle.Plates;
+                var pivot=p.Position+p.Facing*plates.Pivot.x+Vector2.Perpendicular(p.Facing)*plates.Pivot.y;
+                var cradle=plates.Cradle;
+                start=(pivot+aim*cradle.x+Vector2.Perpendicular(aim)*cradle.z).World(Map.Natural(p.Position)+cradle.y);
+                barrel=plates.Barrel;
+            }
             var muzzle=fixedGun ? GunTip(p) :
                 p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,barrel);
             // A truck across the gun rest still blocks the barrel when the crew aims at that truck.
@@ -2201,6 +2218,11 @@ namespace Siltline
             {
                 // Misses spread wider the further the shot.
                 float spread=Mathf.Min(.7f*span,atWindow ? 2 : 4.7f+distance*.05f);
+                if (mounted && !atWindow)
+                {
+                    float motion=Mathf.Clamp01(p.Velocity.magnitude/p.Team.Speed);
+                    spread*=.46f+.45f*motion+.035f*p.PersonalFeed.Fired;
+                }
                 var miss=end+new Vector2(Roll()-.5f,Roll()-.5f)*spread;
                 impact=miss.World(atWindow ? impact.y+Roll()-.5f : Map.ImpactFloor(miss)+.08f);
                 // A miss through an opening keeps going until the next solid.
@@ -2219,7 +2241,7 @@ namespace Siltline
             if (path.Hull && path.Contact!=enemy) hit=heavy || launcher;
             var recipient=path.Contact ?? enemy;
             var role=p.Team.Role;
-            var weapon=heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
+            var weapon=mounted ? Weapon.MountedGun : heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 launcher ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : scout ? Weapon.Marksman : Weapon.Rifle;
             var strike=path.Hull ? Strike.Armor : hit ? intended :
@@ -2322,7 +2344,7 @@ namespace Siltline
             bool suppressing=mode==FireMode.Suppress;
             bool heavy=shot.Weapon is Weapon.Cannon or Weapon.Autocannon;
             var charge=shot.Charge;
-            bool guard=shot.Weapon==Weapon.Machinegun, sniper=shot.Sniper;
+            bool guard=shot.Weapon is Weapon.Machinegun or Weapon.MountedGun, sniper=shot.Sniper;
             var impact=shot.Impact;
             var from=shot.Muzzle.Ground();
             var aim=(impact.Ground()-from).normalized;
@@ -2338,7 +2360,8 @@ namespace Siltline
                 };
                 Damage(wall,damage,impact.Ground());
             }
-            if (hit && enemy.Mobile && !enemy.Team.Isolated)
+            if (hit && enemy.Mobile && !enemy.Team.Isolated &&
+                !(shot.Weapon==Weapon.MountedGun && Profile.Armored(enemy.Team.Role)))
             {
                 bool hull=!enemy.Team.Stats.Human;
                 if (Profile.Armored(enemy.Team.Role) || shot.Weapon==Weapon.Launcher && shot.Strike==Strike.Armor)
@@ -2776,6 +2799,18 @@ namespace Siltline
             bool openRoof=p.Team.Role==Role.Badger && (p.Team.LaidAt>=0 || Ticks<p.Team.PackUntil);
             bool armored=Profile.Armored(p.Team.Role) && !openRoof;
             if (charge==BlastCharge.Autocannon && armored) return;
+            // A low burst hits the MRAP's raised floor. Direct penetrations and blasts up at the cab bypass it.
+            if (p.Team.Role==Role.AFV && origin.y<Map.Natural(p.Position)+p.Team.Vehicle.Plates.Hull.min.y)
+            {
+                var offset=origin.Ground()-p.Position;
+                var hull=p.Team.Vehicle.Plates.Hull;
+                if (hull.Contains(new Vector3(Vector2.Dot(offset,p.Facing),hull.center.y,
+                    Vector2.Dot(offset,Vector2.Perpendicular(p.Facing)))))
+                {
+                    if (charge==BlastCharge.Grenade) return;
+                    distance*=1.5f;
+                }
+            }
             float range=charge==BlastCharge.Grenade || charge==BlastCharge.Autocannon ? charge.FragmentRadius :
                 armored ? 2.5f : 8;
             if (distance>=range || !BlastLine(origin,end,source)) return;

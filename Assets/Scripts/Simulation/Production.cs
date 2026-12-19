@@ -611,9 +611,9 @@ namespace Siltline
                         {
                             if (truck.Team==s || truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.TravelPending ||
                                 !truck.Mobile || truck.Team.Reserve==0) continue;
-                            int reach=truck.Team.Role==Role.IFV ? f.IfvReach : f.TruckReach;
+                            int reach=truck.Team.Stats.ArmoredSupply ? f.ArmorSupplyReach : f.TruckReach;
                             if ((truck.Position-at).sqrMagnitude>reach*reach) continue;
-                            if (ReceiveStores(s,ref truck.Team.Reserve,truck.Team.Role==Role.IFV?6:TruckRate,false)==0) continue;
+                            if (ReceiveStores(s,ref truck.Team.Reserve,truck.Team.Stats.ArmoredSupply?6:TruckRate,false)==0) continue;
                             if (vehicle) s.BeginTransfer(Ticks);
                             truck.Team.BeginTransfer(Ticks);
                             break;

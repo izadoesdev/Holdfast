@@ -145,7 +145,7 @@ namespace Siltline
                     for (int s=-1;s<=1;s+=2)
                         Beacon(v.Lamp(v.Rig.RoofLight,s),right,up,.205f,offset*1.28f+s*.25f,tint);
                 }
-                bool loading=v.Work>0 && v.Role is Role.Hauler or Role.IFV;
+                bool loading=v.Work>0 && v.Role is Role.Hauler or Role.IFV or Role.AFV;
                 if (v.Rig.Brake>.04f || loading)
                     TailLights(v,offset,right,up,loading);
             }

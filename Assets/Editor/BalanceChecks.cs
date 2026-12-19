@@ -92,7 +92,7 @@ namespace Siltline.Editor
                             first[i]=Math.Min(first[i],game.Ticks);
                             shots++;
                             if (shot.Hit) hits++;
-                            if (shot.Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher)
+                            if (shot.Travelling)
                                 lastImpact=Math.Max(lastImpact,shot.LandingTick);
                         }
                         if (down[i]==int.MaxValue && Array.TrueForAll(target.People,
