@@ -123,7 +123,7 @@ namespace Siltline.Editor
                 {
                     var flank=center+Vector2.up*(bunker.Width*.5f+1);
                     map.Dig(flank-Vector2.right,flank+Vector2.right);
-                    int stock=game.Company.Supplies;
+                    float stock=game.Company.Supplies;
                     Require(!order.Apply(game).Ok && game.Company.Supplies==stock && game.WorkAt(center)==null,
                         "the rear entrance exemption swallowed an unrelated trench");
                     continue;
