@@ -4535,6 +4535,7 @@ namespace Siltline
                     $"managed {Profiler.GetMonoUsedSizeLong()/mib:F1}/{Profiler.GetMonoHeapSizeLong()/mib:F1} " +
                     $"Unity {Profiler.GetTotalAllocatedMemoryLong()/mib:F1}/{Profiler.GetTotalReservedMemoryLong()/mib:F1} actors {field.Game.People.Count}");
                 if (!Flag("-memory-assets")) return;
+                Debug.Log($"DRIVER {stage} {Profiler.GetAllocatedMemoryForGraphicsDriver()/mib:F1} MiB");
                 void Assets<T>() where T:UnityEngine.Object
                 {
                     var all=Resources.FindObjectsOfTypeAll<T>();
@@ -4588,6 +4589,11 @@ namespace Siltline
                 Sample($"battle-{run}");
                 for (int i=0;i<120;i++) yield return null;
                 Sample($"steady-{run}");
+                if (detail)
+                {
+                    field.Display.ReadProduction();
+                    field.Display.CheckTruckOrder();
+                }
             }
             Passed("Headless check passed: memory");
             Application.Quit();

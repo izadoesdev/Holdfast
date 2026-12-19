@@ -1286,8 +1286,6 @@ namespace Siltline
                 if (!ready) return null;
             }
             var cells=work.Cells;
-            var nodes=cells.Nodes;
-            int search=cells.Search;
             if (cells.Open==0)
             {
                 work.EstimateAtStart=guided ? work.Estimate(first,first%Width,first/Width,tx,ty) : Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width));
@@ -1314,14 +1312,14 @@ namespace Siltline
                 if (here == target)
                 {
                     long finishStart=Timings.Now;
-                    lastCost = nodes[target].Cost;
+                    lastCost = cells[target].Cost;
                     var finish = Center(target);
                     if (!finish.Equals(end)) path.Add(end);
                     path.Add(finish);
                     int lastDir = 0;
-                    for (int i = here; i != first; i = nodes[i].Parent)
+                    for (int i = here; i != first; i = cells[i].Parent)
                     {
-                        int dir = i - nodes[i].Parent;
+                        int dir = i - cells[i].Parent;
                         if (lastDir != 0 && dir != lastDir) path.Add(Center(i));
                         lastDir = dir;
                     }
@@ -1334,7 +1332,7 @@ namespace Siltline
                     return true;
                 }
                 int x = here % Width, y = here / Width;
-                int baseCost=nodes[here].Cost, prior=nodes[here].Parent;
+                int baseCost=cells[here].Cost, prior=cells[here].Parent;
                 // A closed cardinal blocks both diagonals on that side too.
                 // Test each side once and keep the same row-major visit order.
                 int left=x>0 && (blocked[here-1]&mask)==0 ? -1 : 0;
@@ -1350,8 +1348,7 @@ namespace Siltline
                     if (diagonal && (blocked[next]&mask)!=0) continue;
                     int g = baseCost + (diagonal ? 14 : 10);
                     // Turn and wall penalties can only raise this lower bound.
-                    ref var node=ref nodes[next];
-                    bool known=node.Seen==search;
+                    bool known=cells.TryGet(next,out var node);
                     if (known && (node.Slot<0 || g>=node.Cost)) continue;
                     int nx = x + dx, ny = y + dy;
                     if (mode==Travel.Wheel)
@@ -1856,44 +1853,53 @@ namespace Siltline
         {
             public struct Node
             {
-                public int Seen, Slot, Cost, Parent;
+                public int Cell, Slot, Cost, Parent;
             }
-            public readonly Node[] Nodes;
+            readonly int[] positions;
+            Node[] nodes;
             (int index,int rank)[] heap;
-            public int Open, Search;
+            int used;
+            public int Open;
 
             public SearchHeap(int size)
             {
-                Nodes=new Node[size];
-                // Only the open perimeter needs ranks. Closed cells stay in Nodes.
+                positions=new int[size];
+                nodes=new Node[Math.Min(16384,size)];
                 heap=new (int,int)[Math.Min(4096,size)+1];
             }
 
-            public void Begin()
+            // Only the current search owns the dense prefix. Check the back-reference
+            // so stale positions need no district-wide clear between searches.
+            public void Begin() => used=Open=0;
+            public Node this[int cell] => nodes[positions[cell]];
+            public bool TryGet(int cell,out Node node)
             {
-                if (++Search == int.MaxValue)
-                {
-                    System.Array.Clear(Nodes,0,Nodes.Length);
-                    Search=1;
-                }
-                Open=0;
+                int index=positions[cell];
+                node=nodes[index];
+                return index<used && node.Cell==cell;
             }
 
             public int Rank(int slot) => heap[slot].rank;
 
-            public void Push(int index,int parent,int cost,int rank,int slot=0)
+            public void Push(int cell,int parent,int cost,int rank,int slot=0)
             {
-                if (slot==0) slot=++Open;
-                if (slot==heap.Length) Array.Resize(ref heap,Math.Min(slot*2,Nodes.Length+1));
+                if (slot==0)
+                {
+                    if (used==nodes.Length) Array.Resize(ref nodes,Math.Min(used*2,positions.Length));
+                    positions[cell]=used++;
+                    slot=++Open;
+                    if (slot==heap.Length) Array.Resize(ref heap,Math.Min(slot*2,positions.Length+1));
+                }
+                int index=positions[cell];
                 while (slot>1 && heap[slot/2].rank>rank)
                 {
                     var above=heap[slot/2];
                     heap[slot]=above;
-                    Nodes[above.index].Slot=slot;
+                    nodes[above.index].Slot=slot;
                     slot/=2;
                 }
                 heap[slot]=(index,rank);
-                Nodes[index]=new Node { Seen=Search, Slot=slot, Cost=cost, Parent=parent };
+                nodes[index]=new Node { Cell=cell, Slot=slot, Cost=cost, Parent=parent };
             }
 
             public int Pop(out int rank)
@@ -1901,8 +1907,8 @@ namespace Siltline
                 int index=heap[1].index;
                 rank=heap[1].rank;
                 var last=heap[Open--];
-                Nodes[index].Slot=-1;
-                if (Open==0) return index;
+                nodes[index].Slot=-1;
+                if (Open==0) return nodes[index].Cell;
                 int slot=1;
                 while (slot*2<=Open)
                 {
@@ -1911,12 +1917,12 @@ namespace Siltline
                     var below=heap[child];
                     if (below.rank>=last.rank) break;
                     heap[slot]=below;
-                    Nodes[below.index].Slot=slot;
+                    nodes[below.index].Slot=slot;
                     slot=child;
                 }
                 heap[slot]=last;
-                Nodes[last.index].Slot=slot;
-                return index;
+                nodes[last.index].Slot=slot;
+                return nodes[index].Cell;
             }
         }
 
@@ -2002,7 +2008,7 @@ namespace Siltline
                     // guide never settled fall back to the straight line, and a long
                     // search would flood the ground about its start.
                     if (node == guideStart) guideStop = guideFloor + Side * 20;
-                    int first = grid.PieceBlock(node), cost = guide.Nodes[node].Cost;
+                    int first = grid.PieceBlock(node), cost = guide[node].Cost;
                     for (int dir = 0; dir < 4; ++dir)
                     {
                         int bits = layer.touch[node * 4 + dir];
@@ -2026,8 +2032,7 @@ namespace Siltline
 
             void GuideReach(int node, int from, int cost, int distance)
             {
-                ref var record=ref guide.Nodes[node];
-                bool seen = record.Seen == guide.Search;
+                bool seen=guide.TryGet(node,out var record);
                 if (seen && record.Slot < 0) return;
                 // Centres are exactly one block apart except at the target,
                 // anchored to the requested cell rather than its block centre.
@@ -2055,14 +2060,13 @@ namespace Siltline
                 int direct = Octile(Mathf.Abs(tx - x), Mathf.Abs(ty - y));
                 if (!guideLayer.Open(cell)) return direct;
                 int node = guideLayer.Node(cell);
-                ref var record=ref guide.Nodes[node];
-                if (record.Seen==guide.Search && record.Slot<0)
+                if (guide.TryGet(node,out var record) && record.Slot<0)
                 {
                     int next = record.Parent;
                     if (next < 0) return direct;
                     Anchor(next, out int ax, out int ay);
                     return Mathf.Max(direct,
-                                     guide.Nodes[next].Cost + Octile(Mathf.Abs(ax - x), Mathf.Abs(ay - y)) * guideLayer.weight[node] / 100);
+                                     guide[next].Cost + Octile(Mathf.Abs(ax - x), Mathf.Abs(ay - y)) * guideLayer.weight[node] / 100);
                 }
                 return Mathf.Max(direct, guideFloor - Octile(Mathf.Abs(x - guideStartX), Mathf.Abs(y - guideStartY)) - Side * 20);
             }

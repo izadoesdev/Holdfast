@@ -219,6 +219,10 @@ namespace Siltline
                 string sound = clip.name.TrimEnd('0','1','2','3','4','5','6','7','8','9');
                 if (!groups.TryGetValue(sound,out var list)) groups.Add(sound,list = new());
                 list.Add(BattleBus.Decode(clip));
+#if UNITY_STANDALONE && !UNITY_EDITOR
+                // The mixer owns the samples now. Only the radio plays via AudioSource.
+                if (sound!="Radio" && clip.loadState==AudioDataLoadState.Loaded) clip.UnloadAudioData();
+#endif
             }
             groups.Add("Katyusha",new() { BattleBus.Decode(FieldFoley.RocketRush()) });
             groups.Add("Pressure",new() { BattleBus.Decode(FieldFoley.Pressure()) });
@@ -287,7 +291,7 @@ namespace Siltline
 
         public void ConstructionComplete(Vector3 at,Works type) => view?.Foley?.ConstructionComplete(at,type);
 
-        AudioClip Clip(string name) => takes.TryGetValue(name,out var bank) ? bank.Clips[0].Clip : null;
+        BattleBus.Sound Clip(string name) => takes.TryGetValue(name,out var bank) ? bank.Clips[0] : null;
 
         float Roll()
         {
@@ -1144,12 +1148,12 @@ namespace Siltline
             sound.Cutoff=Mathf.Lerp(bed.Now.Cutoff,Mathf.Min(air,sound.Cutoff),detail);
         }
 
-        void Start(BattleBus.Channel loop,AudioClip clip)
+        void Start(BattleBus.Channel loop,BattleBus.Sound clip)
         {
-            if (!clip) return;
+            if (clip==null) return;
             loop.Gain=loop.Pan=0;
             loop.Pitch=1;
-            float seek=clip.loadState==AudioDataLoadState.Loaded ? Roll()*clip.length*.95f : 0;
+            float seek=clip.Samples!=null ? Roll()*clip.Length*.95f : 0;
             mixer.StartVoice(loop,clip,0,seek,true);
         }
 

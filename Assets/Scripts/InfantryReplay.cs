@@ -447,6 +447,8 @@ namespace Siltline
                 float Travel(bool run)
                 {
                     var game=new Skirmish(layout);
+                    // The eastern ridge is in sight of Thorn. Measure pace without combat reactions.
+                    foreach (var defender in game.Sections(-1)) defender.Safe=true;
                     var team=game.StageCheck(1,Role.Line,start);
                     var group=game.Groups[team.Id];
                     game.Tick();
