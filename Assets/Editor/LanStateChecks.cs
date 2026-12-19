@@ -439,8 +439,9 @@ namespace Siltline.Editor
             for (int i=timed.Ticks;i<timed.Rules.Deadline;i++) timed.Tick();
             Require(timed.Winner!=0 && !timed.Own.Air.Active && !nearby.Apply(timed).Ok,"flight survived the result");
 
-            // A roof pick and an open-ground pick both travel as fixed map coordinates.
-            foreach (var aim in new[]{station+new Vector2(.0625f,-.0625f),house.Center})
+            // Aim beside the stairwell so the intact deck intercepts the strike.
+            var roof=house.ToWorld(Vector2.right);
+            foreach (var aim in new[]{station+new Vector2(.0625f,-.0625f),roof})
             {
                 a=new Skirmish(flat,rules.With(supplies:Sortie.Price),17);
                 b=new Skirmish(flat,a.Rules,17) { Viewer=-1 };
@@ -449,12 +450,17 @@ namespace Siltline.Editor
                 int pointKey=Skirmish.StrikePointKey(aim);
                 Require(Skirmish.TryStrikePoint(pointKey,out var point) && point==aim &&
                     !Skirmish.TryStrikePoint(key,out _) && !a.HasAirContact(pointKey),"strike point and personnel key collided");
+                var landing=a.ShellLanding(point,out var building);
+                Require(aim==roof ? building?.Id==house.Id && landing.y>a.Map.Natural(point)+Structure.Upstairs :
+                    building==null && landing.y==a.Map.ImpactFloor(point),"missing roof or open ground beneath the strike");
                 Send(new(Request.Strike,value:pointKey){Ticket=a.Own.Air.Ticket});
                 Require(a.Own.Air.Contact==pointKey && b.Company.Air.Contact==pointKey,"strike point changed on the wire");
                 Advance(Sortie.Delay);
-                Require(a.Own.Air.Strike==AirStrike.Complete && a.Shells.Count==1 && b.Shells.Count==1 &&
-                    a.Shells[0].Landing.Ground()==point && b.Shells[0].Landing.Ground()==point,
-                    "fixed strike missed the transmitted ground or roof position");
+                Require(a.Own.Air.Strike==AirStrike.Complete && a.Shells.Count==1 && b.AllShells.Count==1 &&
+                    a.Shells[0].Burst && a.Shells[0].Landing==landing && b.AllShells[0].Landing==landing,
+                    "peers disagreed on the ground or roof impact");
+                Require(!b.Shells[0].Burst && b.Shells[0].Landing==default && b.Shells[0].Muzzle==default,
+                    "an unwitnessed strike exposed its position to the opposing viewer");
             }
 
             // The two players see opposite sides. The aircraft follows the same command on both.
