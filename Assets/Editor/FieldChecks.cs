@@ -2546,13 +2546,13 @@ namespace Siltline.Editor
             // Split one previously open block into 16 isolated islands. The
             // eastern edge still joins the road in the neighbouring block.
             var edge=new Vector2(15.5f,15.5f);
-            var road=edge+Vector2.right;
-            Require(roads.Reachable(edge,road,Travel.Foot),"open block disconnected");
+            var adjacent=edge+Vector2.right;
+            Require(roads.Reachable(edge,adjacent,Travel.Foot),"open block disconnected");
             for (int z=8;z<16;++z)
             for (int x=8;x<16;++x)
                 if ((x&z&1)==0) roads.Block(new Vector2(x+.5f,z+.5f),.1f,Travel.Foot);
-            Require(roads.Reachable(edge,road,Travel.Foot) &&
-                !roads.Reachable(edge-Vector2.one*2,road,Travel.Foot),"split block lost a link or joined isolated pieces");
+            Require(roads.Reachable(edge,adjacent,Travel.Foot) &&
+                !roads.Reachable(edge-Vector2.one*2,adjacent,Travel.Foot),"split block lost a link or joined isolated pieces");
             return $"desert route {path.Count} legs, {moving.Length} walkers / {started.Count} separate starts, {stops}/140 stationary ticks";
         }
 
