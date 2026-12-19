@@ -2196,7 +2196,7 @@ namespace Siltline
                     }
                 }
                 if (latest>=0 && best==65*65)
-                    anchor=Vector2.MoveTowards(report,g.Position,Person.AntiArmorRange*.6f);
+                    anchor=Vector2.MoveTowards(report,g.Position,Person.AntiArmorEffective);
             }
             var back=(home-anchor).sqrMagnitude>1 ? (home-anchor).normalized : -ahead;
             var point=g.Role switch
