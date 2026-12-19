@@ -186,7 +186,7 @@ namespace Siltline
         (FieldEffects source,float phase) wearWeather;
         // Remember both tyre paths until the vehicle first needs a rig.
         readonly Dictionary<int,(FieldWear wear,float track)> unriggedWear=new(256);
-        readonly FieldWear[,] deliveryWear=new FieldWear[4,4];
+        readonly FieldWear[,] deliveryWear=new FieldWear[4,DeliverySchedule.FleetLimit];
 
         void ContactWear(Figure f,in VisibleEnemy enemy)
         {
@@ -208,8 +208,7 @@ namespace Siltline
 
         void FreightWear(Figure truck,in Motion pose,Force incoming)
         {
-            // The inbound schedule shares one rig across the four fleet
-            // numbers. Forward runs each have a rig, reused after a loss.
+            // The inbound fleet shares one rig. Forward runs each have a rig, reused after a loss.
             int key=incoming!=null ? incoming.Inbound.Truck-1 : (int)(truck.Phase*1024);
             if (incoming!=null && truck.Wear.Bound && truck.Wear.Key!=key)
             {
