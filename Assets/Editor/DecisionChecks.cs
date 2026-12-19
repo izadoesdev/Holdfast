@@ -594,12 +594,67 @@ namespace Siltline.Editor
             Require(g.EnRoute && !ai.Orders.Exists(d=>d.Group==g.Id),"A reopened detour displaced a newer player run");
         }
 
+        static void ConquestSupport(Vale vale,Battlefield field)
+        {
+            var desk=new CommandPost();
+            var ai=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,map:field);
+            var goal=vale.home+Vector2.up*330;
+            for (int i=0;i<5;i++) Register(desk,field,Role.Line,vale.home+Vector2.up*(16+i),1);
+            desk.BaseReport(0,goal,true,1);
+            ai.Think(desk,1,false);
+            var march=ai.Orders.FindAll(d=>d.Kind==Directive.Move && ai.Committed(d.Group));
+            Require(march.Count>0,"Missing Conquest assembly orders");
+            var leg=march[0];
+            var g=desk.Units[leg.Group];
+            ReportMove(g,1,leg.Point);
+
+            // Only the correction reaches the march, and only a delivered ceasefire clears it.
+            var crew=Register(desk,field,Role.Mortar,vale.home,1);
+            var across=Vector2.Perpendicular((leg.Point-g.Position).normalized);
+            var aim=Vector2.Lerp(g.Position,leg.Point,.5f)+across*Skirmish.DangerClose;
+            crew.Mission=new FireMission { Target=aim+across*18, Offset=-across*18 };
+            desk.Receive(new RollCall(crew,2),2);
+            ai.Think(desk,2,false);
+            var stop=ai.Orders.Find(d=>d.Group==g.Id);
+            Require(stop.Group==g.Id && stop.Kind==Directive.Move && stop.Point!=leg.Point &&
+                Battlefield.DistanceToLine(aim,g.Position,stop.Point)>Skirmish.DangerClose,
+                "A corrected barrage failed to stop a Conquest march outside the blast area");
+            g.Position=stop.Point;
+            ReportMove(g,2,stop.Point);
+            crew.Mission=null;
+            ai.Think(desk,3,false);
+            Require(!ai.Orders.Exists(d=>d.Group==g.Id),"An undelivered ceasefire restarted the march");
+            desk.Receive(new RollCall(crew,4),4);
+            ai.Think(desk,4,false);
+            Require(ai.Orders.Exists(d=>d.Group==g.Id && d.Kind==Directive.Move && d.Point==leg.Point),
+                "The march did not resume when the barrage ended");
+
+            foreach (var move in march) desk.Units[move.Group].Position=move.Point;
+            var left=Register(desk,field,Role.AntiArmor,vale.home+Vector2.up*30,5);
+            var right=Register(desk,field,Role.AntiArmor,vale.home+Vector2.up*40,5);
+            desk.Receive(new Sighting(501,5,"Tank",goal,Vector2.down,Role.Tank),5);
+            ai.Think(desk,5,false);
+            Vector2 Bearing(Section team)
+            {
+                var move=ai.Orders.Find(d=>d.Group==team.Id);
+                var delta=move.Point-goal;
+                Require(move.Kind==Directive.Move && delta.magnitude<=Person.AntiArmorEffective &&
+                    field.Routes.Reachable(team.Position,move.Point,Travel.Foot) &&
+                    field.ClearView(move.Point,team.Stats.Eye,goal,2.24f),
+                    "A launcher lacked a reachable firing position against reported armour");
+                return delta.normalized;
+            }
+            Require(Vector2.Angle(Bearing(left),Bearing(right))>=30,"Both launchers approached along the same bearing");
+        }
+
         static void ArmourSurvey()
         {
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
-            var planner=new Commander(new Force(-1,flat.home,"Test",0),flat.relays,map:new Battlefield(flat));
+            var field=new Battlefield(flat);
+            ConquestSupport(flat,field);
+            var planner=new Commander(new Force(-1,flat.home,"Test",0),flat.relays,map:field);
             var desk=new CommandPost();
             var at=flat.Size.Center;
             desk.Receive(new Sighting(501,1,"Tank",at,Vector2.left,Role.Tank),1);
@@ -3173,7 +3228,7 @@ namespace Siltline.Editor
                     Require(guard.Ready && guard.ReportedAt==tick && !ai.Committed(guardId),"Retry lost the reported guard");
                     Require(ai.Secured==3 && op.Groups<=4 && members<=24 && (guardAway ? home==0 : home>0),
                         $"Unsafe retry at {op.Start} with {op.Groups} groups, {members} members, home guards {home}, {ai.Secured} stops");
-                    Require(op.Kind==ai.Chosen && op.Kind is Approach.Advance or Approach.Probe && !ai.Flanking,
+                    Require(op.Kind==ai.Chosen && ai.Flanking==(op.Kind is Approach.Flank or Approach.Feint),
                         $"A retry with {op.Groups} groups selected {ai.Chosen} but executed {op.Kind}");
                     Debug.Log($"Conquest base {op.Key} failed at {failed.End}, {op.Kind} retry at {op.Start} with "+
                         $"{op.Groups} groups including {reserves} reserves, {members} members, home guards {home}, "+

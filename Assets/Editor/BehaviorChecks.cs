@@ -24,6 +24,7 @@ namespace Siltline.Editor
             SupportOrders(flat);
             MortarCrews(flat);
             SupportSafety(flat);
+            DronePosts(flat);
             SuppressionVolunteers(flat,start);
             SuppressiveFire(flat,start);
             MovingFire(flat,start);
@@ -626,6 +627,37 @@ namespace Siltline.Editor
                 "mission delivery overrode a newer hold or discharged at the old point");
         }
 
+        static void DronePosts(Vale flat)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var map=game.Map;
+            var house=new Structure(game.Structures.Count,"PostOffice",null,new Vector2(210,211),31,5,map.Routes,map.Yard);
+            map.Structures.Add(house);
+            // Fill the lower watches first so the survey crew gets a terrace post.
+            var watch=game.StageCheck(1,Role.Line,house.Center+Vector2.left*25).People;
+            SeatCrew(map,house,watch[0],watch[1]);
+            Launch(house);
+            var center=house.Center+Vector2.right*60;
+            game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=center,End=center });
+            Launch(map.Structures[^1]);
+
+            void Launch(Structure post)
+            {
+                var team=game.StageCheck(1,Role.Drone,post.Door);
+                var group=game.Groups[team.Id];
+                Check(game.Garrison(group,post),"drone crew refused "+post.Model);
+                for (int i=0;i<500 && group.FlightState!=DroneState.Launching;i++) game.Tick();
+                Check(group.FlightState==DroneState.Launching && team.Garrison==post &&
+                    Array.Exists(team.People,p=>p.AtPost && p.Position==team.PreviousDronePoint &&
+                        (post!=house || post.IsRoof(p.Post))) &&
+                    game.DronePose(group,1,out var pose) && pose.y>map.Natural(post.Center)+post.Floor+
+                    (post==house ? Structure.RoofLevel : 0),"drone did not lift off the occupied "+post.Model);
+                foreach (var p in team.People)
+                    if (post!=house || post.IsRoof(p.Post)) p.DiveUntil=game.Ticks+1;
+                Check(!team.CanScout(game.Ticks),"a covered or indoor operator launched a drone");
+            }
+        }
+
         static void SupportSafety(Vale flat)
         {
             var game=new Skirmish(flat);
@@ -846,7 +878,8 @@ namespace Siltline.Editor
             shaken.Strain=.45f;
             for (int i=0;i<6;i++) Check(Fire(shaken,i*2,22)==FireMode.Dump,"missed pressure before pinning");
             shaken.AdvanceReload(shaken.FireUntil);
-            Check(shaken.Burst==0 && !shaken.Ready(shaken.FireUntil) && shaken.Ammo==load-6 &&
+            Check(shaken.Burst==0 && shaken.PersonalFeed.ReloadUntil==0 && shaken.PersonalFeed.Loaded==rounds-6 &&
+                !shaken.Ready(shaken.FireUntil) && shaken.Ammo==load-6 &&
                 Fire(shaken,shaken.NextRound,50)==FireMode.Measured && shaken.PersonalFeed.Accuracy==1,
                 "interrupted rush bypassed recovery or lost unfired ammunition");
 
@@ -2605,6 +2638,24 @@ namespace Siltline.Editor
             foreach (var friend in friends) friend.Position=at;
             Check(game.TryThrow(thrower,guard) && game.AllGrenades.Count==1 && thrower.Grenades==stock-1,
                 "safe throw stayed blocked after friendlies withdrew");
+
+            var map=game.Map;
+            var house=new Structure(game.Structures.Count,"PostOffice",null,at+Vector2.right*80,31,5,map.Routes,map.Yard);
+            map.Structures.Add(house);
+            var lookout=game.StageCheck(1,Role.Sniper,at).Leader;
+            SeatCrew(map,house,lookout);
+            var face=house.Facing(lookout.Post);
+            var enemy=game.StageCheck(-1,Role.Line,lookout.Position+face*4).Leader;
+            enemy.Position=lookout.Position+face*4;
+            enemy.Sheltered=true;
+            var squad=game.StageCheck(1,Role.Line,enemy.Position+face*18);
+            var mate=squad.People[1];
+            mate.Position=enemy.Position;
+            Check(house.IsRoof(lookout.Post) && !game.TryThrow(squad.Leader,enemy),
+                "a same-floor friendly did not veto the throw");
+            mate.Position=squad.Position;
+            Check(game.TryThrow(squad.Leader,enemy) && game.AllGrenades[^1].Landing.y<lookout.FloorHeight,
+                "a friendly on the terrace blocked a throw at street level");
         }
 
         static void ShellWindow(Vale flat,string model,bool boarded=false)

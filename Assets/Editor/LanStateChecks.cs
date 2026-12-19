@@ -333,6 +333,9 @@ namespace Siltline.Editor
             var border=new BattleOrder(Request.Strike,value:guard.Key){Ticket=edge.Own.Air.Ticket};
             Require(edge.HasAirContact(guard.Key) && border.Apply(edge).Error==Skirmish.YardNotice,
                 "panning past the station reached a protected unit");
+            var yard=new BattleOrder(Request.Strike,value:Skirmish.StrikePointKey(guard.Position)){Ticket=edge.Own.Air.Ticket};
+            Require(Transfer(edge,edge,yard).Apply(edge).Error==Skirmish.YardNotice && edge.Own.Air.Strike==AirStrike.Ready,
+                "a ground designation bypassed yard protection or spent the strike");
             guard.Position=home+direction*(radius+5);
             Require(border.Apply(edge).Ok,"unit outside the protected area refused");
             guard.Position=home+direction*(radius-5);
@@ -435,6 +438,24 @@ namespace Siltline.Editor
                 "close strike lacked its warning, was vetoed or could be ordered twice");
             for (int i=timed.Ticks;i<timed.Rules.Deadline;i++) timed.Tick();
             Require(timed.Winner!=0 && !timed.Own.Air.Active && !nearby.Apply(timed).Ok,"flight survived the result");
+
+            // A roof pick and an open-ground pick both travel as fixed map coordinates.
+            foreach (var aim in new[]{station+new Vector2(.0625f,-.0625f),house.Center})
+            {
+                a=new Skirmish(flat,rules.With(supplies:Sortie.Price),17);
+                b=new Skirmish(flat,a.Rules,17) { Viewer=-1 };
+                Send(new(Request.CallAir){Point=station});
+                Advance(Sortie.Travel);
+                int pointKey=Skirmish.StrikePointKey(aim);
+                Require(Skirmish.TryStrikePoint(pointKey,out var point) && point==aim &&
+                    !Skirmish.TryStrikePoint(key,out _) && !a.HasAirContact(pointKey),"strike point and personnel key collided");
+                Send(new(Request.Strike,value:pointKey){Ticket=a.Own.Air.Ticket});
+                Require(a.Own.Air.Contact==pointKey && b.Company.Air.Contact==pointKey,"strike point changed on the wire");
+                Advance(Sortie.Delay);
+                Require(a.Own.Air.Strike==AirStrike.Complete && a.Shells.Count==1 && b.Shells.Count==1 &&
+                    a.Shells[0].Landing.Ground()==point && b.Shells[0].Landing.Ground()==point,
+                    "fixed strike missed the transmitted ground or roof position");
+            }
 
             // The two players see opposite sides. The aircraft follows the same command on both.
             a=new Skirmish(flat,rules,17) { Viewer=-1 };
