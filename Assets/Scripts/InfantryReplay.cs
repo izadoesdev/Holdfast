@@ -114,6 +114,8 @@ namespace Siltline
                 {
                     var skin=skins[i];
                     var mesh=meshes[i];
+                    if (skin.skinnedMotionVectors)
+                        throw new System.InvalidOperationException($"{skin.name}: unnecessary previous pose buffer");
                     if (skin.sharedMesh!=mesh || skin.sharedMaterial!=uniform || skin.HasPropertyBlock())
                         throw new System.InvalidOperationException($"{skin.name}: unshared {material} at key {key}");
                     // The basis has no weight. Every other shape, including

@@ -101,6 +101,8 @@ namespace Siltline
         readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
         readonly Plane[] planes = new Plane[6];
         static readonly int[] naturalTriangles = Triangles(Size,Size), fineTriangles = Triangles(Edges,Edges);
+        static readonly int[] surveyIndices=new int[naturalTriangles.Length];
+        bool distantGround;
         static readonly int[] endTriangles = Triangles(Size,2), sideTriangles = Triangles(2,Size), cornerTriangles = Triangles(2,2);
         // The mesh owns the finished tile. Share one staging buffer across all
         // patches, copying only complete vertex records from the edited rows.
@@ -140,6 +142,7 @@ namespace Siltline
             public Vector2Int Key;
             public Mesh Mesh;
             public MeshFilter Filter;
+            public MeshRenderer Survey;
             // Whole metres (inclusive) to recompute, when Pending.
             public int X0, Z0, X1, Z1;
             public bool Pending, Fine;
@@ -274,6 +277,11 @@ namespace Siltline
                 patch.Filter=tile.GetComponent<MeshFilter>();
                 patch.Filter.sharedMesh=mesh;
                 var renderer=tile.GetComponent<MeshRenderer>();
+                if (mesh.lodCount>1)
+                {
+                    patch.Survey=renderer;
+                    renderer.forceMeshLod=0;
+                }
                 renderer.sharedMaterial=turf;
                 renderer.shadowCastingMode=ShadowCastingMode.Off;
                 if (clock.ElapsedMilliseconds>=9)
@@ -446,6 +454,11 @@ namespace Siltline
             UploadGround(patch.Mesh,vertices,fine);
             if (patch.Filter)
             {
+                if (patch.Survey)
+                {
+                    patch.Survey.forceMeshLod=0;
+                    patch.Survey=null;
+                }
                 patch.Filter.sharedMesh=patch.Mesh;
                 Object.Destroy(previous);
             }
@@ -455,11 +468,55 @@ namespace Siltline
         {
             int side=(fine ? Edges : Size)+1;
             UploadGround(mesh,vertices,side*side,fine ? fineTriangles : naturalTriangles);
+            if (fine) return;
+
+            // Share vertices with the close mesh. Both sides of an edge make the
+            // same midpoint decision. The rim always matches a freshly dug tile.
+            int n=0;
+            for (int z=0;z<Size;z+=2)
+            for (int x=0;x<Size;x+=2)
+            {
+                int a=z*side+x,b=a+side*2,c=b+2,d=a+2,center=a+side+1;
+                bool left=x==0 || Bent(a,b), top=z==Size-2 || Bent(b,c);
+                bool right=x==Size-2 || Bent(c,d), bottom=z==0 || Bent(d,a);
+                if (!(left || top || right || bottom || Bent(b,d)))
+                {
+                    Triangle(a,b,d);
+                    Triangle(d,b,c);
+                    continue;
+                }
+                Edge(center,a,b,left);
+                Edge(center,b,c,top);
+                Edge(center,c,d,right);
+                Edge(center,d,a,bottom);
+            }
+            mesh.lodCount=2;
+            mesh.SetTriangles(surveyIndices,0,n,0,1,false);
+
+            bool Bent(int a,int b) => Mathf.Abs(vertices[(a+b)/2].Position.y-
+                .5f*(vertices[a].Position.y+vertices[b].Position.y))>.06f;
+            void Edge(int center,int a,int b,bool split)
+            {
+                if (split)
+                {
+                    int mid=(a+b)/2;
+                    Triangle(center,a,mid);
+                    a=mid;
+                }
+                Triangle(center,a,b);
+            }
+            void Triangle(int a,int b,int c)
+            {
+                surveyIndices[n++]=a;
+                surveyIndices[n++]=b;
+                surveyIndices[n++]=c;
+            }
         }
 
         static void UploadGround(Mesh mesh,GroundVertex[] vertices,int count,int[] triangles)
         {
             mesh.Clear();
+            mesh.lodCount=1;
             mesh.SetVertexBufferParams(count,groundLayout);
             mesh.SetVertexBufferData(vertices,0,0,count,0,MeshUpdateFlags.DontRecalculateBounds);
             mesh.SetTriangles(triangles,0,false);
@@ -929,6 +986,13 @@ namespace Siltline
             Timings.Lap(Timings.Part.Trenches,rebuilt);
             if (covered) return;
             float size=camera.orthographicSize, detail=size/DrawDistance;
+            bool distant=size*2>=camera.pixelHeight*(distantGround ? .26f : .30f);
+            if (distant!=distantGround)
+            {
+                distantGround=distant;
+                foreach (var tile in tiles.Values)
+                    if (tile.Survey) tile.Survey.forceMeshLod=distant ? 1 : 0;
+            }
             UpdateVisibility(camera,size,detail);
             if (falls.Count!=0) CollectFalls(detail,tick);
             var settings = new RenderParams(paint) { receiveShadows = true, camera = camera };

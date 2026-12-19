@@ -385,7 +385,17 @@ namespace Siltline
             }
         }
 
-        static int Sector(Vector2 d) => Mathf.FloorToInt(Mathf.Atan2(d.y,d.x)*(Sectors/(2*Mathf.PI))) & (Sectors-1);
+        // The wall index only needs circular order. Project onto a diamond,
+        // then keep using the exact segment intersection for every candidate.
+        static int Sector(Vector2 d)
+        {
+            float sum=Mathf.Abs(d.x)+Mathf.Abs(d.y);
+            if (sum==0) return 0;
+            float q=Mathf.Abs(d.y)/sum;
+            if (d.x<0) q=2-q;
+            if (d.y<0) q=4-q;
+            return (int)(q*(Sectors/4)) & (Sectors-1);
+        }
 
         // A sample within half a step of either endpoint or anywhere between
         // them must hit this building's stamped cells. Keep edge cases on the grid.

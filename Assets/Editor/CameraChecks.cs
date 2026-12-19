@@ -26,6 +26,24 @@ namespace Siltline.Editor
                         data[i].Mask=new Color32(1,2,3,4);
                     }
                     Landscape.UploadGround(mesh,data,fine);
+                    Require(mesh.lodCount==(fine ? 1 : 2),"Only uncut ground can simplify at distance");
+                    if (!fine)
+                    {
+                        var far=mesh.GetTriangles(0,1,true);
+                        var used=new HashSet<int>(far);
+                        int area=0;
+                        for (int i=0;i<far.Length;i+=3)
+                        {
+                            int a=far[i],b=far[i+1],c=far[i+2];
+                            int twice=(b/side-a/side)*(c%side-a%side)-(b%side-a%side)*(c/side-a/side);
+                            Require(twice>0,"Inverted distant ground face");
+                            area+=twice;
+                        }
+                        Require(area==2*edges*edges && far.Length<edges*edges*3,"Flat survey coverage or reduction");
+                        for (int i=0;i<side;i++)
+                            Require(used.Contains(i) && used.Contains(edges*side+i) && used.Contains(i*side) &&
+                                used.Contains(i*side+edges),"A survey edge would split beside a trench");
+                    }
                     var corner=mesh.vertices[side*side-1];
                     Require(mesh.GetIndexCount(0)==edges*edges*6 && corner==new Vector3(edges,3,edges) &&
                         mesh.bounds.size==new Vector3(edges,0,edges) && mesh.normals[0]==Vector3.up && mesh.colors32[0].g==2,

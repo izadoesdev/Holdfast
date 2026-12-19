@@ -4537,9 +4537,6 @@ namespace Siltline
         static IEnumerator Memory(FieldGame field,Camera lens,RenderTexture target)
         {
             const double mib=1024*1024;
-            bool detail=Flag("-memory-assets");
-            using var draws=detail ? ProfilerRecorder.StartNew(ProfilerCategory.Render,"Draw Calls Count") : default;
-            using var tris=detail ? ProfilerRecorder.StartNew(ProfilerCategory.Render,"Triangles Count") : default;
             void Sample(string stage)
             {
                 Require(proc_pid_rusage(getpid(),4,out var info)==0 && info.Footprint>0 && info.Peak>=info.Footprint ?
@@ -4547,15 +4544,7 @@ namespace Siltline
                 Debug.Log($"MEMORY {stage} MiB physical {info.Footprint/mib:F1} peak {info.Peak/mib:F1} " +
                     $"managed {Profiler.GetMonoUsedSizeLong()/mib:F1}/{Profiler.GetMonoHeapSizeLong()/mib:F1} " +
                     $"Unity {Profiler.GetTotalAllocatedMemoryLong()/mib:F1}/{Profiler.GetTotalReservedMemoryLong()/mib:F1} actors {field.Game.People.Count}");
-                if (!detail) return;
-                var meshes=Resources.FindObjectsOfTypeAll<MeshFilter>().Where(f=>f.sharedMesh &&
-                    f.TryGetComponent<MeshRenderer>(out var r) && r.isVisible).ToArray();
-                var skins=Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>().Where(s=>s.sharedMesh && s.isVisible).ToArray();
-                Debug.Log($"GEOMETRY {stage} span {field.Rig.Span:F1} draws {(draws.Valid ? draws.LastValue : -1)} " +
-                    $"triangles {(tris.Valid ? tris.LastValue : -1)} skins {skins.Length} vertices {skins.Sum(s=>s.sharedMesh.vertexCount)} " +
-                    $"visible meshes {meshes.Length} / "+string.Join(", ",meshes.GroupBy(f=>f.sharedMesh.name.StartsWith("Land ") ?
-                        "Land" : f.sharedMesh.name).Select(g=>(g.Key,count:g.Count(),vertices:g.Sum(f=>f.sharedMesh.vertexCount)))
-                        .OrderByDescending(g=>g.vertices).Take(10).Select(g=>$"{g.Key} x{g.count} {g.vertices}")));
+                if (!Flag("-memory-assets")) return;
                 Debug.Log($"DRIVER {stage} {Profiler.GetAllocatedMemoryForGraphicsDriver()/mib:F1} MiB");
                 void Assets<T>() where T:UnityEngine.Object
                 {
@@ -4573,6 +4562,7 @@ namespace Siltline
             Capture(lens,target);
             for (int i=0;i<60;i++) yield return null;
             Sample("menu");
+            bool detail=Flag("-memory-assets");
             WeakReference previous=null, terrain=null;
             for (int run=1;run<=3;run++)
             {
@@ -4601,7 +4591,7 @@ namespace Siltline
                 field.Rig.Frame(field.Game.StageWorst(12));
                 for (int i=0;i<300;i++)
                 {
-                    if (detail && run==1 && i is 0 or 49 or 149 or 160 or 185 or 210) Sample($"frame-{i}");
+                    if (detail && run==1 && i is 0 or 49 or 149 or 160) Sample($"frame-{i}");
                     if (i==150) field.Rig.Overview();
                     if (i%50==0) Capture(lens,target);
                     yield return null;

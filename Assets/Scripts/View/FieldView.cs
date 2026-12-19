@@ -895,6 +895,9 @@ namespace Siltline
                 f.Blend=new PoseBlend();
                 f.Fall=new FallDynamics();
                 if (unit.Family==Role.Drone) EquipOperator(f,faction);
+                // The field uses spatial AA and no motion blur. Keep one skinned vertex buffer.
+                foreach (var part in f.Renderers)
+                    if (part is SkinnedMeshRenderer rig) rig.skinnedMotionVectors=false;
                 FitUniform(f,default);
             }
             else
