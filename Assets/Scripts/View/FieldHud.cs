@@ -105,7 +105,6 @@ namespace Siltline
             graphic.sheet.filterMode=FilterMode.Trilinear;
             graphic.sheet.mipMapBias=-.76f;
             graphic.printMaterial = new Material(Resources.Load<Shader>("Field/Ink"));
-            graphic.printMaterial.SetTexture("_District",Resources.Load<Texture2D>("Field/RedSaltDistrict"));
             graphic.printMaterial.SetTexture("_Glyphs",Resources.Load<Texture2D>("Field/Glyphs"));
             graphic.material = graphic.printMaterial;
             graphic.LoadLayout();

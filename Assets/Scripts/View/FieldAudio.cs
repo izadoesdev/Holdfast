@@ -1232,10 +1232,12 @@ namespace Siltline
             radioSerial=top.Serial;
             // Coalesce rapid log entries into one squelch, not a series of
             // attacks that repeatedly truncate the same clip.
-            if (!fresh || !takes.TryGetValue("Radio",out var bank) || radio.isPlaying) return;
+            // Spoken calls key their own handset. Routine log updates stay quiet on a reduced net.
+            if (!fresh || !top.Urgent && SquadVoices.Chatter!=Chatter.Full ||
+                !takes.TryGetValue("Radio",out var bank) || radio.isPlaying) return;
             radio.clip = bank.Clips[Pick(bank)].Clip;
             radio.pitch = .97f+Roll()*.06f;
-            squelch=top.Urgent ? .2f : .14f;
+            squelch=top.Urgent ? .095f : .055f;
             radio.volume=squelch*EffectsVolume;
             radio.Play();
         }

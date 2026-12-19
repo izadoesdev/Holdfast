@@ -64,12 +64,12 @@ STAMP = re.compile(r"^\S+Z\|0x[0-9a-f]+\|")
 SCENARIOS = {name: ["-batchmode", "-siltline-smoke", f"-check-{name}"] for name in (
     "updates", "lan", "adapt", "base", "buildings", "camera", "casualties", "closeup", "contacts", "convoy", "daylight", "depot", "docks", "enemy",
     "fortification", "fire", "destruction", "flank", "fleet", "free", "houses", "load", "load-redsalt", "mixed", "drone", "mortar", "motion", "overview", "placement", "poses",
-    "service", "session", "redsalt", "soak", "squad", "trench", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "radio", "dispatch")}
+    "service", "session", "redsalt", "foundry", "soak", "squad", "trench", "terrain", "units", "zoom", "menus", "flow", "towns", "rival", "wreck", "distant", "radio", "dispatch")}
 SCENARIOS["smoke"] = ["-batchmode", "-siltline-smoke"]
 # Windowed: they need a real swap chain, so they open a window.
 WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
 # Fresh process state is part of startup, persistence, input and timing checks.
-ISOLATED = {"updates", "lan", "daylight", "flow", "free", "towns", "menus", "redsalt", "session", "load", "load-redsalt", "soak", "overview", "distant", "radio", "mortar", *WINDOWED}
+ISOLATED = {"updates", "lan", "daylight", "flow", "free", "towns", "menus", "redsalt", "foundry", "session", "load", "load-redsalt", "soak", "overview", "distant", "radio", "mortar", *WINDOWED}
 BATCH_FLAG = "-siltline-scenarios"
 SILENT_PLAYER = "Test audio output muted"
 SCENARIO_TIMEOUT = 900

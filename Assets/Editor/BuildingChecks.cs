@@ -24,6 +24,7 @@ namespace Siltline.Editor
             RuinWatch();
             DirectedWatch();
             TacticalWatch();
+            SillReaction();
             StackedWindows();
             EntryWindows();
             LauncherWatch();
@@ -40,6 +41,8 @@ namespace Siltline.Editor
             report.Add(Placeable());
             report.Add(Reasons());
             TornRoof();
+            WallBreaches();
+            TowerBreaches();
             report.Add(StructuralDamage());
             Conversions();
             foreach (var type in new[]{ Works.MGNest, Works.Bunker, Works.Outpost })
@@ -639,6 +642,46 @@ namespace Siltline.Editor
             for (int i=0;i<200 && !p.AtPost;i++) p.Step(map,++tick);
             Require(p.AtPost && p.Post==closer && p.NextCheck==tick+1 && p.Target==null && Choose(edge)<0,
                 "moved again or acquired a target from the order alone");
+        }
+
+        static void SillReaction()
+        {
+            var layout=WatchLayout();
+            layout.props[0].model="Slab";
+            layout.props[0].radius=10;
+            var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true));
+            var map=game.Map;
+            var block=map.Structures.Find(b=>b.Model=="Slab");
+            var team=game.StageCheck(1,Role.Line,block.Door);
+            var p=team.Leader;
+            p.Position=p.Previous=block.Door;
+            Require(p.Hold(map,block,team.LastOrder),"apartment entry");
+            int tick=0;
+            for (;!p.AtPost && tick<400;) p.Step(map,++tick);
+            Require(p.AtPost && block.HasSill(p.Post),"no apartment watch");
+            int old=p.Post;
+            var front=block.Facing(old);
+            tick+=60;
+            p.Suppress(p.Aperture+front*36,.42f,tick);
+            p.Cover(tick);
+            Require(p.Ducked && !p.Exposed && !p.Pinned,"miss did not interrupt the exposed watch");
+            p.Step(map,++tick);
+            int next=p.Relief;
+            Require(next>=0 && block.Storey(next)==block.Storey(old) && block.Holders[old]==p &&
+                block.Holders[next]==null && !p.CanShoot && !p.HasNews(tick),"no safe change of window after a near miss");
+            // The other street becomes dangerous while the guard is in the hall.
+            var back=block.Center-front*36;
+            for (int i=0;i<400 && !p.AtPost;i++)
+            {
+                if (i%20==0) p.Hear(new Sighting(91,tick,"Rear",back,front,Role.Line));
+                var at=p.Position;
+                p.Step(map,++tick);
+                p.Cover(tick);
+                Require((p.Position-at).sqrMagnitude<.04f && p.Target==null && block.Holders[p.Post]==p,
+                    "guard jumped, dropped a post or fired from hearsay");
+            }
+            Require(p.AtPost && p.Post!=old && block.Holders[old]==null && block.Faces(p.Post,back) &&
+                block.Storey(p.Post)==block.Storey(old),"guard ignored a new approach in the hall");
         }
 
         static void TacticalWatch()
@@ -1378,6 +1421,132 @@ namespace Siltline.Editor
                 sizes.Add($"{plan.Name} {plan.Width:0.#}x{plan.Depth:0.#} (model {x:0.#}x{z:0.#})");
             }
             return "footprints "+string.Join(", ",sizes);
+        }
+
+        static void WallBreaches()
+        {
+            var layout=WatchLayout();
+            layout.props[0].yaw=31;
+            var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true));
+            var map=game.Map;
+            var b=map.Structures.Find(h=>h.Model=="PostOffice");
+            int capacity=b.Capacity;
+            var original=b.Shell.intact;
+            Battlefield.SightHint hint=default;
+            (Vector3 from,Vector3 to) Jamb(int post)
+            {
+                var n=b.Facing(post);
+                var side=Vector2.Perpendicular(n);
+                var p=b.Port(post);
+                p+=side*(Mathf.Sign(Vector2.Dot(b.Center-p,side))*(b.PortHalfWidth(post)+.24f));
+                var at=p.World(b.Foundation+b.Floor+b.Storey(post)+1.38f);
+                return (at+n.World(0)*1.8f,at-n.World(0)*.36f);
+            }
+            void Check(int post,bool open)
+            {
+                var (from,to)=Jamb(post);
+                Require(ShotPath.First(map,from,to).Passed==open && map.ClearWalls(to,from)==open &&
+                    map.ClearGroundSight(from.Ground(),from.y,0,to.Ground(),to.y,0,ref hint)==open &&
+                    b.Available(post)!=open,$"jamb {post} disagrees with firing port, reverse ray or cached sight");
+            }
+            void Fire(int post,bool explosive)
+            {
+                var (from,to)=Jamb(post);
+                var path=ShotPath.First(map,from,to);
+                Require(path.Wall==b,"missed a solid jamb");
+                game.Impact(new Shot(from,path.Point,1,game.Ticks,false,true,Weapon.Cannon,Strike.Wall,
+                    wallId:b.Id,blastRound:explosive,path:path),null,b,false);
+            }
+            Check(0,false);
+            Fire(0,false);
+            Fire(0,false);
+            Check(0,false);
+            Fire(0,false);
+            Check(0,true);
+            Check(1,false);
+            Check(8,false); // Next storey, directly above zero.
+            Fire(1,true);
+            Check(1,true);
+            Check(0,true);
+            Require(b.FractureCount==2 && b.Capacity==capacity-2 && b.Stage==0 &&
+                map.Routes.Free(b.Door,Travel.Foot) && !map.Routes.Free(b.Center,Travel.Foot),
+                "local breach moved the entrance, opened a walking route or removed the wrong stations");
+            Require(Until(game,5,()=>b.PendingDamage==0)>=0,"opposite-wall impacts never settled");
+            Check(0,true);
+            Check(1,true);
+            Check(8,false);
+
+            // One authored wall quad can span the entire new aperture.
+            var asset=Resources.Load<GameObject>("Field/Models/"+b.Model);
+            var filter=Array.Find(asset.GetComponentsInChildren<MeshFilter>(),m=>m.name==b.Model+"_Ground");
+            var matrix=Matrix4x4.Scale(new Vector3(-1,1,1))*asset.transform.worldToLocalMatrix*filter.transform.localToWorldMatrix;
+            var cutter=new FieldView.WallCutter();
+            var clipped=new Mesh();
+            try
+            {
+                Require(cutter.Cut(filter.sharedMesh,matrix,b),"no cut on the authored facade");
+                cutter.Upload(clipped);
+                var center=b.Fracture(0).Opening(b).center;
+                Require(Backed(filter.sharedMesh,center) && !Backed(clipped,center) &&
+                    Backed(clipped,new Vector3(.95f,center.y,center.z)),"FBX breach or far jamb differs from shot path");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(clipped); }
+
+            bool Backed(Mesh mesh,Vector3 center)
+            {
+                var v=mesh.vertices;
+                var t=mesh.triangles;
+                for (int i=0;i<v.Length;i++) v[i]=matrix.MultiplyPoint3x4(v[i])-center;
+                for (int i=0;i<t.Length;i+=3)
+                {
+                    var a=v[t[i]]; var c=v[t[i+1]]; var d=v[t[i+2]];
+                    if (Mathf.Abs(a.z)>.025f || Mathf.Abs(c.z)>.025f || Mathf.Abs(d.z)>.025f) continue;
+                    float x=a.x*c.y-a.y*c.x, y=c.x*d.y-c.y*d.x, z=d.x*a.y-d.y*a.x;
+                    if (Mathf.Abs(x+y+z)>1e-7f && (x>=0 && y>=0 && z>=0 || x<=0 && y<=0 && z<=0)) return true;
+                }
+                return false;
+            }
+
+            b.Integrity=1;
+            Require(b.FractureCount==0 && b.WallBlocks==original && b.Capacity==capacity,
+                "repair kept a cut or changed the shared facade");
+            Check(0,false);
+            Check(1,false);
+            Fire(8,true);
+            Check(8,true);
+            Check(0,false);
+        }
+
+        static void TowerBreaches()
+        {
+            foreach (var plan in Architecture.Plans.buildings)
+            {
+                if (plan.family!="apartments") continue;
+                var layout=WatchLayout();
+                layout.props[0].model=plan.name;
+                layout.props[0].radius=10;
+                var map=new Battlefield(layout);
+                var b=map.Structures.Find(h=>h.Model==plan.name);
+                var from=b.ToWorld(new Vector2(0,-8)).World(b.Foundation+7.5f);
+                var to=b.Center.World(from.y);
+                int seats=b.Capacity;
+                var first=ShotPath.First(map,from,to);
+                Require(first.Wall==b,"missing upper apartment course on "+b.Name);
+                b.StrikeWall(first.Point,.16f,1);
+                var next=ShotPath.First(map,from,to);
+                Require(next.Wall==b && next.Point.z>first.Point.z+.5f && b.Capacity==seats &&
+                    map.ClearWalls(from,first.Point+Vector3.forward*.35f),
+                    "tower breach blocked the opening, pierced the whole flat or cost a lower post");
+                b.Integrity=.2f;
+                Require(b.RoofRemains && ShotPath.First(map,from,to).Wall==b,"damaged tower lost its standing floors");
+                b.Integrity=1;
+                Require(ShotPath.First(map,from,to).Point==first.Point,"rebuilt tower kept an open bay");
+                b.Integrity=0;
+                map.Rubble(b);
+                Require(map.ClearWalls(from,to) && !map.ClearWalls(from.Ground().World(b.Foundation+.8f),
+                    to.Ground().World(b.Foundation+.8f)) && map.Routes.Free(b.Door,Travel.Foot) &&
+                    !map.Routes.Free(b.Center,Travel.Wheel),"tower ruin lost cover, blocked the street or admitted vehicles");
+            }
         }
 
         static string StructuralDamage()

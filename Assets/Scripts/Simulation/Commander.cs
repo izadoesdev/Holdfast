@@ -2415,9 +2415,9 @@ namespace Siltline
                 var at=gate.BlockCenter(destination);
                 destination=3-destination;
                 if (gate.BeyondGate(g.EnRoute ? g.Destination : g.Position)) continue;
-                Task(g,new Direction(g.Id,at,own.Side==1 ? "Cross East Gate" : "Hold East Gate"),now,200);
+                Task(g,new Direction(g.Id,at,(own.Side==1 ? "Cross " : "Hold ")+gate.Name),now,200);
             }
-            DeployVehicles(now,gate.Center,"Cover East Gate");
+            DeployVehicles(now,gate.Center,"Cover "+gate.Name);
         }
 
         void Army(CommandPost reports,int tick,Sighting? threat,IReadOnlyList<Town> crossing)

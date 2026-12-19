@@ -27,9 +27,10 @@ namespace Siltline
         internal bool HasPorch => CanAdapt && Floor>.3f;
         public bool HasTerrace => TwoStorey && (Plan?.terrace ?? Variant>=3);
         public bool RoofAccess => HasTerrace && Stage<3;
-        internal bool DoorRemains => !Damaged && (Stage==0 || (BreakOrigin-Doorway).sqrMagnitude>=4);
+        internal bool DoorRemains => !Damaged && !doorBlown && (Stage==0 || (BreakOrigin-Doorway).sqrMagnitude>=4);
         // A damaged terrace may still shelter the floor below after access closes.
-        internal bool RoofRemains => !Collapsed && (Stage<3 || HasTerrace);
+        internal bool Tower => Plan?.family=="apartments";
+        internal bool RoofRemains => !Collapsed && (Stage<3 || HasTerrace || Tower);
         internal float Overhead => Collapsed || Model is "Ruin" or "Outpost" or "MGNest" ? 0 :
             CanAdapt && !RoofRemains ? (TwoStorey ? Upstairs : 0) : HasTerrace ? RoofLevel : WallHeight-Floor;
         public float DoorHalfWidth => Model switch
@@ -64,7 +65,6 @@ namespace Siltline
         readonly float cos, sin;
         internal Person[] Holders { get; private set; }
         byte[] sides;
-        readonly int[] lastWatch=new int[4];
         int nextRound, nextRelief;
         internal int DoorFreeAt;
         internal Battlefield SightMap;
@@ -89,7 +89,7 @@ namespace Siltline
             _ => Architecture.Find(model) is { } plan ? (plan.sliding ? .12f : .46f) : 0
         };
         // Narrow spires and stacks should not fill the entire footprint.
-        internal float WallHeight => Plan==null ? Height : Mathf.Min(Height,Plan.top+1.14f);
+        internal float WallHeight => Plan==null || Tower ? Height : Mathf.Min(Height,Plan.top+1.14f);
         // Full roof line for labels and picking.
         public float Height => Plan?.height ?? Model switch
         {
@@ -103,8 +103,21 @@ namespace Siltline
             internal set
             {
                 int before=Stage;
+                if (value>=1 && integrity<1) LastStrike=null;
                 integrity=value;
-                if (before!=Stage) SightMap?.ShellChanged();
+                bool restored=value>=1 && FractureCount>0;
+                if (restored)
+                {
+                    fractures.Clear();
+                    doorBlown=false;
+                    lostMask=0;
+                    mappedStage=-1;
+                    fracturedWalls=null;
+                    ++FractureRevision;
+                    ++Repaired;
+                }
+                else if (fracturedWalls!=null && (before>=2)!=Damaged) Recut();
+                if (before!=Stage || restored) SightMap?.ShellChanged();
             }
         }
         internal float PendingDamage;
@@ -124,7 +137,17 @@ namespace Siltline
         // read it only for the player's own garrisons.
         public int Side { get; internal set; }
         public int Inside { get; internal set; }
-        public int Capacity => Collapsed ? 0 : (posts.Length*(4-Stage)+3)/4;
+        int StageCapacity => (posts.Length*(4-Stage)+3)/4;
+        public int Capacity
+        {
+            get
+            {
+                if (!LostWindows || Collapsed) return StageCapacity;
+                int cap=StageCapacity;
+                for (uint struck=(uint)(lostMask & (Stage==0 ? -1 : StandingPosts(true)));struck!=0;struck&=struck-1) --cap;
+                return cap;
+            }
+        }
         Vector2 breakOrigin;
         public Vector2 BreakOrigin
         {
@@ -136,15 +159,173 @@ namespace Siltline
                 if (Stage!=0 && !Collapsed) SightMap?.ShellChanged();
             }
         }
-        // Damage only changes the floor plan at a stage boundary. Derive all
-        // surviving posts together so the UI, reservations and eviction agree.
+        // Coordinates in the authored shell, before the FBX import mirrors x.
+        // The same cut is subtracted from wall boxes and the rendered triangles.
+        internal struct WallHit
+        {
+            internal Vector3 Point;
+            internal byte Face;
+            internal float Wear;
+            internal int Tick;
+            internal bool Opened => Wear>=.12f;
+            internal Vector2 Normal => Face switch
+            {
+                0=>Vector2.down, 1=>Vector2.up, 2=>Vector2.left, _=>Vector2.right
+            };
+
+            internal Bounds Opening(Structure b)
+            {
+                float deck=b.Floor+Mathf.Floor((Point.y-b.Floor)/Upstairs)*Upstairs;
+                float low=Mathf.Clamp(Point.y-.78f,deck+.62f,deck+1.12f);
+                var center=Point;
+                if (b.Tower && Point.y>b.Plan.top) center.y=Mathf.Max(b.Plan.top+1,Point.y);
+                else center.y=low+.74f;
+                return new Bounds(center,Face>=2 ? new Vector3(1.04f,1.48f,1.44f) : new Vector3(1.44f,1.48f,1.04f));
+            }
+        }
+
+        List<WallHit> fractures;
+        float[] fracturedWalls;
+        int lostMask;
+        bool doorBlown;
+        internal int FractureRevision { get; private set; }
+        internal int FractureCount => fractures?.Count ?? 0;
+        internal int Repaired { get; private set; }
+        // Only the collapse animation uses the last heavy impact. Post loss
+        // and the original roof settlement stay anchored at BreakOrigin.
+        internal Vector3? LastStrike { get; private set; }
+        internal bool LostWindows => lostMask!=0;
+        internal bool WindowLost(int i) => (lostMask & (1<<i))!=0;
+        internal WallHit Fracture(int i) => fractures[i];
+        internal float[] WallBlocks => fracturedWalls ?? (Damaged ? Shell.damaged : Shell.intact);
+
+        internal void StrikeWall(Vector3 impact,float load,int tick)
+        {
+            // A blast on the roof or in a room still loads the whole shell,
+            // but doesn't magically drill the nearest outside wall.
+            if (load<.01f) return;
+            LastStrike=impact;
+            if (Shell==null) return;
+            var p=ToLocal(impact.Ground());
+            float x=half.x-Mathf.Abs(p.x), z=half.y-Mathf.Abs(p.y), y=impact.y-Foundation;
+            if (y<Floor || y>WallHeight) return;
+            int face;
+            if (Tower && y>Plan.top)
+            {
+                // Apartment balconies and the light well sit well inside the
+                // podium. Use the surviving course, including its side returns.
+                face=TowerFace(p,y);
+                if (face<0) return;
+            }
+            else
+            {
+                if (Mathf.Abs(Mathf.Min(x,z))>.42f) return;
+                face=x<z ? (p.x<0 ? 2 : 3) : (p.y<0 ? 0 : 1);
+                if (x<z) p.x=Mathf.Sign(p.x)*half.x;
+                else p.y=Mathf.Sign(p.y)*half.y;
+            }
+            var hit=new WallHit { Point=p.World(y),Face=(byte)face };
+            fractures??=new();
+            int i=0;
+            for (;i<fractures.Count;i++)
+                if (fractures[i].Face==face && (fractures[i].Point-hit.Point).sqrMagnitude<.85f*.85f)
+                { hit=fractures[i]; break; }
+            bool opened=hit.Opened;
+            hit.Wear+=load;
+            hit.Tick=tick;
+            if (i==fractures.Count) fractures.Add(hit);
+            else fractures[i]=hit;
+            if (opened) return;
+            ++FractureRevision;
+            if (!hit.Opened) return;
+
+            var gap=hit.Opening(this);
+            if (gap.min.z<=-half.y && gap.min.y<Floor+DoorHeight &&
+                Mathf.Abs(hit.Point.x)<DoorHalfWidth+gap.extents.x) doorBlown=true;
+            for (int post=0;post<posts.Length;post++)
+            {
+                if ((lostMask & (1<<post))!=0 || IsRoof(post)) continue;
+                var at=ToLocal(Port(post)).World(Floor+Storey(post)+1.38f);
+                if (gap.SqrDistance(at)>.16f) continue;
+                lostMask|=1<<post;
+            }
+            Recut();
+            SightMap?.ShellChanged();
+        }
+
+        internal bool StandingFace(WallHit hit) => !Tower || hit.Point.y<=Plan.top ||
+            TowerFace(hit.Point.Ground(),hit.Point.y)==hit.Face;
+
+        int TowerFace(Vector2 p,float y)
+        {
+            var blocks=Damaged ? Shell.damaged : Shell.intact;
+            const float skin=.012f;
+            for (int i=0;i<blocks.Length;i+=6)
+            {
+                if (y<=blocks[i+1] || y>=blocks[i+4] || blocks[i+4]-blocks[i+1]<2 ||
+                    p.x<blocks[i]-skin || p.x>blocks[i+3]+skin || p.y<blocks[i+2]-skin || p.y>blocks[i+5]+skin) continue;
+                if (Mathf.Abs(p.y-blocks[i+2])<skin) return 0;
+                if (Mathf.Abs(p.y-blocks[i+5])<skin) return 1;
+                if (Mathf.Abs(p.x-blocks[i])<skin) return 2;
+                if (Mathf.Abs(p.x-blocks[i+3])<skin) return 3;
+            }
+            return -1;
+        }
+
+        // Preserve box order and all the non-wall layers (floors, furnishings,
+        // reinforcements). No house ever edits another instance's survey.
+        void Recut()
+        {
+            var source=Damaged ? Shell.damaged : Shell.intact;
+            var result=new List<float>(source.Length+24);
+            for (int i=0;i<source.Length;i+=6)
+                Carve(new Vector3(source[i],source[i+1],source[i+2]),
+                    new Vector3(source[i+3],source[i+4],source[i+5]),0);
+            fracturedWalls=result.ToArray();
+
+            void Carve(Vector3 low,Vector3 high,int first)
+            {
+                for (int i=first;i<fractures.Count;i++)
+                {
+                    if (!fractures[i].Opened) continue;
+                    var cut=fractures[i].Opening(this);
+                    var a=Vector3.Max(low,cut.min);
+                    var b=Vector3.Min(high,cut.max);
+                    if (a.x>=b.x || a.y>=b.y || a.z>=b.z) continue;
+                    for (int axis=0;axis<3;axis++)
+                    {
+                        if (low[axis]<a[axis])
+                        {
+                            var end=high;
+                            end[axis]=a[axis];
+                            Carve(low,end,i+1);
+                            low[axis]=a[axis];
+                        }
+                        if (high[axis]>b[axis])
+                        {
+                            var start=low;
+                            start[axis]=b[axis];
+                            Carve(start,high,i+1);
+                            high[axis]=b[axis];
+                        }
+                    }
+                    return;
+                }
+                result.Add(low.x); result.Add(low.y); result.Add(low.z);
+                result.Add(high.x); result.Add(high.y); result.Add(high.z);
+            }
+        }
+
+        // Apply local losses after the stage mask. Blowing out a second
+        // window must never restore a station lost in the original collapse.
         int openPosts, mappedStage=-1;
         Vector2 mappedOrigin;
         internal bool Available(int i) => Available(i,false);
-        bool Available(int i,bool readOnly)
+        bool Available(int i,bool readOnly) =>
+            !WindowLost(i) && (Stage==0 || !Collapsed && (StandingPosts(readOnly) & (1<<i))!=0);
+
+        int StandingPosts(bool readOnly)
         {
-            if (Stage==0) return true;
-            if (Collapsed) return false;
             int open=openPosts;
             if (mappedStage!=Stage || !mappedOrigin.Equals(BreakOrigin))
             {
@@ -152,7 +333,7 @@ namespace Siltline
                 int remaining=0;
                 for (int j=0;j<posts.Length;j++)
                     if (!IsRoof(j) || RoofAccess) { open|=1<<j; ++remaining; }
-                for (;remaining>Capacity;--remaining)
+                for (;remaining>StageCapacity;--remaining)
                 {
                     int nearest=-1;
                     float best=float.MaxValue;
@@ -171,7 +352,7 @@ namespace Siltline
                     openPosts=open;
                 }
             }
-            return (open & (1<<i))!=0;
+            return open;
         }
         public Vector2 Post(int i) => posts[i];
         // Floor height of a post above the building's ground floor (upstairs windows).
@@ -851,7 +1032,7 @@ namespace Siltline
         // Stacked windows can share a footprint. Use only the witnessed opening
         // when known, never the opposing building's current occupants.
         internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats,Vector2 facing,int post) report,
-            bool reserveShot=false)
+            bool reserveShot=false,bool displace=false)
         {
             if (Contested || Service!=null || Collapsed) return -1;
             var (point,stats,facing,post)=report;
@@ -893,9 +1074,9 @@ namespace Siltline
             var target=post>=0 ? into.Window(post) : point;
             bool InRange(Person watcher,int i) => (target-Window(i)).sqrMagnitude<=watcher.RangeSquared;
             bool needsLauncher=!directed && p.Ammo>0 && Look.LaunchAt(p,stats,facing).HasValue;
-            bool reposition=p.Inside && !directed && stats!=null && p.Ammo>0 && p.DirectWeapon(stats);
+            bool reposition=displace || p.Inside && !directed && stats!=null && p.Ammo>0 && p.DirectWeapon(stats);
             bool watching=Covers(p,p.Post,matches);
-            if (watching && (!(needsLauncher || reserveShot || reposition) || InRange(p,p.Post))) return -1;
+            if (!displace && watching && (!(needsLauncher || reserveShot || reposition) || InRange(p,p.Post))) return -1;
             if (directed && p.Relief>=0 && Holders[p.Relief]==null && Covers(p,p.Relief,matches)) return p.Relief;
             int changing=0, covering=0, sameSide=0;
             for (int i=0;i<Holders.Length;i++)
@@ -920,7 +1101,8 @@ namespace Siltline
                 if (sides[i]==sides[p.Post]) ++sameSide;
                 if (!Covers(other,i,matches)) continue;
                 if (needsLauncher && other.Launcher && other.Ammo>0 && InRange(other,i)) needsLauncher=false;
-                if (++covering>=2 && !needsLauncher) return -1;
+                ++covering;
+                if (covering>=2 && !needsLauncher && !displace) return -1;
             }
 
             int best=-1;
@@ -928,8 +1110,11 @@ namespace Siltline
             for (int i=0;i<Holders.Length;i++)
             {
                 if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
+                // Step away from the struck opening, staying low on this floor.
+                if (displace && (!HasSill(i) || Storey(i)!=Storey(p.Post) ||
+                    (Window(i)-Window(p.Post)).sqrMagnitude<Battlefield.SlotGapSquared)) continue;
                 bool canFire=(needsLauncher || reserveShot || reposition) && InRange(p,i);
-                if (!canFire && (watching || covering>=2)) continue;
+                if (!canFire && (displace || watching || covering>=2)) continue;
                 // Keep the sole watch on a different approach unless the squad needs this weapon.
                 if (covering>0 && sameSide==0 && sides[i]!=sides[p.Post] &&
                     !(canFire && (needsLauncher || reserveShot))) continue;
@@ -964,8 +1149,7 @@ namespace Siltline
             return best;
         }
 
-        // Quiet patrols keep the other approaches watched and never trade a
-        // clear outlook for a blocked one.
+        // A quiet sentry moves only to fill a blind side or replace a blocked outlook.
         int Patrol(Person p,Battlefield map,int tick)
         {
             if (tick<nextRound) return -1;
@@ -984,23 +1168,21 @@ namespace Siltline
             {
                 int side=sides[i], count=watching[side];
                 if (Holders[i]!=null || side==current || !Available(i)) continue;
-                if ((clearPosts & (1<<p.Post))!=0 && (clearPosts & (1<<i))==0) continue;
-                if (count>watching[current] || watching[current]==1 && count!=0) continue;
-                if (best>=0 && (count>watching[sides[best]] ||
-                    count==watching[sides[best]] && lastWatch[side]>=lastWatch[sides[best]])) continue;
+                bool blind=(clearPosts & (1<<p.Post))==0;
+                if (count!=0 || (clearPosts & (1<<i))==0 || !blind && watching[current]<=1) continue;
+                if (best>=0 && (Level(best)==Level(p.Post) || Level(i)!=Level(p.Post))) continue;
                 best=i;
             }
             return best;
         }
 
-        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,Profile stats,Vector2 facing,int post)? report)
+        internal int Round(Person p,Battlefield map,int tick,(Vector2 point,Profile stats,Vector2 facing,int post)? report,bool displace=false)
         {
             if (Contested || tick<nextRelief || Service!=null || Collapsed) return -1;
-            int best=report.HasValue ? Response(p,map,report.Value) : Patrol(p,map,tick);
+            int best=report.HasValue ? Response(p,map,report.Value,displace:displace) : Patrol(p,map,tick);
             if (best>=0)
             {
-                lastWatch[sides[p.Post]]=tick;
-                nextRelief=tick+50;
+                nextRelief=tick+(report.HasValue ? 10 : 50);
                 nextRound=tick+200;
             }
             return best;
@@ -1031,11 +1213,12 @@ namespace Siltline
 
         // Damage propagates over time. Even multiple simultaneous impacts
         // leave time for individual occupants to leave a failing room.
-        static void Damage(Structure b,float amount,Vector2 origin)
+        void Damage(Structure b,float amount,Vector3 impact)
         {
             if (b != null && !b.Collapsed)
             {
-                if (b.Integrity==1 && b.PendingDamage==0) b.BreakOrigin=origin;
+                if (b.Integrity==1 && b.PendingDamage==0) b.BreakOrigin=impact.Ground();
+                b.StrikeWall(impact,amount*(1-.3f*b.Fortification),Ticks);
                 // A breach removes a smaller fraction of a longer perimeter. Small houses count as 6 m square.
                 if (b.CanAdapt) amount*=4f/Mathf.Max(6f,b.Half.x+b.Half.y);
                 b.PendingDamage=Mathf.Min(b.Integrity,b.PendingDamage+amount*(1-.3f*b.Fortification));
@@ -1060,12 +1243,12 @@ namespace Siltline
                 if (b.Collapsed) Collapse(b);
                 else
                 {
-                    if (damaged)
+                    if (damaged) CancelInvalidWork(b);
+                    if (damaged || change>0 && b.LostWindows)
                     {
-                        CancelInvalidWork(b);
                         for (int i=0;i<b.Holders.Length;i++)
                             if (b.Holders[i] is Person holder && !b.Available(i)) holder.LosePost(Map,Ticks);
-                        if (b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true,b.Center);
+                        if (damaged && b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true,b.Center);
                     }
                     b.LastStage=b.Stage;
                     b.Census();
@@ -1235,6 +1418,29 @@ namespace Siltline
         readonly List<float> rise=new(8);
         int reached = -1;
         int relief=-1, reliefOrder=-1, nextWatch, nextResponse;
+        int sillUntil, shiftAfter, warnedUntil;
+        Vector2 warning;
+        bool changingSill;
+
+        // Call out a direction, never an unseen soldier. Only other sentries in
+        // the same building hear it. They must acquire their own target as usual.
+        void SillHit(Vector2 from,int tick)
+        {
+            if (!AtPost || !Building.CanAdapt || !Building.HasSill(Post) || Building.Contains(from)) return;
+            danger=from;
+            sillUntil=tick+7+(Key&3);
+            nextResponse=tick;
+            foreach (var mate in Building.Holders)
+            {
+                if (mate==null || mate==this || mate.Team.Side!=Team.Side || !mate.AtPost ||
+                    !mate.Mobile || mate.Target!=null || mate.HasNews(tick) || tick<mate.pressureUntil) continue;
+                if (tick<mate.warnedUntil) continue;
+                mate.warning=from;
+                mate.warnedUntil=tick+ContactMemory;
+                mate.nextResponse=tick+1+(mate.Key&3);
+                mate.NextCheck=Mathf.Min(mate.NextCheck,tick+1);
+            }
+        }
         internal int Relief => relief;
         internal bool CrossingDoor => Inside && (exiting ? hall.Count<=2 : AtDoorway || relief<0 && reached<0);
         internal string IndoorPosition => !Inside ? null : exiting ? "Leaving" : AtDoorway ? "At door" :
@@ -1559,6 +1765,7 @@ namespace Siltline
             Retrace(Building.Junction(Post,other,reached));
             // Remain on holding duty: a round isn't a new march order.
             relief=other;
+            changingSill=false;
             reliefOrder=automatic ? Team.LastOrder : -1;
         }
 
@@ -1586,10 +1793,11 @@ namespace Siltline
         {
             if (DirectedTarget is Sighting priority)
                 return (priority.Position,priority.Stats,priority.Facing,priority.Post);
-            if (Seen is Sighting direct && tick-direct.At<ContactMemory)
-                return (direct.Position,direct.Stats,direct.Facing,direct.Post);
+            var news=RecentReport(tick);
+            if (news is Sighting report && (Target!=null || tick>=pressureUntil || report.At>=pressureUntil-PressureMemory))
+                return (report.Position,report.Stats,report.Facing,report.Post);
             if (tick<pressureUntil && !Building.Contains(danger)) return (danger,null,default,-1);
-            if (RecentReport(tick) is Sighting report) return (report.Position,report.Stats,report.Facing,report.Post);
+            if (tick<warnedUntil) return (warning,null,default,-1);
             return null;
         }
 
@@ -1611,26 +1819,35 @@ namespace Siltline
                 report.HasValue && Building.Faces(Post,report.Value.point) ?
                     report.Value.point-ContactPoint(report.Value.point) : Vector2.zero;
             bool ahead=Vector2.Dot(toward,outward)>0;
-            int period=120+Key%41;
-            float phase=(tick+Key*37)%period;
+            // Look, dwell, then check the opposite corner. Each sentry has a different rhythm.
+            int glance=(tick+Key*37)/(26+Key%17);
             float turn=Pinned ? 0 : ahead ? Mathf.Clamp(Vector2.SignedAngle(outward,toward),-72,72) :
-                42*Mathf.Clamp(Mathf.Sin(phase*(2*Mathf.PI/period))*1.35f,-1,1);
+                (glance&1)==0 ? 0 : ((glance&2)==0 ? -1 : 1)*(23+(Key+glance*7)%20);
             float angle=Vector2.SignedAngle(outward,Facing);
             Facing=Rotate(outward,Mathf.MoveTowardsAngle(angle,turn,ahead ? 9 : 5));
             bool automatic=!DirectedTarget.HasValue;
-            if (!CanChangeWatch(tick) || automatic && !FreeToShift) return;
+            if (automatic && !FreeToShift) return;
+            // A near miss can interrupt a stare even when the target is still in view.
+            // Give the guard a moment below the sill, and never break a burst or rocket reload.
+            bool displace=automatic && tick<sillUntil && tick>=shiftAfter && !Pinned && !Launcher &&
+                Ducked && ActiveBurst==0 && PostedAt==null && tick>=FireUntil && tick>=ThrowUntil &&
+                tick>=GrenadeCoverUntil && report.HasValue && Building.HasSill(Post);
+            if (!displace && !CanChangeWatch(tick)) return;
             if (report.HasValue)
             {
                 if (tick<nextResponse) return;
-                nextResponse=tick+14+Key%7;
+                nextResponse=tick+(displace ? 4 : 7+Key%5);
             }
             else
             {
                 if (Health!=Condition.Fit || tick<nextWatch || UnderFire(tick)) return;
                 nextWatch=tick+40+Key%23;
             }
-            int other=Building.Round(this,map,tick,report);
-            if (other>=0) BeginRound(other,automatic);
+            int other=Building.Round(this,map,tick,report,displace);
+            if (other<0) return;
+            BeginRound(other,automatic);
+            changingSill=displace;
+            if (displace) shiftAfter=tick+120;
         }
 
         void Indoors(Battlefield map,int tick)
@@ -1675,9 +1892,19 @@ namespace Siltline
                 if (hall.Count > 0) return;
                 if (relief>=0)
                 {
-                    bool stillUseful=reliefOrder<0 || WatchReport(tick) is not { } report ||
-                        Building.Response(this,map,report)==relief;
-                    if (stillUseful && Building.Holders[relief]==null && Building.Available(relief) && !Building.Contested && !Pinned)
+                    // Turn at a real junction if a different approach becomes threatened.
+                    if (reliefOrder>=0 && WatchReport(tick) is { } report)
+                    {
+                        int best=Building.Response(this,map,report,displace:changingSill);
+                        if (best>=0 && best!=relief && Building.Junction(Post,best,reached)<reached)
+                        {
+                            Retrace(Building.Junction(Post,best,reached));
+                            relief=best;
+                            return;
+                        }
+                        relief=best;
+                    }
+                    if (relief>=0 && Building.Holders[relief]==null && Building.Available(relief) && !Building.Contested && !Pinned)
                         ChangePost(relief);
                     relief=-1;
                     Way(reached+1);

@@ -58,13 +58,13 @@ namespace Siltline
         public int Deadline => Timed(Mode) ? Minutes*1200 : 0;
         public static string Title(BattleMode mode) => mode==BattleMode.TownControl ? "Town Control" : mode.ToString();
         public string Objective => ObjectiveFor(1);
-        internal string ObjectiveFor(int side) => Mode switch
+        internal string ObjectiveFor(int side,Vale layout=null) => Mode switch
         {
             BattleMode.TownControl => townObjective,
-            BattleMode.Holdout => side==1 ? "Bring two groups from West Wells to Alder by truck." :
-                "Stop Alder bringing two groups home from West Wells.",
-            BattleMode.Breakthrough => side==1 ? "Hold a route and get two squads through East Gate." :
-                "Block the crossing at East Gate or cut Alder’s route.",
+            BattleMode.Holdout => side==1 ? $"Bring two groups from {Town.District(layout)[0].name} to Alder by truck." :
+                $"Stop Alder bringing two groups home from {Town.District(layout)[0].name}.",
+            BattleMode.Breakthrough => side==1 ? $"Hold a route and get two squads through {Town.District(layout)[4].name}." :
+                $"Block the crossing at {Town.District(layout)[4].name} or cut Alder’s route.",
             _ when TeamCount>2 => "Be the last army with a headquarters.",
             _ => "Seize the enemy headquarters. Keep yours."
         };

@@ -359,39 +359,47 @@ namespace Siltline
             bool checkUpdates=Flag("-check-updates");
             if (checkUpdates) FieldGame.FocusOverride=false;
             while (field.Menu==Panel.Loading) yield return null;
-            IEnumerator RedSalt(FieldHud hud,Camera lens,RenderTexture target)
+            bool foundry=Flag("-check-foundry");
+            IEnumerator DistrictDrive(FieldHud hud,Camera lens,RenderTexture target)
             {
+                var selection=foundry ? District.Foundry : District.RedSalt;
+                string name=selection.ToString();
                 field.Act(Action.Setup);
+                yield return null;
+                var pick=hud.ControlCenter(Action.District,(int)selection);
+                var hit=hud.Hit(pick,out _);
+                Require(hit==(Action.District,(int)selection) ? null : "District selector blocked");
+                field.Act(hit.action,hit.id);
                 field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
                 yield return null;
-                Save(lens,target,"RedSaltSetup");
+                Save(lens,target,name+"Setup");
                 var small=CaptureBuffer(844,390);
                 CaptureTarget(lens,small);
                 for (int i=0;i<4;i++) yield return null;
                 var deploy=hud.ControlCenter(Action.Deploy);
                 Require(hud.Hit(deploy,out bool label).action==Action.Deploy && !label ? null : "Compact deployment blocked");
-                Save(lens,small,"RedSaltCompact");
+                Save(lens,small,name+"Compact");
                 CaptureTarget(lens,target);
                 field.Act(Action.Deploy);
                 while (field.Menu==Panel.Loading) yield return null;
                 for (int i=0;i<12;i++) yield return null;
                 var loaded=field.Game.Map.Layout;
                 int capacity=field.Game.Slots;
-                Require(loaded.Id==District.RedSalt && field.Game.Towns.Count==5 && capacity-field.Game.OpeningCount==8
+                Require(loaded.Id==selection && field.Game.Towns.Count==5 && capacity-field.Game.OpeningCount==8
                     ? null : $"{loaded.Id}, {field.Game.Towns.Count} towns, {field.Game.OpeningCount}/{capacity} units at deployment");
                 CheckOpening(field);
-                Save(lens,target,"RedSaltOpening");
+                Save(lens,target,name+"Opening");
                 field.Rig.Overview();
                 for (int i=0;i<110;i++) yield return null;
-                Save(lens,target,"RedSaltOverview");
+                Save(lens,target,name+"Overview");
                 field.Rig.Center(field.Game.Towns[2].Center,true);
                 for (int i=0;i<12;i++) yield return null;
-                Save(lens,target,"RedSaltCentre");
+                Save(lens,target,name+"Centre");
                 var gate=field.Game.Towns[4].Center;
                 field.Rig.Center(gate,true);
                 for (int i=0;i<12;i++) yield return null;
-                Require((field.Rig.Focus-gate).sqrMagnitude<1 ? null : "East Gate outside camera bounds");
-                Save(lens,target,"RedSaltEastGate");
+                Require((field.Rig.Focus-gate).sqrMagnitude<1 ? null : "Final district outside camera bounds");
+                Save(lens,target,foundry ? "FoundryHeights" : "RedSaltEastGate");
                 field.Act(Action.Menu);
                 field.Act(Action.Restart);
                 field.Act(Action.Confirm);
@@ -399,11 +407,18 @@ namespace Siltline
                 CaptureTarget(lens,small);
                 for (int i=0;i<4;i++) yield return null;
                 CheckOpening(field);
-                Save(lens,small,"RedSaltRestart");
+                Save(lens,small,name+"Restart");
                 CaptureTarget(lens,target);
                 small.Release();
                 Destroy(small);
                 Require(field.Game.Map.Layout.Id==loaded.Id && field.Game.Slots==capacity ? null : "Restart changed district or capacity");
+                if (foundry)
+                {
+                    yield return FoundryStreets(field,lens,target);
+                    Passed("Headless check passed: Foundry setup, restart and demolition");
+                    Application.Quit();
+                    yield break;
+                }
                 using var market=DetailFilm.Open(lens,target,"SaltMarket");
                 if (market!=null)
                 {
@@ -451,7 +466,7 @@ namespace Siltline
                 Passed("Headless check passed: Red Salt setup and restart");
                 Application.Quit();
             }
-            if (Flag("-check-menus") || Flag("-check-redsalt") || Flag("-check-lan") || checkUpdates)
+            if (Flag("-check-menus") || foundry || Flag("-check-redsalt") || Flag("-check-lan") || checkUpdates)
             {
                 Require(field.Menu==Panel.Main && field.Game.Ticks==0 ? null : "Expected a frozen main menu");
                 field.Act(Action.Setup);
@@ -538,10 +553,10 @@ namespace Siltline
                 Application.Quit();
                 yield break;
             }
-            if (Flag("-check-redsalt"))
+            if (foundry || Flag("-check-redsalt"))
             {
                 if (Flag("-memory")) yield return Memory(field,lens,target);
-                else yield return RedSalt(hud,lens,target);
+                else yield return DistrictDrive(hud,lens,target);
                 yield break;
             }
             if (Flag("-check-menus"))
@@ -3029,6 +3044,60 @@ namespace Siltline
             Array.Sort(sorted);
             int n=sorted.Length;
             return n==0 ? "-" : $"p50 {sorted[n/2]:F2} p95 {sorted[n*95/100]:F2} p99 {sorted[n*99/100]:F2} max {sorted[n-1]:F2}";
+        }
+
+        static IEnumerator FoundryStreets(FieldGame field,Camera lens,RenderTexture target)
+        {
+            if (!field.Paused) field.Act(Action.Pause);
+            yield return CleanView(field);
+            var game=field.Game;
+            var square=game.Towns[2].Center;
+            var tower=game.Structures.Where(b=>b.Model=="Slab").OrderBy(b=>(b.Center-square).sqrMagnitude).First();
+            var guards=game.StageCheck(1,Role.Line,tower.Door+(tower.Door-tower.Center).normalized*6);
+            Require(game.Garrison(game.Groups[guards.Id],tower) ? null : "Apartment rejected squad");
+            for (int i=0;i<120*Production.TicksPerSecond && tower.Inside<guards.People.Length;i++) game.Tick();
+            Require(tower.Inside==guards.People.Length ? null : $"Only {tower.Inside} soldiers reached the tower");
+            IEnumerator Still(string name,Vector2 at,float span)
+            {
+                field.Rig.Frame(at,span);
+                for (int i=0;i<12;i++) yield return null;
+                Save(lens,target,name);
+            }
+            yield return SettleSurvey(field);
+            yield return Still("UnionSquare",square,138);
+            var frame=tower.Center+field.Rig.North*9;
+            yield return Still("Apartments",frame,53);
+            field.Act(Action.Group,guards.Id);
+            yield return Still("TowerPosts",tower.Center,23);
+            Require(field.OpenRoofs.Contains(tower.Id) ? null : "Tower did not cut away above the garrison");
+            field.Selection.Clear();
+
+            // Follow a real struck jamb through the simulation and the cut facade.
+            int post=Vector2.Dot(tower.Facing(0),field.Rig.North)<0 ? 0 : 1;
+            var normal=tower.Facing(post);
+            var tangent=Vector2.Perpendicular(normal);
+            var port=tower.Port(post);
+            port+=tangent*(Mathf.Sign(Vector2.Dot(tower.Center-port,tangent))*(tower.PortHalfWidth(post)+.24f));
+            var at=port.World(tower.Foundation+tower.Floor+1.38f);
+            var from=at+normal.World(0)*1.8f;
+            var to=at-normal.World(0)*.36f;
+            var hit=ShotPath.First(game.Map,from,to);
+            Require(hit.Wall==tower ? null : $"No jamb at {port}");
+            yield return Still("WallIntact",port,12);
+            game.StageBreach(from,hit,tower);
+            Require(!ShotPath.First(game.Map,from,to).Blocked && tower.FractureCount>0 ?
+                null : "The breach still stopped a shot");
+            for (int i=0;i<32;i++) game.Tick();
+            yield return Still("WallOpen",port,12);
+            // The existing siege drill finishes the structural load over time.
+            tower.PendingDamage=tower.Integrity;
+            for (int i=0;i<15*Production.TicksPerSecond && !tower.Collapsed;i++) game.Tick();
+            Require(tower.Collapsed && tower.Inside==0 && !game.Garrison(game.Groups[guards.Id],tower)
+                ? null : "Collapsed apartments remained occupied or accepted orders");
+            yield return Still("TowerFall",frame,53);
+            for (int i=0;i<7*Production.TicksPerSecond;i++) game.Tick();
+            yield return Still("TowerRubble",tower.Center,34);
+            Debug.Log($"FOUNDRY {tower.Model} at {tower.Center}, {tower.Holders.Length} posts, breach at {hit.Point}");
         }
 
         static IEnumerator SettleSurvey(FieldGame field)
@@ -10498,6 +10567,15 @@ namespace Siltline
 
         // The pose replay supplies its own positions and actions, not AI.
         internal void AdvancePoseClock() => ++Ticks;
+
+        internal void StageBreach(Vector3 from,ShotPath hit,Structure wall)
+        {
+            var shot=new Shot(from,hit.Point,1,Ticks,false,true,Weapon.Cannon,Strike.Wall,
+                wallId:wall.Id,blastRound:true,path:hit);
+            shots.Add(shot);
+            AllShots?.Add(shot);
+            Impact(shot,null,wall,false);
+        }
 
         internal void AudioCheckShot(Vector3 a,Vector3 b,Weapon sound,ShotPath? path=null)
         {

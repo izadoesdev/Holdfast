@@ -213,9 +213,10 @@ namespace Siltline
         internal static bool? FocusOverride;
         VideoSettings video;
         Camera lens;
-        District district=District.RedSalt;
+        District district=District.RedSalt,soloDistrict;
+        internal District SelectedDistrict => Lan.Lobby && Menu!=Panel.Setup ? Lan.Map : district;
         Vale layout;
-        internal Vale SelectedLayout => layout ??= Vale.Load(Vale.Normalize(district));
+        internal Vale SelectedLayout => layout?.Id==SelectedDistrict ? layout : (layout=Vale.Load(SelectedDistrict));
         internal int NextRival { get; private set; }
         static bool ValidDifficulty(int id) => (uint)id<=(uint)Difficulty.Veteran;
         IEnumerator<string> loading;
@@ -309,8 +310,9 @@ namespace Siltline
             Training=new Training(this);
             // Direct-to-field fixtures predate the menu and exercise base conquest.
             bool fixture=SavedOptions.Check && !SavedOptions.Flag("-check-menus") &&
-                !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-redsalt") &&
+                !SavedOptions.Flag("-check-flow") && !SavedOptions.Flag("-check-towns") && !SavedOptions.Flag("-check-redsalt") && !SavedOptions.Flag("-check-foundry") &&
                 !SavedOptions.Flag("-check-lan") && !SavedOptions.Flag("-check-updates");
+            district=Vale.Normalize((District)SavedOptions.Read("BattleDistrict",(int)District.RedSalt));
             int mode=fixture ? (int)BattleMode.Conquest : SavedOptions.Read("BattleMode",(int)BattleMode.TownControl);
             int rival=SavedOptions.Read("RivalCommand",(int)Difficulty.Veteran);
             int faction=SavedOptions.Read("AlderFaction",0);
@@ -371,8 +373,9 @@ namespace Siltline
             LeaveAir();
             Training.End();
             yield return Preparing;
-            // This session keeps one survey. A different army count levels different starting yards.
-            using var survey=world && Game.Map.Layout.Armies==rules.TeamCount ? View.DetachSurvey() : null;
+            // Only the same district with the same starting yards can reuse ground geometry.
+            using var survey=world && Game.Map.Layout.Id==district && Game.Map.Layout.Armies==rules.TeamCount
+                ? View.DetachSurvey() : null;
             if (world)
             {
                 HaltInput();
@@ -421,7 +424,12 @@ namespace Siltline
             NextRival=0;
             Game.Notice += Notify;
             Rig = new FieldCamera(lens, Game.Map, Game.Viewer);
-            if (rules.Deadline>0)
+            if (Game.ForwardObjective(Game.Viewer) is Town districtGoal)
+            {
+                var patrol=Game.OwnGroups[0].Position;
+                Rig.Frame(Vector2.Lerp(patrol,districtGoal.Center,.48f),Vector2.Distance(patrol,districtGoal.Center)+Town.SearchRadius*1.5f);
+            }
+            else if (rules.Deadline>0)
             {
                 // Open on the first trip, including the unit that must make it.
                 bool pickup=rules.Mode==BattleMode.Holdout;
@@ -584,8 +592,8 @@ namespace Siltline
             if (Menu==Panel.Setup && Lan.Hosting)
             {
                 // An open lobby keeps its guests and the settings they saw.
-                if (Lan.Stage==LanStage.Idle) Lan.Browse();
-                else Setup=Lan.Rules;
+                if (Lan.Stage==LanStage.Idle) { district=soloDistrict; Lan.Browse(); }
+                else { district=Lan.Map; Setup=Lan.Rules; }
                 hud.MenuFocus=0;
             }
             if (Menu == Panel.Field) Cancel();
@@ -600,6 +608,7 @@ namespace Siltline
         void EndLan()
         {
             Setup=soloRules;
+            district=soloDistrict;
             Lan.Dispose();
             if (AtTitle) SetRoot(Panel.Main);
             else Load(Setup,Panel.Main);
@@ -2862,6 +2871,7 @@ namespace Siltline
                 case Action.Lan:
                     if (Menu!=Panel.Main || !LanLink.Supported) break;
                     soloRules=Setup;
+                    soloDistrict=district;
                     Lan.Browse();
                     Push(Panel.Lan);
                     break;
@@ -2919,6 +2929,7 @@ namespace Siltline
                 case Action.LanSettings:
                     if (!Lan.Hosting || !Lan.Lobby) break;
                     Setup=Lan.Rules;
+                    district=Lan.Map;
                     Push(Panel.Setup);
                     break;
                 case Action.Rival:
@@ -2928,6 +2939,10 @@ namespace Siltline
                 case Action.ChooseFaction:
                     if (Menu==Panel.Setup && (uint)id<=(uint)Faction.FreeTowns)
                         Setup=Setup.With(alderFaction:(Faction)id,thornFaction:Lan.Lobby ? Setup.FactionFor(-1) : null);
+                    break;
+                case Action.District:
+                    if (Menu==Panel.Setup && (id==(int)District.RedSalt || id==(int)District.Foundry))
+                        district=(District)id;
                     break;
                 case Action.ChangeMode: Setup=Setup.With(mode:(BattleMode)id); break;
                 case Action.Duration: Setup=Setup.With(minutes:id); break;
@@ -2942,6 +2957,7 @@ namespace Siltline
                         else Lan.Configure(district,Setup);
                         break;
                     }
+                    SavedOptions.Write("BattleDistrict",(int)district);
                     SavedOptions.Write("BattleMode",(int)Setup.Mode);
                     SavedOptions.Write("BattleMinutes",Setup.Minutes);
                     SavedOptions.Write("TownTarget",Setup.TownTarget);

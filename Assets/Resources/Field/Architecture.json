@@ -23,6 +23,8 @@
     { "name": "SaltArcade", "label": "Salt arcade", "family": "bazaar", "lot": "Farm", "x": 3.58, "z": 3.12, "top": 3.56, "height": 5.18, "wall": "plaster", "display": 1.52 },
     { "name": "SaltExchange", "label": "Salt exchange", "family": "bazaar", "lot": "Hangar", "x": 9.1, "z": 6.35, "top": 5.75, "height": 14.4, "wall": "cream", "upper": true, "display": 1.96 },
     { "name": "DryingHall", "label": "Drying hall", "family": "bazaar", "lot": "Hangar", "x": 8.5, "z": 7.4, "top": 5.45, "height": 9.25, "wall": "brick", "sliding": true, "display": 1.64 },
-    { "name": "CustomsHouse", "label": "Customs house", "family": "bazaar", "lot": "Hangar", "x": 8, "z": 6, "top": 5.75, "height": 8.38, "wall": "plaster", "upper": true, "terrace": true, "display": 1.72 }
+    { "name": "CustomsHouse", "label": "Customs house", "family": "bazaar", "lot": "Hangar", "x": 8, "z": 6, "top": 5.75, "height": 8.38, "wall": "plaster", "upper": true, "terrace": true, "display": 1.72 },
+    { "name": "Slab", "label": "Slab apartments", "family": "apartments", "lot": "Hangar", "x": 8.5, "z": 5.25, "top": 5.75, "height": 31, "wall": "crete", "upper": true },
+    { "name": "CourtTower", "label": "Court apartments", "family": "apartments", "lot": "Hangar", "x": 8.5, "z": 5.25, "top": 5.75, "height": 22, "wall": "brick", "upper": true }
   ]
 }

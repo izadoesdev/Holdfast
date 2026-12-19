@@ -468,6 +468,7 @@ namespace Siltline
                 Word(line,say);
                 x.Lines.Add(line);
             }
+            bool full=discipline.Mode==Chatter.Full;
             switch (call.Say)
             {
                 case Say.Order:
@@ -478,7 +479,7 @@ namespace Siltline
                     break;
                 case Say.Unable:
                     Word(Unit(0),"Unable");
-                    Command("Copy");
+                    if (full) Command("Copy");
                     break;
                 case Say.InPosition:
                     Word(Unit(0),"InPosition");
@@ -526,7 +527,7 @@ namespace Siltline
                 }
                 case Say.Incoming:
                     Word(Unit(2,shouted:true),"Incoming");
-                    if (discipline.Extras(clock)) Command("CopyIncoming",.3f,1);
+                    if (full) Command("CopyIncoming",.3f,1);
                     break;
                 case Say.ManDown:
                 case Say.Wounded:
@@ -540,7 +541,7 @@ namespace Siltline
                         Word(answer,"MedicHere");
                         x.Lines.Add(answer);
                     }
-                    else Command("CopyWounded",.35f);
+                    else if (full) Command("CopyWounded",.35f);
                     break;
                 }
                 case Say.Killed:
@@ -551,7 +552,7 @@ namespace Siltline
                     break;
                 case Say.Burning:
                     Word(Unit(2),"Burning");
-                    Command("CopyUrgent",.25f,1);
+                    if (full) Command("CopyUrgent",.25f,1);
                     break;
                 case Say.AmmoLow:
                 case Say.AmmoOut:
@@ -563,12 +564,11 @@ namespace Siltline
                     break;
                 case Say.Quiet:
                     Word(Unit(0),"Quiet");
-                    if (discipline.Extras(clock)) Command("WellDone",.45f);
+                    if (full) Command("WellDone",.45f);
                     break;
                 case Say.Silent:
                 {
-                    // Someone who saw it says so; then the command post calls
-                    // twice into silence before it accepts the unit is gone.
+                    // Command names the missing unit even if the witness goes silent.
                     int witness = Nearest(g,call.Unit,null,160);
                     if (witness >= 0)
                     {
@@ -577,8 +577,8 @@ namespace Siltline
                         x.Lines.Add(seenIt);
                     }
                     Command("Check",.8f,address:true);
-                    Command("Check",2.2f,address:true);
-                    Command("Lost",2.4f);
+                    if (full) Command("Check",2.2f,address:true);
+                    Command("Lost",full ? 2.4f : .85f);
                     break;
                 }
             }
@@ -900,9 +900,8 @@ namespace Siltline
                 if (output.SetData(new System.ReadOnlySpan<float>(mix,0,count),0) ||
                     count<mix.Length && output.SetData(mix,0)) uploadedLength=length;
                 if (!recorded) buffer.Used = length;
-                // Keep repeated voices slightly apart, consistently for each unit.
-                float pitch = line.Unit < 0 ? 1 : 1 + (line.Unit%3-1)*.035f;
-                source.pitch = recorded ? 1 : line.Urgency >= 2 ? pitch*1.03f : pitch;
+                // Urgent takes already have a faster performance. Keep their natural pitch.
+                source.pitch = 1;
                 if (uploadedLength>0) source.Play();
                 Timings.Lap(Timings.Part.VoiceUpload,started);
                 // Its own clock ends a line, so a missing audio device never stalls the net.
@@ -952,7 +951,10 @@ namespace Siltline
                 if (!clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
                 at += n;
                 bool call = digit || part.Line.StartsWith("Call",System.StringComparison.Ordinal);
-                prepared.Gap = (int)(Rate*(call ? (prepared.Line.Urgency > 0 ? .015f : .045f) : .065f));
+                // Leave a beat after the address. Keep a bearing and its distance together.
+                float pause=call ? (prepared.Line.Urgency>0 ? .075f : .12f) :
+                    part.Line==prepared.Line.Direction ? .025f : .065f;
+                prepared.Gap = (int)(Rate*pause);
             }
             return at + prepared.Gap;
         }
@@ -1001,7 +1003,7 @@ namespace Siltline
                     {
                         ref var take = ref fight[Pick(fight.Length)];
                         take.samples ??= RadioSamples(take.sound);
-                        float gain = .06f+(float)Draw()*.1f;
+                        float gain = .025f+(float)Draw()*.045f;
                         int offset = (int)(t*Rate);
                         buffer.Fight.Add((take.samples,offset,gain));
                     }
@@ -1128,16 +1130,17 @@ namespace Siltline
             {
                 bool command = Line.Unit < 0;
                 var g = command ? null : game.OwnDesk.Units[Line.Unit];
-                drive = command ? (Line.Urgency > 0 ? 2f : 1.65f)
-                                : Line.Urgency >= 2 ? 2.6f : Line.Urgency == 1 ? 2.2f : 1.9f;
-                // A weak link hisses more. Command still keys the radio.
-                hiss = command ? .002f : .004f + (2-g.Radio)*.003f + Mathf.Min(.009f,g.LinkSeconds*.002f);
-                click = command ? .08f : .25f;
-                release = command ? .05f : .11f;
-                tail = (int)(Rate*(command ? .025f : .048f));
+                // Keep vowels and consonants on good links. Distance takes away clarity
+                // progressively, without clipping a shout or burying a short acknowledgement.
+                float weak=command ? 0 : Mathf.Clamp01((2-g.Radio)*.24f+g.LinkSeconds*.1f);
+                drive = (command ? 1.22f : 1.45f)+.28f*weak;
+                hiss = (command ? .0006f : .0012f)+.006f*weak;
+                click = (command ? .018f : .033f)+.037f*weak;
+                release = (command ? .009f : .02f)+.03f*weak;
+                tail = (int)(Rate*(.021f+.016f*weak));
                 Length = Mathf.Min(capacity,End+tail+(int)(Rate*.03f));
-                high2 = high = new Biquad(command ? 235 : 290,Rate,true);
-                low2 = low = new Biquad(command ? 3950 : 3550,Rate,false);
+                high2 = high = new Biquad(command ? 145 : 170+115*weak,Rate,true);
+                low2 = low = new Biquad(command ? 5100 : 4700-1280*weak,Rate,false);
                 norm = Tanh(drive);
                 noise = (uint)(Line.Caption.Length*2654435761u) | 1;
             }

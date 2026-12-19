@@ -277,7 +277,7 @@ namespace Siltline
                     var house=other.Data;
                     if (house.Collapsed) continue;
                     float height=house.WallHeight;
-                    if (house.Damaged && !house.HasTerrace)
+                    if (house.Damaged && !house.HasTerrace && !house.Tower)
                     {
                         float lintel=house.Floor+(house.TwoStorey ? Structure.Upstairs : 0)+house.DoorHeight;
                         height=other.StandingRoof ? Mathf.Lerp(lintel,height,.5f) : lintel;
@@ -311,7 +311,7 @@ namespace Siltline
             var s=b.Data;
             var (sky,horizon,ground,ray,sun,night)=daylight;
             bool top=upper || !s.TwoStorey;
-            float overhead=!top ? 0 : !b.StandingRoof ? 1 : s.HasTerrace ? .05f : s.Damaged ? .34f : 0;
+            float overhead=!top ? 0 : !b.StandingRoof ? 1 : s.Tower ? 0 : s.HasTerrace ? .05f : s.Damaged ? .34f : 0;
             float transmission=1-.32f*s.Fortification;
             float deck=game.Map.Natural(s.Center)+s.Floor+(upper ? Structure.Upstairs : 0);
             var light=new SphericalHarmonicsL2();
@@ -335,7 +335,15 @@ namespace Siltline
                 light.AddDirectionalLight(direction,diffuse+sun*(.16f*beam),weight);
                 windows+=weight*(1-.8f*cover);
             }
-            if (s.Damaged)
+            for (int i=0;i<s.FractureCount;i++)
+            {
+                var hit=s.Fracture(i);
+                if (!hit.Opened || !hit.Opening(s).Contains(hit.Point.Ground().World(deck-s.Foundation+1.38f))) continue;
+                var normal=hit.Normal;
+                light.AddDirectionalLight((s.ToWorld(normal)-s.Center).World(.36f).normalized,sky,.18f);
+                windows+=.16f;
+            }
+            if (s.Damaged && !s.Tower)
             {
                 var hit=BreakAtWall(s,out _);
                 var gap=b.Body.TransformDirection(hit.normalized.World(.56f)).normalized;
@@ -400,6 +408,268 @@ namespace Siltline
         }
         List<int> landingPart;
 
+        // Subtract the very same six planes as Structure.WallBlocks. Keep the
+        // outside of each plane, passing the remainder on to the next one.
+        // Whole triangles can span a floor, so centroid culling loses intact bays.
+        internal sealed class WallCutter
+        {
+            readonly List<Vector3> points=new(), local=new(), normals=new();
+            readonly List<Vector4> tangents=new();
+            readonly List<Vector2> uv=new();
+            List<int> faces=new(), kept=new();
+
+            internal bool Cut(Mesh source,Matrix4x4 frame,Structure house)
+            {
+                if (!source || !source.isReadable || source.subMeshCount!=1) return false;
+                source.GetVertices(points);
+                source.GetNormals(normals);
+                source.GetTangents(tangents);
+                source.GetUVs(0,uv);
+                source.GetTriangles(faces,0);
+                local.Clear();
+                foreach (var v in points) local.Add(frame.MultiplyPoint3x4(v));
+                bool changed=false;
+                System.Span<int> polygon=stackalloc int[12], inside=stackalloc int[12], outside=stackalloc int[12];
+                for (int w=0;w<house.FractureCount;w++)
+                {
+                    var hit=house.Fracture(w);
+                    if (!hit.Opened) continue;
+                    var opening=hit.Opening(house);
+                    var lo=opening.min;
+                    var hi=opening.max;
+                    kept.Clear();
+                    for (int j=0;j<faces.Count;j+=3)
+                    {
+                        int a=faces[j], b=faces[j+1], c=faces[j+2];
+                        var min=Vector3.Min(local[a],Vector3.Min(local[b],local[c]));
+                        var max=Vector3.Max(local[a],Vector3.Max(local[b],local[c]));
+                        if (max.x<=lo.x || min.x>=hi.x || max.y<=lo.y || min.y>=hi.y || max.z<=lo.z || min.z>=hi.z)
+                        {
+                            kept.Add(a); kept.Add(b); kept.Add(c);
+                            continue;
+                        }
+                        changed=true;
+                        polygon[0]=a; polygon[1]=b; polygon[2]=c;
+                        int count=3;
+                        for (int plane=0;plane<6 && count>=3;plane++)
+                        {
+                            int axis=plane/2, sign=(plane&1)==0 ? 1 : -1;
+                            float edge=sign==1 ? lo[axis] : hi[axis];
+                            int n=0,m=0,prev=polygon[count-1];
+                            float d=(local[prev][axis]-edge)*sign;
+                            for (int k=0;k<count;k++)
+                            {
+                                int next=polygon[k];
+                                float e=(local[next][axis]-edge)*sign;
+                                if (d*e<0)
+                                {
+                                    int split=Interpolate(prev,next,d/(d-e));
+                                    inside[n++]=split;
+                                    outside[m++]=split;
+                                }
+                                if (e>=0) inside[n++]=next;
+                                if (e<=0) outside[m++]=next;
+                                prev=next;
+                                d=e;
+                            }
+                            for (int k=2;k<m;k++)
+                            {
+                                kept.Add(outside[0]); kept.Add(outside[k-1]); kept.Add(outside[k]);
+                            }
+                            inside.Slice(0,n).CopyTo(polygon);
+                            count=n;
+                        }
+                    }
+                    (faces,kept)=(kept,faces);
+                }
+                return changed;
+            }
+
+            int Interpolate(int a,int b,float t)
+            {
+                int i=points.Count;
+                points.Add(Vector3.LerpUnclamped(points[a],points[b],t));
+                local.Add(Vector3.LerpUnclamped(local[a],local[b],t));
+                if (normals.Count!=0) normals.Add(Vector3.LerpUnclamped(normals[a],normals[b],t).normalized);
+                if (tangents.Count!=0) tangents.Add(Vector4.LerpUnclamped(tangents[a],tangents[b],t));
+                if (uv.Count!=0) uv.Add(Vector2.LerpUnclamped(uv[a],uv[b],t));
+                return i;
+            }
+
+            internal int[] Upload(Mesh mesh)
+            {
+                mesh.Clear();
+                if (points.Count>65535) mesh.indexFormat=IndexFormat.UInt32;
+                mesh.SetVertices(points);
+                if (normals.Count!=0) mesh.SetNormals(normals);
+                if (tangents.Count!=0) mesh.SetTangents(tangents);
+                if (uv.Count!=0) mesh.SetUVs(0,uv);
+                mesh.SetTriangles(faces,0);
+                return faces.ToArray();
+            }
+        }
+
+        readonly WallCutter cutter=new();
+
+        sealed partial class Building
+        {
+            FieldView district;
+            int seenHits, openHits, seenRepair, lastShed=-1;
+            bool cutShell;
+            Renderer edges;
+            Mesh edgeMesh;
+            (Mesh lower,Mesh upper,Mesh lowerCopy,Mesh upperCopy,int opened) panes;
+
+            public void ClearFractures()
+            {
+                if (district==null) return;
+                foreach (var part in Broken.Values) district.wallTopology.Remove(part.copy);
+                if (openHits>0)
+                {
+                    if (panes.lower) Glass.GetComponent<MeshFilter>().sharedMesh=panes.lower;
+                    if (panes.upper) UpperGlass.GetComponent<MeshFilter>().sharedMesh=panes.upper;
+                    if (LowerPanes) Object.Destroy(LowerPanes);
+                    if (UpperPanes) Object.Destroy(UpperPanes);
+                    LowerPanes=panes.lowerCopy;
+                    UpperPanes=panes.upperCopy;
+                    Opened=panes.opened;
+                    panes=default;
+                }
+                if (edges) Object.Destroy(edges.gameObject);
+                if (edgeMesh) Object.Destroy(edgeMesh);
+                edges=null;
+                edgeMesh=null;
+                district=null;
+                seenHits=openHits=0;
+                ++WallRevision;
+                LightVersion=-1;
+            }
+
+            public void Fractures(FieldView field)
+            {
+                if (district!=null && seenRepair!=Data.Repaired) Clear();
+                if (Data.Collapsed || Data.FractureCount==0)
+                {
+                    if (district!=null) Clear();
+                    return;
+                }
+                bool exterior=!Inspecting && Cut<.02f && (!Data.Tower || Open<.02f);
+                if (edges) edges.enabled=exterior;
+                if (seenHits==Data.FractureRevision && cutShell==Data.Damaged) return;
+                district=field;
+                seenRepair=Data.Repaired;
+                int opened=0;
+                for (int i=0;i<Data.FractureCount;i++)
+                {
+                    var hit=Data.Fracture(i);
+                    if (hit.Opened) ++opened;
+                    if (hit.Tick>lastShed && field.game.Ticks-hit.Tick<3)
+                        field.effects.Shedding(Data,hit);
+                }
+                lastShed=field.game.Ticks;
+                seenHits=Data.FractureRevision;
+                var kit=field.kit;
+                kit.StartDistrict();
+                kit.Edges(Data,field.game.Map);
+                edgeMesh=kit.EndDistrict("Broken courses",edgeMesh);
+                if (!edges) edges=AttachMesh(Body,edgeMesh,Paint);
+                edges.enabled=exterior;
+                if (opened==openHits && cutShell==Data.Damaged) return;
+                if (openHits==0 && opened>0)
+                {
+                    // OpenWindow makes a writable copy on first use. Keep
+                    // the undamaged panes, including any already fired through.
+                    panes=(Glass ? Glass.GetComponent<MeshFilter>().sharedMesh : null,
+                        UpperGlass ? UpperGlass.GetComponent<MeshFilter>().sharedMesh : null,LowerPanes,UpperPanes,Opened);
+                    LowerPanes=UpperPanes=null;
+                }
+                openHits=opened;
+                cutShell=Data.Damaged;
+                if (opened==0) return;
+
+                var frame=Matrix4x4.Scale(new Vector3(-1,1,1))*Body.worldToLocalMatrix;
+                if (Data.Tower) CutPart(StandingRoof);
+                CutPart(StandingLower);
+                CutPart(StandingUpper);
+                if (!Data.Damaged)
+                {
+                    if (Data.TwoStorey) CutPart(Whole);
+                    foreach (var trim in Trim) CutPart(trim);
+                    CutPart(UpperDetail);
+                    for (int i=0;i<Data.Holders.Length;i++)
+                        if (Data.WindowLost(i)) OpenWindow(i,field.wallVertices,field.paneIndices);
+                }
+                ++WallRevision;
+                LightVersion=-1;
+
+                void CutPart(Renderer renderer)
+                {
+                    if (!renderer || !renderer.TryGetComponent<MeshFilter>(out var filter)) return;
+                    bool present=Broken.TryGetValue(filter,out var part);
+                    var source=present ? part.original : StandingMesh(filter);
+                    if (!field.cutter.Cut(source,frame*filter.transform.localToWorldMatrix,Data)) return;
+                    var mesh=present ? part.copy : new Mesh { name="Breached "+source.name };
+                    field.wallTopology[mesh]=field.cutter.Upload(mesh);
+                    if (filter.sharedMesh==source) filter.sharedMesh=mesh;
+                    bool bend=Data.Damaged && !Data.HasTerrace && renderer==(Data.TwoStorey ? UpperDamaged : ShellDamaged);
+                    Broken[filter]=(source,mesh,bend ? mesh.vertices : null,bend ? new Vector3[mesh.vertexCount] : null);
+                    if (bend) Bend(renderer,BreakAtWall(Data,out _));
+                }
+            }
+        }
+
+        // A tower leaves its own floor plate, not the small freestanding ruin.
+        // Keep the collapsed courses inside the original 1.1 m cover volume.
+        Transform TowerRuin(Building b)
+        {
+            var s=b.Data;
+            var h=s.Half;
+            var filter=b.Rubble.GetComponent<MeshFilter>();
+            var wall=WallFinish(s);
+            var strike=BreakAtWall(s,out var outward);
+            var facing=Quaternion.LookRotation(outward.World(0));
+            kit.StartDistrict();
+            kit.Box(Finish.Crete,0,-.12f,0,2*h.x,.68f,2*h.y);
+            // Pancaked slabs are staggered toward the failed bay. Windows
+            // and beams are still legible at the normal district zoom.
+            for (int row=-1;row<=1;row++)
+            for (int col=-2;col<=2;col++)
+            {
+                float x=col*h.x*.386f,z=row*h.y*.62f;
+                float angle=(row*5+col)*2.4f+s.Id;
+                float lean=Mathf.Sin(angle);
+                float crush=Mathf.Clamp01(1-(new Vector2(x,z)-strike).magnitude/h.magnitude);
+                for (int layer=0;layer<3;layer++)
+                {
+                    float y=.26f+layer*(.225f-crush*.046f);
+                    kit.Box(layer==1 ? wall : Finish.Crete,x+layer*.08f*lean,y,z+layer*.06f,
+                        h.x*.34f,.19f,h.y*.55f,Quaternion.Euler(lean*4,angle*3,layer*2*Mathf.Cos(angle)));
+                }
+                float span=1.18f+.2f*lean;
+                var frame=Quaternion.Euler(0,angle*19,0);
+                for (int sign=-1;sign<=1;sign+=2)
+                {
+                    var offset=frame*new Vector3(sign*span*.5f,0,0);
+                    kit.Box(Finish.Trim,x+offset.x,.88f,z+offset.z,.095f,.11f,.98f,frame);
+                    offset=frame*new Vector3(0,0,sign*.45f);
+                    kit.Box(Finish.Trim,x+offset.x,.88f,z+offset.z,span,.11f,.09f,frame);
+                }
+                kit.Box(Finish.Rust,x,.97f,z,span*1.48f,.09f,.13f,frame*Quaternion.Euler(0,34,0));
+            }
+            for (int i=0;i<12;i++)
+            {
+                var p=strike-outward*(.42f+i*.21f)+Vector2.Perpendicular(outward)*Mathf.Sin(i*1.82f);
+                p=Vector2.Max(-h+Vector2.one,Vector2.Min(p,h-Vector2.one));
+                kit.Box(i%2==0 ? wall : Finish.Crete,p.x,.84f,p.y,1.4f-i*.07f,.21f,.38f,
+                    facing*Quaternion.Euler(12,i*39,6));
+            }
+            var mesh=kit.EndDistrict("Fallen apartment floors");
+            districtMeshes.Add((filter.sharedMesh,-1000-s.Id),mesh);
+            filter.sharedMesh=mesh;
+            b.Rubble.enabled=true;
+            return b.Rubble.transform;
+        }
+
         // BreakOrigin may be inside or outside the shell. Resolve the closest
         // face once in Unity's mirrored building coordinates for both roof and spill.
         static Vector2 BreakAtWall(Structure house,out Vector2 outward)
@@ -417,7 +687,7 @@ namespace Siltline
         {
             "brick" or "Barn" => Finish.Brick, "timber" or "Mill" => Finish.Timber,
             "log" => Finish.Log, "cargo" or "Hangar" => Finish.Cargo,
-            "cream" => Finish.Cream, _ => Finish.Plaster
+            "cream" => Finish.Cream, "crete" => Finish.Crete, _ => Finish.Plaster
         };
 
         internal sealed partial class ConstructionKit
@@ -440,6 +710,72 @@ namespace Siltline
                 var mesh=Part(name,false);
                 mesh.SetTriangles(indices,0);
                 return mesh;
+            }
+
+            internal void Edges(Structure house,Battlefield map)
+            {
+                var stone=WallFinish(house);
+                bool wood=stone is Finish.Timber or Finish.Log;
+                for (int i=0;i<house.FractureCount;i++)
+                {
+                    var hit=house.Fracture(i);
+                    var normal=hit.Normal;
+                    normal.x=-normal.x;
+                    var tangent=Vector2.Perpendicular(normal);
+                    var turn=Quaternion.LookRotation(normal.World(0));
+                    var p=hit.Opened ? hit.Opening(house).center : hit.Point;
+                    p.x=-p.x;
+                    bool standing=house.StandingFace(hit);
+                    if (standing && house.Tower && hit.Point.y>house.Plan.top && hit.Opened)
+                    {
+                        // Above the garrison the survey is solid behind the
+                        // exposed bay. Close the recess at its actual back face.
+                        var back=p-normal.World(0)*.56f;
+                        Box(Finish.Vent,back.x,back.y,back.z,1.44f,1.48f,.08f,turn);
+                        for (int sign=-1;sign<=1;sign+=2)
+                        {
+                            var edge=p-normal.World(0)*.26f;
+                            var side=edge+tangent.World(0)*(sign*.76f);
+                            Box(Finish.Crete,side.x,side.y,side.z,.08f,1.48f,.52f,turn);
+                            Box(Finish.Crete,edge.x,edge.y+sign*.78f,edge.z,1.44f,.08f,.52f,turn);
+                        }
+                    }
+                    float size=hit.Opened ? 1 : Mathf.Clamp01(hit.Wear*6);
+                    int count=!standing ? 0 : hit.Opened ? 24 : 8;
+                    for (int j=0;j<count;j++)
+                    {
+                        float phase=j*2.4f+house.Id+i;
+                        float a=(j%6-2.5f)*.24f, depth=.19f+.055f*Mathf.Sin(phase);
+                        float sign=(j/6&1)==0 ? -1 : 1;
+                        bool upright=j>=12;
+                        var axis=hit.Opened ? (upright ? tangent*sign*.77f : tangent*a) :
+                            tangent*(Mathf.Cos(phase)*size*.46f);
+                        float lift=hit.Opened ? (upright ? a : sign*.8f) : Mathf.Sin(phase)*size*.46f;
+                        var v=p+axis.World(lift)-normal.World(0)*(hit.Opened ? .084f : 0);
+                        var tile=j%5==0 ? stone : wood ? Finish.Bark : j%3==0 ? Finish.Brick : Finish.Crete;
+                        Box(tile,v.x,v.y,v.z,upright ? .13f : .24f,upright ? .24f : .15f,hit.Opened ? depth : .048f,
+                            turn*Quaternion.Euler(7*Mathf.Sin(phase),0,17*Mathf.Cos(phase)));
+                    }
+                    // Fragments stop short of the walkable doorstep and keep
+                    // their own terrain height when opposite walls sit on a slope.
+                    for (int j=0;j<(hit.Opened ? 13 : 4);j++)
+                    {
+                        float phase=i+j*2.4f;
+                        var foot=p.Ground();
+                        if (house.Tower && hit.Point.y>house.Plan.top)
+                        {
+                            if (normal.x!=0) foot.x=normal.x*house.Half.x;
+                            else foot.y=normal.y*house.Half.y;
+                        }
+                        var q=foot+tangent*(Mathf.Sin(phase)*.82f)+normal*(.22f+.084f*j);
+                        if (q.y<-house.Half.y+.4f && Mathf.Abs(q.x)<house.DoorHalfWidth+.66f) continue;
+                        var world=house.ToWorld(new Vector2(-q.x,q.y));
+                        float y=map.Elevation(world)-house.Foundation;
+                        float w=.12f+size*(.34f-.022f*j);
+                        Box(j%3==0 ? stone : wood ? Finish.Plank : Finish.Crete,q.x,y+.13f*w,q.y,
+                            w,.45f*w,.7f*w,Quaternion.Euler(18,phase*41,13));
+                    }
+                }
             }
 
             // Keep one rubble draw. First the strike sheds pieces of its own

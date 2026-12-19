@@ -72,7 +72,7 @@ namespace Siltline
                 _ when play.OuterStreets=>"Right-click to spread along the outer streets.",
                 _ when play.HasInfantry && !play.HasCombatInfantry=>
                     "Support can defend or contest. Send a combat squad to capture.",
-                BattleMode.Breakthrough=>Game.Viewer==1 ? "Hold one block to open a route to East Gate." :
+                BattleMode.Breakthrough=>Game.Viewer==1 ? Join("Hold one block to open a route to ",Game.EastGate.Name,".") :
                     "Contest Alder’s block here to cut this route.",
                 _ when play.VehiclesOnly=>"Dismount infantry to take blocks.",
                 _ when play.First is Group first && first.Stats.Human && !Profile.Indirect(first.Role)=>

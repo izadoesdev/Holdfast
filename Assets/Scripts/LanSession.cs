@@ -550,7 +550,7 @@ namespace Siltline
                 count,ai,ReadFaction(),ReadFaction(),ReadFaction());
             Check((uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
                 minutes>=5 && minutes<=MatchRules.MaxMinutes && supplies>=100 && supplies<=MatchRules.MaxSupplies && rules.TownTarget==target);
-            // Validate the legacy district byte before resolving the sole playable map.
+            // Older saved district IDs still resolve to Red Salt.
             return (Vale.Normalize(map),rules);
         }
 

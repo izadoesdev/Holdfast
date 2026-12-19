@@ -76,7 +76,20 @@ namespace Siltline
 
         string ChartTitle => play.SelectedPerson>=0?"LOCAL VIEW":Upper(Game.Map.Layout.Name);
 
-        static readonly Rect SurveyArt=new(1040,640,640,512);
+        District? boundDistrict;
+        void BindDistrict(District id)
+        {
+            if (id==boundDistrict) return;
+            printMaterial.SetTexture("_District",Resources.Load<Texture2D>(Vale.SurveyPath(id)+"District"));
+            boundDistrict=id;
+        }
+
+        // Previews show the survey without carrying fog from the match behind the menu.
+        void PreviewSurvey(Rect box,Color32 tint,District id)
+        {
+            BindDistrict(id);
+            Paint(box,tint,new Rect(-6*sheetWidth,0,sheetWidth,SheetHeight));
+        }
 
         // The -4 and -2 UV bands share the same north-up crop for terrain, sight and control.
         Rect DistrictSource(int band)
@@ -86,7 +99,11 @@ namespace Siltline
                 window.width/Game.Map.Width*sheetWidth,window.height/Game.Map.Height*SheetHeight);
         }
 
-        void DistrictTerrain(Rect box) => Paint(box,white,DistrictSource(-4));
+        void DistrictTerrain(Rect box)
+        {
+            BindDistrict(Game.Map.Layout.Id);
+            Paint(box,white,DistrictSource(-4));
+        }
 
         Rect mapInset;
         Vector2 InspectionPoint => chart.Contains(mouse) ? ToMap(play.Pointer) :
@@ -95,6 +112,7 @@ namespace Siltline
         // Both locators use the full survey, even when the main map is cropped.
         Rect Locator(Rect inset,Rect window)
         {
+            BindDistrict(Game.Map.Layout.Id);
             Paint(inset,white,new Rect(-4*sheetWidth,0,sheetWidth,SheetHeight));
             Paint(inset,Fade(ink,.26f));
             float scale=inset.width/Game.Map.Width;

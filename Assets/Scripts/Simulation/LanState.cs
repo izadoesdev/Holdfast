@@ -87,7 +87,15 @@ namespace Siltline
                 }
             }
             if (tick<glanceUntil) h.Add(glanceUntil);
-            if (relief>=0) { h.Add(relief); h.Add(reliefOrder); }
+            if (relief>=0) { h.Add(relief); h.Add(reliefOrder); h.Add(changingSill); }
+            if (Inside)
+            {
+                h.Add(nextResponse); h.Add(nextWatch);
+                if (tick<sillUntil) h.Add(sillUntil);
+                if (tick<shiftAfter) h.Add(shiftAfter);
+                if (tick<warnedUntil) { h.Add(warnedUntil); h.Add(warning); }
+                if (tick-LastImpact<=37) h.Add(LastImpact);
+            }
             if (tick<alarmUntil)
             {
                 h.Add(alarmUntil); h.Add(pressureUntil); h.Add(bearingUntil); h.Add(danger);
@@ -193,6 +201,12 @@ namespace Siltline
                 h.Add(b.Id); h.Add(b.BuiltBy); h.Add(b.Side); h.Add(b.Inside); h.Add(b.Fortification);
                 if (b.BuiltBy!=0) { h.Add(b.Center); h.Add(b.Yaw); }
                 h.Add(b.Integrity); h.Add(b.PendingDamage); h.Add(b.BreakOrigin); h.Add(b.DoorFreeAt);
+                h.Add(b.FractureCount);
+                for (int i=0;i<b.FractureCount;i++)
+                {
+                    var scar=b.Fracture(i);
+                    h.Add(scar.Point); h.Add((int)scar.Face); h.Add(scar.Wear); h.Add(scar.Opened);
+                }
                 // Rounding can hide a change of floor plan or which side of a doorway broke.
                 h.Add(b.Stage);
                 if (b.HasFixedGun) { h.Add(b.Model=="Bunker"); h.Add(b.GunReadyAt); h.Add(b.GunBurst); h.Add(b.GunBelt); }

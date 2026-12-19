@@ -204,6 +204,7 @@ namespace Siltline.Editor
         static void Replace() => ReplacementChecks.Run();
         static void Decisions() => DecisionChecks.Run();
         static string RedSalt(Vale vale) => TownChecks.District(vale);
+        static string Foundry() => TownChecks.City(Vale.Load(District.Foundry));
         static string SurveyIsolation()
         {
             var clock=System.Diagnostics.Stopwatch.StartNew();
@@ -220,8 +221,12 @@ namespace Siltline.Editor
                     map.Size.Width==1280 && map.Size.Height==1024 && Town.District(map).Length==5,
                     "Legacy, invalid and default selections must load Red Salt");
             foreach (District id in Enum.GetValues(typeof(District)))
-                Require(Vale.Normalize(id)==District.RedSalt && Vale.Title(id)==original.Name &&
+                if (id!=District.Foundry) Require(Vale.Normalize(id)==District.RedSalt && Vale.Title(id)==original.Name &&
                     new FieldSize(id).Center==original.Size.Center,"stale district selection: "+id);
+            var city=Vale.Load(District.Foundry);
+            var desert=Vale.Load(District.RedSalt);
+            Require(city.Id==District.Foundry && city.home!=original.home && !city.levels.SequenceEqual(original.levels)
+                && desert.Id==District.RedSalt && desert.levels.SequenceEqual(original.levels),"Survey switch reused the wrong terrain");
             Require(next.levels[0]==original.levels[0] && next.levels[0]!=changed.levels[0] &&
                     next.props[0].x==original.props[0].x && next.props[0].x!=changed.props[0].x,
                 "Terrain edits leaked between checks");
@@ -390,6 +395,7 @@ namespace Siltline.Editor
             Modes(vale);
             Towns(vale);
             RedSalt(vale);
+            Foundry();
             Difficulties(vale);
             string edges=Edges(vale);
             string formation=Formation(vale);
@@ -2473,7 +2479,26 @@ namespace Siltline.Editor
                     right=Mathf.Max(right,angle);
                 }
             }
-            Require(changed>0 && left< -15 && right>15,"no change of watch or visual sweep");
+            Require(changed==0 && left< -15 && right>15,"left a covered approach or stopped looking out");
+            // A hard impact interrupts an exposed guard even before steady pressure pins them.
+            var sentry=squad.People.First(p=>house.HasSill(p.Post));
+            var attack=house.Window(sentry.Post)+house.Facing(sentry.Post)*30;
+            int struck=sentry.Post;
+            sentry.Suppress(attack,.42f,tick);
+            sentry.Cover(tick);
+            Require(sentry.Ducked && !sentry.Exposed && !sentry.Pinned && sentry.Post==struck,
+                "near miss did not put the sentry below the sill");
+            for (int i=0;i<120;i++)
+            {
+                ++tick;
+                foreach (var p in squad.People)
+                {
+                    p.Step(map,tick);
+                    p.Cover(tick);
+                    Require(p.Target==null && !p.HasNews(tick) && house.Holders[p.Post]==p,
+                        "warning revealed a target or dropped the window claim");
+                }
+            }
         }
 
         static string Movement(Vale vale)

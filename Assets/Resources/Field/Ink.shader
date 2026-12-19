@@ -39,6 +39,8 @@ Shader "Siltline/Ink"
             }
             half4 Frag(Print i):SV_Target
             {
+                if (i.uv.x<-4.5)
+                    return half4(SAMPLE_TEXTURE2D(_District,sampler_District,i.uv+float2(6,0)).rgb,1)*i.tint;
                 if (i.uv.x<-2.5)
                 {
                     float2 uv=i.uv+float2(4,0);

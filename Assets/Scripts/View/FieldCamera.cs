@@ -117,8 +117,10 @@ namespace Siltline
             (groundBottom,groundTop) = GroundRange(map);
             this.side = side > 0 ? 1 : -1;
             home = Skirmish.Home(map.Layout,side);
-            var hall=map.Structures.Find(s=>s.Model=="GrandBazaar")?.Center ?? map.Size.Center;
-            marketHall=hall.World(map.Natural(hall)+2.4f);
+            bool urban=map.Layout.Id==District.Foundry;
+            var hall=map.Structures.Find(s=>urban ? s.Tower && (s.Center-map.Size.Center).sqrMagnitude<65*65 :
+                s.Model=="GrandBazaar")?.Center ?? map.Size.Center;
+            marketHall=hall.World(map.Natural(hall)+(urban ? 11 : 2.4f));
             current = this;
             if (!hooked)
             {
@@ -339,8 +341,8 @@ namespace Siltline
         {
             float drift = Mathf.Sin(time*.095f);
             var rotation = Quaternion.Euler(30+2*drift,28+10*drift,0);
-            Lens.orthographicSize = 13+1.2f*Mathf.Sin(time*.12f);
-            // Keep the dome and the awnings beside the menu at any window width.
+            Lens.orthographicSize = (map.Layout.Id==District.Foundry ? 24 : 13)+1.2f*Mathf.Sin(time*.12f);
+            // Keep the district landmark beside the menu at any window width.
             var target = marketHall-rotation*Vector3.right*(Lens.orthographicSize*Lens.aspect*.34f);
             Lens.transform.SetPositionAndRotation(target-rotation*Vector3.forward*75,rotation);
             RenderSettings.fogColor = new Color(.85f,.77f,.61f);

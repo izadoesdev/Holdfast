@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from district import Building, Damage, INTACT, ORIGIN, Shell, box
 from interior import GROUND, STAIRS, UPPER, landing_rail, solid, stairs
 from mesh import RESOURCES
+import apartments
 import exchange
 import highstreet
 import industry
@@ -12,7 +13,7 @@ import landmarks
 import parish
 
 DESIGNS = {"highstreet": highstreet, "industry": industry, "parish": parish, "exchange": exchange,
-           "bazaar": landmarks}
+           "bazaar": landmarks, "apartments": apartments}
 
 # Gables, barrel vaults and the two pedimented hips drain to the sides.
 # Gutter centres measured down and out from the wall head, in metres.
@@ -96,7 +97,7 @@ def street_building(p, data):
         shell.storey=(top,UPPER,p.top)
         shell.upper_trim=lambda part,state: design.upper(part,p,state is not INTACT)
     shell.door("front",0,2*p.door,2.7 if p.sliding else 1.96)
-    if not p.terrace and p.family!="bazaar":  # flat roofs drain through the parapets
+    if not p.terrace and design not in (landmarks, apartments):  # flat roofs drain through the parapets
         if p.name in SIDE_EAVES:
             drop, reach = SIDE_EAVES[p.name]
             shell.eaves = [(side, p.top-drop, reach, z) for side in ("left","right")]
@@ -132,8 +133,7 @@ def street_building(p, data):
         if p.terrace:
             terrace(part,p,damaged)
         design.roof(part,p,damaged)
-        if not damaged:
-            m.shell["intact"].extend(getattr(part,"partitions",()))
+        m.shell["damaged" if damaged else "intact"].extend(getattr(part,"partitions",()))
 
     damage=Damage(
         blasts=[("front",-p.front,.86,.92,.68),("right",.16,1.18,1.05,.86),

@@ -241,6 +241,7 @@ namespace Siltline
                     yield return Until(Ready,"all seated and ready");
                     int revision=lan.Revision;
                     field.Act(Action.LanSettings);
+                    field.Act(Action.District,(int)District.Foundry);
                     field.Act(Action.ChooseFaction,(int)Faction.Frontier);
                     field.Act(Action.ChangeMode,(int)mode);
                     field.Act(Action.Duration,minutes);
@@ -279,7 +280,7 @@ namespace Siltline
                 Verify(match.Of(1).Faction==Faction.Frontier && match.Of(-1).Faction==Faction.Union,"factions lost in transit");
                 foreach (var unit in match.OwnGroups) Verify(unit.Side==lan.LocalSide,"another side in own groups");
                 Verify(match.Rules.Mode==mode && match.Rules.Minutes==minutes && match.Rules.Equals(lan.Rules) &&
-                    match.Map.Layout.Id==District.RedSalt && lan.Map==match.Map.Layout.Id,"settings differed");
+                    match.Map.Layout.Id==District.Foundry && lan.Map==match.Map.Layout.Id,"settings differed");
                 Verify(!lan.Paused,"LAN inherited a local starting pause");
                 if (host) field.Act(Action.Speed,4);
                 else if (players!=4) Capture("Seat"+seat+"Field");

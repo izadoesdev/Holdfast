@@ -557,6 +557,7 @@ namespace Siltline
         internal int ThreatenedKey=-1, ThreatUntil;
         internal const int ThreatMemory=180;
         internal Weapon ImpactWeapon;
+        const int PressureMemory=66;
         internal int FlinchTick = -1000, LastImpact = -1000, StartleTick = -1000;
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
@@ -995,6 +996,12 @@ namespace Siltline
             if (!AtPost || !Building.HasPort(Post)) { Ducked=Exposed=false; return; }
             bool pressed=Strain>=.3f, alert=tick<alarmUntil || pressed;
             bool firing=tick<FireUntil || tick<ThrowUntil;
+            if (!firing && tick<sillUntil && Building.HasSill(Post))
+            {
+                Ducked=true;
+                Exposed=false;
+                return;
+            }
             // Reload below a real sill, then take a fresh look before settling the next shot.
             bool reload=Launcher && FireUntil>0 && !firing && tick<NextRound && Building.HasSill(Post);
             if (reload && tick+KneelTicks<NextRound)
@@ -1196,7 +1203,11 @@ namespace Siltline
             // Stay braced through a burst. Only a lull rearms the startle.
             if (amount>.056f+.005f*(Key&7))
             {
-                if (tick-LastImpact>22+(Key&15)) FlinchTick=tick;
+                if (tick-LastImpact>22+(Key&15))
+                {
+                    FlinchTick=tick;
+                    if (Inside) SillHit(from,tick);
+                }
                 LastImpact=tick;
             }
             Strain=Mathf.Clamp01(Strain+amount*(Sheltered ? .38f : Stance==Stance.Prone ? .74f : 1));
@@ -1206,7 +1217,7 @@ namespace Siltline
             if (tick>=bearingUntil || amount>.01f && tick>=pressureUntil) danger=from;
             if ((from-danger).sqrMagnitude<=.16f*(danger-Position).sqrMagnitude)
                 bearingUntil=tick+ContactInterval;
-            alarmUntil=tick+66;
+            alarmUntil=tick+PressureMemory;
             if (amount>.01f)
             {
                 if (tick>=pressureUntil)
@@ -2449,7 +2460,7 @@ namespace Siltline
                     Weapon.Autocannon => .015f,
                     _ => .0002f
                 };
-                Damage(wall,damage,at);
+                Damage(wall,damage,impact);
             }
             if (hit && enemy.Mobile && !enemy.Team.Isolated &&
                 !(shot.Weapon==Weapon.MountedGun && Profile.Armored(enemy.Team.Role)))
@@ -2683,7 +2694,7 @@ namespace Siltline
         internal void Blast(Grenade round,Structure building)
         {
             var at=round.Landing.Ground();
-            Damage(building,.02f,at);
+            Damage(building,.02f,round.Landing);
             if (building==null) DamageFreight(at);
             Explode(BlastCharge.Grenade,round.Landing,building);
         }

@@ -1040,7 +1040,7 @@ namespace Siltline
                 bool intercept=!defend && g.Id%2==1;
                 if (intercept ? (g.Position-road).sqrMagnitude<=16*16 : wells.Contains(g.Position)) continue;
                 var goal=intercept ? road : wells.Center+Vector2.right*(g.Id%2==0 ? 9 : -9);
-                string task=intercept ? "Cut the road to Alder" : defend ? "Guard West Wells" : "Take West Wells";
+                string task=intercept ? "Cut the road to Alder" : (defend ? "Guard " : "Take ")+wells.Name;
                 Task(g,new Direction(g.Id,goal,task),tick,200);
             }
             if (current<0 && assault.Count>0) current=Open(Approach.Contest,wells.Center,home);
@@ -1060,7 +1060,7 @@ namespace Siltline
                 if (tick-trip.tick<100) return;
                 if (SameGoal(trip.point,center+offset)) offset=Vector2.Perpendicular(offset);
             }
-            QueueTask(driver,new Direction(driver.Id,center+offset,returning ? "Evacuate to Alder" : "Collect at West Wells"),tick);
+            QueueTask(driver,new Direction(driver.Id,center+offset,returning ? "Evacuate to Alder" : "Collect at "+wells.Name),tick);
         }
     }
 }

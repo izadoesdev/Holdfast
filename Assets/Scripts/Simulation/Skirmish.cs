@@ -78,7 +78,7 @@ namespace Siltline
         readonly Radio[] radios;
         readonly Commander[] extraPlanners;
 
-        // The four clear aprons reserved by the Red Salt survey.
+        // The four clear aprons reserved by each district survey.
         internal static Vector2 Home(Vale layout,int side) => side switch
         {
             1=>layout.home, -1=>layout.Size.Mirror(layout.home),
@@ -179,7 +179,9 @@ namespace Siltline
                 }
                 else
                 {
-                    DeployOpening(Role.Line);
+                    var approach=ForwardObjective(f.Side);
+                    DeployOpening(Role.Line,approach==null ? null :
+                        approach.Center+(f.Yard-approach.Center).normalized*105);
                     DeployOpening(Role.Line);
                     DeployOpening(Role.Hauler);
                 }
@@ -192,7 +194,7 @@ namespace Siltline
             {
                 var desk=Desk(f.Side);
                 if (rules.Towns) desk.LogAt(0,Town.CaptureRule);
-                else desk.LogAt(0,rules.ObjectiveFor(f.Side));
+                else desk.LogAt(0,rules.ObjectiveFor(f.Side,layout));
             }
         }
 
@@ -1024,6 +1026,13 @@ namespace Siltline
             {
                 Real(b.Integrity); Real(b.PendingDamage); Mix(b.Inside); Mix(b.Fortification);
                 Real(b.BreakOrigin.x); Real(b.BreakOrigin.y);
+                Mix(b.FractureCount);
+                for (int i=0;i<b.FractureCount;i++)
+                {
+                    var scar=b.Fracture(i);
+                    Real(scar.Point.x); Real(scar.Point.y); Real(scar.Point.z);
+                    Mix((int)scar.Face); Real(scar.Wear); Mix(scar.Opened ? 1 : 0);
+                }
                 if (b.HasFixedGun)
                 {
                     Mix(b.GunReadyAt); Mix(b.GunBurst);
@@ -1094,6 +1103,10 @@ namespace Siltline
         internal StepSample WalkingSample;
 #endif
 
+        // Each Foundry corner starts with one patrol just outside its nearest district.
+        internal Town ForwardObjective(int side) => Rules.Towns && Map.Layout.Id==District.Foundry
+            ? towns[side switch { 1=>0, -1=>4, 2=>1, _=>3 }] : null;
+
         internal Town Wells => towns[0];
         internal Town EastGate => towns[towns.Length-1];
         internal bool IsGate(Town town) => Rules.Mode==BattleMode.Breakthrough && town==EastGate;
@@ -1127,7 +1140,7 @@ namespace Siltline
             }
             if (previous!=AcrossGate)
                 foreach (var force in sides)
-                    Desk(force.Side).LogAt(Ticks,$"East Gate / {AcrossGate} of 2 squads across",true,EastGate.Center);
+                    Desk(force.Side).LogAt(Ticks,$"{EastGate.Name} / {AcrossGate} of 2 squads across",true,EastGate.Center);
             if (AcrossGate>=2 && RouteOpen) return Ending.ThornTaken;
             return Ticks>=Rules.Deadline ? Ending.Expired : Ending.None;
         }

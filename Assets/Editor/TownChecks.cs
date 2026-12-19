@@ -37,6 +37,40 @@ namespace Siltline.Editor
             return routes;
         }
 
+        internal static string City(Vale layout)
+        {
+            var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
+            Require(game.Towns.Count==5 && game.Towns[2].Name=="Union Square","wrong city objectives");
+            Opening(game);
+            int tall=0,courts=0;
+            foreach (var b in game.Structures)
+            {
+                if (!b.Tower) continue;
+                if (b.Model=="Slab") ++tall;
+                if (b.Model=="CourtTower") ++courts;
+                Require(b.Height>20 && b.RoofRemains && b.Holders.Length>0 &&
+                    game.Map.Routes.Reachable(game.Sections(1)[0].Position,b.Door,Travel.Foot),
+                    $"apartment inaccessible at {b.Center}, door {b.Door}");
+            }
+            Require(tall>0 && courts>0,"missing residential skyline");
+            foreach (var army in game.Armies)
+            {
+                var section=game.Sections(army.Side)[0];
+                var town=game.ForwardObjective(army.Side);
+                Require(!town.Contains(section.Position) && Vector2.Distance(section.Position,town.Center)<
+                    Vector2.Distance(army.Yard,town.Center),"patrol did not start on the approach to "+town.Name);
+            }
+            var first=game.Wells;
+            Require(game.Move(game.Groups[0],first.BlockCenter(3)),"no opening order");
+            for (int i=0;i<120*Production.TicksPerSecond && first.Held(1)==0;i++) game.Tick();
+            Require(first.Held(1)>0,"patrol failed to secure South Works");
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.TownControl,teamCount:4)));
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3)));
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.Holdout,alderFaction:Faction.FreeTowns)));
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.Breakthrough,alderFaction:Faction.Frontier)));
+            return $"{tall} slabs, {courts} courts, first block at {game.Ticks/20f:F1}s";
+        }
+
         static void Opening(Skirmish game)
         {
             game.CheckOpeningRoster();
@@ -56,7 +90,7 @@ namespace Siltline.Editor
                 }
                 // The entire aimed pattern must fall short of Salt Market from
                 // every protected start, even with a different faction in that seat.
-                if (game.Rules.Towns)
+                if (game.Rules.Towns && map.Layout.Id==Siltline.District.RedSalt)
                 {
                     var home=f.Sites[0];
                     float gap=float.PositiveInfinity;

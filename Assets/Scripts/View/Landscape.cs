@@ -233,6 +233,14 @@ namespace Siltline
             parent = root;
             paint = company;
             turf = new Material(Resources.Load<Material>("Field/Meadow"));
+            if (map.Layout.Id==District.Foundry)
+            {
+                string path=Vale.SurveyPath(map.Layout.Id);
+                turf.SetFloat("_Urban",1);
+                turf.SetTexture("_BaseMap",Resources.Load<Texture2D>(path+"Ground"));
+                turf.SetTexture("_Cover",Resources.Load<Texture2D>(path+"Cover"));
+                turf.SetTexture("_Canopy",Resources.Load<Texture2D>(path+"Canopy"));
+            }
             turf.SetVector("_CutBlend",cutBlend);
             if (map.Layout.SurveyClearedTrees!=null)
             {

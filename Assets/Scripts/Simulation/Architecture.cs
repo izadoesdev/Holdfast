@@ -8,7 +8,7 @@ namespace Siltline
     [Serializable]
     internal sealed class BuildingPlan
     {
-        public string name = null, label = null, lot = null, wall = null;
+        public string name = null, label = null, lot = null, wall = null, family = null;
         public float x = 0, z = 0, top = 0, height = 0, display = 0;
         public bool upper = false, terrace = false, sliding = false;
         public Vector2 flue = default;

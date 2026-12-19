@@ -131,7 +131,7 @@ namespace Siltline
             Step.Build => "Press T and drag near your base. Release on green.",
             Step.Reports => "Press L to open Radio.",
             Step.Capture => Towns ? Town.CaptureRule :
-                play.Game.Rules.Objective,
+                play.Game.Rules.ObjectiveFor(play.Game.Viewer,play.Game.Map.Layout),
             _ => null
         };
 

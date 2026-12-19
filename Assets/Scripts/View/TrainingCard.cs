@@ -5,7 +5,7 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
-        internal string OpeningTip => FirstOrder(Game.Rules);
+        internal string OpeningTip => FirstOrder(Game.Rules,Game.Map.Layout);
 
         internal bool ShowsTraining => !play.Minimal && !play.Modal && !play.Away && !play.InAir && play.House==null && !SupplyOpen;
 
@@ -80,7 +80,7 @@ namespace Siltline
             {
                 case Lesson.Look:
                     return (training.Panned ? "Scroll over the field or press + / −." :
-                        training.Zoomed ? "Hold W, A, S or D to pan." : "Pan and zoom over Red Salt.",
+                        training.Zoomed ? "Hold W, A, S or D to pan." : Join("Pan and zoom over ",Game.Map.Layout.Name,"."),
                         play.Paused ? "Give orders now. Space restarts the clock." : "Pause at any time to plan your orders.",
                         clock,Action.Pause,0);
                 case Lesson.Recruit:
@@ -138,7 +138,7 @@ namespace Siltline
 
             if (take && Game.Rules.Deadline>0)
                 return (MissionOrder(),Game.Rules.Mode==BattleMode.Holdout ? "Return the loaded truck to Alder." :
-                    "Hold a block in Quarry, Salt Market or Kilns.","View objective",Action.Training,Training.ViewObjective);
+                    Join("Hold a block in ",Town.RouteNames(Game.Map.Layout),"."),"View objective",Action.Training,Training.ViewObjective);
 
             if (Game.Rules.Towns && lesson!=Lesson.Select)
             {
@@ -268,7 +268,7 @@ namespace Siltline
             bool done=training.Current==training.Count;
             float x=box.x,y=box.y;
             string summary=!training.Available ? Training.SoloOnly : play.AtTitle ?
-                "Start Town Control on Red Salt against an Easy rival." : "Train in this battle under its current rules.";
+                Join("Start Town Control on ",play.SelectedLayout.Name," against an Easy rival.") : "Train in this battle under its current rules.";
             Text(summary,x,y+15,20,paper,Type.Heavy,max:box.width-190);
             Code(Join(Pair(training.Completed,training.Count),"   STEPS"),box.xMax,y+15,amber,15,Align.Right);
 

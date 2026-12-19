@@ -20,7 +20,17 @@ namespace Siltline
             ("Kilns",new(885,230)), ("East Gate",new(996,758))
         };
 
-        internal static (string name,Vector2 point)[] District(Vale layout) => RedSalt;
+        static readonly (string name,Vector2 point)[] Foundry =
+        {
+            ("South Works",new(370,300)), ("North Park",new(435,694)), ("Union Square",new(640,512)),
+            ("Rail Yard",new(845,330)), ("Heights",new(910,724))
+        };
+
+        internal static (string name,Vector2 point)[] District(Vale layout) =>
+            layout?.Id==Siltline.District.Foundry ? Foundry : RedSalt;
+
+        internal static string RouteNames(Vale layout) => layout.Id==Siltline.District.Foundry ?
+            "North Park, Union Square or Rail Yard" : "Quarry, Salt Market or Kilns";
 
         public readonly string Name;
         public readonly Vector2 Center;

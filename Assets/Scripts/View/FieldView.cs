@@ -186,7 +186,7 @@ namespace Siltline
         // is cut away while the player looks at the ground floor. Rooms (partitions,
         // stairs, furniture) come in three furnishings; each building keeps one, and
         // draws it only with the roof lifted or the camera close.
-        sealed class Building
+        sealed partial class Building
         {
             public Structure Data;
             public bool OpenNest;
@@ -318,7 +318,7 @@ namespace Siltline
                     if (!Data.CanAdapt) Bend(Whole,hit);
                     else if (!Data.HasTerrace)
                     {
-                        Bend(StandingRoof,hit);
+                        if (!Data.Tower) Bend(StandingRoof,hit);
                         if (Data.Damaged) Bend(Data.TwoStorey ? UpperDamaged : ShellDamaged,hit);
                     }
                 }
@@ -362,6 +362,7 @@ namespace Siltline
 
             public void Clear()
             {
+                ClearFractures();
                 LowerWall=UpperWall=null;
                 foreach (var pair in Broken)
                 {
@@ -1144,7 +1145,7 @@ namespace Siltline
                     }
                 }
                 if (onPlane<3) continue;
-                var wallIndices=wallTopology[original];
+                var wallIndices=wallTopology.TryGetValue(mesh,out var cut) ? cut : wallTopology[original];
                 wallEdges.Clear();
                 bool supported=false;
                 for (int i=0;i<wallIndices.Length;i+=3)
@@ -1184,7 +1185,7 @@ namespace Siltline
         {
             var b=buildings[id];
             // Roof-only movement leaves the backing for wall marks unchanged.
-            int shape=b.Data.Collapsed ? -1 : !b.Data.Damaged ? 0 : 1+b.WallRevision;
+            int shape=b.Data.Collapsed ? -1 : b.WallRevision+(b.Data.Damaged ? 1 : 0);
             return (shape,b.Inspecting || b.Cut>.02f);
         }
 
@@ -1286,6 +1287,7 @@ namespace Siltline
         Transform PlaceRuin(Building b)
         {
             var s=b.Data;
+            if (s.Tower && b.Rubble) return TowerRuin(b);
             if ((s.Plan?.lot ?? s.Model)!="Hangar" || !b.Rubble)
             {
                 var ruin=Place("Ruin",s.Center,1,s.Yaw);
@@ -1369,6 +1371,7 @@ namespace Siltline
                     continue;
                 }
                 b.Settle(near,kit,game.Map);
+                b.Fractures(this);
                 int state = s.Collapsed ? 99 : s.Stage*10 + s.Fortification;
                 bool changed=state!=b.Shown || near!=b.Near;
                 if (state != b.Shown)

@@ -68,7 +68,7 @@ namespace Siltline
         const int PuffCount = 16;
         readonly Vector3[] puffRight = new Vector3[PuffCount], puffUp = new Vector3[PuffCount];
         readonly Vector3[] rim = new Vector3[9];
-        (int shape,bool cut,bool changed,bool geometry)[] wallStates=new (int,bool,bool,bool)[64];
+        (int shape,bool cut,bool changed,bool geometry,int repair,bool restored)[] wallStates=new (int,bool,bool,bool,int,bool)[64];
         int cursor, pending, moteCount;
         ScarRing pocks=new(0,PockCount), craters=new(PockCount,CraterCount);
         readonly List<(int start,int end)> scarTints=new(16);
@@ -964,29 +964,43 @@ namespace Siltline
 
         internal sealed class CollapseSlots
         {
-            (Vector3 origin,int tick,float radius,TumblingPiece[] pieces,Vector3[] front,bool wood)[] slots;
-            internal int Count { get; private set; }
-            internal (Vector3 origin,int tick,float radius,TumblingPiece[] pieces,Vector3[] front,bool wood) this[int i] => slots[i];
-
-            internal CollapseSlots() => Grow();
-
-            void Grow()
+            internal struct Fall
             {
-                System.Array.Resize(ref slots,Count==0 ? 16 : Count*2);
-                for (int i=Count;i<slots.Length;i++)
-                {
-                    slots[i].pieces=new TumblingPiece[10];
-                    slots[i].front=new Vector3[10];
-                }
+                internal Vector3 origin,normal;
+                internal int tick,count;
+                internal float radius,height,strike;
+                internal TumblingPiece[] pieces;
+                internal Vector3[] front;
+                internal bool wood;
             }
+            Fall[] slots=new Fall[16];
+            internal int Count { get; private set; }
+            internal ref readonly Fall this[int i] => ref slots[i];
 
-            internal void Add(Vector3 origin,int tick,Structure house)
+            internal void Add(Vector3 origin,int tick,Structure house,Structure.WallHit? breach=null)
             {
-                if (Count==slots.Length) Grow();
-                var front=slots[Count].front;
-                slots[Count]=(origin,tick,house.Radius,slots[Count].pieces,front,house.Plan?.wall is "log" or "timber");
-                Count++;
-                var local=house.ToLocal(house.BreakOrigin);
+                if (Count==slots.Length) System.Array.Resize(ref slots,Count*2);
+                ref var fall=ref slots[Count++];
+                fall.tick=tick;
+                fall.wood=house.Plan?.wall is "log" or "timber" || house.Model=="Mill";
+                fall.origin=origin;
+                fall.count=breach.HasValue ? (breach.Value.Opened ? 8 : 3) : house.Tower ? 30 : 10;
+                if (fall.pieces==null || fall.pieces.Length<fall.count)
+                    fall.pieces=new TumblingPiece[Mathf.Max(10,fall.count)];
+                var front=fall.front??=new Vector3[10];
+                if (breach is Structure.WallHit impact)
+                {
+                    fall.height=impact.Point.y;
+                    fall.radius=impact.Opened ? 1.64f : .62f;
+                    fall.normal=(house.ToWorld(impact.Normal)-house.Center).World(0).normalized;
+                    front[0]=house.ToWorld(impact.Point.Ground()).World(0);
+                    return;
+                }
+                fall.normal=Vector3.zero;
+                fall.radius=house.Radius;
+                fall.height=house.Height;
+                fall.strike=house.LastStrike is Vector3 at ? Mathf.Clamp(at.y-origin.y,.35f,house.Height) : house.Height*.63f;
+                var local=house.ToLocal(house.LastStrike?.Ground() ?? house.BreakOrigin);
                 var hit=house.ToWorld(Vector2.Max(-house.Half,Vector2.Min(local,house.Half)));
                 // Store the footprint and arrival times before the ruin can be rebuilt.
                 front[0]=hit.World(0);
@@ -1001,71 +1015,119 @@ namespace Siltline
 
             internal void RemoveAt(int i)
             {
-                var pieces=slots[i].pieces;
-                var front=slots[i].front;
-                System.Array.Clear(pieces,0,pieces.Length);
+                var slot=slots[i];
+                System.Array.Clear(slot.pieces,0,slot.count);
                 Count--;
                 if (i<Count) System.Array.Copy(slots,i+1,slots,i,Count-i);
-                slots[Count].pieces=pieces;
-                slots[Count].front=front;
+                slots[Count]=slot;
             }
         }
 
         internal void Collapse(Structure house,int tick) =>
             collapses.Add(house.Center.World(map.Natural(house.Center)+.24f),tick,house);
 
-        // The permanent ruin belongs to FieldView. Only its short dust front
-        // and fragments live here, using the existing weather and mark meshes.
+        internal void Shedding(Structure house,Structure.WallHit hit) =>
+            collapses.Add(house.Center.World(house.Foundation),hit.Tick,house,hit);
+
+        // A breach starts at the actual storey. During a collapse the first
+        // courses break at the strike and the failure travels around the shell.
         void Rubble(Camera camera,float tick)
         {
             for (int i=collapses.Count-1;i>=0;i--)
             {
-                var c=collapses[i];
+                ref readonly var c=ref collapses[i];
                 float seconds=(tick-c.tick)*Skirmish.Step;
-                if (seconds>=6.85f) { collapses.RemoveAt(i); continue; }
-                var v=camera.WorldToViewportPoint(c.origin);
-                if (v.x<-.3f || v.x>1.3f || v.y<-.3f || v.y>1.3f) continue;
-                for (int j=0;j<c.pieces.Length;j++)
+                bool local=c.normal!=Vector3.zero;
+                float linger=local ? 3.2f : Mathf.Min(9,5+c.height*.14f);
+                if (seconds>=linger+5.5f || seconds<0) { collapses.RemoveAt(i); continue; }
+                var v=camera.WorldToViewportPoint(c.origin+Vector3.up*(c.height*.5f));
+                float padding=.3f+(c.height+c.radius)/Mathf.Max(1,camera.orthographicSize)*.5f;
+                if (v.x<-padding || v.x>1+padding || v.y<-padding || v.y>1+padding) continue;
+                var grit=c.wood ? new Color(.23f,.12f,.054f) : new Color(.33f,.27f,.21f);
+                var haze=c.wood ? new Color(.57f,.43f,.29f) : new Color(.69f,.62f,.52f);
+                for (int j=0;j<c.count;j++)
                 {
-                    var source=c.front[j];
-                    float age=seconds-source.y;
-                    if (age<0 || age>=6) continue;
-                    source.y=c.origin.y;
-                    var dir=(source-c.origin).normalized;
+                    var source=c.front[local ? 0 : j%c.front.Length];
+                    float seed=Variation(c.origin.x+c.origin.z,j);
+                    float age=seconds-source.y-(local ? .026f*j : j/10*.16f);
+                    if (age<0) continue;
+                    float level=local ? 1 : c.count>10 ? (j/10+.25f+.7f*seed)/3 : .27f+.64f*seed;
+                    source.y=c.origin.y+(!local && j==0 ? c.strike : c.height*level);
+                    var dir=local ? c.normal : (source-c.origin).Ground().normalized.World(0);
                     if (dir==Vector3.zero) dir=Vector3.forward;
-                    float t=age/6, roll=1-Mathf.Exp(-age*1.7f);
-                    float lift=Variation(c.origin.x,j);
-                    var drift=dir*(c.radius*roll*(.22f+.39f*lift))+Wind*(age*t);
-                    float size=c.radius*(.12f+.28f*roll+.18f*lift+.48f*t);
-                    float opacity=Mathf.Clamp01(age*8)*(1-t)*(1-t);
-                    var foot=c.wood ? new Color(.24f,.15f,.085f) : new Color(.25f,.218f,.18f);
-                    var haze=c.wood ? new Color(.62f,.45f,.31f) : new Color(.66f,.58f,.48f);
-                    foot.a=opacity*(c.wood ? .64f : .85f);
-                    haze.a=opacity*.56f;
-                    Volume(source+drift+Vector3.up*(roll*(.48f+lift)+t*(.8f+3*lift*lift)),size,foot,haze,j,age,impact:true);
-                    if (age>=2 || camera.orthographicSize>52) continue;
+                    var along=Vector3.Cross(dir,Vector3.up);
+                    float size=local ? c.radius*(.055f+.087f*seed) :
+                        Mathf.Min(1.44f,c.radius*(.08f+.11f*seed));
+                    bool section=!local && j%3==1;
+                    if (local) source+=along*((seed-.5f)*.69f)+dir*.13f;
                     ref var piece=ref c.pieces[j];
                     if (piece.Flight.Hit==0)
                     {
-                        var start=source;
-                        start.y=Mathf.Max(start.y,map.Elevation(start.Ground())+.15f);
-                        piece=new TumblingPiece(map,impactSurface,start,
-                            dir*(c.radius*1.1f)+Vector3.up*(3.6f+.5f*(j%4)),.76f);
+                        var velocity=dir*(local ? 1.4f+seed*2.8f : .72f+seed*1.48f)+along*(2*seed-1);
+                        velocity.y=local ? 1.8f-j*.34f : -.38f-j%3*.4f;
+                        piece=new TumblingPiece(map,impactSurface,source,velocity,section ? .34f : .71f,4);
                     }
                     ref readonly var path=ref piece.Flight;
-                    if (age>=path.Stop+(path.Wet ? 0 : .37f)) continue;
-                    var p=piece.At(age);
-                    float fade=Mathf.Clamp01((path.Stop+.37f-age)/.37f)*Mathf.Clamp01((2-age)*4);
-                    var tint=new Color(.26f,.19f,.13f,fade);
-                    float turn=12*Mathf.Max(0,Mathf.Min(2,path.Hit)-age);
-                    var n=path.Normal;
-                    var across=Vector3.Cross(dir,n).normalized;
-                    float rise=.16f*Mathf.Sin(turn);
-                    var edge=Vector3.Cross(n,across)*(.16f*Mathf.Cos(turn))+n*rise;
-                    if (turn>0 && turn<1.57f)
-                        p+=n*Mathf.Max(0,Mathf.Abs(rise)+.01f-(p.y-map.Elevation(p.Ground()))*n.y);
-                    Quad(p-edge,p+across*.13f,p+edge*.74f,p-across*.09f,tint,tint*.78f);
+                    // Dust at the fracture precedes a second, heavier ground roll.
+                    if (age<1.85f && (!local || j==0))
+                    {
+                        float t=age/1.85f;
+                        var point=source+dir*(.57f*t)+Wind*(t*t)-Vector3.up*(1.8f*t*t);
+                        var smoke=haze;
+                        smoke.a=.48f*(1-t)*(1-t);
+                        Volume(point,c.radius*(local ? .37f : .08f)*(1+2*t),smoke,smoke*.6f,j,age,impact:true);
+                    }
+                    float since=age-path.Hit;
+                    if (since>=0 && since<linger && !path.Wet)
+                    {
+                        float t=since/linger, roll=1-Mathf.Exp(-since*1.42f);
+                        float radius=(local ? .7f : c.radius*.27f)*(.34f+seed*.44f+roll+1.2f*t);
+                        var point=path.Contact+dir*(radius*.67f*roll)+Wind*(since*t)+Vector3.up*(radius*(.22f+.32f*t));
+                        float opacity=Mathf.Clamp01(since*7)*(1-t)*(1-t);
+                        var low=grit;
+                        var high=haze;
+                        low.a=opacity*(section ? .74f : .48f);
+                        high.a=opacity*.46f;
+                        Volume(point,radius,low,high,j,age,impact:true);
+                    }
+                    if (camera.orthographicSize>(section ? 110 : 60) || age>=path.Stop+(path.Wet ? 0 : 1.3f)) continue;
+                    float spin=section ? Mathf.PI*.5f*Mathf.Clamp01(-since/Mathf.Max(.001f,path.Hit)) :
+                        Mathf.Max(0,-since)*(7+3*seed);
+                    var run=along*size;
+                    var rise=(Vector3.up*Mathf.Sin(spin)+dir*Mathf.Cos(spin))*size;
+                    var pos=piece.At(age);
+                    if (since>=0)
+                    {
+                        run=Vector3.Cross(dir,path.Normal).normalized*size;
+                        rise=Vector3.Cross(path.Normal,run);
+                        pos+=path.Normal*(size*.09f);
+                    }
+                    var tint=grit;
+                    tint.a=Mathf.Clamp01((path.Stop+1.3f-age)*1.3f);
+                    FallingSection(pos,run,rise,tint,section);
                 }
+            }
+        }
+
+        void FallingSection(Vector3 center,Vector3 x,Vector3 y,Color tint,bool frame)
+        {
+            var dark=tint*.54f;
+            dark.a=tint.a;
+            if (!frame)
+            {
+                y*=.53f;
+                Quad(center-x-y,center-x*.65f+y,center+x+y*.73f,center+x-y,tint,dark);
+                return;
+            }
+            // Broken lintel, jambs and sill tumble as one rigid wall bay.
+            var edge=Vector3.Cross(x,y).normalized*(x.magnitude*.13f);
+            for (int side=-1;side<=1;side+=2)
+            {
+                var u=x*side;
+                var v=y*side;
+                Quad(center+u-y,center+u+y,center+u*.66f+y,center+u*.66f-y,tint,dark);
+                Quad(center+v-x*.66f,center+v+x*.66f,center+v*.62f+x*.66f,center+v*.62f-x*.66f,tint,dark);
+                Quad(center+u-y,center+u+y,center+u+y-edge,center+u-y-edge,dark,dark);
             }
         }
 
@@ -1850,11 +1912,11 @@ namespace Siltline
         {
             readonly Vector3 start,velocity;
             public readonly Debris Flight;
-            public TumblingPiece(Battlefield field,LandingSurface surface,Vector3 at,Vector3 speed,float resilience)
+            public TumblingPiece(Battlefield field,LandingSurface surface,Vector3 at,Vector3 speed,float resilience,float lifetime=2)
             {
                 start=at;
                 velocity=speed;
-                Flight=new Debris(field,surface,at,speed,9.8f,.037f,2,resilience);
+                Flight=new Debris(field,surface,at,speed,9.8f,.037f,lifetime,resilience);
             }
             public Vector3 At(float age) => Flight.Where(start,velocity,9.8f,age);
         }
@@ -3167,8 +3229,9 @@ namespace Siltline
             {
                 var (shape,cut)=field.WallState(i);
                 ref var state=ref wallStates[i];
-                bool geometry=shape!=state.shape;
-                state=(shape,cut,geometry || cut!=state.cut,geometry);
+                int repair=map.Structures[i].Repaired;
+                bool geometry=shape!=state.shape, restored=state.repair!=repair;
+                state=(shape,cut,geometry || cut!=state.cut || restored,geometry,repair,restored);
                 any|=state.changed;
             }
             if (!any) return;
@@ -3181,7 +3244,8 @@ namespace Siltline
                 int id=stamp.Owner-1;
                 if ((uint)id>=(uint)count || !wallStates[id].changed) continue;
                 var state=wallStates[id];
-                if (state.geometry)
+                if (state.restored) stamp.Owner=0;
+                else if (state.geometry)
                 {
                     if (lastOwner!=stamp.Owner || !stamp.Surface.Equals(lastCenter) || !stamp.Normal.Equals(lastNormal))
                     {

@@ -2476,6 +2476,7 @@ namespace Siltline
         float ScoreWidth => Mathf.Min(Game.Rules.Towns || Game.Rules.Deadline>0 || page==Action.ToggleScore ? 620 : 392,w-2*DockWidth-12);
         bool TownShortcuts => Game.Rules.Towns && (!ExpandedMap || SupplyOpen);
         float HeaderBottom => BarHeight+(TownShortcuts?34:4);
+        static readonly string[] shortFoundry={"Works","Park","Square","Rail","Heights"};
         static readonly string[] shortTowns={"Wells","Quarry","Market","Kilns","Gate"};
 
         void ArmyScores(Rect score,bool hot)
@@ -2520,7 +2521,7 @@ namespace Siltline
                 if (hover) hint=TownHint(town);
                 Paint(cell,hover?fieldHover:fieldTint);
                 TownDiamond(i,new Vector2(cell.x+14,cell.y+13),10);
-                Text(width>=115?town.Name:shortTowns[i],cell.x+28,cell.y+13,15,town.Contested?focusGold:paper,Type.Mono,max:width-34);
+                Text(width>=115?town.Name:(Game.Map.Layout.Id==District.Foundry?shortFoundry:shortTowns)[i],cell.x+28,cell.y+13,15,town.Contested?focusGold:paper,Type.Mono,max:width-34);
                 TownProgress(town,cell.x+3,cell.yMax-4,cell.width-6,3);
             }
         }
@@ -2594,12 +2595,12 @@ namespace Siltline
         {
             if (Game.Rules.Mode==BattleMode.Breakthrough)
             {
-                if (Game.Viewer!=1) return Game.RouteOpen ? "Cut the route or hold East Gate" : "Deny Alder a foothold";
-                return Game.RouteOpen ? "Get two squads across East Gate on foot" : "Take a block in Quarry, Salt Market or Kilns";
+                if (Game.Viewer!=1) return Game.RouteOpen ? Join("Cut the route or hold ",Game.EastGate.Name) : "Deny Alder a foothold";
+                return Game.RouteOpen ? Join("Get two squads across ",Game.EastGate.Name," on foot") : Join("Take a block in ",Town.RouteNames(Game.Map.Layout));
             }
-            if (Game.Viewer!=1) return "Intercept trucks from West Wells";
+            if (Game.Viewer!=1) return Join("Intercept trucks from ",Game.Wells.Name);
             if (Game.EvacuationTruck>=0) return Join("Return ",Game.OwnGroups[Game.EvacuationTruck].Call," to Alder");
-            return Game.EvacuationDelivered ? "Hold West Wells for the next pickup" : "West Wells  ·  Stop a truck with no passengers and station infantry";
+            return Game.EvacuationDelivered ? Join("Hold ",Game.Wells.Name," for the next pickup") : Join(Game.Wells.Name,"  ·  Stop a truck with no passengers and station infantry");
         }
 
         string MissionStatus()

@@ -9,7 +9,7 @@ using UnityEngine;
 namespace Siltline
 {
     // Preserve the numeric IDs used by saved preferences and LAN settings.
-    public enum District { Alder, Frostmill, DryHollow, WhiteBasin, RedSalt }
+    public enum District { Alder, Frostmill, DryHollow, WhiteBasin, RedSalt, Foundry }
 
     public readonly struct FieldSize
     {
@@ -59,8 +59,9 @@ namespace Siltline
         public bool OpenCountry => false;
         public bool HasRiver => false;
         public string Name => Title(Id);
-        public static District Normalize(District id) => District.RedSalt;
-        public static string Title(District id) => "Red Salt";
+        public static District Normalize(District id) => id==District.Foundry ? id : District.RedSalt;
+        public static string Title(District id) => id==District.Foundry ? "Foundry" : "Red Salt";
+        internal static string SurveyPath(District id) => id==District.Foundry ? "Field/Foundry" : "Field/RedSalt";
 
         // Batch editors and grouped captures have fixed inputs for the life
         // of the process. Keep the decoded survey private. Tests legitimately
@@ -73,7 +74,11 @@ namespace Siltline
         {
             id=Normalize(id);
             bool grouped=Application.isBatchMode && (Application.isEditor || SavedOptions.Flag("-siltline-scenarios"));
-            if (grouped) return (batchSurvey??=ReadSurvey(id)).CopySurvey();
+            if (grouped)
+            {
+                if (batchSurvey?.Id!=id) batchSurvey=ReadSurvey(id);
+                return batchSurvey.CopySurvey();
+            }
             return ReadSurvey(id);
         }
 
@@ -91,7 +96,7 @@ namespace Siltline
 
         static Vale ReadSurvey(District id)
         {
-            const string path="Field/RedSalt";
+            string path=SurveyPath(id);
             var survey=Resources.Load<TextAsset>(path);
             if (!survey) throw new InvalidOperationException("Missing terrain survey: "+path);
 #if SILTLINE_WATCH
@@ -539,8 +544,8 @@ namespace Siltline
                 BlockSite(prop.Point, rock ? 1.7f * prop.size : .55f, rock ? 1.9f*prop.size : 5.4f*prop.size,mesh!=null);
             }
             // The two search sites stand on the outer relays.
-            Structures.Add(new Structure(0,"Farm","Well House",layout.relays[0],12,3.6f,Routes));
-            Structures.Add(new Structure(1,"Mill","Salt Works",layout.relays[2],-34,3.6f,Routes));
+            Structures.Add(new Structure(0,"Farm",layout.Id==District.Foundry?"Pump house":"Well House",layout.relays[0],12,3.6f,Routes));
+            Structures.Add(new Structure(1,"Mill",layout.Id==District.Foundry?"Machine shop":"Salt Works",layout.relays[2],-34,3.6f,Routes));
             foreach (var prop in enterable)
             {
                 Structures.Add(new Structure(Structures.Count,prop.model,null,

@@ -2,7 +2,8 @@ Shader "Siltline/Amber ground"
 {
     Properties
     {
-        _BaseMap ("Red Salt", 2D) = "white" {}
+        _BaseMap ("Ground", 2D) = "white" {}
+        _Urban ("Urban paving", Float) = 0
         _Grit ("Grit", 2D) = "gray" {}
         _Pasture ("Pasture", 2D) = "gray" {}
         _Straw ("Straw", 2D) = "gray" {}
@@ -44,6 +45,7 @@ Shader "Siltline/Amber ground"
             TEXTURE2D(_ClearedCrowns);
             SAMPLER(sampler_Canopy);
             float _FieldTime;
+            half _Urban;
             half4 _CutBlend;
             float4 _RainRetention;
 
@@ -146,6 +148,11 @@ Shader "Siltline/Amber ground"
                     half3 detail = (.16h + .25h*loam.g + .12h*clods)*half3(1,.97,.92);
                     detail = lerp(detail,loam,soil);
                     detail = lerp(detail,gravel,stones);
+                    // The street survey carries lanes, crossings and rail sleepers.
+                    // Use neutral aggregate on paved surfaces so ruts do not obscure them.
+                    half paving = _Urban * ground.a;
+                    half stone = .24h + .34h * (gravel.g - .24h) + .025h * (clods - .5h);
+                    detail = lerp(detail,stone.xxx,paving);
                     albedo = ground.rgb * 4.12h * detail;
                     // The grain breaks up only the close edge. The distant blend
                     // must reach the same brush mask when the scans drop out.
@@ -191,7 +198,7 @@ Shader "Siltline/Amber ground"
                     float height=i.world.y;
                     half high=smoothstep(2,18,height);
                     half relief=clamp(dot(grade.xz,normalize(_MainLightPosition.xz)),-.53,.53);
-                    half3 valley=half3(.99,.95,.89);
+                    half3 valley=lerp(half3(.99,.95,.89),half3(.94,.99,1.02),_Urban);
                     albedo*=lerp(valley,half3(1.14,1.11,1.04),high)*(1+.49*relief);
                     if (unity_OrthoParams.y>92)
                     {

@@ -122,7 +122,7 @@ namespace Siltline
         void DistrictChart(Rect box,Vale layout,MatchRules rules)
         {
             bool setup=play.Menu==Panel.Setup;
-            Paint(box,white,SurveyArt);
+            PreviewSurvey(box,white,layout.Id);
             if (setup)
             {
                 for (int n=1;n<8;n++)
@@ -271,23 +271,24 @@ namespace Siltline
                 box.xMax-50,box.center.y,focused?ground:quiet,13,Align.Right);
         }
 
-        const string Season="HIGH DESERT";
+        string Season => play.SelectedDistrict==District.Foundry ? "INDUSTRIAL CITY" : "HIGH DESERT";
 
-        string Objective(MatchRules rules,Vale layout) => rules.ObjectiveFor(BriefingSide);
+        string Objective(MatchRules rules,Vale layout) => rules.ObjectiveFor(BriefingSide,layout);
 
         string ObjectiveDetail(MatchRules rules,Vale layout) => rules.Mode switch
         {
             BattleMode.TownControl=>Town.CaptureRule,
             BattleMode.Holdout=>"Three pickup windows. Guard the truck on foot.",
-            BattleMode.Breakthrough=>"Hold one block in Quarry, Salt Market or Kilns.",
+            BattleMode.Breakthrough=>Join("Hold one block in ",Town.RouteNames(layout),"."),
             _=>Phrase("A forward base gives you {0}s to retake headquarters.",Force.RallySeconds)
         };
 
-        string FirstOrder(MatchRules rules) => rules.Mode switch
+        string FirstOrder(MatchRules rules,Vale layout) => rules.Mode switch
         {
+            BattleMode.TownControl when layout.Id==District.Foundry=>"Take a block with your patrol. Bring up support.",
             BattleMode.TownControl=>"Select two squads. Right-click a town name.",
-            BattleMode.Holdout=>BriefingSide==1 ? "Bring infantry and a supply truck into West Wells." : "Block the road from West Wells to Alder.",
-            BattleMode.Breakthrough=>BriefingSide==1 ? "Leave a squad on your route to East Gate." : "Defend the eastern streets of East Gate.",
+            BattleMode.Holdout=>BriefingSide==1 ? Join("Bring infantry and a supply truck into ",Town.District(layout)[0].name,".") : Join("Block the road from ",Town.District(layout)[0].name," to Alder."),
+            BattleMode.Breakthrough=>BriefingSide==1 ? Join("Leave a squad on your route to ",Town.District(layout)[4].name,".") : Join("Defend the eastern streets of ",Town.District(layout)[4].name,"."),
             _=>"Right-click an enemy base with a combat squad."
         };
 
@@ -308,7 +309,7 @@ namespace Siltline
             float x=w*.065f,mid=h*.5f;
             float size=Mathf.Min(w*.46f,h*.91f);
             var map=new Rect(w-x-size,mid-size*.4f,size,size*.8f);
-            Paint(map,paper,SurveyArt);
+            PreviewSurvey(map,paper,play.SelectedDistrict);
             for (int i=1;i<8;i++)
                 Block(map.x+map.width*i/8,map.y,1,map.height,Fade(ink,.27f));
             for (int i=1;i<6;i++)
@@ -324,7 +325,7 @@ namespace Siltline
             }
             float width=map.x-x-52;
             Wordmark(x,mid-156,46);
-            Text(Vale.Title(District.RedSalt),x-3,mid-66,62,white,Type.Heavy,max:width);
+            Text(Vale.Title(play.SelectedDistrict),x-3,mid-66,62,white,Type.Heavy,max:width);
             Text(play.LoadingStep,x,mid+6,24,paper,max:width);
             float pitch=width/4;
             for (int i=0;i<4;i++)
@@ -797,7 +798,7 @@ namespace Siltline
             var rules=lan.Rules;
             float x=r.x,y=r.y;
             var map=new Rect(x,y+79,94,75);
-            Paint(map,paper,SurveyArt);
+            PreviewSurvey(map,paper,play.SelectedDistrict);
             Border(map,steel);
             Text(LanSummary(lan),x+112,y+90,20,paper,max:r.width-112);
             if (lan.Hosting)
@@ -1085,13 +1086,14 @@ namespace Siltline
             var preview=multi ? new Rect(map.x+15,map.y,394,315) : map;
             DistrictChart(preview,layout,rules);
             Border(preview,steel);
-            Text(layout.Name,map.x,map.y-27,27,white,Type.Heavy);
-            Code(Join(Number(layout.Size.Width)," x ",Number(layout.Size.Height)," m"),map.xMax,map.y-27,quiet,14,Align.Right);
+            Option(new Rect(map.x,y+4,209,42),Vale.Title(District.RedSalt),Action.District,layout.Id==District.RedSalt,(int)District.RedSalt);
+            Option(new Rect(map.x+215,y+4,209,42),Vale.Title(District.Foundry),Action.District,layout.Id==District.Foundry,(int)District.Foundry);
             Block(map.x,y+447,map.width,1,steel);
             Text("First orders",map.x,y+474,21,white,Type.Heavy);
-            Text(FirstOrder(rules),map.x,y+505,18,paper,max:map.width);
+            Text(FirstOrder(rules,layout),map.x,y+505,18,paper,max:map.width);
             Text(ModeTip(rules),map.x,y+532,18,paper,max:map.width);
-            Text("Map   [M]      Return to base   [Home]",map.x,y+567,17,quiet,max:map.width);
+            Text(layout.Id==District.Foundry ? "Apartment courts, parkland and freight yards" :
+                "Desert ridges, open roads and market streets",map.x,y+567,17,quiet,max:map.width);
             for (int i=0;i<setupModes.Length;i++)
             {
                 var mode=setupModes[i];
@@ -1257,9 +1259,9 @@ namespace Siltline
             string ending=Game.Rules.Mode switch
             {
                 BattleMode.TownControl=>$"{MatchRules.TeamName(Game.Winner)} won with {Game.Score(Game.Winner)} points.",
-                BattleMode.Holdout=>$"{Game.Evacuated} of 2 groups reached Alder from West Wells.",
-                BattleMode.Breakthrough=>Game.Result==Ending.ThornTaken ? "Alder crossed East Gate with a route open." :
-                    !Game.RouteOpen ? "Alder had no open route at the deadline." : "Thorn stopped the crossing at East Gate.",
+                BattleMode.Holdout=>$"{Game.Evacuated} of 2 groups reached Alder from {Game.Wells.Name}.",
+                BattleMode.Breakthrough=>Game.Result==Ending.ThornTaken ? $"Alder crossed {Game.EastGate.Name} with a route open." :
+                    !Game.RouteOpen ? "Alder had no open route at the deadline." : $"Thorn stopped the crossing at {Game.EastGate.Name}.",
                 _=>MatchRules.TeamName(Game.Winner)+" is the last army in command."
             };
             Text(ending,r.x+498,r.y-3,23,paper,Type.Heavy,max:406);
@@ -1471,7 +1473,7 @@ namespace Siltline
             const float width=400;
             Text(layout.Name,x,y+16,29,white,Type.Heavy,max:215);
             Text(MatchRules.Title(rules.Mode),x+width,y+17,22,ice,Type.Heavy,Align.Right,max:175);
-            Text("Salt Market is at the centre of Red Salt.",x,y+43,18,ice,max:width);
+            Text(Join(Town.District(layout)[2].name," is at the centre of ",layout.Name,"."),x,y+43,18,ice,max:width);
             // Keep the last legend row at the same height with two or four armies.
             float mapWidth=rules.TeamCount>2 ? 375 : 395;
             var map=new Rect(x+(width-mapWidth)*.5f,y+62,mapWidth,mapWidth*.8f);
@@ -1494,7 +1496,7 @@ namespace Siltline
             }
             Tip("Look around","Pan with WASD, zoom with the wheel and turn with Q/E. Home shows your base.");
             Tip("Give an order","Click a squad or drag a box. Right-click to move. Portraits only inspect.",
-                FirstOrder(rules));
+                FirstOrder(rules,layout));
             Tip("Keep a base supplied","Click a forward base and choose "+AddSupplyTruck+" for repeat deliveries.",
                 "Use Send truck for one you own. Click Delivery to upgrade the convoy at HQ.");
             Tip("Build","Press Z, choose a card and click a green site. Check the cost and time.",

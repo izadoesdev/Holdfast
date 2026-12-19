@@ -936,7 +936,7 @@ namespace Siltline
         {
             var at=landing.Ground();
             if (building!=null) Damage(building,charge==BlastCharge.Hellfire ? .24f :
-                charge==BlastCharge.Howitzer ? .20f : charge==BlastCharge.Rocket ? .05f : .14f,at);
+                charge==BlastCharge.Howitzer ? .20f : charge==BlastCharge.Rocket ? .05f : .14f,landing);
             else DamageFreight(at);
             Explode(charge,landing,building,struck);
         }

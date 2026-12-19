@@ -158,6 +158,15 @@ namespace Siltline
         // Local metres from the junction. In clockwise order from the west,
         // each outline follows two through roads and the last occupied lots.
         // The recommended foot destination is inside the block, off the road.
+        static readonly string[,] cityBlocks =
+        {
+            { "Boiler yard","Press shop","Dispatch","Loading bays" },
+            { "Garden walk","Orchard","Park gates","West lawn" },
+            { "North arcade","East court","Station steps","Civic row" },
+            { "Signal box","Sidings","Freight office","West depot" },
+            { "West tower","High court","East terrace","South flats" }
+        };
+
         void InitBlocks(Battlefield map,int index)
         {
             int next=0;
@@ -177,7 +186,19 @@ namespace Siltline
                 blocks[next++]=outline;
             }
 
-            switch(index)
+            if (map.Layout.Id==Siltline.District.Foundry)
+            {
+                // The four wards share the two through streets, clockwise from the northwest.
+                for (int i=0;i<BlockCount;i++)
+                {
+                    int dx=i is 0 or 3 ? -1 : 1, dy=i<2 ? 1 : -1;
+                    var x=new Vector2(52*dx,0);
+                    var y=new Vector2(0,52*dy);
+                    Plot(cityBlocks[index,i],new(17*dx,17*dy),Vector2.zero,
+                        i%2==0 ? x : y,x+y,i%2==0 ? y : x);
+                }
+            }
+            else switch(index)
             {
                 case 0: // West Wells
                     Plot("Coaching inn",new(-17,17),

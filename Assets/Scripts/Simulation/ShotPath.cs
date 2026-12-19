@@ -501,7 +501,7 @@ namespace Siltline
                 return;
             }
             bool straight=Bend.Equals(Vector3.zero);
-            if (Blocks(map,b,b.Damaged ? shell.damaged : shell.intact,straight) ||
+            if (Blocks(map,b,b.WallBlocks,straight) ||
                 Blocks(map,b,shell.floors,straight) || Blocks(map,b,shell.rooms,straight) ||
                 b.Fortification>0 && Blocks(map,b,shell.bags,straight) ||
                 b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards,straight)) return;
@@ -584,7 +584,8 @@ namespace Siltline
                     }
                 }
             }
-            if (!b.RoofRemains) return;
+            // Apartment upper volumes are in the masonry survey above the playable floors.
+            if (!b.RoofRemains || b.Tower) return;
             float eaves=b.Plan?.top ?? (b.TwoStorey ? 5.75f : b.Model=="Barn" ? 3.4285f : 3.83f);
             if (!b.HasTerrace)
             {
