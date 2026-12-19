@@ -139,6 +139,7 @@ namespace Siltline
         public void Fold()
         {
             page=Action.Ground;
+            FitDistrict();
             if (radioAnchor!=0 || reportFilter!=0 || radioWheel!=0) FilterReports(0);
             Station=Clinic=null;
             WatchJob=null;
@@ -173,9 +174,8 @@ namespace Siltline
         public Vector2 ToMap(Vector2 point)
         {
             var uv = Rect.PointToNormalized(chart,ToHud(point));
-            var at=new Vector2(uv.x*Game.Map.Width,(1-uv.y)*Game.Map.Height);
-            if (!SupplyOpen) return at;
-            var p=supplyWindow.min+new Vector2(uv.x*supplyWindow.width,(1-uv.y)*supplyWindow.height);
+            var window=SupplyOpen ? supplyWindow : DistrictWindow;
+            var p=window.min+new Vector2(uv.x*window.width,(1-uv.y)*window.height);
             return new Vector2(Mathf.Clamp(p.x,0,Game.Map.Width),Mathf.Clamp(p.y,0,Game.Map.Height));
         }
 

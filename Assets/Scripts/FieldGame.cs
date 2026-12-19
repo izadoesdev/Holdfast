@@ -192,7 +192,7 @@ namespace Siltline
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         (MissingResource resource,int balance) shortage;
-        bool draggingMap, frameMap, following, focusTransition, steering;
+        bool draggingMap, panningMap, frameMap, following, focusTransition, steering;
         Preference draggedMixer;
         bool plainTab, hadFocus = true;
         // The field takes camera and order input this frame: the window has
@@ -632,7 +632,7 @@ namespace Siltline
             if (Aiming) View?.ClearArrivals();
             Aiming=aimTrench=rotatingSite=false;
             AimHeading=default;
-            Dragging = draggingMap = false;
+            Dragging = draggingMap = panningMap = false;
             hud?.CancelTruckDrag();
             pressedUnit = -1;
             lastClicked = null;
@@ -1025,12 +1025,12 @@ namespace Siltline
                 bool covered=drawers.Chart ||
                     (drawers.Recruit || drawers.Build || drawers.Traffic) && hud.OverDrawer(Pointer);
                 if (covered && Rig.Grabbing) Rig.CancelNavigation();
-                bool blockPointer=hud.SupplyOpen ?
-                    draggingMap || hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) || !hud.OverChart(Pointer) :
-                    overPanel;
+                bool blockPointer=hud.ExpandedMap ?
+                    draggingMap || !currentLayout || !hud.OverChart(Pointer) ||
+                    hud.SupplyOpen && hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) : overPanel;
                 bool turnWheel=Rig.SpinLocked && readKeys && keyboard.shiftKey.isPressed && !OverHud && !covered &&
                     !Dragging && !Rig.Grabbing && !BuildPending && mouse!=null && mouse.scroll.ReadValue().y!=0;
-                var navigation=Rig.Update(navigationTime,covered || blockPointer || turnWheel,draggingMap || Dragging || Aiming,hud.SupplyOpen || InAir);
+                var navigation=Rig.Update(navigationTime,covered || blockPointer || turnWheel,draggingMap || Dragging || Aiming,hud.ExpandedMap || InAir);
                 if (turnWheel && Rig.PanelWheel!=0)
                 {
                     held=BuildYaw+15*Mathf.Clamp(Rig.PanelWheel,-1,1);
@@ -1040,6 +1040,13 @@ namespace Siltline
                     hud.ScrollReports(Rig.PanelWheel);
                 if (InAir) SteerAir(navigation,navigationTime,overPanel);
                 if (hud.SupplyOpen && !draggingMap) hud.SteerSupply(navigation,navigationTime);
+                if (hud.DistrictOpen && !draggingMap && !covered)
+                {
+                    bool heldPan=panningMap && mouse!=null && mouse.middleButton.isPressed && !blockPointer;
+                    panningMap=heldPan || navigation.Grab && mouse.middleButton.wasPressedThisFrame;
+                    hud.SteerDistrict(navigation,navigationTime,heldPan ? Pointer-previousPointer : Vector2.zero);
+                }
+                else panningMap=false;
                 if (Rig.Steered && draggingMap) ReleasePointer();
                 steering = Rig.Steered || draggingMap;
                 if (Rig.Steered) following = false;
@@ -1855,7 +1862,7 @@ namespace Siltline
                 }
                 if (hit.action == Action.Map)
                 {
-                    if (hud.SupplyOpen) hud.StartMapDrag(Pointer);
+                    if (hud.SupplyOpen || hud.ZoomedDistrict) hud.StartMapDrag(Pointer);
                     else
                     {
                         BeginNavigation(keepMap:true);
@@ -1902,7 +1909,14 @@ namespace Siltline
                     return;
                 }
                 steering = true;
-                if (hud.SupplyOpen) hud.DragSupply(Pointer);
+                if (hud.SupplyOpen || hud.ZoomedDistrict)
+                {
+                    if (!hud.DragChart(Pointer) && !hud.SupplyOpen && released)
+                    {
+                        BeginNavigation(keepMap:true);
+                        Rig.Center(hud.ToMap(Pointer),Rig.Span>180);
+                    }
+                }
                 else Rig.Center(hud.ToMap(Pointer),frameMap);
             }
             if (!released) return;
@@ -2679,6 +2693,7 @@ namespace Siltline
                     }
                     break;
                 case Action.Overview:
+                    if (hud.ZoomedDistrict) { ReleasePointer(); hud.FitDistrict(); break; }
                     BeginNavigation();
                     Rig.Overview();
                     break;

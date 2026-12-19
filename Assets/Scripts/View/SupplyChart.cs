@@ -124,20 +124,25 @@ namespace Siltline
         {
             panStart=screen;
             lastPan=null;
+            zoomWidth=0;
         }
 
-        internal void DragSupply(Vector2 screen)
+        internal bool DragChart(Vector2 screen)
         {
-            if (lastPan==screen) return;
+            if (lastPan==screen) return true;
             var delta=screen-panStart;
             if (!lastPan.HasValue)
             {
-                if (delta.sqrMagnitude<=16) return;
+                if (delta.sqrMagnitude<=16) return false;
                 tracking=false;
-                panCenter=supplyWindow.center;
+                panCenter=SupplyOpen ? supplyWindow.center : district.center;
             }
             lastPan=screen;
-            SetSupplyZoom(panCenter-delta*(supplyWindow.width/(Scale*chart.width)),supplyZoom);
+            float width=SupplyOpen ? supplyWindow.width : district.width;
+            var center=panCenter-delta*(width/(Scale*chart.width));
+            if (SupplyOpen) SetSupplyZoom(center,supplyZoom);
+            else SetDistrict(center,width);
+            return true;
         }
 
         internal void StartTruckDrag(Group vehicle)

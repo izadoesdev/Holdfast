@@ -86,7 +86,9 @@ namespace Siltline
             aim=default;
             foreach (var contact in droneContacts)
             {
-                float d=(SupportScreen(contact.position,map)-cursor).sqrMagnitude;
+                var projected=SupportScreen(contact.position,map);
+                if (map && !chart.Contains(projected)) continue;
+                float d=(projected-cursor).sqrMagnitude;
                 if (body.HasValue ? body!=contact.key : d>best) continue;
                 key=contact.key;
                 aim=contact.position;

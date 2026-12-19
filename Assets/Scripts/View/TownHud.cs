@@ -298,8 +298,8 @@ namespace Siltline
                         Dot(edge,4,ink);
                     }
                 }
-                if (map || pickup || play.Rig.Span>245) continue;
-                var p=SupportScreen(town.BlockCenter(i),false);
+                if (pickup || (map ? layer!=MapLayer.Control || DistrictWindow.width>320 : play.Rig.Span>245)) continue;
+                var p=SupportScreen(town.BlockCenter(i),map);
                 string state=gate ? "Cross here" : b.Contested ? "Contested" :
                     b.Receding ? Phrase("Fading · {0}s",b.PhaseLeft) :
                     b.Claimant==Game.Viewer ? Phrase(b.Owner==0 ? "Taking · {0}s" : "Clearing · {0}s",b.PhaseLeft) :

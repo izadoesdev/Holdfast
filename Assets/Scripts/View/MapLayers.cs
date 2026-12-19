@@ -273,7 +273,7 @@ namespace Siltline
         {
             // Negative U selects the same survey in Ink without touching the
             // portrait atlas or spending one canvas quad per row of cells.
-            Paint(chart,Fade(Color.white,ExpandedMap?1:TerritoryOpacity),new Rect(-2*sheetWidth,0,sheetWidth,SheetHeight));
+            Paint(chart,Fade(Color.white,ExpandedMap?1:TerritoryOpacity),DistrictSource(-2));
         }
 
         void ControlMarkers(Rect space)
@@ -296,6 +296,7 @@ namespace Siltline
                 if (Current(g))
                 {
                     var p=MapPoint(g.Position);
+                    if (!chart.Contains(p)) continue;
                     Dot(p,9,ink); Dot(p,5,territoryFriendly);
                     if ((mouse-p).sqrMagnitude<64) hint=g.Call;
                 }
@@ -303,6 +304,7 @@ namespace Siltline
                 if (Current(report))
                 {
                     var p=MapPoint(report.Position);
+                    if (!chart.Contains(p)) continue;
                     Dot(p,11,ink); Dot(p,8,ContactTint(report.Key,territoryEnemy),true);
                     ChartContactHint(p,report.Key);
                 }

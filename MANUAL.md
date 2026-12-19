@@ -575,7 +575,13 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 
 ### Map views
 
-Press **M** for the district map. The bright roads connect the towns. Fine
+Press **M** for the district map. Scroll over **Map** or **Control** to zoom
+toward the pointer. Use **+ / −** to zoom around the center. Drag the zoomed
+map or use **WASD** to pan. **Backtick** fits the whole district again.
+At street level the short blue marks show entrances. Hover a roof to
+inspect a building. Map and Control keep the same view when you switch.
+
+The bright roads connect the towns. Fine
 contours mark three metres of elevation. Point at the map to read the grid,
 elevation and straight-line range from your first selected unit. Friendly
 circles mark infantry and squares mark vehicles. Hover a unit on the map

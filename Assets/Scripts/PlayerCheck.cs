@@ -2173,6 +2173,10 @@ namespace Siltline
                 for (int i=0;i<6;i++) yield return null;
                 Save(lens,target,"SupportRange");
                 yield return PressKey(UnityEngine.InputSystem.Key.M);
+                var atPoint=OnChart(point);
+                Point(mouse,atPoint,field.Rig.ReverseWheel ? -2 : 2);
+                for (int i=0;i<15;i++) yield return null;
+                Require(hud.ZoomedDistrict ? null : "Targeting blocked chart zoom");
                 yield return Click(mouse,OnChart(point));
                 Require(!hud.ExpandedMap && field.Mode==Tool.Select ? null : "Successful map order left targeting open");
                 for (int i=0;i<5;i++) yield return null;
@@ -2363,6 +2367,8 @@ namespace Siltline
                 yield return null;
                 Save(lens,target,"MapRange");
                 Require(hud.ExpandedMap && field.First==moving && moving.Issued==issued ? null : "Map selection closed the chart or issued an order");
+                yield return DistrictZoom(field,hud,lens,target,mouse);
+                Require(field.First==moving && moving.Issued==issued ? null : "Navigating the map changed squad orders");
                 field.Act(Action.Chart);
                 field.Act(Action.Group,game.Groups.First(g=>g.Role==Role.Line).Id);
                 field.Rig.Frame(game.Map.Size.Center);
@@ -2371,6 +2377,42 @@ namespace Siltline
                 Save(lens,target,"FullHUD");
                 yield return CompactRoster(field,hud,lens,target);
             }
+        }
+
+        static IEnumerator DistrictZoom(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,UnityEngine.InputSystem.Mouse mouse)
+        {
+            var center=hud.ControlCenter(Action.Map);
+            var cursor=center+new Vector2(26,-12);
+            var anchor=hud.ToMap(cursor);
+            float width=Vector2.Distance(anchor,hud.ToMap(center));
+            var focus=field.Rig.Focus;
+            float span=field.Rig.Span;
+            for (int i=0;i<5;i++)
+            {
+                Point(mouse,cursor,field.Rig.ReverseWheel ? -3 : 3);
+                yield return null;
+            }
+            Point(mouse,cursor);
+            for (int i=0;i<30;i++) yield return null;
+            Require(hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(cursor),hud.ToMap(center))<width*.3f ?
+                null : "Wheel did not reach street detail");
+            Require(field.Prefs.Anchor.Enabled || Vector2.Distance(hud.ToMap(cursor),anchor)<.1f ?
+                null : $"Zoom moved the district point at {cursor} from {anchor} to {hud.ToMap(cursor)}");
+            Save(lens,target,"MapStreet");
+            var point=hud.ToMap(center);
+            var delta=new Vector2(110,40);
+            yield return Drag(mouse,center,center+delta);
+            Require(Vector2.Distance(hud.ToMap(center+delta),point)<.15f ? null : "Map drag lost its street");
+            point=hud.ToMap(center);
+            yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Control));
+            Require(Vector2.Distance(hud.ToMap(center),point)<.15f ? null : "Control lost the zoomed map");
+            Save(lens,target,"ControlStreet");
+            yield return PressKey(UnityEngine.InputSystem.Key.Minus);
+            Require(Vector2.Distance(hud.ToMap(cursor),hud.ToMap(center))>width*.125f && field.Rig.Focus==focus && field.Rig.Span==span ?
+                null : "Map keys missed the chart or moved the battlefield underneath");
+            yield return Click(mouse,hud.ControlCenter(Action.Overview));
+            Require(hud.ExpandedMap && !hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(cursor),anchor)<.1f ?
+                null : "Fit district did not recover the full map");
         }
 
         static IEnumerator Sample(string view,int units)
@@ -9709,9 +9751,19 @@ namespace Siltline
                     null : "A stacked unit has no separate roster target on the district map");
                 Require(hud.ExpandedMap && !hud.Dispatches && !hud.HasPanelControl(Action.Posture,-1) &&
                     !hud.HasPanelControl(Action.RosterPage,-1)?null:"Chart retained underlying controls");
+                var mapCenter=hud.ControlCenter(Action.Map);
+                for (int i=0;i<4;i++)
+                {
+                    Point(pointer,mapCenter,field.Rig.ReverseWheel ? -3 : 3);
+                    yield return null;
+                }
+                Point(pointer,mapCenter);
+                for (int i=0;i<25;i++) yield return null;
+                Save(lens,small,"CompactStreet");
+                CheckButton(Action.Group,last);
                 field.Act(Action.Chart);
                 yield return null;
-                Require(hud.Inset==0 ? null : "Map returned to a stale panel");
+                Require(!hud.ZoomedDistrict && hud.Inset==0 ? null : "Map returned to a stale panel");
                 field.Act(Action.ToggleRoster);
                 yield return null;
                 CheckButton(Action.Group,last);
