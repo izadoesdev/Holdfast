@@ -27,6 +27,7 @@ namespace Siltline
         internal readonly float WatchSeconds, Rack, Payload;
         internal readonly Vector2 ActionFacing;
         internal readonly Vector2 TurretFacing;
+        internal readonly float GunSlope;
         internal readonly int ActionUntil;
         internal readonly bool Aiming;
         internal readonly float Wear;
@@ -64,6 +65,7 @@ namespace Siltline
                 ? Vector2.Lerp(actor.PreviousFacing,actor.Facing,fraction).normalized : actor.Facing;
             TurretFacing = actor.TurretFacing==Vector2.zero ? Facing :
                 Vector2.Lerp(actor.PreviousTurret,actor.TurretFacing,fraction).normalized;
+            GunSlope=actor.GunSlope;
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
             Effort = actor.Fatigue;
             Temper = actor.Temper;

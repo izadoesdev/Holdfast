@@ -693,7 +693,7 @@ namespace Siltline
             bool rolling=GroundRide(f,pose,heading,last,dt,age,hit,ref height);
             // The suspension loads quickly, then rebounds once before settling.
             float recoil=rig.Battery?.Suspension(gunner,game.Ticks+tickFraction) ?? 0;
-            bool mounted=pose.Firing && Profile.Roster[(int)role].MountedGun;
+            bool mounted=Profile.Roster[(int)role].MountedGun;
             if (pose.Firing && !pose.Dead && rig.Spec.Gun is VehicleGun gun)
             {
                 float since=(game.Ticks-(pose.ActionUntil-Person.FireGestureTicks)+tickFraction)*Skirmish.Step;
@@ -766,10 +766,12 @@ namespace Siltline
             }
             // Traverse is already rate-limited and interpolated in world space.
             // Undo the rendered chassis rotation, including suspension and tilt.
-            var local=Quaternion.Inverse(chassis)*pose.TurretFacing.World(0);
+            var sight=pose.TurretFacing.World(pose.Aiming ? pose.GunSlope : 0);
+            var local=Quaternion.Inverse(chassis)*(sight.y==0 ? sight : sight.normalized);
             v.Yaw=Mathf.Atan2(-local.x,-local.z)*Mathf.Rad2Deg;
             float lift=pose.Aiming ? Mathf.Asin(Mathf.Clamp(local.y,-1,1))*Mathf.Rad2Deg :
                 2.2f+1.35f*Mathf.Sin(phase*.71f+f.Phase*9);
+            if (mounted) lift=Mathf.Max(-5,lift); // Clear the rear deck at full recoil.
             var gun=v.Spec.Gun;
             v.Elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*gun.Elevation) : lift;
             v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);

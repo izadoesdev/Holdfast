@@ -900,6 +900,10 @@ namespace Siltline.Editor
                 var armor=game.StageCheck(-1,Role.Tank,at+Vector2.down*20).Leader;
                 Require(p.DirectWeapon(target.Team.Stats) && !p.DirectWeapon(armor.Team.Stats) &&
                     p.DirectWeapon(Profile.Roster[(int)Role.Hauler]),role+" confused soft and hard targets");
+                p.Acquire(target,game.Ticks);
+                p.Track(game.Map,game.Ticks,game);
+                var lay=new Motion(p,1,game.Ticks);
+                Require(lay.Aiming && lay.GunSlope<0,role+" roof gun did not depress toward the infantry");
                 int stock=team.Reserve;
                 p.PersonalFeed.Loaded=2;
                 for (int i=0;i<2;i++)

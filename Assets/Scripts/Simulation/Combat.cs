@@ -560,6 +560,7 @@ namespace Siltline
         internal const int FireGestureTicks=12;
         internal Vector2 LookFacing, ShotFacing;
         internal Vector2 TurretFacing, PreviousTurret;
+        internal float GunSlope;
 
         // World-space bearing: steering never consumes traverse or restarts aiming.
         internal bool Traverse(int tick)
@@ -1129,7 +1130,12 @@ namespace Siltline
                 if (!Ducked) See(Target,tick);
                 DropContact(tick);
             }
-            else Acquire(Target,tick);
+            else
+            {
+                Acquire(Target,tick);
+                if (Team.Stats.MountedGun && !Target.Ducked && game!=null)
+                    GunSlope=game.MountSlope(this,Target);
+            }
         }
 
         internal float MovementAccuracy()
@@ -2068,6 +2074,21 @@ namespace Siltline
         }
 
 
+        Vector3 RoofCradle(Person p,Vector2 aim)
+        {
+            var plates=p.Team.Vehicle.Plates;
+            var pivot=p.Position+p.Facing*plates.Pivot.x+Vector2.Perpendicular(p.Facing)*plates.Pivot.y;
+            var cradle=plates.Cradle;
+            return (pivot+aim*cradle.x+Vector2.Perpendicular(aim)*cradle.z).World(Map.Natural(p.Position)+cradle.y);
+        }
+
+        // Sample only on a confirmed sighting. The rig never follows a hidden target.
+        internal float MountSlope(Person p,Person target)
+        {
+            var delta=DirectPoint(target)-RoofCradle(p,p.LookFacing);
+            return delta.y/Mathf.Max(.1f,delta.Ground().magnitude);
+        }
+
         Vector3 GunTip(Person p) => p.Building.NestMuzzle.World(Map.Natural(p.Building.Center)+p.Building.PortHeight(p.Post));
 
         internal bool MountBlocked(Person p,Person target)
@@ -2200,11 +2221,8 @@ namespace Siltline
             float barrel=heavy ? 2 : .68f;
             if (mounted)
             {
-                var plates=p.Team.Vehicle.Plates;
-                var pivot=p.Position+p.Facing*plates.Pivot.x+Vector2.Perpendicular(p.Facing)*plates.Pivot.y;
-                var cradle=plates.Cradle;
-                start=(pivot+aim*cradle.x+Vector2.Perpendicular(aim)*cradle.z).World(Map.Natural(p.Position)+cradle.y);
-                barrel=plates.Barrel;
+                start=RoofCradle(p,aim);
+                barrel=p.Team.Vehicle.Plates.Barrel;
             }
             var muzzle=fixedGun ? GunTip(p) :
                 p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,barrel);
