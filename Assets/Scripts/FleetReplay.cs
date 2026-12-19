@@ -104,7 +104,7 @@ namespace Siltline
             Transform Part(string suffix) => parts.Single(t=>t.name==model+"_"+suffix);
             var doors=role==Role.Ambulance
                 ? new[]{Part("DoorL"),Part("DoorR"),Part("Step_Detail")} : Array.Empty<Transform>();
-            var belts=role is Role.Tank or Role.IFV
+            var belts=p.Team.Vehicle.Tracked
                 ? new[]{Part("BeltL_Detail"),Part("BeltR_Detail")} : Array.Empty<Transform>();
             var minZ=belts.Select(t=>t.localPosition.z).ToArray();
             var maxZ=(float[])minZ.Clone();
@@ -169,8 +169,9 @@ namespace Siltline
                             ? null : $"{name}: span {rig.Span}, size {size}, detail layer {detailed}");
                         Require(Drawn(body,lens) ? null : $"{name}: invisible at span {rig.Span}");
                         var distant=body.Find(model+"_Running_LOD1");
-                        if (distant)
-                            Require(Drawn(distant,lens)!=near && Drawn(belts[0],lens)==near
+                        if (distant || belts.Length>0)
+                            Require(distant && belts.Length==2 && Drawn(distant,lens)!=near &&
+                                belts.All(belt=>Drawn(belt,lens)==near)
                                 ? null : $"{name}: missing or doubled running gear");
                         Save(lens,target,name);
                     }
