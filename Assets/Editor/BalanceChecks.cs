@@ -158,17 +158,20 @@ namespace Siltline.Editor
                 int mobile=Array.FindAll(team.People,p=>p.Mobile).Length;
                 log.AppendLine().Append($"CONTACT {role} {gap} {mode} first={first} slots={shooters} rounds={rounds} opposing={returnFire} pinned={pinned} mobile={mobile}");
             }
-            foreach (int gap in new[]{30,60})
-            foreach (bool incoming in new[]{false,true})
-                log.AppendLine().Append(ReturnFire(flat,gap,incoming));
+            foreach (int gap in new[]{30,50,60,90})
+            {
+                log.AppendLine().Append(ReturnFire(flat,gap,false));
+                log.AppendLine().Append(ReturnFire(flat,gap,true));
+                if (gap is 50 or 60) log.AppendLine().Append(ReturnFire(flat,gap,true,continuing:true));
+            }
             return log.ToString();
         }
 
         // Give a rifleman a silent target at 50 m. Add a second section on
         // the other bearing, with or without one opening shot at the rifleman.
-        static string ReturnFire(Vale flat,int gap,bool incoming)
+        static string ReturnFire(Vale flat,int gap,bool incoming,bool continuing=false)
         {
-            int stayed=0,switched=0,down=0,silent=0;
+            int stayed=0,switched=0,down=0,silent=0,followups=0,changes=0;
             foreach (int side in new[]{1,-1})
             for (int trial=0;trial<Trials;trial++)
             {
@@ -189,17 +192,31 @@ namespace Siltline.Editor
                     if (!shooter.SpendRound()) throw new InvalidOperationException("Missing opening round");
                     game.StageShot(shooter,observer);
                 }
-                second.HoldFire=true;
+                if (continuing)
+                {
+                    // Only this rifleman can follow up. Let the normal aim, burst and reload rules run.
+                    foreach (var p in second.People) if (p!=shooter) p.NextRound=int.MaxValue;
+                    second.DirectFire(game.Ticks,new Sighting(observer,game.Ticks,shooter.ReportName));
+                }
+                else second.HoldFire=true;
                 if (!observer.Mobile) { ++down; continue; }
                 // Allow a full scan before releasing only the observer's next round.
                 observer.NextRound=game.Ticks+Production.TicksPerSecond;
                 bool fired=false;
+                var previous=first;
                 for (int t=0;t<3*Production.TicksPerSecond && !fired;t++)
                 {
                     game.Tick();
+                    if (observer.Target?.Team is Section picked && picked!=previous)
+                    {
+                        previous=picked;
+                        ++changes;
+                    }
                     foreach (var shot in game.AllShots)
                     {
                         if (shot.Tick!=game.Ticks) continue;
+                        if (continuing && shot.Side==-side && shot.Slot==shooter.Slot && Near(second,shot.Muzzle))
+                        { ++followups; continue; }
                         if (shot.Side!=side || shot.Slot!=observer.Slot || !Near(team,shot.Muzzle))
                             throw new InvalidOperationException("Unrelated shot during rifle response");
                         if (Near(first,shot.Impact)) ++stayed;
@@ -208,7 +225,16 @@ namespace Siltline.Editor
                         fired=true;
                     }
                 }
-                if (!fired) ++silent;
+                if (!fired)
+                {
+                    if (!observer.Mobile) ++down;
+                    else ++silent;
+                }
+            }
+            if (continuing)
+            {
+                if (followups==0) throw new InvalidOperationException($"No follow-up rifle fire at {gap} m");
+                return $"PRESSURE gap={gap} followups={followups} changes={changes} stayed={stayed} switched={switched} down={down} silent={silent}";
             }
             if (!incoming && (silent!=0 || down!=0 || gap<50 && switched==0))
                 throw new InvalidOperationException($"No reliable control at {gap} m, switched {switched}, silent {silent}, down {down}");
