@@ -2306,18 +2306,25 @@ namespace Siltline
                         pilots.Issued==order && game.Own.Supplies==0 ? null : "Dive did not commit to selected contact");
                     if (hud.ExpandedMap) field.Act(Action.Chart);
                     Point(mouse,lens.pixelRect.center+Vector2.right*240);
+                    var selected=victim.People.First(p=>p.Key==chosen);
+                    string lost=null;
                     for (int i=0;i<100 && pilots.FlightState==DroneState.Diving;i++)
                     {
                         game.Tick();
                         yield return null;
+                        if (lost==null && operators.DroneTarget<0 && pilots.FlightState==DroneState.Diving)
+                            lost=$"lost at {game.Ticks} drone {operators.DronePoint} target {selected.Position} {selected.Health} " +
+                                $"operator {operators.Position} {operators.Leader.Duty} available {operators.CanScout(game.Ticks)}";
                         if (i==24 && truck) Save(lens,target,"DroneDive");
                     }
-                    Require(pilots.FlightState==DroneState.Refitting && operators.Position==start &&
-                        !game.DronePose(pilots,1,out _) && victim.People.Any(p=>p.Key==chosen && p.Injuries>0) ?
-                        null : $"Drone failed to hit {role} or moved its crew");
                     game.Tick();
                     yield return null;
                     Save(lens,target,truck ? "DroneDiveImpact" : "DroneDiveInfantry");
+                    Require(pilots.FlightState==DroneState.Refitting && !game.DronePose(pilots,1,out _) ?
+                        null : $"After diving on {role}, drone was {pilots.FlightState} at {operators.DronePoint}, {lost}");
+                    Require(selected.Injuries>0 ? null : $"Missed {role} at {selected.Position}, burst at {operators.DronePoint}, {lost}");
+                    Require(operators.Position==start && pilots.Issued==order ?
+                        null : $"Diving on {role} displaced pilots from {start} to {operators.Position}, order {order}/{pilots.Issued}, {lost}");
                 }
                 yield return AirReview(field,hud,lens,target,mouse);
             }
