@@ -5595,6 +5595,11 @@ namespace Siltline
                 yield return HullHits(field,lens,target);
                 yield break;
             }
+            if (Flag("-ricochet"))
+            {
+                yield return Ricochets(field,lens,target);
+                yield break;
+            }
             var game=field.Game;
             var rig=field.Rig;
             var axis=rig.Right;
@@ -6120,6 +6125,41 @@ namespace Siltline
                     yield return film.Record(true);
                 }
             Time.captureFramerate=60;
+        }
+
+        static IEnumerator Ricochets(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var axis=-field.Rig.Right+field.Rig.North*.32f;
+            var center=game.OpenField(axis.normalized,p=>game.Map.Routes.Free(p,Travel.Wheel));
+            var tank=game.StageCheck(1,Role.Tank,center).Leader;
+            tank.Facing=tank.TurretFacing=axis.normalized;
+            tank.NextRound=int.MaxValue;
+            field.SetPhase(444);
+            field.Rig.Frame(tank.Position-field.Rig.North*1.7f,11);
+            int frame=0,impacts=0,skips=0,last=-1;
+            void Capture()
+            {
+                switch (frame++)
+                {
+                    case 15: case 19: case 24: case 31: case 36:
+                        game.StageGraze(tank,Weapon.MountedGun,1+frame%4); break;
+                    case 61: game.StageGraze(tank,Weapon.Cannon,2); break;
+                    case 101: game.StageGraze(tank,Weapon.Launcher,1); break;
+                    case 154: game.StageHullHit(tank,Weapon.Launcher,-field.Rig.North+field.Rig.Right*.43f); break;
+                }
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick<=last || game.Ticks<shot.LandingTick) continue;
+                    last=shot.Tick;
+                    impacts++;
+                    if (shot.Deflection!=default) skips++;
+                    Debug.Log($"RICOCHET frame {frame} {shot.Weapon} {shot.Strike} at {shot.Impact:F2} normal {shot.ImpactNormal:F2}, leg {shot.Deflection:F2}, injuries {tank.Injuries}");
+                }
+            }
+            yield return Recording("Ricochet",210,Flag("-clip") ? 1 : 0,lens,target,Capture,afterPose:true);
+            Require(impacts==8 && skips==7 && tank.Injuries>0 && tank.PendingArmorDamage==0 ? null :
+                $"Expected seven glances and one direct hit, got {skips}/{impacts}, injuries {tank.Injuries}");
         }
 
         // Isolate the receiving vehicle from firing flashes. Stage the
@@ -10157,6 +10197,21 @@ namespace Siltline
                 Strike.Armor,struckVehicle:receiver.Team.Id);
             StageFlight(shot,receiver);
             return shot;
+        }
+
+        // Aim just inside the outside track. The normal and the outcome are
+        // resolved by the same moving hull test as a shot in battle.
+        internal void StageGraze(Person tank,Weapon weapon,float offset)
+        {
+            var face=tank.Team.Vehicle.Plates.Hull;
+            foreach (var part in tank.Team.Vehicle.Plates.Fixed)
+                if (part.max.z>face.max.z) face=part;
+            var across=Vector2.Perpendicular(tank.Facing);
+            var point=(tank.Position+tank.Facing*face.center.x+across*(face.max.z-.02f))
+                .World(Map.Natural(tank.Position)+face.center.y);
+            var muzzle=point+(across*offset-tank.Facing*22).World(.9f);
+            StageFlight(new Shot(muzzle,point,-tank.Team.Side,Ticks+1,true,true,weapon,Strike.Armor,
+                struckVehicle:tank.Team.Id),tank);
         }
 
         internal void StageFlight(in Shot shot,Person receiver)

@@ -1015,14 +1015,19 @@ of impact follow the round’s arrival. Tanks fire their main gun with a dust ri
 round the muzzle and a rock of the hull. IFVs fire explosive autocannon bursts.
 Carriers and pickups fire their roof guns out to 95 m, MRAPs to 105 m.
 They use shorter bursts at long range and shoot more accurately at a halt.
-Use them against infantry and unarmoured vehicles. Their bullets bounce off
-armour. Anti-tank teams fire rockets
+Use them against infantry and unarmoured vehicles. Armour stops their bullets.
+Anti-tank teams fire rockets
 with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,
 flashes and glows where it was struck. Its own damage smoke and a burning
 wreck follow. Heavy rounds into a building blow out brick and plaster.
 
-Where a round lands it kicks up soil, clods and drifting dust, chips plaster off walls, sparks off armour, and
-sometimes glances off as a ricochet. It leaves a pock in the ground or a hole
+Rifle and machine gun rounds can skim steel or chip off hard masonry. Watch
+for a short streak and listen for the sound moving away from the strike.
+A solid tank round can glance off armour too. The spent round can wound
+someone on either side before the next piece of cover stops it. A rocket
+that barely clips armour can tumble away without exploding.
+
+A strike kicks up soil, chips plaster or sparks off armour. It leaves a pock in the ground or a hole
 in the wall, which stays until the building falls. Grenades and tank rounds
 push a ring of dust along the ground, throw soil and burning fragments, light
 the ground, leave a scorch and hanging smoke, and jolt a close view. Loose

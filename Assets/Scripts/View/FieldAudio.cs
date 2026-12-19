@@ -503,13 +503,13 @@ namespace Siltline
             if (shot.Strike==Strike.Pass) return;
             var contact=shot.Impact;
             bool armor = shot.Strike == Strike.Armor, wall = shot.Strike == Strike.Wall;
-            bool mounted=shot.Weapon==Weapon.MountedGun, heavy=FieldEffects.HeavyRound(shot);
-            bool visible=shot.Travelling && Visible(shot,view);
+            bool mounted=shot.Weapon==Weapon.MountedGun, heavy=FieldEffects.HeavyRound(shot) && !shot.Deflected;
+            bool visible=Visible(shot,view);
             if (shot.Travelling && armor && view!=null && (visible || mounted))
             {
                 var from=visible ? view.LaunchPoint(shot) : contact;
                 var hull=view.HullContact(shot,from,out contact,out _);
-                if (mounted && shot.StruckVehicle>=0 && hull==null) return;
+                if ((mounted || shot.Deflected) && shot.StruckVehicle>=0 && hull==null) return;
             }
             var end=contact.Ground();
             if (shot.Travelling && !visible)
@@ -522,25 +522,23 @@ namespace Siltline
 
             // Small details recede sooner than reports. A witnessed glancing hit
             // sweeps out along the reflection, never back toward a hidden gun.
-            bool metal=armor || mounted && shot.Material==CoverMaterial.Metal;
-            bool chip=wall || mounted && shot.Material is (CoverMaterial.Stone or CoverMaterial.Timber);
+            bool metal=armor || shot.Material==CoverMaterial.Metal;
+            bool chip=wall || shot.Material is CoverMaterial.Stone or CoverMaterial.Timber;
             var cue=Locate(rig,end,Landing,contact.y);
             float detail=RangeGain(cue.Ground);
             cue.Sound=metal ? "Plate" : chip ? "Chip" : "Thud";
             cue.Gain=cue.ListenerGain*(detail*(metal ? .47f : chip ? .38f : .29f));
             if (heavy) cue.Delay=TravelDelay(cue.Ground)+.055f;
             heard.Add(cue);
-            if (!heavy && (metal || wall) && (!mounted || visible && FieldEffects.Glances(shot)))
+            if (FieldEffects.ShowsDeflection(shot,view))
             {
-                cue.Sound="Ricochet";
-                cue.Gain=cue.ListenerGain*(.34f*detail);
+                bool rocket=shot.Weapon==Weapon.Launcher, slug=shot.Weapon==Weapon.Cannon;
+                cue.Sound=rocket ? "Chip" : "Ricochet";
+                cue.PitchShift=rocket ? -.28f : slug ? -.21f : chip ? .1f : 0;
+                cue.Gain=cue.ListenerGain*detail*(slug ? .68f : rocket ? .44f : metal ? .39f : .25f);
                 cue.Delay+=.017f;
-                if (mounted)
-                {
-                    cue.Segment=Vector3.Reflect(shot.ImpactTangent.normalized,shot.ImpactNormal).Ground()*9;
-                    cue.Sweep(listenerRight,rig.SoundSpan,cue.CenterPan);
-                }
-                else cue.EndPan=Mathf.Clamp(cue.Pan+(Roll()<.5f ? -.63f : .63f),-.92f,.92f);
+                cue.Segment=shot.Deflection.Ground();
+                cue.Sweep(listenerRight,rig.SoundSpan,cue.CenterPan);
                 heard.Add(cue);
             }
         }

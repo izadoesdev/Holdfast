@@ -84,8 +84,8 @@ namespace Siltline
         public readonly Weapon Weapon;
         internal bool Travelling => Weapon is Weapon.Cannon or Weapon.Autocannon or Weapon.Launcher or Weapon.MountedGun;
         public readonly Strike Strike;
-        internal int ArmorDamage => Strike!=Strike.Armor || !Hit || Weapon==Weapon.MountedGun ? 0 :
-            Weapon==Weapon.Cannon ? (BlastRound ? 2 : 8) : Weapon==Weapon.Launcher ? 7+flank : 1;
+        internal int ArmorDamage => Strike!=Strike.Armor || !Hit ? 0 :
+            Weapon==Weapon.Cannon ? (BlastRound ? 2 : 8) : Weapon==Weapon.Launcher ? 7+flank : Weapon==Weapon.Autocannon ? 1 : 0;
         // Measure the incoming bearing against the hull, independent of turret traverse.
         static byte Flank(Weapon weapon,Person plate,Vector3 muzzle,Vector3 impact)
         {
@@ -109,6 +109,9 @@ namespace Siltline
         internal readonly int WallId;
         internal readonly CoverMaterial Material;
         internal readonly Vector3 ImpactNormal, Bend;
+        // One spent round, never a second launch. Only observers of both ends get the path.
+        internal readonly Vector3 Deflection;
+        internal readonly bool Deflected, DeflectionStopped;
         // With no visible trajectory, fit impact marks along the witnessed face.
         internal Vector3 ImpactTangent => Impact.Equals(Muzzle) ? -ImpactNormal : Impact-Muzzle-Bend;
         internal readonly bool Anchored, DepartureOnly;
@@ -130,6 +133,8 @@ namespace Siltline
             WallId=wallId;
             Material=path?.Material ?? default;
             ImpactNormal=path?.Normal ?? default;
+            Deflection=default;
+            Deflected=DeflectionStopped=false;
             // A simulated chassis contact is already on the incoming face.
             // Pose-only replays can still provide the centre for the rig to resolve.
             Anchored=path.HasValue && (path.Value.Anchored || strike==Strike.Armor);
@@ -206,9 +211,20 @@ namespace Siltline
             Muzzle=Impact=report.DepartureOnly ? default : report.Impact;
             flank=0;
             Shooter=Slot=-1;
+            Deflection=default;
+            DeflectionStopped=false;
             Bend=default;
             Restart=0;
             Progress=0;
+        }
+
+        internal Shot(in Shot shot,Vector3 deflection,bool stopped)
+        {
+            this=shot;
+            Hit=false;
+            Deflected=true;
+            Deflection=deflection.sqrMagnitude>=.08f*.08f ? deflection : default;
+            DeflectionStopped=stopped;
         }
 
         // Moving the ends onto the rendered meshes must not change flight time.
@@ -1868,7 +1884,7 @@ namespace Siltline
                 if (Ticks<round.shot.LandingTick) { travelling[i]=round; continue; }
                 travelling.RemoveAt(i);
                 round.recipient.PendingArmorDamage-=round.shot.ArmorDamage;
-                Impact(round.shot,round.recipient,round.wall,round.head);
+                Impact(round.shot,round.recipient,round.wall,round.head,index:round.index);
             }
             foreach (var (_,picture) in pictures) ExpireGrenades(picture.Grenades);
             ExpireGrenades(AllGrenades);
@@ -2280,7 +2296,7 @@ namespace Siltline
                 QueueFlight(shot,enemy,wall,head,destination,intended,path.Time,p.Range,atWindow ? enemy.Building : null,p,recipient);
                 enemy.NoticeFire(Map,p,Ticks);
             }
-            else Impact(shot,recipient,wall,head,mode);
+            else shot=Impact(shot,recipient,wall,head,mode,shots.Count-1);
             return shot;
         }
 
@@ -2357,8 +2373,79 @@ namespace Siltline
             round.wall=path.Wall ?? (strike==Strike.Person ? round.window : null);
         }
 
-        internal void Impact(in Shot shot,Person enemy,Structure wall,bool head,FireMode mode=FireMode.Measured)
+        // The cutoff is a game envelope, not a universal angle. Rough masonry
+        // sheds speed and scatters more than plate. A functioning explosive
+        // charge bursts at contact. Only a grazing, failed rocket can skid.
+        Shot Deflect(in Shot shot,Person recipient,int index)
         {
+            if (shot.Deflected || shot.Charge!=null || shot.ImpactNormal==default ||
+                shot.Strike is Strike.Pass or Strike.Person) return shot;
+            bool plate=shot.Strike==Strike.Armor && recipient!=null && Profile.Armored(recipient.Team.Role);
+            bool metal=plate || shot.Material==CoverMaterial.Metal;
+            if (!metal && shot.Material!=CoverMaterial.Stone) return shot;
+            var normal=shot.ImpactNormal;
+            var incoming=shot.ImpactTangent.normalized;
+            float closing=-Vector3.Dot(incoming,normal);
+            bool rocket=shot.Weapon==Weapon.Launcher, solid=shot.Weapon==Weapon.Cannon;
+            if ((rocket || solid) && !plate || closing<=0) return shot;
+            // Physical inputs only. A local variation never advances the battle
+            // RNG or depends on the spectator, the frame rate or the firing rig.
+            var at=shot.Impact;
+            uint grain=PersonalKit.MixKey(unchecked((uint)(shot.Tick*7919+(int)(at.x*31)*397+(int)(at.z*31))));
+            float limit=(rocket ? .105f : solid ? .19f : metal ? .34f : .18f)*(.67f+.33f*(grain&255)/255f);
+            if (closing>=limit) return shot;
+            float skim=1-closing/limit;
+            var tangent=incoming+normal*closing;
+            var drift=Vector3.Cross(normal,tangent)*(((grain>>8)&255)/127.5f-1);
+            var away=(tangent+normal*(.025f+closing*(metal ? .52f : .78f))+drift*(metal ? .045f : .14f)).normalized;
+            float reach=(rocket ? 4 : solid ? 24 : metal ? 16 : 8)*(.38f+.62f*skim);
+            var start=at+normal*.012f;
+            var tail=ShotPath.Remaining(Map,start,start+away*reach,false,0,0,this);
+            var end=tail.Point;
+            // The original accuracy roll has been spent. Clip the reduced
+            // segment to actual exposed bodies, including friendly bystanders.
+            var body=new ShotPath { Time=1 };
+            var line=(end-start).Ground();
+            float inverse=1/Mathf.Max(line.sqrMagnitude,.000001f);
+            var area=Nearby(((start+end)*.5f).Ground(),reach*.5f);
+            for (int y=area.yMin;y<area.yMax;y++)
+            for (int x=area.xMin;x<area.xMax;x++)
+            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            {
+                if (!p.Team.Stats.Human || !p.Mobile || p.Inside || p.Aboard || p.Team.Isolated || p.Team.Safe) continue;
+                var offset=p.Position-start.Ground();
+                if ((offset-line*Mathf.Clamp01(Vector2.Dot(offset,line)*inverse)).sqrMagnitude>4) continue;
+                body.CheckBody(Map,p,start,end,Ticks);
+            }
+            if (body.Contact!=null) end=Vector3.Lerp(start,end,body.Time);
+            var next=body.Contact ?? tail.Contact;
+            var result=new Shot(shot,end-at,next!=null || tail.Blocked);
+            if (index>=0)
+            {
+                if (AllShots!=null) AllShots[index]=result;
+                foreach (var (side,picture) in pictures)
+                {
+                    var cue=picture.Shots[index];
+                    if (cue.DepartureOnly) continue;
+                    bool shown=cue.Seen && (next!=null
+                        ? next.Team.Side==side || Visible(next,side,record:false)
+                        : !tail.Blocked || SeenBlast(end+tail.Normal*.025f,side,tail.Wall));
+                    picture.Shots[index]=new Shot(cue,shown ? result.Deflection : default,shown && result.DeflectionStopped);
+                }
+            }
+            if (body.Contact is { } victim)
+            {
+                victim.Suppress(at.Ground(),.27f,Ticks);
+                float remaining=skim*(1-.75f*(end-at).magnitude/reach);
+                if (!rocket && (solid || ((grain>>16)&255)<remaining*190))
+                    victim.ResolveInjury(Map,false,1,Ticks,away.Ground().normalized);
+            }
+            return result;
+        }
+
+        internal Shot Impact(in Shot incoming,Person enemy,Structure wall,bool head,FireMode mode=FireMode.Measured,int index=-1)
+        {
+            var shot=Deflect(incoming,enemy,index);
             bool suppressing=mode==FireMode.Suppress;
             bool heavy=shot.Weapon is Weapon.Cannon or Weapon.Autocannon;
             var charge=shot.Charge;
@@ -2368,7 +2455,7 @@ namespace Siltline
             var aim=(impact.Ground()-from).normalized;
             bool hit=shot.Hit;
             // Only an explosive round damages the room on a clean hit through a window.
-            if (!suppressing && wall!=null && (charge!=null || !hit))
+            if (!suppressing && !shot.Deflected && wall!=null && (charge!=null || !hit))
             {
                 float damage=shot.Weapon switch
                 {
@@ -2379,7 +2466,7 @@ namespace Siltline
                 Damage(wall,damage,impact.Ground());
             }
             if (hit && enemy.Mobile && !enemy.Team.Isolated &&
-                !(shot.Weapon==Weapon.MountedGun && Profile.Armored(enemy.Team.Role)))
+                !(shot.ArmorDamage==0 && Profile.Armored(enemy.Team.Role)))
             {
                 bool hull=!enemy.Team.Stats.Human;
                 if (Profile.Armored(enemy.Team.Role) || shot.Weapon==Weapon.Launcher && shot.Strike==Strike.Armor)
@@ -2406,7 +2493,7 @@ namespace Siltline
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
                 Explode(charge,impact,wall,hit ? enemy : null,shot.Muzzle,screen:enemy);
-                return;
+                return shot;
             }
             float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : mode==FireMode.Dump ? .19f : .116f;
             const float reach=4;
@@ -2424,7 +2511,7 @@ namespace Siltline
             if (shot.Strike==Strike.Pass)
             {
                 if (!felt) enemy.Suppress(from,pressure*.5f,Ticks);
-                return;
+                return shot;
             }
             var area=Nearby(impact.Ground(),reach);
             for (int y=area.yMin;y<area.yMax;y++)
@@ -2443,6 +2530,7 @@ namespace Siltline
             }
             // A round that cracks past its target still keeps their head down.
             if (!felt && !hit && reached) enemy.Suppress(from,pressure*.5f,Ticks);
+            return shot;
         }
 
         internal bool TryThrow(Person p,Person enemy)
