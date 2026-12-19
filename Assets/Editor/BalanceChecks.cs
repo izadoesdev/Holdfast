@@ -165,9 +165,12 @@ namespace Siltline.Editor
                 if (gap is 50 or 60) log.AppendLine().Append(ReturnFire(flat,gap,true,continuing:true));
             }
             // Reverse the bearings separately from the army to expose a formation advantage.
-            log.AppendLine().Append(ReturnFire(flat,50,false,reverse:true));
-            log.AppendLine().Append(ReturnFire(flat,50,true,reverse:true));
-            log.AppendLine().Append(ReturnFire(flat,50,true,continuing:true,reverse:true));
+            foreach (int gap in new[]{50,60})
+            {
+                log.AppendLine().Append(ReturnFire(flat,gap,false,reverse:true));
+                log.AppendLine().Append(ReturnFire(flat,gap,true,reverse:true));
+                log.AppendLine().Append(ReturnFire(flat,gap,true,continuing:true,reverse:true));
+            }
             FireDiscipline(flat);
             return log.ToString();
         }
@@ -219,6 +222,8 @@ namespace Siltline.Editor
         static string ReturnFire(Vale flat,int gap,bool incoming,bool continuing=false,bool reverse=false)
         {
             int stayed=0,switched=0,positive=0,down=0,silent=0,followups=0,changes=0;
+            int prefers=0;
+            string geometry="";
             int flank=reverse ? -1 : 1;
             foreach (int side in new[]{1,-1})
             for (int trial=0;trial<Trials;trial++)
@@ -235,6 +240,7 @@ namespace Siltline.Editor
                 var shooter=second.Leader;
                 if (observer.Target?.Team!=first || !new Look(observer,game.Ticks).Sees(game.Map,shooter))
                     throw new InvalidOperationException($"Missing rifle contact at {gap} m on side {side}");
+                var current=observer.Target;
                 if (incoming)
                 {
                     if (!shooter.SpendRound()) throw new InvalidOperationException("Missing opening round");
@@ -248,6 +254,11 @@ namespace Siltline.Editor
                 }
                 else second.HoldFire=true;
                 if (!observer.Mobile) { ++down; continue; }
+                // Nominal ranges are between squad centres. Compare the two actual contacts at the opener.
+                float held=(current.Aperture-observer.Aperture).sqrMagnitude;
+                float fresh=(shooter.Aperture-observer.Aperture).sqrMagnitude;
+                if (observer.TargetScore(shooter,fresh,game.Ticks)<observer.TargetScore(current,held,game.Ticks)) ++prefers;
+                if (trial==0) geometry+=$" side{side}={Mathf.Sqrt(held):F2}/{Mathf.Sqrt(fresh):F2}m";
                 // At range the next burst can come several seconds later. Give the
                 // observer a full second to scan after the shot being measured.
                 const int secondTicks=Production.TicksPerSecond;
@@ -300,12 +311,13 @@ namespace Siltline.Editor
             if (continuing && followups==0) throw new InvalidOperationException($"No follow-up rifle fire at {gap} m");
             if (!incoming && (silent!=0 || down!=0 || gap<50 && switched==0))
                 throw new InvalidOperationException($"No reliable control at {gap} m, switched {switched}, silent {silent}, down {down}");
-            if (!reverse && !continuing && gap==50 && incoming && switched==0 || gap==90 && switched!=0)
+            if (gap==50 && incoming && switched==0 || gap==90 && switched!=0)
                 throw new InvalidOperationException($"Unexpected response at {gap} m, incoming {incoming}, switched {switched}");
             string setting=continuing ? $"PRESSURE gap={gap} followups={followups} changes={changes}" :
                 $"RESPONSE gap={gap} incoming={incoming}";
             return (reverse ? "REVERSE " : "")+setting+
-                $" stayed={stayed} switched={switched} down={down} silent={silent} switchesBySide={positive}/{switched-positive}";
+                $" stayed={stayed} switched={switched} down={down} silent={silent} switchesBySide={positive}/{switched-positive}"+
+                $" preferredAtOpen={prefers}"+geometry;
         }
 
         // Both sides can shoot. Keep trades and timeouts separate from outright wins.
