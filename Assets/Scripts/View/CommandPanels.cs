@@ -467,9 +467,9 @@ namespace Siltline
             string load=Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
                 Phrase(" / Then every {0}s",Game.Inbound.Interval));
             Stock(0,80,11,Number((int)Game.Supplies),white,Action.MapLayer,
-                Join("Supplies   /   Supply map   /   ",load),(int)MapLayer.Supply);
+                Phrase("Supply map   /   Next load +{0} supplies",f.NextSupplies),(int)MapLayer.Supply);
             Stock(80,64,12,Number(Game.Personnel),white,Action.Recruit,
-                Join("People   /   Recruit   /   ",load,Phrase(" / At {0} people in reserve, trucks bring supplies only",DeliverySchedule.Reserve)));
+                Join(Phrase("Recruit   /   Next load +{0}",f.NextRecruits),Phrase("   /   Supplies only at {0} in reserve",DeliverySchedule.Reserve)));
             Stock(144,88,32,Pair(used,Game.Slots),used>=Game.Slots?alertText:white,
                 play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,
                 Join(Phrase("Unit slots   /   {0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
@@ -625,7 +625,6 @@ namespace Siltline
             float queueHeight=lanes*26;
             body.yMax-=queueHeight+12;
             var grid=new OrderGrid(body,Cards.Length,!tabsVisible);
-            float end=grid.Bottom;
             bool queue=Game.Own.Queue.Count>0 || lanes>1 || Game.Sites[0].Lost;
             if (tabsVisible)
             {
@@ -639,7 +638,8 @@ namespace Siltline
             ShowCards(grid,Game.Count+Game.Own.Reserved>=Game.Slots);
             if (queue)
             {
-                var rows=new Rect(body.x,end+9,body.width,queueHeight);
+                // Keep refund targets stationary when the next tab has fewer cards.
+                var rows=new Rect(body.x,body.yMax+9,body.width,queueHeight);
                 PanelPlate(Grow(rows,4),fieldTint);
                 ProductionRows(rows);
             }
@@ -742,7 +742,6 @@ namespace Siltline
             readonly Rect area;
             readonly float pitch;
             public readonly Rect Flight;
-            public readonly float Bottom;
 
             public OrderGrid(Rect area,int count,bool flight)
             {
@@ -752,7 +751,6 @@ namespace Siltline
                 this.area=area;
                 float end=area.y+rows*pitch;
                 Flight=flight ? new Rect(area.x,end+4,area.width,height) : default;
-                Bottom=flight ? Flight.yMax : end;
             }
 
             public Rect Slot(int index)
