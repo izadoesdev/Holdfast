@@ -57,7 +57,9 @@ export const systems = [
     intro: "A squad keeps moving until it hears your order to halt.",
     notes: [
       ["Selecting units", "Click one unit in a mixed selection to pick it alone. <kbd>Tab</kbd> selects mobile units without posted or reserved duties. Click a portrait to inspect, press <kbd>I</kbd> to follow or <kbd>F</kbd> to return."],
-      ["Squad orders", "Choose Suppress or a stance on the squad card. Auto lets soldiers choose their own stance. <kbd>X</kbd> holds position, while <kbd>/</kbd> holds fire."],
+      ["Control groups", "Save a selection with <kbd>Ctrl</kbd> or <kbd>Cmd</kbd> and a number from 1 to 9. Hold <kbd>Shift</kbd> too to add units. Save an empty selection to clear it. Press the number to recall the group or double-tap to frame it. Numbered order cards take priority."],
+      ["Squad orders", "Choose Suppress or a stance on the squad card. Auto lets soldiers choose their own stance. <kbd>X</kbd> holds position. Use <kbd>P</kbd> to mark a target. Moving keeps the mark. <kbd>Shift</kbd>+<kbd>P</kbd> clears it and allows free fire."],
+      ["Hold fire", "Press <kbd>/</kbd> to hold or resume fire across the selection, including artillery. Shells already in flight will still land."],
       ["Mortar orders", "Choose Pick target and click the field or map. The crew aims at your mark even if the enemy moves. Without an observer the rounds spread farther apart. Find target stays available until the last shell lands or you issue another order."],
       ["Seen and heard", "Click a portrait to see when that person last saw something and when they heard about it. Another squad can confirm a report only if it recently saw the same person or vehicle."],
       ["What reaches your map", "A squad report can include older check-ins from individual people. A late sighting can’t overwrite a newer one."],
@@ -113,7 +115,7 @@ export const systems = [
       ["Facing and fit", "Drag to face a building. Use <kbd>Q</kbd> or <kbd>E</kbd> to turn, <kbd>R</kbd> for a quarter turn and <kbd>V</kbd> for free placement. Use <kbd>C</kbd> for the suggested site or turn on Fit nearby."],
       ["Draw a trench", "Press <kbd>T</kbd> and drag over clear ground. As drawn follows your hand. Straight joins the ends. Zigzag adds bends. Release on green."],
       ["Adjust the line", "You can also click both ends. In As drawn, <kbd>V</kbd> pins a bend and <kbd>Backspace</kbd> or Undo point removes one. Repeat or <kbd>Shift</kbd> chains clicked ends. For defences, <kbd>C</kbd> pins a corner. Right-click undoes a corner, and <kbd>Esc</kbd> exits."],
-      ["Taking cover", "Choose Dig in on the squad card, then click the ground for a short trench or drag to draw one. To use a finished trench, choose Occupy or right-click it with infantry selected."],
+      ["Taking cover", "Choose Dig in on the squad card, then click the ground for a short trench or drag to draw one. To enter a finished trench, choose Occupy or right-click it with infantry selected. If it only fits part of the squad, the rest seek cover nearby."],
       ["Inspect a job", "Click a construction marker to see progress, time left on site and the refund for cancelling. Find the excavator or send help from the same panel. Outpost markers open the staffing plan."],
       ["Cancel work", "Use Cancel on the job panel, or leave placement, point at unfinished work and press <kbd>Delete</kbd> or <kbd>Backspace</kbd>."],
       ["Move on", "Place trenches, defences and forward bases in a base area or within 30 m of a unit. It can leave once you place the order. Keep control of buildings during repairs or conversions. After 30 seconds of interrupted work, unused supplies return automatically."],
@@ -147,7 +149,7 @@ export const systems = [
       ["Vehicles", "Cards 1–5 order a tank, infantry support vehicle, light transport, excavator and mobile artillery. Frontier adds the Katyusha on 6. Union and Frontier use an MRAP and Free Towns uses a Dorna pickup. Each light transport carries six passengers and 120 stores."],
       ["Lost your last excavator?", "Choose Recruit → Vehicles → 4. Even at the unit limit, you can order one replacement for 150 supplies and one person. It counts towards your total. Build a bunkhouse to make room for the next order."],
       ["Support", "Press 1 for a supply truck or 2 for an ambulance. Free Towns can order a command bus on 3. Use <kbd>Y</kbd> for the Reaper."],
-      ["Parallel queues", "Queue up to four orders per base. Each base processes one at a time, so different bases can recruit simultaneously."],
+      ["Parallel queues", "Queue up to 12 orders per base. Each base processes one at a time, so different bases can recruit simultaneously."],
       ["Rally points", "Press <kbd>G</kbd> to set where newly recruited units gather."],
       ["Refunds", "Losing a base refunds unfinished orders. A blocked exit holds up everyone behind the first group."],
     ],
@@ -171,7 +173,8 @@ export const systems = [
       ["Keeping pace", "One volunteer may slow down for an injured teammate. Both choose their own routes and keep moving through bottlenecks."],
       ["Getting back on foot", "Medics can carry injured people to care on their own. Treatment can restore mobility before full fitness."],
       ["Permanent losses", "Death is permanent. A replacement comes from your available pool of people."],
-      ["Replacements", "Once the fallen person is recovered and the report arrives, a new recruit joins after ten quiet seconds at a supplied base."],
+      ["Replacements", "Once a death is confirmed by radio, gather the squad for six quiet seconds at a friendly base, bunkhouse or stocked outpost. A parked supply truck or infantry support vehicle with stores can also help."],
+      ["Vehicle repairs", "Park out of combat at a friendly base, depot or stocked supply truck. Each point of hull damage takes four seconds to repair and costs company supplies."],
       ["Replacement costs", "The game rounds up one person’s share of the unit cost. You also need one person in reserve."],
     ],
   },
@@ -235,8 +238,8 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
     ["Blocked road", "After ten seconds blocked, a driver can ask an idle vehicle to move aside."],
   ]],
   recovery: ["Replace a squad member", [
-    ["Report missing", "Even after someone has been recovered, the squad must wait for confirmation by radio."],
-    ["At a supplied base", "With confirmation, the squad needs ten quiet seconds together before a replacement can join."],
+    ["Confirm the loss", "The radio report must confirm the death. A replacement can join even if the body is unreachable."],
+    ["Gather the squad", "Keep the survivors together and out of combat for six seconds near a base, bunkhouse, stocked outpost or parked support vehicle with stores."],
     ["Pay for a replacement", `A six-person rifle squad costs ${opening.squad} supplies, so one replacement costs ${Math.ceil(opening.squad / 6)} supplies and one person.`],
   ]],
   commander: ["How often can your rival change plans?", [
@@ -244,7 +247,7 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
     ["Regular", "Every 7.5 seconds. Purchases stay on the same five-second schedule."],
     ["Veteran", "Every five seconds. Your rival reviews plans twice as often as on Easy, with the same prices and deliveries."],
   ], 1],
-  logistics: ["Trucks in the convoy", [[45, 0], [36, 240], [31, 270], [28, 300]].map(([seconds, price], i) => [
+  logistics: ["Trucks in the convoy", [[45, 0], [36, 240], [31, 270], [30, 300], [29, 330], [28, 360], [27, 390], [26, 420]].map(([seconds, price], i) => [
     String(i + 1), `Delivery every ${seconds} seconds. ` + (price ? `This truck costs ${price} supplies and three people. The faster schedule starts after the current load arrives.` : "Your first delivery arrives after 15 seconds."),
   ])],
   outposts: ["Request a stock report", [
@@ -265,6 +268,6 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
   buildings: ["Choose a medical facility", [
     ["Convert a house", "A medbay costs 55 supplies, needs one person and takes 55% of the normal construction work."],
     ["Build a clinic", "A clinic costs 110 supplies and two people. It treats patients 25% faster than a converted medbay."],
-    ["Damaged house", "Below 25% integrity, you have to repair the building before you can convert it."],
+    ["Damaged house", "Choose the service you want. The crew can repair and convert a damaged building in the same job."],
   ]],
 }

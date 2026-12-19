@@ -115,8 +115,9 @@ keeps the steps you finished. **Replay training** resets the checklist.
 
 ## Objectives and modes
 
-Set starting supplies to 100, 200 or 300. Holdout and Breakthrough run
-for 5, 10, 15, 20 or 30 minutes. Select the objective to find destinations.
+Set starting supplies to 100, 200, 300, 500 or 1,000. Holdout and Breakthrough
+run for 5, 10, 15, 20, 30, 45, 60 or 90 minutes.
+Select the objective to find destinations.
 Left-click a name to look there. Right-click to order selected units there.
 
 ### Town Control
@@ -246,6 +247,15 @@ Click a unit in a mixed selection to pick it alone. **Tab** selects mobile
 units without assigned duties, leaving posted and reserved teams in place.
 Click empty ground to clear the selection.
 
+**Save a group.** Select units and press **Ctrl+1-9** or **Cmd+1-9**.
+Add to the group with **Shift+Ctrl** or **Shift+Cmd** and the same number.
+Save an empty selection to clear it. Groups are yours alone for this battle.
+
+Press the number to recall the group, or tap it twice to frame the units.
+While a squad is aboard, the number selects its transport. After unloading
+it selects the squad again. Visible numbered order cards take priority.
+An unused number selects the matching roster unit.
+
 On the squad card, **Locate** (**J**) finds a separated soldier and
 **Regroup** (**C**) brings the squad together. Choose **Stand**, **Crouch**
 or **Prone** for a stance, or **Auto** to let each soldier decide.
@@ -261,13 +271,13 @@ direction and release. Press **Esc** before releasing to cancel.
 Repeating the same move while it travels by radio keeps its place in line.
 Changing the destination, pace or facing sends a new order.
 
-Right-click a finished trench to occupy it if there's room. Drag from a
-trench to set the facing while keeping the marked positions. The squad
-card counts arrivals at those posts as radio reports come in. If it shows
-**unassigned** after someone recovers or a recruit joins, right-click a
-stretch with room for the whole squad. When you send a squad elsewhere,
-its old posts stay reserved until the change is confirmed and the
-soldiers clear the ground.
+Right-click a finished trench to occupy the available posts. Soldiers
+already in place keep their posts first. If the trench is short, the rest
+look for cover nearby. Drag from the trench to set the facing. The squad
+card counts arrivals as radio reports come in. If it shows **unassigned**,
+right-click a longer stretch to give everyone a post. When you send a
+squad elsewhere, its old posts stay reserved until the change is confirmed
+and the soldiers clear the ground.
 
 If a post closes while a soldier is approaching, they wait and retry the
 same post. The squad card shows **Held up** beside the arrival count.
@@ -300,8 +310,9 @@ order for a squad cancels its reservation.
 | MRAP or Dorna pickup | 6 |
 | Ambulance | 4 |
 
-Tanks have no passenger seats. End a supply route before
-loading a truck. Wait for **Aboard** before driving away. Click a passenger
+Tanks have no passenger seats. A parked supply truck can take passengers
+without losing its route. It waits for boarding before continuing deliveries.
+Wait for **Aboard** before driving away. Click a passenger
 squad in the roster to select its vehicle. Passengers cannot fire, spot
 enemies or capture ground from inside.
 
@@ -336,8 +347,8 @@ Order a replacement under **Vehicles → 4**.
 **Draw a trench.** Press **T** and drag. **As drawn** follows your hand,
 **Straight** joins the ends and **Zigzag** adds bends. Check the joins and
 the whole line before you release. If a section is red, shorten the line
-or try clearer ground. Bends count toward the 90 m limit and take longer
-to dig. Trenches cost time but no supplies.
+or try clearer ground. A standalone trench needs at least 3 m. Bends add
+digging time. Trenches cost no supplies.
 
 You can also click the start and end. In **As drawn**, the default,
 press **V** to pin a bend at the pointer before placing the trench.
@@ -372,7 +383,7 @@ the original nest until the roof is ready. Facing, crew and the trench
 entrance carry over. Cancelling leaves the nest and returns the unspent
 part of the upgrade. **Repair nest** keeps the open gun and its wider arc.
 
-When drawing sandbags, wire or tank traps, press **C** to pin a corner.
+Sandbags, wire and tank traps need at least half a metre. Press **C** to pin a corner.
 Hold **V** to bypass snapping. **Backspace** removes the last corner.
 
 **Repair, fortify or adapt.** Click a building and choose **Fortify** or
@@ -380,7 +391,8 @@ Hold **V** to bypass snapping. **Backspace** removes the last corner.
 **Alt+right-click** to fortify a house. Even one in a mixed selection
 makes that shortcut a fire order. Choose **Adapt** to fit an eligible building
 with a medbay, depot, radio station or bunkhouse for one staff member and
-half the supply cost, rounded up. **Send inside** or right-click with infantry
+half the supply cost, rounded up. The same job repairs damage as long as
+the building is still standing. **Send inside** or right-click with infantry
 to occupy it. For an empty gun, request a team from its panel.
 
 Trenches cost only digging time. Wire, sandbags and tank traps cost 2, 4
@@ -392,6 +404,7 @@ supplies and a supply depot 130, each with two people.
 Place a bunkhouse or medbay
 inside a base area. Place trenches, defences and forward bases within 30 m
 of a friendly unit or inside a base area. The unit can then move on.
+A nearby enemy report blocks new work for 10 seconds after the last sighting.
 Keep control of a building while repairing or adapting it. If work stops,
 the marker shows why and counts down to cancellation after 30 seconds.
 Unused supplies return to you. Finished trench sections stay in place.
@@ -454,12 +467,16 @@ stay inside the trench on a protected carry. With no safe route they treat
 the wounded in place and leave recovery of the fallen for a later attempt.
 A cross marks the unit. Its card shows how many are hurt.
 The radio log groups casualty reports by unit. Medics can still report a recovery after
-the unit's final roll call. Death is permanent. After recovery
-and reporting, a depleted foot unit can take a replacement after 10 quiet
-seconds together at an active, supplied FOB. A capture in progress or a
-recent enemy report near the FOB interrupts the countdown. A new
-assignment starts a fresh countdown. When a
-replacement is next in line to lead, the acting leader stays in charge
+the unit's final roll call. Death is permanent.
+
+**Replace a fallen soldier.** Once the squad reports the death, it can
+take a recruit even if the body is out of reach. Stop within 20 m of a
+friendly FOB, bunkhouse or stocked outpost, or within 15 m of a loaded
+supply truck or IFV parked without a delivery assignment. Keep the squad
+out of combat for six seconds per recruit. Finish work and casualty care first.
+The recruit needs a clear way in and a free post if the squad is garrisoned.
+
+When a replacement is next in line to lead, the acting leader stays in charge
 until the two are within four metres for two quiet seconds.
 Each replacement costs one person and the unit's per-member
 supply cost rounded up. Replacing one member of an infantry squad costs 30 supplies.
@@ -500,7 +517,7 @@ Cancel automatic staffing at the outpost or medbay that requested it. Press **G*
 and click land to set a rally point for arrivals. Press **G** again to
 clear it.
 
-Each forward operating base (FOB) can queue four orders. It prepares one
+Each forward operating base (FOB) can queue 12 orders. It prepares one
 at a time. Other bases can work at the same time. Click a friendly FOB and
 choose [**Deploy new units here**](#supply) to change where new units
 start. Switching clears the rally point. Queued units
@@ -562,8 +579,13 @@ Use separate firing angles to hit side armour.
 
 Click **Delivery** to open headquarters, then choose **Upgrade convoy**.
 Each extra convoy truck costs three people and takes 30 seconds to prepare.
-The second truck costs 240 supplies, the third 270 and the fourth 300.
-They cut the interval to 36, 31 and 28 seconds respectively. Convoy trucks
+The second truck costs 240 supplies. Each further truck costs 30 more,
+up to eight trucks in all. You can queue several upgrades. Cancelling one
+also refunds the price difference on later upgrades in the queue.
+
+The second truck cuts the interval to 36 seconds, the third to 31.
+Each truck after that saves another second, down to 26 seconds with eight.
+Upgrades leave the current trip unchanged. Convoy trucks
 and runners use no unit slots. With room for every recruit, the second
 truck adds 40 supplies and one person per minute. It takes six minutes of
 that faster service to earn back its supply price.
@@ -640,7 +662,7 @@ views never changes placement, spotting or scoring.
 ## Supply
 
 **To keep a forward base supplied**, click its name and choose **Add supply truck**.
-The main base prepares a truck for 150 supplies,
+The FOB supplying that road prepares a truck for 150 supplies,
 two people and one unit slot. It delivers to the base you clicked, waits when
 the base is full and makes more trips as stores run low. Your deployment base
 and rally point stay the same. Right-click the row to refund the last truck
@@ -673,6 +695,8 @@ deploys or the building opens. A truck carries 120 supplies plus 10 for
 each empty seat. With 10 people in reserve you get two recruits and
 130 supplies. With 12 you get 150 supplies and no recruits. Once the truck
 departs, its load is fixed. Each truck also brings up to 360 ammo.
+Losing headquarters in Conquest pauses deliveries from the map edge.
+Your trucks can still move stores from a surviving FOB through linked depots.
 
 At an **outpost**, choose **Runner** to hire a dedicated courier for
 40 supplies and one person. Each post can hire one runner, who uses no
@@ -701,6 +725,12 @@ A Frontier field station can also carry the signal within 15 m. Check
 After a cut, the link can return before the next count arrives. A hired
 runner can carry the report while the radio is down.
 
+**Repair a vehicle.** Park within 20 m of a friendly FOB or depot, or
+within 15 m of a loaded supply truck parked without a delivery assignment.
+Finish any work and stay out of combat. Repairs can start four seconds
+after the last hit. Each point of hull strength takes four seconds and
+costs company supplies. Wrecks cannot be repaired.
+
 Open **Map → Supply**. Right-clicks here issue no field orders. Click a
 depot label to inspect it without changing deliveries.
 The first row shows the most urgent request
@@ -717,7 +747,8 @@ take over. The dispatcher leaves trucks on Hold or under other orders alone.
 Two trucks can share a narrow entrance. A truck leaving the site may back
 up to give an arriving truck room to turn. Its route stays active.
 
-Each trip picks a loading site automatically. Use **Detach** to free a truck
+Each trip picks a loading site automatically. Trucks can draw from FOBs,
+depots and outposts with spare stores. Use **Detach** to free a truck
 or **Hold (X)** to stop it and keep it out of future assignments. Both end
 the route and keep any cargo aboard. Pausing a road stops new automatic
 deliveries. Trucks already on the road finish their trip. Hired runners
@@ -840,14 +871,19 @@ find their target. A rooftop offers no such protection.
 
 If contact breaks, the mark stays at the last sighting for about four seconds
 of battle time. Nobody fires at the marker. Units resume automatic fire when
-the sighting expires or the target is visibly down. A new move clears the mark.
+the sighting expires or the target is visibly down. Moving, holding position
+or entering a building keeps the mark. Work and supply orders clear it.
 
-- **Hold fire** (**/**) silences weapons while troops keep moving and observing.
-  Press it again to resume. **X** holds position instead.
+- **Hold fire** (**/**) pauses weapons, including mortars and mobile artillery.
+  Troops keep moving and observing. In a mixed selection, **/** puts
+  everyone on hold. If all are already on hold, it resumes fire instead.
+  Rounds in flight still land.
 - **Fire at will** (**Shift+P**) clears the target, hold fire or suppression
-  and lets units choose their own targets again.
-- A new target releases hold fire. Use **Alt+right-click** on open ground
-  for a mortar or artillery mission. Hold fire pauses the weapon.
+  and lets units choose their own targets again. A paused battery resumes
+  its mission. **X** holds position and cancels the mission.
+- A new target releases hold fire. Mobile artillery takes a point on the
+  map instead of a moving target. Use **Alt+right-click** on open ground
+  for a mortar or artillery mission.
 
 ### Spotting and range
 
@@ -882,8 +918,10 @@ Select a team and open the district map with **M** to see its reach.
   The drone tracks just that target for up to 12 seconds. If it loses sight
   or the crew has to take cover, it dives at the last seen position.
   Medical teams and enemies in protected starting yards cannot be targeted.
-  The crew gets a replacement 60 seconds after impact and launches again
-  when stopped outdoors.
+  The crew gets a replacement 60 seconds after impact. An unpinned operator
+  can launch while stopped outside or resting in cover away from fire.
+  In a garrison, wait for the team to reach its posts. One operator needs
+  an open rooftop or a friendly outpost ring.
 
 Choose **Infantry** and order a **Survey crew** for Free Towns
 or **Drones** for Union and Frontier. The two-person team costs 180 supplies.
@@ -953,6 +991,8 @@ the team to its target. **Find target** centers the camera there. After
 the last shot the card counts down to impact. You can still find the
 target until that shell lands or you give a new order. Hold (X) cancels the
 assignment and pauses automatic orders until you move or pick a new target.
+Crews can fire and turn from the trench ring of a friendly outpost.
+Leave other buildings before assigning a mission.
 
 A three-person team costs 270 supplies at the selected FOB. A full crew
 needs 30 seconds to set up after moving. From West Wells it can cover Salt
@@ -1029,6 +1069,7 @@ leave the yard by **2:03**. A foot mortar can finish setup at **1:50**.
 
 Turning over 25° from the original aim costs all three trucks another
 pack and setup cycle, even in small steps. The Badger can turn 90° either way.
+Choose **Hold fire** to pause the mission and **Resume** to continue.
 **X** breaks off the mission. Rounds already airborne still land.
 Changing targets or reloading keeps the firing interval. Automatic fire
 requires a cluster of reports. The crew checks for friendlies before each
@@ -1104,6 +1145,8 @@ arrives, one occupant walks back through the rooms to meet them. An amber
 The marker moves right when your side gains ground and left when it
 loses ground. The percentage shows how close one person is
 to giving way. A building changes hands only after the last occupant leaves.
+Only one attacking army contests the door at a time. Other armies wait
+and start their own contest from scratch.
 
 Fatigue, injuries, strain and teammates who have arrived can turn a contest.
 An even match favours the occupant. Press **X** to stop trying to enter.
@@ -1212,13 +1255,16 @@ Zoom from **1×** for the full patrol circle to **72×** for close inspection.
 the aerial view. **Effects volume** controls the soft hum and **Unit selection**
 controls the lens click.
 
-Click a marked enemy, then press **Enter** or choose **Strike**.
+Click a marked enemy for a strike that follows it. To hit a fixed point,
+click the ground or a roof inside the patrol circle. Right-click to clear
+the mark before firing. Press **Enter** or choose **Strike** to commit.
 **Friendlies nearby** warns you when your troops are within 45 m.
 You can fire immediately. The blast can hurt your own troops.
-Medical units and the enemy’s starting FOB remain protected.
-The strike takes three seconds and is spent on acceptance. If the target
-leaves the circle, enters the protected area or stops being an active
-contact, the strike stops. Observation continues until departure.
+You cannot target medical units or the enemy’s protected starting yard.
+The strike takes three seconds and is spent on acceptance. A tracking
+strike stops if the target leaves the circle, enters the protected area
+or drops off the feed. A fixed strike lands where you clicked even if
+the enemy moves. Observation continues until departure.
 
 ## Settings
 
@@ -1358,7 +1404,9 @@ cards. **Num** means the numeric keypad.
 | Click / Drag | Field | Select one unit or draw a selection box. |
 | Shift+Click / Shift+Drag | Field | Toggle a unit or add a box of units. |
 | Double-click | Field | Select visible units of the same role. |
-| 1-9 | Field | Select the unit with that number when order cards have no numbers. |
+| Ctrl+1-9 / Cmd+1-9 | Field | Save or replace a group. Save an empty selection to clear it. |
+| Shift+Ctrl+1-9 / Shift+Cmd+1-9 | Field | Add the selected units to a group. |
+| 1-9 | Field | Recall a group or select the matching roster unit. Tap twice to frame the group. Visible numbered cards take priority. |
 | Tab | Field | Select mobile units without posted or reserved duties. |
 | F / I | Selection | Return to the squad or follow the inspected soldier. Repeat I to cycle. |
 | J / C | Selection | Locate a separated member or regroup infantry. |
@@ -1366,8 +1414,8 @@ cards. **Num** means the numeric keypad.
 | Right-click | Ground or house | Move or enter cover. |
 | Right-click | Visible enemy | Force selected units to target that soldier or vehicle. |
 | P then Click | Armed units | Pick a visible enemy. Esc cancels the picker. |
-| / | Armed units | Toggle hold fire without stopping movement. |
-| Shift+P | Armed units | Clear the fire order and return to automatic fire. |
+| / | Armed units and batteries | Hold fire for the whole selection or resume if all are on hold. |
+| Shift+P | Armed units and batteries | Clear fire orders and resume automatic fire or a paused mission. |
 | Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
 | Right-click | Infantry selected | Board a parked friendly vehicle. |
 | Click | Construction marker | Check progress, find the crew or cancel for the refund shown. Outposts open staffing. |
@@ -1405,8 +1453,8 @@ cards. **Num** means the numeric keypad.
 | WASD / Arrows / Wheel / = / - | Reaper Drone | Pan with keys and zoom with the wheel or zoom keys. |
 | Middle-drag / Home | Reaper Drone | Drag the picture or return to the station and its starting zoom. |
 | I | Reaper Drone | Toggle infrared. |
-| Click / Right-click | Reaper Drone | Select a contact or clear it. |
-| Enter / Num Enter | Reaper Drone | Confirm a strike on the selected contact. |
+| Click / Right-click | Reaper Drone | Mark a contact, ground or roof, or clear the mark. |
+| Enter / Num Enter | Reaper Drone | Confirm a strike on the marked target or point. |
 | Esc / Y | Reaper Drone | Return to the field without recalling the drone. |
 | M / L | Field | Open or close Map or Radio. |
 | N / Shift+N | Field | Visit the next urgent report or return to the original view. |
@@ -1431,9 +1479,9 @@ cards. **Num** means the numeric keypad.
 ## Troubleshooting
 
 - **The field is still.** Close the guide or menu. Check the pause indicator and press **Space** to resume. Changing speed alone keeps the game paused.
-- **A number picks the wrong thing.** Close the order tabs with **Esc** before choosing a unit. To order a card, open the panel with **Z** or **R** and look for numbers.
+- **A number picks the wrong thing.** Close the order tabs with **Esc**. Saved groups come before roster units. To clear a group, press **Ctrl** or **Cmd** and its number with nothing selected.
 - **R turns a building.** Press **Esc** to leave placement, then **R** to recruit.
-- **I can't add a supply truck.** Choose **Resume road** if the route is paused. Check the main base’s queue, supplies, people and unit slots. [See truck orders](#supply).
+- **I can't add a supply truck.** Choose **Resume road** if the route is paused. Check the supplying FOB’s queue, supplies, people and unit slots. [See truck orders](#supply).
 - **A squad won't arrive.** Check free people, supplies, unit slots and the order queue. Let the clock run and keep the base exit clear.
 - **The interface disappeared.** Press **F2**. If only **Units** is missing, turn on **Settings → Interface → Unit roster**.
 - **The host is missing.** Check the version and local network access on every computer. Enter the address shown on the host's screen and choose **Join**.
