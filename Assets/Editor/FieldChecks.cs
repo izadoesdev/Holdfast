@@ -2975,6 +2975,7 @@ namespace Siltline.Editor
 
             // Face 2 straddles the seam between the last and first meshes of the ring.
             var plan=Blueprint.Of(Works.Outpost);
+            game.Company.Supplies=Skirmish.Price(plan.Type);
             var site=ClearSite(game,Works.Outpost,game.Company.Yard,
                 also:p=>game.PortOpen(new TrenchHub(plan,p,0,game.Company.Side),2));
             Compare("late outpost spur",()=>game.Complete(new Assignment
