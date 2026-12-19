@@ -11,7 +11,7 @@ namespace Siltline
         Action page;
         Group detailGroup;
         internal Action OpenPanel => Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost :
-            Station!=null ? Action.Base :
+            Station!=null ? Action.Base : InspectedJob!=null ? Action.WorkSite :
             PlanningWatch ? Action.Build : page;
         public bool ExpandedMap => page==Action.Chart;
         public bool Dispatches => page==Action.Traffic;
@@ -99,8 +99,9 @@ namespace Siltline
         static readonly string[] teamNames = { "ALPHA", "BRAVO" };
         internal Site Station,Clinic;
         internal Site Outpost => Station?.Type==Works.Outpost ? Station : null;
-        internal Assignment WatchJob;
-        internal bool DetailsOpen => Station!=null || WatchJob!=null || Clinic!=null;
+        internal Assignment InspectedJob;
+        internal Assignment WatchJob => InspectedJob?.Type==Works.Outpost ? InspectedJob : null;
+        internal bool DetailsOpen => Station!=null || InspectedJob!=null || Clinic!=null;
         bool PlanningWatch => play.Mode==Tool.Build && play.Construction==Works.Outpost;
         readonly Dictionary<Site,int> busy = new();
         readonly Dictionary<string,string> compactBaseNames = new();
@@ -370,12 +371,13 @@ namespace Siltline
         void RefreshPanel()
         {
             if (page==Action.ToggleRoster && !play.Prefs.Roster.Enabled) page=Action.Ground;
-            if (WatchJob!=null && !Game.WorksInProgress.Contains(WatchJob))
+            if (InspectedJob!=null && !Game.WorksInProgress.Contains(InspectedJob))
             {
-                // Follow an open plan into service as construction completes.
-                foreach (var site in Game.Sites)
-                    if (!site.Lost && site.Type==Works.Outpost && site.Position==WatchJob.Start) Station=site;
-                WatchJob=null;
+                // Follow an open outpost plan into service as construction completes.
+                if (WatchJob!=null)
+                    foreach (var site in Game.Sites)
+                        if (!site.Lost && site.Type==Works.Outpost && site.Position==WatchJob.Start) Station=site;
+                InspectedJob=null;
             }
             if (Station!=null && !StationAvailable) Station=null;
             if (Clinic!=null && (Clinic.Lost || Clinic.Host?.Collapsed==true)) Clinic=null;
@@ -605,6 +607,7 @@ namespace Siltline
                     "Show reported control and contested ground":"Inspect stores and assign supply trucks");
             }
             if (care) MedbayOrders(body);
+            else if (OpenPanel==Action.WorkSite) WorkOrders(body,InspectedJob);
             else PostOrders(body);
         }
 
@@ -883,7 +886,9 @@ namespace Siltline
             }
             string cost=plan.Cost==0?"Free":plan.Line?Phrase("{0}/m",plan.Cost):Number(plan.Cost);
             bool active=buildCounts[(int)type]>0 || play.Mode==Tool.Build && play.Construction==type;
-            Card(c,OrderArt(Art(type).picture),plan.Name,cost,plan.Staff,result.Missing,over,active,index,blocked,ring:type==Works.Outpost);
+            bool upgrade=type==Works.Bunker && play.Conversion?.Model=="MGNest";
+            Card(c,OrderArt(Art(type).picture),upgrade?"Upgrade":plan.Name,upgrade?Number(plan.ConversionCost):cost,
+                plan.Staff,upgrade ? conversion.Value.Missing : result.Missing,over,active,index,blocked,ring:type==Works.Outpost);
         }
 
         internal string UnitDescription(Profile unit)

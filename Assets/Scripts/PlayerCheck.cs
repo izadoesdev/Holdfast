@@ -4075,15 +4075,36 @@ namespace Siltline
             var roof=game.WorkAt(pit.Center);
             Require(roof is { Hardening:true } && roof.Building==pit && game.Supplies==0 ?
                 null : "Bunker upgrade did not book against the pit / "+field.Message);
+            yield return Click(mouse,buildHud.ControlCenter(Action.WorkSite,roof.Ticket));
+            Require(buildHud.InspectedJob==roof && buildHud.HasPanelControl(Action.CancelWork,roof.Ticket) &&
+                roof.CancellationRefund==bunker.ConversionCost ? null : "Site did not expose the unworked refund");
+            Save(lens,target,"BunkerJob");
+            yield return Click(mouse,buildHud.ControlCenter(Action.CancelWork,roof.Ticket));
+            Require(game.WorkAt(pit.Center)==null && game.Supplies==bunker.ConversionCost && pit.Model=="MGNest" &&
+                buildHud.InspectedJob==null ? null : "Cancelling the job lost the nest or its refund");
+
+            field.Act(Action.Tab,1);
+            field.Act(Action.Blueprint,(int)Works.Bunker);
+            for (int i=0;i<5;i++) { Point(mouse,Screen(pit.Center)); yield return null; }
+            Require(field.Conversion==pit && field.Invalid==null ? null : "Blueprint missed the existing nest / "+field.Invalid);
+            Save(lens,target,"NestPlan");
+            yield return Click(mouse,Screen(pit.Center));
+            roof=game.WorkAt(pit.Center);
+            Require(roof is { Hardening:true } && roof.Building==pit && game.Supplies==0 ?
+                null : "Bunker blueprint did not use the refunded supplies / "+field.Message);
             Point(mouse,new Vector2(8,24));
             for (int i=0;i<120*Production.TicksPerSecond && roof.Progress<.76f;i++) game.Tick();
             Require(roof.Excavating && pit.Model=="MGNest" && game.WorkSeconds(roof)>0 ?
                 null : "Roof stalled / "+game.ExcavatorStatus(roof));
             for (int i=0;i<6;i++) yield return null;
+            yield return Click(mouse,buildHud.ControlCenter(Action.WorkSite,roof.Ticket));
+            Require(buildHud.InspectedJob==roof && game.AssignedExcavator(roof) is Group crew &&
+                buildHud.HasPanelControl(Action.LocateTeam,crew.Id) && roof.CancellationRefund<bunker.ConversionCost ?
+                null : "Active upgrade missing worker or partial refund");
             Save(lens,target,"BunkerWorks");
             for (int i=0;i<30*Production.TicksPerSecond && works.Contains(roof);i++) game.Tick();
             for (int i=0;i<6;i++) yield return null;
-            Require(!works.Contains(roof) && pit.Model=="Bunker" && pit.Capacity==5 && pit.Yaw==defences[0].Yaw &&
+            Require(!works.Contains(roof) && buildHud.InspectedJob==null && pit.Model=="Bunker" && pit.Capacity==5 && pit.Yaw==defences[0].Yaw &&
                 game.Structures[pit.Id]==pit && match.Cast<Transform>().Any(t=>t.name==bunker.Model &&
                     t.position.Ground()==pit.Center && t.gameObject.activeInHierarchy) ? null : "Bunker did not replace the pit in place");
             Save(lens,target,"BunkerReady");

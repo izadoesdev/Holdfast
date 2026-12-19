@@ -142,7 +142,7 @@ namespace Siltline
             FitDistrict();
             if (radioAnchor!=0 || reportFilter!=0 || radioWheel!=0) FilterReports(0);
             Station=Clinic=null;
-            WatchJob=null;
+            InspectedJob=null;
             ShowLayer(MapLayer.Field);
             SetVerticesDirty();
         }
@@ -439,7 +439,7 @@ namespace Siltline
             return percents[n] ??= n+"% done";
         }
         readonly Dictionary<(string,string,string,string),string> joined = new();
-        const string WorkHint="Right-click to work here  /  Infantry help while the excavator works";
+        const string WorkHint="Click to inspect  /  Right-click to help";
         string Join(string a,string b,string c=null,string d=null)
         {
             var key=(a,b,c,d);

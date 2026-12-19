@@ -7,7 +7,8 @@ namespace Siltline
     {
         void StationButton(Rect r,string label,Action action,int id,Color32 color,string help=null)
         {
-            if (StationPending && (action==Action.CareTeam || WatchJob!=null && action is (Action.WatchPreset or Action.PostTeam)))
+            if (StationPending && (action is Action.CareTeam or Action.SendWorkers or Action.CancelWork ||
+                WatchJob!=null && action is (Action.WatchPreset or Action.PostTeam)))
             {
                 if (action==Action.CareTeam) label=WaitingForHost;
                 action=Action.Block;
@@ -434,6 +435,40 @@ namespace Siltline
             if (eta>0) state=Join(state,"  ",Minutes(eta));
             StationRow(row,Game.Own.UnitName(unit),Action.PostTeam,(int)role,help,unit.Cost,
                 unit.Personnel,state,command,true,team,dispatch.Missing,refund);
+        }
+
+        void WorkOrders(Rect r,Assignment job)
+        {
+            DrawerHeading(new Rect(r.x,r.y,r.width,46),job.Label);
+            float x=r.x,y=r.y+49;
+            Paint(new Rect(x,y,r.width,78),glassInset);
+            Text(StationPending ? WaitingForHost : WorkLabel(job),x+10,y+18,16,job.Stalled?alertText:ice,Type.Heavy,max:r.width-20);
+            Block(x+10,y+34,r.width-20,4,steel);
+            Block(x+10,y+34,(r.width-20)*job.Progress,4,calm);
+            Text(Join("Committed   ",OrderCost(job.Paid,job.Staff)),x+10,y+57,15,paper,max:r.width-20);
+
+            var crew=Game.AssignedExcavator(job) ?? (job.Sappers==null ? null : Game.OwnGroups[job.Sappers.Id]);
+            StationButton(new Rect(x,y+87,108,36),Join("Site   ",GridName(job.Focus)),Action.WorkSite,job.Ticket,ice,"Center on the work");
+            bool known=crew is { ReportedAt:>=0,LostAt:<0,Safe:false };
+            StationButton(new Rect(x+112,y+87,r.width-112,36),known?Join("Find ",crew.Call):"No crew report",
+                known?Action.LocateTeam:Action.Block,crew?.Id ?? 0,known?ice:quiet,"Last reported crew position");
+            bool send=job.Sappers==null ? play.CanHelp : play.Selection.Exists(g=>g.Role==Role.Mole && Game.CanOrder(g));
+            StationButton(new Rect(x,y+128,r.width,36),send?"Send selection to work":
+                job.Sappers!=null?"Select an excavator":"Select infantry or an excavator",
+                send?Action.SendWorkers:Action.Block,job.Ticket,send?ice:quiet,"Infantry speed up an active excavator");
+            var jobs=Game.WorksInProgress;
+            if (jobs.Count>1)
+            {
+                var next=jobs[(jobs.IndexOf(job)+1)%jobs.Count];
+                StationButton(new Rect(x,y+169,r.width,34),Join("Next   ",next.Label,"   ",GridName(next.Focus)),
+                    next.Type==Works.Outpost?Action.PlanWatch:Action.WorkSite,next.Ticket,paper);
+            }
+            float bottom=Mathf.Min(r.yMax,y+300);
+            Text(job.Hardening?"The nest and its crew stay in place.":job.Access!=null?"Includes unfinished access work.":
+                job.Line?"Completed sections stay in place.":"Only unfinished work is refunded.",
+                x+4,bottom-53,14,quiet,max:r.width-8);
+            StationButton(new Rect(x,bottom-37,r.width,37),Join("Cancel   /   Recover ",OrderCost(job.CancellationRefund,job.Staff)),
+                Action.CancelWork,job.Ticket,alertText);
         }
 
         void PostOrders(Rect r)

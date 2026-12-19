@@ -24,7 +24,7 @@ namespace Siltline
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
         AirCycle, AirTrack, AirScope,
         TrenchShape, Support, RefundOnly,
-        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll, Delivery, RadioRange,
+        Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, SendWorkers, CancelWork, ReportScroll, Delivery, RadioRange,
         AddSupplyTruck, DroneStrike, MapInset
     }
 
@@ -1352,7 +1352,8 @@ namespace Siltline
 
         internal Receipt Order(BattleOrder order)
         {
-            bool staffing=order.Kind is Request.Watch or Request.Medic or Request.HireRunner;
+            bool staffing=order.Kind is Request.Watch or Request.Medic or Request.HireRunner ||
+                hud.InspectedJob!=null && order.Kind is (Request.Help or Request.CancelWork);
             if (staffing && hud.StationPending) return new Receipt { Error=FieldHud.WaitingForHost };
             trenchSelection.Clear();
             var result=Lan.Active ? Lan.Submit(order) : order.Apply(Game);
@@ -1727,7 +1728,7 @@ namespace Siltline
             {
                 if (order) { House=null; return; }
                 if (hit.action==Action.Block && hud.OnHouse(Pointer)) return;
-                if (hud.OnHouse(Pointer) && hit.action is (Action.Reinforce or Action.Fortify or Action.Man or Action.Route or Action.Adapt or Action.DismissHouse))
+                if (hud.OnHouse(Pointer) && hit.action is (Action.Reinforce or Action.Fortify or Action.Man or Action.Route or Action.Adapt or Action.WorkSite or Action.DismissHouse))
                     Act(hit.action,hit.value);
                 else House=null;
                 return;
@@ -1761,8 +1762,7 @@ namespace Siltline
                     !OverHud ? HoveredWork : null;
                 if (!fortify && work!=null && CanHelp)
                 {
-                    var response=Order(new(Request.Help){Teams=Selection,Ticket=work.Ticket});
-                    Result(response.Error,"Work ordered / "+work.Label);
+                    SendWorkers(work);
                     return;
                 }
                 if (BoardTarget(hit) is Group vehicle)
@@ -1939,8 +1939,8 @@ namespace Siltline
                 if (box || (pressedUnit<0 && Hovered==null)) lastClicked=null;
                 if (box) SelectBox(shift);
                 else if (pressedUnit >= 0) Click(Game.OwnGroups[pressedUnit], shift);
-                else if (!shift && HoveredWork?.Type==Works.Outpost)
-                    Act(Action.PlanWatch,HoveredWork.Ticket);
+                else if (!shift && HoveredWork!=null && (HoveredWork.Type==Works.Outpost || HoveredStructure==null && Hovered==null))
+                    Act(HoveredWork.Type==Works.Outpost ? Action.PlanWatch : Action.WorkSite,HoveredWork.Ticket);
                 else if (!shift && HoveredStructure?.Service is { Type: Works.Clinic, Lost: false } clinic && clinic.Side==Game.Viewer &&
                     (Hovered==null || Hovered.Garrison==HoveredStructure.Id))
                     Act(Action.Care,Game.Sites.IndexOf(clinic));
@@ -2207,6 +2207,12 @@ namespace Siltline
             return result;
         }
 
+        void SendWorkers(Assignment work)
+        {
+            var response=Order(new(Request.Help){Teams=Selection,Ticket=work.Ticket});
+            Result(response.Error,"Work ordered / "+work.Label);
+        }
+
         void ValidateOrderTool()
         {
             if (Mode==Tool.Occupy && First==null || Mode==Tool.ForceTarget && !CanAim() ||
@@ -2427,11 +2433,25 @@ namespace Siltline
                     hud.PageRoster(id);
                     break;
                 case Action.PlanWatch:
+                case Action.WorkSite:
+                {
                     var job=Game.Own.WorkByTicket(id);
-                    if (job?.Type!=Works.Outpost) { Notify(BattleOrder.Stale); break; }
+                    if (job==null || (job.Type==Works.Outpost)!=(action==Action.PlanWatch)) { Notify(BattleOrder.Stale); break; }
+                    bool locate=hud.InspectedJob!=null;
                     Cancel();
-                    hud.WatchJob=job;
+                    hud.InspectedJob=job;
+                    if (locate) { BeginNavigation(); Rig.Frame(job.Focus); }
                     break;
+                }
+                case Action.SendWorkers:
+                case Action.CancelWork:
+                {
+                    var job=Game.Own.WorkByTicket(id);
+                    if (job==null || job!=hud.InspectedJob) { Notify(BattleOrder.Stale); break; }
+                    if (action==Action.SendWorkers) SendWorkers(job);
+                    else if (Order(new(Request.CancelWork){Ticket=id}).Error is string error) Notify(error);
+                    break;
+                }
                 case Action.Care:
                     var medbay=Game.Sites[id];
                     if (medbay.Lost || medbay.Type!=Works.Clinic) break;
@@ -3245,6 +3265,7 @@ namespace Siltline
             return any;
         }
 
+        internal bool HasCombatInfantry => Selection.Exists(g=>g.Stats.CanCapture && Game.CanOrder(g));
         internal bool HasInfantry => Selection.Exists(g=>g.Stats.Human && Game.CanOrder(g));
 
         internal Assignment HouseWork(Structure house)
@@ -3413,7 +3434,7 @@ namespace Siltline
             bool infantrySent=false,combatSent=false;
             bool crossing=Game.IsGate(town);
             bool pickup=town!=null && Game.Rules.Mode==BattleMode.Holdout;
-            bool seize=site!=null && site.Side!=Game.Viewer && !Game.Protected(site);
+            bool seize=site!=null && (site.Side==Game.Viewer ? site.Lost : !Game.Protected(site));
             if (town!=null && !pickup)
                 foreach (var ally in Game.OwnGroups)
                 {

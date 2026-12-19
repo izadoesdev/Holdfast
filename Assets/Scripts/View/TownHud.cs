@@ -70,7 +70,7 @@ namespace Siltline
                     "Get two fit soldiers from each of two squads across on foot. Keep your route open." :
                     "Keep Alder’s squads out of the two eastern blocks.",
                 _ when play.OuterStreets=>"Right-click to spread along the outer streets.",
-                _ when play.Selection.Exists(g=>g.Stats.Human && !g.Stats.CanCapture)=>
+                _ when play.HasInfantry && !play.HasCombatInfantry=>
                     "Support can defend or contest. Send a combat squad to capture.",
                 BattleMode.Breakthrough=>Game.Viewer==1 ? "Hold one block to open a route to East Gate." :
                     "Contest Alder’s block here to cut this route.",

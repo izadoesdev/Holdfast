@@ -1229,7 +1229,7 @@ namespace Siltline
             else if (over && action==Action.Enemy && target.Contains(mouse)) hint=SiteAction(EnemySite(id));
             else if (over && action is Action.WorkSite or Action.PlanWatch)
                 hint=play.CanHelp ? WorkHint : action==Action.PlanWatch ?
-                    "Change the teams requested for this outpost" : "Select infantry and right-click to help";
+                    "Change the teams requested for this outpost" : "Click to inspect work, find the crew or cancel";
             else if (over && action==Action.Care) hint=CareInfo(Game.Sites[id]);
             else if (over && action==Action.SupplySite) hint=StockReport(Game.Sites[id]);
             else if (over && action==Action.SupplyUnit) hint=UnitStores(Game.OwnGroups[id]);
@@ -1558,7 +1558,8 @@ namespace Siltline
                     string status=taken?"Taken":capture>0?Phrase("{0}% taken",Mathf.Min(99,Mathf.RoundToInt(capture*100))):null;
                     if (Game.Rules.TeamCount>2)
                         status=Join(MatchRules.TeamName(enemy.Side),status==null?null:" / ",status);
-                    else status??=Game.Protected(site) ? "Protected" : play.HasInfantry ? "Capture" : "Enemy";
+                    else status??=Game.Protected(site) ? "Protected" : play.HasCombatInfantry ? "Capture" :
+                        play.HasInfantry ? "Contest" : "Enemy";
                     if(alpha>.01f && Project(site.Position.World(Game.Map.Natural(site.Position)+4.23f),out var p))
                         SiteMarker(site,EnemySiteId(enemy,i),p,status,capture>0||taken?calm:OpponentTint(enemy.Side,Game.Viewer,accent),Action.Enemy,alpha);
                 }
@@ -1865,7 +1866,7 @@ namespace Siltline
             Row(y+54,"Send inside",infantry?"Send selected infantry inside":"Select infantry first",Action.Reinforce,infantry);
             if (job!=null)
             {
-                Row(y+107,job.Label,Join(WorkLabel(job),"  /  Delete to cancel"),Action.Block,false);
+                Row(y+107,job.Label,Join(WorkLabel(job),"  /  Manage"),Action.WorkSite,true,job.Ticket);
                 Block(x,y+152,266*job.Progress,2,calm);
             }
             else if (pit)
