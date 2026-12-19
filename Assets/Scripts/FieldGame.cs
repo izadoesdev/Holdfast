@@ -371,6 +371,8 @@ namespace Siltline
             LeaveAir();
             Training.End();
             yield return Preparing;
+            // This session keeps one survey. A different army count levels different starting yards.
+            using var survey=world && Game.Map.Layout.Armies==rules.TeamCount ? View.DetachSurvey() : null;
             if (world)
             {
                 HaltInput();
@@ -434,7 +436,7 @@ namespace Siltline
             View = new FieldView(Game, world) { Foley=ambience.Foley };
             LoadStage=3;
             yield return "Surveying the valley";
-            foreach (var step in View.Build()) yield return step;
+            foreach (var step in View.Build(survey)) yield return step;
             sounds = new FieldAudio(Game, world) { Ear=ambience.Ear };
             Voices = new SquadVoices(Game, world);
             ApplyOptions();
