@@ -467,7 +467,8 @@ A squad costs 180 supplies and six people. Training takes 16 seconds
 plus travel time. Free Towns uses the second name where two are listed.
 See the [Free Towns roster](#free-towns).
 
-The **Swift MRAP** (Union) and **Sova MRAP** (Frontier) carry six passengers.
+The **Swift MRAP** (Union and Free Towns) and **Sova MRAP** (Frontier)
+carry six passengers. They replace the radio cars and provide no relay coverage.
 Park an MRAP or IFV within 15 m of a squad to share up to 120 stores.
 The crew keeps its own ammunition separate. The MRAP’s raised floor protects
 against low blasts directly underneath. Explosions beside the wheels or at
@@ -858,7 +859,7 @@ In open ground, most units spot a standing character at about 130 m.
 Vehicles see 145 m, the marksman's teammate 170 m, and the
 marksman 220 m. The marksman's dashed ring shows the shorter 190 m
 action range. Someone crouched, prone or dug in is seen only
-closer, and anyone firing much further. Rifles reach 80 m and machine guns
+closer, and anyone firing much further. Rifles reach 80 m and infantry machine guns
 100 m, but hits fall off steeply with distance, so long-range fire mostly
 pins people down.
 
@@ -1090,7 +1091,7 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-All three factions share six vehicle roles. The Free Towns can also
+All three factions share seven vehicle roles. The Free Towns can also
 use a command bus for transport, supplies and radio coverage.
 When you play as Union, your four-wheel carrier has an open ring.
 The rival carrier has a long bonnet and a spare wheel
