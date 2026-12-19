@@ -314,9 +314,9 @@ spread(modes, `
     ])}
   </section>`, `
   <div class="rules">
-    <section class="aside"><h2>Claiming towns</h2><p>Two fit soldiers in the same squad claim a neutral block in 20 seconds. Allow another 20 seconds to clear enemy control first.</p>
-    <p>Each squad counts in one block. A fight freezes only the block where it happens.</p></section>
-    <section class="aside"><h2>Base capture</h2><p>A raid stalls recruitment. An unguarded base falls in 20 seconds. Only Conquest lets you seize the starting headquarters.</p></section>
+    <section class="aside"><h2>Claiming towns</h2><p>Two fit soldiers from one infantry, gunner, anti-tank or marksman squad claim a neutral block in 20 seconds. Allow another 20 seconds to clear enemy control first.</p>
+    <p>Each squad counts in one block. Medics, mortar crews and drone crews can defend or contest it.</p></section>
+    <section class="aside"><h2>Base capture</h2><p>Only combat squads can take or retake a base. A raid stalls recruitment. An unguarded base falls in 20 seconds. Only Conquest lets you seize the starting headquarters.</p></section>
   </div>${pager("/guide/", "How to play", "/systems/", "Explore systems")}`)
 
 for (const chapter of systems) {

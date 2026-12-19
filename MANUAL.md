@@ -75,7 +75,7 @@ Send both squads to West Wells. They take separate streets.
 The first delivery brings enough people for another squad.
 
 Open **Infantry** or **Vehicles** for the usual units, including mortars,
-marksmen, tanks and IFVs. The Dorna utility pickup fills the carrier slot.
+marksmen, tanks and IFVs. Press **3** under **Vehicles** for a Dorna pickup.
 
 **Branik Command** is a bus with 18 passenger seats and 90 stores. Order
 it under **Support**. Park it to relay messages within 50 m. Use **Hold**
@@ -130,7 +130,9 @@ order, since they use Alt to fire.
 Open the score for standings. The map shows where each block ends.
 
 A squad holds one block with at least two fit members on foot. A house or
-trench counts. Hold a neutral block for **20 seconds**. Enemy blocks take
+trench counts. Infantry, gunners, AT teams and marksmen can take blocks.
+Medics, mortar crews and drone crews can contest a street or relieve your
+guards. They need a combat squad to take it. Hold a neutral block for **20 seconds**. Enemy blocks take
 20 seconds to neutralize first. A contested block stops paying. Defenders
 who come back and fight erase one second of attack progress each second.
 If the attackers leave, their progress fades even when two other armies fight there.
@@ -191,7 +193,8 @@ or hold the gate until time runs out.
 
 ### Base capture
 
-To capture a base, select infantry and right-click the enemy base. A raid
+To take or retake a base, right-click it with infantry, gunners, an AT team
+or marksmen selected. Support teams can defend the yard. A raid
 halts recruitment there while capture progresses. An unopposed FOB falls in
 20 seconds. With defenders present, attackers need at least twice as many
 people in the yard. Exactly two to one takes a minute. More attackers take
@@ -294,7 +297,7 @@ order for a squad cancels its reservation.
 | Free Towns command bus | 18 |
 | Supply truck | 12 |
 | Infantry support vehicle | 8 |
-| Carrier, utility pickup or MRAP | 6 |
+| MRAP or Dorna pickup | 6 |
 | Ambulance | 4 |
 
 Tanks have no passenger seats. End a supply route before
@@ -320,11 +323,15 @@ Drag to set a building’s facing, turn with **Q** or **E**, or press **R** for
 a quarter turn. **Shift+wheel** turns the plan in smaller steps. Hold **V** for free placement. Use **C** for the suggested
 clear site or turn on **Fit nearby**.
 
+**Inspect a job.** Click its marker to find the crew and see progress,
+time left on site and the current refund. When work stops, the same panel
+shows why. An outpost opens its staffing plan.
+
 **Send help.** Select any infantry squad and right-click the unfinished
 site. The order goes by radio. Each soldier at work adds 10% speed, up to
 60%. If the excavator leaves, the crew waits. Select another excavator
 and right-click the job to resume work.
-Order a replacement under **Vehicles → 5**.
+Order a replacement under **Vehicles → 4**.
 
 **Draw a trench.** Press **T** and drag. **As drawn** follows your hand,
 **Straight** joins the ends and **Zigzag** adds bends. Check the joins and
@@ -353,6 +360,18 @@ At a staffed outpost, choose **By hand**. An excavator digs faster.
 five-person **Bunker**. Snap its rear entrance to a trench or an outpost
 to give the crew a covered way in. The fan follows the ground and shows
 where terrain or buildings cut off the shot.
+
+**Upgrade a nest.** Click the nest to see its firing arc. Hover over
+**Upgrade to bunker** to compare the narrower arc before you commit.
+You can also point the Bunker plan at a friendly nest. Hold **V** to
+place a separate bunker. Allow room on both sides for the wider walls.
+
+The upgrade adds a roof and two posts for **60 supplies**. It takes
+14 seconds on site before bonuses or help. The crew keeps firing from
+the original nest until the roof is ready. Facing, crew and the trench
+entrance carry over. Cancelling leaves the nest and returns the unspent
+part of the upgrade. **Repair nest** keeps the open gun and its wider arc.
+
 When drawing sandbags, wire or tank traps, press **C** to pin a corner.
 Hold **V** to bypass snapping. **Backspace** removes the last corner.
 
@@ -380,7 +399,9 @@ Unused supplies return to you. Finished trench sections stay in place.
 ### Where you can build
 
 The main base reaches 60 m, a forward base 50 m and a depot or outpost
-28 m. Use the small map to check the boundary. Nearby bases and outposts
+28 m. A depot holds 480 stores and refills trucks. An outpost holds
+240 and gives troops first aid and twelve trench positions.
+Use the small map to check the boundary. Nearby bases and outposts
 can connect to trenches when the ground allows. Hold **V** to place
 the building alone.
 
@@ -454,11 +475,11 @@ Click a card or press its number on the open tab. Hover to check the cost.
 |---|---|---|---|
 | 1 | Infantry / Volunteers | Tank | Supply truck |
 | 2 | Medics / Rescue crew | Infantry support | Ambulance |
-| 3 | Gunners / Town guard | MRAP | Convoy truck |
-| 4 | AT team | Carrier / Utility pickup | Command bus (Free Towns) |
-| 5 | Mortars | Excavator | |
-| 6 | Marksmen | [Mobile artillery](#mobile-artillery) | |
-| 7 | Drones / Survey crew | Katyusha (Frontier) | |
+| 3 | Gunners / Town guard | MRAP / Dorna pickup | Command bus (Free Towns) |
+| 4 | AT team | Excavator | |
+| 5 | Mortars | [Mobile artillery](#mobile-artillery) | |
+| 6 | Marksmen | Katyusha (Frontier) | |
+| 7 | Drones / Survey crew | | |
 
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
@@ -467,9 +488,9 @@ A squad costs 180 supplies and six people. Training takes 16 seconds
 plus travel time. Free Towns uses the second name where two are listed.
 See the [Free Towns roster](#free-towns).
 
-The **Swift MRAP** (Union and Free Towns) and **Sova MRAP** (Frontier)
-carry six passengers. They replace the radio cars and provide no relay coverage.
-Park an MRAP or IFV within 15 m of a squad to share up to 120 stores.
+Union fields the **Swift MRAP**, Frontier the **Sova MRAP** and Free Towns
+the **Dorna pickup**. Each carries six passengers and 120 stores.
+Park one or an IFV within 15 m of a squad to share supplies.
 The crew keeps its own ammunition separate. The MRAP’s raised floor protects
 against low blasts directly underneath. Explosions beside the wheels or at
 cab height can still damage the vehicle.
@@ -502,7 +523,7 @@ A **Forward base** costs 300 supplies and four people. It adds four slots,
 its own order queue and a supply road. Each outpost adds one slot.
 
 If you lose your last excavator at capacity, you can still order one under
-**Vehicles → 5** for 150 supplies and one person. It counts toward
+**Vehicles → 4** for 150 supplies and one person. It counts toward
 your total. Build housing to reopen regular recruitment.
 
 ## Unit prices
@@ -522,10 +543,10 @@ Only Free Towns can order the command bus.
 | Ambulance | 180 | 3 |
 | AT team | 195 | 3 |
 | Gunners / Town guard | 200 | 5 |
-| Carrier / Utility pickup | 240 | 2 |
+| Free Towns Dorna pickup | 240 | 2 |
 | Mortars | 270 | 3 |
 | Marksmen | 280 | 2 |
-| MRAP | 280 | 2 |
+| Union or Frontier MRAP | 280 | 2 |
 | Infantry support vehicle | 390 | 3 |
 | Union Badger M81 | 425 | 4 |
 | Free Towns Branik Four | 490 | 3 |
@@ -539,6 +560,7 @@ prepare, plus travel. Two AT teams cost 390 together. You can order the
 first at 0:15 and the second at 1:45. They use two slots and six people.
 Use separate firing angles to hit side armour.
 
+Click **Delivery** to open headquarters, then choose **Upgrade convoy**.
 Each extra convoy truck costs three people and takes 30 seconds to prepare.
 The second truck costs 240 supplies, the third 270 and the fourth 300.
 They cut the interval to 36, 31 and 28 seconds respectively. Convoy trucks
@@ -635,7 +657,7 @@ Under the speed controls, click a numbered unit icon to select it. Click again
 to locate it, or Shift-click to add it to your selection.
 
 At the top right, click the crate for the supply map, the people to recruit,
-the unit count for the roster or the truck to find your main base.
+the unit count for the roster or the truck to open headquarters.
 Hover over the truck to see what the next delivery brings.
 
 Click a friendly **FOB** or **outpost** name in the field to see its
@@ -797,7 +819,7 @@ range and a clear shot. An AT launcher can engage an IFV or truck within
 75 m. Ordinary infantry need grenades to attack armour, at 8–24 m.
 
 Against a full-strength tank, AT teams need three rocket hits from the
-front or two from the side or rear. A carrier, infantry support vehicle
+front or two from the side or rear. A Dorna pickup, infantry support vehicle
 or MRAP can survive one rocket to the front. A direct side or rear
 hit destroys it. The hull's facing at impact counts.
 Launchers duck behind window sills to reload, then come back up to
@@ -869,7 +891,7 @@ keeps them moving. Vehicle turrets can track contacts while driving.
 Select a vehicle to check the last load its crew reported. A tank starts
 with 12 **Punch** and 12 **Blast** rounds. The crew chooses Punch against
 vehicles and Blast against infantry, switching automatically if either runs
-out. IFVs start with 180 autocannon rounds. Carriers and Dorna pickups
+out. IFVs start with 180 autocannon rounds. Dorna pickups
 carry 240 machine gun rounds. MRAPs carry 300. Each 60-round belt takes
 five seconds to replace. Crews report low and empty loads over the radio.
 
@@ -935,8 +957,8 @@ with a low ring of dust.
 
 ### Mobile artillery
 
-Open **Vehicles** and press **6** for your faction’s gun or
-**7** for Frontier’s Katyusha. Select the vehicle and
+Open **Vehicles** and press **5** for your faction’s gun or
+**6** for Frontier’s Katyusha. Select the vehicle and
 use **Pick target** or **Alt+right-click** to fire at a point. You can
 order a shot through a friendly-fire warning. The rounds can hit your own troops.
 
@@ -955,8 +977,9 @@ leave the yard by **2:03**. A foot mortar can finish setup at **1:50**.
 
 - **Badger** can screen a crossing. With **Pick target** active,
   **Shift+click** to lay smoke. Or use **Alt+Shift+right-click** directly.
-  Foot mortars fire three smoke rounds and Badgers fire four. Other guns
-  skip that order. Each cloud lasts 14 seconds and blocks sight for both sides.
+  The Badger fires four smoke rounds in 3.6 seconds, then packs up
+  automatically in seven seconds. Foot mortars fire three smoke rounds.
+  Other guns skip the order. Each cloud blocks sight for both sides for 14 seconds.
   The Badger's open roof leaves it vulnerable to blasts until it finishes packing.
 - **Sokol** hits buildings hardest. Keep a spotter watching the impact
   so the crew can correct later shots.
@@ -1013,7 +1036,7 @@ Rockets take the longest to cross the screen. Tank rounds have a bright
 leading edge and IFVs leave shorter, faster streaks. The flash and sound
 of impact follow the round’s arrival. Tanks fire their main gun with a dust ring
 round the muzzle and a rock of the hull. IFVs fire explosive autocannon bursts.
-Carriers and pickups fire their roof guns out to 95 m, MRAPs to 105 m.
+The Dorna’s roof gun reaches 95 m. MRAPs reach 105 m.
 They use shorter bursts at long range and shoot more accurately at a halt.
 Use them against infantry and unarmoured vehicles. Their bullets bounce off
 armour. Anti-tank teams fire rockets
@@ -1091,11 +1114,9 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-All three factions share seven vehicle roles. The Free Towns can also
-use a command bus for transport, supplies and radio coverage.
-When you play as Union, your four-wheel carrier has an open ring.
-The rival carrier has a long bonnet and a spare wheel
-on its side. Both six-wheel MRAPs have flexible bumper guides. The Swift
+Free Towns fields a light Dorna pickup and can also use a command bus
+for transport, supplies and radio coverage.
+Both six-wheel MRAPs have flexible bumper guides. The Swift
 has a rear engine and the Sova carries its engine up front.
 Your tank has broad skirts over its tracks. The
 rival tank has a rounded turret and six exposed wheels on each side.
@@ -1315,6 +1336,7 @@ cards. **Num** means the numeric keypad.
 | Shift+P | Armed units | Clear the fire order and return to automatic fire. |
 | Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
 | Right-click | Infantry selected | Board a parked friendly vehicle. |
+| Click | Construction marker | Check progress, find the crew or cancel for the refund shown. Outposts open staffing. |
 | Right-click | Unfinished work | Send a selected excavator to build or radio selected infantry to help. |
 | Shift+U | Transport selected | Stop and unload passengers. |
 | Right-drag | Open ground or trench | Set the direction on arrival. |

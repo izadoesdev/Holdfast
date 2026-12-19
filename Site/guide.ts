@@ -13,7 +13,7 @@ export const redSalt = {
 }
 
 export const mapImage = `/media/${redSalt.id}.webp`
-export const opening = { start: 100, delivery: 120, squad: 100, bunkhouse: 60, slots: 4 }
+export const opening = { start: 100, delivery: 120, squad: 180, bunkhouse: 120, slots: 4 }
 
 export type Chapter = {
   id: string
@@ -33,7 +33,7 @@ export const guide: Chapter = {
     ["Recruit a squad", "Click People and press <kbd>1</kbd> on the Infantry tab. The first delivery brings six people. Free Towns calls its infantry Volunteers."],
     ["Draw a trench", "Press <kbd>T</kbd> and drag near your base. Release on green. Your squad keeps moving while the trench takes shape. <a href='/systems/construction/'>Build and repair</a> directly on the field."],
     ["Check your orders", "Press <kbd>L</kbd> for Radio or <kbd>M</kbd> for the map. A gold order is waiting for a reply."],
-    ["Take a town", "Hold one block inside friendly lines. Elsewhere, hold two and lead. Each squad needs at least two fit soldiers on foot in its block. Houses and trenches count."],
+    ["Take a town", "Hold one block inside friendly lines. Elsewhere, hold two and lead. Capture a block with two fit soldiers on foot from one combat squad. Houses and trenches count. Support crews can defend or contest a block."],
     ["Pause and recover", "Press <kbd>Space</kbd> to pause for orders and again to let time pass. <kbd>Esc</kbd> cancels a tool. Open Training in the Field guide with <kbd>F1</kbd> to resume or retry skipped steps. Settings → Controls also links to the shortcuts."],
   ],
 }
@@ -86,8 +86,8 @@ export const systems = [
     scene: "A loaded supply truck and a Free Towns flatbed at the delivery point.",
     notes: [
       ["At the top of the field", "Click Supplies to see the supply map or Delivery to find your main base. People opens Recruit. Slots opens Units when the roster is enabled. Inspect depot labels without changing deliveries. Right-clicks on the supply map issue no field orders."],
-      ["Deliveries", `The first truck brings ${opening.delivery} supplies and six people. Later trucks bring up to three people to refill your reserve of 12. Each empty seat adds 20 supplies, up to 180 per delivery.`],
-      ["Convoys", "Extra convoy trucks shorten the wait. Hover over Delivery to check what’s coming. Once a truck sets out, orders and refunds affect the following load."],
+      ["Deliveries", `The first truck brings ${opening.delivery} supplies and six people. Later trucks bring up to three people to refill your reserve of 12. Each empty seat adds 10 supplies, up to 150 per delivery.`],
+      ["Convoys", "Click Delivery to open headquarters and choose Upgrade convoy. Each extra truck takes 30 seconds to prepare. Once a truck sets out, orders and refunds affect the following load."],
       ["Field supply", "Each soldier can refill from a stocked FOB, depot or outpost within 35 m. Bring the squad leader or vehicle within 20 m for shared reserves or vehicle ammunition. Empty weapons get the first rounds."],
       ["Truck routes", "Choose Add supply truck at a forward base to buy a truck for repeat deliveries. Unassigned trucks choose a destination using reported shortages, cargo already on the way, priority and distance."],
       ["Missed deliveries", "A truck that returns undelivered restores its load to a surviving base and avoids that destination for a minute."],
@@ -99,7 +99,7 @@ export const systems = [
     intro: "When the radio fails, a runner can bring the stock report back.",
     notes: [
       ["Delivery priority", "Select an outpost to see which base supplies it, change its delivery priority or pause deliveries."],
-      ["Hire a runner", "Each outpost adds one unit slot. Hire a runner for 25 supplies and one person. Your squads stay on duty. The runner uses no slot and follows connected trenches to bring back up to 60 stores per trip."],
+      ["Hire a runner", "Each outpost adds one unit slot. Hire a runner for 40 supplies and one person. Your squads stay on duty. The runner uses no slot and follows connected trenches to bring back up to 60 stores per trip."],
       ["Stock reports", "A staffed outpost reports every 30 seconds."],
       ["Supplying base", "Outposts draw supplies from the nearest base along their route back to the main base."],
     ],
@@ -114,9 +114,12 @@ export const systems = [
       ["Draw a trench", "Press <kbd>T</kbd> and drag over clear ground. As drawn follows your hand. Straight joins the ends. Zigzag adds bends. Release on green."],
       ["Adjust the line", "You can also click both ends. In As drawn, <kbd>V</kbd> pins a bend and <kbd>Backspace</kbd> or Undo point removes one. Repeat or <kbd>Shift</kbd> chains clicked ends. For defences, <kbd>C</kbd> pins a corner. Right-click undoes a corner, and <kbd>Esc</kbd> exits."],
       ["Taking cover", "Choose Dig in on the squad card, then click the ground for a short trench or drag to draw one. To use a finished trench, choose Occupy or right-click it with infantry selected."],
-      ["Cancel work", "Leave placement and point at unfinished work. Press <kbd>Delete</kbd> or <kbd>Backspace</kbd> to cancel it."],
+      ["Inspect a job", "Click a construction marker to see progress, time left on site and the refund for cancelling. Find the excavator or send help from the same panel. Outpost markers open the staffing plan."],
+      ["Cancel work", "Use Cancel on the job panel, or leave placement, point at unfinished work and press <kbd>Delete</kbd> or <kbd>Backspace</kbd>."],
       ["Move on", "Place trenches, defences and forward bases in a base area or within 30 m of a unit. It can leave once you place the order. Keep control of buildings during repairs or conversions. After 30 seconds of interrupted work, unused supplies return automatically."],
       ["Infantry help", "Select any infantry squad and right-click an unfinished job. Each soldier at work adds 10% speed, up to 60%. Machine work stops if the excavator leaves. Rifle and guard squads inside a trench can choose Extend to dig by hand."],
+      ["Upgrade a nest", "Click a friendly MG nest and hover over Upgrade to bunker to compare firing arcs. A roof and two extra posts cost 60 supplies and take 14 seconds before bonuses. The crew, facing and trench entrance stay in place. Hold <kbd>V</kbd> to place a separate bunker."],
+      ["Depots and outposts", "A depot holds 480 stores and refills trucks. An outpost holds 240 stores and offers first aid and twelve trench positions."],
       ["Time and supplies", "Each excavator digs 2 m per second before help. Bends take longer. Trenches are free. Sandbags, wire and tank traps cost supplies by the metre."],
       ["Work near a base", "Union builds 35% faster within 20 m of a stocked, uncontested base, depot or outpost. Trenches take the same time for everyone."],
       ["Repair or adapt", "Click an existing building to repair and fortify it or fit a service. <a href='/systems/buildings/'>Compare building options</a>."],
@@ -126,11 +129,11 @@ export const systems = [
   {
     id: "buildings", title: "Buildings",
     scene: "The domed hall and cloth stalls along the road through Salt Market.",
-    intro: "Convert a house into a medbay and save 32 supplies. A purpose-built clinic treats people faster.",
+    intro: "Convert a house into a medbay and save 55 supplies. A purpose-built clinic treats people faster.",
     notes: [
       ["Building services", "Click a building to fit a medbay, supply depot, radio station or bunkhouse. Each needs one person and half the usual supplies, rounded up. A collapse cancels work and redirects people on the way."],
       ["Structural damage", "As condition falls below 75%, 50% and 25%, positions nearest the original damage close and their occupants move out."],
-      ["Repairs", "Click a building for Fortify or Repair and fortify, both 35 supplies. Deselect all mortars before using <kbd>Alt</kbd>+right-click to fortify. Any selected mortar turns the shortcut into a fire order. To occupy it with infantry, choose Send inside or right-click."],
+      ["Repairs", "Click a building for Fortify or Repair and fortify, both 60 supplies. Deselect mortars and artillery before using <kbd>Alt</kbd>+right-click to fortify. A selected mortar or artillery vehicle turns the shortcut into a fire order. To occupy it with infantry, choose Send inside or right-click."],
     ],
   },
   {
@@ -141,9 +144,9 @@ export const systems = [
       ["Reinforcements", `Recruit a squad for ${opening.squad} supplies and six people. Orders reserve supplies, people and a unit slot.`],
       ["At the unit limit", `A bunkhouse adds ${opening.slots} slots. Build one for ${opening.bunkhouse} supplies and two people or convert a house for ${opening.bunkhouse / 2} supplies and one person.`],
       ["Infantry", "Press <kbd>R</kbd> for Recruit. Cards 1–7 order infantry, medics, gunners, an AT team, mortars, marksmen and drones. Free Towns calls its infantry Volunteers, its medics Rescue crew, its gunners Town guard and its drone team Survey crew."],
-      ["Vehicles", "Cards 1–4 order a tank, infantry support vehicle, radio relay and carrier. Free Towns uses a utility pickup in the fourth slot."],
-      ["Lost your last excavator?", "Choose Recruit → Vehicles → 5. Even at the unit limit, you can order one replacement for 100 supplies and one person. It counts towards your total. Build a bunkhouse to make room for the next order."],
-      ["Support", "Cards 1–3 order a supply truck, ambulance and convoy truck. Free Towns can use 4 for a command bus."],
+      ["Vehicles", "Cards 1–5 order a tank, infantry support vehicle, light transport, excavator and mobile artillery. Frontier adds the Katyusha on 6. Union and Frontier use an MRAP and Free Towns uses a Dorna pickup. Each light transport carries six passengers and 120 stores."],
+      ["Lost your last excavator?", "Choose Recruit → Vehicles → 4. Even at the unit limit, you can order one replacement for 150 supplies and one person. It counts towards your total. Build a bunkhouse to make room for the next order."],
+      ["Support", "Press 1 for a supply truck or 2 for an ambulance. Free Towns can order a command bus on 3. Use <kbd>Y</kbd> for the Reaper."],
       ["Parallel queues", "Queue up to four orders per base. Each base processes one at a time, so different bases can recruit simultaneously."],
       ["Rally points", "Press <kbd>G</kbd> to set where newly recruited units gather."],
       ["Refunds", "Losing a base refunds unfinished orders. A blocked exit holds up everyone behind the first group."],
@@ -169,7 +172,7 @@ export const systems = [
       ["Getting back on foot", "Medics can carry injured people to care on their own. Treatment can restore mobility before full fitness."],
       ["Permanent losses", "Death is permanent. A replacement comes from your available pool of people."],
       ["Replacements", "Once the fallen person is recovered and the report arrives, a new recruit joins after ten quiet seconds at a supplied base."],
-      ["Replacement costs", "The game rounds up one person’s share of the unit cost. Replacing a member of a six-person squad costs one person and 17 supplies."],
+      ["Replacement costs", "The game rounds up one person’s share of the unit cost. You also need one person in reserve."],
     ],
   },
   {
@@ -234,14 +237,14 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
   recovery: ["Replace a squad member", [
     ["Report missing", "Even after someone has been recovered, the squad must wait for confirmation by radio."],
     ["At a supplied base", "With confirmation, the squad needs ten quiet seconds together before a replacement can join."],
-    ["Pay for a replacement", "A six-person rifle squad costs 100 supplies, so one replacement costs 17 supplies and one person."],
+    ["Pay for a replacement", `A six-person rifle squad costs ${opening.squad} supplies, so one replacement costs ${Math.ceil(opening.squad / 6)} supplies and one person.`],
   ]],
   commander: ["How often can your rival change plans?", [
     ["Easy", "Every 10 seconds. The commander still checks what it can buy every five seconds."],
     ["Regular", "Every 7.5 seconds. Purchases stay on the same five-second schedule."],
     ["Veteran", "Every five seconds. Your rival reviews plans twice as often as on Easy, with the same prices and deliveries."],
   ], 1],
-  logistics: ["Trucks in the convoy", [[45, 0], [36, 120], [31, 180], [28, 240]].map(([seconds, price], i) => [
+  logistics: ["Trucks in the convoy", [[45, 0], [36, 240], [31, 270], [28, 300]].map(([seconds, price], i) => [
     String(i + 1), `Delivery every ${seconds} seconds. ` + (price ? `This truck costs ${price} supplies and three people. The faster schedule starts after the current load arrives.` : "Your first delivery arrives after 15 seconds."),
   ])],
   outposts: ["Request a stock report", [
@@ -260,8 +263,8 @@ export const examples: Record<Exclude<SystemId,"sound">, Example> = {
     ["Place the order", `Click when the outline turns green. The excavator builds the bunkhouse and adds ${opening.slots} unit slots when finished.`],
   ]],
   buildings: ["Choose a medical facility", [
-    ["Convert a house", "A medbay costs 33 supplies, needs one person and takes 55% of the normal construction work."],
-    ["Build a clinic", "A clinic costs 65 supplies and two people. It treats patients 25% faster than a converted medbay."],
+    ["Convert a house", "A medbay costs 55 supplies, needs one person and takes 55% of the normal construction work."],
+    ["Build a clinic", "A clinic costs 110 supplies and two people. It treats patients 25% faster than a converted medbay."],
     ["Damaged house", "Below 25% integrity, you have to repair the building before you can convert it."],
   ]],
 }
