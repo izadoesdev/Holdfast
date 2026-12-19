@@ -19,6 +19,7 @@ namespace Siltline.Editor
                 !game.Company.OpenCountry && !game.Rival.OpenCountry,"wrong desert survey or opening services");
             Opening(game);
             StreetReports(game);
+            HomeGround(game);
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3)));
             Opening(new Skirmish(layout,new MatchRules(BattleMode.TownControl,teamCount:4)));
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Holdout,alderFaction:Faction.FreeTowns)));
@@ -67,6 +68,7 @@ namespace Siltline.Editor
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
             Require(game.Towns.Count==5 && game.Towns[2].Name=="Union Square","wrong city objectives");
             Opening(game);
+            HomeGround(game);
             int tall=0,courts=0;
             foreach (var b in game.Structures)
             {
@@ -224,6 +226,37 @@ namespace Siltline.Editor
             return map.Layout.Name+":"+summary+Yards(game);
         }
 
+        static void HomeGround(Skirmish game)
+        {
+            var cost=ControlHistory.Costs(game.Map);
+            var field=new ControlHistory(game.Map.Width/ControlHistory.Cell,game.Map.Height/ControlHistory.Cell);
+            foreach (var army in game.Armies)
+            {
+                var site=army.Sites[0];
+                bool Cover(float reach)
+                {
+                    field.Seeds.Clear();
+                    field.Presence(cost,site.Position,reach,true);
+                    return field.Survey(cost,ref field.Seeds);
+                }
+                float build=Skirmish.BaseReach(site);
+                Cover(build);
+                int before=Area(field);
+                Require(Cover(ControlHistory.YardReach),"yard change missed the survey");
+                int after=Area(field);
+                Require(after>before && !Cover(ControlHistory.YardReach) &&
+                    Cover(build) && Area(field)==before,"home survey lost its boundary on repeat or withdrawal");
+                Debug.Log($"HOME {game.Map.Layout.Id} side {army.Side}, headquarters alone {before} to {after} cells");
+            }
+        }
+
+        static int Area(ControlHistory field)
+        {
+            int held=0;
+            foreach (var s in field.Strength) if (s.own>=ControlHistory.BorderLevel) ++held;
+            return held;
+        }
+
         static void HomeTerritory()
         {
             const int width=220,height=100,row=50,home=46,near=home+64,far=home+146;
@@ -233,12 +266,6 @@ namespace Siltline.Editor
             var field=new ControlHistory(width,height);
             Vector2 Point(int x,int offset=0) => new((x+.5f)*ControlHistory.Cell,(row+offset+.5f)*ControlHistory.Cell);
             int Cell(int x,int offset=0) => (row+offset)*width+x;
-            int Area()
-            {
-                int held=0;
-                foreach (var s in field.Strength) if (s.own>=ControlHistory.BorderLevel) ++held;
-                return held;
-            }
             int Gaps()
             {
                 int gaps=0;
@@ -262,13 +289,13 @@ namespace Siltline.Editor
 
             float old=Skirmish.BaseReach(new Site{Type=Works.ForwardBase,MainYard=true});
             Survey(old);
-            int before=Area();
+            int before=Area(field);
             Survey(old,patrol:true);
             int gap=Gaps();
             field.ResetDistrict();
             var support=field.YardSupport(cost,Point(home));
             Survey(ControlHistory.YardReach);
-            int after=Area();
+            int after=Area(field);
             Require(after>2*before && gap>0,"yard footprint did not grow beyond construction reach");
             Survey(ControlHistory.YardReach,patrol:true);
             Require(Gaps()>0,"a larger yard alone swallowed the road patrol");
