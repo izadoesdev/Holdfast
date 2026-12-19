@@ -1,14 +1,14 @@
 # Holdfast infantry and commander review
 
-**Gemini 4 Neon reviewed 147 situations in the game code.** The accompanying simulation tests cover 80 target choices, 168 five-second contacts, 240 thirty-second engagements, 16 defences of Alder and four defences with tanks. The cases overlap. A short firefight can exercise several rules at once.
+**Gemini 4 Neon reviewed 147 situations in the game code.** We compared 200 target choices before and after the change and reversed the approaches in another 120 trials. The report also covers 168 five-second contacts, 240 thirty-second engagements, 16 defences of Alder and four defences with tanks. The cases overlap. A short firefight can exercise several rules at once.
 
 ## What matters in a match
 
-1. **Squads react very quickly up close.** All 36 riflemen in six close encounters began firing within 0.2 seconds of a silent enemy appearing. At 5 m even a squad facing away opened fire. At 30 m six of the seven team types facing away never fired in five seconds. A separate [test of retaliation](#does-a-rifleman-switch-to-the-shooter) found that a single incoming shot made no difference to the rifleman's next target in either setup.
+1. **Squads react very quickly up close.** All 36 riflemen in six close encounters began firing within 0.2 seconds of a silent enemy appearing. At 5 m even a squad facing away opened fire. At 30 m six of the seven team types facing away never fired in five seconds. The earlier [test of retaliation](#does-a-rifleman-switch-to-the-shooter) found that a single incoming shot made no difference to the rifleman's next target in either setup before the changes below.
 2. **Taking time to aim matters.** At 30 m the controlled rifle test recorded 301 hits in 1,024 settled shots and 76 in 1,024 immediate shots. A soldier's focus value is one input to the shot. It is never the displayed probability of a hit.
 3. **The AI can restart an attack and still fail to get through.** After an interruption the lead squad reached 45.5 m from an undefended objective. Against live defenders the original long trial got no closer than 86.1 m. A shorter exchange test confirms they open fire and leaves the outcome unresolved.
 4. **The commander now checks what can cover a base.** An incomplete survey could briefly point squads into reported danger. Some decisions also ignored guns more than 110 or 150 m from the objective. Both changed during this review. Against two parked tanks, the revised commander still took ten infantry losses across four games and did less damage to the tanks. That result warrants further work.
-5. **Specialists do different jobs within the same squad.** At 145 m the AT team's gunner engaged infantry, while its launcher and rifleman stayed silent. At 185 m only the marksman opened fire. The pair lost all 20 short-range trials against a five-person gun section at 42 m.
+5. **Specialists do different jobs within the same squad.** At 145 m the AT team's gunner engaged infantry, while its launcher and rifleman stayed silent. At 185 m only the marksman opened fire. At 42 m the pair lost 19 of 20 trials against a five-person gun section. Both sides had survivors in the last case.
 
 **How to read this report.** Gemini's judgments below concern local revision `231065c6`. They are design opinions and source-based predictions. I checked the priority findings against the implementation, corrected overstatements and added the measured results separately. The simulation and test revisions are identified with each set of results. Each case distinguishes a rule inferred from source from an assertion found in a test. An assertion can cover only part of a case. A proposed change is a recommendation. No playthrough covers every combination of casualties, terrain, orders and timing.
 
@@ -51,34 +51,91 @@ Each entry counts the soldiers who fired at least once in the opening five secon
 
 ## Does a rifleman switch to the shooter?
 
-**At 30 m he switched even when the newcomer stayed silent. At 60 m he kept aiming at the original squad even when the newcomer shot at him.** In both cases the original squad was silent and 50 m away.
+**A visible shot breaks a tie.** A rifleman was already watching a silent squad at 50 m when a second squad appeared just as far away. Previously the rifleman kept his original target whether the newcomer shot at him or stayed silent. Now he answers the firing squad but keeps his aim if both are quiet. When the second squad is much closer, he switches even without a shot. When it is much farther away, he stays with the nearer squad.
 
-| New squad | Opening shot at the rifleman | Fired at original squad | Fired at new squad |
-|---|---|---:|---:|
-| 30 m | No | 0 | 20 |
-| 30 m | Yes | 0 | 20 |
-| 60 m | No | 20 | 0 |
-| 60 m | Yes | 20 | 0 |
+Each cell counts how often the next shot landed near the new squad. The comparison uses ten starts per side, with the same opening positions and starting sequences. Every observer fired and remained mobile through the decision. The middle column shows the first implementation, before removing the squad’s fire distribution penalty from personal responses.
 
-The [paired drill](../Assets/Editor/BalanceChecks.cs#L166-L215) ran ten starting sequences from each side on open ground per row. A rifleman acquired the original squad while his own fire was delayed. A second squad appeared on a different bearing. Its leader was visible and either stayed silent or fired one scripted shot. The rifleman had one second to look again before he could shoot. All 80 fired within the three-second observation period and none was incapacitated before answering. We classified the next shot by the squad it landed near. Distances are between starting points. The test first ran on `61689247`. On `5728a5b7` all four rows and the 168 contact rows matched exactly. It cannot tell us what sustained fire, casualties or obstructed sight would do.
+| Second squad | Fire from second squad | Original | First revision | Current |
+|---|---|---:|---:|---:|
+| 30 m | Silent | 20/20 | 20/20 | 20/20 |
+| 30 m | One shot | 20/20 | 20/20 | 20/20 |
+| 50 m | Silent | 0/20 | 0/20 | 0/20 |
+| 50 m | One shot | 0/20 | 10/20 | 20/20 |
+| 50 m | Continuing fire | 0/20 | 10/20 | 20/20 |
+| 60 m | Silent | 0/20 | 0/20 | 0/20 |
+| 60 m | One shot | 0/20 | 0/20 | 10/20 |
+| 60 m | Continuing fire | 0/20 | 0/20 | 10/20 |
+| 90 m | Silent | 0/20 | 0/20 | 0/20 |
+| 90 m | One shot | 0/20 | 0/20 | 0/20 |
+
+**Why the first revision split at 50 m.** Holdfast normally spreads a squad’s fire by giving each soldier a different preference among otherwise similar targets. That multiplier depended on roster position and could raise a candidate’s cost by up to 36%. Only the person the enemy shot at can receive the personal preference. There is no need to distribute that response across the squad. On the original approach the first revision gave 0/10 switches on one side and 10/10 on the other. Swapping the bearings gave 10/10 on each side. With the penalty removed for a witnessed attacker, both sides gave 10/10 in both layouts. Silence gave zero switches in both layouts.
+
+**Why 60 m split by starting position.** Turning both approaches around reversed which side switched. A squad’s centre is not the person under observation. The rifleman who stayed on target was already aiming at someone closer than 48.8 m. The one who switched was aiming at someone farther away. This boundary comes from this particular 60 m shot and these two ordinary riflemen. It is not a range cutoff in the code.
+
+| Approach | Side | Held target | Shooter | Held cost | Shooter cost | Switched |
+|---|---|---:|---:|---:|---:|---:|
+| Original | A | 47.15 m | 59.97 m | 1512 | 1618 | 0/10 |
+| Original | B | 49.03 m | 59.93 m | 1635 | 1616 | 10/10 |
+| Reversed | A | 49.45 m | 60.00 m | 1663 | 1620 | 10/10 |
+| Reversed | B | 48.24 m | 59.95 m | 1582 | 1617 | 0/10 |
+
+The distances in each row come from the first trial of the [instrumented drill](../Assets/Editor/BalanceChecks.cs#L222-L321) on `f45f0603`, which changed only the measurement. The illustrative costs use the displayed distances, rounded to whole points. Lower wins. Take 0.68 times the squared distance to the original target and 0.45 times the squared distance to the visible attacker. A and B refer to the two starting sides. The counts cover all ten trials per side, with identical outcomes for a single shot and continuing fire. Keeping both squads quiet produced zero switches. Across the 16 conditions and 320 trials, the number of opening scores favouring a switch matched the number of shots at the new squad in each row. The log counts outcomes by group. It does not prove every opening prediction individually.
+
+**How the drill works.** On flat ground, the observer acquires a target before another squad appears on a different bearing. Only one member on each side is allowed to fire. In the silent and single-shot cases, the observer can shoot after one second. For continuing fire the opposing leader fires an opening shot and then follows the game's own aim and firing cycle. We release the observer one second after the first actual follow-up. Starting the clock at the opener had allowed a response before the next round. We discarded that earlier attempt. Each condition allows two more seconds for the response.
+
+**What continuing fire changed.** At 50 m the opposing leader fired 24 follow-up rounds across the 20 trials in each version. The revised riflemen changed target squads 20 times in total and answered the second squad 20 times. At 60 m there were 20 follow-up rounds and ten switches, all from the same side in the original setup. The test found no repeated swapping between squads before the response. It does not measure later decisions during a prolonged fight.
+
+The [paired drill](../Assets/Editor/BalanceChecks.cs#L222-L321) ran on `00761924` (original), `abddd8be` (first revision) and `94ce59d5` (current). It classifies each reply by which squad the shot landed near. Ranges are between squad origins. The individual soldiers stand at different distances. Changing their formation or their view can change the result.
 
 ### What changes the decision
 
 - **Distance and attention.** [TargetScore](../Assets/Scripts/Simulation/Combat.cs#L1034-L1086) checks if the weapon can engage, then favours closer targets and the current contact. For an ordinary rifleman the current target gets a 32% discount on squared distance. A small difference in range may leave him watching the same person. That discount changes target choice, never the chance of a hit.
-- **Incoming fire.** [Pressure](../Assets/Scripts/Simulation/Combat.cs#L1167-L1202) can turn a soldier toward danger, bring a cover check forward, or prompt a fresh scan if he has no target. A rifleman already tracking someone gets no automatic preference for the attacker. An [armoured vehicle](../Assets/Scripts/Simulation/Combat.cs#L1021-L1032) can give a visible, eligible heavy-weapon or launcher attacker top priority for nine seconds. Other top-priority targets can still win.
+- **Incoming fire.** [Pressure](../Assets/Scripts/Simulation/Combat.cs#L1179-L1215) can turn a soldier toward danger, bring a cover check forward, or prompt a fresh scan. Previously a rifleman who already had a target gave no extra weight to the attacker. [Armoured vehicles](../Assets/Scripts/Simulation/Combat.cs#L1021-L1039) already gave a visible, eligible heavy-weapon or launcher attacker top priority for nine seconds. Their rule stays in place.
 - **Countering.** A gunner favours exposed runners. A marksman favours specialists. A launcher operator prefers armour over a truck and leaves infantry to the rest of the team. These rules help a soldier choose among visible targets. They do not get the right squad into position. In the [four tank defences](#what-changed-after-the-commander-began-using-reported-range), ten infantry went down and the observer counted no supporting anti-armour or armoured group within 110 m. That observer could miss a longer-range response.
 
-**Judgment.** Infantry make sensible first choices and follow fire orders reliably. They are less convincing when a second threat changes the fight. The most useful follow-up is to keep both enemies at similar distances and vary whether the second enemy keeps firing, pins a squadmate or disappears behind cover. Measure who looks, who moves to cover and who fires separately. A guaranteed switch on every incoming shot would make a marksman abandon a valuable target for a distraction.
+### How the new response works
+
+When one infantryman sees another shooting directly at them, the attacker gets a temporary preference on ordinary scans. The memory lasts 24 ticks, or 1.2 seconds. Only the person under fire gets it. Everyone still needs a valid target and a clear shot. A sound, shared report or unseen hit cannot identify an attacker for this purpose.
+
+This preference competes with distance, the current target and specialist priorities. A gunner gets no double bonus when an exposed runner fires. A new threat gets no special priority during a burst. A marked target and Hold Fire still take precedence. A ducked window occupant can remain the last contact if there is nobody else to engage. On a full scan an available shot now takes precedence over watching the empty window.
+
+### Why the response is limited
+
+- David Graham describes how a preference for the current choice prevents oscillation in [An Introduction to Utility Theory, section 9.7](https://www.gameaipro.com/GameAIPro/GameAIPro_Chapter09_An_Introduction_to_Utility_Theory.pdf#page=10). Holdfast keeps its existing aim preference. An unconditional switch after every shot would make a marksman easy to distract.
+- [Epic’s AI perception guide](https://dev.epicgames.com/documentation/en-us/unreal-engine/ai-perception-in-unreal-engine) distinguishes sight from damage and gives observations a limited lifetime. Holdfast uses its own sight checks both when the shot is witnessed and when the soldier chooses whom to engage.
+- The [visual attention study](https://pubmed.ncbi.nlm.nih.gov/21861683/) found that task demands affected how distracting a salient stimulus was. It used a visual search task. It supplies no combat time or range constants. The 1.2-second memory and relative weights are game design choices.
+- Jeff Orkin describes squad members choosing viable nearby cover while others provide support in [Three States and a Plan, pages 13–14](https://pages.cs.wisc.edu/~dyer/cs540/handouts/gdc2006_orkin_jeff_fear.pdf#page=13). Here the relevant constraint is whether another refuge is available while the soldier keeps the destination the player ordered.
 
 ### What changed after the review
 
-The local build at `5728a5b7` keeps an idle launcher operator in cover after firing, counts support across a town square when the gun can actually cover the window, and releases manual posture and suppression orders when AI takes over a disconnected army. Everyone in a LAN match needs the same build. The rifle target scoring rules are unchanged.
+The revised infantry logic in `94ce59d5` passed all 15 editor checks. The replay matched all 96 samples. The 28 armoured targeting cases were identical to the first revision. The [window case](../Assets/Editor/BuildingChecks.cs#L947-L982) verified that a rifleman kept a lone contact while the occupant ducked, chose someone else in the street when a shot was available, and accepted a fresh order to watch the window when the occupant rose. The march and resupply checks are described in XST-004 and XST-005.
 
-All seven editor checks passed. The muted native Mac build passed town play, visibility, four-player recovery and rejoin, and a 3,600-frame load test. All 7,790 cached observations matched fresh sight checks. Peak simulation time was 1.91 ms and peak view time was 3.58 ms. This verifies the tested cases and timing budgets. We have no new win rates for the revised town decisions.
+The signed Mac build passed Drone, Contacts, Houses, Towns and LAN. All 7,790 cached observations matched fresh sight checks. Every test process muted playback. The launcher checks distinguished an escort’s personal sighting from a shared report and dropped the old tracking indication when the target changed. The HUD uses [reported information](../Assets/Scripts/View/FieldSupport.cs#L323-L357). A missing report cannot tell the player whether a wall blocked the shot. The automated checks covered these text transitions. The stills show range and report, with a thin range line behind the field label.
+
+All four players on the same Mac agreed on recovery at tick 276. A guest rejoined at tick 5628 and the AI took over at tick 5632. LAN peers need matching versions.
+
+**Performance on the local Mac.** The first run failed the 4 ms view budget. A repeat passed on the identical signed app. Both used the same settings, played 244 simulated seconds with 187 people and measured 3,600 frames. The original failure stays in the results.
+
+| Measurement | First run | Repeat |
+|---|---:|---:|
+| Median frame, elapsed | 1.48 ms | 1.43 ms |
+| 99th percentile frame, elapsed | 12.40 ms | 3.42 ms |
+| Longest frame, elapsed | 271.9 ms | 17.6 ms |
+| 99th percentile simulation tick | 0.92 ms | 0.78 ms |
+| Longest simulation tick | 1.51 ms | 1.11 ms |
+| Longest view update | 4.07 ms | 2.75 ms |
+| View updates over 4 ms | 2 | 0 |
+| Frames over 150 ms | 1 | 0 |
+
+At tick 985 in the first run, the simulation spent 1.37 ms on the CPU in a 125.1 ms interval. The peak view update happened later, at tick 1144. Only the second run included a host activity trace. Its longest frame included 14.54 ms for a screenshot. The original stall remains unexplained. These runs cannot establish a speedup or attribute a slowdown to target selection.
+
+**Earlier work.** The local build at `5728a5b7` keeps an idle launcher operator in cover after firing, counts support across a town square when the gun can actually cover the window, and releases manual posture and suppression orders when AI takes over a disconnected army. Everyone in a LAN match needs the same build. That earlier build still used the original rifle target scores.
+
+The earlier checks verified town play, visibility and multiplayer recovery. They did not estimate win rates for the town decisions.
 
 ## What actually happened in the tests
 
-These are the integration team's measurements alongside Gemini 4 Neon's review. The simulation code is the same in `231065c6` and `5796ca20`. The latter splits one commander test into armed and hold-fire cases. The four interrupted marches produced the same results at `d9f44745` and again after the routing changes at `7306acc2`. Movement, Traffic, MixedTraffic, Construction, Decisions and Determinism passed on the latter revision. The replay matched all 96 samples with 68 people. Distances here are district metres. One simulation tick lasts 50 ms. See [the calibration notes](DEVELOPMENT.md#range-and-accuracy-calibration) for the public source figures and the two game scales.
+These are the integration team's measurements alongside Gemini 4 Neon's review. The sections without a later revision use the original measurements. The simulation code is the same in `231065c6` and `5796ca20`. The latter splits one commander test into armed and hold-fire cases. The four interrupted marches produced the same results at `d9f44745` and again after the routing changes at `7306acc2`. Movement, Traffic, MixedTraffic, Construction, Decisions and Determinism passed on the latter revision. The replay matched all 96 samples with 68 people. Distances here are district metres. One simulation tick lasts 50 ms. See [the calibration notes](DEVELOPMENT.md#range-and-accuracy-calibration) for the public source figures and the two game scales.
 
 ### When the order is interrupted
 
@@ -128,24 +185,26 @@ The 200 ms result measures the start of a firing action against a silent opponen
 
 ### Which teams survive contact
 
-[Counter tests](../Assets/Editor/BalanceChecks.cs) run 10 draws from each side of a flat battlefield. At 30 seconds, a win means only the first force has mobile members left. A trade means neither side does. A loss means only the second force does. Unresolved means both still have someone mobile. Each hull counts as one actor, even when it represents several crew. All 240 trials registered fire. These are short, open-ground matchups with unequal forces.
+[Counter tests](../Assets/Editor/BalanceChecks.cs) run 10 draws from each side of a flat battlefield. At 30 seconds, a win means only the first force has mobile members left. A trade means neither side does. A loss means only the second force does. Unresolved means both still have someone mobile. Each hull counts as one actor, even when it represents several crew. All 240 trials registered fire on `94ce59d5`. These are short, open-ground matchups with unequal forces.
 
 | First force | Opponent | Gap | Setup | Win | Trade | Loss | Unresolved |
 |---|---|---:|---|---:|---:|---:|---:|
 | AT team | Tank | 42 m | front | 0 | 0 | 20 | 0 |
-| Two AT teams | Tank | 42 m | crossfire | 12 | 0 | 6 | 2 |
-| Two AT teams | Tank | 70 m | crossfire | 6 | 0 | 7 | 7 |
+| Two AT teams | Tank | 42 m | crossfire | 12 | 0 | 5 | 3 |
+| Two AT teams | Tank | 70 m | crossfire | 8 | 0 | 6 | 6 |
 | AT team | IFV | 42 m | front | 0 | 0 | 18 | 2 |
 | AT team | IFV | 42 m | side | 11 | 0 | 9 | 0 |
-| AT team | IFV | 70 m | side | 10 | 1 | 9 | 0 |
+| AT team | IFV | 70 m | side | 10 | 0 | 9 | 1 |
 | Tank | IFV | 42 m | front | 20 | 0 | 0 | 0 |
-| Gunners | Rifles | 42 m | front | 1 | 0 | 4 | 15 |
-| Marksmen | Gunners | 42 m | front | 0 | 0 | 20 | 0 |
-| Marksmen | Gunners | 70 m | front | 0 | 0 | 1 | 19 |
+| Gunners | Rifles | 42 m | front | 3 | 0 | 3 | 14 |
+| Marksmen | Gunners | 42 m | front | 0 | 0 | 19 | 1 |
+| Marksmen | Gunners | 70 m | front | 0 | 0 | 2 | 18 |
 | Marksmen | Gunners | 120 m | front | 0 | 0 | 0 | 20 |
 | Rifles | Marksmen | 20 m | front | 20 | 0 | 0 | 0 |
 
-**Balance concern.** At 42 m a five-person gun section faced a marksman and a rifleman. Across 20 trials all 40 members of the marksman teams lost mobility while no member of the opposing teams did. The same matchup at 120 m ended with four members of the gunners' teams immobile and no marksmen immobile, yet no team was wiped. Treating all those unresolved runs as draws would hide the change. A fair value test would also score spotting, time spent pinned and objective time. This test measures none of the three.
+**Rifles and gunners.** At 42 m, each team won three trials outright. Fourteen fights still had mobile soldiers on both sides when the clock stopped. Across all 20 fights the five-person gun sections lost 37 soldiers to incapacitation or death and the six-person rifle sections lost 38. Those are different shares of the starting forces.
+
+**Balance concern.** At 42 m a five-person gun section faced a marksman and a rifleman. Across 20 trials, 39 of 40 members of the marksman teams lost mobility while no member of the opposing teams did. Before the change all 40 lost mobility. One extra survivor in 20 trials is weak evidence of a balance change. The same matchup at 120 m ended with four members of the gunners' teams immobile and no marksmen immobile, yet no team was wiped. Treating all those unresolved runs as draws would hide the change. A fair value test would also score spotting, time spent pinned and objective time. This test measures none of the three.
 
 **What the launcher matchup means.** Adding the second team changes the number of soldiers, the number of launchers and the directions at once. The results cannot isolate which change mattered. A fixed-cost control is needed before pricing a counter from this table.
 
@@ -195,7 +254,7 @@ Both runs passed the existing limit of 24 infantry losses. The drop in damage to
 
 ## All 168 infantry contact cases
 
-[InfantryContact](../Assets/Editor/BalanceChecks.cs) on `56cbed82` put each recruitable foot team opposite six riflemen for 100 ticks, or five seconds. Each row starts afresh on flat, clear ground. This gives one reproducible example per combination, with the same random starting sequence, the tested team on the same side and the strategic commanders disabled. Individual soldiers still act. The gap is between team origins. Soldiers can move, go down or take cover. No cover or buildings were added to the lane.
+[InfantryContact](../Assets/Editor/BalanceChecks.cs) on `94ce59d5` put each recruitable foot team opposite six riflemen for 100 ticks, or five seconds. Each row starts afresh on flat, clear ground. This gives one reproducible example per combination, with the same random starting sequence, the tested team on the same side and the strategic commanders disabled. Individual soldiers still act. The gap is between team origins. Soldiers can move, go down or take cover. No cover or buildings were added to the lane.
 
 - **Front** and **Back** start the tested team facing toward or away from an opposing squad under Hold Fire. The initial direction can change during the five seconds.
 - **Exchange** lets both sides fire. **Hold** places the tested team under Hold Fire while the other side may shoot.
@@ -204,6 +263,8 @@ Both runs passed the existing limit of 24 infantry losses. The drop in damage to
 All 42 Hold cases recorded zero outgoing shots. All 84 trials with the opponent on Hold Fire recorded zero incoming shots. At 5 m, every team fired when facing away from a silent opponent. At 30 m, only the mortar crew did. At 145 m, the gunners, the gunner attached to the anti-armour team and the marksman fired at a silent opponent ahead. At 185 m only the marksman did.
 
 The [view check](../Assets/Scripts/Simulation/Combat.cs) allows close perception from behind. The especially fast response at 5 m and long silence with a rear contact at 30 m deserve a test with noise, shared sightings and a moving opponent. The gap between those conditions is much more informative than averaging their reaction times.
+
+**Compared with the earlier logic.** Four of 168 cases changed, all with both sides firing. The rifle section at 30 m and gunners at 5, 30 and 65 m saw different round counts or pinning. Every first-shot time, list of members who fired and final mobile count matched across versions. There is one engagement per row, so survival across repeated battles remains a separate question.
 
 ### Rifle section at first contact
 
@@ -217,7 +278,7 @@ All six held personal rifles. From 30 to 120 m every soldier fired when facing a
 | 5 m | Hold | — | — | 0 | 22 | 2, 4, 5 | 0/6 |
 | 30 m | Front | 200 | 1, 2, 3, 4, 5, 6 | 21 | 0 | — | 6/6 |
 | 30 m | Back | — | — | 0 | 0 | — | 6/6 |
-| 30 m | Exchange | 200 | 1, 2, 3, 4, 5, 6 | 26 | 31 | 1, 2, 3, 6 | 6/6 |
+| 30 m | Exchange | 200 | 1, 2, 3, 4, 5, 6 | 26 | 30 | 1, 2, 3, 5, 6 | 6/6 |
 | 30 m | Hold | — | — | 0 | 24 | — | 4/6 |
 | 65 m | Front | 350 | 1, 2, 3, 4, 5, 6 | 11 | 0 | — | 6/6 |
 | 65 m | Back | — | — | 0 | 0 | — | 6/6 |
@@ -244,15 +305,15 @@ Slots 1 and 4 carry the machine guns. At 145 m only those two fired. At 120 m al
 |---:|---|---:|---|---:|---:|---|---:|
 | 5 m | Front | 100 | 1, 2, 3, 4, 5 | 33 | 0 | — | 5/5 |
 | 5 m | Back | 150 | 1, 2, 3, 4, 5 | 39 | 0 | — | 5/5 |
-| 5 m | Exchange | 100 | 1, 2, 5 | 8 | 28 | 1, 2, 4, 5 | 0/5 |
+| 5 m | Exchange | 100 | 1, 2, 5 | 7 | 49 | 1, 2, 4, 5 | 0/5 |
 | 5 m | Hold | — | — | 0 | 24 | 2, 4 | 0/5 |
 | 30 m | Front | 200 | 1, 2, 3, 4, 5 | 35 | 0 | — | 5/5 |
 | 30 m | Back | — | — | 0 | 0 | — | 5/5 |
-| 30 m | Exchange | 200 | 1, 2, 3, 4, 5 | 42 | 14 | 3 | 5/5 |
+| 30 m | Exchange | 200 | 1, 2, 3, 4, 5 | 45 | 13 | 3 | 5/5 |
 | 30 m | Hold | — | — | 0 | 23 | — | 3/5 |
 | 65 m | Front | 350 | 1, 2, 3, 4, 5 | 12 | 0 | — | 5/5 |
 | 65 m | Back | — | — | 0 | 0 | — | 5/5 |
-| 65 m | Exchange | 350 | 1, 2, 3, 4, 5 | 14 | 22 | 1, 2, 3, 4, 5 | 5/5 |
+| 65 m | Exchange | 350 | 1, 2, 3, 4, 5 | 14 | 23 | 1, 2, 3, 4, 5 | 5/5 |
 | 65 m | Hold | — | — | 0 | 11 | — | 5/5 |
 | 120 m | Front | 350 | 1, 2, 3, 4, 5 | 9 | 0 | — | 5/5 |
 | 120 m | Back | — | — | 0 | 0 | — | 5/5 |
@@ -430,7 +491,7 @@ Gemini's highest priorities were the mismatch between planning distances and wea
 |---|---|---|
 | High | A squad runs through a street covered by a distant gun. | The early survey bug and the old proximity checks were real. Other distances govern how close soldiers prefer to stand, which is a different question from whether a shot is possible. |
 | High | A defender ducks and repeatedly loses aim. | Ducking resets the aim counter. How often this happens depends on pressure, the firing animation, a held target and the lookout cycle. A permanent penalty is unproven. |
-| High | A squad resumes its march and passes a second threat without taking cover. | The idle launcher now stays in shelter after recovery. A marching soldier still records one ordinary cover break per order. Pinning and a new order can intervene. The two-ambush case needs a separate trial. |
+| High | A squad passes a second threat without taking cover. | Movement now distinguishes a separate threat after a quiet advance from a continuing contact. See XST-004 for the distance and timing conditions. |
 | Medium | A moving soldier stops, fires early and starts walking again. | The minimum interval for a moving rifleman is three steady ticks. Target acquisition, readiness and weapon cooldown can delay that shot. |
 | Medium | A player can issue orders that a bot never uses. | The player has more direct actions. Automatic reactions and generic bot orders can still produce some similar outcomes. |
 | Medium | The same AI looks different in Holdout, Breakthrough and Conquest. | Different mode branches call different planning routines. Their relative success needs its own matchup tests. |
@@ -459,7 +520,7 @@ The [individual soldier](../Assets/Scripts/Simulation/Combat.cs) has a 90 m loca
 
 ### C-03 · Returning to danger
 
-[BreakAdvance and recovery](../Assets/Scripts/Simulation/People.cs#L1053-L1080) share an order marker across ordinary interruptions. A soldier may resume a long route after one cover break and fail to take another voluntary break on that order. Pinning, severe exhaustion and a new order can still change the outcome. The stationary launcher issue is separate. The recovery check in `5728a5b7` confirmed that an idle operator stays where they found shelter and a marching operator continues to the assigned destination.
+[BreakAdvance and recovery](../Assets/Scripts/Simulation/People.cs#L1055-L1085) preserve the march destination. A fresh attack after a lull can now trigger another search for cover. An idle launcher operator instead adopts the shelter reached after firing. Pinning and injury can still force an interruption.
 
 ### C-04 · Stopping to aim
 
@@ -1113,13 +1174,13 @@ Scans units `< 240` ticks stale for casualties (`Unable: 100`, `Injured: 90`, `D
 
 **Judgment**
 
-A truck can park outside danger while the empty squad waits where it is. Arrival at the assigned stop can keep the job alive indefinitely, even when the two remain outside transfer range. See XST-005.
+The old check treated a truck parked near its assigned stop as making progress even when it could never reach the squad. An empty squad now looks for a meeting point within transfer range. See [the handoff case](#xst-005--an-empty-squad-and-a-truck-waiting-apart).
 
-**Recommendation**
+**Limit**
 
-Compare a safe rendezvous against the current wait order, including cases where the only way to reach the truck crosses known danger.
+The commander checks the direct walk against terrain and known danger. A covered detour around a building may exist even when the squad waits.
 
-Test cited (`DecisionChecks.Delivery`, `DecisionChecks.AmbulanceArrival`, `DecisionChecks.ServiceRounds`, `DecisionChecks.StagedDelivery`) · [Commander.cs:707-939](../Assets/Scripts/Simulation/Commander.cs#L707-L939)
+[Delivery decisions](../Assets/Scripts/Simulation/Commander.cs#L774-L803) · [Meeting point](../Assets/Scripts/Simulation/Commander.cs#L924-L961)
 
 #### CMD-040 · Specialist Posting (`Cover` — Mortars, Batteries, Drones, Snipers, AT)
 
@@ -1949,17 +2010,17 @@ Test cited (`BehaviorChecks.FireOrders`, `BehaviorChecks.Contacts`, `BehaviorChe
 
 Non-launcher human scoring eligible targets.
 
-Base score = `distanceSquared * (p == Target ? 0.68 : 1) * priority * (1 + 0.09 * ((p.Key*7 + Key*3) % 5))`. `priority`: `Party >= 0` = `6`, `Medic` = `2`, normal = `1`. `Sniper` multiplies high-value targets (`Gunner`/`Spotter`/`Sniper`/`Guard`/`AntiArmor`) by `0.35`. `Guard`/`Gunner` multiplies moving exposed infantry by `0.45`. Deterministic hash factor (`1.00–1.36`) naturally spreads a 6-man squad's fire across an enemy squad instead of everyone overkilling slot 0.
+Start with squared distance. Multiply by 0.68 for the current contact. A stable factor from 1 to 1.36 helps spread squad fire across new contacts. It is skipped when responding to someone seen firing at this soldier. Evacuees receive a cost of 6 and medics a cost of 2. A marksman weights specialists at 0.35. Gunners weight exposed moving infantry at 0.45. A witnessed attacker gets the same 0.45 factor when a switch would not break a burst. Only one of these discounts applies. Lower scores win.
 
 **Judgment**
 
-Smart fire distribution without randomness, and role-appropriate priority weighting.
+A nearby silent target can still matter more than a distant attacker. Two attackers can be remembered independently because each stores the identity of its last witnessed target.
 
 **Recommendation**
 
-Preserve this behavior.
+Compare a single opener with continuing fire and a silent approach. Count target changes separately from actual shots.
 
-Test cited (`BehaviorChecks.Priorities`, `BalanceChecks.Targeting`) · [Combat.cs:1049-1086](../Assets/Scripts/Simulation/Combat.cs#L1049-L1086)
+[Target choice](../Assets/Scripts/Simulation/Combat.cs#L1051-L1096) · [FireDiscipline and ReturnFire](../Assets/Editor/BalanceChecks.cs#L168-L283)
 
 #### IND-009 · Target Persistence, Reaction Delay & Familiar Reacquisition (`Acquire`)
 
@@ -2143,17 +2204,17 @@ Test cited (`FieldChecks.InjuryCues`, `InfantryChecks.Injuries`) · [Combat.cs:1
 
 #### IND-020 · Marching Exposure Interruption (`exposedSince` → `SeekRefuge`)
 
-Walking (`Duty == Moving`, `!Team.Work`, `!HoldingStation`, `tick >= committedUntil`, `interruptedOrder != LastOrder`, `> 5 m` from `Goal`, `!Covering || tick < pressureUntil`). Exposed (`alert && !Sheltered`) for `3–6` ticks under direct fire (`pressureUntil`) or `12–20` ticks under sight-only alarm.
+Walking (`Duty == Moving`, `!Team.Work`, `!HoldingStation`, `tick >= committedUntil`, `> 5 m` from `Goal`, `!Covering || tick < pressureUntil`). Exposed (`alert && !Sheltered`) for `3–6` ticks under direct fire (`pressureUntil`) or `12–20` ticks under sight-only alarm.
 
 Calls `SeekRefuge(map, tick)` (searches `12 m` radius for unoccupied, directionally screened cover or trench floor via `Battlefield.Refuge`). If found: routes to refuge (`Duty = SeekingShelter`, `Stance = Crouch`), sets `interruptedOrder = LastOrder`. On arrival: rests `>= 94` ticks (`Duty = Resting`), then resumes `Goal` with `committedUntil = tick + 100..140`.
 
 **Judgment**
 
-The order identity limits repeated voluntary stops. A second contact during the same march may get a weaker reaction. Being pinned or receiving another order can change that result.
+An order used to permit just one ordinary cover break. A separate contact can now justify a second stop after real progress and a lull. Being pinned or wounded can force a stop sooner.
 
 **Recommendation**
 
-Replace one-shot `interruptedOrder == LastOrder` with a distance-and-time gate (e.g., store `interruptedAt` + `interruptedPos` and allow a new interruption once `tick >= committedUntil + 160` or moved `>= 25 m`).
+Keep repeated fire from one place distinct from a new contact. Test that all routes still reach their destination.
 
 Test cited (`ShelterChecks.Run`, `BehaviorChecks.CoverArrivals`) · [People.cs:1106-1108,1199-1210](../Assets/Scripts/Simulation/People.cs#L1199-L1210)
 
@@ -2697,37 +2758,37 @@ An idle launcher stayed in the trench after recovery and accepted an explicit or
 
 [BehaviorChecks](../Assets/Editor/BehaviorChecks.cs) · [People.cs](../Assets/Scripts/Simulation/People.cs#L1112-L1123)
 
-#### XST-004 · Single-Interrupt Exhaustion on Long Marches (`interruptedOrder` Collision)
+#### XST-004 · A second threat on the same march
 
-Soldier receives one long `Move` order (`LastOrder = N`) that crosses two separate threats (e.g., an armored car at 100 m and an MG ambush at 250 m).
+A marching rifleman crosses two exposed areas on one movement order.
 
-The first interruption records the current order. After a rest the same order can prevent another ordinary armour, exposure or strain break. Pinning, severe exhaustion and a new order can still intervene.
+After a first interruption, another voluntary break requires a quiet advance, a new source of fire or armour, at least 25 m of progress toward the goal, at least 25 m between danger positions and eight seconds beyond the movement commitment. The second stop requires reachable cover. A Run order does not take this extra voluntary break.
 
 **Judgment**
 
-Makes long-distance marches brittle and inconsistent — soldiers look smart at the first ambush and suicidal at the second.
+The source of danger is estimated by position. Nearby shooters can count as one threat. A moving enemy that reappears elsewhere after a lull can count as new. Wounds, pinning and fatigue have separate rules.
 
-**Recommendation**
+**Regression**
 
-Allow re-interruption after moving `>= 25 m` past the previous interrupt point AND `tick >= committedUntil + 160`.
+Compare a vehicle keeping pace, renewed fire from the same place, and a separate contact on the flank. Each should leave the original destination intact.
 
-Source inference · [People.cs:1055,1167,1195,1206,1214](../Assets/Scripts/Simulation/People.cs#L1195-L1215)
+[Movement rule](../Assets/Scripts/Simulation/People.cs#L1055-L1072) · [MultiAmbushInterrupt](../Assets/Editor/BehaviorChecks.cs#L4112-L4157)
 
 #### XST-005 · An empty squad and a truck waiting apart
 
-AI infantry squad hits `EmptyAmmo` while `Contested` (`UnderFire` or `Contact` nearby).
+A driver can stop 76 m from the recipient while supplies transfer only within 15 m. Previously the driver could report arrival indefinitely. Only a vehicle receiving supplies had a separate timer for a failed handoff.
 
-A truck can be sent to a standoff point while an empty section waits at its reported position. Within 10 m of the stop the driver counts as making progress. The separate 900-tick transfer timer applies only to vehicle recipients. For infantry the truck can therefore be parked too far away for delivery while the squad keeps waiting.
+An empty squad now waits until the driver stops. The commander checks four places around the truck and looks for a reachable direct walk that avoids reported threats. If danger clears while the squad is waiting, the driver can close the gap. A squad with armed escorts still fighting keeps its position. The last guard keeps its relief rules.
 
-**Judgment**
+**What ends the wait**
 
-This is an open risk from reading the code. A report of continuing danger can maintain the separation. A 900-tick recovery for infantry is not guaranteed.
+Once the truck parks, a smaller gap or more ammunition can extend the handoff. Without progress for 900 ticks (45 seconds), the commander can send the squad back for supplies. This is a decision to try another source. There is no promise of delivery if every route is blocked or the supply points are empty.
 
-**Recommendation**
+**Regression**
 
-Test with an empty section, a loaded parked truck and continuing contact beyond 900 ticks. Then clear the contact as a control. Before ordering movement, check that the squad can reach the truck safely and that it can leave its guard duty.
+The test checks the order issued to a dry squad, an intervening enemy, an expired report, an empty launcher with armed escorts and a handoff that stops making progress. It stages the reports, so it cannot measure how long the actual walk or transfer takes.
 
-Source inference · [Driver progress](../Assets/Scripts/Simulation/Commander.cs#L775-L799) · [Recipient orders](../Assets/Scripts/Simulation/Commander.cs#L2349-L2378)
+[Driver progress](../Assets/Scripts/Simulation/Commander.cs#L775-L799) · [Recipient orders](../Assets/Scripts/Simulation/Commander.cs#L2370-L2408) · [EmptySquadMeetsStandoffTruck](../Assets/Editor/DecisionChecks.cs#L2581-L2638)
 
 #### XST-006 · Manual orders surviving an AI takeover
 
@@ -2931,14 +2992,14 @@ Gemini read the following tests. Their presence establishes what the fixtures tr
 
 ### Twelve regression checks from the review
 
-The two completed checks below ran in the combined editor batch on `5728a5b7`. The remaining scenarios are proposals.
+Four checks have run. Launcher recovery and AI takeover passed on `5728a5b7`. The separate ambush and parked truck cases passed on `dcdfe1a7`. The other eight scenarios are proposals.
 
 1. **`BehaviorChecks`: `WindowAimSettle`** (covers `C-02` / `XST-001`)
    Compare uninterrupted contact, a brief duck and a duck of at least 12 ticks at the same window. Maintain pressure below pinning, keep the target fixed and log exposure, target identity, aim ticks and actual fire through two bursts.
 2. **Completed in `BehaviorChecks.TeamRoles` and `MovingFire`** (covers `C-03` / `IND-022` / `XST-003`)
    The idle launcher stayed in the trench and took a new return order. A marching launcher resumed the route and recovered after pinning.
-3. **`BehaviorChecks`: `MultiAmbushInterrupt`** (covers `C-03` / `IND-020` / `XST-004`)
-   March a squad 120 m past two separated sandbag-adjacent ambushes (at `30 m` and `90 m`) on a single `Move` order. Assert that after recovering from the first cover stop, the squad also reacts to the second ambush instead of walking straight through it until pinned.
+3. **Completed in `BehaviorChecks.MultiAmbushInterrupt`** (covers `C-03`, `IND-020` and `XST-004`)
+   On a 120 m march, continuous danger or a return to danger at the same place each caused one stop. A threat on a separate flank after a lull caused two. The soldier finished all three marches.
 4. **`BehaviorChecks`: `DistantOverwatchSprint`** (covers `XST-002`)
    Stage an enemy rifle squad at `90 m` in front of an advancing `Line` squad with `NextRound = int.MaxValue`. Assert that either `Overwatch` waits until `alarmUntil` OR the bounding half sets `Running == true` instead of walking at half squad speed.
 5. **`BehaviorChecks`: `LongRangeArmorAlert`** (covers `C-01` / `IND-021`)
@@ -2947,8 +3008,8 @@ The two completed checks below ran in the combined editor batch on `5728a5b7`. T
    Kill a thrower 2 ticks after `LaunchGrenade` (before `round.Release = Tick + 8`). Assert no grenade detonates `20 m` away at the original target.
 7. **`DecisionChecks`: `FlankReachAtRifleRange`** (covers `C-01` / `CMD-023` / `CMD-027`)
    Run `PlanFlank` and `SampleApproaches` against an objective on a flat/lightly covered map. Assert `firePost`, `flankWay`, and initial staging `approaches` respect the `125 m` rifle envelope instead of staging at `40–62 m` inside point-blank range.
-8. **`DecisionChecks`: `EmptySquadMeetsStandoffTruck`** (covers `XST-005`)
-   Keep contact fresh beyond 900 ticks with an empty rifle squad and a loaded truck outside transfer range. Record any meeting or recovery order and test removal of the threat separately.
+8. **Completed in `DecisionChecks.EmptySquadMeetsStandoffTruck`** (covers `XST-005`)
+   The commander sent the squad along the clear approach and waited on the blocked one. Closing the gap extended the meeting. A stalled delivery prompted a return for supplies. On the blocked route the driver approached after the danger report expired.
 9. **`DecisionChecks`: `EscalatedRetryCanFlank`** (covers `XST-010`)
    Trigger a 3- or 4-squad Conquest retry (`limit = 4`) where `Decide()` picks `Approach.Flank`. Assert `StartLeg()` actually executes a flank or `Decide()` excludes `Flank` cleanly.
 10. **Completed in `LanStateChecks.IndependentArmies`** (covers `XST-006`)
