@@ -8,7 +8,7 @@ namespace Siltline
     internal sealed class GroundSight
     {
         const int Cell=4, Tile=8, Span=Cell*Tile;
-        const int Traces=384, Visits=8192, CachedEyes=512;
+        const int Traces=384, Visits=8192, InitialObservers=512;
         const float Transition=.16f;
         static readonly int SightMap=Shader.PropertyToID("_SightMap"), SightState=Shader.PropertyToID("_SightState");
         static readonly float Standing=Profile.Roster[(int)Role.Line].Eye;
@@ -18,13 +18,17 @@ namespace Siltline
         readonly int columns;
         readonly ulong[] dirty,coverage;
         readonly byte[] light, repaint;
-        readonly Eye[] eyes=new Eye[CachedEyes];
-        readonly bool[] smoky=new bool[CachedEyes], marked=new bool[CachedEyes];
-        readonly int[] nearby=new int[CachedEyes];
+        struct ObserverSlot
+        {
+            internal Eye Eye;
+            internal long Version;
+            internal bool Smoky, Marked;
+        }
+        ObserverSlot[] observers=new ObserverSlot[InitialObservers];
+        readonly int[] nearby=new int[Visits/2];
         // A moving squad marks whole tiles, including ground still watched by a
         // stationary neighbour. Cache both clear and blocked rays in tile order.
         readonly (long eye,int tile,ulong tested,ulong seen)[] rays=new (long,int,ulong,ulong)[8192];
-        readonly long[] version=new long[CachedEyes];
         long sequence;
         internal int Verified { get; private set; } = -1;
 
@@ -32,9 +36,9 @@ namespace Siltline
         {
             Verified=on ? 0 : -1;
             if (on)
-                for (int i=0;i<Math.Min(count,eyes.Length);i++) Mark(Tiles(eyes[i]));
+                for (int i=0;i<count;i++) Mark(Tiles(observers[i].Eye));
         }
-        int count, overflow, pending, cursor, source, cell, active=-1;
+        int count, pending, cursor, source, cell, active=-1;
         int viewer,seat,tick=-1,revision;
         bool aerial,changed,enabled;
         float blend;
@@ -99,7 +103,7 @@ namespace Siltline
                 return game.OwnDesk.Units[drone.Id].Scouting ? new Eye(drone.DronePoint,VehicleLibrary.DroneRadius) : default;
             }
             var p=game.People[index-game.Drones.Count];
-            if (p.Team.Side!=viewer || p.Team.Isolated || !p.Mobile || p.Ducked || p.Inside && !p.WatchingPost)
+            if (p.Team.Isolated || !p.Mobile || p.Ducked || p.Inside && !p.WatchingPost)
                 return default;
             return new Eye(p,game.Ticks);
         }
@@ -141,18 +145,19 @@ namespace Siltline
             }
         }
 
-        void MarkSmoke(int now,int observers)
+        void MarkSmoke(int now)
         {
             foreach (var cloud in map.Smoke)
             {
                 var at=cloud.Center(now).Ground();
                 float radius=cloud.Radius(now);
-                for (int i=0;i<observers;i++)
+                for (int i=0;i<count;i++)
                 {
-                    ref readonly var eye=ref eyes[i];
-                    if (smoky[i] || eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius+radius)) continue;
-                    if (!marked[i]) Mark(Tiles(eye));
-                    smoky[i]=true;
+                    ref var slot=ref observers[i];
+                    ref readonly var eye=ref slot.Eye;
+                    if (slot.Smoky || eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius+radius)) continue;
+                    if (!slot.Marked) Mark(Tiles(eye));
+                    slot.Smoky=true;
                 }
             }
         }
@@ -168,30 +173,26 @@ namespace Siltline
                 // Keep a stable slot even when a lookout ducks or falls.
                 if (!aerial && i>=game.Drones.Count && game.People[i-game.Drones.Count].Team.Side!=viewer) continue;
                 var eye=Observer(game,i);
-                // Fall back to streamed slots beyond the cache, never omit an observer.
-                if (n==eyes.Length)
+                if (n==observers.Length) Array.Resize(ref observers,2*n);
+                ref var slot=ref observers[n];
+                bool moved=n>=count || !eye.Same(slot.Eye);
+                slot.Marked=moved || rebuild || slot.Smoky;
+                if (slot.Marked)
                 {
-                    overflow=i-n;
-                    n+=slots-i;
-                    break;
+                    slot.Version=++sequence;
+                    Mark(Tiles(eye),moved && n<count ? Tiles(slot.Eye) : default);
                 }
-                bool moved=n>=count || !eye.Same(eyes[n]);
-                marked[n]=moved || rebuild || smoky[n];
-                if (marked[n])
-                {
-                    version[n]=++sequence;
-                    Mark(Tiles(eye),moved && n<count ? Tiles(eyes[n]) : default);
-                }
-                smoky[n]=false;
-                eyes[n++]=eye;
+                slot.Smoky=false;
+                slot.Eye=eye;
+                ++n;
             }
-            if (n>eyes.Length || count>eyes.Length)
+            for (int i=n;i<count;i++)
             {
-                Array.Fill(dirty,ulong.MaxValue>>(64-columns));
-                pending=coverage.Length;
+                Mark(Tiles(observers[i].Eye));
+                observers[i]=default;
             }
-            else for (int i=n;i<count;i++) Mark(Tiles(eyes[i]));
-            if (!aerial && map.Smoke.Count!=0) MarkSmoke(game.Ticks,Math.Min(n,eyes.Length));
+            count=n;
+            if (!aerial && map.Smoke.Count!=0) MarkSmoke(game.Ticks);
 #if UNITY_EDITOR
             int queued=0;
             foreach (ulong row in dirty)
@@ -201,7 +202,6 @@ namespace Siltline
             // Retry an interrupted cell against changed bounds. In a crowd larger
             // than a whole slice keep advancing, with the tile already requeued.
             if (active>=0 && (dirty[active/columns] & (1UL<<(active%columns)))!=0 && source<Traces) source=0;
-            count=n;
             tick=game.Ticks;
         }
 
@@ -209,10 +209,10 @@ namespace Siltline
         {
             // A port can change without the observer moving. Smoke changes
             // continuously, and marks the eye again as the cloud leaves.
-            if (observer<0 || eye.room!=null || smoky[observer]) return eye.Sees(map,at,hidden);
+            if (eye.room!=null || observers[observer].Smoky) return eye.Sees(map,at,hidden);
             ref var entry=ref rays[(observer*197+active)&(rays.Length-1)];
-            if (entry.eye!=version[observer] || entry.tile!=active)
-                entry=(version[observer],active,0,0);
+            if (entry.eye!=observers[observer].Version || entry.tile!=active)
+                entry=(observers[observer].Version,active,0,0);
             ulong bit=1UL<<cell;
             if ((entry.tested & bit)==0)
             {
@@ -230,10 +230,13 @@ namespace Siltline
 
         // Resolve each cell before advancing. Only a cursor over unsuccessful
         // candidates can cross frames, never half a tile of stale positive hits.
-        void Scan(Skirmish game)
+        void Scan()
         {
             int visits=Visits,traces=Traces;
-            while (visits>CachedEyes && traces>0)
+            // Reserve at least half a full slice for cells even on very large rosters.
+            int cached=Math.Min(count,nearby.Length);
+            int reserve=Math.Max(InitialObservers,cached);
+            while (visits>reserve && traces>0)
             {
                 if (active<0)
                 {
@@ -249,11 +252,11 @@ namespace Siltline
                     source=cell=0;
                 }
                 int left=active%columns*Span, bottom=active/columns*Span;
-                int n=0, cached=Math.Min(count,eyes.Length);
+                int n=0;
                 visits-=cached;
                 for (int i=0;i<cached;i++)
                 {
-                    ref readonly var eye=ref eyes[i];
+                    ref readonly var eye=ref observers[i].Eye;
                     if (eye.Radius>0 && eye.At.x+eye.Radius>=left && eye.At.x-eye.Radius<left+Span &&
                         eye.At.y+eye.Radius>=bottom && eye.At.y-eye.Radius<bottom+Span) nearby[n++]=i;
                 }
@@ -268,10 +271,11 @@ namespace Siltline
                     {
                         --visits;
                         int i=source++;
-                        var eye=i<n ? eyes[nearby[i]] : Observer(game,overflow+cached+i-n);
+                        int observer=i<n ? nearby[i] : cached+i-n;
+                        ref readonly var eye=ref observers[observer].Eye;
                         if (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius)) continue;
                         if (!aerial) --traces;
-                        if (aerial || Visible(i<n ? nearby[i] : -1,in eye,at)) { seen=true; break; }
+                        if (aerial || Visible(observer,in eye,at)) { seen=true; break; }
                     }
                     if (!seen && source<limit) break;
                     ulong bit=1UL<<cell++;
@@ -294,6 +298,12 @@ namespace Siltline
             int x=tile%columns,z=tile/columns,stride=columns*Tile+2;
             int start=(z*Tile+1)*stride+x*Tile+1;
             ulong diff=coverage[tile]^next;
+            // Only the outermost cells can spill light onto a neighbouring tile.
+            const ulong left=0x0101010101010101UL, bottom=0xffUL;
+            int x0=x>0 && (diff&left)!=0 ? x-1 : x;
+            int x1=x+1<columns && (diff&(left<<7))!=0 ? x+1 : x;
+            int z0=z>0 && (diff&bottom)!=0 ? z-1 : z;
+            int z1=z+1<dirty.Length && (diff&(bottom<<56))!=0 ? z+1 : z;
             for (int k=0;diff!=0;k++,diff>>=1)
             {
                 if ((diff&1)==0) continue;
@@ -309,8 +319,8 @@ namespace Siltline
             }
             coverage[tile]=next;
             changed=true;
-            for (int row=Math.Max(0,z-1);row<=Math.Min(map.Height/Span-1,z+1);row++)
-            for (int col=Math.Max(0,x-1);col<=Math.Min(columns-1,x+1);col++)
+            for (int row=z0;row<=z1;row++)
+            for (int col=x0;col<=x1;col++)
                 repaint[row*columns+col]=2;
         }
 
@@ -323,11 +333,14 @@ namespace Siltline
                 if (repaint[i]==0) continue;
                 --repaint[i];
                 int left=i%columns*Tile, bottom=i/columns*Tile;
-                for (int k=0;k<Tile*Tile;k++)
+                for (int z=bottom;z<bottom+Tile;z++)
                 {
-                    int x=left+k%Tile,z=bottom+k/Tile,p=2*(z*width+x);
-                    pixels[p+1]=pixels[p];
-                    pixels[p]=(byte)((light[(z+1)*(width+2)+x+1]*255+8)/16);
+                    int p=2*(z*width+left), sourceRow=(z+1)*(width+2)+left+1;
+                    for (int x=0;x<Tile;x++,p+=2)
+                    {
+                        pixels[p+1]=pixels[p];
+                        pixels[p]=(byte)((light[sourceRow+x]*255+8)/16);
+                    }
                 }
             }
             changed=false;
@@ -350,8 +363,7 @@ namespace Siltline
                 pending=count=revision=0;
                 changed=false;
                 blend=1;
-                Array.Clear(eyes,0,eyes.Length);
-                Array.Clear(smoky,0,smoky.Length);
+                Array.Clear(observers,0,observers.Length);
                 Array.Clear(dirty,0,dirty.Length);
                 Array.Clear(coverage,0,coverage.Length);
                 Array.Clear(light,0,light.Length);
@@ -365,8 +377,9 @@ namespace Siltline
             if (enabled)
             {
                 if (tick!=game.Ticks || revision!=map.SightRevision) Refresh(game);
+                else if (Settled) return;
                 else hidden.BeginScan();
-                Scan(game);
+                Scan();
                 blend=Mathf.Min(1,blend+elapsed/Transition);
                 if (changed && blend>=1)
                 {

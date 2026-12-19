@@ -1,3 +1,4 @@
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -58,7 +59,7 @@ namespace Siltline
             Compile(typeof(Footing));
             Compile(typeof(FieldView));
             // The pose, step and casualty solvers are private nested types.
-            foreach (var type in typeof(FieldView).GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+            foreach (var type in typeof(FieldView).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
                 if (!type.ContainsGenericParameters) Compile(type);
             Compile(typeof(FieldAudio));
             Compile(typeof(FieldFoley));
@@ -71,22 +72,22 @@ namespace Siltline
 
         static void Compile(System.Type type)
         {
-            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
-                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
-            foreach (var method in type.GetMethods(flags))
-            {
-                if (method.ContainsGenericParameters || method.IsAbstract) continue;
-#if UNITY_EDITOR
-                // The full assembly scan also finds native entry points.
-                if (method.GetMethodBody() == null) continue;
-#endif
-                method.MethodHandle.GetFunctionPointer();
-            }
+            const BindingFlags flags = BindingFlags.DeclaredOnly |
+                BindingFlags.Public | BindingFlags.NonPublic |
+                BindingFlags.Static | BindingFlags.Instance;
+            foreach (var method in type.GetMethods(flags)) Prepare(method);
             // Motion samples do their work in the constructors.
-            foreach (var constructor in type.GetConstructors(flags))
-                if (constructor.GetMethodBody() != null)
-                    constructor.MethodHandle.GetFunctionPointer();
+            foreach (var constructor in type.GetConstructors(flags)) Prepare(constructor);
+        }
+
+        static void Prepare(MethodBase method)
+        {
+            // Filter native and runtime entry points without materialising each IL body.
+            const MethodImplAttributes skip=MethodImplAttributes.CodeTypeMask | MethodImplAttributes.ManagedMask |
+                MethodImplAttributes.InternalCall | MethodImplAttributes.ForwardRef;
+            if (method.IsAbstract || method.ContainsGenericParameters ||
+                (method.Attributes & MethodAttributes.PinvokeImpl)!=0 || (method.GetMethodImplementationFlags() & skip)!=0) return;
+            method.MethodHandle.GetFunctionPointer();
         }
 #endif
 

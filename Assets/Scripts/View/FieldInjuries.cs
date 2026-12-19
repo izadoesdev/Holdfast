@@ -9,12 +9,10 @@ namespace Siltline
         struct WoundTrace
         {
             public int Key, Tick, NextDrop, Soaked;
-            public bool Active, Landed, Detached, Head;
-            public Vector2 Last, Seat;
+            public bool Active, Detached, Head;
+            public Vector2 Last;
             public LostLimb Loss;
         }
-
-        internal SnowSurface Snow => land.Snow;
 
         void ObserveWound(Figure f,in Motion pose,bool draw)
         {
@@ -54,11 +52,12 @@ namespace Siltline
             if (pose.Indoors || pose.Shouldered || pose.Dead || game.Ticks<w.NextDrop ||
                 pose.Health!=Condition.Injured && !pose.BeingDragged) return;
             var delta=at-w.Last;
-            if (delta.sqrMagnitude<.045f) return;
+            float distanceSq=delta.sqrMagnitude;
+            if (distanceSq<.045f) return;
             w.Last=at;
             w.NextDrop=game.Ticks+(pose.BeingDragged ? 3 : 8+(w.Key&3));
             // No interpolated trail through a gap in observation.
-            if (delta.sqrMagnitude>9 || age>240 && !pose.BeingDragged) return;
+            if (distanceSq>9 || age>240 && !pose.BeingDragged) return;
             effects.Stain(at,delta.normalized,pose.BeingDragged ? .21f : .092f,.73f);
         }
 
@@ -75,61 +74,38 @@ namespace Siltline
         void BodyContact(Figure f)
         {
             ref var w=ref f.Wound;
-            if (f.Hit.Contact<.68f || f.Shouldered || !w.Active && land.Snow==null) return;
-            if (w.Landed && !f.Hit.Carried && w.Soaked>=5 && (w.Loss==LostLimb.None || w.Detached)) return;
+            if (!w.Active || f.Hit.Contact<.68f || f.Shouldered) return;
+            bool pieceDue=w.Loss!=LostLimb.None && !w.Detached;
+            if (!pieceDue && (w.Soaked>=5 || f.Hit.Carried)) return;
+            int soak=1+Mathf.Min(4,Mathf.FloorToInt(Mathf.Max(0,f.Hit.Age-.38f)*2));
+            bool poolDue=!f.Hit.Carried && w.Soaked<soak;
+            if (!pieceDue && !poolDue) return;
             var bones=f.Upper.Bones;
             var hips=bones[0].parent.position;
             if (hips.y-f.Fall.Surface.Floor(hips)>.41f*f.Stature) return;
             var chest=bones[1].position;
             var axis=(chest-hips).Ground().normalized;
             if (axis.sqrMagnitude<.5f) axis=(f.Bearing*Vector3.back).Ground().normalized;
-            bool first=!w.Landed;
-            float tick=game.Ticks+tickFraction;
-            if (land.Snow!=null && (first || (w.Seat-hips.Ground()).sqrMagnitude>.018f))
-            {
-                var at=Vector3.Lerp(hips,chest,.5f);
-                if (land.Snow.Stamp(SnowMark.Body,at.Ground(),axis,.55f*f.Stature,.98f*f.Stature) &&
-                    first && f.Hit.Age<.84f)
-                    effects.Powder(at.Ground().World(f.Fall.Surface.Floor(at)),axis.World(0),tick,.94f);
-                Press(bones[6],.19f);
-                Press(bones[10],.19f);
-                Press(f.Left.knee,.22f);
-                Press(f.Right.knee,.22f);
-                w.Seat=hips.Ground();
-            }
-            w.Landed=true;
-            if (!w.Active) return;
-            if (w.Loss!=LostLimb.None && !w.Detached && f.Fall.DetachedContact(out var piece))
+            if (pieceDue && f.Fall.DetachedContact(out var piece))
             {
                 w.Detached=true;
-                land.Snow?.Stamp(SnowMark.Body,piece.Ground(),axis,.24f,.47f);
                 effects.Stain(piece.Ground(),axis,.36f,.96f);
             }
-            if (f.Hit.Carried) return;
-            int soak=1+Mathf.Min(4,Mathf.FloorToInt(Mathf.Max(0,f.Hit.Age-.38f)*2));
-            if (w.Soaked>=soak) return;
+            if (!poolDue) return;
             w.Soaked=soak;
             var wound=w.Loss switch {
-                LostLimb.LeftArm=>bones[6], LostLimb.RightArm=>bones[10],
-                LostLimb.LeftLeg=>f.Left.knee, LostLimb.RightLeg=>f.Right.knee,
-                _=>bones[w.Head ? 3 : 1]
+                LostLimb.LeftArm=>bones[6].position, LostLimb.RightArm=>bones[10].position,
+                LostLimb.LeftLeg=>f.Left.knee.position, LostLimb.RightLeg=>f.Right.knee.position,
+                _=>w.Head ? bones[3].position : chest
             };
             float size=(w.Loss!=LostLimb.None ? 1.09f : f.Hit.Dead ? .86f : .61f)*f.Stature;
-            var origin=wound.position.Ground();
+            var origin=wound.Ground();
             effects.Stain(origin,axis,size*(.35f+.093f*soak),.96f);
-            // Pressure from the body spreads the pool out at one side. A
-            // slope draws a smaller runnel downhill as the snow saturates.
-            var slope=f.Fall.Surface.Normal(wound.position,.23f).Ground();
+            if (soak==1) return;
+            // Pressure spreads the pool to one side and downhill.
+            var slope=f.Fall.Surface.Normal(wound,.23f).Ground();
             var drift=Vector2.Perpendicular(axis)*(.22f*(f.Phase-.5f))+slope*.84f;
-            if (soak>1) effects.Stain(origin+size*(axis*(.074f*soak)+drift),axis,
-                size*(.12f+.066f*soak),.76f);
-
-            void Press(Transform joint,float width)
-            {
-                var p=joint.position;
-                if (p.y-f.Fall.Surface.Floor(p)<.21f*f.Stature)
-                    land.Snow.Stamp(SnowMark.Body,p.Ground(),axis,width,.34f,.72f);
-            }
+            effects.Stain(origin+size*(axis*(.074f*soak)+drift),axis,size*(.12f+.066f*soak),.76f);
         }
     }
 
@@ -151,8 +127,7 @@ namespace Siltline
 
         internal void Stain(Vector2 at,Vector2 axis,float width,float wet)
         {
-            if (snow?.Stamp(SnowMark.Blood,at,axis,width,width*1.28f,wet)==true) return;
-            if (!map.Size.Inside(at,1) || map.Sheltered(at) || map.Shore(at)<.12f && !map.Bridge(at)) return;
+            if (!map.Size.Inside(at,1) || map.Sheltered(at)) return;
             var p=at.World(map.Elevation(at)+.026f);
             var forward=axis.World(0);
             var side=Vector3.Cross(Vector3.up,forward);
