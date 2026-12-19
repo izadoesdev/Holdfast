@@ -187,7 +187,8 @@ namespace Siltline
         // Follow a player's actual destination before suggesting an unclaimed town.
         // Only public capture state and friendly order receipts are visible here.
         internal bool Claiming(Town town) =>
-            Lesson==Step.Capture && town.Claimant==play.Game.Viewer && !town.Receding && !town.Contested;
+            Lesson==Step.Capture && !town.Contested && play.View.Observe(town).Claim is { Receding:false } claim &&
+            claim.Claimant==play.Game.Viewer;
 
         internal (int index,Group moving) Flag()
         {
@@ -201,7 +202,7 @@ namespace Siltline
                 if (town.Owner==game.Viewer) continue;
                 if (Lesson==Step.Capture)
                 {
-                    if (Claiming(town) || town.Held(game.Viewer)>0) return (i,null);
+                    if (Claiming(town) || play.View.Observe(town).Held(game.Viewer)>0) return (i,null);
                     if (moving!=null) continue;
                     foreach (var unit in game.OwnDesk.Units)
                         if (unit.Stats.Human && game.CanOrder(unit) && unit.Order==Intent.Move &&

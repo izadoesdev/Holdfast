@@ -619,7 +619,7 @@ namespace Siltline
                 Check(hud.OpenPanel==panel && hud.Pinned==MapLayer.Field && hud.TerritoryOpacity>0 &&
                     hud.GroundOpacity==hud.TerritoryOpacity && !field.View.RevealEnemies,
                     "wide terrain and map control disagree in "+name);
-                bool friendly=false,enemy=false;
+                bool friendly=false,hidden=false;
                 for (int i=0;i<game.Towns.Count;i++)
                 {
                     var flag=game.Towns[i];
@@ -628,11 +628,15 @@ namespace Siltline
                     for (int b=0;b<Town.BlockCount;b++)
                     {
                         var block=flag.Block(b);
-                        friendly|=block.Scoring==game.Viewer && hud.ZoneAt(flag.BlockCenter(b))==1;
-                        enemy|=block.Scoring==-game.Viewer && hud.ZoneAt(flag.BlockCenter(b))==2;
+                        var shown=field.View.Observe(flag).Block(b);
+                        var zone=hud.ZoneAt(flag.BlockCenter(b));
+                        friendly|=shown?.Scoring==game.Viewer && zone==1;
+                        if (block.Scoring!=-game.Viewer || shown!=null) continue;
+                        Check(zone==0,"unseen street painted in "+name+" / "+flag.BlockName(b));
+                        hidden=true;
                     }
                 }
-                Check(friendly && enemy,"missing occupied territory in "+name);
+                Check(friendly && hidden,"missing observed or hidden street in "+name);
                 PlayerCheck.Save(lens,target,name);
             }
 
@@ -657,6 +661,23 @@ namespace Siltline
                 if (target!=desktop) yield return Tap(Key.Escape);
                 else
                 {
+                    // Same paused tick. Reveal the rival's block, then lose it before the next survey.
+                    field.View.RevealEnemies=true;
+                    yield return null;
+                    yield return null;
+                    Town rival=null;
+                    int slot=-1;
+                    foreach (var flag in game.Towns)
+                        for (int b=0;b<Town.BlockCount;b++)
+                            if (field.View.Observe(flag).Block(b)?.Scoring==-game.Viewer) { rival=flag; slot=b; }
+                    Check(rival!=null && hud.ZoneAt(rival.BlockCenter(slot))==2,"missing street with fog disabled");
+                    PlayerCheck.Save(lens,target,"TownRevealed");
+                    field.View.RevealEnemies=false;
+                    yield return null;
+                    yield return null;
+                    Check(field.View.Observe(rival).Block(slot)==null && hud.ZoneAt(rival.BlockCenter(slot))==0,
+                        "rival street persisted after losing observation");
+                    PlayerCheck.Save(lens,target,"TownFogRestored");
                     var market=hud.ControlCenter(Action.Map);
                     yield return PlayerCheck.ZoomStreet(field,mouse,market);
                     Check(hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(market),center)<1,"Control drifted off Salt Market");

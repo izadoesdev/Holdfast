@@ -201,13 +201,13 @@ namespace Siltline
             bool reset=Game.Ticks<lastControlTick || control.viewer!=Game.Viewer || control.seat!=play.Lan.LocalSeat;
             lastControlTick=Game.Ticks;
             bool switched=reset || control.revealed!=revealed || control.observer!=observer;
-            // Public claims can change immediately before the player pauses.
+            // Dropping sight clears both ends of the fade, even while paused.
             long flags=0;
             for (int i=0;i<Game.CaptureTowns;i++)
                 for (int j=0;j<Town.BlockCount;j++)
                 {
-                    var block=Game.Towns[i].Block(j);
-                    flags=flags*4+(block.Contested ? 3 : Game.Relative(block.Owner)+1);
+                    var block=play.View.Observe(Game.Towns[i]).Block(j);
+                    flags=flags*4+(block==null ? 1 : block.Contested ? 3 : Game.Relative(block.Owner)+1);
                 }
             bool flagsChanged=control.flags!=flags;
             if (!switched && !flagsChanged && Game.Ticks-control.tick<(play.Paused ? 1 : SurveyTicks)) return;
@@ -232,8 +232,8 @@ namespace Siltline
                 for (int i=0;i<publicFlags.Count;i++)
                 {
                     var flag=publicFlags[i];
-                    var block=Game.Towns[flag.Order/Town.BlockCount].Block(flag.Order%Town.BlockCount);
-                    publicFlags[i]=flag.For(block.Owner,block.Contested,Game.Viewer);
+                    var block=play.View.Observe(Game.Towns[flag.Order/Town.BlockCount]).Block(flag.Order%Town.BlockCount);
+                    publicFlags[i]=flag.For(block?.Owner ?? 0,block?.Contested==true,Game.Viewer);
                 }
             bool changed=active.Apply(fronts,FrontBlend(Game.Ticks),switched,publicFlags,flagsChanged);
             frontStart=switched ? Game.Ticks-SurveyTicks : Game.Ticks;
@@ -351,7 +351,7 @@ namespace Siltline
                 if (hot || hover==(Action.TownLabel,i)) Paint(row,fieldHover);
                 TownDiamond(i,new Vector2(row.x+12,row.center.y),11);
                 Text(town.Name,row.x+30,row.center.y,16,white,Type.Heavy,max:122);
-                if (Game.Rules.Towns && town.Owner==0 && !town.Contested && !town.Empty && town.Claimant==0)
+                if (Game.Rules.Towns && town.Owner==0 && !town.Contested && play.View.Observe(town).Claim==null)
                     TownProgress(town,row.xMax-90,row.center.y-3,84,6);
                 else
                 {

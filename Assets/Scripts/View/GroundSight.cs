@@ -162,6 +162,35 @@ namespace Siltline
             }
         }
 
+        int streets;
+        internal int Observed(Town town,int side,bool air) =>
+            !enabled || side!=viewer || air!=aerial ? 0 :
+            (streets>>(town.Index*Town.BlockCount)) & Town.AllBlocks;
+
+        // A fading ground tile is not evidence. Resolve the four posts against live eyes.
+        void SurveyStreets(Skirmish game)
+        {
+            streets=0;
+            for (int t=0;t<game.CaptureTowns;t++)
+            {
+                var town=game.Towns[t];
+                int seen=0;
+                for (int i=0;i<count && seen!=Town.AllBlocks;i++)
+                {
+                    ref readonly var eye=ref observers[i].Eye;
+                    if (eye.Radius<=0 || !Look.InReach((town.Center-eye.At).sqrMagnitude,eye.Radius+Town.SearchRadius)) continue;
+                    for (int j=0;j<Town.BlockCount;j++)
+                    {
+                        if ((seen & (1<<j))!=0) continue;
+                        var post=town.BlockCenter(j);
+                        if (Look.InReach((post-eye.At).sqrMagnitude,eye.Radius) && (aerial || eye.Sees(map,post,hidden)))
+                            seen|=1<<j;
+                    }
+                }
+                streets|=seen<<(town.Index*Town.BlockCount);
+            }
+        }
+
         void Refresh(Skirmish game)
         {
             bool rebuild=hidden.Refresh(game.Armies,viewer) || revision!=map.SightRevision;
@@ -192,6 +221,7 @@ namespace Siltline
                 observers[i]=default;
             }
             count=n;
+            SurveyStreets(game);
             if (!aerial && map.Smoke.Count!=0) MarkSmoke(game.Ticks);
 #if UNITY_EDITOR
             int queued=0;

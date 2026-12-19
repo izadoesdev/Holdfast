@@ -2483,7 +2483,7 @@ namespace Siltline
         {
             int count=Game.Armies.Count;
             System.Span<int> rates=stackalloc int[count];
-            Game.TownForecast(rates);
+            Game.TownForecast(rates,play.View.RevealEnemies);
             float wing=(score.width-80)*.5f;
             for (int i=0;i<count;i++)
             {

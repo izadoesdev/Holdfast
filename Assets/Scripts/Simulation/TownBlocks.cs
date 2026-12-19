@@ -5,7 +5,35 @@ namespace Siltline
 {
     public sealed partial class Town
     {
-        internal const int BlockCount=4;
+        internal const int BlockCount=4, AllBlocks=(1<<BlockCount)-1;
+
+        internal readonly struct Observation
+        {
+            readonly Town town;
+            internal readonly int Seen;
+            internal Observation(Town town,int seen) { this.town=town; Seen=seen; }
+            internal BlockState Block(int i) => (Seen & (1<<i))!=0 ? town.Block(i) : null;
+            internal int Required(int side) => town.RequiredBlocks(side,seen:Seen);
+            internal int Held(int side) => town.Held(side,Seen);
+            internal bool Empty => Seen==AllBlocks && town.Empty;
+
+            internal BlockState Claim
+            {
+                get
+                {
+                    if (Seen==AllBlocks) return town.phase;
+                    BlockState best=null;
+                    for (int i=0;i<BlockCount;i++)
+                    {
+                        var b=Block(i);
+                        if (b==null || b.Claimant==0) continue;
+                        if (best==null || Mathf.Abs(b.Claim)>Mathf.Abs(best.Claim)) best=b;
+                    }
+                    return best;
+                }
+            }
+        }
+
         readonly Vector2[][] blocks=new Vector2[BlockCount][];
         readonly (Vector2 low,Vector2 high)[] bounds=new (Vector2,Vector2)[BlockCount];
         readonly (int first,int last)[] lots=new (int,int)[BlockCount];
@@ -110,7 +138,7 @@ namespace Siltline
 
         // A click on the town name spreads a selection. Clicking the ground
         // still gives the player an exact destination.
-        internal int Approach(Group group,int reserved,bool gate)
+        internal int Approach(Group group,int reserved,bool gate,int seen=AllBlocks)
         {
             float best=float.PositiveInfinity;
             int index=0;
@@ -119,7 +147,7 @@ namespace Siltline
                 if (gate && i is not (1 or 2)) continue;
                 var b=Block(i);
                 // Relieve an exposed post before opening another street.
-                int priority=(reserved & (1<<i))!=0 ? 4 :
+                int priority=(reserved & (1<<i))!=0 ? 4 : (seen & (1<<i))==0 ? 0 :
                     b.Owner==group.Side && (b.Empty || b.Contested || b.Claimant!=0) ? -1 :
                     b.Owner==group.Side ? 3 :
                     b.Claimant==group.Side && !b.Contested ? 2 :

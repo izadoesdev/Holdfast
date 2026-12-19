@@ -18,6 +18,7 @@ namespace Siltline.Editor
             Require(game.Map.Width==FieldSize.Standard.Width && game.Map.Height==FieldSize.Standard.Height && layout.Id==Siltline.District.RedSalt &&
                 !game.Company.OpenCountry && !game.Rival.OpenCountry,"wrong desert survey or opening services");
             Opening(game);
+            StreetReports(game);
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3)));
             Opening(new Skirmish(layout,new MatchRules(BattleMode.TownControl,teamCount:4)));
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Holdout,alderFaction:Faction.FreeTowns)));
@@ -35,6 +36,25 @@ namespace Siltline.Editor
                 Require(link!=0,$"missing opening traffic at {at}");
             }
             return routes;
+        }
+
+        static void StreetReports(Skirmish game)
+        {
+            var flag=new Town(game.Map,0);
+            var group=game.Groups[0];
+            int near=flag.Approach(group,0,false),far=(near+2)%Town.BlockCount;
+            var partial=new Town.Observation(flag,1<<far);
+            var attack=new Town.Presence();
+            attack.Add(-group.Side,flag.Block(near),true);
+            flag.Block(near).Advance(attack);
+            Require(partial.Block(near)==null && partial.Claim==null &&
+                new Town.Observation(flag,1<<near).Claim==flag.Block(near),"a hidden capture changed the reported street");
+            for (int tick=1;tick<=Town.Seconds;tick++) flag.Block(near).Advance(attack);
+            Require(flag.Block(near).Owner==-group.Side && partial.Held(-group.Side)==0 &&
+                flag.Approach(group,0,false,partial.Seen)==near && flag.Approach(group,0,false)!=near,
+                "town order or street count disclosed an unseen occupation");
+            Require(partial.Block(far)==flag.Block(far) && flag.Approach(group,1<<near,false,partial.Seen)!=near,
+                "fog removed a known street or a friendly reservation");
         }
 
         internal static string City(Vale layout)

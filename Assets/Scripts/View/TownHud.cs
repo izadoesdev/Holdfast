@@ -22,16 +22,18 @@ namespace Siltline
         string TownState(Town town,bool brief=false)
         {
             if (town.Contested) return brief ? "!" : "Contested";
-            if (town.Empty) return Phrase(brief ? "{0}s" : "Empty {0}s",Town.Grace-town.VacantSeconds+1);
-            if (town.Claimant==0)
+            var intel=play.View.Observe(town);
+            if (intel.Empty) return Phrase(brief ? "{0}s" : "Empty {0}s",Town.Grace-town.VacantSeconds+1);
+            var claim=intel.Claim;
+            if (claim==null)
                 return brief && (Game.Rules.TeamCount==2 || town.Owner==0) ? null : OwnerName(town.Owner);
-            if (brief) return Phrase("{0}s",town.PhaseLeft);
-            if (town.Receding)
-                return Phrase(town.Scoring!=0 ? "Recovery {0}s" : "Fading {0}s",town.PhaseLeft);
-            if (town.Owner!=0)
-                return Phrase(town.Owner==Game.Viewer ? "Losing block · {0}s" : "Clearing block · {0}s",town.PhaseLeft);
-            return town.Claimant==Game.Viewer ? Phrase("Taking block · {0}s",town.PhaseLeft) :
-                Join(OwnerName(town.Claimant),Phrase(" · {0}s",town.PhaseLeft));
+            if (brief) return Phrase("{0}s",claim.PhaseLeft);
+            if (claim.Receding)
+                return Phrase(claim.Scoring!=0 ? "Recovery {0}s" : "Fading {0}s",claim.PhaseLeft);
+            if (claim.Owner!=0)
+                return Phrase(claim.Owner==Game.Viewer ? "Losing block · {0}s" : "Clearing block · {0}s",claim.PhaseLeft);
+            return claim.Claimant==Game.Viewer ? Phrase("Taking block · {0}s",claim.PhaseLeft) :
+                Join(OwnerName(claim.Claimant),Phrase(" · {0}s",claim.PhaseLeft));
         }
 
         string TownStatus(Town town)
@@ -39,24 +41,31 @@ namespace Siltline
             if (Game.Rules.Mode==BattleMode.Holdout) return Phrase("{0} of 2 home",Game.Evacuated);
             if (Game.IsGate(town)) return Phrase("{0} of 2 across",Mathf.Min(Game.AcrossGate,2));
             if (Game.Rules.Mode==BattleMode.Breakthrough && town.RouteHeld) return "Route open";
-            if (town.Contested || town.Empty || town.Claimant!=0) return TownState(town);
+            var intel=play.View.Observe(town);
+            if (town.Contested || intel.Empty || intel.Claim!=null) return TownState(town);
+            if (intel.Seen!=Town.AllBlocks)
+            {
+                int unseen=0;
+                for (int i=0;i<Town.BlockCount;i++) if (intel.Block(i)==null) ++unseen;
+                return Join(OwnerName(town.Owner),Phrase(" · {0} unseen",unseen));
+            }
             if (town.Owner!=0)
             {
                 int count=0;
                 for (int i=0;i<Town.BlockCount;i++)
-                    if (town.Block(i).Owner==town.Owner) ++count;
+                    if (intel.Block(i).Owner==town.Owner) ++count;
                 return Join(OwnerName(town.Owner)," · ",count==1 ? "1 block" : Phrase("{0} blocks",count));
             }
             int holder=0;
             for (int i=0;i<Town.BlockCount;i++)
             {
-                int side=town.Block(i).Owner;
+                int side=intel.Block(i).Owner;
                 if (side==0) continue;
                 if (holder!=0 && holder!=side) return "Split";
                 holder=side;
             }
             if (!Game.Rules.Towns) return holder==0 ? "Unclaimed" : Join(OwnerName(holder)," · 1 block");
-            if (holder==0) return town.RequiredBlocks(Game.Viewer)==1 ? "Take 1 block" : "Take 2 blocks";
+            if (holder==0) return play.View.Observe(town).Required(Game.Viewer)==1 ? "Take 1 block" : "Take 2 blocks";
             return holder==Game.Viewer ? "1 of 2 held" : Join(OwnerName(holder)," · 1 block");
         }
 
@@ -77,7 +86,7 @@ namespace Siltline
                 _ when play.VehiclesOnly=>"Dismount infantry to take blocks.",
                 _ when play.First is Group first && first.Stats.Human && !Profile.Indirect(first.Role)=>
                     "Right-click to spread squads. Alt + right-click for outer streets.",
-                _ when town.RequiredBlocks(Game.Viewer)==1=>"Friendly territory. Hold 1 block for +1/s.",
+                _ when play.View.Observe(town).Required(Game.Viewer)==1=>"Friendly territory. Hold 1 block for +1/s.",
                 _=>"Right-click to spread squads. Lead with 2 blocks for +1/s."
             };
             return Join(Join(town.Name,"  /  ",TownStatus(town)),"  /  ",tip);
@@ -94,12 +103,10 @@ namespace Siltline
             if (Game.OwnScore==0 && Game.FoeScore==0)
                 return "1 block inside your lines, 2 elsewhere";
             for (int i=0;i<Game.Towns.Count;i++)
-                if (Game.Towns[i].Empty)
+                if (play.View.Observe(Game.Towns[i]).Empty)
                     return "Empty blocks lose control";
             return "Scoring paused";
         }
-
-        Color32 ClaimTint(Town town) => OwnerTint(town.Scoring!=0 || town.Claimant==0 ? town.Owner : town.Claimant);
 
         Color32 BlockTint(Town.BlockState b) => b.Contested ? amber : OwnerTint(b.Owner);
 
@@ -109,8 +116,13 @@ namespace Siltline
             float step=width/Town.BlockCount;
             for (int i=0;i<Town.BlockCount;i++)
             {
-                var b=town.Block(i);
+                var b=play.View.Observe(town).Block(i);
                 float left=x+i*step;
+                if (b==null)
+                {
+                    Block(left+step*.25f,y,step*.5f,1,quiet);
+                    continue;
+                }
                 Block(left,y,step-1,height,b.Owner==0 && !b.Contested ? steel : BlockTint(b));
                 if (b.Claimant!=0)
                     Block(left,y,(step-1)*Mathf.Abs(b.Claim)/Town.Seconds,height,OwnerTint(b.Claimant));
@@ -163,7 +175,7 @@ namespace Siltline
             float wing=teams>2 ? 0 : 75;
             var r=new Rect(cx-215,8,430,teams>2 ? 74 : 54);
             System.Span<int> rates=stackalloc int[teams];
-            var (winner,seconds)=Game.TownForecast(rates);
+            var (winner,seconds)=Game.TownForecast(rates,play.View.RevealEnemies);
             var surface=ink;
             Shade(r,slate,surface,vertical:true);
 
@@ -200,8 +212,11 @@ namespace Siltline
                 float shift=label==null ? 0 : (Length(label,13,Type.Heavy)+3)*.5f;
                 TownDiamond(i,new Vector2(cell.center.x-shift,r.y+18),13);
                 if (label!=null)
-                    Text(label,cell.center.x+15,r.y+18,13,town.Contested || town.Empty ? amber : ClaimTint(town),
-                        Type.Heavy,Align.Center);
+                {
+                    var intel=play.View.Observe(town);
+                    var tint=town.Contested || intel.Empty ? amber : OwnerTint(intel.Claim?.Claimant ?? town.Owner);
+                    Text(label,cell.center.x+15,r.y+18,13,tint,Type.Heavy,Align.Center);
+                }
                 Text(town.Name,cell.center.x,r.y+40,13,hot?amber:paper,Type.Heavy,Align.Center,max:width-4);
                 TownProgress(town,cell.x+4,r.yMax-5,width-8,3);
             }
@@ -259,7 +274,8 @@ namespace Siltline
                 var pin=new Rect(p.x-13,p.y-13,26,26);
                 bool clear=bounds.Contains(pin.min) && bounds.Contains(pin.max) && Clear(pin);
                 string title=clear ? town.Name : Join(columns[i],"  ",town.Name);
-                string status=!Game.Rules.Towns || town.Contested || town.Empty || town.Claimant!=0 ||
+                var intel=play.View.Observe(town);
+                string status=!Game.Rules.Towns || town.Contested || intel.Empty || intel.Claim!=null ||
                     town.Owner==0 ? TownStatus(town) : null;
                 if (status==null) title=Join(title," · ",OwnerName(town.Owner));
                 var tint=TownTint(town);
@@ -272,8 +288,8 @@ namespace Siltline
 
         string BlockCaption(Town town,int i)
         {
-            var b=town.Block(i);
-            string state=Game.IsGate(town) ? "Cross here" : b.Contested ? "Contested" :
+            var b=play.View.Observe(town).Block(i);
+            string state=Game.IsGate(town) ? "Cross here" : b==null ? "Unobserved" : b.Contested ? "Contested" :
                 b.Receding ? Phrase("Fading · {0}s",b.PhaseLeft) :
                 b.Claimant==Game.Viewer ? Phrase(b.Owner==0 ? "Taking · {0}s" : "Clearing · {0}s",b.PhaseLeft) :
                 b.Claimant!=0 ? Join(OwnerName(b.Claimant),Phrase(" · {0}s",b.PhaseLeft)) :
@@ -293,9 +309,9 @@ namespace Siltline
             for (int i=0;i<Town.BlockCount;i++)
             {
                 if (gate && i is not (1 or 2)) continue;
-                var b=town.Block(i);
+                var b=play.View.Observe(town).Block(i);
                 var points=town.Outline(i);
-                var tint=gate || pickup ? amber : BlockTint(b);
+                var tint=gate || pickup ? amber : b==null ? quiet : BlockTint(b);
                 var stroke=i==inspected ? focusGold : Fade(tint,map ? .78f : .67f);
                 float thickness=i==inspected ? 2 : map ? 1 : 1.5f;
                 // Pickup spans all of Wells, so omit its internal street edges.
@@ -318,13 +334,13 @@ namespace Siltline
                         Dot(edge,4,ink);
                     }
                 }
-                if (!captions || map && !gate && !b.Contested && b.Claimant==0 && !b.Empty && b.GraceUsed==0) continue;
+                if (!captions || map && !gate && (b==null || !b.Contested && b.Claimant==0 && !b.Empty && b.GraceUsed==0)) continue;
                 var p=SupportScreen(town.BlockCenter(i),map);
                 string caption=BlockCaption(town,i);
                 float width=Length(caption,13,Type.Heavy)+18;
                 var box=new Rect(p.x-width*.5f,p.y-36,width,22);
                 if (!bounds.Contains(box.min) || !bounds.Contains(box.max) || !Clear(box)) continue;
-                Tag(caption,box.center,b.Claimant!=0 && !b.Contested ? OwnerTint(b.Claimant) : tint,13);
+                Tag(caption,box.center,b!=null && b.Claimant!=0 && !b.Contested ? OwnerTint(b.Claimant) : tint,13);
                 reserved.Add(box);
             }
         }

@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    // Public flags never expose headcounts or who is standing guard.
+    // The flag and score are public. Street control requires a current observation.
     public sealed partial class Town
     {
         // Broad-phase search bound only. BlockAt defines the playable territory.
@@ -32,6 +32,7 @@ namespace Siltline
         internal static string RouteNames(Vale layout) => layout.Id==Siltline.District.Foundry ?
             "North Park, Union Square or Rail Yard" : "Quarry, Salt Market or Kilns";
 
+        internal readonly int Index;
         public readonly string Name;
         public readonly Vector2 Center;
         readonly BlockState[] control=new BlockState[BlockCount];
@@ -63,12 +64,12 @@ namespace Siltline
             }
         }
 
-        internal int Held(int side)
+        internal int Held(int side,int seen=AllBlocks)
         {
             if (side==0) return 0;
             int count=0;
-            foreach (var block in control)
-                if (block.Scoring==side) ++count;
+            for (int i=0;i<BlockCount;i++)
+                if ((seen & (1<<i))!=0 && control[i].Scoring==side) ++count;
             return count;
         }
 
@@ -81,12 +82,14 @@ namespace Siltline
                 if (Surrounded(armies[i])) FriendlyGround|=1<<i;
         }
 
-        // Public fighting in any block overrides even an unbroken friendly perimeter.
-        internal int RequiredBlocks(int side,int forecast=-1)
+        // Scoring always uses all blocks. An order preview only knows the observed streets.
+        internal int RequiredBlocks(int side,int forecast=-1,int seen=AllBlocks)
         {
             if (side==0 || (FriendlyGround & (1<<MatchRules.IndexOf(side)))==0) return FrontBlocks;
-            foreach (var b in control)
+            for (int i=0;i<BlockCount;i++)
             {
+                if ((seen & (1<<i))==0) continue;
+                var b=control[i];
                 if (b.Contested || b.Claimant!=0 && b.Claimant!=side && !b.Receding) return FrontBlocks;
                 if (b.Owner==0 || b.Owner==side) continue;
                 if (forecast>=0 && b.VacantSeconds>0 && b.VacantSeconds+forecast>=Grace) continue;
@@ -144,7 +147,7 @@ namespace Siltline
         }
 
         internal static (int winner,int seconds) Forecast(
-            IReadOnlyList<Town> flags,int goal,ReadOnlySpan<int> scores,Span<int> income)
+            IReadOnlyList<Town> flags,int goal,ReadOnlySpan<int> scores,Span<int> income,bool projectExpiry=true)
         {
             Span<int> points=stackalloc int[scores.Length], rates=stackalloc int[scores.Length];
             scores.CopyTo(points);
@@ -156,7 +159,8 @@ namespace Siltline
                 bool paying=false;
                 for (int i=0;i<flags.Count;i++)
                 {
-                    int side=flags[i].ProjectedIncome(elapsed,ref span);
+                    // An unseen defender leaving must not change the public time estimate.
+                    int side=projectExpiry ? flags[i].ProjectedIncome(elapsed,ref span) : flags[i].Income;
                     if (side==0) continue;
                     ++rates[MatchRules.IndexOf(side)];
                     paying=true;
@@ -188,6 +192,7 @@ namespace Siltline
         internal Town(Battlefield map,int index)
         {
             var place=District(map.Layout)[index];
+            Index=index;
             Name=place.name;
             if (!map.Routes.NearestReachable(map.Yard,place.point,Travel.Foot,out Center,6))
                 throw new InvalidOperationException("No shared town approach at "+Name);
@@ -434,8 +439,8 @@ namespace Siltline
             }
         }
         public int TownWinner() => Town.Winner(TownScores,Rules.TownTarget,out _);
-        internal (int winner,int seconds) TownForecast(Span<int> rates) =>
-            Town.Forecast(towns,Rules.TownTarget,TownScores,rates);
+        internal (int winner,int seconds) TownForecast(Span<int> rates,bool projectExpiry=true) =>
+            Town.Forecast(towns,Rules.TownTarget,TownScores,rates,projectExpiry);
 
         void ScoreTowns()
         {

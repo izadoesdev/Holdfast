@@ -147,7 +147,7 @@ namespace Siltline
                 {
                     var town=Game.Towns[index];
                     bool claiming=training.Claiming(town);
-                    bool single=town.RequiredBlocks(Game.Viewer)==1;
+                    bool single=play.View.Observe(town).Required(Game.Viewer)==1;
                     if (take && !single)
                     {
                         int posted=0;

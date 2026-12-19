@@ -2785,6 +2785,8 @@ namespace Siltline
         bool revealEnemies,airLastFrame;
         internal bool AirFeed { get; private set; }
         internal bool Thermal => thermalGain>0;
+        internal Town.Observation Observe(Town town) => new(town,RevealEnemies ? Town.AllBlocks :
+            sight.Observed(town,game.Viewer,AirFeed));
         internal bool RevealEnemies { get => revealEnemies && !AirFeed; set => revealEnemies=value; }
         internal bool ShowsLaunch(in Shot shot) => (shot.Seen || RevealEnemies) &&
             (!AirFeed || shot.Side==game.Viewer || InSight.Contains(shot.Shooter));

@@ -78,6 +78,7 @@ namespace Siltline
         {
             var h=Skirmish.LanHash.Start;
             h.Add(pinned);
+            h.Add(Outlook); h.Add((int)Vigil);
             if (interruptedOrder==LastOrder)
             {
                 h.Add(interruptedOrder); h.Add(settleOrder==LastOrder); h.Add(committedUntil);

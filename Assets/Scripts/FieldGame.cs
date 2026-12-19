@@ -3599,6 +3599,8 @@ namespace Siltline
             bool infantrySent=false,combatSent=false;
             bool crossing=Game.IsGate(town);
             bool pickup=town!=null && Game.Rules.Mode==BattleMode.Holdout;
+            var intel=town!=null ? View.Observe(town) : default;
+            int streets=crossing ? 0b0110 : Town.AllBlocks;
             bool seize=site!=null && (site.Side==Game.Viewer ? site.Lost : !Game.Protected(site));
             if (town!=null && !pickup)
                 foreach (var ally in Game.OwnGroups)
@@ -3612,7 +3614,8 @@ namespace Siltline
             for (int i = 0; i < Selection.Count; ++i)
             {
                 var unit=Selection[i];
-                int block=town!=null && !pickup && unit.Stats.Human ? town.Approach(unit,assigned,crossing) : -1;
+                if ((assigned & streets)==streets) assigned=0;
+                int block=town!=null && !pickup && unit.Stats.Human ? town.Approach(unit,assigned,crossing,intel.Seen) : -1;
                 var goal=block>=0 ? (outer ? town.OuterPost(block) : town.BlockCenter(block)) :
                     site!=null && (unit.Stats.Human || Game.Evacuating(unit)) ? Game.YardApproach(unit,site) :
                     MoveSlot(i,destination,arrival);
@@ -3649,8 +3652,8 @@ namespace Siltline
                     site!=null && site.Side!=Game.Viewer ? "  /  Protected headquarters" :
                     pickup && Game.Viewer==1 ? "  /  Stop truck and escort inside" :
                     crossing && Game.Viewer==1 ? "  /  Cross on foot" :
-                    town!=null && Game.Rules.Towns && town.RequiredBlocks(Game.Viewer)>1 &&
-                    town.Held(Game.Viewer)==0 && (assigned&(assigned-1))==0 ?
+                    town!=null && Game.Rules.Towns && intel.Required(Game.Viewer)>1 &&
+                    sent==1 && intel.Held(Game.Viewer)==0 && (assigned&(assigned-1))==0 ?
                         "  /  Send a second squad" :
                     outer ? "  /  Outer streets" :
                     runners==0 ? "" : runners==sent ? "  /  Run" : "  /  Infantry run";
