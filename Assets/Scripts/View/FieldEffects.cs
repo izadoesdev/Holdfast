@@ -1689,14 +1689,14 @@ namespace Siltline
                 {
                     float t=(i+Noise()*.6f)/count;
                     float when=born+t*BoostTime/Skirmish.Step;
-                    var drift=Scatter()*1.2f+Vector3.up*.65f-along*(3-2*t);
-                    Cloud(round.At(when),drift,when,2.9f-t+Noise()*.55f,.65f+Noise()*.28f,
-                        1.25f-t*.4f,1.7f,new Color(.84f,.82f,.76f,.67f-.31f*t));
+                    // Lift the old trail clear of the next rail in a sustained ripple.
+                    var drift=Scatter()*1.85f+Vector3.up*2.5f-along*(2-t);
+                    Cloud(round.At(when),drift,when,1.65f-.45f*t+Noise()*.28f,.53f+Noise()*.15f,
+                        .92f-t*.32f,1.25f,new Color(.84f,.82f,.76f,.49f-.18f*t));
                 }
-                for (int i=0;i<6;i++)
-                    Cloud(rear-axis*Noise(),-axis*(4+Noise()*5)+Scatter()*2,born,1.7f+Noise(),
-                        .56f,1.32f,3,new Color(.56f,.51f,.43f,.5f));
-                FireBurst(camera,rear-axis*.6f,-axis*6,born,.89f);
+                for (int i=0;i<5;i++)
+                    Cloud(rear-axis*Noise(),-axis*(4+Noise()*5)+Scatter()*2,born,1.25f+Noise()*.65f,
+                        .56f,1.15f,3,new Color(.56f,.51f,.43f,.44f));
                 Kick(rear-axis*3,born,11,8,.65f,Soil(.72f));
                 Shake(camera,tip,.55f);
                 return;
@@ -3509,10 +3509,10 @@ namespace Siltline
                         if (boost)
                         {
                             float heat=1-Mathf.InverseLerp(.31f,BoostTime,fired);
-                            float width=Mathf.Max(.16f,stroke*1.7f);
+                            float width=Mathf.Max(.115f,stroke*1.65f);
                             Rocket(head,along,toward,right,up,stroke,scale,Vector3.Distance(shell.Muzzle,head));
-                            Streak(tail,head,toward,width*1.8f,new Color(3,.28f,.025f,0),new Color(6,2.6f,.42f,heat));
-                            FlashPuff(head,right*width*5,up*width*5,new Color(5,1.24f,.13f,.84f*heat));
+                            Round(tail,head,along,toward,width*heat,4,new Color(4,1.75f,.32f),false);
+                            FlashPuff(head,right*width*5,up*width*5,new Color(5,1.24f,.13f,.86f*heat));
                         }
                         else Round(tail,head,along,toward,Mathf.Max(.063f,stroke),3,new Color(1.6f,.86f,.4f),true);
                     }

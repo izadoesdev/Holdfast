@@ -7101,7 +7101,14 @@ namespace Siltline
                 for (int i=0;i<48;i++) { game.Tick(); yield return null; }
                 Save(lens,target,"MarketScreen");
             }
-            if (Flag("-clip")) yield return BatteryFilm(field,lens,target,stats,open,mark);
+            if (Flag("-clip"))
+            {
+                // The longer salvos are still firing when their first rounds hit.
+                // Keep a second angle on those vehicles for the full ripple.
+                if (role is Role.Sokol or Role.Katyusha)
+                    yield return BatteryFilm(field,lens,target,stats,open,mark,true);
+                yield return BatteryFilm(field,lens,target,stats,open,mark,false);
+            }
         }
 
         static (Vector2 focus,float span) FrameBattery(FieldGame field,Section team,Vector2 open)
@@ -7119,7 +7126,7 @@ namespace Siltline
 
         // Shoot a fresh HE mission with the ordinary F2 view. The paused first-round
         // HUD checks above would otherwise consume the launch sound before recording.
-        static IEnumerator BatteryFilm(FieldGame field,Camera lens,RenderTexture target,Profile stats,Vector2 open,Vector2 mark)
+        static IEnumerator BatteryFilm(FieldGame field,Camera lens,RenderTexture target,Profile stats,Vector2 open,Vector2 mark,bool launchOnly)
         {
             var role=stats.Family;
             field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Profile.BatteryFaction(role)));
@@ -7135,7 +7142,8 @@ namespace Siltline
             Require(team.Mission is { Ordered:true,Smoke:false } && team.LaidAt>game.Ticks && field.MatchSpeed==1 ?
                 null : role+" not ready to film");
             yield return CleanView(field);
-            FrameBattery(field,team,open);
+            var rig=field.Rig;
+            var (focus,span)=FrameBattery(field,team,open);
             for (int i=0;i<4;i++) yield return null;
 
             var frame=new Rect(.03f,.05f,.94f,.9f);
@@ -7145,7 +7153,8 @@ namespace Siltline
                 return p.z>0 && frame.Contains(p);
             }
             int previous=game.Ticks,launched=0,landed=0,seen=0;
-            int frames=0,cut=-1,firstHit=0,lastShot=0;
+            string take=role+(launchOnly ? "Launch" : "View");
+            int frames=0,cut=-1,firstHit=0,interval=0;
             void Observe()
             {
                 foreach (var shot in game.Shells)
@@ -7153,10 +7162,10 @@ namespace Siltline
                     if (shot.Side!=team.Side || shot.Source!=role || shot.Smoke) continue;
                     if (shot.Launch && shot.Tick>previous && shot.Tick<=game.Ticks)
                     {
-                        Require(cut<0 && Framed(shot.Muzzle) && Framed(shot.At(shot.Tick+2)) ?
+                        if (cut<0) Require(Framed(shot.Muzzle) && Framed(shot.At(shot.Tick+2)) ?
                             null : role+" launch out of frame");
                         if (++launched==1) firstHit=shot.Explosion;
-                        lastShot=shot.Tick;
+                        if (launched==2) interval=shot.Explosion-firstHit;
                     }
                     if (!shot.Burst || shot.Explosion<=previous || shot.Explosion>game.Ticks) continue;
                     ++landed;
@@ -7165,29 +7174,40 @@ namespace Siltline
                 previous=game.Ticks;
                 // Finish the current frame before the cut. The next pose and listener
                 // then both start over town. Bound the size of the four long sequences.
-                Save(lens,target,$"{role}View{frames++:000}",true,quality:78);
-                // Hold through the last recoil, then cut in time for the incoming whistle.
-                // The long ripples overlap their first impacts.
-                if (cut<0 && launched==stats.MissionRounds && game.Ticks>=lastShot+second &&
-                    game.Ticks>=firstHit-second)
+                Save(lens,target,$"{take}{frames++:000}",true,quality:85);
+                // Move the listener before the incoming sound is scheduled.
+                if (launchOnly || firstHit==0 || game.Ticks<firstHit-2*second)
+                {
+                    rig.Steer(1f/30,new CameraInput { Spin=launchOnly ? -.036f : .033f });
+                    rig.Frame(focus,span+Mathf.SmoothStep(0,2,frames/210f));
+                    return;
+                }
+                if (cut<0)
                 {
                     cut=frames;
-                    var rig=field.Rig;
-                    // See the rocket rows sweep across the screen, clear of the rooftops.
                     if (Profile.RocketBattery(role))
-                        for (int i=0;i<80 && Vector2.Dot(team.Lay,rig.North)<.95f;i++)
+                        for (int i=0;i<80 && Vector2.Dot(team.Lay,rig.North)<.995f;i++)
                             rig.Steer(.05f,new CameraInput { Spin=1 });
-                    rig.Frame(mark,role==Role.Katyusha ? 46 : 32);
                 }
+                float t=(frames-cut)/30f-2;
+                if (role==Role.Katyusha)
+                {
+                    // Track the two rows by cadence without chasing individual misses.
+                    float pass=t/(Skirmish.Step*interval*(stats.MissionRounds-1));
+                    float sweep=-Mathf.Cos(Mathf.Clamp01(pass)*2*Mathf.PI);
+                    var across=Vector2.Perpendicular(team.Lay);
+                    rig.Frame(mark+across*(Skirmish.RocketPattern(role).x*.26f*sweep),34);
+                }
+                else rig.Frame(mark,Mathf.SmoothStep(34,28,(t+2)/10));
             }
-            int seconds=role switch { Role.Badger=>22, Role.Branik=>13, _=>18 };
+            int seconds=launchOnly ? 11 : role switch { Role.Badger=>22, Role.Branik=>13, _=>18 };
             field.Act(Action.Pause);
-            yield return Recording(role+"View",seconds*30,0,lens,target,Observe,afterPose:true);
+            yield return Recording(take,seconds*30,0,lens,target,Observe,afterPose:true);
             field.Act(Action.Pause);
             yield return PressKey(UnityEngine.InputSystem.Key.F2);
-            Debug.Log($"BATTERY {role}: {launched} launches, cut frame {cut}, {seen}/{landed} impacts in frame");
-            Require(!field.Minimal && launched==stats.MissionRounds && landed==launched && seen>landed/2 ?
-                null : role+" incomplete salvo footage");
+            Debug.Log($"BATTERY {take}: {launched} launches, cut frame {cut}, {seen}/{landed} impacts in frame");
+            Require(!field.Minimal && launched==stats.MissionRounds && (launchOnly || landed==launched && seen==landed) ?
+                null : take+" incomplete salvo footage");
         }
 
         // What the speakers play for `frames` frames at 30 a second, written as
