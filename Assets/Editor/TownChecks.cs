@@ -1267,7 +1267,8 @@ namespace Siltline.Editor
             near.Advance(false,true);
             ai.Think(desk,301,false);
             Require(near.Receding && near.Scoring==-1 && !ai.Orders.Exists(d=>d.Group==guard.Id) &&
-                ai.Orders.Exists(d=>d.Group==1 && near.Contains(d.Point)),"abandoned the post during recovery");
+                ai.Orders.Exists(d=>d.Group==1 && near.Contains(d.Point)),$"abandoned the post during recovery, receding {near.Receding}, scoring {near.Scoring}, "+
+                string.Join(", ",ai.Orders.ConvertAll(d=>$"{d.Group} {d.Reason} {d.Point}")));
             for (int i=0;i<2*Town.Seconds;i++) near.Advance(true,false);
             desk.Units[0].Safe=true;
             desk.Units[1].ReportedAt=601;

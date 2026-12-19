@@ -332,7 +332,8 @@ namespace Siltline.Editor
             foreach (var squad in new[]{a,b})
                 Check(Array.TrueForAll(squad.People,p=>Vector2.Dot(p.Facing,(p.Position-squad.Company.Yard).normalized)>-.45f) &&
                     Array.Exists(squad.People,p=>Vector2.Dot(p.Facing,squad.Leader.Facing)<.3f),
-                    "idle rifles left a flank unwatched or aimed home");
+                    "idle rifles left a flank unwatched or aimed home "+string.Join(" ",Array.ConvertAll(squad.People,
+                        p=>$"{p.Slot} {p.Facing}/{p.Outlook} rear={squad.RearWatch==p} {p.Duty} quiet={p.QuietGuard(game.Ticks)}")));
             var blocked=north.Leader.Facing;
             game.Map.BlockSite(north.Position+blocked*12,2,8);
             Advance(64);

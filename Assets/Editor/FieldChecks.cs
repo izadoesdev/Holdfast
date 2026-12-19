@@ -557,7 +557,8 @@ namespace Siltline.Editor
             while (push.Winner==0 && push.Ticks<push.Rules.Deadline) push.Tick();
             Require(push.Result==Ending.ThornTaken && push.AcrossGate==2 && push.RouteOpen,
                 $"Short crossing at {push.Seconds:F1}s, route {push.RouteOpen}, through {push.AcrossGate}, "+
-                $"platoon at {push.Groups[0].Position}, {push.Groups[1].Position}, {push.Groups[3].Position}");
+                string.Join(" / ",System.Linq.Enumerable.Select(push.Sections(1),s=>$"{s.Id} "+string.Join(", ",
+                    System.Array.ConvertAll(s.People,p=>$"{p.Position} b{push.EastGate.BlockAt(p.Position)} {p.Duty} {p.Health}")))));
 
             var campaign=new Skirmish(vale,new MatchRules(BattleMode.Conquest,versus:true));
             var us=campaign.Company;
