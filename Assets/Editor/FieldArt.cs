@@ -78,6 +78,7 @@ namespace Siltline.Editor
                 if (System.IO.File.Exists(Folder + file))
                     throw new InvalidOperationException($"Remove retired survey asset before building: {Folder}{file}");
             PrepareTexture("Print");
+            PrepareTexture("RedSaltDistrict");
             PrepareTexture("Glyphs");
             PrepareGround();
             var wear = PrepareTexture("Wear");
@@ -208,10 +209,10 @@ namespace Siltline.Editor
             bool npot = !Mathf.IsPowerOfTwo(width) || !Mathf.IsPowerOfTwo(height);
             bool normal = image == "Wear" || image.EndsWith("_Normal", StringComparison.Ordinal);
             bool ground = image == "RedSaltGround";
-            bool alpha = !normal && !ground && image is not ("RedSaltCanopy" or "Grit");
+            bool alpha = !normal && !ground && image is not ("RedSaltCanopy" or "Grit" or "RedSaltDistrict");
             bool cutout = atlas && !normal;
             var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
-            bool print = image == "Print", glyphs = image == "Glyphs";
+            bool print = image is "Print" or "RedSaltDistrict", glyphs = image == "Glyphs";
             if (glyphs) alpha = false;
             var compression = glyphs ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
             bool changed = (print || glyphs) && PreparePrint(importer, glyphs);

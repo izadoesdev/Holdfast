@@ -11,7 +11,7 @@ from scipy.spatial import cKDTree
 
 import ground
 from ground import path, saturate
-from hud import FIELD as OUT
+from hud import FIELD as OUT, save
 from paint import image, noise, rgb
 
 W, H = 1280, 1024
@@ -610,6 +610,39 @@ def surface(lots,props,h,salt,dune,rng):
     return plan
 
 
+def district(h,lots):
+    # Two texels per metre. Sample cell centres north up, just like the HUD.
+    from scipy.ndimage import map_coordinates
+    z,x=np.ogrid[0:2*H,0:2*W]
+    level=map_coordinates(h,np.broadcast_arrays(H-(z+.5)/2,(x+.5)/2),order=1)
+    smooth=gaussian_filter(level,3)
+    south,east=np.gradient(smooth,.5)
+    # Raking light from the northwest and a thin isoline every three metres.
+    slope=np.hypot(south,east)
+    light=(south+east)*47/(1+slope)
+    contour=np.abs((smooth+1.5)%3-1.5)/np.maximum(.025,slope)
+    light-=17*saturate(1-contour)
+    light+=np.clip((smooth-gaussian_filter(smooth,14))*6,-15,14)
+    color=rgb("26353a")+saturate((smooth-2)/18)[:,:,None]*rgb("373122")
+    paper=image(color+light[:,:,None])
+    d=ImageDraw.Draw(paper)
+    roads=[(w,[(2*a,2*(H-b)) for a,b in path(nodes,[])]) for w,nodes in ROADS]
+    for width,line in roads:
+        d.line(line,"#182328",round(width*1.35)+4,joint="curve")
+    for width,line in sorted(roads):
+        d.line(line,"#e3cd95" if width>5 else "#b8b295" if width>=4 else "#858d82",
+               round(width*1.35),joint="curve")
+    for p in lots:
+        a,b=p["x"],H-p["z"]
+        c,s=cos(radians(p["yaw"])),sin(radians(p["yaw"]))
+        r=p["radius"]
+        w,l=p.get("half",(r,r*(1.14 if p["model"]=="Hangar" else .8)))
+        corners=[(2*(a+c*u-s*v),2*(b+s*u+c*v)) for u,v in [(-w,-l),(w,-l),(w,l),(-w,l)]]
+        d.polygon([(x+2,y+3) for x,y in corners],"#19232a")
+        d.polygon(corners,"#aaa79a",outline="#2a3336",width=2)
+    save(paper,OUT/"RedSaltDistrict.png")
+
+
 def chart(plan,h,lots,props):
     dz,dx=np.gradient(h)
     # Sun in the northwest. Ink a hairline at each three metres of ascent.
@@ -661,6 +694,7 @@ def bake():
         clear &= d>APRON
     props.extend(p for p in growth if clear[p["z"],p["x"]] and not blocks_alley(p["x"],p["z"],3))
     ground.export("RedSalt",BASES[0],props,SITES,ROADS,[],None,h,folder=OUT)
+    district(np.rint(h*100).astype("f")/100,lots)
     plan=surface(lots,props,h,salt,dune,rng)
     chart(plan,h,lots,props)
 

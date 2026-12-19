@@ -575,6 +575,13 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 
 ### Map views
 
+Press **M** for the district map. The bright roads connect the towns. Fine
+contours mark three metres of elevation. Hover a unit on the map or in the
+roster to trace its route. Select it to keep the route visible. The roster
+lets you pick units that share a position. Hover a town for block boundaries
+or open **Control** to see all of them. The minimap's left edge has shortcuts
+to your base, the rival base, Control and Supply.
+
 Pull back to the district view to see estimated control on the terrain
 and minimap. The colors stay visible at the widest zoom. Reported ground
 stays claimed when a unit leaves. If both sides leave a contested area,
@@ -586,7 +593,7 @@ when you hide the colors.
 
 Field overlays appear only in select mode. Use **Keep control visible**
 to pin the colors. Pinning **Supply** replaces them with supply routes.
-Choose **Unpin control** to let the colors fade in and out with zoom.
+Click the highlighted flag beside the minimap to unpin control.
 The estimate combines known bases, public town control and 30 seconds
 of unit reports. Roads extend its reach. Trees and slopes restrict it.
 Hover in **Control** to inspect reports within 60 m. Town Control uses

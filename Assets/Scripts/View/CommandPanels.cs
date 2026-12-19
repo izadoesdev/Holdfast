@@ -418,7 +418,7 @@ namespace Siltline
             Playback(new Rect(clock.x,clock.y,clock.width-48,clock.height));
             CommandIcon(new Rect(clock.xMax-48,clock.y,48,clock.height),31,Action.Menu,
                 play.Lan.Active?"Local menu   Esc":"Pause menu   Esc");
-            QuickRoster();
+            QuickRoster(quickRoster);
             if (page==Action.ToggleScore) Objective();
             else ScoreSummary(ObjectiveCenter);
 
@@ -431,7 +431,7 @@ namespace Siltline
             float width=dock.width/tabs.Length;
             for (int i=0;i<tabs.Length;i++)
                 OrderTab(new Rect(x+i*width,OrderTop,width,DrawerTop-OrderTop),i);
-            if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
+            if (companyHidden && chart.width==0 && !Dispatches && FieldLayer!=MapLayer.Field)
             {
                 var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
                 StationButton(pin,FieldLayer==MapLayer.Supply?"Remove supply overlay":"Unpin control",
@@ -608,11 +608,11 @@ namespace Siltline
         }
 
         // The map stays under the same pointer when switching between the field and orders.
-        void OrderDrawer(Rect panel)
+        void InsetControls()
         {
-            chart=FieldInset(DrawerTop);
-            var rail=new Rect(chart.x-51,chart.y-3,42,chart.height+6);
-            PanelPlate(Rect.MinMaxRect(rail.x,rail.y,chart.xMax+3,rail.yMax),fieldTint);
+            var rail=InsetFrame;
+            PanelPlate(rail,fieldTint);
+            rail.xMax=chart.x;
             var depot=Game.Own.Depot;
             var baseHint=Join(depot.Name,"  /  ",StockReport(depot),Join("  /  ",Skirmish.RadioName(Game.NetworkTier)));
             MapKey(0,30,Action.LocateBase,Game.Sites.IndexOf(depot),baseHint,ice);
@@ -630,9 +630,14 @@ namespace Siltline
                 CommandState(r,hot,pinned);
                 Icon(icon,r.center.x-10,r.center.y-10,20,pinned||hot?amber:tint);
             }
+        }
 
+        void OrderDrawer(Rect panel)
+        {
+            chart=FieldInset;
+            InsetControls();
             ReadProduction();
-            var body=Rect.MinMaxRect(panel.x+9,rail.yMax+9,panel.xMax-15,panel.yMax-8);
+            var body=Rect.MinMaxRect(InsetFrame.x,InsetFrame.yMax+6,InsetFrame.xMax,panel.yMax-8);
             // Make space before the first purchase so clicking again queues the same unit.
             int lanes=Mathf.Clamp(Game.Own.Built+1,1,3);
             float queueHeight=lanes*26;
@@ -643,7 +648,7 @@ namespace Siltline
             if (queue)
             {
                 // Keep refund targets stationary when the next tab has fewer cards.
-                var rows=new Rect(body.x,body.yMax+9,body.width,queueHeight);
+                var rows=new Rect(body.x+4,body.yMax+9,body.width-8,queueHeight);
                 PanelPlate(Grow(rows,4),fieldTint);
                 ProductionRows(rows);
             }
@@ -721,7 +726,17 @@ namespace Siltline
             StationButton(home,"Your base   Home",Action.LocateBase,0,ice);
             StationButton(new Rect(home.xMax+4,home.y,home.width,home.height),"Rival base   O",Action.Enemy,play.NextRival,paper,RivalBaseHint);
             RadioSwitch(new Rect(area.x,home.yMax+5,area.width,32));
-            float y=home.yMax+42;
+            float y=home.yMax+48;
+            if (play.Prefs.Roster.Enabled && rosterUnits.Count>0 && !play.PickingPoint)
+            {
+                float remaining=area.yMax-y-Game.Towns.Count*35-(play.First==null ? 0 : 44);
+                int rows=Mathf.Min((rosterUnits.Count+UnitColumns-1)/UnitColumns,(int)(remaining-10)/UnitHeight);
+                if (rows>0)
+                {
+                    QuickRoster(new Rect(area.center.x-UnitColumns*UnitWidth*.5f,y,UnitColumns*UnitWidth,rows*UnitHeight));
+                    y+=rows*UnitHeight+10;
+                }
+            }
             if (play.First is Group g)
             {
                 Text(play.Selection.Count==1?g.Call:Phrase("{0} units selected",play.Selection.Count),
@@ -736,18 +751,7 @@ namespace Siltline
                     return;
                 }
             }
-            if (Game.Towns.Count==0) return;
-            float pitch=Mathf.Min(48,(area.yMax-y)/Game.Towns.Count);
-            for (int i=0;i<Game.Towns.Count;i++)
-            {
-                var town=Game.Towns[i];
-                var row=new Rect(area.x,y+i*pitch,area.width,pitch-2);
-                bool hot=Hitbox(row,Action.Town,TownHint(town),i);
-                Paint(row,hot?raised:glassInset);
-                Block(row.x,row.y,3,row.height,OwnerTint(town.Owner));
-                Text(town.Name,row.x+12,row.center.y,16,white,Type.Heavy,max:140);
-                Text(TownStatus(town),row.xMax-8,row.center.y,15,town.Contested?amber:quiet,align:Align.Right,max:144);
-            }
+            if (Game.Towns.Count>0) MapTowns(area,y,area.yMax,Action.Town);
         }
 
         internal readonly struct OrderGrid
@@ -1204,12 +1208,12 @@ namespace Siltline
             return true;
         }
 
-        void QuickRoster()
+        void QuickRoster(Rect strip)
         {
-            int capacity=UnitColumns*((int)quickRoster.height/UnitHeight);
+            int capacity=UnitColumns*((int)strip.height/UnitHeight);
             for (int i=0;i<capacity && i<rosterUnits.Count;i++)
             {
-                var cell=new Rect(quickRoster.x+i%UnitColumns*UnitWidth,quickRoster.y+i/UnitColumns*UnitHeight,UnitWidth,UnitHeight);
+                var cell=new Rect(strip.x+i%UnitColumns*UnitWidth,strip.y+i/UnitColumns*UnitHeight,UnitWidth,UnitHeight);
                 // Match the ink behind the field counters and end each strip after its last unit.
                 if (i%UnitColumns==0)
                 {

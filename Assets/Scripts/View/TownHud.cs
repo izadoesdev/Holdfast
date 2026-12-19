@@ -238,11 +238,16 @@ namespace Siltline
                     p=MapPoint(town.Center);
                     if (!ExpandedMap)
                     {
-                        TownDiamond(i,p,10);
+                        TownDiamond(i,p,11);
                         if (Hitbox(new Rect(p.x-7,p.y-7,14,14),Action.TownLabel,id:i)) hint=TownHint(town);
                         continue;
                     }
-                    DrawBlocks(town,chart,true);
+                    if (layer==MapLayer.Control || play.OuterStreets || town.Contested ||
+                        hover==(Action.TownLabel,i) || hover==(Action.Town,i) ||
+                        chart.Contains(mouse) && (p-mouse).sqrMagnitude<60*60)
+                        DrawBlocks(town,chart,true);
+                    Marker(p,town.Name,null,20,tint,Action.TownLabel,i,bounds,11<<16|i,true,32);
+                    continue;
                 }
                 else if (!Project(town.Center.World(Game.Map.Elevation(town.Center)),out p)) continue;
 
@@ -254,7 +259,7 @@ namespace Siltline
                 string status=!Game.Rules.Towns || town.Contested || town.Empty || town.Claimant!=0 ||
                     town.Owner==0 ? TownStatus(town) : null;
                 if (status==null && town.Owner!=0) title=Join(title," · ",OwnerName(town.Owner));
-                Marker(p,title,status,20,tint,Action.TownLabel,i,bounds,(chartView?11:10)<<16|i,chartView);
+                Marker(p,title,status,20,tint,Action.TownLabel,i,bounds,10<<16|i);
                 if (!clear) continue;
                 reserved.Add(pin);
                 TownDiamond(i,p,11);

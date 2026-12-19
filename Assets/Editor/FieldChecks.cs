@@ -894,6 +894,9 @@ namespace Siltline.Editor
                 Require(meadow && image && meadow.GetTexture(slot)==image,"missing or stale terrain layer: "+name);
             }
             var sheet=Resources.Load<Texture2D>("Field/Print");
+            var district=Resources.Load<Texture2D>("Field/RedSaltDistrict");
+            Require(district && district.width==2560 && district.height==2048 && district.mipmapCount>1 &&
+                district.wrapMode==TextureWrapMode.Clamp,"district map needs two texels per metre and clamped mipmaps");
             var glyphs=Resources.Load<Texture2D>("Field/Glyphs");
             Require(sheet && sheet.width==2048 && sheet.height==4096 && sheet.mipmapCount>1,"missing shared HUD art");
             Require(glyphs && glyphs.width==2048 && glyphs.height==576 && glyphs.mipmapCount==1 &&

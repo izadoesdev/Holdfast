@@ -105,6 +105,7 @@ namespace Siltline
             graphic.sheet.filterMode=FilterMode.Trilinear;
             graphic.sheet.mipMapBias=-.76f;
             graphic.printMaterial = new Material(Resources.Load<Shader>("Field/Ink"));
+            graphic.printMaterial.SetTexture("_District",Resources.Load<Texture2D>("Field/RedSaltDistrict"));
             graphic.printMaterial.SetTexture("_Glyphs",Resources.Load<Texture2D>("Field/Glyphs"));
             graphic.material = graphic.printMaterial;
             graphic.LoadLayout();
@@ -626,7 +627,7 @@ namespace Siltline
             if (ExpandedMap)
             {
                 var backdrop=new Rect(0,0,w-Side,h);
-                if (!SupplyOpen) Paint(backdrop,Fade(ground,.63f));
+                if (!SupplyOpen) Block(0,0,w,h,new Color32(14,18,20,255));
                 Hitbox(backdrop,Action.Chart);
                 MeasureChart();
             }
@@ -645,6 +646,7 @@ namespace Siltline
             }
             FieldBar();
             if (!companyHidden) Sidebar();
+            else if (chart.width>0) InsetControls();
             if (chart.width>0) Map();
             if (play.Prefs.Hints.Enabled && play.WarnMission(hover)) hint="Friendlies nearby  /  Alt + right-click to fire";
             if (play.Prefs.Hints.Enabled && play.BoardTarget(hover,hint:true) is Group vehicle) hint=BoardHint(vehicle);

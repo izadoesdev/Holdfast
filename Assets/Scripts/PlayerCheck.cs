@@ -1826,9 +1826,11 @@ namespace Siltline
                     null:"Closing Supply left the camera overhead");
                 Point(mouse,new Vector2(8,24));
                 for (int i=0;i<8;i++) yield return null;
+                var pinnedMap=hud.ControlCenter(Action.Map);
                 Save(lens,target,"SupplyField");
                 yield return Click(mouse,hud.ControlCenter(Action.PinLayer));
-                Require(hud.FieldLayer==MapLayer.Field?null:"Failed to remove supply overlay");
+                Require(hud.FieldLayer==MapLayer.Field && hud.ControlCenter(Action.Map)==pinnedMap ?
+                    null : "Unpinning supply failed or shifted the minimap");
                 game.CancelSupply(hauler);
                 yield return null;
                 int issued=sniper.Issued;
@@ -9684,6 +9686,10 @@ namespace Siltline
                 field.Act(Action.Chart);
                 yield return null;
                 Save(lens,small,"CompactChart");
+                CheckButton(Action.Group,0);
+                CheckButton(Action.Group,last);
+                Require(!hud.OverChart(hud.ControlCenter(Action.Group,last)) ?
+                    null : "A stacked unit has no separate roster target on the district map");
                 Require(hud.ExpandedMap && !hud.Dispatches && !hud.HasPanelControl(Action.Posture,-1) &&
                     !hud.HasPanelControl(Action.RosterPage,-1)?null:"Chart retained underlying controls");
                 field.Act(Action.Chart);

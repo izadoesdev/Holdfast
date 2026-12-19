@@ -338,6 +338,26 @@ namespace Siltline
             }
         }
 
+        void MapTowns(Rect area,float top,float bottom,Action action)
+        {
+            float pitch=Mathf.Min(48,(bottom-top)/Game.Towns.Count);
+            for (int i=0;i<Game.Towns.Count;i++)
+            {
+                var town=Game.Towns[i];
+                var row=new Rect(area.x,top+i*pitch,area.width,pitch);
+                if (Hitbox(row,action,TownHint(town),i) || hover==(Action.TownLabel,i)) Paint(row,fieldHover);
+                TownDiamond(i,new Vector2(row.x+12,row.center.y),11);
+                Text(town.Name,row.x+30,row.center.y,16,white,Type.Heavy,max:122);
+                if (Game.Rules.Towns && town.Owner==0 && !town.Contested && !town.Empty && town.Claimant==0)
+                    TownProgress(town,row.xMax-90,row.center.y-3,84,6);
+                else
+                {
+                    Text(TownStatus(town),row.xMax-4,row.center.y,14,TownTint(town),Type.Heavy,Align.Right,max:152);
+                    TownProgress(town,row.x,row.yMax-2,row.width,2);
+                }
+            }
+        }
+
         void LayerPanel(Rect r)
         {
             if (layer==MapLayer.Supply) { RoutePanel(r); return; }
@@ -396,26 +416,12 @@ namespace Siltline
             {
                 Text(Game.Rules.Towns ? "Town blocks" : "Objectives",r.x+4,y0,18,paper,Type.Heavy);
                 Text("Click to locate",r.xMax-4,y0,14,quiet,align:Align.Right);
-                float pitch=Mathf.Min(49,(r.yMax-63-y0)/Game.Towns.Count);
-                for (int i=0;i<Game.Towns.Count;i++)
-                {
-                    var town=Game.Towns[i];
-                    var b=new Rect(r.x,y0+16+pitch*i,r.width,pitch);
-                    if (Hitbox(b,Action.TownLabel,TownHint(town),i)) Paint(b,raised);
-                    var tint=TownTint(town);
-                    TownDiamond(i,new Vector2(r.x+10,b.center.y),10);
-                    Text(town.Name,r.x+25,b.center.y,15,paper,Type.Heavy,max:125);
-                    Text(TownStatus(town),r.xMax-4,b.center.y,14,tint,Type.Heavy,Align.Right,max:155);
-                    TownProgress(town,r.x,b.yMax-2,r.width,2);
-                }
+                MapTowns(r,y0+16,r.yMax-47,Action.TownLabel);
             }
             else
             {
-                Text("Reading control",r.x+4,y0,18,paper,Type.Heavy);
-                Text("Bases and unit reports show presence.",r.x+4,y0+30,15,quiet);
-                Text("Amber marks overlap. Clear ground is neutral.",r.x+4,y0+53,15,quiet);
-                Text(Phrase("Control uses the last {0} s of reports.",ControlHistory.ReportLife/Production.TicksPerSecond),r.x+4,y0+76,15,quiet);
-                Text("Click the map to center your view.",r.x+4,y0+109,15,ice);
+                Text(Phrase("Bases and reports from the last {0}s",ControlHistory.ReportLife/Production.TicksPerSecond),r.x+4,y0,15,quiet);
+                Text("Click the map to center your view.",r.x+4,y0+27,15,ice);
             }
             PinButton(r);
         }

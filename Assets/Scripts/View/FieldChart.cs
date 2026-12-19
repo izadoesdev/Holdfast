@@ -15,7 +15,6 @@ namespace Siltline
         readonly List<Rect> reserved=new List<Rect>(80);
         readonly List<(Rect rect,string title,string status,string[] rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
         readonly HashSet<int> labeledHosts=new();
-        static readonly Color32 chartPaper=new(246,224,188,255);
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
         readonly Dictionary<Vector2,string> gridNames=new();
@@ -32,8 +31,8 @@ namespace Siltline
 
         static readonly Rect SurveyArt=new(1040,640,640,512);
 
-        // Keep the briefing's blank survey and all overprinted symbols clear.
-        void SightOverlay(Rect box) => Paint(box,white,new Rect(-4*sheetWidth,0,sheetWidth,SheetHeight));
+        // The -4 UV band samples the district and its live sight mask together.
+        void DistrictTerrain(Rect box) => Paint(box,white,new Rect(-4*sheetWidth,0,sheetWidth,SheetHeight));
 
         // Clip range rings at the map edge, including at a corner FOB.
         void ChartRing(Vector2 center,float radius,Color32 tint,bool dashed=false)
@@ -150,25 +149,24 @@ namespace Siltline
             }
         }
 
-        Rect FieldInset(float top)
-        {
-            float width=Mathf.Clamp(h*.29f,196,258);
-            return new Rect(w-12-width,top+10,width,width*Game.Map.Height/Game.Map.Width);
-        }
+        // The rail, map and order cards share both edges of the command bar.
+        const int InsetWidth=DockWidth-6-50;
+        Rect InsetFrame => new(w-DockWidth,DrawerTop+6,DockWidth-6,6+InsetWidth*(float)Game.Map.Height/Game.Map.Width);
+        Rect FieldInset => new(InsetFrame.xMax-3-InsetWidth,InsetFrame.y+3,InsetWidth,InsetFrame.height-6);
 
         void MeasureFieldInset()
         {
             bool survey=play.Mode==Tool.Select;
             if (OpenPanel!=Action.Ground || play.House!=null || !survey && !play.PickingPoint) return;
-            chart=FieldInset(fieldControls.yMax);
-            fieldPanels.Add(chart);
+            chart=FieldInset;
+            fieldPanels.Add(InsetFrame);
         }
 
         void MeasureChart()
         {
             if (SupplyOpen) { MeasureSupply(); return; }
             float top=MapHeader+36;
-            float big=Mathf.Min(w-Side-70,(h-top-38)/.8f);
+            float big=Mathf.Min(w-Side-28,(h-top-38)/.8f);
             chart=new Rect((w-Side-big)*.5f,top+(h-top-38-big*.8f)*.5f,big,big*.8f);
         }
 
@@ -179,7 +177,7 @@ namespace Siltline
             var frame=new Rect(chart.x-7,chart.y-35,chart.width+14,chart.height+42);
             var tabs=new Rect(frame.center.x-138,frame.y+2,276,31);
             var overview=new Rect(frame.xMax-132,frame.y+3,34,29);
-            PanelPlate(frame,glass);
+            PanelPlate(frame,fieldTint);
             Icon(28,frame.x+12,frame.y+9,17,quiet);
             Text(ChartTitle,frame.x+36,tabs.center.y,15,white,Type.Heavy,max:tabs.x-frame.x-46);
             LayerTabs(tabs);
@@ -205,20 +203,34 @@ namespace Siltline
             var uv=Rect.PointToNormalized(chart,chart.Contains(mouse) ? mouse : MapPoint(play.Rig.Focus));
             int column=Mathf.Min((int)(uv.x*columns.Length),columns.Length-1);
             int row=Mathf.Min((int)(uv.y*rows),rows-1);
-            var line=Fade(paper,.11f);
+            var line=Fade(paper,.28f);
             float pixel=1/Scale;
             Shade(new Rect(chart.x,chart.y,chart.width,36),ground,Fade(ground,0),true);
             Shade(new Rect(chart.x,chart.y,36,chart.height),ground,Fade(ground,0));
             for (int i=0;i<columns.Length;i++)
             {
                 float x=chart.x+i*dx;
-                if (i>0) Block(x,chart.y,pixel,chart.height,line);
+                if (i>0)
+                {
+                    Block(x,chart.y,pixel,7,line);
+                    Block(x,chart.yMax-7,pixel,7,line);
+                    for (int j=1;j<rows;j++)
+                    {
+                        float y=chart.y+j*dy;
+                        Block(x-4,y,8,pixel,line);
+                        Block(x,y-4,pixel,8,line);
+                    }
+                }
                 Text(columns[i],x+dx*.5f,chart.y+11,15,i==column?amber:paper,Type.Heavy,Align.Center);
             }
             for (int i=0;i<rows;i++)
             {
                 float y=chart.y+i*dy;
-                if (i>0) Block(chart.x,y,chart.width,pixel,line);
+                if (i>0)
+                {
+                    Block(chart.x,y,7,pixel,line);
+                    Block(chart.xMax-7,y,7,pixel,line);
+                }
                 Text(Number(i+1),chart.x+11,y+dy*.5f,15,i==row?amber:paper,Type.Heavy,Align.Center);
             }
         }
@@ -250,11 +262,9 @@ namespace Siltline
         {
             if (SupplyOpen) { SupplyChart(); return; }
             if (ExpandedMap) ChartHeader();
-            else if (companyHidden) Paint(Grow(chart,3),Fade(ink,.82f));
             // Register after fieldHits so the map wins over counters below it.
             Hitbox(chart,Action.Map);
-            Paint(chart,chartPaper,SurveyArt);
-            SightOverlay(chart);
+            DistrictTerrain(chart);
             if (ExpandedMap ? layer==MapLayer.Control : FieldLayer==MapLayer.Control || TerritoryOpacity>0)
                 ControlOverlay();
             if (ExpandedMap) ChartGrid();
@@ -317,7 +327,8 @@ namespace Siltline
                     hint=site.Lost ? Join(site.Name," (lost)") : site.Node ? Join(site.Name,"  /  ",StockReport(site)) : site.Name;
                 var run=site.Run;
                 if (run==null || site.Lost) continue;
-                if (!Game.Sites[0].Lost && !run.Idle) MapPath(run.Road,1.35f,run.Linked?calm:amber);
+                if (!Game.Sites[0].Lost && !run.Idle && (FieldLayer==MapLayer.Supply || badge.Contains(mouse)))
+                    MapPath(run.Road,1.35f,run.Linked?calm:amber);
                 var vehicle=MapPoint(run.Position);
                 Vehicle(vehicle,run);
                 if ((vehicle-mouse).sqrMagnitude<81)
@@ -361,8 +372,9 @@ namespace Siltline
             {
                 if (!OnMap(g)) continue;
                 bool picked=CounterPicked(g.Id);
+                bool inspect=ExpandedMap && hover==(Action.Group,g.Id);
                 Vector2 p=MapPoint(g.Position);
-                if(g.ActiveOrder && (picked || ExpandedMap))
+                if (g.ActiveOrder && (picked || inspect))
                 {
                     var last=p;
                     foreach(var point in g.Course)
@@ -393,10 +405,12 @@ namespace Siltline
                         if (ExpandedMap) reserved.Add(new Rect(air.x-8,air.y-8,16,16));
                     }
                 }
-                float size=picked?9:ExpandedMap?6:4.5f;
+                var tint=g.Party>=0?amber:picked || inspect?white:territoryFriendly;
+                float size=picked || inspect?10:ExpandedMap?7:5;
                 Dot(p,size+3,ink);
-                Dot(p,size,g.Party>=0?amber:picked?white:territoryFriendly);
+                Dot(p,size,tint);
                 if (!ExpandedMap) continue;
+                if (picked || inspect) Dot(p,16,focusGold,true);
                 var rect=new Rect(p.x-8,p.y-8,16,16);
                 reserved.Add(rect);
                 if (Hitbox(rect,Action.Group,null,g.Id)) hint=OrderInfo(g);
@@ -437,19 +451,21 @@ namespace Siltline
             {
                 // The marker pass reused the reservation list. Keep field
                 // tooltips clear of the floating map as well.
-                if (companyHidden) reserved.Add(chart);
+                if (companyHidden) reserved.Add(InsetFrame);
                 return;
             }
-            foreach(var g in Units)
-                if (OnMap(g) && g.ActiveOrder && g.Course.Count>0)
-                    Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart,CounterPicked(g.Id));
-            foreach(var g in Units)
+            // The roster keeps stacked units selectable. Only one call sign needs a leader line.
+            Group focus=play.First;
+            foreach (var g in Units)
             {
                 if (!OnMap(g)) continue;
-                var p=MapPoint(g.Position);
-                var activity=Activity(g);
-                Marker(p,g.Call,activity=="Idle"?null:activity,Insignia(g),CounterPicked(g.Id)?white:UnitTint(g),Action.Group,g.Id,inside,ChartKey|g.Id,true);
+                bool inspect=hover==(Action.Group,g.Id);
+                if (inspect) focus=g;
+                if ((inspect || CounterPicked(g.Id)) && g.ActiveOrder && g.Course.Count>0)
+                    Destination(MapPoint(g.Course[g.Course.Count-1]),g,chart,CounterPicked(g.Id));
             }
+            if (focus!=null && OnMap(focus))
+                Marker(MapPoint(focus.Position),focus.Call,null,Insignia(focus),white,Action.Group,focus.Id,inside,ChartKey|focus.Id,true);
             PaintLabels();
         }
 
@@ -1070,8 +1086,13 @@ namespace Siltline
             }
             Paint(r,over?raised:Fade(ink,.9f));
             float offset=number==null?0:22, size=MarkerTextSize;
+            if (ExpandedMap && action==Action.TownLabel)
+            {
+                TownDiamond(id,new Vector2(r.x+12,r.center.y),10);
+                TownProgress(Game.Towns[id],r.x,r.yMax-2,r.width,2);
+            }
+            else Icon(icon,r.x+6+offset,r.y+5,14,tint);
             if (number!=null) Text(number,r.x+14,r.center.y,size,tint,Type.Heavy,Align.Center);
-            Icon(icon,r.x+6+offset,r.y+5,14,tint);
             Text(title,r.x+25+offset,r.y+12,size,white,Type.Heavy,max:r.width-29-offset);
             if (status==null) return;
             bool compact=rows is { Length:>1 } && r.height==ReportHeight;

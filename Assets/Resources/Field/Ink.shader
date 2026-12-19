@@ -3,6 +3,7 @@ Shader "Siltline/Ink"
     Properties
     {
         [PerRendererData] _MainTex ("Print sheet", 2D) = "white" {}
+        _District ("District", 2D) = "black" {}
         _Glyphs ("Lettering and crest", 2D) = "black" {}
     }
     SubShader
@@ -22,6 +23,8 @@ Shader "Siltline/Ink"
             #include "Sight.hlsl"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
+            TEXTURE2D(_District);
+            SAMPLER(sampler_District);
             TEXTURE2D(_Glyphs);
             SAMPLER(sampler_Glyphs);
             float4 _MainTex_TexelSize, _Glyphs_TexelSize;
@@ -37,7 +40,12 @@ Shader "Siltline/Ink"
             half4 Frag(Print i):SV_Target
             {
                 if (i.uv.x<-2.5)
-                    return half4(.036,.065,.087,.4h*(1-GroundObservation(i.uv+float2(4,0))))*i.tint;
+                {
+                    float2 uv=i.uv+float2(4,0);
+                    half3 land=SAMPLE_TEXTURE2D_BIAS(_District,sampler_District,uv,-.45h).rgb;
+                    half3 fog=land*half3(.57,.64,.73)+half3(.002,.003,.004);
+                    return half4(lerp(fog,land*1.28h,GroundObservation(uv)),1)*i.tint;
+                }
                 if (i.uv.x<-.5)
                     return Territory(i.uv+float2(2,0))*i.tint;
                 // Preserve the canvas pixel grid across the two texture formats.

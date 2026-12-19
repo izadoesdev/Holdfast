@@ -508,8 +508,7 @@ namespace Siltline
                 bool hot=Hitbox(frame,Action.SupplyZoom,"View the whole district",3);
                 Paint(frame,ink);
                 var inset=new Rect(frame.x+5,frame.y+5,width,width*.8f);
-                Paint(inset,white,SurveyArt);
-                SightOverlay(inset);
+                DistrictTerrain(inset);
                 Paint(inset,Fade(ink,.43f));
                 float scale=width/Game.Map.Width;
                 var area=new Rect(inset.x+supplyWindow.x*scale,inset.yMax-supplyWindow.yMax*scale,
