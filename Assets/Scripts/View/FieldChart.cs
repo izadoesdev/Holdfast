@@ -1316,7 +1316,7 @@ namespace Siltline
             if ((at-mouse).sqrMagnitude<144) MemberHint(group,index);
         }
 
-        void FieldMembers(Rect bounds)
+        void FieldMembers(Rect bounds,float bodyHalfWidth)
         {
             bearingCount=0;
             foreach (var mark in memberMarks)
@@ -1344,6 +1344,9 @@ namespace Siltline
                     Dot(at,size,ink);
                     Dot(at,size-3,focus?amber:white);
                 }
+                // A label that clears the dot can still hide the soldier below it.
+                if (mark.picked && bodyHalfWidth>0 && Place(mark.point,out var foot))
+                    area=Rect.MinMaxRect(at.x-bodyHalfWidth,area.yMin,at.x+bodyHalfWidth,Mathf.Max(area.yMax,foot.y));
                 reserved.Add(area);
             }
         }
@@ -1419,7 +1422,8 @@ namespace Siltline
                 TargetMark(spot,amber,24);
                 reserved.Add(new Rect(spot.x-14,spot.y-14,28,28));
             }
-            FieldMembers(bounds);
+            float closeness=near*Mathf.InverseLerp(10,13,play.Rig.Span);
+            FieldMembers(bounds,closeness>.01f ? Mathf.Max(7,.42f*h/play.Rig.Span) : 0);
             if (wide>0)
             {
                 // Buildings can't move, labels can: badges claim their place first.
@@ -1438,7 +1442,6 @@ namespace Siltline
                 opacity=1;
             }
             // Unit labels up close, fading out as the counters fade in.
-            float closeness=near*Mathf.InverseLerp(10,13,play.Rig.Span);
             if (closeness>.01f)
                 for(int pass=0;pass<2;pass++)
                 for(int k=0;k<shownCount;k++)

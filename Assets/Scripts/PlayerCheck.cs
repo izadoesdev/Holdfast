@@ -5741,6 +5741,14 @@ namespace Siltline
                 Require(widest>=3 && widest<=14 ? null : $"{name}: squad spread {widest:F2} m");
                 Debug.Log($"{name}: span {field.Rig.Span:F1}, pair distances {closest:F2}–{widest:F2} m");
                 Save(lens,target,name);
+                var hud=field.Display;
+                Require(hud.UnitLabel(group.Id,out _,out _,out _) ? null : $"{name}: missing squad label");
+                for (int i=0;i<start.Length;i++)
+                {
+                    Vector2 chest=lens.WorldToScreenPoint(field.View.Member(group,i)+Vector3.up*1.1f);
+                    Require(hud.Hit(chest,out _)!=(Action.Unit,group.Id) ? null :
+                        $"{name}: squad label covers member {i+1} at {chest}");
+                }
             }
 
             using var film=DetailFilm.Open(lens,target,"Squad");
