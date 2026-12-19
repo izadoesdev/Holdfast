@@ -549,7 +549,7 @@ namespace Siltline
             var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,ReadFaction(),
                 count,ai,ReadFaction(),ReadFaction(),ReadFaction());
             Check((uint)map<DistrictCount && mode<=BattleMode.TownControl && difficulty<=Difficulty.Veteran &&
-                minutes>=5 && minutes<=30 && supplies>=100 && supplies<=300 && rules.TownTarget==target);
+                minutes>=5 && minutes<=MatchRules.MaxMinutes && supplies>=100 && supplies<=MatchRules.MaxSupplies && rules.TownTarget==target);
             // Validate the legacy district byte before resolving the sole playable map.
             return (Vale.Normalize(map),rules);
         }

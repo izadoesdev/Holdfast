@@ -307,8 +307,8 @@ namespace Siltline
             int rival=SavedOptions.Read("RivalCommand",(int)Difficulty.Veteran);
             int faction=SavedOptions.Read("AlderFaction",0);
             Setup = new MatchRules((BattleMode)Mathf.Clamp(mode,0,(int)BattleMode.TownControl),
-                Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,30),
-                Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,300),
+                Mathf.Clamp(SavedOptions.Read("BattleMinutes",15),5,MatchRules.MaxMinutes),
+                Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,MatchRules.MaxSupplies),
                 ValidDifficulty(rival) ? (Difficulty)rival : Difficulty.Veteran,
                 SavedOptions.Read("TownTarget",Town.Standard),
                 alderFaction:(uint)faction<=(uint)Faction.FreeTowns ? (Faction)faction : Faction.Union);
