@@ -660,7 +660,12 @@ namespace Siltline
                     float bottom=SupplyOpen ? MapSpace.yMax : h;
                     Tag(play.Message,new Vector2((w-Side)*.5f,bottom-22),paper,16);
                 }
-                if (hint!=null && play.Prefs.Hints.Enabled) Tooltip(hint);
+                if (hint!=null && play.Prefs.Hints.Enabled)
+                {
+                    if (!SupplyOpen && !play.PickingPoint && play.Message==null)
+                        Text(hint,chart.center.x,h-16,15,quiet,Type.Heavy,Align.Center,max:w-Side-20);
+                    else Tooltip(hint);
+                }
                 VoteStrip(ObjectiveCenter,HeaderBottom);
                 Performance();
                 return;
