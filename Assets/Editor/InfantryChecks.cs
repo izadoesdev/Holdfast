@@ -1645,7 +1645,13 @@ namespace Siltline.Editor
                     BothGrips() && (SashTip()-lowTip).sqrMagnitude<1e-6f,"one failed reach moved the other hand");
                 sentry.Ducked=false;
                 sentry.Exposed=true;
-                for (int frame=0;frame<16;frame++) Frame(farm.Center,.05f);
+                for (int frame=0;frame<16;frame++)
+                {
+                    Frame(farm.Center,.05f);
+                    var tip=SashTip();
+                    Check(tip.y>=deckY+.9f || Vector2.Dot(farm.Port(sash)-tip.Ground(),sentry.Facing)>0,
+                        $"rifle passed through masonry while rising at frame {frame}");
+                }
                 var watchPose=game.FriendlyMotion(game.Groups[watch.Id],sentry.Slot,1);
                 Check(watchPose.Exposed && !watchPose.Aiming && !watchPose.Firing,"sash watch required a target or shot");
                 Check(Mathf.Abs(SashTip().y-deckY-farm.PortHeight(sash))<.08f,

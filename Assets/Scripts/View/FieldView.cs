@@ -3543,19 +3543,15 @@ namespace Siltline
         // Move both glove contacts with the prop. A failed second reach must undo the first.
         internal static bool FoldWeapon(Transform prop,(Transform arm,Transform elbow,Transform hand) left,
             (Transform arm,Transform elbow,Transform hand) right,Vector3 leftGrip,Vector3 goal,Vector3 along,float weight,
-            bool bothHands=false)
+            bool atSill=false)
         {
             var l=Reach.Glove(left.elbow,left.hand);
             var r=Reach.Glove(right.elbow,right.hand);
-            // A blended rise can separate a glove from the stock even though the
-            // soldier never let go. Preserve actual releases, such as a throw.
-            if (!bothHands)
-            {
-                var local=prop.worldToLocalMatrix;
-                float gap=Mathf.Max((local.MultiplyPoint3x4(l)-leftGrip).sqrMagnitude,local.MultiplyPoint3x4(r).sqrMagnitude);
-                weight*=GripContact(gap);
-                if (weight<=0) return false;
-            }
+            // An interrupted throw carries the gun in one hand until both grips return.
+            var local=prop.worldToLocalMatrix;
+            float gap=Mathf.Max((local.MultiplyPoint3x4(l)-leftGrip).sqrMagnitude,local.MultiplyPoint3x4(r).sqrMagnitude);
+            weight*=GripContact(gap);
+            if (weight<=0) return false;
             var barrel=Vector3.ProjectOnPlane(-prop.forward,Vector3.up);
             var turn=Quaternion.AngleAxis(Vector3.SignedAngle(barrel,along,Vector3.up)*weight,Vector3.up);
             var pivot=(l+r)*.5f;
@@ -3566,7 +3562,15 @@ namespace Siltline
             var upperR=right.arm.localRotation;
             var lowerR=right.elbow.localRotation;
             prop.GetPositionAndRotation(out var at,out var rotation);
-            if (!Fold(left,l,prop.TransformPoint(leftGrip)) || !Fold(right,r,at))
+            var foregrip=prop.TransformPoint(leftGrip);
+            if (atSill)
+            {
+                // As the shoulders turn, a grip can fall inside the elbow's minimum
+                // reach. Lower the whole rifle enough to keep both hands attached.
+                ClearElbow(left,l,foregrip);
+                ClearElbow(right,r,at);
+            }
+            if (!Fold(left,l,foregrip) || !Fold(right,r,at))
             {
                 left.arm.localRotation=upperL;
                 left.elbow.localRotation=lowerL;
@@ -3576,6 +3580,16 @@ namespace Siltline
             }
             prop.SetPositionAndRotation(goal+turn*(at-pivot),turn*rotation);
             return true;
+
+            void ClearElbow((Transform arm,Transform elbow,Transform hand) side,Vector3 grip,Vector3 socket)
+            {
+                var shoulder=side.arm.position;
+                var elbow=side.elbow.position;
+                var delta=goal+turn*(Vector3.Lerp(grip,socket,weight)-pivot)-shoulder;
+                float near=JointReach((elbow-shoulder).magnitude,(grip-elbow).magnitude,0,false);
+                if (delta.sqrMagnitude<near*near)
+                    goal.y-=delta.y+Mathf.Sqrt(near*near-delta.x*delta.x-delta.z*delta.z);
+            }
 
             bool Fold((Transform arm,Transform elbow,Transform hand) side,Vector3 grip,Vector3 socket)
             {
@@ -3981,8 +3995,7 @@ namespace Siltline
                 var normal=f.TuckNormal;
                 var along=Vector3.Cross(Vector3.up,normal)*Tall.Side;
                 var goal=f.DisplayPoint+normal*(.24f*f.Stature);
-                FoldWeapon(prop,(Bones[5],Bones[6],Bones[7]),(Bones[9],Bones[10],Bones[11]),Tall.LeftGrip,goal,along,f.TuckWeight,
-                    bothHands:f.WindowBlend && !f.Blend.HasClip("Throw"));
+                FoldWeapon(prop,(Bones[5],Bones[6],Bones[7]),(Bones[9],Bones[10],Bones[11]),Tall.LeftGrip,goal,along,f.TuckWeight,atSill:true);
             }
 
             public Vector3 Mouth(Figure f) => Bones[3].position+
