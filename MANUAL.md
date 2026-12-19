@@ -71,7 +71,7 @@ Choose **Change battle → Free Towns** in any mode. Solo play remembers your
 choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
 
 In Town Control you start with two squads of Volunteers, a loaded Branik flatbed and an excavator.
-Send both squads to West Wells. They take separate streets.
+Send both squads to West Wells on Red Salt or South Works on Foundry. They take separate streets.
 The first delivery brings enough people for another squad.
 
 Open **Infantry** or **Vehicles** for the usual units, including mortars,
@@ -91,6 +91,7 @@ map and radio from left to right. Hover over an icon for its name and shortcut.
 
 **Learn to play** starts Town Control on Easy. You have two six-person squads,
 a loaded supply truck and an excavator. Free Towns calls its squads **Volunteers**.
+On Foundry, use South Works wherever the steps below name West Wells.
 
 1. **Look around.** Pan with **WASD** and zoom with the wheel or **+ / −**. **Home** returns to base.
 2. **Pick a squad.** Click a squad badge. **Find squad** brings one into view without selecting it.
@@ -114,6 +115,9 @@ On the field, choose **Skip step** or **End training**. Close the map with
 keeps the steps you finished. **Replay training** resets the checklist.
 
 ## Objectives and modes
+
+Choose **Red Salt** or **Foundry** in **New battle**. The host chooses the
+district for a LAN match. A restart keeps the district.
 
 Set starting supplies to 100, 200, 300, 500 or 1,000. Holdout and Breakthrough
 run for 5, 10, 15, 20, 30, 45, 60 or 90 minutes.
@@ -175,20 +179,23 @@ to retake headquarters if it falls. Lose every FOB and that chance ends.
 ### Holdout
 
 Each third of the match has one pickup window. Stop a regular supply truck
-and a fit guard on foot inside West Wells. The truck must have no delivery
+and a fit guard on foot inside West Wells on Red Salt or South Works on
+Foundry. The truck must have no delivery
 assignment, passengers or squads boarding. Wait for the pickup report, then
 stop within 20 m of FOB Alder to drop off the group. Deliver **two groups** before time runs out.
 Thorn can intercept the truck on either leg. A truck already carrying a
 group can finish a trip after its pickup window closes.
 
-If the truck is lost, get another one to West Wells before the window
+If the truck is lost, get another one to the pickup before the window
 closes. Thorn wins as soon as two deliveries are impossible.
 
 ### Breakthrough
 
-Breakthrough starts with three Alder squads near Salt Market. Leave one
-to take a block there or in Quarry or Kilns. Get two squads into the eastern
-streets of East Gate on foot while that route is open. Each needs at least
+Breakthrough starts with three Alder squads. On Red Salt, leave one
+to take a block in Quarry, Salt Market or Kilns and send the other two
+to East Gate. On Foundry, hold a block in North Park, Union Square or
+Rail Yard and send two squads to Heights. Get both squads into the eastern
+streets on foot while that route is open. Each needs at least
 two fit members across at the same time. Thorn can cut the route behind them
 or hold the gate until time runs out.
 
@@ -223,6 +230,18 @@ house overlooking the east road. Only positions inside the four marked blocks
 count toward town control.
 Right-click a town name to spread your squads across its blocks. Right-click
 a spot on the ground for a precise destination.
+
+### Finding your way across Foundry
+
+In Town Control, one rifle squad starts on the approach to your nearest
+town. The other starts at headquarters with the truck and excavator.
+You can order the forward squad straight into a block while the second
+one takes a different street.
+
+From **South Works**, follow the main road through **Union Square** to
+**Heights**, or go around the centre through **North Park** or **Rail Yard**.
+Vehicles can cross the tracks. A tower can hide a whole street from a
+spotter across the square.
 
 ## Camera
 
@@ -821,7 +840,8 @@ station 15 m. [Outpost stock reports](#supply) use a separate network.
 
 **Settings → Audio → Radio chatter** defaults to **Reduced**. Choose
 **Urgent only** for fewer spoken interruptions or **Full** for more
-conversation. The written log stays the same.
+conversation. Reduced skips routine radio clicks and many replies from
+command. Urgent calls still come through. The written log stays the same.
 
 Open **Radio** with **L**. Choose **All**, **Alerts** or **Losses**, then
 scroll or click the scrollbar. Click a row with a grid reference to visit
@@ -1111,7 +1131,7 @@ Each visible vehicle runs an engine loop with track clatter or tyre noise, whose
 level follow their speed. A tank or IFV watching for targets traverses its
 turret now and then. Engines recede with distance.
 Buildings that fall rumble, burning wrecks crackle, and a short squelch
-marks a burst of radio messages.
+marks urgent radio messages. Full chatter also marks routine messages.
 
 Rockets take the longest to cross the screen. Tank rounds have a bright
 leading edge and IFVs leave shorter, faster streaks. The flash and sound
@@ -1139,6 +1159,23 @@ At a distance the field shows role icons. A red frame shows contact, a heavy
 bar shows a pinned group and a cross marks an injury or vehicle damage. A
 short bar below the icon shows missing people. The amber dot means an order
 is waiting for a reply. Hover to read a name and activity.
+
+### Cover inside buildings
+
+Select a squad inside an apartment block to cut away the tower. Soldiers
+use the two lower floors. The upper flats still stop shots. A squad with
+good views of every approach can stay put. Watch the windows when a shot
+hits nearby. A guard can duck, warn the others and walk to another opening
+on the same floor. A new report can change the route at a hallway junction.
+Each soldier needs their own clear sighting to fire.
+
+Repeated heavy hits on the same piece of wall can open a firing lane.
+A round can still hit the far wall. Breaking a sill can cost the garrison
+that firing position. A fit guard looks for a free window on the same floor
+before leaving. **Hold Fire** still applies during the move. Crews can
+restore damaged masonry with a full repair before the building falls.
+A breach lets shots through, but soldiers still use the door. A collapsed
+building cannot take another squad.
 
 ### Contested entrances
 
