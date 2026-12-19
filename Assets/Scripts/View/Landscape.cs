@@ -991,7 +991,7 @@ namespace Siltline
             {
                 distantGround=distant;
                 foreach (var tile in tiles.Values)
-                    if (tile.Survey) tile.Survey.forceMeshLod=distant ? 1 : 0;
+                    if (tile.Survey) tile.Survey.forceMeshLod=(short)(distant ? 1 : 0);
             }
             UpdateVisibility(camera,size,detail);
             if (falls.Count!=0) CollectFalls(detail,tick);
