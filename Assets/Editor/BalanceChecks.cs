@@ -118,6 +118,49 @@ namespace Siltline.Editor
             return report.ToString();
         }
 
+        // Same starting ground and roll stream. Let each slot pick a target
+        // and fire for itself, with no commander ordering a new destination.
+        internal static string InfantryContact(Vale vale)
+        {
+            var flat=Flat(vale);
+            var log=new StringBuilder("Infantry contact, 5 seconds per case, first shot in ticks, zero means silent");
+            foreach (var role in new[]{Role.Line,Role.Guard,Role.AntiArmor,Role.Sniper,Role.Medic,Role.Drone,Role.Mortar})
+            foreach (int gap in new[]{5,30,65,120,145,185})
+            foreach (var mode in new[]{"front","rear","exchange","hold"})
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(0);
+                var team=game.StageCheck(1,role,Spot(1));
+                var other=game.StageCheck(-1,Role.Line,Spot(1,gap));
+                if (mode=="rear") foreach (var p in team.People) p.Facing=Vector2.left;
+                team.HoldFire=mode=="hold";
+                other.HoldFire=mode=="front" || mode=="rear";
+                int first=0,rounds=0,returnFire=0,shooters=0,pinned=0;
+                for (int tick=1;tick<=5*Production.TicksPerSecond;tick++)
+                {
+                    game.Tick();
+                    foreach (var p in team.People)
+                        if (p.Pinned) pinned|=1<<p.Slot;
+                    foreach (var shot in game.AllShots)
+                    {
+                        if (shot.Tick!=game.Ticks) continue;
+                        if (shot.Side<0) { ++returnFire; continue; }
+                        if (shot.Shooter!=team.Id || shot.Slot<0 || shot.Weapon==Weapon.Launcher)
+                            throw new InvalidOperationException($"Unexpected shooter or launcher against infantry in {role} {gap} {mode}");
+                        if (first==0) first=tick;
+                        shooters|=1<<shot.Slot;
+                        ++rounds;
+                    }
+                }
+                if (mode=="hold" && rounds!=0 || other.HoldFire && returnFire!=0 ||
+                    mode=="front" && role==Role.Line && gap<=30 && rounds==0)
+                    throw new InvalidOperationException($"Fire control in {role} {gap} {mode}, sent {rounds}, received {returnFire}");
+                int mobile=Array.FindAll(team.People,p=>p.Mobile).Length;
+                log.AppendLine().Append($"CONTACT {role} {gap} {mode} first={first} slots={shooters} rounds={rounds} opposing={returnFire} pinned={pinned} mobile={mobile}");
+            }
+            return log.ToString();
+        }
+
         // Both sides can shoot. Keep trades and timeouts separate from outright wins.
         internal static string Counters(Vale vale)
         {
