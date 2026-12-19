@@ -27,7 +27,7 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Peers must agree on AI withdrawal and local recovery decisions.
+        // Peers must agree on sentry directions, trench fronts and linked territory.
         internal const uint Protocol = 0x534C0052;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
