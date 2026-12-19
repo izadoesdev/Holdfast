@@ -756,10 +756,15 @@ namespace Siltline.Editor
         {
             var team=game.Teams(1)[0];
             var point=new Person("Point",team,game.Map.Yard,0,0) { Duty=Duty.Moving, Stance=Stance.Prone };
-            var mate=new Person("Mate",team,game.Map.Yard,1,1) { Duty=Duty.Moving };
+            var mate=new Person("Mate",team,game.Map.Yard,1,1);
+            var idle=new PersonReport(mate,19);
+            mate.Duty=Duty.Moving;
             var group=new Group(0,"Crew",team.Role,-1,1);
             Require(group.Activity=="Awaiting report","Unreported crew labelled as casualties");
             group.People=new[]{new PersonReport(point,20),new PersonReport(mate,20)};
+            Require(FieldHud.Status(idle)=="Ready" && FieldHud.Status(idle,showReady:false)==null &&
+                FieldHud.Status(group.People[1],showReady:false)==FieldHud.Status(group.People[1]) &&
+                FieldHud.Status(group.People[1])!=null,"Compact member gauge hid an activity or changed an earlier report");
             group.Present=2;
             group.EnRoute=true;
             group.Place="A1";
