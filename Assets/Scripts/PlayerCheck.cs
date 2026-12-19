@@ -3594,7 +3594,12 @@ namespace Siltline
                 Require(field.View.VisibleWallSectors(walls[i].Id)==counts[i] && UpperMark(walls[i])
                     ? null : $"Repair retained old wall marks or lost support on {walls[i].Name}");
 
-            // Approach from the market street and let the squad claim its own windows.
+            // After the farmhouse fight the rival can already cover the market.
+            // Test entry and collapse on a fresh street with no other orders.
+            field.Restart(new MatchRules(BattleMode.Conquest,versus:true));
+            if (!field.Paused) field.Act(Action.Pause);
+            yield return null;
+            game=field.Game;
             var bazaar=game.Structures.Single(b=>b.Model=="GrandBazaar");
             var guards=game.StageCheck(1,Role.Line,bazaar.Door+new Vector2(10,-2));
             var unit=game.Groups[guards.Id];
