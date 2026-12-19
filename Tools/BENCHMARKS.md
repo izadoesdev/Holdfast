@@ -1,4 +1,4 @@
-# Siltline timings and budgets
+# Siltline timings and benchmarks
 
 Measured on 14 December 2026 on an Apple M4 Max with 14 cores and 36 GiB of RAM.
 macOS 26.5.1 (25F80), arm64, Python 3.12.14, Git 2.55.0, Unity 6000.7.0f1
@@ -53,33 +53,35 @@ fails the benchmark.
   invocation can also be a hit if a matching build exists. Check the output
   for `built` or `reused`. Keep the regular releases in their own folders.
 
-## Simulation and frame budgets
+## Simulation and frame measurements
+
+Tick times, frame times, heap growth and vehicle stalls are advisory.
+Compare runs on the same hardware with the same scenario, seed and priority.
+Investigate regressions even when the check passes. Invalid game state, lost
+orders, incomplete scenarios and missing measurements still fail the check.
 
 Run `python3 Tools/siltline.py check Load,Soak` at full priority. Check
 `~/Library/Caches/game.siltline.playguard/guard.log` for interruptions.
-`Load` stages the busiest battle. `Soak` runs seeds 20967, 317 and 911 and
+`Load` stages a battle at Salt Market. `Soak` runs seeds 20967, 317 and 911 and
 starts a fresh battle after each win. To repeat one seed use `check Seed20967`,
 `check Seed317` or `check Seed911`.
 
-* The editor uses the same tick interval as the player. The log identifies
-  main-thread CPU time or the wall-clock fallback. The 2 ms maximum and
-  1 ms p99 exclude the first 100 ticks of each battle and ticks with a
-  collection. Histogram buckets include their upper edge. The per-system
-  breakdown includes all ticks so excluded spikes remain visible.
-* The 6 ms check estimates the worst 4x frame by summing every window of
-  four consecutive eligible ticks. The game caps the frame interval at
-  50 ms before applying the speed multiplier. At 4x that allows four 50 ms
-  simulation steps. An exclusion or a new battle breaks the window.
-  The worst complete window across the run counts.
+* The editor logs main-thread CPU time or the wall-clock fallback. Peak
+  and p99 tick times exclude the first 100 ticks of each battle and ticks
+  with a collection. Histogram buckets include their upper edge. The
+  per-system breakdown includes every tick so excluded spikes remain visible.
+* The worst 4x frame estimate is the largest sum of four consecutive
+  eligible ticks. A new battle or excluded tick breaks the window. The
+  check needs at least one complete window and a positive tick time.
 * Per-tick bytes measure positive changes in the editor's managed heap.
-  Unity Mono's per-thread allocation counter always reads zero on this Mac.
-  Roll-call array counts are measured separately. For the 8 MiB limit,
+  The editor reports roll-call array counts separately.
   `Load` compares the collected heap after one minute with the actual end,
   even on an early win. `Soak` takes its baseline after two minutes across
   all battles. A run ending at or before its baseline fails.
-* Vehicle progress is checked throughout, including warm-up. The 30 s
-  limit applies to vehicles under orders and to stationary freight on
-  active routes. A detour can increase route length while the truck moves.
+* Vehicle progress is checked throughout, including warm-up. The editor
+  logs stalls for vehicles under orders and freight on active routes.
+  The 30-second interval controls diagnostic logging. A detour can
+  increase route length while the truck moves.
   Each side reports active truck-ticks. “No active trips observed” means
   the run provided no freight coverage for that side. Each soak battle
   logs its own counts with the scripted player's seed, duration, winner,
@@ -88,10 +90,12 @@ starts a fresh battle after each win. To repeat one seed use `check Seed20967`,
   It requires observed trips and stocked sites on both sides.
 
 With a check player, `python3 Tools/siltline.py scenario --app "$app" load`
-checks a 2 ms tick and 4 ms view maximum. Frame intervals include waits and
+requires frame samples and positive simulation and view timings. The log
+counts frames with more than 4 ms of view work and wall-clock intervals
+over 150 ms. Both counts are advisory. Frame intervals include waits and
 the screenshot readback. The flight recorder marks missing or repeated GPU
 timings as unavailable and keeps the load interval out of stall triggers.
-`check Bench` reports wall-clock timings separately from the editor budgets.
+`check Bench` reports wall-clock timings separately.
 
 ## Local iteration
 
@@ -124,19 +128,19 @@ This can count shared pages twice and miss peaks between results.
 Both sessions also caught a deliberate CS0103 error and a thrown Art
 check exception, then passed the repair without restarting. Those three
 saves are excluded from timings. In a separate comparison, watch and
-regular checks passed SurveyIsolation, Alder, Frostmill, Art and
-SpatialAudio with matching town distances and plot counts on both maps.
+regular checks passed SurveyIsolation, Art, SpatialAudio and both district
+checks available at the time. Town distances and plot counts matched.
 
 The original editor prepares the assets. Unity's JSON reader left nested
 motion and scenery arrays empty when asked to deserialize them into newly
-loaded types. The watcher now reads those records through the imported
-types and shares one private Alder survey cache across saves. Each check
-gets its own map arrays. The watcher uses Unity's assembly loader and
-keeps its outputs outside the normal compiler and player caches.
+loaded types. The watcher reads those records through the imported types.
+After each successful compile, Unity loads a new game assembly with its
+own Red Salt survey cache. Checks in that run reuse the decoded survey.
+The watcher keeps its outputs outside the normal compiler and player caches.
 
 Watch is for local feedback on existing C# scripts. Regular checks still
 exercise the complete Unity import and compilation pipeline. Only use
-regular checks for performance budgets, importing assets, source generators
+regular checks for performance measurements, importing assets, source generators
 and changes to serialized data layouts. Player code needs `compile` or a
 player build.
 
@@ -244,20 +248,21 @@ launched zero compilers (71.43 ms median, 74.52 ms slowest).
 
 ### Repeated map loads
 
-Batch editor checks and grouped player scenarios decode Alder Reach once
-per process. Every load gets its own six arrays, including the 74,853 props
-and 328,833 elevation samples. Single player scenarios, regular games and
-Frostmill keep their original loading path.
+Batch editor checks and grouped player scenarios decode Red Salt once per
+game assembly. Every load gets its own mutable survey arrays. Individual
+player scenarios and regular games read the survey directly.
 
-Run `python3 -B Tools/siltline.py check SurveyIsolation,Roster,Shelter,Alder,Frostmill,Roster`.
+Run `python3 -B Tools/siltline.py check SurveyIsolation,Roster,Shelter,RedSalt,Roster`.
 SurveyIsolation edits elevations and scenery, then checks the next load and
-all public array references. Run it first to time the initial parse. The two
-editor sessions below measured 70.89 and 80.60 ms initially, then 2.33 and
-2.47 ms per additional load (two copies each).
+all public array references. Run it first to time the initial parse.
 
-For player comparisons, use the same four-scenario command for a signed
-Mono player from `7fb8be5` and the current one. Three pairs used old/new,
-new/old and old/new order on the same Mac.
+The original measurements used an earlier survey with 74,853 props and
+328,833 elevation samples. Two editor sessions measured 70.89 and 80.60 ms
+initially, then 2.33 and 2.47 ms per additional load (two copies each).
+
+The historical player comparison used the same four-scenario command
+for a signed Mono player from `7fb8be5` and the version with survey caching.
+Three pairs used old/new, new/old and old/new order on the same Mac.
 
 ```sh
 /usr/bin/time -l python3 -B Tools/siltline.py scenario --app Builds/LocalIteration/Siltline.app smoke training drone wreck

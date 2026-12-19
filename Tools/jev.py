@@ -261,7 +261,7 @@ def parse_args(argv=None):
     parser.add_argument("--map", choices=["RedSalt"], default="RedSalt")
     parser.add_argument("--battle", choices=["TownControl", "Holdout", "Breakthrough", "Conquest"], default="TownControl")
     parser.add_argument("--level", choices=["Easy", "Regular", "Veteran"], default="Veteran")
-    parser.add_argument("--supplies", type=int, choices=[100, 200, 300], default=100)
+    parser.add_argument("--supplies", type=int, choices=[100, 200, 300, 500, 1000], default=100)
     parser.add_argument("--seed-offset", type=int, default=0, help="add to the rival commander seed for paired trials")
     parser.add_argument("--target", type=int, choices=[2400, 3600, 4500, 5400], default=2400,
                         help="Town Control score target (4500 for standard length)")

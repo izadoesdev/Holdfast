@@ -15,6 +15,18 @@ else:
 
 
 class JevTests(unittest.TestCase):
+    def test_starting_supplies_for_matches_and_replays(self):
+        args = ["stock", "trial"]
+        self.assertEqual(jev.parse_args(args).supplies, 100)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+            jev.parse_args([*args, "--supplies", "750"])
+        self.assertEqual(error.exception.code, 2)
+        for mode in ("stock", "live", "replay"):
+            for amount in (500, 1000):
+                with self.subTest(mode=mode, amount=amount):
+                    selected = jev.parse_args([mode, "trial", "--supplies", str(amount)])
+                    self.assertEqual(selected.supplies, amount)
+
     def test_only_red_salt_can_be_selected(self):
         args = ["stock", "trial"]
         self.assertEqual(jev.parse_args(args).map, "RedSalt")

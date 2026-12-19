@@ -438,11 +438,14 @@ namespace Siltline.Editor
             int offset=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SEED_OFFSET")??"0");
             int seed=checked(17+offset);
             int supplies=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_SUPPLIES")??"100");
-            if (supplies is not (100 or 200 or 300)) throw new InvalidOperationException("Invalid starting supplies");
+            if (supplies is not (100 or 200 or 300 or 500 or MatchRules.MaxSupplies))
+                throw new InvalidOperationException("Invalid starting supplies");
             int target=int.Parse(Environment.GetEnvironmentVariable("SILTLINE_JEV_TARGET")??Town.Short.ToString());
             var rules=new MatchRules(mode,supplies:supplies,rival:level,townTarget:target);
             if (rules.TownTarget!=target) throw new InvalidOperationException("Invalid Town Control target");
             var game=new Skirmish(Vale.Load(map),rules,seed);
+            if (game.Company.Supplies!=supplies || game.Rival.Supplies!=supplies)
+                throw new InvalidOperationException($"Expected {supplies} starting supplies per side, got {game.Company.Supplies} and {game.Rival.Supplies}");
             var company=new BaseProgress();
             var rival=new BaseProgress();
             game.EnableDuel();
