@@ -159,7 +159,7 @@ namespace Siltline
         void MeasureFieldInset()
         {
             bool survey=play.Mode==Tool.Select;
-            if (OpenPanel!=Action.Ground || play.House!=null || !survey && play.Mode!=Tool.AimMission) return;
+            if (OpenPanel!=Action.Ground || play.House!=null || !survey && !play.PickingPoint) return;
             chart=FieldInset(fieldControls.yMax);
             fieldPanels.Add(chart);
         }
@@ -2202,14 +2202,23 @@ namespace Siltline
 
         void Placement()
         {
-            if (play.Mode==Tool.AimMission)
+            if (play.PickingPoint)
             {
                 bool onMap=chart.Contains(mouse);
                 if (onMap) hint=null;
                 bool hit=onMap || !ExpandedMap && !play.OverHud;
                 var tint=amber;
                 string reach="Pick on the field or map  /  Esc cancels";
-                if (hit)
+                if (play.Mode==Tool.Patrol && hit)
+                {
+                    var team=Game.Sections(Game.Viewer)[play.First.Id];
+                    var point=play.MissionPoint;
+                    var error=Game.PatrolError(play.First,point);
+                    tint=error!=null ? accent : ice;
+                    var order=error ?? (play.ShiftHeld ? "Click to hover" : "Click to orbit  /  Shift to hover");
+                    reach=Join(Metres(Vector2.Distance(team.Position,point)),"  /  ",order);
+                }
+                else if (hit)
                 {
                     var g=play.First;
                     var point=play.MissionPoint;

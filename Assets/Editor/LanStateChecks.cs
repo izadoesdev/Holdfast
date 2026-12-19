@@ -435,6 +435,41 @@ namespace Siltline.Editor
                 "close strike lacked its warning, was vetoed or could be ordered twice");
             for (int i=timed.Ticks;i<timed.Rules.Deadline;i++) timed.Tick();
             Require(timed.Winner!=0 && !timed.Own.Air.Active && !nearby.Apply(timed).Ok,"flight survived the result");
+
+            // The two players see opposite sides. The aircraft follows the same command on both.
+            a=new Skirmish(flat,rules,17) { Viewer=-1 };
+            b=new Skirmish(flat,rules,17);
+            var pilots=a.StageCheck(-1,Role.Drone,station);
+            b.StageCheck(-1,Role.Drone,station);
+            var unit=a.OwnGroups[pilots.Id];
+            var perch=station+Vector2.right*150;
+            var task=new BattleOrder(Request.Patrol,unit,flag:true){Side=-1,Point=perch,Ticket=unit.Issued};
+            Send(task,false);
+            Advance(80);
+            var crewStart=pilots.Position;
+            var launch=pilots.DronePoint;
+            Send(task);
+            Require(pilots.DronePoint==launch && pilots.DroneTask==Patrol.Hover,"patrol teleported or lost hover");
+            var bad=task;
+            bad.Point=station+Vector2.right*(VehicleLibrary.DroneLink+5);
+            Send(bad,false);
+            Advance(1);
+            Require(Vector2.Distance(launch,pilots.DronePoint)<=VehicleLibrary.DroneNormalSpeed*Skirmish.Step+.001f,
+                "patrol jumped to its new assignment");
+            Advance(280);
+            Require(pilots.DronePoint==perch && pilots.Position==crewStart && unit.Issued==task.Ticket && unit.Scouting,
+                "hover moved the crew, lost its position or stopped reporting");
+            task.Flag=false;
+            Send(task);
+            Advance(240);
+            Require(Mathf.Abs(Vector2.Distance(perch,pilots.DronePoint)-VehicleLibrary.DroneOrbit)<.1f,
+                "remote orbit missed its assigned centre");
+            Send(new BattleOrder(Request.Move,unit){Side=-1,Point=crewStart+Vector2.up*18});
+            Send(task,false);
+            Advance(1);
+            Require(!unit.Scouting && pilots.DroneTask==Patrol.Returning,"remote drone kept scouting on recall");
+            Advance(360);
+            Require(pilots.DroneTask==Patrol.Local && pilots.Position!=crewStart,"remote drone stranded its crew");
             return $"Hellfire disabled {disabled}/{squad.Length} exposed troops, destroyed only the struck tank";
         }
 

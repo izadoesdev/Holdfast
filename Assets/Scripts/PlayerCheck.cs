@@ -2114,6 +2114,28 @@ namespace Siltline
                 lens.orthographicSize=span;
                 lens.transform.position=cameraHome;
                 yield return Reach(group,air.Ground(),VehicleLibrary.DroneRadius);
+                var pilot=team.Position;
+                var command=group.Issued;
+                var watch=pilot+Vector2.right*125;
+                yield return Click(mouse,hud.ControlCenter(Action.Patrol));
+                yield return Click(mouse,OnChart(pilot+Vector2.right*240));
+                Require(field.Mode==Tool.Patrol && team.DroneTask==Patrol.Local ? null : "Invalid patrol consumed the order");
+                yield return PressKey(UnityEngine.InputSystem.Key.M);
+                Point(mouse,OnChart(watch));
+                yield return null;
+                Require(hud.ExpandedMap && field.Mode==Tool.Patrol ? null : "Map cancelled patrol");
+                Save(lens,target,"DroneOrbitOrder");
+                yield return Click(mouse,OnChart(watch));
+                Require(field.Mode==Tool.Select && team.DroneTask==Patrol.Orbit &&
+                    Vector2.Distance(team.PatrolCenter,watch)<4 ? null : "Orbit missed the marked point");
+                yield return PressKey(UnityEngine.InputSystem.Key.U);
+                yield return TapWithKeys(OnChart(watch),UnityEngine.InputSystem.Key.LeftShift);
+                Require(team.DroneTask==Patrol.Hover && group.Issued==command && team.Position==pilot ?
+                    null : "Hover failed or moved the crew");
+                for (int i=0;i<260 && team.DronePoint!=team.PatrolCenter;i++) game.Tick();
+                Require(team.DronePoint==team.PatrolCenter && group.Scouting ? null : "Drone missed hover");
+                yield return null;
+                Save(lens,target,"DroneWatch");
                 Require(game.Move(group,game.Map.Yard) ? null : "Drone team refused movement");
                 for (int i=0;i<60 && group.Scouting;i++) yield return null;
                 Require(!group.Scouting ? null : "Drone kept scouting after recall");

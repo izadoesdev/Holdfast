@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation, ForceTarget }
+    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation, ForceTarget, Patrol }
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew }
     public enum Action
     {
@@ -18,7 +18,7 @@ namespace Siltline
         Reinforce, Fortify, UndoPoint, DismissHouse, Adapt, PostTeam, HireRunner, PlanWatch, WatchPreset,
         CareTeam, SendToCare, CarePage, LocateTeam, SupplyPost, SupplyGroup, PinLayer, QuickSupply, EditSupply, SupplyZoom, SupplyOrder, SupplyView,
         MapLayer, SupplyUnit, SupplySite, SupplyStep, SupplyPage, CancelSupply, SendSupply, FindGround, Care, Posture,
-        DigIn, RosterPage, Outpost, Extend, SapPost, OccupyTrench, AimMission, FindDrone,
+        DigIn, RosterPage, Outpost, Extend, SapPost, OccupyTrench, AimMission, FindDrone, Patrol,
         FindReport, VisitReport, NextAlert, ReturnView, ReportFilter, ToggleRoster, ToggleScore, ToggleUnit, Suppress,
         Lan, LanHost, LanChoose, LanJoin, LanStart, LanRetry, LanPreset, LanTeams, LanFaction, LanSide, LanReady, LanKick, LanSettings, Updates, GetUpdate, AutoDownload, ReleasePage, WhatsNew, NewsTopic,
         GuidePage, Training, ChooseFaction, AirView, Infrared, AirContact, AirStrike, RecallAir, AirZoom, AirCenter,
@@ -162,7 +162,10 @@ namespace Siltline
         internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
         internal bool ShowTrench => TrenchNeeded>0 && (Mode==Tool.Occupy || aimTrench || Pulse<=0);
         internal Vector2 MissionPoint => Game.Map.Size.Clamp(hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse);
-        internal bool MissionSmoke => Keyboard.current?.shiftKey.isPressed==true;
+        internal bool PickingPoint => Mode is Tool.AimMission or Tool.Patrol;
+        internal bool ShiftHeld => Keyboard.current?.shiftKey.isPressed==true;
+        bool CanPatrol => Selection.Count==1 && SelectedPerson<0 && First.Role==Role.Drone && First.Scouting && Game.CanOrder(First);
+        internal bool MissionSmoke => ShiftHeld;
         const string NoSmoke="No smoke rounds  /  Release Shift to fire";
         internal string MissionError(Vector2 point) => MissionSmoke && !First.Stats.CanScreen ? NoSmoke : Game.MissionError(First,point);
         bool CanPickTarget => Selection.Count==1 && SelectedPerson<0 && Game.CanOrder(First) && Profile.Indirect(First.Role);
@@ -1545,6 +1548,12 @@ namespace Siltline
                 return;
             }
             if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
+            if (k.uKey.wasPressedThisFrame && !ShiftHeld && !k.altKey.isPressed && !CommandHeld &&
+                Mode is Tool.Select or Tool.Patrol && CanPatrol && !Aiming && !Dragging && !draggingMap)
+            {
+                Act(Action.Patrol);
+                return;
+            }
             if (k.f2Key.wasPressedThisFrame)
             {
                 ReleasePointer();
@@ -1812,9 +1821,16 @@ namespace Siltline
                     SendAir(Request.CallAir,WorldMouse);
                     return;
                 }
-                if (Mode==Tool.AimMission && !Modal && (!OverHud || hud.OverChart(Pointer)))
+                if (PickingPoint && !Modal && (!OverHud || hud.OverChart(Pointer)))
                 {
-                    FireMission(MissionPoint);
+                    if (Mode==Tool.Patrol)
+                    {
+                        var point=MissionPoint;
+                        var order=Order(new(Request.Patrol,First,flag:ShiftHeld){Point=point,Ticket=First.Issued});
+                        if (order.Ok) { Cancel(); Mark(point); }
+                        Result(order.Error,(ShiftHeld ? "Drone hover  /  " : "Drone orbit  /  ")+Game.Location(point));
+                    }
+                    else FireMission(MissionPoint);
                     return;
                 }
                 // An already completed tap goes straight to the normal SupplyUnit action.
@@ -2161,7 +2177,7 @@ namespace Siltline
         void ValidateOrderTool()
         {
             if (Mode==Tool.Occupy && First==null || Mode==Tool.ForceTarget && !CanAim() ||
-                Mode==Tool.AimMission && !CanPickTarget)
+                Mode==Tool.AimMission && !CanPickTarget || Mode==Tool.Patrol && !CanPatrol)
                 Cancel();
         }
 
@@ -2307,7 +2323,7 @@ namespace Siltline
                 case Action.Support:
                 {
                     bool close=hud.OpenPanel==action;
-                    if (action==Action.Chart && Mode==Tool.AimMission) hud.Fold();
+                    if (action==Action.Chart && PickingPoint) hud.Fold();
                     else Cancel();
                     Minimal=false;
                     if (close) break;
@@ -2435,7 +2451,7 @@ namespace Siltline
                     break;
                 case Action.MapLayer:
                     var selectedSite=hud.Station;
-                    if (Mode==Tool.AimMission && (MapLayer)id!=MapLayer.Field) Cancel();
+                    if (PickingPoint && (MapLayer)id!=MapLayer.Field) Cancel();
                     if (!hud.ExpandedMap) Act(Action.Chart);
                     hud.ShowLayer((MapLayer)id);
                     if (hud.SupplyOpen && Game.CanSupplyTo(selectedSite))
@@ -2544,6 +2560,9 @@ namespace Siltline
                     break;
                 case Action.AimMission:
                     if (CanPickTarget) BeginTool(Tool.AimMission);
+                    break;
+                case Action.Patrol:
+                    if (CanPatrol) BeginTool(Tool.Patrol);
                     break;
                 case Action.FindReport:
                     if (First!=null && hud.SupportPoint(First) is Vector2 reportPoint)

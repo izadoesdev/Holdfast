@@ -4,6 +4,7 @@ using UnityEngine;
 namespace Siltline
 {
     internal enum DroneState { Grounded, Launching, Scouting, Recalling }
+    internal enum Patrol { Local, Orbit, Hover, Returning }
 
     internal sealed partial class Section
     {
@@ -12,6 +13,8 @@ namespace Siltline
         internal float DroneYaw, PreviousDroneYaw, RotorTurns, PreviousRotorTurns;
         internal Vector2 DroneLean, PreviousDroneLean;
         internal Vector2 DronePoint, PreviousDronePoint;
+        internal Patrol DroneTask;
+        internal Vector2 PatrolCenter;
         internal bool CanScout(int tick)
         {
             if (Isolated || Safe || Wiped || Garrison!=null || !Leader.Mobile)
@@ -44,8 +47,25 @@ namespace Siltline
             return (low+high+Vector2.Scale(high-low,new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))))*.5f;
         }
 
-        internal Vector2 PatrolPoint(Section s,float ahead=0) =>
-            DroneLoop(s.Position,Seconds*DroneOrbitRate+s.Id*2.4f+ahead);
+        internal Vector2 PatrolPoint(Section s,float ahead=0) => s.DroneTask==Patrol.Hover ? s.PatrolCenter :
+            DroneLoop(s.DroneTask==Patrol.Orbit ? s.PatrolCenter : s.Position,Seconds*DroneOrbitRate+s.Id*2.4f+ahead);
+
+        internal string PatrolError(Group g,Vector2 at)
+        {
+            if (g?.Role!=Role.Drone || !Orderable(g) || !g.Scouting || g.Boarding!=null ||
+                Team(g).AwaitingOrder(g) || !Team(g).CanScout(Ticks)) return "Wait for the drone to launch";
+            if (!Map.Size.Inside(at)) return "Outside district";
+            return DistanceSquared(Team(g).Position,at)>DroneLink*DroneLink ? "Beyond control range" : null;
+        }
+
+        internal string SetPatrol(Group g,Vector2 at,bool hover)
+        {
+            if (PatrolError(g,at) is string error) return error;
+            var s=Team(g);
+            s.PatrolCenter=at;
+            s.DroneTask=hover ? Patrol.Hover : Patrol.Orbit;
+            return null;
+        }
 
         // The HUD passes a resolved roster slot. Replacement keys live outside that range.
         internal bool DroneContact(Section s,int key)
@@ -62,9 +82,24 @@ namespace Siltline
             var previousVelocity=s.Flight==0 ? Vector2.zero : (s.DronePoint-s.PreviousDronePoint)/Step;
             s.PreviousFlight=s.Flight;
             s.PreviousDronePoint=s.Flight==0 ? s.Position : s.DronePoint;
-            s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,Step/DroneTransferSeconds);
-            var loop=PatrolPoint(s);
-            s.DronePoint=Vector2.Lerp(s.Position,loop,Mathf.SmoothStep(0,1,s.Flight));
+            if (s.DroneTask==Patrol.Local)
+            {
+                s.Flight=Mathf.MoveTowards(s.Flight,idle ? 1 : 0,Step/DroneTransferSeconds);
+                s.DronePoint=Vector2.Lerp(s.Position,PatrolPoint(s),Mathf.SmoothStep(0,1,s.Flight));
+            }
+            else
+            {
+                // A distant aircraft must fly home before descending, even if the crew stops again.
+                idle&=s.DroneTask!=Patrol.Returning;
+                if (!idle) s.DroneTask=Patrol.Returning;
+                var destination=idle ? PatrolPoint(s) : s.Position;
+                s.DronePoint=Vector2.MoveTowards(s.PreviousDronePoint,destination,DroneNormalSpeed*Step);
+                if (!idle && Vector2.Distance(s.DronePoint,s.Position)<=DroneNormalSpeed*DroneTransferSeconds)
+                {
+                    s.Flight=Mathf.MoveTowards(s.Flight,0,Step/DroneTransferSeconds);
+                    if (s.Flight==0) s.DroneTask=Patrol.Local;
+                }
+            }
             DroneAttitude(s,previousVelocity);
 
             bool wasScouting=record.Scouting;

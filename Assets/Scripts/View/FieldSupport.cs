@@ -211,15 +211,28 @@ namespace Siltline
                 var arc=SupportRing(bounds,map,aircraft.Ground(),VehicleLibrary.DroneRadius,ice);
                 RangeCaption(bounds,map,arc,"View ",droneView,droneView,ice);
             }
-            if (g.FlightState!=DroneState.Recalling)
+            bool picking=play.Mode==Tool.Patrol;
+            bool preview=picking && (!play.OverHud || chart.Contains(mouse));
+            if (picking) SupportRing(bounds,map,team.Position,VehicleLibrary.DroneLink,amber,true);
+            var center=preview ? play.MissionPoint : team.DroneTask==Patrol.Local ? team.Position : team.PatrolCenter;
+            var tint=preview && Game.PatrolError(g,center)!=null ? accent : preview ? ice : white;
+            bool hover=preview ? play.ShiftHeld : team.DroneTask==Patrol.Hover;
+            if (g.Scouting && (preview || team.DroneTask!=Patrol.Local))
             {
-                var from=SupportScreen(Game.PatrolPoint(team),map);
+                var mark=SupportScreen(center,map);
+                if (bounds.Contains(mark)) TargetMark(mark,tint,map && !ExpandedMap ? 8 : 19);
+                if (SpanIn(bounds,air,mark,out var a,out var b)) Trace(a,b,tint,1.4f);
+            }
+            if (!hover && g.FlightState!=DroneState.Recalling)
+            {
+                Vector2 ProjectLoop(int step) => SupportScreen(Game.DroneLoop(center,step*Mathf.PI/24),map);
+                var from=ProjectLoop(0);
                 for(int i=1;i<=48;i++)
                 {
-                    var to=SupportScreen(Game.PatrolPoint(team,i*Mathf.PI/24),map);
-                    if (i%2==1 && SpanIn(bounds,from,to,out var a,out var b)) Trace(a,b,Fade(white,.8f),1.6f);
+                    var to=ProjectLoop(i);
+                    if (i%2==1 && SpanIn(bounds,from,to,out var a,out var b)) Trace(a,b,Fade(tint,.8f),1.6f);
                     if (i==5 && bounds.Contains(to) && (!map || ExpandedMap))
-                        ArrowHead(to,(to-from).normalized,white,map?10:16);
+                        ArrowHead(to,(to-from).normalized,tint,map?10:16);
                     from=to;
                 }
             }
@@ -236,12 +249,11 @@ namespace Siltline
             if (bounds.Contains(air))
             {
                 float size=map && !ExpandedMap ? 16 : 24;
-                var tint=g.Scouting?ice:amber;
                 if (!map && play.Rig.Span<18) Dot(air,40,tint,true);
                 else
                 {
                     Dot(air,size+5,ink);
-                    Icon(Insignia(g.Role),air.x-size/2,air.y-size/2,size,tint);
+                    Icon(Insignia(g.Role),air.x-size/2,air.y-size/2,size,g.Scouting?ice:amber);
                 }
                 reserved.Add(new Rect(air.x-14,air.y-14,28,28));
             }
@@ -378,7 +390,7 @@ namespace Siltline
         void SupportOverlay(bool map)
         {
             var g=play.First;
-            if (g==null || !ShowSupport(g) || play.Mode is not (Tool.Select or Tool.AimMission or Tool.ForceTarget)) return;
+            if (g==null || !ShowSupport(g) || !play.PickingPoint && play.Mode is not (Tool.Select or Tool.ForceTarget)) return;
             var team=Game.Sections(Game.Viewer)[g.Id];
             bool mission=Profile.Indirect(g.Role);
             var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);

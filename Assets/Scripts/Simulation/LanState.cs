@@ -481,7 +481,11 @@ namespace Siltline
                 {
                     Add(s.Replacement.Key); Add(s.Replacement.Order); Add(s.ReplacementDue);
                 }
-                if (s.Role==Role.Drone) { Add((int)g.FlightState); Add(s.Flight); Add(s.DronePoint); }
+                if (s.Role==Role.Drone)
+                {
+                    Add((int)g.FlightState); Add(s.Flight); Add(s.DronePoint); Add((int)s.DroneTask);
+                    if (s.DroneTask is Patrol.Orbit or Patrol.Hover) Add(s.PatrolCenter);
+                }
                 if (s.Role==Role.Hauler)
                 {
                     var line=s.Supply;

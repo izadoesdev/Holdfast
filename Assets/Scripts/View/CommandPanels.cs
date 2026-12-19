@@ -1700,11 +1700,31 @@ namespace Siltline
             var fire=Game.MissionDisplay(g);
             bool indirect=Profile.Indirect(g.Role);
             bool locate=indirect ? fire.point.HasValue : report.HasValue;
+            if (g.Role==Role.Drone && g.Scouting)
+            {
+                if (ShortCard) Paint(r,glass);
+                var patrol=new Rect(r.xMax-118,r.y+5,112,r.height-10);
+                var find=new Rect(patrol.x-48,patrol.y,44,patrol.height);
+                bool picking=play.Mode==Tool.Patrol;
+                bool point=Hitbox(patrol,Action.Patrol,"Set patrol   U  /  Click to orbit  /  Shift-click to hover");
+                Paint(patrol,point ? white : picking ? ice : amber);
+                Text(picking ? "Cancel" : "Set patrol",patrol.center.x,patrol.center.y,16,ink,Type.Heavy,Align.Center);
+                ToolIcon(find,Insignia(g),Action.FindDrone,Join("Find drone   /   ",DroneReach));
+                var readout=Rect.MinMaxRect(r.x+8,r.y,find.x-6,r.yMax);
+                bool jump=Hitbox(readout,locate ? Action.FindReport : Action.MapLayer,
+                    locate ? "Find last report" : "Open patrol map");
+                string task=team.DroneTask==Patrol.Hover ? "Hover" : "Orbit";
+                if (team.DroneTask!=Patrol.Local && (team.DronePoint-Game.PatrolPoint(team)).sqrMagnitude>1) task="En route";
+                state=Join(task,"  /  ",DroneReach,Phrase("  /  {0} in view",droneContacts.Count));
+                detail=report is Sighting last ? ReportDetail(last) : "Awaiting contact";
+                Text(state,readout.x,r.y+13,15,ice,Type.Heavy,max:readout.width);
+                Text(detail,readout.x,r.y+31,14,jump ? amber : paper,max:readout.width);
+                return;
+            }
             if (g.Role==Role.Drone)
             {
                 state=g.FlightState switch
                 {
-                    DroneState.Scouting => "Scouting  /  No recent reports",
                     DroneState.Launching => "Drone launching",
                     DroneState.Recalling => "Drone returning to team",
                     _ when g.Garrison>=0 || g.Posted => "Grounded  /  Move the team into the open",
@@ -1712,13 +1732,8 @@ namespace Siltline
                     _ when !team.Leader.Mobile => "Grounded  /  Operator unavailable",
                     _ => "Grounded  /  Waiting for the team to stop"
                 };
-                if (g.Scouting)
-                    state=Join("Orbiting ",GridName(g.Position),"  /  ",droneContacts.Count==0 ? "Nothing in view" :
-                        Phrase("{0} in view",droneContacts.Count));
                 state=Join(state,"  /  ",DroneReach);
-                detail=report is Sighting seen ? ReportDetail(seen) :
-                    g.Scouting ? "Dashes trace the patrol. Small rings show live contacts." :
-                    "Patrols around the team when it stops outdoors.";
+                detail=report is Sighting seen ? ReportDetail(seen) : "Patrols when stationary outdoors.";
                 bool airborne=Game.DronePose(g,1,out _);
                 bool stop=!airborne && g.EnRoute && !g.Busy && !g.Posted;
                 label=airborne ? "Find drone" : stop ? "Stop here" : "Find team";
@@ -1795,14 +1810,14 @@ namespace Siltline
             bool hot=!empty && Hitbox(key,action,tip);
             Paint(key,empty?quiet:hot?white:amber);
             Text(label,key.center.x,key.center.y,15,ink,Type.Heavy,Align.Center,max:key.width-6);
-            if (indirect || g.Role==Role.Drone && (locate || g.Scouting))
+            if (indirect || g.Role==Role.Drone && locate)
             {
                 key.x-=100;
                 key.width=94;
                 string help=!locate ? "Open the field map" : indirect ? "Center on this order" : "Center on the latest drone report";
                 bool over=Hitbox(key,locate ? Action.FindReport : Action.MapLayer,Join(help,"  /  ",indirect ? MissionReach(g.Stats) : DroneReach));
                 Paint(key,over?white:ice);
-                string link=indirect ? (locate?"Find target":"Show range") : (locate?"Find report":"Patrol map");
+                string link=indirect ? (locate?"Find target":"Show range") : "Find report";
                 Text(link,key.center.x,key.center.y,15,ink,Type.Heavy,Align.Center);
             }
             float width=key.x-r.x-16;

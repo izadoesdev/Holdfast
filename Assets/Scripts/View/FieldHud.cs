@@ -600,7 +600,7 @@ namespace Siltline
             var job=house==null ? null : play.HouseWork(house);
             bool convert=house!=null && house.CanAdapt && house.Service==null && job==null;
             string aimHint=null;
-            if (!ExpandedMap && play.Mode is Tool.Select or Tool.AimMission or Tool.ForceTarget)
+            if (!ExpandedMap && (play.PickingPoint || play.Mode is Tool.Select or Tool.ForceTarget))
             {
                 ReserveFieldPanels(convert);
                 RadioRings(false);
@@ -652,7 +652,7 @@ namespace Siltline
             TrainingCard();
             if (ExpandedMap)
             {
-                if (play.Mode==Tool.AimMission) Placement();
+                if (play.PickingPoint) Placement();
                 else if (play.Message!=null)
                 {
                     float bottom=SupplyOpen ? MapSpace.yMax : h;

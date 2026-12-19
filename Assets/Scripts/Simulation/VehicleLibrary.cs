@@ -206,7 +206,7 @@ namespace Siltline
         public const int DeliveryTravelTicks=220, DeliveryUnloadTicks=60;
         public const float RailHeight=.133f;
 
-        public const float DroneRadius=144, DroneHeight=14, DroneOrbit=42, DroneOrbitRate=.28f;
+        public const float DroneRadius=144, DroneHeight=14, DroneOrbit=42, DroneOrbitRate=.28f, DroneLink=180;
         public const float DroneTransferSeconds=3, DroneReleaseHeight=2, DroneSpoolSeconds=.36f;
 
         // Mavic 3 Enterprise, normal mode. Metres, metres per second and degrees.
