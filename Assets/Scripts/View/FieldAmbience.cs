@@ -16,6 +16,7 @@ namespace Siltline
         int Columns, Rows;
         Vector3[] perches;
         Vector3 clearingAt, songAt;
+        FieldAcoustics.Path breezePath;
         float nextSong;
         int phrase;
         int heard;
@@ -127,9 +128,10 @@ namespace Siltline
             // One real tree per patch; no prop search during play. Pre-built
             // yards should neither sing from a removed tree nor replay its fall.
             size=map.Size;
-            Columns=map.Width/Cell;
-            Rows=map.Height/Cell;
-            perches=new Vector3[Columns*Rows];
+            Columns=(map.Width+Cell-1)/Cell;
+            Rows=(map.Height+Cell-1)/Cell;
+            if (perches?.Length!=Columns*Rows) perches=new Vector3[Columns*Rows];
+            else System.Array.Clear(perches,0,perches.Length);
             foreach (var p in map.Layout.props)
                 if (size.Inside(p.Point) && Battlefield.Tree(p.model))
                     perches[CellAt(p.Point)]=p.Point.World(map.Natural(p.Point)+3.7f*p.size);
@@ -175,9 +177,10 @@ namespace Siltline
 
         void Sustain(FieldVoice voice,float level,float pan,float cutoff)
         {
-            voice.Set(level,pan,cutoff,Ear.Cut);
             var source=voice.Source;
-            if (source.isPlaying) return;
+            bool playing=source.isPlaying;
+            voice.Set(level,pan,cutoff,!playing || Ear.Cut);
+            if (playing) return;
             // Re-enter a shower where the running loop would be.
             var clip=source.clip;
             source.volume=0;
@@ -188,11 +191,12 @@ namespace Siltline
         // Keep a phrase or a falling branch in world space as the view turns.
         void Local(FieldVoice voice,Vector3 point,float level,float radius,bool start)
         {
-            if (!start && !voice.Source.isPlaying) return;
+            bool playing=voice.Source.isPlaying;
+            if (!start && !playing) return;
             level*=Mathf.InverseLerp(radius,0,(point.Ground()-Ear.Focus).magnitude);
             if (point==default || level<=0) { voice.Release(); return; }
             var path=Ear.Trace(point);
-            voice.Set(level*path.Gain,path.Pan,path.Cutoff,Ear.Cut);
+            voice.Set(level*path.Gain,path.Pan,path.Cutoff,!playing || Ear.Cut);
             if (start) voice.Source.Play();
         }
 
@@ -234,35 +238,47 @@ namespace Siltline
             if (entering) songAt=clearingAt=default;
             float near=Mathf.InverseLerp(92,10,span);
             if (airborne) near*=.28f;
-            float closest=38;
+            float closest=38*38;
+            int clearingIndex=-1;
             while (heard<map.Cleared.Count)
             {
                 var item=map.Cleared[heard++];
                 RemovePerch(item.prop);
                 if (songAt.Ground()==item.prop.Point) songAt=default;
                 if (entering || item.side!=0 && item.side!=game.Viewer || item.prop.model=="Tuft" || near<=0) continue;
-                float distance=(item.prop.Point-at).magnitude;
+                float distance=(item.prop.Point-at).sqrMagnitude;
                 if (distance>=closest) continue;
                 closest=distance;
-                clearingAt=item.prop.Point.World(map.Elevation(item.prop.Point)+.56f);
-                clearing.Source.pitch=Battlefield.Tree(item.prop.model) ? .8f : 1.24f;
+                clearingIndex=heard-1;
             }
             if (quiet || Ear.Silent) return;
+            if (clearingIndex>=0)
+            {
+                var prop=map.Cleared[clearingIndex].prop;
+                clearingAt=prop.Point.World(map.Elevation(prop.Point)+.56f);
+                clearing.Source.pitch=Battlefield.Tree(prop.model) ? .8f : 1.24f;
+            }
             // The breeze arrives from up-valley, opposite the lean in Landscape.
             float gust=Landscape.Gust(phase,at.x,at.y);
             var upstream=at-new Vector2(11,3.96f);
-            var air=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
+            if (entering || Ear.PathsChanged)
+                breezePath=Ear.Trace(upstream.World(map.Elevation(upstream)+1.6f));
+            else
+            {
+                Ear.ApplyZoom(ref breezePath);
+                breezePath.Pan=Ear.Pan(upstream);
+            }
             float breeze=(.12f+.19f*near)*(.7f+.46f*gust)*Mathf.InverseLerp(150,92,span);
-            Sustain(wind,breeze*air.Gain*volume,air.Pan*.24f,air.Cutoff);
+            Sustain(wind,breeze*breezePath.Gain*volume,breezePath.Pan*.24f,breezePath.Cutoff);
             var sky=effects?.WeatherAt(at,phase) ?? Color.clear;
-            var ground=sky.r>0 ? effects.ContactWeather(at,phase) : Color.clear;
+            var ground=sky.r>0 && FieldEffects.RainCover(map.StructureAt(at,0))>0 ? Color.clear : sky;
             var shower=RainMix(sky,ground,near,volume);
-            if (shower.gain>0) Sustain(rain,shower.gain,air.Pan*.12f,shower.cutoff);
+            if (shower.gain>0) Sustain(rain,shower.gain,breezePath.Pan*.12f,shower.cutoff);
             else rain.Release();
             if (airborne)
             {
                 float level=(.19f-.29f*near)*volume;
-                Sustain(feed,level*(.88f+.22f*gust),air.Pan*.13f,1550+2700*near);
+                Sustain(feed,level*(.88f+.22f*gust),breezePath.Pan*.13f,1550+2700*near);
             }
             else feed.Release();
             bool sing=false;
@@ -283,7 +299,7 @@ namespace Siltline
                 float birds=songAt==default ? 0 : BirdSong(effects?.WeatherAt(songAt.Ground(),phase).r ?? 0);
                 Local(song,songAt,.058f*near*Landscape.DaylightFactor*birds*volume,36,sing);
             }
-            Local(clearing,clearingAt,.72f*near*volume,38,closest<38);
+            Local(clearing,clearingAt,.72f*near*volume,38,clearingIndex>=0);
             paused=false;
         }
 

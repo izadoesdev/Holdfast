@@ -14,7 +14,7 @@ namespace Siltline
             const float Run=2.8f/11, Rise=Structure.Upstairs/11;
             public readonly Vector2 Along;
             public readonly float Distance, Offset, Width, Weight, Height;
-            readonly float bottom, deck, first, stride;
+            readonly float bottom, deck, first, stride, phase;
             readonly bool flight, porch;
 
             // Hinged doors sit on a concrete step, sliding doors on a slab.
@@ -69,7 +69,7 @@ namespace Siltline
                     Weight=Stroke(into,-.77f,-.2f,end-.55f,end)*
                         Mathf.SmoothStep(0,1,(Width+.2f-Mathf.Abs(Offset))/.22f);
                 }
-                float phase=(Distance-first)/stride;
+                phase=(Distance-first)/stride;
                 int i=Mathf.FloorToInt(phase);
                 float ramp=Mathf.Lerp(Landing(i),Landing(i+1),phase-i);
                 Height=flight ? Mathf.Lerp(datum+room.Floor+storey,ramp,Weight) : ramp;
@@ -77,7 +77,7 @@ namespace Siltline
 
             // Extend the supporting leg as the other boot comes through.
             // At the changeover the downhill leg needs that reach back.
-            public float Transfer => flight ? .062f*Mathf.Cos(2*Mathf.PI*(Distance-first)/stride)+.015f : 0;
+            public float Transfer => flight ? .062f*Mathf.Cos(2*Mathf.PI*phase)+.015f : 0;
 
             public float Floor(float distance) => Floor(distance,out _);
 
@@ -99,7 +99,7 @@ namespace Siltline
             public Beat Strike(float previous,bool swapped)
             {
                 if (stride<=0 || Mathf.Abs(Distance-previous)>=stride) return Beat.None;
-                int landed=Mathf.FloorToInt((Distance-first)/stride+.5f);
+                int landed=Mathf.FloorToInt(phase+.5f);
                 if (Mathf.FloorToInt((previous-first)/stride+.5f)==landed) return Beat.None;
                 return ((landed&1)!=0)^swapped ? Beat.Right : Beat.Left;
             }
@@ -109,10 +109,10 @@ namespace Siltline
             // No time accumulator or last-frame pin survives a camera cut.
             public Vector2 Foot(bool odd)
             {
-                float phase=(Distance-first)/stride;
                 int lead=odd ? 1 : 0;
                 int i=2*Mathf.FloorToInt((phase+.5f-lead)*.5f)+lead;
                 float t=Mathf.Clamp01(phase-i-.5f);
+                if (t==0) return new Vector2(first+i*stride,Landing(i));
                 float swing=Mathf.SmoothStep(0,1,(t-.17f)/.66f);
                 // The first rise is shorter; at the top the landing comes
                 // just below the final cap. Follow the intervening tread.
@@ -190,9 +190,8 @@ namespace Siltline
 
             void Step(Figure f,Leg leg,bool right,Vector3 axis)
             {
-                var ankle=leg.boot.position;
+                leg.boot.GetPositionAndRotation(out var ankle,out var angle);
                 var goal=ankle;
-                var angle=leg.boot.rotation;
                 var hip=leg.hip.position;
                 float side=Mathf.Sign(Vector3.Dot(hip-leg.hip.parent.position,f.Bearing*Vector3.right));
                 f.Feet.Place(f,right,side,ref goal,ref angle);

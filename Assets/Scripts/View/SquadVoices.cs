@@ -60,6 +60,7 @@ namespace Siltline
         internal readonly RadioDiscipline discipline = new();
         const int Rate = 22050;
         const float Longest = 14;
+        static readonly string[] Phrases=System.Enum.GetNames(typeof(Say));
         static readonly string[] Bearings = { "East","NorthEast","North","NorthWest","West","SouthWest","South","SouthEast" };
 
         readonly Skirmish game;
@@ -236,16 +237,17 @@ namespace Siltline
             }
             for (int i=queue.Count-1;i>=0;i--)
             {
-                if (queue[i].Expires<now || Lost(queue[i].Call))
+                var waiting=queue[i];
+                if (waiting.Expires<now || Lost(waiting.Call))
                 {
                     queue.RemoveAt(i);
                     ++Dropped;
                     continue;
                 }
-                if (!queue[i].Call.ContactKey.HasValue) continue;
-                var updated=RefreshContact(queue[i],false);
+                if (!waiting.Call.ContactKey.HasValue) continue;
+                var updated=RefreshContact(waiting,false);
                 if (updated==null) queue.RemoveAt(i);
-                else queue[i]=updated;
+                else if (updated!=waiting) queue[i]=updated;
             }
             foreach (var waiting in pending)
                 if (waiting.AtPlayback(game.OwnDesk) is { } call) Take(call,now);
@@ -513,7 +515,7 @@ namespace Siltline
                 case Say.Losses:
                 {
                     var line = Unit(2);
-                    Word(line,call.Say.ToString());
+                    Word(line,Phrases[(int)call.Say]);
                     if (call.Say == Say.Flanked && call.Range > 0) Word(line,Bearing(call.Toward));
                     // Give one person the reply. On escalation Command takes
                     // over and the caller can skip the repeated plea.
@@ -529,7 +531,7 @@ namespace Siltline
                 case Say.ManDown:
                 case Say.Wounded:
                 {
-                    Word(Unit(call.Urgency),call.Say.ToString());
+                    Word(Unit(call.Urgency),Phrases[(int)call.Say]);
                     int medic = Nearest(g,call.Unit,Role.Medic);
                     if (medic >= 0 && !game.OwnGroups[medic].PinnedDown)
                     {
@@ -554,7 +556,7 @@ namespace Siltline
                 case Say.AmmoLow:
                 case Say.AmmoOut:
                 case Say.Spent:
-                    Word(Unit(call.Urgency),call.Say.ToString());
+                    Word(Unit(call.Urgency),Phrases[(int)call.Say]);
                     break;
                 case Say.FallBack:
                     Word(Unit(2),"FallBack");
@@ -622,11 +624,11 @@ namespace Siltline
             int friend = Nearest(caller,call.Unit,null,contactOnly ? 160 : 1000);
             if (friend < 0) return false;
             var f = game.OwnDesk.Units[friend];
-            float distance = Vector2.Distance(f.Position,caller.Position);
+            float squared=(f.Position-caller.Position).sqrMagnitude;
             string say;
             if (f.UnderFire || f.PinnedDown) say = contactOnly ? null : "Engaged";
-            else if (f.Contact && distance < 160 && SeesSameContact(caller,f,call.ContactKey)) say = "SeeThem";
-            else say = !contactOnly && distance < 90 ? "Near" : null;
+            else if (f.Contact && squared < 160*160 && SeesSameContact(caller,f,call.ContactKey)) say = "SeeThem";
+            else say = !contactOnly && squared < 90*90 ? "Near" : null;
             if (say == null) return false;
             var line = New(friend,(byte)(say is "SeeThem" ? 0 : 1),f.UnderFire);
             line.Before = .18f;
@@ -941,7 +943,7 @@ namespace Siltline
                 }
                 // The source takes already include a short fade at either
                 // end. Don't put a phrase break inside a long serial number.
-                bool digit = part.Line.StartsWith("Number");
+                bool digit = part.Line.StartsWith("Number",System.StringComparison.Ordinal);
                 if (!digit) at += prepared.Gap;
                 if (clip.channels != 1) return 0;
                 int n = clip.samples;
@@ -949,7 +951,7 @@ namespace Siltline
                 // Parts never overlap. Read straight into the cleared line.
                 if (!clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
                 at += n;
-                bool call = digit || part.Line.StartsWith("Call");
+                bool call = digit || part.Line.StartsWith("Call",System.StringComparison.Ordinal);
                 prepared.Gap = (int)(Rate*(call ? (prepared.Line.Urgency > 0 ? .015f : .045f) : .065f));
             }
             return at + prepared.Gap;

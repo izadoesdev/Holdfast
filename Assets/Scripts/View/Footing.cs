@@ -68,21 +68,24 @@ namespace Siltline
         // Visiting district vehicles have hull bounds but no field wheel rig.
         internal void Add(Battlefield map, Transform body, Vector2 half, float centre=0, float opacity=1)
         {
-            Patch(map,body.position+body.forward*centre,body.right,body.forward,
-                new Vector2(half.x*.52f,half.y*.76f),half.x*.48f+.28f,.45f*(opacity*Contrast));
+            body.GetPositionAndRotation(out var origin,out var rotation);
+            Hull(map,origin,rotation*Vector3.right,rotation*Vector3.forward,half,centre,opacity*Contrast);
         }
+
+        void Hull(Battlefield map,Vector3 origin,Vector3 across,Vector3 along,Vector2 half,float centre,float strength) =>
+            Patch(map,origin+along*centre,across,along,new Vector2(half.x*.52f,half.y*.76f),half.x*.48f+.28f,.45f*strength);
 
         public void Add(Battlefield map, FieldView.VehicleRig rig, float opacity)
         {
             if (opacity <= .01f) return;
             float strength = opacity*Contrast;
-            var origin = rig.Body.position;
-            var across = rig.Body.right;
-            var along = rig.Body.forward;
+            rig.Body.GetPositionAndRotation(out var origin,out var rotation);
+            var across = rotation*Vector3.right;
+            var along = rotation*Vector3.forward;
             // Only the fixed chassis blocks the sky between the two runs.
             // Its penumbra is already fading where the tyres meet the road.
             float width = rig.Track > 0 ? rig.Track : rig.Hull.extents.x;
-            Add(map,rig.Body,new Vector2(width,rig.Hull.extents.z),rig.Hull.center.z,opacity);
+            Hull(map,origin,across,along,new Vector2(width,rig.Hull.extents.z),rig.Hull.center.z,strength);
 
             if (rig.Hubs.Length > 0)
             {
@@ -156,25 +159,32 @@ namespace Siltline
                 float t = (row-Rows/2)/(float)(Rows/2-1);
                 bool end = row == 0 || row == Rows-1;
                 var centre = at+along*(end ? Mathf.Sign(t)*(core.y+feather) : t*core.y);
+                float weight=1-.22f*t*t;
                 for (int col = 0; col < Columns; ++col)
                 {
                     int i = start+row*Columns+col;
                     bool edge = col == 0 || col == Columns-1;
+                    // The clear rim needs terrain heights but never a suspension or fade calculation.
+                    if ((end || edge) && !project) continue;
                     float x = edge ? Mathf.Sign(col-2)*(core.x+feather) : (col-2)*core.x;
                     var p = centre+across*(end ? x*.74f : x);
                     if (project)
                     {
                         var ground = p.Ground();
                         points[i] = ground.World(Surface(map,ground)+Lift);
+                        if (end || edge)
+                        {
+                            colors[i]=new Color(.009f,.009f,.012f,0);
+                            continue;
+                        }
                     }
                     // Ignore the render offset and the small clearance of a
                     // distant rig. Dim only the parts sinking into the dirt
                     // as a wreck settles, without a switch on the impact frame.
                     float gap = p.y-points[i].y+Lift;
-                    float weight = end || edge ? 0 : (col == 2 ? 1 : .78f)*(1-.22f*t*t);
                     float support = gap < 0 ? Mathf.SmoothStep(1,.7f,(-gap-.09f)/.13f) :
                         Mathf.SmoothStep(1,0,(gap-.026f)/feather);
-                    float alpha = strength*weight*support;
+                    float alpha = strength*((col == 2 ? 1 : .78f)*weight)*support;
                     faded |= colors[i].a != alpha;
                     colors[i] = new Color(.009f,.009f,.012f,alpha);
                 }

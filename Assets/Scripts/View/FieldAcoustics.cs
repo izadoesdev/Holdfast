@@ -29,8 +29,10 @@ namespace Siltline
         sealed class Portal
         {
             public Structure Building;
+            public bool OpenPit,Inside;
             public Vector2 X,Z;
-            public float Ground,Radius;
+            public float Ground,Radius,Loss,Bounce,Distance;
+            public int Stage,Fortification;
             public int MinX,MaxX,MinZ,MaxZ,End,RoomStart,RoomEnd;
         }
         // One bit per nearby building. Additional banks keep dense scenes uncapped.
@@ -80,22 +82,40 @@ namespace Siltline
             while (indexed<map.Structures.Count)
             {
                 var b=map.Structures[indexed++];
-                if (b.BuiltBy!=0 && b.BuiltBy!=listener || !b.CanAdapt && b.Model!="Bunker") continue;
-                var x=b.ToWorld(Vector2.right)-b.Center;
-                var z=b.ToWorld(Vector2.up)-b.Center;
-                var pad=new Vector2(Mathf.Abs(x.x)*b.Half.x+Mathf.Abs(z.x)*b.Half.y,
-                    Mathf.Abs(x.y)*b.Half.x+Mathf.Abs(z.y)*b.Half.y)+Vector2.one*(Cell*.5f);
-                var low=b.Center-pad;
-                var high=b.Center+pad;
-                var p=new Portal { Building=b,X=x,Z=z,Ground=map.Natural(b.Center),Radius=b.Half.magnitude,
-                    MinX=Mathf.Max(0,Mathf.FloorToInt(low.x/Cell)),MaxX=Mathf.Min(columns-1,Mathf.FloorToInt(high.x/Cell)),
-                    MinZ=Mathf.Max(0,Mathf.FloorToInt(low.y/Cell)),MaxZ=Mathf.Min(rows-1,Mathf.FloorToInt(high.y/Cell)) };
-                p.RoomStart=partitions.Count;
-                if (b.TwoStorey) Rooms(b,x,z,p.Ground);
-                p.RoomEnd=partitions.Count;
+                if (b.BuiltBy!=0 && b.BuiltBy!=listener || !b.FixedDeck) continue;
+                var p=new Portal { Building=b,OpenPit=b.Model=="MGNest" };
                 portals.Add(p);
-                raySteps=Mathf.Max(raySteps,Mathf.CeilToInt((Reach+p.Radius)/Cell)+1);
+                if (!p.OpenPit) Survey(p);
             }
+        }
+
+        void Survey(Portal p)
+        {
+            var b=p.Building;
+            p.X=b.ToWorld(Vector2.right)-b.Center;
+            p.Z=b.ToWorld(Vector2.up)-b.Center;
+            p.Ground=map.Natural(b.Center);
+            p.Radius=b.Half.magnitude;
+            var pad=new Vector2(Mathf.Abs(p.X.x)*b.Half.x+Mathf.Abs(p.Z.x)*b.Half.y,
+                Mathf.Abs(p.X.y)*b.Half.x+Mathf.Abs(p.Z.y)*b.Half.y)+Vector2.one*(Cell*.5f);
+            var low=b.Center-pad;
+            var high=b.Center+pad;
+            p.MinX=Mathf.Max(0,Mathf.FloorToInt(low.x/Cell));
+            p.MaxX=Mathf.Min(columns-1,Mathf.FloorToInt(high.x/Cell));
+            p.MinZ=Mathf.Max(0,Mathf.FloorToInt(low.y/Cell));
+            p.MaxZ=Mathf.Min(rows-1,Mathf.FloorToInt(high.y/Cell));
+            (p.Loss,p.Bounce)=(b.Plan?.wall ?? b.Model) switch
+            {
+                "Farm" or "plaster" or "cream" => (.62f,.19f),
+                "Mill" or "timber" or "log" => (.46f,.11f),
+                "Barn" or "brick" => (.69f,.21f),
+                "Hangar" or "cargo" => (.53f,.25f),
+                _ => (.74f,.12f)
+            };
+            p.RoomStart=partitions.Count;
+            if (b.TwoStorey) Rooms(b,p.X,p.Z,p.Ground);
+            p.RoomEnd=partitions.Count;
+            raySteps=Mathf.Max(raySteps,Mathf.CeilToInt((Reach+p.Radius)/Cell)+1);
         }
 
         void Stamp(Portal p,int slot,bool insert)
@@ -150,6 +170,7 @@ namespace Siltline
             bool changed=map!=field || viewer!=listener;
             if (changed) Reset(field,viewer);
             bool silent=quiet || span>=150;
+            bool detailed=Detailed;
             Cut=changed || Silent && !silent || weather.phase<this.weather.phase || weather.tick<this.weather.tick ||
                 (Focus-focus).sqrMagnitude>64 || span>Span*2 || Span>span*2;
             int previous=count;
@@ -165,7 +186,7 @@ namespace Siltline
             house=null;
             if (!Detailed) { PathsChanged|=previous>0; return; }
             // Trace samples the ground between source and listener as well as the walls.
-            PathsChanged|=cuts!=field.Cuts.Count;
+            PathsChanged|=!detailed || cuts!=field.Cuts.Count;
             cuts=field.Cuts.Count;
             height=map.Elevation(focus)+1.38f;
 
@@ -179,37 +200,46 @@ namespace Siltline
                 if (b.Collapsed) continue;
                 float distance=(b.Center-focus).sqrMagnitude;
                 if (distance>=Reach*Reach) continue;
-                var x=p.X;
-                var z=p.Z;
+                // Enclose upgrades a pit in place, without appending a new structure.
+                if (p.OpenPit)
+                {
+                    if (b.Model!="Bunker") continue;
+                    p.OpenPit=false;
+                    Survey(p);
+                }
+                if (active==nearby.Count || nearby[active]!=p) PathsChanged=true;
+                if (PathsChanged) p.Inside=b.Contains(focus);
                 float ground=p.Ground;
                 float deck=ground+b.Floor;
-                if (b.Contains(focus))
+                if (p.Inside)
                 {
                     height=deck+1.38f;
                     house=b;
                     ceiling=b.TwoStorey ? deck+Structure.Upstairs :
                         b.RoofRemains && b.Overhead>0 ? deck+b.Overhead : float.PositiveInfinity;
                 }
-                // Front openings in Art/district.py. Door is the walkable
-                // approach, sometimes off to one side, not the actual opening.
-                var (loss,bounce)=(b.Plan?.wall ?? b.Model) switch
+                // A turn or zoom alone leaves the listener-relative panels in place.
+                int stage=b.Stage;
+                if (!PathsChanged && p.Stage==stage && p.Fortification==b.Fortification)
                 {
-                    "Farm" or "plaster" or "cream" => (.62f,.19f),
-                    "Mill" or "timber" or "log" => (.46f,.11f),
-                    "Barn" or "brick" => (.69f,.21f),
-                    "Hangar" or "cargo" => (.53f,.25f),
-                    _ => (.74f,.12f)
-                };
-                float fade=Mathf.InverseLerp(Reach,Reach-4,Mathf.Sqrt(distance));
-                float solid=(1-.16f*b.Stage+.06f*b.Fortification)*fade;
-                Shell(b.Center,x,z,b.Half,ground-1.1f,ground+b.WallHeight,loss*solid,bounce*solid,b.DoorHalfWidth,deck+b.DoorHeight);
+                    Debug.Assert(p.End>count && p.End<=previous);
+                    count=p.End;
+                    ++active;
+                    continue;
+                }
+                p.Stage=stage;
+                p.Fortification=b.Fortification;
+                p.Distance=Mathf.Sqrt(distance);
+                float fade=Mathf.InverseLerp(Reach,Reach-4,p.Distance);
+                float solid=(1-.16f*p.Stage+.06f*p.Fortification)*fade;
+                Shell(b.Center,p.X,p.Z,b.Half,ground-1.1f,ground+b.WallHeight,p.Loss*solid,p.Bounce*solid,b.DoorHalfWidth,deck+b.DoorHeight);
                 if (b.TwoStorey && distance<14*14)
                 {
-                    float inner=solid*Mathf.InverseLerp(14,12,Mathf.Sqrt(distance));
+                    float inner=solid*Mathf.InverseLerp(14,12,p.Distance);
                     for (int i=p.RoomStart;i<p.RoomEnd;i++)
                     {
                         var r=partitions[i];
-                        Panel(r.at,r.normal,r.half,r.low,r.high,loss*inner*.73f,house==b ? bounce*inner*.74f : 0);
+                        Panel(r.at,r.normal,r.half,r.low,r.high,p.Loss*inner*.73f,house==b ? p.Bounce*inner*.74f : 0);
                     }
                 }
                 p.End=count;
@@ -230,6 +260,7 @@ namespace Siltline
             }
             while (nearby.Count>active)
             {
+                PathsChanged=true;
                 int last=nearby.Count-1;
                 Stamp(nearby[last],last,false);
                 nearby.RemoveAt(last);
@@ -250,7 +281,7 @@ namespace Siltline
                 Panel((line.a+line.b)*.5f,Vector2.Perpendicular(axis.normalized),axis.magnitude*.5f,ground-.1f,ground+1.15f,.34f,0);
             }
             PathsChanged|=count!=previous;
-            indexedDirections=false;
+            if (PathsChanged) indexedDirections=false;
         }
 
         // Art/works.py local metres. Import mirrors X, then FieldView.Make
@@ -470,8 +501,8 @@ namespace Siltline
             if (distance>2)
             {
                 var mid=Focus+d*.5f;
-                bool hard=house!=null && house.Contains(mid) || map.OnRoad(mid) || map.Bridge(mid) || map.CutWeight(mid)>1.09f;
-                through*=1-(hard ? .025f : map.Shore(mid)<1.38f ? .19f : .13f)*Mathf.InverseLerp(2,20,distance);
+                bool hard=house!=null && house.Contains(mid) || map.OnRoad(mid) || map.CutWeight(mid)>Battlefield.TrenchBank;
+                through*=1-(hard ? .025f : .13f)*Mathf.InverseLerp(2,20,distance);
                 // A bank or the lip of a cut can stand above a low source.
                 for (int j=1;j<=3;j++)
                 {
@@ -483,7 +514,7 @@ namespace Siltline
             }
             // A direct ray only meets marked footprints. A reflection can
             // also reach a building off the ray, within the extra path budget.
-            if (moving && !indexedDirections) IndexDirections();
+            if (moving && count>0 && !indexedDirections) IndexDirections();
             var candidates=moving && count>0 ? directions[Sector(d)] : null;
             int limit=moving ? candidates?.Count ?? 0 : count;
             ulong hits=0;
@@ -505,7 +536,7 @@ namespace Siltline
                     bool crossed=(hits&1)!=0;
                     hits>>=1;
                     if (!crossed && (!reflect ||
-                        (p.Building.Center-Focus).magnitude+(p.Building.Center-at).magnitude>distance+22+2*p.Radius))
+                        p.Distance+(p.Building.Center-at).magnitude>distance+22+2*p.Radius))
                     {
                         i=end-1;
                         continue;
@@ -564,7 +595,7 @@ namespace Siltline
     }
 
     // Filters affect every source on their object; keep each one off the
-    // interface tones and all other voices. Allocated only at field setup.
+    // interface tones and all other voices. Reuse each source with its filter.
     internal sealed class FieldVoice
     {
         public readonly AudioSource Source;
@@ -588,21 +619,30 @@ namespace Siltline
             filter=Filter(child);
         }
 
-        public void Set(float gain,float pan,float cutoff,bool cut=false)
+        internal static float Blend(float dt) => 1-Mathf.Exp(-dt*38);
+
+        public void Set(float gain,float pan,float cutoff,bool cut,bool mixed=false)
         {
-            float blend=!cut && Source.isPlaying ? 1-Mathf.Exp(-Time.unscaledDeltaTime*38) : 1;
-            Source.volume=Mathf.Lerp(Source.volume,gain,blend);
-            Source.panStereo=Mathf.Lerp(Source.panStereo,pan,blend);
-            if (filter) filter.cutoffFrequency=blend==1 ? cutoff :
-                FieldAcoustics.SmoothCutoff(filter.cutoffFrequency,cutoff,Time.unscaledDeltaTime);
+            if (!cut)
+            {
+                float dt=Time.unscaledDeltaTime;
+                float blend=Blend(dt);
+                if (!mixed) gain=Mathf.Lerp(Source.volume,gain,blend);
+                pan=Mathf.Lerp(Source.panStereo,pan,blend);
+                if (filter) cutoff=FieldAcoustics.SmoothCutoff(filter.cutoffFrequency,cutoff,dt);
+            }
+            Source.volume=gain;
+            Source.panStereo=pan;
+            if (filter) filter.cutoffFrequency=cutoff;
         }
 
-        public void Release()
+        public float Release()
         {
-            if (!Source.isPlaying) return;
+            if (!Source.isPlaying) return 0;
             float volume=Source.volume*Mathf.Exp(-Time.unscaledDeltaTime*55);
-            if (volume<.001f) Source.Stop();
-            else Source.volume=volume;
+            if (volume<.001f) { Source.Stop(); return 0; }
+            Source.volume=volume;
+            return volume;
         }
     }
 }
