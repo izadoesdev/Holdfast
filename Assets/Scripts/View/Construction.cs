@@ -133,10 +133,10 @@ namespace Siltline
             part.GetComponent<MeshRenderer>().sharedMaterial=kit.Paint;
         }
 
-        // Trenches have their own terrain mesh. Hide failed conversions immediately.
+        // Trenches have their own terrain mesh. Conversion crews also repair damaged shells.
         internal static bool ShowWork(Assignment work,bool revealEnemies=false,int viewer=1) =>
             (work.Side==viewer || revealEnemies) && work.Type!=Works.Trench && work.Building?.Collapsed!=true &&
-            (work.Type!=Works.Fortify || work.Building!=null) && (!work.Conversion || work.Building.Stage<3);
+            (work.Type!=Works.Fortify || work.Building!=null);
 
         // Complete publishes the path's legs in order before releasing the job.
         // Fill the last gap once, then leave the existing sections under the

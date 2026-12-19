@@ -89,7 +89,7 @@ namespace Siltline
             // Once delivered, allow a retry even if the reply is still in flight.
             if (staffing==null && team.AwaitingOrder(g) && g.PendingMove is { } move &&
                 g.Destination.Equals(at) && move.run==run && move.heading.Equals(arrival) &&
-                !team.ForcedTarget.HasValue && g.Staffing==null && g.Supply==null)
+                g.Staffing==null && g.Supply==null)
                 return true;
             Transmit(team,Intent.Move,at,run ? "Run" : "Move",run:run,arrival:arrival,
                 staffing:staffing,purpose:run ? MovePurpose.Other : MovePurpose.Direct);
@@ -223,8 +223,9 @@ namespace Siltline
             // An earlier request could already be in effect while its reply travels back.
             if (record.Pending && record.TrenchPosts!=null && record.OrderedAt<Ticks)
                 (record.SupersededPosts??=new()).Enqueue((record.Issued,Ticks,record.TrenchPosts));
-            if (s.ForcedTarget.HasValue) s.DirectFire(Ticks);
-            s.ResumeOnMission=mission && s.HoldFire;
+            if (s.ForcedTarget.HasValue && intent is (Intent.Work or Intent.Supply or Intent.SupplyWait))
+                s.DirectFire(Ticks);
+            s.ResumeOnMission=mission && (s.HoldFire || s.ForcedTarget.HasValue);
             int serial=++record.Issued;
             record.ApplyOrder(new OrderDetails
             {
@@ -373,12 +374,14 @@ namespace Siltline
                         Vector2 point = work!=null && s.Stats.Human ? HelperSpot(work,person,i) :
                             s.MarchOrder==serial ? person.MarchGoal :
                             person==guide ? s.Destination : halt ? person.Position : at+s.Slot(i,heading,serial);
-                        // A halt or an unassigned walker stops wherever the message arrives.
+                        // Keep reserve walkers out of the post count. Late recruits still halt in place.
                         bool unassigned=posts!=null && point==default;
+                        bool reserve=unassigned && (reported & (1<<i))!=0;
                         Vector2? target=(halt && s.Stats.Human || unassigned) ? null : point;
+                        bool Accept() => person.Accept(Map,reserve ? TrenchCover(person,at) : target ?? person.Position,serial);
                         if (person == guide)
                         {
-                            if (!person.Accept(Map,target ?? person.Position,serial))
+                            if (!Accept())
                             {
                                 s.Respond("Cannot reach destination",OrderReply.Unreachable);
                                 EndApproach(s);
@@ -390,8 +393,7 @@ namespace Siltline
                                 s.Respond($"Stopping {gap:F0} m short: no way through",OrderReply.Short);
                             }
                         }
-                        else network.Local(person,i,serial,() =>
-                            person.Accept(Map,target ?? person.Position,serial),point:target);
+                        else network.Local(person,i,serial,()=>Accept(),point:reserve ? at : target);
                     }
                 }
                 network.Report(s,Supported(s));
@@ -400,13 +402,29 @@ namespace Siltline
 
         static void AssignPosts(Section s,Person guide,Vector2[] posts,int reported)
         {
-            int next=0;
+            int next=0,held=0;
             bool Expected(Person p) => (reported & (1<<p.Slot))!=0;
             void Assign(Person p)
             {
+                if (p.MarchGoal!=default) return;
+                while (next<posts.Length && (held & (1<<next))!=0) ++next;
                 if (next<posts.Length) p.MarchGoal=posts[next++];
             }
             foreach (var p in s.People) p.MarchOffset=p.MarchGoal=default;
+            if (posts.Length>0 && posts.Length<s.People.Length)
+            {
+                // Resolve the actual occupants again when the radio order reaches the squad.
+                System.Span<int> keep=stackalloc int[posts.Length];
+                keep.Clear();
+                foreach (var p in s.People)
+                {
+                    if (!p.Mobile || !Expected(p) || !p.InTrench) continue;
+                    int i=KeepPost(posts,keep,p.Position,p.Slot+1);
+                    if (i<0) continue;
+                    held|=1<<i;
+                    p.MarchGoal=posts[i];
+                }
+            }
             if (Expected(guide)) Assign(guide);
             foreach (var p in s.People)
                 if (p!=guide && p.Mobile && Expected(p)) Assign(p);
@@ -709,19 +727,8 @@ namespace Siltline
             if (Winner!=0) return new OrderCheck("Battle over");
             if (!plan.Placeable) return new OrderCheck("Choose a building to fortify");
             if (!sap && !HasExcavator(f)) return new OrderCheck(NoExcavator);
-            int minimum=plan.Line && type!=Works.Trench ? plan.Cost*3 : plan.Cost;
-            var cost=OrderCheck.Cost(f,minimum,plan.Staff);
-            if (!cost.Success) return cost;
-            if (type == Works.ForwardBase)
-            {
-                // Forward bases standing or planned, besides the main FOB; a lost
-                // one no longer counts.
-                int posts = 0;
-                for (int i = 1; i < f.Sites.Count; ++i) if (f.Sites[i].Type == Works.ForwardBase && !f.Sites[i].Lost) ++posts;
-                foreach (var w in f.Works) if (w.Type == Works.ForwardBase) ++posts;
-                if (posts >= 4) return new OrderCheck("Four forward bases at most");
-            }
-            return default;
+            // A line card quotes a single metre. CheckLine prices the resolved path.
+            return OrderCheck.Cost(f,plan.Cost,plan.Staff);
         }
 
         // A building at a point, or a straight line from a to b.
@@ -779,7 +786,7 @@ namespace Siltline
             return false;
         }
 
-        // The nearest enemy this side's headquarters has heard of in the last minute.
+        // Only recent reports can hold up construction or turn a new gun.
         internal bool NearestThreat(Force f, Vector2 p, float within, out Vector2 threat,bool nearest=true)
         {
             threat = p;
@@ -788,7 +795,7 @@ namespace Siltline
             foreach (var pair in Desk(f.Side).Contacts)
             {
                 var c = pair.Value;
-                if (Ticks-c.At > 1200) continue;
+                if (Ticks-c.At>=10*Production.TicksPerSecond) continue;
                 float d = DistanceSquared(c.Position,p);
                 if (d < best)
                 {
@@ -977,7 +984,10 @@ namespace Siltline
             return fallback;
         }
 
-        const int LineLimit=90;
+        // Bound generated bends and validation work, allowing a stroke across both map axes.
+        int LineLimit => Map.Width+Map.Height;
+        const string LineTooLong="Split this line into shorter orders";
+        static float MinimumLine(Works type,bool linked=false) => type==Works.Trench && !linked ? 3 : .5f;
 
         // A hit on leg i is the first rejected sample from route[i-1] to route[i]. Length errors have no hit.
         public string InspectLine(Works type,List<Vector2> route,List<bool> validSegments,
@@ -1002,10 +1012,11 @@ namespace Siltline
             List<(int leg,Vector2 point)> obstructions=null)
         {
             float length=Assignment.PathLength(path);
-            bool tooShort=length<(link ? .5f : 3);
+            float minimum=MinimumLine(type,link);
+            bool tooShort=length<minimum;
             string first=!float.IsFinite(length) ? "Invalid line" :
-                tooShort ? (link ? "Drag at least 0.5 m" : "Drag at least 3 m") :
-                length>LineLimit ? "Keep it under 90 m" : null;
+                tooShort ? (minimum<1 ? "Drag at least 0.5 m" : "Drag at least 3 m") :
+                length>LineLimit ? LineTooLong : null;
             if (first!=null && valid==null) return first;
             float walked=0;
             for (int i=1;i<path.Count;i++)
@@ -1135,7 +1146,7 @@ namespace Siltline
 
         // Carry the bay spacing across drag samples. Shift a whole span together
         // so a bend within it survives and the two returns stay parallel.
-        static void TrenchBays(List<Vector2> path,List<Vector2> result)
+        void TrenchBays(List<Vector2> path,List<Vector2> result)
         {
             const float span=4, depth=1.5f;
             float length=Assignment.PathLength(path);
@@ -1181,29 +1192,16 @@ namespace Siltline
         // 5.8 m, set 0.75 to 1.7 m off the drawn line, mostly alternating sides.
         // The two ends stay on the drawn line, and the same drag always gives the
         // same trench.
-        static void Zigzag(List<Vector2> path,List<Vector2> result,bool mirror=false)
+        void Zigzag(List<Vector2> path,List<Vector2> result,bool mirror=false)
         {
             float length=Assignment.PathLength(path);
             result.Clear();
-            if (!float.IsFinite(length))
+            if (!float.IsFinite(length) || length>LineLimit)
             {
                 result.AddRange(path);
                 return;
             }
             result.Add(path[0]);
-            Vector2 Along(float metres, out Vector2 tangent)
-            {
-                tangent = path.Count > 1 ? (path[1]-path[0]).normalized : Vector2.right;
-                for (int i = 1; i < path.Count; ++i)
-                {
-                    var d = path[i]-path[i-1];
-                    float leg = d.magnitude;
-                    if (leg > .001f) tangent = d/leg;
-                    if (metres <= leg) return path[i-1]+tangent*metres;
-                    metres -= leg;
-                }
-                return path[path.Count-1];
-            }
             uint seed = (uint)(Mathf.RoundToInt(path[0].x*8)*73856093 ^ Mathf.RoundToInt(path[0].y*8)*19349663) | 1;
             float Next()
             {
@@ -1214,19 +1212,22 @@ namespace Siltline
             }
             int side = Next() < .5f ? 1 : -1;
             if (mirror) side=-side;
-            float walked=0;
-            for (float at = Mathf.Lerp(3.4f,5.8f,Next()); at < length-2.2f; at += Mathf.Lerp(3.4f,5.8f,Next()))
+            // Sample in order so long freehand paths only traverse each leg once.
+            float walked=0, next=Mathf.Lerp(3.4f,5.8f,Next());
+            for (int i=1;i<path.Count && next<length-2.2f;i++)
             {
-                var p = Along(at,out var tangent);
-                result.Add(p+Vector2.Perpendicular(tangent)*side*Mathf.Lerp(.75f,1.7f,Next()));
-                // A long stroke can shorten around bends. Stop only once the
-                // generated line itself is already too long to commission.
-                if (length>LineLimit)
+                var delta=path[i]-path[i-1];
+                float leg=delta.magnitude;
+                if (leg==0) continue;
+                var tangent=delta/leg;
+                while (next<=walked+leg && next<length-2.2f)
                 {
-                    walked+=(result[result.Count-1]-result[result.Count-2]).magnitude;
-                    if (walked>LineLimit) break;
+                    var p=path[i-1]+tangent*(next-walked);
+                    result.Add(p+Vector2.Perpendicular(tangent)*side*Mathf.Lerp(.75f,1.7f,Next()));
+                    if (Next()>.2f) side=-side;
+                    next+=Mathf.Lerp(3.4f,5.8f,Next());
                 }
-                if (Next() > .2f) side = -side;
+                walked+=leg;
             }
             result.Add(path[path.Count-1]);
         }
@@ -1794,14 +1795,17 @@ namespace Siltline
 
         void Finish(Assignment w)
         {
-            if (w.Type == Works.Fortify)
+            if (w.Type==Works.Fortify || w.Conversion)
             {
-                if (w.Building.Model!="MGNest")
-                    w.Building.Fortification = Mathf.Min(Structure.Fortified,w.Building.Fortification+1);
-                w.Building.Integrity = 1;
+                w.Building.Integrity=1;
                 w.Building.LastStage=0;
             }
-            else if (w.Type != Works.Trench) Complete(w);
+            if (w.Type==Works.Fortify)
+            {
+                if (w.Building.Model!="MGNest")
+                    w.Building.Fortification=Mathf.Min(Structure.Fortified,w.Building.Fortification+1);
+            }
+            else if (w.Type!=Works.Trench) Complete(w);
             string response = w.Hardening ? w.Building.Name+" ready" : w.Conversion ? w.Plan.Service+" open at "+w.Building.Name : w.Type == Works.ForwardBase ? "FOB complete" :
                 w.Type == Works.Fortify && w.Building.Model=="MGNest" ? w.Building.Name+" repaired" :
                 w.Type == Works.Fortify ? (w.Building.Fortification == Structure.Fortified ? w.Building.Name+" bunkered" : w.Building.Name+" sandbagged") :

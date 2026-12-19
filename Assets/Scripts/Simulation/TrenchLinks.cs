@@ -1021,7 +1021,8 @@ namespace Siltline
             if (straight)
             {
                 float length=Vector2.Distance(from,to);
-                if (length>LineLimit || length<3 && pinned<=1 && Vector2.Distance(origin,b)>=3 ||
+                float minimum=MinimumLine(type);
+                if (length>LineLimit || length<minimum && pinned<=1 && Vector2.Distance(origin,b)>=minimum ||
                     SegmentError(Own,type,from,to,length,null,out _)!=null) return false;
                 path.RemoveRange(start+1,path.Count-start-1);
                 path.Add(to);
@@ -1278,7 +1279,7 @@ namespace Siltline
                 if (ClaimPost(candidate,Battlefield.SlotGapSquared)) places.Add(candidate);
             }
             // On a short stub a centre post can leave half a place unused
-            // at each end. Pack inwards as well before refusing the order.
+            // at each end. Pack inwards before assigning the reserve.
             for (int pass=0;pass<2 && places.Count<needed;pass++)
             {
                 reservedLine.RemoveRange(occupied,reservedLine.Count-occupied);
@@ -1292,7 +1293,8 @@ namespace Siltline
                 for (int i=occupied;i<reservedLine.Count;i++) places.Add(reservedLine[i]);
                 if (pass==1) places.Reverse();
             }
-            return needed;
+            // The preview and the order contain only real posts. An empty run still shows the shortage.
+            return places.Count>0 ? places.Count : needed;
         }
 
         bool CanTakePosts(Group g) => Orderable(g) && g.Stats.Human;
@@ -1360,25 +1362,94 @@ namespace Siltline
             return total;
         }
 
+        // On a short run, keep the closest post under each occupant before admitting newcomers.
+        static int KeepPost(IReadOnlyList<Vector2> places,System.Span<int> keep,Vector2 at,int owner)
+        {
+            int best=-1;
+            float distance=CloseGapSquared;
+            for (int i=0;i<places.Count;i++)
+            {
+                if (keep[i]!=0) continue;
+                float gap=(places[i]-at).sqrMagnitude;
+                if (gap>=distance) continue;
+                best=i;
+                distance=gap;
+            }
+            if (best>=0) keep[best]=owner;
+            return best;
+        }
+
         internal bool OccupyTrench(List<Group> selection,List<Vector2> places,bool run,Vector2 arrival=default)
         {
-            if (places.Count==0 || InfantryCount(selection)!=places.Count || !CanReachPosts(selection,places[0])) return false;
+            int needed=InfantryCount(selection);
+            if (places.Count==0 || places.Count>needed || !CanReachPosts(selection,places[0])) return false;
             // Another order or new construction can invalidate a preview
             // before it arrives. Reject the whole selection before sending.
             ReservePosts(selection);
             foreach (var post in places)
-                if (!ClaimPost(post,CloseGapSquared) || !trenchPaths.Plan(Map,places[0],post,null)) return false;
-            int index=0;
-            foreach (var g in selection)
+                if (!ClaimPost(post,CloseGapSquared) || !trenchPaths.Plan(Map,post,places[0],null,posts:postSearch)) return false;
+            int free=places.Count;
+            int[] keep=null;
+            if (free<needed && selection.Count>1)
             {
-                if (!CanTakePosts(g)) continue;
-                var posts=new Vector2[g.Present];
-                places.CopyTo(index,posts,0,posts.Length);
-                index+=posts.Length;
-                var team=Team(g);
-                Transmit(team,Intent.Move,posts[0],"Occupy trench",run:run,arrival:arrival.normalized,posts:posts);
+                keep=new int[places.Count];
+                for (int i=0;i<selection.Count;i++)
+                {
+                    var g=selection[i];
+                    if (!CanTakePosts(g)) continue;
+                    foreach (ref readonly var p in g.Reports)
+                        if (p.CanReport && p.InTrench && KeepPost(places,keep,p.Position,i+1)>=0) --free;
+                }
             }
+            int index=0;
+            for (int i=0;i<selection.Count;i++)
+            {
+                var g=selection[i];
+                if (!CanTakePosts(g)) continue;
+                int held=0;
+                if (keep!=null)
+                    foreach (int owner in keep) if (owner==i+1) ++held;
+                int count=Mathf.Min(g.Present,held+free);
+                var posts=count>0 ? new Vector2[count] : System.Array.Empty<Vector2>();
+                int next=0;
+                if (held>0)
+                    for (int j=0;j<keep.Length;j++) if (keep[j]==i+1) posts[next++]=places[j];
+                while (next<count)
+                {
+                    while (keep!=null && keep[index]!=0) ++index;
+                    posts[next++]=places[index++];
+                    --free;
+                }
+                Transmit(Team(g),Intent.Move,count>0 ? posts[0] : places[0],"Occupy trench",
+                    run:run,arrival:arrival.normalized,posts:posts);
+            }
+            Debug.Assert(free==0);
             return true;
+        }
+
+        // Choose at local delivery so earlier walkers already claim their destinations.
+        // Keep the current position if the only alternatives are open ground or another cut.
+        Vector2 TrenchCover(Person member,Vector2 post)
+        {
+            if (!member.Mobile) return member.Position;
+            var best=member.Position;
+            // Match the local refuge search, excluding occupied floors and the steep banks.
+            float distance=12*12;
+            if ((member.InTrench || member.Inside) && (post-best).sqrMagnitude<=distance) return best;
+            for (int r=1;(r-1)*(r-1)<distance;r++)
+            for (int y=-r;y<=r;y++)
+            for (int x=-r;x<=r;x+=Mathf.Abs(y)==r ? 1 : 2*r)
+            {
+                var point=Map.Routes.WallSlot(new Vector2((int)post.x+x+.5f,(int)post.y+y+.5f),post);
+                float gap=(post-point).sqrMagnitude;
+                if (gap<Battlefield.SlotGapSquared || gap>=distance ||
+                    !Map.RefugeGround(point,out _,out bool floor) || floor ||
+                    !member.CoveredHere(Map,point,Ticks) || !Map.Routes.OpenSegment(post,point,Travel.Foot) ||
+                    !Map.RoomFor(member,point,reserved:true)) continue;
+                best=point;
+                distance=gap;
+            }
+            return best;
         }
 
         internal bool PortOpen(Vector2 q) => Map.Size.Inside(q,1) && Map.Routes.Buildable(q) &&
@@ -1708,7 +1779,7 @@ namespace Siltline
                     if (error!=null) return new OrderCheck(error);
                     route.Insert(0,from.Sill);
                     from=new TrenchEnd(from.Sill,from.Name);
-                    if (Assignment.PathLength(route)>LineLimit) return new OrderCheck("Keep it under 90 m");
+                    if (Assignment.PathLength(route)>LineLimit) return new OrderCheck(LineTooLong);
                 }
                 if (!SapHand(Team(sappers),route[0],out _,out _))
                     return new OrderCheck("No covered route to the start");

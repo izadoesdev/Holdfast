@@ -114,12 +114,12 @@ namespace Siltline
         internal bool Rubble;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
-        internal bool AcceptsWork(Works type) => type switch
+        internal bool AcceptsWork(Works type) => !Collapsed && (type switch
         {
-            Works.Fortify => !Collapsed,
-            Works.Bunker => Model=="MGNest" && !Collapsed,
-            _ => Stage<3 && Service==null
-        };
+            Works.Fortify => true,
+            Works.Bunker => Model=="MGNest",
+            _ => Service==null
+        });
         // Side and number of people inside right now. Physical truth: views
         // read it only for the player's own garrisons.
         public int Side { get; internal set; }
@@ -745,8 +745,9 @@ namespace Siltline
         internal EntryReport ReportFor(Person p,int tick)
         {
             if (!Contested || !p.Mobile || !(p.Inside || arrivals.Contains(p))) return default;
-            int sign=p.Inside ? -1 : 1;
-            return new EntryReport(Id,tick,guard is { AtDoorway:true },sign*Mathf.RoundToInt(balance*100));
+            bool engaged=p.Inside || p.Team.Side==arrivals[0].Team.Side;
+            return new EntryReport(Id,tick,engaged && guard is { AtDoorway:true },
+                engaged ? Mathf.RoundToInt((p.Inside ? -balance : balance)*100) : 0);
         }
 
         void EndMeeting()
@@ -761,6 +762,7 @@ namespace Siltline
         internal void ResolveEntry(Battlefield map,int tick)
         {
             if (!Contested) return;
+            int challenger=arrivals[0].Team.Side;
             for (int i=arrivals.Count-1;i>=0;--i)
             {
                 var p=arrivals[i];
@@ -770,6 +772,8 @@ namespace Siltline
             if (!Contested || guard!=null && (!guard.Mobile || !guard.Meeting))
                 EndMeeting();
             if (!Contested) return;
+            var first=arrivals[0];
+            if (first.Team.Side!=challenger) balance=0;
             if (guard==null)
             {
                 // Respond along the shortest actual hall, not through a wall
@@ -804,9 +808,10 @@ namespace Siltline
 
             // Equal readiness favours the occupant. Late arrivals and losses
             // can reverse progress, but only one person yields each time.
-            float edge=arrivals[0].Readiness-guard.Readiness;
+            float edge=first.Readiness-guard.Readiness;
             float support=0, backup=0;
-            for (int i=1;i<arrivals.Count;i++) support+=arrivals[i].Readiness;
+            for (int i=1;i<arrivals.Count;i++)
+                if (arrivals[i].Team.Side==first.Team.Side) support+=arrivals[i].Readiness;
             foreach (var holder in Holders)
                 if (holder is { AtPost:true, Mobile:true })
                     backup+=holder.Readiness/(1+Level(holder.Post));
@@ -821,7 +826,7 @@ namespace Siltline
             }
             else
             {
-                arrivals[0].GiveGround(map,tick);
+                first.GiveGround(map,tick);
                 arrivals.RemoveAt(0);
                 balance=0;
                 if (!Contested) EndMeeting();
@@ -1190,10 +1195,8 @@ namespace Siltline
             if (!plan.Adaptable || house==null || !house.CanAdapt || !Map.Structures.Contains(house))
                 return "Choose a house, mill, barn or hangar";
             if (!house.AcceptsWork(type))
-            {
-                if (house.Service==null) return "Repair this building first";
-                return KnownSiteName(house.Service,f.Side) is string name ? "Already fitted as "+name : "Building unavailable";
-            }
+                return KnownSiteName(house.Service,f.Side) is string name ?
+                    "Already fitted as "+name : "Building unavailable";
             return StructureError(f,house) ?? OrderCheck.Cost(f,plan.ConversionCost,plan.ConversionStaff).Error;
         }
 
