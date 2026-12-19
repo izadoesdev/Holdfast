@@ -39,9 +39,9 @@ namespace Siltline
             internal int? EmptyAt;
         }
 
-        UnitTrack[] units;
-        bool[] blockedRuns;
-        FlagTrack[] flags;
+        UnitTrack[] units=Array.Empty<UnitTrack>();
+        bool[] blockedRuns=Array.Empty<bool>();
+        FlagTrack[] flags=Array.Empty<FlagTrack>();
         int sampled, changed, score, deaths, wounded;
         bool stalled;
 
@@ -67,7 +67,6 @@ namespace Siltline
         internal void SetEnabled(bool enabled)
         {
             if (optedOut || enabled==(core!=null)) return;
-            ResetVoices(null);
             if (!enabled)
             {
                 // Withdrawing consent drops the open report. Dispose flushes only
@@ -126,9 +125,7 @@ namespace Siltline
             game=match;
             game.OwnDesk.Net.Sent+=Call;
             ResetVoices(current);
-            flags=new FlagTrack[game.Towns.Count];
-            units=new UnitTrack[game.OwnGroups.Count];
-            blockedRuns=new bool[game.Sites.Count];
+            if (flags.Length!=game.Towns.Count) flags=new FlagTrack[game.Towns.Count];
             Array.Clear(errors,0,errors.Length);
             nextError=0;
             pushed=Panel.Field;
@@ -152,7 +149,11 @@ namespace Siltline
         {
             if (current!=voices) { ResetVoices(current); return; }
             int count=current?.Spoken ?? 0;
-            for (int i=spoken;i<count;++i) core.RadioCall(Time.unscaledTime);
+            if (count>spoken)
+            {
+                float now=Time.unscaledTime;
+                for (int i=spoken;i<count;++i) core.RadioCall(now);
+            }
             spoken=count;
         }
 
@@ -162,9 +163,10 @@ namespace Siltline
             game.OwnDesk.Net.Sent-=Call;
             game=null;
             ResetVoices(null);
-            flags=null;
-            units=null;
-            blockedRuns=null;
+            // Keep the buffers, but release supply lines and all observations of this match.
+            Array.Clear(flags,0,flags.Length);
+            Array.Clear(units,0,units.Length);
+            Array.Clear(blockedRuns,0,blockedRuns.Length);
         }
 
         internal void EndMatch(string outcome)

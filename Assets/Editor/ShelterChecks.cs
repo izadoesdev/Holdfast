@@ -12,9 +12,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
-            var vale=Vale.Load();
-            vale.props=Array.Empty<Vale.Prop>();
-            Array.Clear(vale.levels,0,vale.levels.Length);
+            var vale=CheckTerrain.Flat();
             var map=new Battlefield(vale);
             var start=new Vector2(25.5f,213.5f);
             var goal=start+Vector2.right*18;

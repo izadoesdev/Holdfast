@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum SnowMark { Boot, Wheel, Track, Body, Blood, Blast }
+    internal enum SnowMark { Wheel, Track, Body, Blast }
 
     // Legacy contact callers fall back to ordinary ground when a mark is declined.
     internal sealed class SnowSurface
@@ -10,7 +10,6 @@ namespace Siltline
         internal bool Boot(Vector2 point,Vector2 forward,float scale) => false;
         internal bool Stamp(SnowMark kind,Vector2 at,Vector2 forward,float width,float length,
             float strength=1,float travel=0,float trackPitch=.26f) => false;
-        internal void Flush() { }
 
         // Desert impacts use the same lobes for soot and displaced soil.
         internal static float BlastReach(Vector2 at,Vector2 axis,Vector2 ray)

@@ -178,6 +178,12 @@ namespace Siltline
         internal static bool HandProp(SkinnedMeshRenderer part) =>
             part.transform.parent && part.transform.parent.GetComponent<SkinnedMeshRenderer>();
 
+        static Transform[] ReplayJoints(Transform[] bones)
+        {
+            Transform Joint(string name) => bones.Single(t=>t.name==name);
+            return new[]{Joint("Head"),Joint("HandL"),Joint("HandR"),Joint("FootL"),Joint("FootR")};
+        }
+
         sealed class JointTravel
         {
             readonly Transform[] tips;
@@ -231,7 +237,7 @@ namespace Siltline
                 foreach (var clip in new[]{"Stand","Walk","Help","Build","Dig","Work","Limp","Prone"})
                     Require(animation && animation.GetClip(clip) && animation.GetClip(clip).length>0
                         ? null : $"{body.name}: missing or empty {clip}");
-                return new[]{"Head","HandL","HandR","FootL","FootR"}.Select(n=>bones.Single(t=>t.name==n)).ToArray();
+                return ReplayJoints(bones);
             }).ToArray();
             var previous=joints.Select(row=>row.Select(t=>t.position).ToArray()).ToArray();
             var arcs=joints.Select(row=>new JointTravel(row)).ToArray();
@@ -317,7 +323,7 @@ namespace Siltline
             int helper=System.Array.FindIndex(actors,p=>p.Team.Role==Role.Medic);
             if (helper>=0)
             {
-                int casualty=System.Array.FindIndex(actors,p=>p.Team.Role!=Role.Medic && !Profile.Retired(p.Team.Role));
+                int casualty=System.Array.FindIndex(actors,p=>p.Team.Role!=Role.Medic);
                 Require(casualty>=0 ? null : "No active patient in the medic's replay group");
                 var medic=actors[helper];
                 var patient=actors[casualty];
@@ -594,8 +600,7 @@ namespace Siltline
                 for (int i=0;i<60;i++) { Display(i); yield return null; }
                 var body=GameObject.Find($"{game.Groups[team.Id].Call} {slot+1}").transform;
                 var bones=body.GetComponentsInChildren<Transform>();
-                var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
-                    .Select(name=>bones.Single(t=>t.name==name)).ToArray();
+                var joints=ReplayJoints(bones);
                 var previous=joints.Select(t=>t.position).ToArray();
                 var hips=bones.Single(t=>t.name=="Hips");
                 float Height(Vector3 point) => point.y-game.Map.Natural(point.Ground());
@@ -1409,7 +1414,7 @@ namespace Siltline
                     if (t==34) group.Acknowledged=group.Issued;
                 },new[]{(8,"Idle"),(12,"Order"),(20,"Signal"),(30,"Hold"),(37,"Reply"),(53,"Idle")});
 
-                var patrol=Actor(Plot(),game.Company.Offers(Role.Scout) ? Role.Scout : Role.Line);
+                var patrol=Actor(Plot());
                 patrol.Facing=patrol.PreviousFacing=north;
                 yield return Take("Patrol",patrol,t=>
                     MoveSample(patrol,t<34 ? 1.5f : 0,t<34 ? Duty.Moving : Duty.Waiting),
@@ -1569,8 +1574,7 @@ namespace Siltline
             // stance. Subtract root translation to isolate animation discontinuities.
             var body=GameObject.Find($"{group.Call} 1").transform;
             var bones=body.GetComponentsInChildren<Transform>();
-            var joints=new[]{"Head","HandL","HandR","FootL","FootR"}
-                .Select(name=>bones.Single(t=>t.name==name)).ToArray();
+            var joints=ReplayJoints(bones);
             var spine=bones.Single(t=>t.name=="Spine");
             var travel=new JointTravel(joints);
             float ForwardLean() => Vector3.Dot(joints[0].position-spine.position,body.rotation*Vector3.back)/body.localScale.y;

@@ -60,7 +60,7 @@ namespace Siltline
             bloom=profile.Add<Bloom>();
             // The sun, ambient sky and materials already supply the colour.
             // Separate shade from sunlit surfaces without tinting neutral greys
-            // or driving bright snow and glints into the top of the LUT.
+            // or driving bright salt and glints into the top of the LUT.
             grade=profile.Add<LiftGammaGain>();
             fieldCurves=profile.Add<ColorCurves>();
             var tone=fieldCurves.master;
@@ -129,12 +129,13 @@ namespace Siltline
             float day=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.06f,.79f,height));
             float night=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.15f,-.36f,height));
             float warmth=1-day-night;
-            float elevation=9+(height>0 ? 49 : 26)*Mathf.Abs(height);
+            float altitude=Mathf.Abs(height);
+            float elevation=9+(height>0 ? 49 : 26)*altitude;
             sun.transform.rotation=Quaternion.Euler(elevation,15*(hour-12),0);
             Landscape.Skylight(sun,warmth,night);
 
             // The shadows and haze still move through full daylight and deep night.
-            float beam=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.012f,.24f,Mathf.Abs(height)));
+            float beam=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.012f,.24f,altitude));
             if (orbitLight==(sun,day,night,beam)) return;
             sun.color=Color.Lerp(Color.Lerp(new Color(1,.684f,.411f),new Color(1,.952f,.87f),day),
                 new Color(.535f,.706f,1),night);
@@ -153,8 +154,9 @@ namespace Siltline
 
         internal bool UpdateLighting(float seconds)
         {
-            if (lighting==prefs.Lighting.Value && (lighting!=Cycle || phase==seconds)) return false;
-            lighting=prefs.Lighting.Value;
+            int next=prefs.Lighting.Value;
+            if (lighting==next && (lighting!=Cycle || phase==seconds)) return false;
+            lighting=next;
             phase=seconds;
             var sun=RenderSettings.sun;
             if (lighting==Cycle || lighting==Moonlight)
@@ -260,11 +262,13 @@ namespace Siltline
 
         void UpdatePost()
         {
-            camera.renderPostProcessing=feed.enabled || prefs.Post.Enabled;
-            fieldCurves.active=!feed.enabled;
+            bool field=!feed.enabled;
+            bool post=prefs.Post.Enabled;
+            camera.renderPostProcessing=!field || post;
+            fieldCurves.active=field;
             // SMAA follows diagonals at the camera's existing High quality.
             // No jitter or frame history to trail orders or vanished contacts.
-            bool filterField=prefs.Post.Enabled && !feed.enabled &&
+            bool filterField=post && field &&
                 Application.platform!=RuntimePlatform.WebGLPlayer && !Application.isMobilePlatform;
             camera.antialiasing=filterField ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : originalAA;
             bloom.clamp.overrideState=filterField;

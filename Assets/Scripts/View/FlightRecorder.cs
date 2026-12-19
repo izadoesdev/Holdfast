@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -62,7 +63,7 @@ namespace Siltline
 
         internal void Clear()
         {
-            System.Array.Clear(ring,0,ring.Length);
+            Array.Clear(ring,0,ring.Length);
             next=count=returnFrames=Dumps=0;
             previous=previousCpu=0;
             lastTiming=0;
@@ -166,17 +167,21 @@ namespace Siltline
             ++Dumps;
             text ??= new System.Text.StringBuilder(96*1024);
             text.Clear();
-            var last = ring[(next+Capacity-1)%Capacity];
+            ref readonly var last = ref ring[(next+Capacity-1)%Capacity];
             text.Append("Flight recorder: ").Append(reason).Append(" at ").Append(last.At.ToString("F2"))
                 .Append(" s. Columns: seconds before, frame ms wall/CPU, wheel raw>applied kind (D deliberate, T tail, S swallowed), ")
                 .Append("keys, buttons (L R M), pointer, state (F focused, L live, f following, g gliding, t turning, ")
                 .Append("G grabbing, a zoom anchor, M menu, R focus resumed, W loading the field), focus, span, bearing, pivot, gpu ms, present wait ms (-1 unavailable)\n");
+            Span<char> digits = stackalloc char[64];
             for (int k = count; k >= 1; k--)
             {
-                var s = ring[(next+Capacity-k)%Capacity];
+                ref readonly var s = ref ring[(next+Capacity-k)%Capacity];
                 if (last.At-s.At > Window) continue;
-                text.Append((s.At-last.At).ToString("F3")).Append(' ').Append(s.Wall.ToString("F1")).Append('/').Append(s.Cpu.ToString("F1"))
-                    .Append(" w").Append(s.Raw.ToString("+0.000;-0.000; 0")).Append('>').Append(s.Applied.ToString("+0.000;-0.000; 0"))
+                double elapsed = s.At-last.At;
+                if (elapsed.TryFormat(digits,out int written,"F3")) text.Append(digits[..written]);
+                else text.Append(elapsed.ToString("F3"));
+                text.Append(' ').Append(Format(s.Wall,"F1",digits)).Append('/').Append(Format(s.Cpu,"F1",digits))
+                    .Append(" w").Append(Format(s.Raw,"+0.000;-0.000; 0",digits)).Append('>').Append(Format(s.Applied,"+0.000;-0.000; 0",digits))
                     .Append(s.Wheel switch { WheelKind.Deliberate => 'D', WheelKind.Tail => 'T', WheelKind.Swallowed => 'S', _ => '.' })
                     .Append(" k[");
                 bool first = true;
@@ -189,18 +194,21 @@ namespace Siltline
                     }
                 text.Append("] b").Append((s.Buttons & 1) != 0 ? 'L' : '-').Append((s.Buttons & 2) != 0 ? 'R' : '-')
                     .Append((s.Buttons & 4) != 0 ? 'M' : '-')
-                    .Append(" p").Append(s.Pointer.x.ToString("F0")).Append(',').Append(s.Pointer.y.ToString("F0")).Append(' ');
+                    .Append(" p").Append(Format(s.Pointer.x,"F0",digits)).Append(',').Append(Format(s.Pointer.y,"F0",digits)).Append(' ');
                 Flag(s.State,State.Focused,'F'); Flag(s.State,State.Live,'L'); Flag(s.State,State.Following,'f');
                 Flag(s.State,State.Gliding,'g'); Flag(s.State,State.Turning,'t'); Flag(s.State,State.Grabbing,'G');
                 Flag(s.State,State.Anchored,'a'); Flag(s.State,State.Modal,'M'); Flag(s.State,State.Resumed,'R');
                 Flag(s.State,State.Loading,'W');
-                text.Append(" f").Append(s.Focus.x.ToString("F2")).Append(',').Append(s.Focus.y.ToString("F2"))
-                    .Append(" s").Append(s.Span.ToString("F2")).Append(" b").Append(s.Bearing.ToString("F1"))
-                    .Append(" v").Append(s.Pivot.ToString("F2")).Append(" gpu").Append(s.Gpu.ToString("F1"))
-                    .Append(" pw").Append(s.Wait.ToString("F1")).Append('\n');
+                text.Append(" f").Append(Format(s.Focus.x,"F2",digits)).Append(',').Append(Format(s.Focus.y,"F2",digits))
+                    .Append(" s").Append(Format(s.Span,"F2",digits)).Append(" b").Append(Format(s.Bearing,"F1",digits))
+                    .Append(" v").Append(Format(s.Pivot,"F2",digits)).Append(" gpu").Append(Format(s.Gpu,"F1",digits))
+                    .Append(" pw").Append(Format(s.Wait,"F1",digits)).Append('\n');
             }
             Debug.Log(text.ToString());
         }
+
+        static ReadOnlySpan<char> Format(float value,string format,Span<char> digits) =>
+            value.TryFormat(digits,out int written,format) ? digits[..written] : value.ToString(format).AsSpan();
 
         void Flag(State state, State bit, char c) => text.Append((state & bit) != 0 ? c : '-');
     }

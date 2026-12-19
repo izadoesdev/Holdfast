@@ -32,20 +32,22 @@ namespace Siltline
         internal void Observe()
         {
             int now=game.Ticks;
-            var red=game.Sections(-1);
+            var red=game.Teams(-1);
             while (lastFire.Count<red.Count) { lastFire.Add(-Quiet-1); detected.Add(-1); lastSeen.Add(-Quiet-1); }
             foreach (var s in red)
             {
                 // Attacking groups: fighting roles on an attack order, not
                 // medics, crews, trucks, patrols or groups going home.
-                if (s.Wiped || s.Safe || !Fighting(s.Role) || !Attacking(game.ResidentDesk.Units[s.Id].Task)) continue;
+                if (s.Wiped || s.Safe || !Fighting(s.Role)) continue;
+                var order=game.ResidentDesk.Units[s.Id].Task;
+                if (!Attacking(order)) continue;
                 foreach (var p in s.People)
                 {
                     if (p.FireUntil!=now+12 || p.Target==null || p.Target.Team.Side<0) continue;
                     if (now-lastFire[s.Id]>Quiet)
                     {
                         float warning=detected[s.Id]>=0 ? (now-detected[s.Id])*Skirmish.Step : 0;
-                        string task=(game.ResidentDesk.Units[s.Id].Task ?? "none")+(warning<15 ? " (sudden)" : "");
+                        string task=warning<15 ? order+" (sudden)" : order;
                         Arrivals.Add((now,s.Id,warning,(p.Target.Position-game.Company.Sites[0].Position).sqrMagnitude<45*45,s.Call,task,s.Position));
                         Tasks.TryGetValue(task,out int n);
                         Tasks[task]=n+1;
@@ -69,25 +71,28 @@ namespace Siltline
                 foreach (var o in red)
                     if (o!=s && lastSeen[o.Id]==now && !o.Wiped && (o.Position-s.Position).sqrMagnitude<30*30)
                     {
-                        if (detected[s.Id]<0 || now-lastSeen[s.Id]>Quiet) detected[s.Id]=now;
-                        lastSeen[s.Id]=now;
+                        Seen(s.Id,now);
                         break;
                     }
             }
         }
 
-        internal static bool Attacking(string task) => task!=null &&
+        static bool Attacking(string task) => task!=null &&
             (task is "Form up" or "Advance" or "Attack" or "Flank" or "Support by fire" or "Feint" or "Probe" or
              "Contest nearby ground" or "Consolidate" or "Screen the attack" or "Wait for the probe" ||
-             task.StartsWith("Support ") || task.StartsWith("Hunt armour"));
+             task.StartsWith("Support ",System.StringComparison.Ordinal) || task.StartsWith("Hunt armour",System.StringComparison.Ordinal));
 
-        internal static bool Fighting(Role role) =>
-            role is Role.Line or Role.Guard or Role.Scout or Role.Sniper or Role.AntiArmor || Profile.Armored(role);
+        static bool Fighting(Role role) =>
+            role is Role.Line or Role.Guard or Role.Sniper or Role.AntiArmor || Profile.Armored(role);
 
         void Detect(int key,int now)
         {
             if (!byKey.TryGetValue(key,out var p) || p.Team.Side>0) return;
-            int id=p.Team.Id;
+            Seen(p.Team.Id,now);
+        }
+
+        void Seen(int id,int now)
+        {
             if (detected[id]<0 || now-lastSeen[id]>Quiet) detected[id]=now;
             lastSeen[id]=now;
         }
@@ -120,7 +125,7 @@ namespace Siltline
             {
                 subject=null;
                 float best=float.NegativeInfinity;
-                foreach (var s in game.Sections(-1))
+                foreach (var s in game.Teams(-1))
                 {
                     if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
                     var g=game.ResidentDesk.Units[s.Id];
@@ -137,6 +142,11 @@ namespace Siltline
             rig.Frame(cut ? center : Vector2.Lerp(rig.Focus,center,.22f),span);
         }
 
+        // Snapshot runs every recorded frame. Stream invariant TSV fields without
+        // boxing each number or constructing a formatted row per section.
+        char[] digits;
+        readonly Dictionary<Role,string> roleNames=new();
+
         // Clock and orders are sampled every four simulation ticks. Keep
         // requested destinations separate from the units' physical positions.
         internal void Snapshot(System.IO.TextWriter output,int frame)
@@ -145,20 +155,50 @@ namespace Siltline
             var ai=game.Resident;
             var a=red.Yard;
             var b=game.Company.Yard;
-            output.WriteLine(System.FormattableString.Invariant(
-                $"M\t{frame}\t{game.Ticks}\t{ai.Secured}\t{ai.Attacks}\t{red.Supplies:F0}\t{red.Personnel}\t{red.Queue.Count}\t{red.Sites.Count}\t{red.Slots}\t{game.RivalScore}\t{game.CompanyScore}\t{subject?.Id ?? -1}\t{a.x:F1}\t{a.y:F1}\t{b.x:F1}\t{b.y:F1}\t{game.Result}"));
+            digits??=new char[64];
+            var culture=System.Globalization.CultureInfo.InvariantCulture;
+            void Number(int value)
+            {
+                output.Write('\t');
+                if (value.TryFormat(digits,out int length,default,culture)) output.Write(digits,0,length);
+                else output.Write(value.ToString(culture));
+            }
+            void Real(float value,string format="F1")
+            {
+                output.Write('\t');
+                if (value.TryFormat(digits,out int length,format,culture)) output.Write(digits,0,length);
+                else output.Write(value.ToString(format,culture));
+            }
+            void Label(string value)
+            {
+                output.Write('\t');
+                output.Write(value);
+            }
+
+            output.Write('M');
+            Number(frame); Number(game.Ticks); Number(ai.Secured); Number(ai.Attacks);
+            Real(red.Supplies,"F0"); Number(red.Personnel); Number(red.Queue.Count); Number(red.Sites.Count);
+            Number(red.Slots); Number(game.RivalScore); Number(game.CompanyScore); Number(subject?.Id ?? -1);
+            Real(a.x); Real(a.y); Real(b.x); Real(b.y);
+            Label(game.Result==Ending.None ? nameof(Ending.None) : game.Result.ToString());
+            output.WriteLine();
             for (int side=-1;side<=1;side+=2)
             {
                 var desk=side<0 ? game.ResidentDesk : game.Headquarters;
-                foreach (var s in game.Sections(side))
+                foreach (var s in game.Teams(side))
                 {
                     var g=desk.Units[s.Id];
                     int mobile=0;
                     foreach (var p in s.People) if (p.Mobile) ++mobile;
                     var at=s.Position;
                     var to=g.Destination;
-                    output.WriteLine(System.FormattableString.Invariant(
-                        $"U\t{frame}\t{side}\t{s.Id}\t{s.Call}\t{s.Role}\t{mobile}\t{at.x:F1}\t{at.y:F1}\t{g.Issued}\t{s.LastOrder}\t{g.Task}\t{to.x:F1}\t{to.y:F1}\t{(g.Contact?1:0)}\t{(s.Leader.Walking?1:0)}\t{(s.Garrison!=null?1:0)}"));
+                    if (!roleNames.TryGetValue(s.Role,out var role)) roleNames[s.Role]=role=s.Role.ToString();
+                    output.Write('U');
+                    Number(frame); Number(side); Number(s.Id); Label(s.Call); Label(role); Number(mobile);
+                    Real(at.x); Real(at.y); Number(g.Issued); Number(s.LastOrder); Label(g.Task);
+                    Real(to.x); Real(to.y); Number(g.Contact?1:0); Number(s.Leader.Walking?1:0);
+                    Number(s.Garrison!=null?1:0);
+                    output.WriteLine();
                 }
             }
         }
@@ -189,13 +229,6 @@ namespace Siltline
                 var sorted=new List<float>(values);
                 sorted.Sort();
                 return sorted[sorted.Count/2];
-            }
-
-            internal float Share(Approach kind)
-            {
-                int total=0;
-                foreach (int n in Kinds) total+=n;
-                return total==0 ? 0 : Kinds[(int)kind]/(float)total;
             }
 
             internal string Mix()
@@ -289,7 +322,7 @@ namespace Siltline
         }
 
         // A company holding FOB Alder as a player would: a machine-gun section
-        // and two rifle squads dug in in front of it and a scout team out as
+        // and two rifle squads dug in in front of it and a rifle squad out as
         // an observation post on the way from Thorn, all holding still.
         internal static Tally Defence(Vale vale,int[] seeds,int minutes,Difficulty difficulty=Difficulty.Veteran,bool outpost=true)
         {
@@ -408,7 +441,7 @@ namespace Siltline
                     if (reported<0)
                         foreach (var c in game.ResidentDesk.Contacts.Values)
                             if (keys.Contains(c.Key)) { reported=now; break; }
-                    foreach (var s in game.Sections(-1))
+                    foreach (var s in game.Teams(-1))
                     {
                         if (s.Wiped || s.Safe || !s.Leader.Mobile) continue;
                         bool covered=false;

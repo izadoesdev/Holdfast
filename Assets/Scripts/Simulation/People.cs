@@ -47,7 +47,7 @@ namespace Siltline
             {
                 <3 => FieldLoad.NoVest,
                 <9 => FieldLoad.NoBelt,
-                <24 when role is Role.Line or Role.Guard or Role.Scout or Role.Sniper => FieldLoad.NoPack,
+                <24 when role is Role.Line or Role.Guard or Role.Sniper => FieldLoad.NoPack,
                 _ => FieldLoad.Full
             };
             // Consecutive recruit keys share a rotation. Spread the extras
@@ -132,8 +132,8 @@ namespace Siltline
         internal bool InTrench;
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;
         internal bool Aboard => Team.Riding!=null && Health!=Condition.Dead;
-        public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe && !Aboard;
-        internal bool CanSetPosture => Mobile && !Inside && !Pinned && patient==null && Helper==null &&
+        public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe && Team.Riding==null;
+        internal bool CanSetPosture => Mobile && !Inside && !pinned && patient==null && Helper==null &&
             Duty is Duty.Waiting or Duty.Moving or Duty.Returning or Duty.Holding;
         public bool Walking => cursor < steps.Count;
         internal bool OnBreak(int tick) => Team.Smoker==this && Mobile && Health==Condition.Fit &&
@@ -216,7 +216,7 @@ namespace Siltline
             Previous = Position = Goal = destination = at;
             Facing = MusterFacing(team.Stats,team.Id,key);
             NextCheck = key%6;
-            Grenades = team.Stats==Profile.Runner ? 0 : team.Role switch { Role.Line or Role.Guard => 2, Role.Scout => 1, _ => 0 };
+            if (team.Stats!=Profile.Runner && team.Role is Role.Line or Role.Guard) Grenades=2;
             NextThrow = 34 + key*17%73;
         }
 
@@ -648,7 +648,10 @@ namespace Siltline
         internal bool HoldingStation => LastOrder>0 && HasTeamOrder && Team.MarchOrder!=LastOrder;
         const float AidReachSquared=2.38f;
         internal static bool InAidReach(Battlefield map,Vector2 helper,Vector2 casualty) =>
-            (casualty-helper).sqrMagnitude<AidReachSquared && map.Routes.OpenSegment(helper,casualty,Travel.Foot) &&
+            InAidReach(map,helper,casualty,(casualty-helper).sqrMagnitude);
+
+        static bool InAidReach(Battlefield map,Vector2 helper,Vector2 casualty,float gapSquared) =>
+            gapSquared<AidReachSquared && map.Routes.OpenSegment(helper,casualty,Travel.Foot) &&
             (map.CutWeight(helper)<Battlefield.TrenchFloor || map.CutWeight(casualty)<Battlefield.TrenchFloor ||
                 TrenchWalk.OnFloor(map,helper,casualty));
 
@@ -657,7 +660,7 @@ namespace Siltline
             Building==null && !Inside && patient==null && Helper==null && Health==Condition.Fit &&
             Mobile && HasTeamOrder && tick>=DiveUntil && !Stalled && !resumeAfterAid &&
             (Duty==Duty.Waiting || (Team.Role==Role.Medic && Duty==Duty.Moving)) &&
-            (Team.Role==Role.Medic || (!Pinned && Strain<RestThreshold && Fatigue<.85f));
+            (Team.Role==Role.Medic || (!pinned && Fatigue<.85f && Strain<RestThreshold));
 
         // Lower is better. Only rank friendly candidates from the existing
         // observation pass; the caller still checks sight before committing.
@@ -668,30 +671,31 @@ namespace Siltline
                 return float.PositiveInfinity;
 
             bool medic=Team.Role==Role.Medic;
-            bool own=other.Team==Team;
-            bool kind=Temper==Disposition.Kind;
-            if (HoldingStation && gap>=AidReachSquared) return float.PositiveInfinity;
+            bool holding=HoldingStation;
+            if (holding && gap>=AidReachSquared) return float.PositiveInfinity;
             // Don't peel off a march for routine care or chase someone
             // walking away. A medic can still intercept an urgent case.
             if (Walking && (other.Health!=Condition.Unable ||
                 Vector2.Dot(other.Position-Position,Goal-Position)<0))
                 return float.PositiveInfinity;
+            bool own=other.Team==Team;
             switch (other.Health)
             {
                 case Condition.Unable:
-                    if (!medic && !own && !kind && other.Team.Party<0) return float.PositiveInfinity;
+                    if (!medic && !own && Temper!=Disposition.Kind && other.Team.Party<0) return float.PositiveInfinity;
                     if (!medic && gap>64 && (Team.Role==Role.Guard || Temper==Disposition.Careful))
                         return float.PositiveInfinity;
                     break;
                 case Condition.Injured:
-                    if ((other.Walking && (gap>16 || other.UnderFire(tick) || other.HasNews(tick))) ||
-                        other.Duty==Duty.SeekingShelter || other.Building!=null || other.Team.Work!=null)
+                    if (other.Duty==Duty.SeekingShelter || other.Building!=null || other.Team.Work!=null ||
+                        !medic && (!own || Temper!=Disposition.Kind || gap>36))
                         return float.PositiveInfinity;
-                    if (!medic && (!own || !kind || gap>36 || UnderFire(tick) || HasNews(tick)))
+                    if (other.Walking && (gap>16 || other.UnderFire(tick) || other.HasNews(tick)) ||
+                        !medic && (UnderFire(tick) || HasNews(tick)))
                         return float.PositiveInfinity;
                     break;
                 case Condition.Dead:
-                    return medic && !HoldingStation && gap<144 && !UnderFire(tick) ? 1024+gap : float.PositiveInfinity;
+                    return medic && !holding && gap<144 && !UnderFire(tick) ? 1024+gap : float.PositiveInfinity;
                 default:
                     return float.PositiveInfinity;
             }
@@ -844,7 +848,9 @@ namespace Siltline
         bool AidStep(Battlefield map,int tick)
         {
             // A new bank or wall can split a pair even while the route ahead stays open.
-            bool together=InAidReach(map,Position,patient.Position);
+            var delta=patient.Position-Position;
+            float gap=delta.sqrMagnitude;
+            bool together=InAidReach(map,Position,patient.Position,gap);
             if (Duty==Duty.Carrying && !together)
             {
                 DeferAid(patient,tick);
@@ -871,8 +877,6 @@ namespace Siltline
                 if (patient==null) Route(map,Goal,Duty.Moving);
                 return patient!=null;
             }
-            var delta=patient.Position-Position;
-            float gap=delta.sqrMagnitude;
             // A wrap can lead away from a stationary patient for several bends.
             // The progress check above follows the remaining walk, not this gap.
             bool approaching=Duty==Duty.Assisting && Walking && (patient.Position-destination).sqrMagnitude<=1;
@@ -1161,16 +1165,16 @@ namespace Siltline
             }
             // A changed landscape can end a failed search's cooldown, never
             // the commitment to a resumed order.
-            bool canSearch=ready || review && tick>=committedUntil && alert && !Sheltered &&
+            bool CanSearch() => ready || review && tick>=committedUntil && alert && !Sheltered &&
                 missedRefuge is { } miss && map.RefugeChanged(Position,miss);
             // Stagger sight-only reactions, including a change of direction
             // after settling. Direct pressure still gets an immediate response.
-            bool moveNow=tick<pressureUntil || exposedSince<0 || tick-exposedSince>=3+Key%6 || ArmorAlert(tick);
+            bool MoveNow() => tick<pressureUntil || exposedSince<0 || tick-exposedSince>=3+Key%6 || ArmorAlert(tick);
             if (resting)
             {
                 // RoomFor reserves new slots. Once settled, let body separation
                 // handle close neighbours without vacating a good position.
-                if (canSearch && moveNow && !AtTrench && !Sheltered && (alert || Strain>=RestThreshold))
+                if (!Sheltered && (alert || Strain>=RestThreshold) && !AtTrench && CanSearch() && MoveNow())
                     SeekRefuge(map,tick);
                 // A sighting alone must not indefinitely suspend a march.
                 // Stay put through actual pressure unless working or redirected.
@@ -1183,13 +1187,11 @@ namespace Siltline
             if (!underFire && nextBreakRange>0 && tick-alarmUntil>=ContactMemory &&
                 Duty==Duty.Moving && Walking) lastClearAdvance=tick;
             // A sighting alone must not break a post or an ordered launcher sprint.
-            if (alert && (HoldingStation || Serving || Covering || Launcher && MovingAway(tick)) &&
-                tick>=pressureUntil && Strain<RestThreshold && Health==Condition.Fit && Fatigue<=.91f) return;
-            if (ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
-                !HoldingStation && !InPassage && !pendingFoot &&
-                interruptedOrder!=LastOrder && tick>=committedUntil && ready &&
-                (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0 &&
-                (tick+Key)%6==0)
+            if (alert && tick>=pressureUntil && (HoldingStation || Serving || Covering || Launcher && MovingAway(tick)) &&
+                Health==Condition.Fit && Fatigue<=.91f && Strain<RestThreshold) return;
+            if (review && ready && ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
+                !HoldingStation && !InPassage && !pendingFoot && interruptedOrder!=LastOrder && tick>=committedUntil &&
+                (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0)
             {
                 BreakAdvance(map,tick);
                 return;
@@ -1201,7 +1203,7 @@ namespace Siltline
             bool hurt = Health == Condition.Injured && needsInjuryRest;
             // Take a quiet break before exhaustion on long open legs.
             // Never search for a refuge just because the walk was long.
-            bool winded=Fatigue>(Temper==Disposition.Careful ? .81f : .87f) &&
+            bool winded=!spent && Fatigue>(Temper==Disposition.Careful ? .81f : .87f) &&
                 Walking && Duty==Duty.Moving && OnMarch && !InPassage && !Short &&
                 tick>=committedUntil && (Goal-Position).sqrMagnitude>225;
             bool quiet=(spent || winded) && !alert && !underFire && !HasNews(tick);
@@ -1217,11 +1219,11 @@ namespace Siltline
                 if (!hurt && !Pinned && (tick < committedUntil || Strain < RestThreshold ||
                     (Walking && interruptedOrder == LastOrder)))
                 {
-                    if (canSearch && exposedSince>=0 && Team.Work==null)
+                    if (exposedSince>=0 && Team.Work==null && CanSearch())
                     {
                         if (!Walking)
                         {
-                            if (moveNow) SeekRefuge(map,tick);
+                            if (MoveNow()) SeekRefuge(map,tick);
                         }
                         else if ((!Covering || tick<pressureUntil) && tick>=committedUntil &&
                             (interruptedOrder!=LastOrder || NewAmbush(tick)) &&
@@ -1551,7 +1553,6 @@ namespace Siltline
             Call = call;
             Party = party;
             Isolated = party >= 0;
-            Radio = Role == Role.Scout ? 1 : 0;
             Destination = at;
             People = new Person[party >= 0 ? 3 : Stats.Members];
             LocalReports = new PersonReport[People.Length];

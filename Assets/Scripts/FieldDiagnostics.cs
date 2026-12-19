@@ -64,7 +64,7 @@ namespace Siltline
     internal sealed class FieldDiagnostics : IDisposable
     {
         [Serializable]
-        struct EventLine
+        sealed class EventLine
         {
             public float t;
             public int f;
@@ -73,6 +73,19 @@ namespace Siltline
             public int a, b;
             public float x;
             public ushort c;
+
+            internal string Serialize(in DiagEvent e)
+            {
+                t=(float)Math.Round(e.Seconds,1);
+                f=e.Frame;
+                k=Names[(int)e.Kind];
+                w=e.Warn;
+                a=e.A;
+                b=e.B;
+                x=(float)Math.Round(e.X,1);
+                c=e.Code;
+                return JsonUtility.ToJson(this);
+            }
         }
 
         [Serializable]
@@ -133,6 +146,7 @@ namespace Siltline
         readonly long maxFileBytes;
         readonly int maxFiles, maxDays;
         readonly DiagEvent[] ring = new DiagEvent[1024];
+        readonly EventLine eventLine = new();
         readonly int[] counts = new int[Names.Length], wall = new int[1001], sim = new int[1001];
         readonly HashSet<(DiagKind,int)> warned = new();
         readonly StringBuilder text = new(1024);
@@ -466,7 +480,8 @@ namespace Siltline
             Notify(StorageWarning);
         }
 
-        string Matches => Path.Combine(folder,"matches.ndjson");
+        string matches;
+        string Matches => matches ??= Path.Combine(folder,"matches.ndjson");
 
         bool Recent(in MatchLine line, DateTime now) =>
             DateTime.TryParseExact(line.day,Day,Invariant,DateTimeStyles.None,out var date) &&
@@ -535,7 +550,7 @@ namespace Siltline
         // when another player changed the file since we last appended to it.
         void ReadHistory(DateTime now, bool load, bool trim)
         {
-            var lines = new List<string>(HistoryLimit);
+            var lines = new Queue<string>(HistoryLimit);
             bool changed = false;
             // Other players append complete lines under this same lock. Between
             // day changes only their line count is needed, never their baseline.
@@ -567,11 +582,11 @@ namespace Siltline
                     }
                     if (lines.Count == HistoryLimit)
                     {
-                        lines.RemoveAt(0);
+                        lines.Dequeue();
                         if (load) history.RemoveAt(0);
                         changed = true;
                     }
-                    lines.Add(json);
+                    lines.Enqueue(json);
                     if (load) history.Add(line);
                 }
             }
@@ -580,7 +595,7 @@ namespace Siltline
             if (!trim) { historyBytes = -1; return; }
             while (lines.Count+unsaved.Count > HistoryLimit)
             {
-                lines.RemoveAt(0);
+                lines.Dequeue();
                 changed = true;
             }
             if (!changed) return;
@@ -761,10 +776,7 @@ namespace Siltline
                 while (pending > 0)
                 {
                     var e = ring[(next+ring.Length-pending--)%ring.Length];
-                    WriteEvent(now,JsonUtility.ToJson(new EventLine {
-                        t=(float)Math.Round(e.Seconds,1), f=e.Frame, k=Names[(int)e.Kind], w=e.Warn,
-                        a=e.A, b=e.B, x=(float)Math.Round(e.X,1), c=e.Code
-                    }),e.Code);
+                    WriteEvent(now,eventLine.Serialize(e),e.Code);
                     if (e.Warn && (now-lastWarning).TotalSeconds >= 10 && warned.Add((e.Kind,e.A)))
                     {
                         lastWarning = now;

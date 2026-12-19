@@ -12,9 +12,7 @@ namespace Siltline.Editor
 
         internal static void Run()
         {
-            var flat=Vale.Load(District.RedSalt);
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var game=new Skirmish(flat);
             var map=game.Map;
             var at=new Vector2(25.5f,157.5f);

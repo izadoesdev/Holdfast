@@ -126,7 +126,9 @@ namespace Siltline
             t.Said[(int)say]=now;
             t.Spoke=now;
             t.Worst=urgency;
-            var call=new RadioCall(now,g.Id,++Serial,say,urgency,count,task,toward,range);
+            ++Serial;
+            if (Sent==null) return true;
+            var call=new RadioCall(now,g.Id,Serial,say,urgency,count,task,toward,range);
             if (contact>=0) call=new RadioCall(call,threats[contact],threats.Count>1 ? threats.ToArray() : null);
             Add(call);
             return true;
@@ -158,26 +160,35 @@ namespace Siltline
 
         // Read a roll call the moment the command post receives it. `g` still
         // holds the previous report.
-        internal void Observe(CommandPost desk,Group g,RollCall report,int now,bool first)
+        internal void Observe(CommandPost desk,Group g,in RollCall report,int now,bool first)
         {
             var t=Of(g.Id);
-            if (first || report.People==null || report.People.Length==0)
+            int members=report.People?.Length ?? 0;
+            bool gone=!first && members>0 && (report.Dead==members || !g.Stats.Human && report.Dead>0);
+            int injuries;
+            if (first || members==0 || gone || report.Safe)
             {
-                Remember(t,report);
-                return;
+                if (gone && !t.Gone)
+                {
+                    Add(new RadioCall(now,g.Id,++Serial,Say.Silent,2,members));
+                    t.Gone=true;
+                }
+                injuries=0;
+                for (int i=0;i<members;i++) injuries+=report.People[i].Injuries;
             }
-            int members=report.People.Length;
-            bool human=g.Stats.Human;
-            if (report.Dead==members || !human && report.Dead>0)
-            {
-                if (!t.Gone) Add(new RadioCall(now,g.Id,++Serial,Say.Silent,2,members));
-                t.Gone=true;
-                Remember(t,report);
-                return;
-            }
-            if (report.Safe) { Remember(t,report); return; }
+            else Consider(desk,g,t,report,now,out injuries);
+            t.Wounded=report.Wounded;
+            t.Dead=report.Dead;
+            t.Injuries=injuries;
+        }
 
-            int present=0,pinned=0,shelter=0,injuries=0;
+        void Consider(CommandPost desk,Group g,Track t,in RollCall report,int now,out int injuries)
+        {
+            var point=report.AtPoint;
+            int reportedAt=report.At, members=report.People.Length;
+            bool human=g.Stats.Human;
+            int present=0,pinned=0,shelter=0;
+            injuries=0;
             float worst=0,fatigue=0;
             bool incoming=false;
             int closestIndex=-1;
@@ -185,8 +196,9 @@ namespace Siltline
             keys.Clear();
             Vector2 nearest=default;
             float closest=float.MaxValue;
-            foreach (var p in report.People)
+            for (int i=0;i<members;i++)
             {
+                ref readonly var p=ref report.People[i];
                 injuries+=p.Injuries;
                 if (!p.CanReport) continue;
                 ++present;
@@ -201,7 +213,7 @@ namespace Siltline
             void Threat(Sighting? seen)
             {
                 if (seen is not { } s || !desk.IsContact(s,now) || !keys.Add(s.Key)) return;
-                var offset=s.Position-report.AtPoint;
+                var offset=s.Position-point;
                 if (offset.sqrMagnitude>260*260) return;
                 threats.Add(new RadioContact(s,offset));
                 float d=offset.magnitude;
@@ -217,22 +229,20 @@ namespace Siltline
             // Losses before anything else: what changed for the worse.
             if (human && dead>t.Dead)
             {
-                if (dead*2>=members && Speak(g,t,now,Say.Losses,2,0,dead)) { Remember(t,report); return; }
-                if (Speak(g,t,now,Say.Killed,1,0,dead-t.Dead)) { Remember(t,report); return; }
+                if (dead*2>=members && Speak(g,t,now,Say.Losses,2,0,dead)) return;
+                if (Speak(g,t,now,Say.Killed,1,0,dead-t.Dead)) return;
             }
             if (!human && injuries>t.Injuries)
             {
                 int strength=Profile.Durability(g.Role);
                 bool bad=(strength-injuries)*3<=strength;
-                if (Speak(g,t,now,bad ? Say.Burning : Say.Hit,(byte)(bad ? 2 : 1),bad ? 0 : 60,injuries))
-                { Remember(t,report); return; }
+                if (Speak(g,t,now,bad ? Say.Burning : Say.Hit,(byte)(bad ? 2 : 1),bad ? 0 : 60,injuries)) return;
             }
             if (human && wounded>t.Wounded &&
                 Speak(g,t,now,wounded>=2 ? Say.Wounded : Say.ManDown,
-                    (byte)(wounded>=2 ? 2 : 1),wounded>=2 && t.Wounded>=2 ? 400 : 40,wounded))
-            { Remember(t,report); return; }
+                    (byte)(wounded>=2 ? 2 : 1),wounded>=2 && t.Wounded>=2 ? 400 : 40,wounded)) return;
 
-            if (threats.Count>0 && fighting)
+            if (threats.Count>1 && fighting)
             {
                 int close=0;
                 offsets.Clear();
@@ -241,31 +251,24 @@ namespace Siltline
                     offsets.Add(threat.Toward);
                     if (threat.Toward.sqrMagnitude<38*38) ++close;
                 }
+                if (human && close>=Mathf.Max(4,present+1) && Speak(g,t,now,Say.Swarmed,2,500,close,toward:nearest,range:closest)) return;
                 float gap=LargestGap(offsets,80);
-                if (human && close>=Mathf.Max(4,present+1) && Speak(g,t,now,Say.Swarmed,2,500,close,toward:nearest,range:closest))
-                { Remember(t,report); return; }
-                if (gap<130 && Speak(g,t,now,Say.Surrounded,2,600,threats.Count,toward:nearest,range:closest))
-                { Remember(t,report); return; }
-                if (gap<270 && Speak(g,t,now,Say.Flanked,2,500,threats.Count,toward:nearest,range:closest))
-                { Remember(t,report); return; }
+                if (gap<130 && Speak(g,t,now,Say.Surrounded,2,600,threats.Count,toward:nearest,range:closest)) return;
+                if (gap<270 && Speak(g,t,now,Say.Flanked,2,500,threats.Count,toward:nearest,range:closest)) return;
             }
-            if (present>0 && pinned*2>=present && Speak(g,t,now,Say.Pinned,2,400,pinned,toward:nearest,range:closest))
-            { Remember(t,report); return; }
+            if (present>0 && pinned*2>=present && Speak(g,t,now,Say.Pinned,2,400,pinned,toward:nearest,range:closest)) return;
             // Coming under fire is news once a fight; worse is told as it comes.
-            if (fighting && t.Said[(int)Say.TakingFire]<t.Fight && Speak(g,t,now,Say.TakingFire,1,400,0,toward:nearest,range:threats.Count>0 ? closest : 0))
-            { Remember(t,report); return; }
+            if (fighting && t.Said[(int)Say.TakingFire]<t.Fight && Speak(g,t,now,Say.TakingFire,1,400,0,toward:nearest,range:threats.Count>0 ? closest : 0)) return;
             if (threats.Count>0 && fresh && t.Fight<0 &&
-                Speak(g,t,now,Say.Contact,1,300,threats.Count,contact:closestIndex))
-            { Remember(t,report); return; }
+                Speak(g,t,now,Say.Contact,1,300,threats.Count,contact:closestIndex)) return;
             if (fighting && present>1 && shelter*2>present && report.Moving &&
-                Speak(g,t,now,Say.FallBack,2,600))
-            { Remember(t,report); return; }
+                Speak(g,t,now,Say.FallBack,2,600)) return;
 
             // These calls have no other entry in the command post's log.
             bool Announce(Say say,byte urgency,int cooldown,string text)
             {
                 if (!Speak(g,t,now,say,urgency,cooldown)) return false;
-                desk.LogAt(now,$"{g.Call} / {text}",urgency>0,report.AtPoint,report.At);
+                desk.LogAt(now,$"{g.Call} / {text}",urgency>0,point,reportedAt);
                 return true;
             }
             if (present>0 && g.Stats.PersonalStores>0)
@@ -279,9 +282,9 @@ namespace Siltline
             }
             if (human && present>0)
             {
-                bool spent=fatigue/present>.78f;
-                if (spent && !t.Spent && Announce(Say.Spent,0,2400,"Exhausted")) t.Spent=true;
-                else if (fatigue/present<.5f) t.Spent=false;
+                float average=fatigue/present;
+                if (average>.78f && !t.Spent && Announce(Say.Spent,0,2400,"Exhausted")) t.Spent=true;
+                else if (average<.5f) t.Spent=false;
             }
             // A fight is over when nothing has been seen or fired for twelve seconds.
             if (t.Fight>=0 && !fighting && now-t.LastThreat>=240 && now-t.Said[(int)Say.TakingFire]>=240)
@@ -290,16 +293,6 @@ namespace Siltline
                 t.Fight=-1;
                 t.Worst=0;
             }
-            Remember(t,report);
-        }
-
-        static void Remember(Track t,in RollCall report)
-        {
-            t.Wounded=report.Wounded;
-            t.Dead=report.Dead;
-            int injuries=0;
-            if (report.People!=null) foreach (var p in report.People) injuries+=p.Injuries;
-            t.Injuries=injuries;
         }
 
         // The widest arc, in degrees, with no threat in it within `reach` metres:
@@ -308,9 +301,14 @@ namespace Siltline
         {
             int n=0;
             System.Span<float> angles=stackalloc float[32];
+            float reachSquared=reach*reach;
             foreach (var v in offsets)
-                if (v.sqrMagnitude<reach*reach && v.sqrMagnitude>1 && n<angles.Length)
+            {
+                float distance=v.sqrMagnitude;
+                if (distance<reachSquared && distance>1)
                     angles[n++]=Mathf.Atan2(v.y,v.x)*Mathf.Rad2Deg;
+                if (n==angles.Length) break;
+            }
             if (n<2) return 360;
             for (int i=1;i<n;i++)
                 for (int j=i;j>0 && angles[j]<angles[j-1];j--) (angles[j],angles[j-1])=(angles[j-1],angles[j]);

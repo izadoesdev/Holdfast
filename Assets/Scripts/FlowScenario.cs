@@ -385,13 +385,19 @@ namespace Siltline
             int paused=game.Ticks;
             bool free=game.Rules.FreeTowns;
             var steady=PlayerCheck.SteadyField(field);
+            void CheckOrders(bool present,string panel)
+            {
+                Check(present,"wrong faction choices in "+panel);
+                foreach (var unit in Profile.Orders)
+                    if (!game.Own.Offers(unit) && hud.HasPanelControl(Action.Buy,unit.OrderId))
+                        Check(false,$"{panel} offered unavailable {unit.Name}");
+            }
             yield return FieldClick(Action.Tab,FieldHud.SupportTab);
             steady("Support");
-            Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
-                !hud.HasPanelControl(Action.Buy,(int)Role.Workshop) &&
+            CheckOrders(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Ambulance) &&
                 hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==free &&
-                hud.HasPanelControl(Action.AirView,0),"wrong faction choices in Support");
+                hud.HasPanelControl(Action.AirView,0),"Support");
             var truck=hud.ControlCenter(Action.Buy,(int)Role.Hauler);
             int queued=game.Company.Queue.Count;
             yield return PlayerCheck.RefocusRight(field,mouse,truck);
@@ -399,14 +405,12 @@ namespace Siltline
                 game.Company.Queue.Count==queued,"refocus activated or covered the truck order");
             steady("Support refocus");
             yield return FieldClick(Action.Tab,3);
-            Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden)==free && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
+            CheckOrders(hud.HasPanelControl(Action.Buy,(int)Role.Warden)==free && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Tank) && hud.HasPanelControl(Action.Buy,(int)Role.IFV) &&
-                hud.HasPanelControl(Action.Buy,(int)Role.AFV)!=free,"wrong faction choices in Vehicles");
+                hud.HasPanelControl(Action.Buy,(int)Role.AFV)!=free,"Vehicles");
             yield return FieldClick(Action.Tab,2);
-            Check(!hud.HasPanelControl(Action.Buy,(int)Role.Engineer) &&
-                !hud.HasPanelControl(Action.Buy,(int)Role.Scout) && !hud.HasPanelControl(Action.Buy,(int)Role.Specialist) &&
-                hud.HasPanelControl(Action.Buy,(int)Role.Mortar) && hud.HasPanelControl(Action.Buy,(int)Role.Sniper) &&
-                hud.HasPanelControl(Action.Buy,(int)Role.AntiArmor),"wrong faction choices in Infantry");
+            CheckOrders(hud.HasPanelControl(Action.Buy,(int)Role.Mortar) && hud.HasPanelControl(Action.Buy,(int)Role.Sniper) &&
+                hud.HasPanelControl(Action.Buy,(int)Role.AntiArmor),"Infantry");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Drone) && hud.Keys,"missing drone crew");
             steady("Infantry orders");
             yield return FieldClick(Action.Tab,2);

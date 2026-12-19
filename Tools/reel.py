@@ -19,7 +19,7 @@ PAPER, INK, ACCENT = "#f4efe3", "#172226", "#8ecdda"
 # The featured moment for each vehicle, in sheet order.
 ACTIONS = {
     "Warden": "Turn", "Tank": "Flash", "IFV": "Transfer", "AFV": "Flash",
-    "Hauler": "Empty", "Ambulance": "Impact",
+    "Mole": "Impact", "Hauler": "Empty", "Ambulance": "Impact",
 }
 # Commander.Approach as shown in the replay chapter list.
 APPROACHES = {
@@ -30,19 +30,23 @@ APPROACHES = {
 
 
 def models(rival_units, rival_fleet):
-    """Match ModelChecks' active shared roles in roster order."""
+    """Match ModelReplay's non-retired Profile.SharedOrders in roster order."""
     source = (ROOT / "Assets/Scripts/Simulation/Company.cs").read_text()
     roles = re.search(r"enum\s+Role\s*\{([^}]+)\}", source)
-    retired = re.search(r"bool\s+Retired\(Role role\)\s*=>\s*([^;]+);", source)
     roster = source.partition("Profile[] Roster")[2].partition("};")[0]
     profiles = re.findall(r'new\s+Profile\s*\(\s*"([^"]+)"\s*,\s*\$?"[^"]*"\s*,\s*Travel\.(\w+)', roster)
-    if not roles or not profiles or not retired:
+    if not roles or not profiles:
         raise ValueError("Cannot read the Role and Profile tables in Company.cs")
     names = source.partition("string RivalName")[2].partition("};")[0]
     rivals = dict(re.findall(r'Role\.(\w+)\s*=>\s*"([^"]+)"', names))
     foot, fleet = [], {}
     ids = re.findall(r"(\w+)\s*=\s*\d+", roles[1])
-    skipped = set(re.findall(r"Role\.(\w+)", retired[1]))
+    skipped = set()
+    for rule in ("Retired", "Battery", "RocketBattery"):
+        match = re.search(rf"bool\s+{rule}\(Role role\)\s*=>\s*([^;]+);", source)
+        if not match:
+            raise ValueError(f"Cannot read Profile.{rule} in Company.cs")
+        skipped.update(re.findall(r"Role\.(\w+)", match[1]))
     for role, (name, travel) in zip(ids, profiles, strict=True):
         if role in skipped:
             continue

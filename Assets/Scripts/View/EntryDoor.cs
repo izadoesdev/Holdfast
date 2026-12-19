@@ -10,6 +10,7 @@ namespace Siltline
         sealed class EntryDoor
         {
             readonly Building house;
+            readonly List<EntryDoor> moving;
             readonly Transform leaf, mate;
             readonly Vector3 closed, slide;
             readonly Quaternion heading;
@@ -19,6 +20,7 @@ namespace Siltline
             public EntryDoor(FieldView view,Building b,Mesh mesh)
             {
                 house=b;
+                moving=view.movingDoors;
                 var s=b.Data;
                 heading=b.Body.rotation;
                 // A house door swings out over the step, clear of the cross hall.
@@ -35,47 +37,60 @@ namespace Siltline
 
                 Transform Panel()
                 {
-                    var panel=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+                    var panel=new GameObject(mesh.name);
+                    var part=panel.transform;
                     // Keep the moving mesh outside the static shell deformation.
-                    panel.transform.SetParent(b.Body.parent,false);
-                    panel.transform.SetPositionAndRotation(closed,heading);
-                    panel.GetComponent<MeshFilter>().sharedMesh=mesh;
-                    var renderer=panel.GetComponent<MeshRenderer>();
+                    part.SetParent(b.Body.parent,false);
+                    part.SetPositionAndRotation(closed,heading);
+                    panel.AddComponent<MeshFilter>().sharedMesh=mesh;
+                    var renderer=panel.AddComponent<MeshRenderer>();
                     renderer.sharedMaterial=b.Paint;
                     panel.layer=DetailLayer;
                     renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
                     // The cutaway keeps the moving bottom rail at wall height.
                     view.PrepareCut(b,renderer,false);
-                    return panel.transform;
+                    return part;
                 }
             }
 
-            public void Pass(in Motion pose) => motion.Pass(house.Data,pose);
-
-            public void Move(float now,float elapsed)
+            public void Pass(in Motion pose)
             {
-                var s=house.Data;
-                bool hide=!s.DoorRemains;
+                bool active=motion.Active;
+                motion.Pass(house.Data,pose);
+                if (active || !motion.Active) return;
+                Debug.Assert(!moving.Contains(this));
+                moving.Add(this);
+            }
+
+            public void Damage()
+            {
+                bool hide=!house.Data.DoorRemains;
                 if (hidden!=hide)
                 {
                     hidden=hide;
                     leaf.gameObject.SetActive(!hide);
                     if (mate) mate.gameObject.SetActive(!hide);
                 }
-                if (!motion.Step(now,elapsed)) return;
+            }
+
+            public bool Move(float now,float elapsed)
+            {
+                if (!motion.Step(now,elapsed)) return motion.Active;
                 float t=motion.Open;
-                if (s.HasPorch) leaf.rotation=heading*Quaternion.Euler(0,103*t,0);
+                if (house.Data.HasPorch) leaf.rotation=heading*Quaternion.Euler(0,103*t,0);
                 else
                 {
                     leaf.position=closed+slide*t;
                     mate.position=closed-slide*t;
                 }
+                return motion.Active;
             }
         }
 
         internal struct DoorMotion
         {
             float request,amount,closeAt;
+            internal bool Active => request>0 || amount>0;
             internal float Open => Mathf.SmoothStep(0,1,amount);
 
             public void Pass(Structure s,in Motion pose)
@@ -88,9 +103,10 @@ namespace Siltline
                 // Sliding leaves need no swing clearance. Their sentries
                 // start the outward walk immediately beside the opening.
                 float distance=point.magnitude;
+                if (distance>=1.95f) return;
                 float clearance=s.HasPorch ? Mathf.InverseLerp(1.95f,.85f,distance)
                     : Mathf.InverseLerp(.85f,.4f,distance);
-                if (distance<1.95f) request=Mathf.Max(request,Mathf.Max(.01f,clearance));
+                request=Mathf.Max(request,Mathf.Max(.01f,clearance));
             }
 
             public bool Step(float now,float elapsed)
@@ -109,6 +125,8 @@ namespace Siltline
         }
 
         float doorTime;
+        int doorRevision=-1;
+        readonly List<EntryDoor> movingDoors=new();
         readonly Dictionary<(string style,float halfWidth,float height,float sash),Mesh> doorPanels=new();
 
         void MoveDoors(float tick)
@@ -116,17 +134,27 @@ namespace Siltline
             float now=tick*Skirmish.Step;
             float elapsed=Mathf.Max(0,now-doorTime);
             doorTime=now;
-            foreach (var b in buildings) b.Entry?.Move(now,elapsed);
+            // Stage and breach changes invalidate the shell even on a closed door.
+            if (doorRevision!=game.Map.SightRevision)
+            {
+                doorRevision=game.Map.SightRevision;
+                foreach (var b in buildings) b.Entry?.Damage();
+            }
+            for (int i=movingDoors.Count-1;i>=0;i--)
+                if (!movingDoors[i].Move(now,elapsed)) movingDoors.RemoveAt(i);
         }
 
         void ClearDoors()
         {
             foreach (var panel in doorPanels.Values) Object.Destroy(panel);
             doorPanels.Clear();
+            movingDoors.Clear();
         }
 
         EntryDoor FitDoor(Building b)
         {
+            doorRevision=-1;
+            if (movingDoors.Capacity==0) movingDoors.Capacity=game.Structures.Count;
             var s=b.Data;
             string style=s.Plan==null ? s.Model : s.HasPorch ? "Shop" : s.Plan.wall=="timber" ? "Barn" : "Industrial";
             float w=s.DoorHalfWidth, h=s.DoorHeight, sash=s.DoorSashX;

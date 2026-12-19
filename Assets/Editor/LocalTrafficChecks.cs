@@ -8,13 +8,7 @@ namespace Siltline.Editor
     {
         static readonly Vector2 Center=new(185.5f,40.5f);
 
-        static Skirmish OpenRoad()
-        {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            layout.home=new Vector2(35,130);
-            return new Skirmish(layout);
-        }
+        static Skirmish OpenRoad() => new Skirmish(CheckTerrain.OpenRoad());
 
         internal static void Run()
         {

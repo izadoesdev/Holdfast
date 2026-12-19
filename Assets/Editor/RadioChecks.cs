@@ -28,7 +28,7 @@ namespace Siltline.Editor
                 var team=game.StageCheck(1,role,game.Map.Yard);
                 var p=team.People[0];
                 void Report(int tick) => desk.Receive(new RollCall(team,tick),tick);
-                int Count(Say say) => calls.FindAll(c=>c.Unit==team.Id && c.Say==say).Count;
+                int Count(Say say) => calls.Count(c=>c.Unit==team.Id && c.Say==say);
                 Report(1);
                 p.Ammo=1;
                 p.BlastAmmo=Math.Min(p.Ammo,team.Stats.BlastCapacity);
@@ -48,13 +48,7 @@ namespace Siltline.Editor
             }
         }
 
-        static Skirmish Flat()
-        {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            return new Skirmish(flat);
-        }
+        static Skirmish Flat() => new Skirmish(CheckTerrain.Flat());
 
         static Vector2 OpenGround(Skirmish game,Vector2 near)
         {
@@ -456,7 +450,7 @@ namespace Siltline.Editor
                             $"{c.Say} repeated {c.At-at} ticks apart: "+Describe(fight));
                     last[c.Say]=c.At;
                 }
-                Check(fight.FindAll(c => c.Say==Say.TakingFire).Count<=2,"taking fire told over and over: "+Describe(fight));
+                Check(fight.Count(c => c.Say==Say.TakingFire)<=2,"taking fire told over and over: "+Describe(fight));
 
                 // Wounding an already injured member doesn't increase the reported count.
                 calm=net.Serial;

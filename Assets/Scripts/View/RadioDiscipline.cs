@@ -67,13 +67,16 @@ namespace Siltline
         public bool Admit(Say say,int unit,int at,int priority,float now,bool reserved=false,bool replacingOrder=false)
         {
             if (Essential(say,priority)) return true;
-            var last = recent[(int)say];
-            bool update = unit==last.unit && CanUpdate(say);
             // Track orders even when the player has muted routine calls.
             bool first = say!=Say.Order || Order(unit,at,replacingOrder);
-            if ((Reply(say) || say==Say.InPosition) && orders.TryGetValue(unit,out int tick))
-                first = say==Say.InPosition ? !batches[tick].Arrived : !batches[tick].Replied;
-            if (Mode==Chatter.Full || Mode==Chatter.Reduced && first && !reserved && (update || now>=last.until)) return true;
+            if (Mode==Chatter.Full) return true;
+            if (Mode==Chatter.Reduced && first && !reserved)
+            {
+                if ((Reply(say) || say==Say.InPosition) && orders.TryGetValue(unit,out int tick))
+                    first = say==Say.InPosition ? !batches[tick].Arrived : !batches[tick].Replied;
+                var last = recent[(int)say];
+                if (first && (now>=last.until || unit==last.unit && CanUpdate(say))) return true;
+            }
             ++Held;
             return false;
         }

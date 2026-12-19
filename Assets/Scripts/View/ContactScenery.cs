@@ -50,7 +50,7 @@ namespace Siltline
             FieldSize bounds;
             int Columns, Rows;
             int[] first;
-            readonly List<(int next,int prop,ContactShape shape)> pieces=new(2048);
+            readonly List<(int next,int prop,float threshold,ContactShape shape)> pieces=new(2048);
             int cleared,finished;
 
             int Cell(Vector2 p) => (int)p.x/Size+Columns*((int)p.y/Size);
@@ -59,12 +59,14 @@ namespace Siltline
             {
                 if (!bounds.Inside(at)) return;
                 int cell=Cell(at);
-                pieces.Add((first[cell],source,shape));
+                float threshold=shape.Half>0 ? 0 : Mathf.Repeat(shape.At.x*7+shape.At.y*13,1);
+                pieces.Add((first[cell],source,threshold,shape));
                 first[cell]=pieces.Count;
             }
 
             public void Sync(Battlefield map)
             {
+                if (first!=null && cleared==map.Cleared.Count && finished==map.Defences.Count) return;
                 var props=map.Layout.props;
                 if (first==null)
                 {
@@ -87,7 +89,7 @@ namespace Siltline
                     {
                         var item=pieces[n-1];
                         if (item.prop>=0 && props[item.prop].Point.Equals(p.Point) && props[item.prop].model==p.model)
-                            pieces[n-1]=(item.next,-1,default);
+                            pieces[n-1]=(item.next,-1,0,default);
                         n=item.next;
                     }
                 }
@@ -97,11 +99,14 @@ namespace Siltline
                     if (line.type!=Works.Sandbags || line.a==line.b) continue;
                     // Match Lay's stretched segments, each on its own pad.
                     var span=line.b-line.a;
-                    int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/Battlefield.SegmentLength(line.type)));
+                    float length=span.magnitude;
+                    int count=Mathf.Max(1,Mathf.RoundToInt(length/Battlefield.SegmentLength(line.type)));
+                    var along=span.normalized;
+                    float half=length/(2*count);
                     for (int i=0;i<count;i++)
                     {
                         var at=line.a+span*((i+.5f)/count);
-                        Add(at,-1,new ContactShape { At=at, Along=span.normalized, Half=span.magnitude/(2*count),
+                        Add(at,-1,new ContactShape { At=at, Along=along, Half=half,
                             Radius=Battlefield.BagHalfWidth, Top=map.Natural(at)+5*.234f });
                     }
                 }
@@ -112,16 +117,17 @@ namespace Siltline
                 ContactShape found=default;
                 int cx=(int)at.x/Size,cz=(int)at.y/Size;
                 float best=rail ? 1.65f*1.65f : 1;
-                for (int z=Mathf.Max(0,cz-1);z<=Mathf.Min(Rows-1,cz+1);z++)
-                for (int x=Mathf.Max(0,cx-1);x<=Mathf.Min(Columns-1,cx+1);x++)
+                int left=Mathf.Max(0,cx-1), right=Mathf.Min(Columns-1,cx+1), top=Mathf.Min(Rows-1,cz+1);
+                for (int z=Mathf.Max(0,cz-1);z<=top;z++)
+                for (int x=left;x<=right;x++)
                 for (int n=first[x+Columns*z];n>0;)
                 {
                     var item=pieces[n-1];
                     n=item.next;
                     var s=item.shape;
                     if (s.Radius==0 || rail!=(s.Half>0)) continue;
-                    if (!rail && foliage<1 && Mathf.Repeat(s.At.x*7+s.At.y*13,1)>=foliage) continue;
-                    float distance=(s.Closest(at)-at).sqrMagnitude;
+                    if (!rail && foliage<1 && item.threshold>=foliage) continue;
+                    float distance=((rail ? s.Closest(at) : s.At)-at).sqrMagnitude;
                     if (!rail) distance/=((s.Radius+.24f)*(s.Radius+.24f));
                     if (distance>=best) continue;
                     best=distance;

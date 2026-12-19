@@ -14,11 +14,16 @@ namespace Siltline
             readonly MeshFilter[] racks=new MeshFilter[RackCount];
             readonly Mesh[] loads;
             readonly Role role;
+            readonly Transform chassis;
             readonly float rest, elevation;
+            float lastSwing, lastPitch, lastSlide;
+            Vector2 lastLay;
+            Quaternion lastHome;
             int rounds=-1;
 
             internal BatteryRig(Transform body,Profile unit,Faction faction,ConstructionKit kit,ref Renderer[] parts)
             {
+                chassis=body;
                 role=unit.Family;
                 Spec=VehicleLibrary.For(unit,faction);
                 var paint=parts[0].sharedMaterial;
@@ -38,6 +43,7 @@ namespace Siltline
                 Yoke=Fit(model.Yoke,body,new Vector3(0,height,aft)).transform;
                 Tube=Fit(model.Tube,Yoke,Vector3.zero).transform;
                 Tube.localRotation=Quaternion.Euler(rest,0,0);
+                lastPitch=rest;
                 loads=model.Loads;
                 bool rail=Profile.RocketBattery(role);
                 for (int i=0;i<racks.Length;i++)
@@ -49,11 +55,12 @@ namespace Siltline
 
                 MeshFilter Fit(Mesh mesh,Transform parent,Vector3 at)
                 {
-                    var obj=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
-                    obj.transform.SetParent(parent,false);
-                    obj.transform.localPosition=at;
-                    obj.GetComponent<MeshRenderer>().sharedMaterial=paint;
-                    var filter=obj.GetComponent<MeshFilter>();
+                    var obj=new GameObject(mesh.name);
+                    var part=obj.transform;
+                    part.SetParent(parent,false);
+                    part.localPosition=at;
+                    var filter=obj.AddComponent<MeshFilter>();
+                    obj.AddComponent<MeshRenderer>().sharedMaterial=paint;
                     filter.sharedMesh=mesh;
                     return filter;
                 }
@@ -91,22 +98,34 @@ namespace Siltline
                 int count=p==null ? 0 : own ? p.Ammo : -1;
                 if (count!=rounds)
                 {
-                    rounds=count;
                     int capacity=loads.Length-1;
                     for (int i=0;i<racks.Length;i++)
                     {
-                        int left=Mathf.Min(capacity,count-i*capacity);
+                        int left=Mathf.Clamp(count-i*capacity,0,capacity);
+                        if (rounds>=0 && count>=0 && left==Mathf.Clamp(rounds-i*capacity,0,capacity)) continue;
                         racks[i].sharedMesh=count<0 ? loads[0] : left>0 ? loads[left] : null;
                     }
+                    rounds=count;
                 }
 
                 var team=p?.Team;
                 float set=team==null ? 0 : team.LaidAt>=0 ? 1-(team.LaidAt-now)/team.Stats.SetTicks :
                     team.PackUntil>now ? (team.PackUntil-now)/team.Stats.PackTicks : 0;
-                float swing=Mathf.SmoothStep(0,1,(set-.18f)/.82f);
-                var home=Yoke.parent.rotation;
-                Yoke.rotation=swing>0 && team.Lay.sqrMagnitude>.5f ?
-                    Quaternion.Slerp(home,Quaternion.LookRotation(-team.Lay.World(0)),swing) : home;
+                var lay=team?.Lay ?? Vector2.zero;
+                float swing=lay.sqrMagnitude>.5f ? Mathf.SmoothStep(0,1,(set-.18f)/.82f) : 0;
+                if (swing>0)
+                {
+                    // The bed can rock under a fixed world-space firing direction.
+                    var home=chassis.rotation;
+                    if (swing!=lastSwing || !home.Equals(lastHome) || !lay.Equals(lastLay))
+                    {
+                        Yoke.rotation=Quaternion.Slerp(home,Quaternion.LookRotation(-lay.World(0)),swing);
+                        lastHome=home;
+                        lastLay=lay;
+                    }
+                }
+                else if (lastSwing!=0) Yoke.localRotation=Quaternion.identity;
+                lastSwing=swing;
                 float pitch=Mathf.SmoothStep(rest,elevation,set)-9*impact;
                 float slide=0, age=SinceShot(p,now);
                 if (age>0 && age<1)
@@ -129,6 +148,9 @@ namespace Siltline
                         pitch+=flick*(role==Role.Branik ? 3.4f : 2.65f);
                     }
                 }
+                if (pitch==lastPitch && slide==lastSlide) return;
+                lastPitch=pitch;
+                lastSlide=slide;
                 var turn=Quaternion.Euler(pitch,0,0);
                 Tube.SetLocalPositionAndRotation(turn*Vector3.forward*slide,turn);
             }
@@ -329,13 +351,13 @@ namespace Siltline
                 const int sides=12;
                 int id=(int)tile;
                 var corner=new Vector2((id%8+.068f)/8,1-(id/8+.932f)/8);
+                var start=new Vector3(x,y,front);
+                var end=new Vector3(x,y,back);
                 var a=Vector3.right;
                 for (int i=1;i<=sides;i++)
                 {
                     float angle=i*(2*Mathf.PI/sides);
                     var b=new Vector3(Mathf.Cos(angle),Mathf.Sin(angle),0);
-                    var start=new Vector3(x,y,front);
-                    var end=new Vector3(x,y,back);
                     var along=(b-a).normalized;
                     var normal=Vector3.Cross(along,end-start+a*(radius-r)).normalized;
                     points.Add(start+a*r); points.Add(start+b*r);

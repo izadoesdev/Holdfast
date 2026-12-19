@@ -123,7 +123,8 @@ namespace Siltline
             internal long Bytes { get; set; }
             internal long Remaining => size-Bytes;
             internal bool Verified { get; set; }
-            internal string Hash => digest.Substring(7).ToLowerInvariant();
+            [NonSerialized] string hash;
+            internal string Hash => hash ??= digest.Substring(7).ToLowerInvariant();
         }
 
         string NewsKey => "UpdateNews-"+installed;
@@ -242,8 +243,9 @@ namespace Siltline
             if (name==null) return;
             installed=Application.version;
             NewsPending=SavedOptions.Read(NewsKey,0)==0;
-            if (!Path.IsPathRooted(Application.persistentDataPath)) return;
-            archive=Path.Combine(Application.persistentDataPath,"Updates",name);
+            string folder=Application.persistentDataPath;
+            if (!Path.IsPathRooted(folder)) return;
+            archive=Path.Combine(folder,"Updates",name);
             State=Phase.Current;
             Check();
         }
@@ -479,11 +481,11 @@ namespace Siltline
             string name=Path.GetFileName(archive);
             var full=Select(release,installed,name);
             if (full==null) return Array.Empty<Asset>();
-            string stem=Path.GetFileNameWithoutExtension(name);
-            string target=full.Hash.Substring(0,16);
             bool cached=request.Verifying=File.Exists(archive);
             full.Verified=cached && Verify(archive,full,token);
             if (full.Verified || fixture) return new[]{full};
+            string stem=Path.GetFileNameWithoutExtension(name);
+            string target=full.Hash.Substring(0,16);
             var small=Find(release,stem+"-"+target+".tar.xz");
 #if UNITY_STANDALONE_WIN
             if (small!=null && !CanUnpackXz()) small=null;

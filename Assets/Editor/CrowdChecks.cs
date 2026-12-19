@@ -7,14 +7,7 @@ namespace Siltline.Editor
     {
         static readonly Vector2 Center=new(185.5f,40.5f);
 
-        static Skirmish Fixture()
-        {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            layout.home=new Vector2(35,130);
-            for (int i=0;i<layout.relays.Length;i++) layout.relays[i]=new Vector2(140,80+i*40);
-            return new Skirmish(layout);
-        }
+        static Skirmish Fixture() => new Skirmish(CheckTerrain.Crossing());
 
         public static void Run()
         {
