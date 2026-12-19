@@ -73,6 +73,7 @@ namespace Siltline
 
     public sealed partial class FieldHud
     {
+        internal int ChartQuads => vertexCount/4;
         internal string ChartHint => hint;
         internal Vector2 ChartPixel(Vector2 world)
         {
@@ -2355,6 +2356,7 @@ namespace Siltline
                 Save(lens,target,"OverviewSettled");
                 field.Act(Action.Chart);
                 yield return null;
+                if (Flag("-map-cost")) yield return MapCost(field,hud,"open");
                 Save(lens,target,"DispatchMap");
                 var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
                 var moving=game.Groups.First(g=>g.ActiveOrder && g.Course.Count>0 && g!=field.First);
@@ -2418,6 +2420,7 @@ namespace Siltline
             Require(market.Contains(hud.ToMap(roof)) && hud.ChartHint?.Contains(market.Name)==true ?
                 null : $"Hover at {roof} missed {market.Name}, showed {hud.ChartHint}");
             Save(lens,target,"MapStreet");
+            if (Flag("-map-cost")) yield return MapCost(field,hud,"street");
             var delta=new Vector2(110,40);
             yield return Drag(mouse,center,center+delta);
             Require(Vector2.Distance(hud.ToMap(center+delta),point)<.15f ? null : "Map drag lost its street");
@@ -2425,12 +2428,47 @@ namespace Siltline
             yield return Click(mouse,hud.ControlCenter(Action.MapLayer,(int)MapLayer.Control));
             Require(Vector2.Distance(hud.ToMap(center),point)<.15f ? null : "Control lost the zoomed map");
             Save(lens,target,"ControlStreet");
+            if (Flag("-map-cost"))
+            {
+                yield return MapCost(field,hud,"control");
+                yield return MapCost(field,hud,"pan",mouse);
+                Require(Vector2.Distance(hud.ToMap(center),point)<.15f ? null : "Round trip pan moved the district");
+            }
             yield return PressKey(UnityEngine.InputSystem.Key.Minus);
             Require(Vector2.Distance(hud.ToMap(cursor),hud.ToMap(center))>width*.125f && field.Rig.Focus==focus && field.Rig.Span==span ?
                 null : "Map keys missed the chart or moved the battlefield underneath");
             yield return Click(mouse,hud.ControlCenter(Action.Overview));
             Require(hud.ExpandedMap && !hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(cursor),anchor)<.1f ?
                 null : "Fit district did not recover the full map");
+        }
+
+        // The field keeps running behind the map. Count its work separately from the canvas.
+        static IEnumerator MapCost(FieldGame field,FieldHud hud,string name,UnityEngine.InputSystem.Mouse mouse=null)
+        {
+            const int count=120;
+            var draw=new double[count];
+            var world=new double[count];
+            var wall=new double[count];
+            var center=hud.ControlCenter(Action.Map);
+            int peak=0;
+            double first=hud.BuildMs;
+            for (int i=0;i<count;i++)
+            {
+                if (mouse!=null) Point(mouse,center+Vector2.right*(2*Mathf.Min(i,count-1-i)),middle:true);
+                double start=Time.realtimeSinceStartupAsDouble;
+                yield return null;
+                wall[i]=(Time.realtimeSinceStartupAsDouble-start)*1000;
+                draw[i]=hud.BuildMs;
+                world[i]=field.FieldMs+field.MarksMs;
+                peak=Math.Max(peak,hud.ChartQuads);
+            }
+            if (mouse!=null) { Point(mouse,center); yield return null; }
+            string Stats(double[] data)
+            {
+                Array.Sort(data);
+                return $"{data[count/2]:F3}/{data[count*95/100]:F3}";
+            }
+            Debug.Log($"CHART {name} first {first:F3} ms, p50/p95 HUD {Stats(draw)}, field {Stats(world)}, wall {Stats(wall)}, peak {peak} quads, paused {field.Paused}");
         }
 
         static IEnumerator Sample(string view,int units)
