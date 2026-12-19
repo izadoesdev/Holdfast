@@ -64,6 +64,7 @@ namespace Siltline.Editor
 
         static void RunChecks(string[] args,bool prepared)
         {
+            if (Application.isBatchMode) AudioListener.volume=0;
             int at=Array.IndexOf(args,"-check");
             bool full=at<0 || at+1>=args.Length || args[at+1]=="all";
             var names=full ? Array.Empty<string>() : args[at+1].Split(',');

@@ -499,18 +499,23 @@ class StageTests(unittest.TestCase):
         mono = data/"Managed"/"Assembly-CSharp.dll"
         il2cpp = data/"il2cpp_data"/"Metadata"/"global-metadata.dat"
         names = ["camera", "zoom", "bench"]
-        self.assertEqual(tool.missing_scenarios(self.root, names), [])
+        with self.assertRaisesRegex(tool.Failure, "silent"):
+            tool.scenario_support(self.root, names)
         for path in (mono, il2cpp):
             path.parent.mkdir(parents=True)
         mono.write_bytes("-siltline-smoke -check-camera".encode("utf-16-le"))
         il2cpp.write_bytes(b"-check-zoom")
+        with self.assertRaisesRegex(tool.Failure, "silent"):
+            tool.scenario_support(self.root, names)
+        il2cpp.write_bytes((tool.SILENT_PLAYER+" -check-zoom").encode())
         with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
             self.assertEqual(tool.missing_scenarios(self.root, names), ["bench"])
             self.assertEqual(read.call_count, 2)
+        mono.write_bytes((tool.SILENT_PLAYER+" -siltline-smoke -check-camera").encode("utf-16-le"))
         il2cpp.write_bytes(b"-siltline-bench")
         self.assertEqual(tool.missing_scenarios(self.root, names), ["zoom"])
         self.assertFalse(tool.scenario_support(self.root, names)[1])
-        mono.write_bytes(tool.BATCH_FLAG.encode("utf-16-le"))
+        mono.write_bytes((tool.SILENT_PLAYER+" "+tool.BATCH_FLAG).encode("utf-16-le"))
         self.assertTrue(tool.scenario_support(self.root, names)[1])
 
     def test_only_consecutive_compatible_checks_share_a_process(self):
@@ -525,7 +530,8 @@ class StageTests(unittest.TestCase):
 
         total = "HITCH total 123 frames: p50 12.0 ms"
         trace = ["--", "-hitch-trace", "out.graphicsstate"]
-        with patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=finish), \
+        with patch.object(tool, "scenario_support", return_value=([], False)), \
+             patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=finish), \
              patch.dict(os.environ, SILTLINE_ALLOW_WINDOW="1"):
             for name, extra, body, code, expected in (
                 ("bench", [], "BENCH sim", 0, 1),
@@ -561,7 +567,8 @@ class StageTests(unittest.TestCase):
                 result = "Headless check passed: FLOW passed"
             return finished(command, result+"\n")
 
-        with patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=finish), \
+        with patch.object(tool, "scenario_support", return_value=([], False)), \
+             patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=finish), \
              patch.object(tool, "start_guard", side_effect=admit), patch("time.time_ns", side_effect=lambda: clock*1_000_000), \
              patch.dict(os.environ, SILTLINE_FLOW_DIR="original"):
             for fail in (True, False):
@@ -652,7 +659,8 @@ class StageTests(unittest.TestCase):
                 return finished(command, "host failed\n", 1)
             return finished(command, "Headless check passed: LAN\n")
 
-        with patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=launch), \
+        with patch.object(tool, "scenario_support", return_value=([], False)), \
+             patch.object(tool, "executable", return_value="fixture"), patch("subprocess.Popen", side_effect=launch), \
              patch.dict(os.environ, SILTLINE_UNITY_SLOTS="1"), ThreadPoolExecutor(1) as pool:
             fail = True
             self.assertEqual(pool.submit(tool.main, ["scenario", "lan", "--timeout", "5"]).result(timeout=3), 1)

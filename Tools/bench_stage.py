@@ -40,7 +40,7 @@ def benchmark(tool, label, root, count):
     flags = [a for args in tool.SCENARIOS.values() for a in args if a != "-batchmode"]
     dll = root/"Contents/Resources/Data/Managed/Assembly-CSharp.dll"
     dll.parent.mkdir(parents=True, exist_ok=True)
-    dll.write_bytes(" ".join(flags).encode("utf-16-le") + bytes(2**20))
+    dll.write_bytes(" ".join([tool.SILENT_PLAYER, *flags]).encode("utf-16-le") + bytes(2**20))
 
     def lookup():
         if hasattr(tool, "player_knows"):

@@ -475,7 +475,8 @@ namespace Siltline
                 if (Timings.On!=record) Timings.Reset();
                 Timings.On=record;
             }
-            AudioListener.volume = Prefs.Mute.Enabled ? 0 : Prefs.Volume.Factor;
+            FieldAudio.MasterVolume = Prefs.Mute.Enabled ? 0 : Prefs.Volume.Factor;
+            AudioListener.volume = SavedOptions.Check ? 0 : FieldAudio.MasterVolume;
             FieldAudio.CombatVolume = Prefs.Combat.Factor;
             FieldAudio.EffectsVolume = Prefs.Effects.Factor;
             SquadVoices.Volume = Prefs.Voices.Factor;
@@ -1256,7 +1257,7 @@ namespace Siltline
             // before any of the view's contact offers, including the late pass.
             stopped|=Modal;
             AudioListener.pause=stopped;
-            ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast,View.Effects);
+            ambience.Update(Game,Rig,Phase,stopped,Muted || FieldAudio.MasterVolume<=0,Fast,View.Effects);
             stage=Timings.Lap(Timings.Part.Ambience,stage);
             if (!InAir && hud.SupplyOpen && !Modal) hud.PrepareSupplyShot(remainder/Skirmish.Step);
             Rig.Covered=hud.DistrictOpen && !Minimal && !Modal && !InAir && !Away;

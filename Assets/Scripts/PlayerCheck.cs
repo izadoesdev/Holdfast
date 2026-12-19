@@ -218,6 +218,9 @@ namespace Siltline
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
         {
+            if (!SavedOptions.Check) return;
+            AudioListener.volume=0;
+            Debug.Log("Test audio output muted");
             if (Flag("-check-flow") || Flag("-check-towns")) return;
             if (!(Application.isBatchMode && Flag("-siltline-smoke")) && !Flag("-siltline-bench") && !Flag("-siltline-hitch")) return;
             var probe = new GameObject("Player check");
@@ -903,6 +906,7 @@ namespace Siltline
                     if (prefs.Rows.Contains(prefs.Pan))
                         Require(field.Rig.ReverseWheel && field.Rig.TurnSpeed==1.5f ? null : "Camera options not applied");
                     if (prefs.Rows.Contains(prefs.Mute)) Require(field.Muted?null:"Mute not applied");
+                    Require(AudioListener.volume==0 ? null : "Options enabled test audio output");
                     if (prefs.Rows.Contains(prefs.Stats))
                     {
                         // captureFramerate controls game time, not the real frame timer.
@@ -4921,7 +4925,14 @@ namespace Siltline
         static void CaptureAudioFrame(System.Collections.Generic.List<float> samples,int channels)
         {
             using var buffer=new NativeArray<float>(AudioRenderer.GetSampleCountForCaptureFrame()*channels,Allocator.Temp);
-            AudioRenderer.Render(buffer);
+            // Render only into the offline recorder. Live output stays muted between frames.
+            Require(AudioListener.volume==0 ? null : "Test audio reached the listener");
+            try
+            {
+                AudioListener.volume=FieldAudio.MasterVolume;
+                Require(AudioRenderer.Render(buffer) ? null : "Lost offline audio capture");
+            }
+            finally { AudioListener.volume=0; }
             samples.AddRange(buffer);
         }
 

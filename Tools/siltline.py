@@ -71,6 +71,7 @@ WINDOWED = {"bench": ["-siltline-bench"], "hitch": ["-siltline-hitch"]}
 # Fresh process state is part of startup, persistence, input and timing checks.
 ISOLATED = {"updates", "lan", "daylight", "flow", "free", "towns", "menus", "redsalt", "session", "load", "load-redsalt", "soak", "overview", "distant", "radio", "mortar", *WINDOWED}
 BATCH_FLAG = "-siltline-scenarios"
+SILENT_PLAYER = "Test audio output muted"
 SCENARIO_TIMEOUT = 900
 SCENARIO_LINES = re.compile(r"passed|FAILED|Exception|BENCH|Bench complete|hitch", re.I)
 
@@ -1604,12 +1605,12 @@ def scenario_support(app, names):
     data = app/"Contents"/"Resources"/"Data"
     files = [data/"Managed"/"Assembly-CSharp.dll", data/"il2cpp_data"/"Metadata"/"global-metadata.dat"]
     found = [f.read_bytes() for f in files if f.exists()]
-    if not found:
-        return [], False
 
     def knows(flag):
         return any(flag.encode() in b or flag.encode("utf-16-le") in b for b in found)
 
+    if not knows(SILENT_PLAYER):
+        raise Failure(f"{app.name} cannot guarantee silent tests. Rebuild the check player before running scenarios.")
     missing = [n for n in names if not all(knows(a) for a in (SCENARIOS.get(n) or WINDOWED[n]) if a != "-batchmode")]
     return missing, knows(BATCH_FLAG)
 

@@ -35,6 +35,8 @@ namespace Siltline
         // fires and the radio. The settings screen puts "Combat volume" and
         // "Effects volume" sliders next to master volume and writes them here.
         public static float CombatVolume = 1, EffectsVolume = 1;
+        // Keep the full mix running when checks silence the output device.
+        internal static float MasterVolume = 1;
         readonly Skirmish game;
         readonly FieldView view;
         readonly BattleBus mixer;
@@ -258,7 +260,7 @@ namespace Siltline
 
         void Draft(FoleyTone tone,Preference level,float gain)
         {
-            if (level==null || level.Factor<=0 || prefs.Mute.Enabled || AudioListener.volume<=0 || Application.isBatchMode ||
+            if (level==null || level.Factor<=0 || prefs.Mute.Enabled || MasterVolume<=0 || Application.isBatchMode ||
                 view?.Foley==null) return;
             drafting.PlayOneShot(view.Foley.Clip(tone),gain*level.Factor);
         }
@@ -557,7 +559,7 @@ namespace Siltline
             float tick=now+fraction;
             bool paused=AudioListener.pause;
             if (paused) mixer.Suspended=true;
-            mixer.MuteReturns=CombatVolume<=0 || AudioListener.volume<=0;
+            mixer.MuteReturns=CombatVolume<=0 || MasterVolume<=0;
             // Suspended includes the first resumed frame. Volume may have changed back while paused.
             if (mixer.Suspended || lastEffects!=EffectsVolume) radio.volume=squelch*EffectsVolume;
             // A shared pause freezes playback. A local menu can outlast the
