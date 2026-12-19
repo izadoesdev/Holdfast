@@ -393,7 +393,7 @@ namespace Siltline
         // lookout turns to check it, never acquiring a target from hearsay.
         internal void CallAcross(Person caller,Sighting.Snapshot contact)
         {
-            const int reach=Radio.VoiceReach;
+            const int reach=Siltline.Radio.VoiceReach;
             int friendly=SideBit(caller.Team.Side);
             var (first,stop,width)=SectorRows(caller.Position,reach);
             for (int row=first;row<stop;row+=Columns)
