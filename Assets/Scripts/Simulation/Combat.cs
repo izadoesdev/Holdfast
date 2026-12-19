@@ -655,7 +655,8 @@ namespace Siltline
             bool alarmed=tick<glanceUntil || Strain>=.4f && !Pinned;
             if (distance<18 || distance<=24 && (alarmed || Temper==Disposition.Impulsive || enemy.InTrench || enemy.AtPost))
                 return FireMode.Dump;
-            if (covered && (careful || Experience>=Profile.Grades[2].xp) || distance>60 && careful)
+            // Beyond half rifle range, settle each shot instead of pairing rounds.
+            if (distance>RifleRange*(careful ? .4f : .5f) || covered && (careful || Experience>=Profile.Grades[2].xp))
                 return FireMode.Single;
             if (distance<=45 && !careful &&
                 (moving || enemy.Exposed || !covered && (tick<enemy.FireUntil || Temper==Disposition.Impulsive)))
@@ -2218,7 +2219,7 @@ namespace Siltline
             {
                 // Running across the sight is harder to follow than closing straight in.
                 float crossing=Mathf.Abs(Vector2.Dot(enemy.Velocity,Vector2.Perpendicular(enemy.Aperture-p.Aperture)))/distance;
-                chance*=1-.35f*Mathf.Clamp01(crossing/4);
+                chance*=1-.12f*Mathf.Clamp01(enemy.Velocity.magnitude/4)-.23f*Mathf.Clamp01(crossing/4);
             }
             if (mode==FireMode.Dump) chance*=p.PersonalFeed.Accuracy;
             else if ((!heavy || mounted) && !launcher && p.BurstRound>1)

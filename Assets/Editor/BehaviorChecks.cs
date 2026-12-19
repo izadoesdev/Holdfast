@@ -813,6 +813,9 @@ namespace Siltline.Editor
             Check(Fire(steady,0,25)==FireMode.Rapid && steady.Burst==3 && steady.NextRound==2 &&
                 Fire(careful,0,25)==FireMode.Measured && careful.Burst==1,"moving contact ignored temperament");
             target.Velocity=default;
+            var watch=new Person("Watch",steady.Team,at,25,0);
+            Check(Fire(watch,0,Person.RifleRange*.8f)==FireMode.Single && watch.Burst==0,
+                "rifleman fired a burst at a distant point target");
             steady.Acquire(target,2);
             steady.Experience=Profile.Grades[2].xp;
             target.Sheltered=true;
