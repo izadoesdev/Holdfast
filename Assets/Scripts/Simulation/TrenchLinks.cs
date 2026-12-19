@@ -567,17 +567,17 @@ namespace Siltline
 
         internal Vigil Vigil { get; private set; }
         internal int VigilSince { get; private set; }
-        // Where a watcher or a roused occupant looks. A gesture, not a sight line.
+        // Intended bearing. Observation still uses the direction actually reached.
         internal Vector2 Outlook { get; private set; }
         internal int TrenchRun { get; private set; } = -1;
         internal int WatchSection;
         internal bool Watched;
-        Vector2 surveyedAt=new(float.NaN,0), openFace, alertFace;
+        Vector2 surveyedAt=new(float.NaN,0), alertFace;
         int surveyRevision, openGround, openMask, watchUntil, relievedAt, standToAt, standDownAt;
 
         internal const int WatchRange=40;
         const int Handover=16;
-        static readonly Vector2[] compass=
+        internal static readonly Vector2[] Compass=
         {
             Vector2.up, new Vector2(.7071f,.7071f), Vector2.right, new Vector2(.7071f,-.7071f),
             Vector2.down, new Vector2(-.7071f,-.7071f), Vector2.left, new Vector2(-.7071f,.7071f)
@@ -594,38 +594,41 @@ namespace Siltline
         internal bool ShiftOver(int tick) => tick>=watchUntil;
         internal bool HandedOver(int tick) => Vigil==Vigil.Watching && Watched && tick>=watchUntil+Handover;
 
-        // Count the directions with open ground in view from the lip and
-        // face the middle of them. Enclosed, face the other side's ground.
+        internal bool QuietGuard(int tick) => Team.Stats.Human && Team.Stats!=Profile.Runner &&
+            Team.Party<0 && !Team.Isolated && Team.Garrison==null && HasTeamOrder && Mobile &&
+            Health==Condition.Fit && Stance!=Stance.Prone && !Serving && Team.Smoker!=this &&
+            !Ducked && !DirectedTarget.HasValue && !(Team.Flight>0 && Team.Leader==this) &&
+            (!InTrench || Vigil==Vigil.Watching && CanWatch(tick)) && QuietAt(tick);
+
+        internal void FaceWatch(Vector2 direction)
+        {
+            Outlook=direction;
+            face=Vector2.Dot(Facing,direction)<.9999f ? direction : Vector2.zero;
+        }
+
+        internal bool OpenLane(Battlefield map,int i,bool close=false) =>
+            !close && InTrench ? (openMask & (1<<i))!=0 : ClearLane(map,i,close ? Look.Close : WatchRange);
+
+        bool ClearLane(Battlefield map,int i,float range)
+        {
+            var far=Position+Compass[i]*range;
+            if (!map.Size.Inside(far,1)) far=Position+Compass[i]*Look.Close;
+            return map.Size.Inside(far,1) && map.ClearView(Position,Team.Stats.Eye,far,1);
+        }
+
+        // A trench needs the whole panorama to choose who stands watch.
         internal void Survey(Battlefield map,int run)
         {
             surveyedAt=Position;
             surveyRevision=map.SightRevision;
             TrenchRun=run;
             openMask=openGround=0;
-            var open=Vector2.zero;
-            for (int i=0;i<compass.Length;i++)
+            for (int i=0;i<Compass.Length;i++)
             {
-                var direction=compass[i];
-                var far=Position+direction*WatchRange;
-                if (!map.Size.Inside(far,1) || !map.ClearView(Position,Team.Stats.Eye,far,1,.5f)) continue;
+                if (!ClearLane(map,i,WatchRange)) continue;
                 openMask|=1<<i;
                 ++openGround;
-                open+=direction;
             }
-            openFace=open.sqrMagnitude>.25f ? open.normalized :
-                (map.Front(Team.Side)-Position).normalized;
-            // The average of two open directions can point into a wall.
-            float best=-2;
-            var preferred=openFace;
-            for (int i=0;i<compass.Length;i++)
-            {
-                if ((openMask & (1<<i))==0) continue;
-                float alignment=Vector2.Dot(preferred,compass[i]);
-                if (alignment<=best) continue;
-                best=alignment;
-                openFace=compass[i];
-            }
-            if (Vigil==Vigil.Watching) Outlook=openFace;
         }
 
         internal bool CanWatch(int tick) => InTrench && Duty==Duty.Waiting && Health==Condition.Fit &&
@@ -643,7 +646,6 @@ namespace Siltline
 
         internal void TakeWatch(int tick)
         {
-            Outlook=openFace;
             watchUntil=tick+300+Key*37%120;
             SetVigil(Vigil.Watching,tick);
         }
@@ -657,16 +659,21 @@ namespace Siltline
                 if (tick>=standDownAt)
                 {
                     standToAt=tick+Mathf.Min(100,Mathf.RoundToInt((source.Position-Position).magnitude*2.5f))+Key*3%5;
-                    alertFace=openFace;
+                    alertFace=Facing;
                 }
-                if (RousedUntil(tick)>tick) standToAt=Mathf.Min(standToAt,tick);
+                if (RousedUntil(tick)>tick)
+                {
+                    source=this;
+                    standToAt=Mathf.Min(standToAt,tick);
+                }
                 standDownAt=Mathf.Max(standDownAt,until+120+Key*37%60);
                 // A brief call can end before this person's animation starts.
                 var toward=tick<source.alarmUntil ? source.danger-Position : source.LookFacing;
                 if (toward.sqrMagnitude>.01f) alertFace=toward.normalized;
             }
             if (tick<standToAt || tick>=standDownAt) return false;
-            Outlook=alertFace;
+            if (QuietAt(tick) && !DirectedTarget.HasValue && CanWatch(tick)) FaceWatch(alertFace);
+            else Outlook=alertFace;
             return true;
         }
 
@@ -675,6 +682,7 @@ namespace Siltline
             if (Vigil==vigil) return;
             if (Vigil==Vigil.Watching) relievedAt=tick;
             Vigil=vigil;
+            if (vigil<Vigil.Watching) Outlook=Vector2.zero;
             VigilSince=tick;
         }
 
@@ -1109,16 +1117,99 @@ namespace Siltline
             return found;
         }
 
+        // Stagger open-ground reviews. Trench reliefs need their bearings
+        // as soon as they come up, including guards on separate nearby runs.
+        void KeepFieldWatch()
+        {
+            const int interval=16;
+            for (int i=Ticks%interval;i<people.Count;i+=interval)
+            {
+                var p=people[i];
+                if (!p.InTrench && p.QuietGuard(Ticks)) AssignWatch(p);
+            }
+            if (Ticks%WatchInterval!=0 || Map.Cuts.Count==0) return;
+            KeepTrenchWatch();
+            foreach (var p in watchRoll)
+                if (p.QuietGuard(Ticks)) AssignWatch(p);
+        }
+
+        void AssignWatch(Person p)
+        {
+            var team=p.Team;
+            if (team.ArrivalOrder==p.LastOrder)
+            {
+                p.FaceWatch(team.Heading);
+                return;
+            }
+
+            var away=(p.Position-Home(Map.Layout,team.Side)).normalized;
+            bool advance=p.OnMarch && team.Heading!=Vector2.zero && Vector2.Dot(team.Heading,away)>=0;
+            var front=advance ? team.Heading : (away+.6f*(Map.Front(team.Side)-p.Position).normalized).normalized;
+            var across=Vector2.Perpendicular(front);
+            float wing=Vector2.Dot(p.Position-team.Position,across);
+            bool rear=team.RearWatch==p && team.People.Length>=4;
+            var compass=Person.Compass;
+            System.Span<float> scores=stackalloc float[compass.Length];
+            scores.Clear();
+            // Leaders choose first across squads, then their wings. Dependencies
+            // only go one way so two neighbours never chase each other's changes.
+            const float reach=32;
+            int friendly=SideBit(team.Side);
+            var (first,stop,width)=SectorRows(p.Position,reach);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var q=(occupants[cell]&friendly)!=0 ? sectors[cell] : null;q!=null;q=q.NextInSector)
+            {
+                if (q==p || q.Team.Side!=team.Side || q.Outlook==Vector2.zero) continue;
+                if (q.Team.ArrivalOrder!=q.LastOrder && (q.Slot>p.Slot || q.Slot==p.Slot && q.Key>p.Key)) continue;
+                var offset=p.Position-q.Position;
+                float gap=offset.sqrMagnitude;
+                if (gap>reach*reach || !q.QuietGuard(Ticks)) continue;
+                if (q.Team!=team)
+                {
+                    if (q.Team.Id<team.Id) rear=false;
+                    wing+=Vector2.Dot(offset,across)*.1f;
+                }
+                for (int i=0;i<compass.Length;i++)
+                    if (Vector2.Dot(compass[i],q.Outlook)>.85f) scores[i]-=1.25f-.6f*gap/(reach*reach);
+            }
+
+            var preferred=front+across*Mathf.Clamp(.18f*wing,-.65f,.65f);
+            for (int i=0;i<compass.Length;i++)
+            {
+                var direction=compass[i];
+                float outward=Vector2.Dot(direction,away);
+                // An exposed tail takes the rear quarter, never the line to HQ.
+                if (outward<(rear ? -.85f : -.4f)) scores[i]=float.NegativeInfinity;
+                else if (rear) scores[i]=.25f*(scores[i]+outward)-2*Mathf.Abs(Vector2.Dot(team.Heading,direction)+.75f);
+                else scores[i]+=Vector2.Dot(preferred,direction);
+                if (direction==p.Outlook) scores[i]+=.08f;
+            }
+
+            // Probe the best lane first. A short view down a street still
+            // matters if no useful direction clears the full distance.
+            int near=-1;
+            for (;;)
+            {
+                int best=-1;
+                float high=float.NegativeInfinity;
+                for (int i=0;i<scores.Length;i++)
+                    if (scores[i]>high) { best=i; high=scores[i]; }
+                if (best<0) { p.FaceWatch(near<0 ? front : compass[near]); return; }
+                if (p.OpenLane(Map,best)) { p.FaceWatch(compass[best]); return; }
+                if (near<0 && p.OpenLane(Map,best,true)) near=best;
+                scores[best]=float.NegativeInfinity;
+            }
+        }
+
         // Quiet occupants rest below the lip while a few keep watch for the
         // whole connected run. An alarm travels along the line from whoever
-        // raised it and each person settles in their own time. Poses and roll
-        // calls only: never sight, fire, orders, fatigue or the shared RNG.
+        // raised it and each person settles in their own time.
         const int WatchInterval=4, CutsPerWatch=48, SurveysPerWatch=4;
         readonly List<Person> watchRoll=new(64);
 
         void KeepTrenchWatch()
         {
-            if (Ticks%WatchInterval!=0 || Map.Cuts.Count==0) return;
             watchRoll.Clear();
             int surveys=-1;
             foreach (var team in Map.Residents)

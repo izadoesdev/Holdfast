@@ -130,29 +130,14 @@ namespace Siltline
             ActionFacing = Throwing ? actor.ShotFacing :
                 Aiming && tick<actor.LookUntil && actor.Target!=null ? actor.LookFacing :
                 Firing ? actor.ShotFacing : Vector2.zero;
-            // Only pass the visible gesture. Never rotate the route, change
-            // observation, or expose information about another member.
+            // A marching guard glances over a shoulder. Once stopped, the
+            // body itself turns to cover the assigned ground.
             DisplayFacing=Facing;
             WatchSeconds=0;
             var team=actor.Team;
-            bool rear=team.RearWatch==actor;
-            if (human && !Alert && !Ducked && !Diving && ActionUntil==0 &&
-                (rear || Pose==Duty.Waiting && actor.MarchOffset.x!=0 && team.ArrivalOrder!=actor.LastOrder &&
-                    !actor.Walking && actor.OnMarch) && actor.FreeToWatch(tick))
-            {
-                if (rear)
-                {
-                    WatchSeconds=(tick-team.WatchStart+fraction)*Skirmish.Step;
-                    if (!actor.Walking) DisplayFacing=team.RearFacing;
-                }
-                else
-                {
-                    // Ease the outer members into different resting angles.
-                    // Keep the middle and an explicitly directed arrival square.
-                    float side=Mathf.Clamp(actor.MarchOffset.x*.28f,-1.15f,1.15f);
-                    DisplayFacing=(Facing+Vector2.Perpendicular(Facing)*side).normalized;
-                }
-            }
+            if (human && team.RearWatch==actor && !Alert && !Ducked && !Diving &&
+                ActionUntil==0 && actor.FreeToWatch(tick))
+                WatchSeconds=(tick-team.WatchStart+fraction)*Skirmish.Step;
             Helping=actor.Helping;
             Dragging = actor.Dragging && Pose == Duty.Carrying;
             // Only the gesture, never the helper, job or its location.
@@ -168,10 +153,10 @@ namespace Siltline
             Post = actor.AtPost && actor.Building != null ? actor.Post : -1;
             Storey = Indoors ? actor.Lift : 0;
             // A quiet trench keeps a shared watch and stands to on an alarm.
-            // Keep it a gesture, independent of window exposure and reports.
             Vigil=mobile && human ? actor.Vigil : Vigil.None;
             bool lookout=Vigil>=Vigil.Watching && !Ducked && actor.AtParapet(tick);
-            if (lookout && ActionUntil==0) DisplayFacing=actor.Outlook;
+            if (lookout && ActionUntil==0 && actor.Outlook!=Vector2.zero &&
+                !actor.HasNews(tick) && !actor.DirectedTarget.HasValue) DisplayFacing=actor.Outlook;
             Exposed = actor.Exposed || lookout;
         }
 

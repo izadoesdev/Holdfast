@@ -1400,17 +1400,15 @@ namespace Siltline
         }
         public Vector2 Position => Leader.Position;
 
-        // One continuing animation assignment, shared by both camera views.
-        // Use actual progress around obstacles. A small change in who is
-        // furthest back shouldn't make two people keep exchanging glances.
+        // Keep the same tail guard through small changes in marching order.
         internal Person RearWatch { get; private set; }
         internal int WatchStart { get; private set; }
-        internal Vector2 RearFacing { get; private set; }
         int watchOrder, nextWatch;
         internal void WatchStep(int tick)
         {
             if (People.Length<2 || Party>=0 || Work!=null || Garrison!=null || Overwatch ||
-                LastOrder==ArrivalOrder || LastOrder==TrenchOrder || tick<TransferUntil)
+                Heading==Vector2.zero || LastOrder!=MarchOrder || LastOrder==ArrivalOrder ||
+                LastOrder==TrenchOrder || tick<TransferUntil)
             {
                 RearWatch=null;
                 return;
@@ -1420,7 +1418,6 @@ namespace Siltline
             watchOrder=LastOrder;
             nextWatch=tick+12+Id%5;
             var guide=Leader;
-            var forward=Heading==Vector2.zero ? guide.Facing : Heading;
             Person choice=null;
             float best=float.NegativeInfinity;
             foreach (var p in People)
@@ -1428,7 +1425,7 @@ namespace Siltline
                 if (p==guide || p.LastOrder!=LastOrder || !p.FreeToWatch(tick)) continue;
                 var offset=guide.Position-p.Position;
                 if (offset.sqrMagnitude>24*24) continue;
-                float depth=Vector2.Dot(offset,forward);
+                float depth=Vector2.Dot(offset,Heading);
                 if (!changed && p==RearWatch) depth+=1.1f;
                 if (depth<=best) continue;
                 choice=p;
@@ -1437,10 +1434,6 @@ namespace Siltline
             if (!changed && choice==RearWatch) return;
             RearWatch=choice;
             WatchStart=tick;
-            if (choice==null) return;
-            // Leave a little angle in the stance for the head to finish.
-            float side=(choice.Key&1)==0 ? 1 : -1;
-            RearFacing=(-forward+Vector2.Perpendicular(forward)*(.46f*side)).normalized;
         }
 
         // Ambient only: never change duty, route, fatigue or the shared RNG.

@@ -17,6 +17,7 @@ namespace Siltline.Editor
             Array.Clear(flat.levels,0,flat.levels.Length);
             var start=new Vector2(25.5f,157.5f);
             Gestures(flat,start);
+            FieldWatch(flat);
             Contacts(flat,start);
             FireOrders(flat,start);
             SightBoundary(flat,start);
@@ -301,6 +302,66 @@ namespace Siltline.Editor
                 Check(new Motion(actor,1,116).ActionFacing==Vector2.up &&
                     new Motion(actor,1,120).ActionFacing==Vector2.zero,role+" gesture changed after losing sight");
             }
+        }
+
+        static void FieldWatch(Vale flat)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,teamCount:4));
+            void Advance(int ticks) { for (int i=0;i<ticks;i++) game.Tick(); }
+            Section Deploy(int side,Vector2 origin)
+            {
+                var team=game.StageCheck(side,Role.Line,origin);
+                foreach (var p in team.People)
+                {
+                    p.Position=p.Previous=p.Goal=origin+Vector2.right*(1.6f*p.Slot);
+                    p.Facing=(team.Company.Yard-origin).normalized;
+                    p.NextRound=p.NextThrow=int.MaxValue;
+                }
+                return team;
+            }
+
+            var at=flat.home+Vector2.one*160;
+            var a=Deploy(1,at);
+            var b=Deploy(1,at+Vector2.up*16);
+            var north=Deploy(2,Skirmish.Home(flat,2)+Vector2.down*160);
+            Advance(100);
+            var front=a.Leader.Facing;
+            var flank=b.Leader.Facing;
+            Check(Vector2.Dot(front,flank)<.85f && Vector2.Dot(front,Vector2.one.normalized)>.8f &&
+                north.Leader.Facing.y<-.6f,"nearby guides duplicated an approach or watched the wrong base");
+            foreach (var squad in new[]{a,b})
+                Check(Array.TrueForAll(squad.People,p=>Vector2.Dot(p.Facing,(p.Position-squad.Company.Yard).normalized)>-.45f) &&
+                    Array.Exists(squad.People,p=>Vector2.Dot(p.Facing,squad.Leader.Facing)<.3f),
+                    "idle rifles left a flank unwatched or aimed home");
+            var blocked=north.Leader.Facing;
+            game.Map.BlockSite(north.Position+blocked*12,2,8);
+            Advance(64);
+            Check(Vector2.Dot(blocked,north.Leader.Facing)<.85f && game.Map.ClearView(north.Position,
+                north.Stats.Eye,north.Position+north.Leader.Facing*Person.WatchRange,1),"guard kept watching a new wall");
+            Check(Vector2.Dot(front,a.Leader.Facing)>.99f && Vector2.Dot(flank,b.Leader.Facing)>.99f,
+                "neighbouring squads kept exchanging lanes");
+
+            foreach (var squad in new[]{a,b})
+                game.Map.Excavate(squad.Position-Vector2.right*2,squad.Position+Vector2.right*10);
+            Advance(80);
+            Person Guard(Section squad) => Array.Find(squad.People,p=>p.Vigil==Vigil.Watching);
+            var guard=Guard(a);
+            var other=Guard(b);
+            Check(guard!=null && other!=null && guard.TrenchRun!=other.TrenchRun &&
+                Vector2.Dot(guard.Facing,other.Facing)<.85f && Vector2.Dot(guard.Facing,guard.Outlook)>.99f &&
+                Array.Exists(a.People,p=>p.Vigil==Vigil.Resting),"parallel trenches lost their shared fields of watch");
+
+            // The sentry has to turn and see for themselves before returning fire.
+            var truck=game.StageCheck(-1,Role.Hauler,guard.Position-guard.Facing*36).Leader;
+            Check(!new Look(guard,game.Ticks).Sees(game.Map,truck),"watch granted rear sight");
+            guard.Suppress(truck.Position,.04f,game.Ticks);
+            Advance(40);
+            Check(guard.Target==truck && Vector2.Dot(guard.Facing,(truck.Position-guard.Position).normalized)>.95f,
+                "rear fire failed to interrupt trench watch");
+            truck.Wound(true,game.Ticks,100);
+            Advance(300);
+            Check(Guard(a) is Person fresh && fresh.Target==null && Vector2.Dot(fresh.Facing,Vector2.one.normalized)>.45f,
+                "cleared rear threat held the trench facing home");
         }
 
         static void FireOrders(Vale flat,Vector2 at)
