@@ -515,7 +515,8 @@ namespace Siltline.Editor
             {
                 var motion=game.FriendlyMotion(group,p.Slot,1);
                 Check((Vector2.Dot(motion.DisplayFacing,Vector2.up)<-.7f)==(p==rear) &&
-                    motion.Facing==p.Facing && !motion.Aiming,"watch changed more than the visible turn");
+                    motion.DisplayFacing==p.Facing && !motion.Aiming,
+                    $"watch at slot {p.Slot}, rear {rear.Slot}, facing {p.Facing}, displayed {motion.DisplayFacing}, aiming {motion.Aiming}");
                 if (p==rear) continue;
                 left|=p.Position.x<goal.x && motion.DisplayFacing.x<-.3f;
                 right|=p.Position.x>goal.x && motion.DisplayFacing.x>.3f;

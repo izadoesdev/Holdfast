@@ -1180,7 +1180,8 @@ namespace Siltline
                 var direction=compass[i];
                 float outward=Vector2.Dot(direction,away);
                 // An exposed tail takes the rear quarter, never the line to HQ.
-                if (outward<(rear ? -.85f : -.4f)) scores[i]=float.NegativeInfinity;
+                if (outward<(rear ? -.85f : -.4f) || !rear && p.OnMarch && Vector2.Dot(direction,team.Heading)<-.4f)
+                    scores[i]=float.NegativeInfinity;
                 else if (rear) scores[i]=.25f*(scores[i]+outward)-2*Mathf.Abs(Vector2.Dot(team.Heading,direction)+.75f);
                 else scores[i]+=Vector2.Dot(preferred,direction);
                 if (direction==p.Outlook) scores[i]+=.08f;
