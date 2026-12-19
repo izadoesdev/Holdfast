@@ -92,10 +92,11 @@ namespace Siltline
 
         static Vector3 Palm(Transform[] bones,int arm) => Reach.Glove(bones[arm+1],bones[arm+2]);
 
-        static void Grip(Transform[] bones,int arm,Vector3 target,float weight)
+        static void Grip(Transform[] bones,int arm,Vector3 target,float weight,Vector3? palm=null)
         {
-            var hand=Palm(bones,arm);
-            if (weight>0 && (hand-target).sqrMagnitude>.000004f)
+            if (weight<=0) return;
+            var hand=palm ?? Palm(bones,arm);
+            if ((hand-target).sqrMagnitude>.000004f)
                 FitChain(bones[arm],bones[arm+1],hand,Vector3.Lerp(hand,target,weight));
         }
 
@@ -105,16 +106,20 @@ namespace Siltline
             var hands=helper.Upper.Bones;
             var body=patient.Upper.Bones;
             float weight=detail*helper.Clip.weight;
+            if (weight<=0) return;
             if (helper.ClipName=="Drag")
             {
                 // Crossing from face up to face down reverses the shoulder
                 // order. Pair on the helper's lateral axis, not by bone name.
-                bool parallel=Vector3.Dot(body[5].position-body[9].position,helper.Body.right)>0;
-                var offset=(helper.Body.forward*.05f+Vector3.up*.061f)*patient.Stature;
+                var left=body[5].position;
+                var right=body[9].position;
+                var turn=helper.Body.rotation;
+                bool parallel=Vector3.Dot(left-right,turn*Vector3.right)>0;
+                var offset=(turn*Vector3.forward*.05f+Vector3.up*.061f)*patient.Stature;
                 // Pull already raises the patient's shoulders. Fade the reach
                 // once, with the drag take, as the hands follow those joints.
-                Grip(hands,5,body[parallel ? 5 : 9].position+offset,weight);
-                Grip(hands,9,body[parallel ? 9 : 5].position+offset,weight);
+                Grip(hands,5,(parallel ? left : right)+offset,weight);
+                Grip(hands,9,(parallel ? right : left)+offset,weight);
                 return;
             }
             // Let one palm brace while the other keeps the authored rhythm.
@@ -130,10 +135,11 @@ namespace Siltline
             {
                 var hand=Palm(hands,arm);
                 var at=a+axis*Mathf.Clamp(Vector3.Dot(hand-a,axis)/length+along,.13f,.93f);
-                var towards=hands[arm].position-at;
+                var shoulder=hands[arm].position;
+                var towards=shoulder-at;
                 var skin=at+towards.normalized*(.21f*patient.Stature);
-                float reach=(skin-hands[arm].position).magnitude/helper.Stature;
-                Grip(hands,arm,skin,strength*(1-Mathf.SmoothStep(0,1,(reach-.65f)/.23f)));
+                float reach=(skin-shoulder).magnitude/helper.Stature;
+                Grip(hands,arm,skin,strength*(1-Mathf.SmoothStep(0,1,(reach-.65f)/.23f)),hand);
             }
         }
 
@@ -227,14 +233,17 @@ namespace Siltline
                     float remaining=handoff>0 ? Mathf.Max(0,handoff-elapsed) : 0;
                     float progress=1-remaining/LiftSeconds;
                     dip=4*progress*(1-progress);
-                    arms[0].rotation=Quaternion.AngleAxis(-13*Mathf.Max(Bend,dip),helper.Body.right)*arms[0].rotation;
+                    var turn=helper.Body.rotation;
+                    arms[0].rotation=Quaternion.AngleAxis(-13*Mathf.Max(Bend,dip),turn*Vector3.right)*arms[0].rotation;
                     if (f.Shouldered)
                     {
-                        var shoulders=(arms[5].position+arms[9].position)*.5f;
-                        var lateral=arms[5].position-arms[9].position;
+                        var left=arms[5].position;
+                        var right=arms[9].position;
+                        var shoulders=(left+right)*.5f;
+                        var lateral=left-right;
                         var basis=Quaternion.LookRotation(up,lateral.normalized);
                         var anchor=helper.Upper.Passenger;
-                        var rest=shoulders+(helper.Body.forward*.19f+up*.12f)*helper.Stature;
+                        var rest=shoulders+(turn*Vector3.forward*.19f+up*.12f)*helper.Stature;
                         var point=anchor && helper.Carry!=null ? Vector3.Lerp(rest,anchor.position,helper.Carry.weight) : rest;
                         var palm=Palm(arms,5);
                         float floor=helper.DisplayPoint.y;
@@ -282,8 +291,9 @@ namespace Siltline
                 var hand=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(wristLag,up)/scale,.11f);
                 var trail=Vector3.ClampMagnitude(Vector3.ProjectOnPlane(bootLag,up)/scale,.13f);
                 var seat=centre+(up*.026f-across*SeatOffset)*scale;
-                hips.SetPositionAndRotation(Travel(f,start,seat,hips.position)+Arc,
-                    Quaternion.Slerp(hips.rotation,frame*Quaternion.Euler(18,0,0),w));
+                hips.GetPositionAndRotation(out var at,out var rotation);
+                hips.SetPositionAndRotation(Travel(f,start,seat,at)+Arc,
+                    Quaternion.Slerp(rotation,frame*Quaternion.Euler(18,0,0),w));
                 Drape(bones[0],frame,5,0,w);
                 Drape(bones[1],frame,-19,0,w);
                 Drape(bones[2],frame,-34,9,w);
@@ -317,26 +327,28 @@ namespace Siltline
                 // Stow the loose kit against the pack instead of towing it
                 // along the ground or leaving a second copy at the pickup.
                 var item=bones[12];
-                item.SetPositionAndRotation(Vector3.Lerp(item.position,centre+(up*.26f+rear*.22f)*scale,w),
-                    Quaternion.Slerp(item.rotation,frame*Quaternion.Euler(90,0,0),w));
+                item.GetPositionAndRotation(out at,out rotation);
+                item.SetPositionAndRotation(Vector3.Lerp(at,centre+(up*.26f+rear*.22f)*scale,w),
+                    Quaternion.Slerp(rotation,frame*Quaternion.Euler(90,0,0),w));
 
                 void Hang(Leg leg,Vector3 swing)
                 {
-                    var thigh=leg.knee.position-leg.hip.position;
+                    leg.hip.GetPositionAndRotation(out var pivot,out var hipTurn);
+                    var thigh=leg.knee.position-pivot;
                     var direction=Vector3.down*.84f-across*.52f+swing;
                     if (leg==f.Right && dip>0)
                     {
                         var arms=helper.Upper.Bones;
                         var shoulder=arms[9].position;
                         var elbow=arms[10].position;
-                        float reach=JointReach((elbow-shoulder).magnitude,(Palm(arms,9)-elbow).magnitude,
-                            float.PositiveInfinity,false);
-                        direction=SupportThigh(direction.normalized*thigh.magnitude,shoulder+pad-leg.hip.position,reach,dip);
+                        float reach=FullReach((elbow-shoulder).magnitude,(Palm(arms,9)-elbow).magnitude);
+                        direction=SupportThigh(direction.normalized*thigh.magnitude,shoulder+pad-pivot,reach,dip);
                     }
-                    leg.hip.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(thigh,direction),w)*leg.hip.rotation;
-                    var shin=leg.boot.position-leg.knee.position;
+                    leg.hip.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(thigh,direction),w)*hipTurn;
+                    leg.knee.GetPositionAndRotation(out var knee,out var kneeTurn);
+                    var shin=leg.boot.position-knee;
                     var down=Vector3.down+across*.16f+swing*1.54f;
-                    leg.knee.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(shin,down),w)*leg.knee.rotation;
+                    leg.knee.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(shin,down),w)*kneeTurn;
                 }
             }
 
@@ -345,14 +357,17 @@ namespace Siltline
 
             static void Clear(LandingSurface surface,Transform root,Transform joint,Vector3 tip,Leg leg,float pad,float scale)
             {
-                float low=surface.Floor(joint.position)+pad;
-                float near=1-Mathf.SmoothStep(0,1,(tip.y-surface.Floor(tip)-.21f*scale)/.25f);
-                if (near==0 && joint.position.y>=low) return;
+                var bend=joint.position;
+                float low=surface.Floor(bend)+pad;
+                float ground=surface.Floor(tip);
+                float near=1-Mathf.SmoothStep(0,1,(tip.y-ground-.21f*scale)/.25f);
+                if (near==0 && bend.y>=low) return;
                 var goal=Vector3.Lerp(tip,surface.Inside(tip,pad),near);
                 var turn=leg!=null ? leg.boot.rotation : Quaternion.identity;
-                float floor=leg!=null ? surface.Sole(leg.toe,turn,goal,scale) : surface.Floor(goal)+.06f*scale;
+                float floor=leg!=null ? surface.Sole(leg.toe,turn,goal,scale) :
+                    (goal.Equals(tip) ? ground : surface.Floor(goal))+.06f*scale;
                 goal.y=Mathf.Max(goal.y,floor);
-                if (goal==tip && joint.position.y>=low) return;
+                if (goal==tip && bend.y>=low) return;
                 if (FitChain(root,joint,tip,goal,Vector3.up,low,1,leg:leg!=null) && leg!=null) leg.boot.rotation=turn;
             }
         }

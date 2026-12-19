@@ -168,12 +168,14 @@ namespace Siltline
             }
 
             // Audio thread: immutable PCM, no Unity object calls or allocations.
+            internal static float Smoothing(int rate) => 1f-Mathf.Exp(-1f/(.004f*rate));
+
             internal void Mix(float[] data,int channels,int rate,Reverb room=null) =>
-                Playing=RenderBlock(data,channels,rate,room);
+                Playing=RenderBlock(data,channels,rate,room,Smoothing(rate));
 
             internal float FilterHz;
 
-            internal bool RenderBlock(float[] data,int channels,int rate,Reverb room,float combatGain=1)
+            internal bool RenderBlock(float[] data,int channels,int rate,Reverb room,float smooth,float combatGain=1)
             {
 #if UNITY_WEBGL && !UNITY_EDITOR
                 if (Sound.Samples==null) Sound.Read();
@@ -182,13 +184,13 @@ namespace Siltline
 #endif
                 int frames=data.Length/channels;
                 if (Delay>=frames) { Delay-=frames; return true; }
-                int start=Delay*channels;
+                int offset=Delay;
+                int start=offset*channels;
                 Delay=0;
                 bool first=!Started;
                 Started=true;
                 float pan=Pan, gain=Duck ? Gain*combatGain : Gain, pitch=Pitch;
                 float left=gain*Mathf.Sqrt(1-pan),right=gain*Mathf.Sqrt(1+pan);
-                float smooth=1f-Mathf.Exp(-1f/(.004f*rate));
                 float target=Cutoff;
                 FilterHz=first ? target : FieldAcoustics.SmoothCutoff(FilterHz,target,frames/(float)rate);
                 float filter=1f-Mathf.Exp(-6.283185f*FilterHz/rate);
@@ -207,7 +209,7 @@ namespace Siltline
                     float toLeft=left*weight,toRight=right*weight;
                     int pulse=room!=null && Return.Scatter>0 ? source.Rate/5 : 0;
                     float fade=pulse>0 ? 1f/pulse : 0;
-                    int frame=start/channels;
+                    int frame=offset;
                     if (first)
                     {
                         track.Cursor=Seek*source.Rate;
@@ -218,7 +220,7 @@ namespace Siltline
                     // Every field report is mono. The usual block has no loop
                     // boundary, second channel or early reflections left.
                     if (stride==1 && channels==2 && track.Cursor>=pulse &&
-                        track.Cursor+step*(frames-start/2)<count-1)
+                        track.Cursor+step*(frames-offset)<count-1)
                     {
                         double cursor=track.Cursor;
                         float low=track.LowL, l=track.Left, r=track.Right;
@@ -307,6 +309,7 @@ namespace Siltline
         int written,consumed;
         Channel firstChannel, lastChannel;
         int rate;
+        float smoothing;
         long nextFrame;
         internal long SampleClock => Volatile.Read(ref nextFrame);
         Reverb room;
@@ -325,6 +328,7 @@ namespace Siltline
         internal void Configure(int sampleRate,int frames)
         {
             rate=sampleRate;
+            smoothing=Voice.Smoothing(rate);
             room=new Reverb(rate,Mathf.Max(1024,frames));
         }
 
@@ -491,12 +495,13 @@ namespace Siltline
             if (Suspended || rate<=0) return;
             Drain();
             // One clock for all layers. Paused blocks consume no propagation time.
-            Volatile.Write(ref nextFrame,nextFrame+data.Length/channels);
+            int frames=data.Length/channels;
+            Volatile.Write(ref nextFrame,nextFrame+frames);
             // Make room for speech by at most 1.5 dB. Warnings and passes keep their full attacks.
             bool speaking=Speaking;
             float target=speaking ? .84139514f : 1;
-            float seconds=(float)(data.Length/channels)/rate;
-            combatGain=Mathf.Lerp(combatGain,target,1-Mathf.Exp(-seconds/(speaking ? .04f : .2f)));
+            if (combatGain!=target)
+                combatGain=Mathf.Lerp(combatGain,target,1-Mathf.Exp(-(float)frames/rate/(speaking ? .04f : .2f)));
             var returns=MuteReturns ? null : room;
             if (returns==null) room.Clear();
             for (var channel=firstChannel;channel!=null;channel=channel.Next)
@@ -504,7 +509,7 @@ namespace Siltline
                 var v=channel.Active;
                 if (v==null) continue;
                 bool first=!v.Started && !v.Loop;
-                bool live=v.RenderBlock(data,channels,rate,returns,combatGain);
+                bool live=v.RenderBlock(data,channels,rate,returns,smoothing,combatGain);
                 if (first && v.Started) ++Rendered;
                 if (!live)
                 {
@@ -519,6 +524,7 @@ namespace Siltline
             float peak=.5f;
             for (int i=0;i<data.Length;i++) peak=Mathf.Max(peak,Mathf.Abs(data[i]));
             limiter=Mathf.Min(.5f/peak,limiter+3f*data.Length/(rate*channels));
+            if (limiter==1) return;
             for (int i=0;i<data.Length;i++) data[i]*=limiter;
         }
     }

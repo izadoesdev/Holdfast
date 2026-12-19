@@ -24,10 +24,11 @@ namespace Siltline
         // the pivoting feet take over and the eyes move across a smaller arc.
         internal static void Watch(in Motion pose,Individual person,float turn,ref Vector3 torso,ref Vector3 head)
         {
+            float weight=1-Mathf.InverseLerp(10,33,Mathf.Abs(turn));
+            if (weight==0) return;
             float cycle=pose.WatchSeconds/(4.35f+.62f*person.Curiosity);
             float t=Mathf.Repeat(cycle,1);
             float side=(person.Key&1)==0 ? -1 : 1;
-            float weight=1-Mathf.InverseLerp(10,33,Mathf.Abs(turn));
             if (pose.Pose==Duty.Moving)
             {
                 if (Mathf.Repeat(cycle,2)>=1) side=-side;
@@ -90,8 +91,8 @@ namespace Siltline
                     return role switch
                     {
                         Role.Medic=>Habit.CheckBack,
-                        Role.Scout or Role.Sniper=>Habit.Survey,
-                        Role.Specialist or Role.Guard=>Habit.Hitch,
+                        Role.Sniper=>Habit.Survey,
+                        Role.Guard=>Habit.Hitch,
                         _=>Signature(pose.Temper)
                     };
                 return pick<.84f ? Signature(pose.Temper) : Habit.Survey;
@@ -102,9 +103,10 @@ namespace Siltline
                 // On the elbows a short glance is possible even during an alert.
                 // Start it only after the landing or flinch has settled.
                 bool low=free && pose.Stance==Stance.Prone && pose.Speed<.22f && pose.FlinchAge>.76f;
-                bool changed=holding!=(pose.Pose==Duty.Holding) || low!=prone;
+                bool hold=pose.Pose==Duty.Holding;
+                bool changed=holding!=hold || low!=prone;
                 prone=low;
-                holding=pose.Pose==Duty.Holding;
+                holding=hold;
                 // An action can change on a paused sample. Drop the old
                 // gesture immediately, but never advance the idle clock.
                 if (changed || !free || pose.Stance==Stance.Prone && !prone ||

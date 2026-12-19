@@ -52,7 +52,13 @@ namespace Siltline
                 if (group.Stats.Human) continue;
                 var at=game.MoveGoal(play.MoveSlot(i,play.AimPoint,play.AimHeading));
                 var ghost=Arrival(count++,group.Stats);
-                ghost.Body.SetPositionAndRotation(at.World(game.Map.Natural(at)+VehicleLift),VehicleTilt(at)*heading);
+                // The terrain bed is fixed, but another unit can block the order during a drag.
+                if (!ghost.Placement.at.Ground().Equals(at) || !ghost.Placement.turn.Equals(heading))
+                {
+                    var point=at.World(game.Map.Natural(at)+VehicleLift);
+                    ghost.Placement=(point,heading,1,0);
+                    ghost.Body.SetPositionAndRotation(point,VehicleTilt(at)*heading);
+                }
                 Tint(ghost,game.CanOrder(group) && game.Map.PassableGoal(at,group.Stats.Travel));
             }
             while (ArrivalCount>count) ArrivalBody(--ArrivalCount).gameObject.SetActive(false);
@@ -147,7 +153,7 @@ namespace Siltline
             readonly Transform step, bow, mast, distantGear;
             Vector2 mastTilt,mastRate;
             float mastFold;
-            readonly Vector3 bowTravel;
+            readonly Vector3 bowTravel, cabPivot, boomPivot, stickPivot, bucketPivot;
             public readonly Vector3 TailLight, LoadingLight, RoofLight;
             public readonly int Livery;
             readonly Vector3 extended, tip;
@@ -155,6 +161,8 @@ namespace Siltline
             public Vector3 Muzzle => Emitter.TransformPoint(tip);
             public Vector3 Bore => -Emitter.forward;
             public float Elevation;
+            internal float GunStroke;
+            internal Quaternion ChassisRotation;
             public readonly Transform TrackFrame, LeftBelt, RightBelt, Debris, Breach;
             public readonly Transform[] Wheels, Hubs;
             public readonly TrackRun LeftRun, RightRun;
@@ -335,9 +343,14 @@ namespace Siltline
                 Bucket=Part("Bucket",Stick);
                 if (Bucket)
                 {
-                    boomLength=Stick.localPosition.magnitude;
-                    stickLength=Bucket.localPosition.magnitude;
-                    restBend=Vector3.Angle(Stick.localPosition,Bucket.localPosition);
+                    Debug.Assert(Cab.parent==Body);
+                    cabPivot=Cab.localPosition;
+                    boomPivot=Boom.localPosition;
+                    stickPivot=Stick.localPosition;
+                    bucketPivot=Bucket.localPosition;
+                    boomLength=stickPivot.magnitude;
+                    stickLength=bucketPivot.magnitude;
+                    restBend=Vector3.Angle(stickPivot,bucketPivot);
                     liftRam=Hydraulic("Lift",Cab,Boom);
                     reachRam=Hydraulic("Reach",Boom,Stick);
                     curlRam=Hydraulic("Curl",Stick,Bucket);
@@ -394,7 +407,11 @@ namespace Siltline
 
             internal void Recoil(int tick,float stroke)
             {
-                Emitter.localPosition=extended+Vector3.forward*stroke;
+                if (GunStroke!=stroke)
+                {
+                    GunStroke=stroke;
+                    Emitter.localPosition=extended+Vector3.forward*stroke;
+                }
                 // Only the flash follows the moving end after this frame.
                 RememberLaunch(tick);
             }
@@ -405,28 +422,30 @@ namespace Siltline
             }
 
             // Each excavator carries its beacon on the side opposite the boom.
-            public Vector3 CabLight => Cab.TransformPoint(new Vector3(-Mathf.Sign(Boom.localPosition.x)*1.19f,2.34f,.016f));
+            public Vector3 CabLight => Cab.TransformPoint(new Vector3(-Mathf.Sign(boomPivot.x)*1.19f,2.34f,.016f));
             public Vector3 BucketEdge => Bucket.TransformPoint(new Vector3(0,-.94f,.82f));
 
             // A cylinder spans two adjacent links. Each half stays pinned to
             // its own link while both point down the same sliding axis.
             readonly struct Ram
             {
-                readonly Transform barrel, rod;
-                readonly Vector3 hinge, axis;
+                readonly Transform barrel, rod, link;
+                readonly Vector3 hinge, axis, pin;
 
                 public Ram(Transform barrel,Transform rod)
                 {
                     this.barrel=barrel;
                     this.rod=rod;
-                    hinge=rod.parent.localPosition-barrel.localPosition;
-                    axis=hinge+rod.localPosition;
+                    link=rod.parent;
+                    pin=rod.localPosition;
+                    hinge=link.localPosition-barrel.localPosition;
+                    axis=hinge+pin;
                 }
 
                 public void Align()
                 {
-                    var swing=rod.parent.localRotation;
-                    var turn=Quaternion.FromToRotation(axis,hinge+swing*rod.localPosition);
+                    var swing=link.localRotation;
+                    var turn=Quaternion.FromToRotation(axis,hinge+swing*pin);
                     barrel.localRotation=turn;
                     rod.localRotation=Quaternion.Inverse(swing)*turn;
                 }
@@ -437,10 +456,11 @@ namespace Siltline
                 var target=Quaternion.AngleAxis(yaw,Vector3.up);
                 // A new cut can be on the opposite side without a duty change.
                 // Keep the linkage together during a half-turn over one stroke.
-                float sweep=Quaternion.Angle(Cab.localRotation,target);
+                var cab=Cab.localRotation;
+                float sweep=Quaternion.Angle(cab,target);
                 float limit=Spec.Slew*dt;
                 if (dt>0 && sweep*travel>limit) travel=limit/sweep;
-                Cab.localRotation=Quaternion.Slerp(Cab.localRotation,target,travel);
+                Cab.localRotation=Quaternion.Slerp(cab,target,travel);
                 Boom.localRotation=Quaternion.Slerp(Boom.localRotation,Quaternion.AngleAxis(raise,Vector3.right),travel);
                 Stick.localRotation=Quaternion.Slerp(Stick.localRotation,Quaternion.AngleAxis(bend,Vector3.right),travel);
                 Bucket.localRotation=Quaternion.Slerp(Bucket.localRotation,Quaternion.AngleAxis(curl,Vector3.right),travel);
@@ -454,8 +474,8 @@ namespace Siltline
             {
                 // The cab slews about the chassis centre, but the boom is mounted
                 // off-centre. Keep that lateral offset when aiming the wrist.
-                var local=Cab.parent.InverseTransformPoint(target)-Cab.localPosition;
-                var pivot=Boom.localPosition;
+                var local=Body.InverseTransformPoint(target)-cabPivot;
+                var pivot=boomPivot;
                 float forward=Mathf.Sqrt(Mathf.Max(0,local.x*local.x+local.z*local.z-pivot.x*pivot.x));
                 // Stop short of the tracks if the vehicle crosses its own cut.
                 var aim=new Vector3(pivot.x,local.y,-Mathf.Max(3.8f,forward));
@@ -466,7 +486,7 @@ namespace Siltline
                 // unreachable cuts from pulling the pistons out of the rams.
                 float cosine=(reach.sqrMagnitude-boomLength*boomLength-stickLength*stickLength)/(2*boomLength*stickLength);
                 float bend=Mathf.Clamp(restBend-Mathf.Acos(Mathf.Clamp(cosine,-1,1))*Mathf.Rad2Deg,-58,35);
-                var wrist=Stick.localPosition+Quaternion.AngleAxis(bend,Vector3.right)*Bucket.localPosition;
+                var wrist=stickPivot+Quaternion.AngleAxis(bend,Vector3.right)*bucketPivot;
                 float raise=Mathf.Clamp(Vector3.SignedAngle(wrist,reach,Vector3.right),-29,32);
                 return Arm(yaw,raise,bend,Mathf.Clamp(pitch-raise-bend,-52,66),travel,dt);
             }
@@ -489,7 +509,7 @@ namespace Siltline
                 else
                 {
                     // On a building pad rake a strip toward the tracks.
-                    cut=Cab.parent.TransformPoint(PadRake(Boom.localPosition.x,curl,swing)).Ground();
+                    cut=Body.TransformPoint(PadRake(boomPivot.x,curl,swing)).Ground();
                 }
                 // A long slew can outlast the nominal deployment stroke.
                 float moved=MoveBucket(cut.World(map.Natural(cut)+.74f+1.68f*lift),12-53*curl+16*swing,travel,dt);
@@ -535,9 +555,11 @@ namespace Siltline
                 if (!placed || Cover!=previousCover)
                 {
                     float slack=4*Cover*(1-Cover);
-                    Canopy.localScale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.065f,1,Cover));
-                    Canopy.localRotation=Quaternion.Euler(-1.1f*slack,0,0);
-                    bow.localPosition=Canopy.localPosition+Canopy.localRotation*Vector3.Scale(bowTravel,Canopy.localScale);
+                    var scale=new Vector3(1,1+.032f*slack,Mathf.SmoothStep(.065f,1,Cover));
+                    var tilt=Quaternion.Euler(-1.1f*slack,0,0);
+                    Canopy.localScale=scale;
+                    Canopy.localRotation=tilt;
+                    bow.localPosition=Canopy.localPosition+tilt*Vector3.Scale(bowTravel,scale);
                     bow.localRotation=Quaternion.Euler((1-Cover)*720,0,0);
                 }
 
@@ -554,7 +576,11 @@ namespace Siltline
                 FreightChanged=dt>0 && freightAboard!=pose.Loaded && FreightPose.Landed(before,CargoBlend);
                 if (FreightChanged) freightAboard=pose.Loaded;
                 bool present=CargoBlend>0;
-                if (Cargo.gameObject.activeSelf!=present) Cargo.gameObject.SetActive(present);
+                if (!placed || present!=(before>0))
+                {
+                    var cargo=Cargo.gameObject;
+                    if (cargo.activeSelf!=present) cargo.SetActive(present);
+                }
             }
 
             public void Deploy(Role role,in Motion pose,float dt,float impact,bool placed,Battlefield map)
@@ -564,23 +590,29 @@ namespace Siltline
                 Sunk=impact;
                 if (mast)
                 {
+                    var tilt=mastTilt;
+                    float folded=mastFold;
                     // The aerial follows load transfer. A bank under a parked
                     // chassis is already in the body rotation.
                     var target=Vector2.ClampMagnitude(new Vector2(Pitching-Bed.x,Sway-Bed.y)*3.4f,9);
                     if (!placed) mastTilt=mastRate=Vector2.zero;
                     else if (pose.Dead) mastTilt*=1-collapse;
-                    else for (float time=Mathf.Min(dt,.15f);time>0;time-=1f/90)
+                    else if (!target.Equals(mastTilt) || !mastRate.Equals(Vector2.zero))
                     {
-                        float h=Mathf.Min(time,1f/90);
-                        mastRate+=((target-mastTilt)*242-9*mastRate)*h;
-                        mastTilt+=mastRate*h;
+                        for (float time=Mathf.Min(dt,.15f);time>0;time-=1f/90)
+                        {
+                            float h=Mathf.Min(time,1f/90);
+                            mastRate+=((target-mastTilt)*242-9*mastRate)*h;
+                            mastTilt+=mastRate*h;
+                        }
                     }
                     if (role==Role.Hauler)
                     {
                         float fold=pose.BusDeployed ? 0 : 1;
                         mastFold=placed ? Mathf.MoveTowards(mastFold,fold,dt) : fold;
                     }
-                    mast.localRotation=Quaternion.Euler(mastTilt.x-76*Mathf.SmoothStep(0,1,mastFold),0,mastTilt.y);
+                    if (!placed || folded!=mastFold || !tilt.Equals(mastTilt))
+                        mast.localRotation=Quaternion.Euler(mastTilt.x-76*Mathf.SmoothStep(0,1,mastFold),0,mastTilt.y);
                 }
                 if (!Cab && !Gate && !LeftDoor) return;
                 float previous=Work;
@@ -717,9 +749,17 @@ namespace Siltline
             var rotation=road*Quaternion.Euler(pitch,0,bank);
             height-=rig.Battery!=null ? recoil*.024f : Mathf.Abs(recoil)*.019f;
             height+=Mathf.Abs(shock)*.046f-impact*(rig.Wheels.Length==0 ? .115f : .225f);
-            RunningGear(f,pose,rotation,height,moved || rolling,impact);
+            // A parked chassis can still steer, fire or take a hit. Test the
+            // exact pose we submitted, before Unity normalizes the rotation.
+            bool shifted=moved || height!=f.DisplayPoint.y || !rotation.Equals(rig.ChassisRotation);
             f.DisplayPoint=pose.Position.World(height);
-            f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
+            if (shifted || rolling || rig.Sunk!=impact)
+                RunningGear(f,rotation,impact);
+            if (shifted)
+            {
+                rig.ChassisRotation=rotation;
+                f.Body.SetPositionAndRotation(f.DisplayPoint,rotation);
+            }
             if (rig.LeftRun!=null)
                 rig.RockTracks(road,new Vector3(pitch,bank,height-f.GroundHeight),hit && !pose.Dead);
             footing.Add(game.Map,rig,f.Opacity);
@@ -768,13 +808,14 @@ namespace Siltline
             // Undo the rendered chassis rotation, including suspension and tilt.
             var sight=pose.TurretFacing.World(pose.Aiming ? pose.GunSlope : 0);
             var local=Quaternion.Inverse(chassis)*(sight.y==0 ? sight : sight.normalized);
-            v.Yaw=Mathf.Atan2(-local.x,-local.z)*Mathf.Rad2Deg;
+            float yaw=Mathf.Atan2(-local.x,-local.z)*Mathf.Rad2Deg;
+            if (!f.Placed || v.Yaw!=yaw) v.Turret.localRotation=Quaternion.Euler(0,yaw,0);
+            v.Yaw=yaw;
             float lift=pose.Aiming ? Mathf.Asin(Mathf.Clamp(local.y,-1,1))*Mathf.Rad2Deg :
                 2.2f+1.35f*Mathf.Sin(phase*.71f+f.Phase*9);
             if (mounted) lift=Mathf.Max(-5,lift); // Clear the rear deck at full recoil.
             var gun=v.Spec.Gun;
-            v.Elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*gun.Elevation) : lift;
-            v.Turret.localRotation=Quaternion.Euler(0,v.Yaw,0);
+            float elevation=f.Placed ? Mathf.MoveTowards(v.Elevation,lift,dt*gun.Elevation) : lift;
             float stroke=0;
             int tick=-1;
             if (pose.Firing)
@@ -785,7 +826,9 @@ namespace Siltline
                 stroke=gun.Recoil*Mathf.SmoothStep(0,1,t/.09f)*(1-Mathf.SmoothStep(0,1,(t-.09f)/.91f));
             }
             // The pintle tips up a fraction of a degree without disturbing the next lay.
-            v.Cradle.localRotation=Quaternion.Euler(v.Elevation+(mounted ? stroke*8 : 0),0,0);
+            if (!f.Placed || elevation!=v.Elevation || mounted && stroke!=v.GunStroke)
+                v.Cradle.localRotation=Quaternion.Euler(elevation+(mounted ? stroke*8 : 0),0,0);
+            v.Elevation=elevation;
             v.Recoil(tick,stroke);
         }
 
@@ -965,8 +1008,7 @@ namespace Siltline
                     {
                         float back=(f.LastPrint+spacing*i)/distance;
                         var at=rear-trail*back;
-                        if (!game.Map.Bridge(at))
-                            effects.Print(at,Quaternion.Slerp(heading,previous,back),true,v.Track,v.PrintWidth,trail);
+                        effects.Print(at,Quaternion.Slerp(heading,previous,back),true,v.Track,v.PrintWidth,trail);
                     }
                 }
             }
@@ -1100,13 +1142,12 @@ namespace Siltline
             }
         }
 
-        void RunningGear(Figure f,in Motion pose,Quaternion chassis,float height,bool moved,float impact)
+        void RunningGear(Figure f,Quaternion chassis,float impact)
         {
             var v=f.Vehicle;
-            if (!moved && v.Sunk==impact && height==f.DisplayPoint.y && chassis.Equals(f.Body.rotation)) return;
             if (v.LeftRun!=null) v.TracksDirty=true;
             if (v.Wheels.Length==0) return;
-            var origin=pose.Position.World(height);
+            var origin=f.DisplayPoint;
             var normal=f.GroundTilt*Vector3.up;
             var up=chassis*Vector3.up;
             for (int i=0;i<v.Wheels.Length;i++)

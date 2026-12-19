@@ -104,11 +104,12 @@ namespace Siltline
         internal const float ElbowFlexion=150, KneeFlexion=145;
         static readonly float ElbowCos=Mathf.Cos(ElbowFlexion*Mathf.Deg2Rad);
         static readonly float KneeCos=Mathf.Cos(KneeFlexion*Mathf.Deg2Rad);
+        static float FullReach(float upper,float lower) => upper+lower-.0001f;
 
         internal static float JointReach(float upper,float lower,float distanceSquared,bool leg)
         {
             float folded=upper*upper+lower*lower+2*upper*lower*(leg ? KneeCos : ElbowCos);
-            return Mathf.Min(upper+lower-.0001f,Mathf.Sqrt(Mathf.Max(folded,distanceSquared)));
+            return Mathf.Min(FullReach(upper,lower),Mathf.Sqrt(Mathf.Max(folded,distanceSquared)));
         }
 
         static Vector3 ElbowCentre(Transform[] bones) => (bones[6].position+bones[10].position)*.5f;
@@ -130,20 +131,23 @@ namespace Siltline
         // the actual glove offsets through the blend, including a partial release.
         static void SupportArms(Figure f,Transform[] bones,Vector3 pivot,float weight,bool grounded=true)
         {
+            if (weight<=0) return;
             var prop=bones[^1];
-            var left=Reach.Glove(bones[6],bones[7]);
-            var right=Reach.Glove(bones[10],bones[11]);
+            var left=Palm(bones,5);
+            var right=Palm(bones,9);
             float scale2=f.Stature*f.Stature;
             float leftLoad=f.Upper.Tall==null ? 0 :
                 weight*GripContact((left-prop.TransformPoint(f.Upper.Tall.LeftGrip)).sqrMagnitude/scale2);
             float rightLoad=weight*GripContact((right-prop.position).sqrMagnitude/scale2);
-            var offset=pivot-ElbowCentre(bones);
+            if (leftLoad<=0 && rightLoad<=0) return;
+            var leftElbow=bones[6].position;
+            var rightElbow=bones[10].position;
+            var offset=pivot-(leftElbow+rightElbow)*.5f;
             if (!grounded)
             {
                 // At high slits draw the foregrip back just enough to keep the barrel level.
                 var arm=bones[5].position;
-                var elbow=bones[6].position;
-                float far=JointReach((elbow-arm).magnitude,(left-elbow).magnitude,float.PositiveInfinity,false);
+                float far=FullReach((leftElbow-arm).magnitude,(left-leftElbow).magnitude);
                 var raised=left+offset-arm;
                 float span=Mathf.Sqrt(Mathf.Max(0,far*far-raised.y*raised.y));
                 raised.y=0;
@@ -151,13 +155,14 @@ namespace Siltline
             }
             var direction=offset.normalized;
             float distance=offset.magnitude;
-            float travel=Mathf.Min(Travel(5,left,ref leftLoad),Travel(9,right,ref rightLoad));
+            float travel=Mathf.Min(Travel(5,leftElbow,left,ref leftLoad),Travel(9,rightElbow,right,ref rightLoad));
+            if (leftLoad<=0 && rightLoad<=0) return;
             var shift=direction*travel;
 
             var shoulder=bones[5].localRotation;
             var forearm=bones[6].localRotation;
-            if (!Rest(5,left,leftLoad)) return;
-            if (!Rest(9,right,rightLoad))
+            if (!Rest(5,leftElbow,left,leftLoad)) return;
+            if (!Rest(9,rightElbow,right,rightLoad))
             {
                 // A singular bend on the second side must not leave the first hand behind.
                 bones[5].localRotation=shoulder;
@@ -166,21 +171,21 @@ namespace Siltline
             }
             if (travel>0) prop.position+=shift;
 
-            float Travel(int i,Vector3 grip,ref float load)
+            float Travel(int i,Vector3 elbow,Vector3 grip,ref float load)
             {
                 if (load<=0) return 0;
                 var arm=bones[i].position;
-                var elbow=bones[i+1].position;
                 float upper=(elbow-arm).magnitude,lower=(grip-elbow).magnitude;
                 float near=JointReach(upper,lower,0,false);
-                float far=JointReach(upper,lower,float.PositiveInfinity,false);
+                float far=FullReach(upper,lower);
                 var reach=grip-arm;
+                float squared=reach.sqrMagnitude;
                 // Even a zero-distance solve would move an out-of-range glove.
-                if (reach.sqrMagnitude<near*near || reach.sqrMagnitude>far*far) { load=0; return 0; }
+                if (squared<near*near || squared>far*far) { load=0; return 0; }
                 return Mathf.Min(distance*load,GripTravel(reach,direction,near,far));
             }
 
-            bool Rest(int i,Vector3 grip,float load)
+            bool Rest(int i,Vector3 at,Vector3 grip,float load)
             {
                 if (load<=0) return true;
                 var arm=bones[i];
@@ -189,7 +194,6 @@ namespace Siltline
                 if (!grounded) return FitChain(arm,elbow,grip,goal);
                 var ground=f.Fall.Surface;
                 float radius=.083f*f.Stature;
-                var at=elbow.position;
                 var normal=ground.Normal(at,radius);
                 at.y=ground.Floor(at);
                 float pad=Vector3.Dot(at,normal)+radius;

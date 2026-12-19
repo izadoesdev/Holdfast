@@ -75,9 +75,10 @@ namespace Siltline
         void AdvanceStride(Figure f,in Motion pose,float dt)
         {
             ref var beat=ref f.Action;
-            bool seen=f.Placed && beat.Frame==Time.frameCount-1 && f.RejoinOffset==Vector2.zero &&
+            int frame=Time.frameCount;
+            bool seen=f.Placed && beat.Frame==frame-1 && f.RejoinOffset==Vector2.zero &&
                 f.Opacity>.5f && (pose.Position-f.Point).sqrMagnitude<1.44f;
-            beat.Frame=Time.frameCount;
+            beat.Frame=frame;
             beat.Pending=Beat.None;
             beat.Building=pose.BuildingWork;
             if (seen && dt>0 && Foley is { Breathing:true } && groundBlend>0 && f.MotionDetail.Effort>.08f &&
@@ -91,16 +92,18 @@ namespace Siltline
             string take=f.ClipName;
             if (!seen || take!="Dig" || pose.Pose!=Duty.Working || contactBlend<=0) beat.Soil=false;
             float from=beat.Depth;
-            beat.Depth=LevelTake(take) ? f.Depth : Depth(take);
+            bool level=LevelTake(take);
+            beat.Depth=level ? f.Depth : Depth(take);
             bool moving=f.Speed>.1f && GaitSpeed(take)>0;
             bool work=(f.Helping || pose.Pose==Duty.Working) && TaskPose(take);
             bool listen=seen && dt>0 && !f.Hit.Fallen && f.Hit.Contact<=0 &&
-                (moving || contactBlend>0 && (work || LevelTake(take) || take is "Dive" or "Vault"));
+                (moving || contactBlend>0 && (work || level || take is "Dive" or "Vault"));
             float before=listen ? f.Clip.normalizedTime : 0;
             f.Blend.Advance(f,dt);
-            beat.AudibleStride=listen && moving && f.Clip.weight>=.5f && f.Flat<=.15f;
-            if (!listen || f.Clip.weight<.5f) return;
-            if (LevelTake(take))
+            bool audible=listen && f.Clip.weight>=.5f;
+            beat.AudibleStride=audible && moving && f.Flat<=.15f;
+            if (!audible) return;
+            if (level)
             {
                 // A reversed take is still scrubbed through depth. Release on
                 // the way up is silent; don't invent a second landing.
@@ -216,7 +219,7 @@ namespace Siltline
             if (f.Contact.Detail<=0 || (beat&(Beat.Left|Beat.Right))!=0 || !f.Upper.Valid) return;
             var bones=f.Upper.Bones;
             var surface=f.Fall.Surface;
-            var at=Reach.Glove(bones[10],bones[11]);
+            Vector3 at;
             var tone=FoleyTone.Cloth;
             float volume=.52f;
             switch (beat)
@@ -226,7 +229,7 @@ namespace Siltline
                     at=bones[7].position;
                     if (at.y-surface.Floor(at)>.18f*f.Stature) return;
                     if (f.LastRoom<0 && land.Snow!=null)
-                        DragSnow(f,at,f.Upper.Bones[1].position);
+                        DragSnow(f,at,bones[1].position);
                     volume=f.ClipName=="Dive" ? .94f : .48f;
                     break;
                 case Beat.Knee:
@@ -240,7 +243,8 @@ namespace Siltline
                 case Beat.Dig:
                 case Beat.Cast:
                     if (f.LastRoom>=0 || !f.Upper.Spade) return;
-                    at=f.Upper.Spade.position-f.Upper.Spade.up*(.724f*f.Stature);
+                    f.Upper.Spade.GetPositionAndRotation(out var spade,out var shovelTurn);
+                    at=spade-shovelTurn*Vector3.up*(.724f*f.Stature);
                     float floor=surface.Floor(at);
                     if (beat==Beat.Cast)
                     {
@@ -255,12 +259,20 @@ namespace Siltline
                     volume=.87f;
                     break;
                 case Beat.Knock:
-                    if (f.Upper.Mallet) at=f.Upper.Mallet.position+f.Upper.Mallet.up*(.278f*f.Stature);
+                    if (f.Upper.Mallet)
+                    {
+                        f.Upper.Mallet.GetPositionAndRotation(out var mallet,out var turn);
+                        at=mallet+turn*Vector3.up*(.278f*f.Stature);
+                    }
+                    else at=Palm(bones,9);
                     tone=FoleyTone.Knock;
                     volume=.79f;
                     break;
-                case Beat.Handle: volume=.65f; break;
-                case Beat.Press: volume=.37f; break;
+                default:
+                    at=Palm(bones,9);
+                    if (beat==Beat.Handle) volume=.65f;
+                    else if (beat==Beat.Press) volume=.37f;
+                    break;
             }
             if (f.Action.Building && f.LastRoom<0 && beat is Beat.Knock or Beat.Handle)
                 effects.CraftDust(at,beat==Beat.Knock ? FieldEffects.Sawdust : FieldEffects.Silt,
@@ -270,8 +282,7 @@ namespace Siltline
 
         internal static FoleyTone Tread(Battlefield map,Vector2 point,bool onStructure)
         {
-            if (onStructure || map.Bridge(point) || map.CutWeight(point)>1.09f) return FoleyTone.Boards;
-            if (map.Shore(point)<1.38f) return FoleyTone.Bank;
+            if (onStructure || map.CutWeight(point)>Battlefield.TrenchBank) return FoleyTone.Boards;
             return map.OnRoad(point) ? FoleyTone.Grit : map.Layout.Winter ? FoleyTone.Snow : FoleyTone.Turf;
         }
 
@@ -394,7 +405,7 @@ namespace Siltline
             if (along==Vector2.zero || InRiver(floor)) return;
             var outward=Vector2.Perpendicular(along)*((metre&1)==0 ? 1 : -1);
             var bank=floor.Ground()+outward*(Blueprint.Of(Works.Trench).Radius*.88f);
-            if (!map.Size.Inside(bank) || map.Bridge(bank)) return;
+            if (!map.Size.Inside(bank)) return;
             var rim=GroundPoint(map,bank);
             if (InRiver(rim)) return;
             uint previous=SiteSeed(floor,tick);
@@ -436,7 +447,7 @@ namespace Siltline
             {
                 var dir=Turn(turn+i*(2*Mathf.PI/count));
                 var spot=at.Ground()+dir*(radius*(.68f+.19f*Noise()));
-                if (!map.Size.Inside(spot) || map.Bridge(spot)) continue;
+                if (!map.Size.Inside(spot)) continue;
                 var foot=GroundPoint(map,spot);
                 if (InRiver(foot)) continue;
                 tint.a=complete ? .43f : .29f;
