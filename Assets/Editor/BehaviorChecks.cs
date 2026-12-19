@@ -2886,8 +2886,12 @@ namespace Siltline.Editor
             game.Impact(low,guard,null,false);
             Check(guard.Injuries==0 && guard.DiveUntil==0,model+" failed to stop a low exterior burst");
             var exposed=new Shot(muzzle,outside,1,0,false,true,Weapon.Cannon,Strike.Ground,blastRound:true);
+            int peek=1;
+            do guard.Cover(peek++); while (!guard.Exposed && peek<=100);
+            Check(guard.Exposed && !guard.Ducked,model+" lookout never rose after the first burst");
             game.Impact(exposed,guard,null,false);
-            Check(guard.Injuries==1,model+" opening shielded its exposed guard");
+            Check(guard.Injuries==1,$"{model} opening shielded its exposed guard at {guard.Post}, "+
+                $"stance {guard.Stance}, strain {guard.Strain}, injury {guard.Injuries}, holes {house.FractureCount}");
         }
 
         static void GrenadeCover(Vale flat)

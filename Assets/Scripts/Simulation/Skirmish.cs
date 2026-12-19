@@ -171,7 +171,8 @@ namespace Siltline
                 }
                 else if (rules.Mode==BattleMode.Breakthrough)
                 {
-                    var muster=towns[1].Center+new Vector2(-105,-45);
+                    // Muster just outside the approach so both sections can clear the gate in the short mission.
+                    var muster=towns[1].Center+new Vector2(-72,-32);
                     DeployOpening(Role.Line,f==Company ? muster : EastGate.Center+new Vector2(60,68));
                     DeployOpening(Role.Line,f==Company ? muster : towns[1].Center+new Vector2(95,45));
                     DeployOpening(Role.Hauler,f==Company ? muster : null);

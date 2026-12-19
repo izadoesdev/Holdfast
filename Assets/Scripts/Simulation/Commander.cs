@@ -1267,7 +1267,9 @@ namespace Siltline
             bool townMatch=towns.Count>0;
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             int required=0;
-            for (int i=0;i<towns.Count;i++) required+=PostsNeeded(i);
+            // A second guard already committed at a home flag is not a spare for the front.
+            for (int i=0;i<towns.Count;i++)
+                required+=Mathf.Max(PostsNeeded(i),Mathf.Min(Town.FrontBlocks,townPosts[i]));
             if (canOrder)
             {
                 // Once a launcher has deployed, back it with armour. Repeatedly
