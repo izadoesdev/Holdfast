@@ -2497,8 +2497,9 @@ namespace Siltline
             const float reach=4;
             // A near miss still affects the contact. Count it only once, even
             // when the contact also falls inside the impact area.
-            bool reached=hit || wall==null && shot.ImpactNormal==default;
-            if (!reached && enemy.AtPost && enemy.Building==wall)
+            // A round aimed at masonry can suppress bystanders without a designated victim.
+            bool reached=enemy!=null && (hit || wall==null && shot.ImpactNormal==default);
+            if (!reached && enemy is { AtPost:true } && enemy.Building==wall)
             {
                 var offset=DirectPoint(enemy)-impact;
                 reached=offset.sqrMagnitude<reach*reach && Mathf.Abs(offset.y)<FloorTolerance;
@@ -2508,7 +2509,7 @@ namespace Siltline
             if (direct) enemy.Suppress(from,suppressing ? .42f : hit ? .8f : .46f,Ticks);
             if (shot.Strike==Strike.Pass)
             {
-                if (!felt) enemy.Suppress(from,pressure*.5f,Ticks);
+                if (!felt) enemy?.Suppress(from,pressure*.5f,Ticks);
                 return;
             }
             var (first,stop,width)=SectorRows(at,reach);

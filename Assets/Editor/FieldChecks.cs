@@ -2270,7 +2270,11 @@ namespace Siltline.Editor
                 Array.TrueForAll(guests.People,p=>p.Building==null),"Hold left an active door challenge");
             Require(game.Garrison(group,house),"could not reissue entry after Hold");
             for (int i=0;i<300 && !group.Entry.Active;i++) game.Tick();
-            Require(group.Entry.Active,"reissued entry did not reach the door");
+            if (!group.Entry.Active)
+                Require(false,$"reissued entry at {house.Door}: side {house.Side}, inside {house.Inside}, "+
+                    $"contested {house.Contested}, integrity {house.Integrity}, order {group.Issued}/{guests.LastOrder}, "+
+                    $"hold {group.Holding}, target {group.Target}, guests "+
+                    string.Join(", ",guests.People.Select(p=>$"{p.Duty} {p.Health} at {p.Position}, post {p.Post}")));
             house.Integrity=0;
             for (int i=0;i<120;i++) game.Tick();
             Require(!house.Contested && house.Inside==0 && !group.Entry.Active && group.Target<0 &&
