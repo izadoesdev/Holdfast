@@ -12,6 +12,20 @@
 
 **How to read this report.** Gemini's judgments below concern local revision `231065c6`. They are design opinions and source-based predictions. I checked the priority findings against the implementation, corrected overstatements and added the measured results separately. The simulation and test revisions are identified with each set of results. Each case distinguishes a rule inferred from source from an assertion found in a test. An assertion can cover only part of a case. A proposed change is a recommendation. No playthrough covers every combination of casualties, terrain, orders and timing.
 
+## What changed since the review
+
+The numbered cases preserve Gemini's original review. These results describe the later local build `a41be50b`. Its simulation matches `fe44414e`, where the commander and service checks ran.
+
+| Situation | What the player can expect | What we checked |
+|---|---|---|
+| A squad moves to get a better angle (XST-007) | Move, Stop and Garrison keep its priority target. **Shift+P** returns it to Fire at Will. | In the Mac player, Stop kept the priority order and Fire at Will restored the launcher's own reported target. |
+| A force retries a failed assault (XST-010) | The commander can bring reserves without losing a planned flank or feint. | [RetryWithReserves](../Assets/Editor/DecisionChecks.cs#L3206) checked the plan against the orders. One retry sent four squads on a feint and left two guards at home. |
+| A squad or vehicle needs help (XST-011) | The commander uses nearby reported services before calling the unit back. A confirmed loss can be replaced even when nobody can retrieve the body. | [LocalRecovery](../Assets/Editor/DecisionChecks.cs#L2857) removed each of three providers and checked the return order. An IFV beside a loaded truck stayed through its final repair and resumed support on the next healthy report. |
+| Friendly mortar fire crosses a march (XST-012) | A correction can bring a previously safe route under fire. The commander stops the advance until the ceasefire reaches the command post. | [ConquestSupport](../Assets/Editor/DecisionChecks.cs#L598) moved the reported aim onto the route, then withheld and delivered the ceasefire. Shells already in flight can still land. |
+| Two squads defend Salt Market | A squad standing at the Grand Bazaar post can now count toward its own block. | Before the street boundary moved, four of six members counted toward Merchants' Row alongside the other squad. After the boundary change, the AI held and staffed every town within the original 900 seconds. |
+
+**What stayed consistent.** In the `01d80fda` contact drill, all 16 target-choice results matched `f45f0603`. At 50 m, a visible attacker drew the next shot in 20 of 20 trials. A silent newcomer drew none. All 42 Hold Fire trials stayed silent. Six of 168 contacts changed, all at 5 m and only in rounds fired. The largest change was the marksman pair, from 22 to 34 rounds in five seconds in both facing directions. These drills measure decisions and ammunition use. The earlier win rates below still belong to their original builds.
+
 ## Find a situation
 
 - [Range, retaliation and counters](#does-a-rifleman-switch-to-the-shooter) · [Who actually fires at each distance](#who-actually-fires) · [Rifle accuracy, surprise, cover and the interrupted assault](#what-actually-happened-in-the-tests) · [Survival across 240 engagements](#which-teams-survive-contact)
@@ -495,7 +509,7 @@ Gemini's highest priorities were the mismatch between planning distances and wea
 | Medium | A moving soldier stops, fires early and starts walking again. | The minimum interval for a moving rifleman is three steady ticks. Target acquisition, readiness and weapon cooldown can delay that shot. |
 | Medium | A player can issue orders that a bot never uses. | The player has more direct actions. Automatic reactions and generic bot orders can still produce some similar outcomes. |
 | Medium | The same AI looks different in Holdout, Breakthrough and Conquest. | Different mode branches call different planning routines. Their relative success needs its own matchup tests. |
-| Lower | A depleted squad cannot replace a lost specialist. | Recovered remains and a confirming report both matter. A delayed recovery may keep a slot empty for the rest of a match. |
+| Lower | A depleted squad cannot replace a lost specialist. | A report confirming the loss now opens the slot. Check [service and recruitment conditions](../MANUAL.md#medbays-and-replacements) if the squad stays depleted. |
 | Lower | Economy timing feels similar on different difficulties. | Review and reaction delays change, while economy decisions retain a shared cadence. Purchases also depend on stock, reports and losses. |
 
 ## Strengths worth keeping
@@ -540,7 +554,7 @@ The [player requests](../Assets/Scripts/BattleOrder.cs#L9-L16) include actions w
 
 ### C-08 · Replacement after a loss
 
-[Vacancy](../Assets/Scripts/Simulation/Replacements.cs#L116-L133) needs a recovered casualty and a matching report. Returning the survivors to a well-supplied base cannot replace a missing soldier by itself. A lost specialist may therefore leave a squad unable to perform its original job. Show the precise missing condition and verify that recovery and a fresh report restore eligibility.
+The old rule could keep a specialist slot empty for an entire match. [Vacancy](../Assets/Scripts/Simulation/Replacements.cs#L141) now checks that the death report identifies the same soldier. The survivors need six quiet seconds per recruit near a [replacement provider](../MANUAL.md#medbays-and-replacements), personnel, supplies and a clear way in. Work, movement, combat or casualty care can delay recruitment.
 
 ## Commander decisions
 
@@ -2708,7 +2722,7 @@ Test cited (`BehaviorChecks.Triage`, `BehaviorChecks.Volunteers`, `BehaviorCheck
 
 ## Interacting rules
 
-These are predictions about interactions. They need a run that exercises both systems together. The word “test” below identifies a related fixture, which may cover only one side of the interaction.
+These are predictions from the original review. See [what changed since the review](#what-changed-since-the-review) for later observations and fixes. The word “test” below identifies a related fixture, which may cover only one side of the interaction.
 
 #### XST-001 · Pressure at a window and time to regain aim
 
@@ -2964,7 +2978,7 @@ These are Gemini's proposed observations for a playtest. Each includes a way to 
 | A flanking squad comes under fire before it turns. | Compare the waypoint to the report the commander had at planning time. Record actual sight, cover and the chosen support position. |
 | A team walks under covering fire even though it can see a distant opponent. | Record the alarm timer separately from the overwatch assignment. A soldier can see farther than the distance used by the local alarm. |
 | A grenade appears to arrive after its thrower goes down. | Compare the thrower's state, the visible windup, the live round and its impact. Check each side's view to avoid revealing a hidden casualty. |
-| A squad remains depleted at base. | Check the recovery flag, report age, personnel, supplies, vacant slot, muster time and a usable entry point in that order. |
+| A squad remains depleted at base. | Check the reported casualty's identity, staff and supply costs, nearby services, time out of combat, vacancy and entry point. |
 | Different modes make the same bot look more or less capable. | Compare orders after matching reports. Distinguish capability, available time, transport access and support already in progress. |
 
 ### Limits of the wave counter
