@@ -180,6 +180,25 @@ namespace Siltline
         public bool ZoomOnFocus;
         public void Frame(Vector2 at) => Glide(at,Opening);
 
+        internal void FrameSelection(System.Collections.Generic.List<Group> groups)
+        {
+            // Fit the reported positions along the current screen axes, including at a rotated bearing.
+            var right=Right;
+            var north=North;
+            var min=Vector2.positiveInfinity;
+            var max=Vector2.negativeInfinity;
+            foreach (var g in groups)
+            {
+                var point=new Vector2(Vector2.Dot(g.Position,right),Vector2.Dot(g.Position,north));
+                min=Vector2.Min(min,point);
+                max=Vector2.Max(max,point);
+            }
+            var center=(min+max)*.5f;
+            var size=max-min;
+            float span=Mathf.Max((size.x+16)/Aspect(),size.y+16);
+            Glide(right*center.x+north*center.y,Mathf.Max(Opening,span*1.4f));
+        }
+
         public void Overview()
         {
             StopMotion();

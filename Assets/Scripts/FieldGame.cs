@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -45,6 +46,10 @@ namespace Siltline
         public FieldCamera Rig { get; private set; }
         public readonly List<Group> Selection = new List<Group>();
         int selectionRevision;
+        readonly List<Group>[] controlGroups=new List<Group>[9];
+        readonly List<Group> recalled=new();
+        int groupSide, lastGroup=-1;
+        float lastGroupAt;
         public readonly Dictionary<int,Sighting> Picture = new Dictionary<int,Sighting>();
         public Tool Mode { get; private set; }
         // Local menus can cover a running battle. Its result replaces the whole stack.
@@ -382,6 +387,7 @@ namespace Siltline
                 ambience.Ear.ClearField();
                 Game=null;
                 Selection.Clear();
+                ClearControlGroups();
                 Picture.Clear();
                 hoveredSite=null;
                 Hovered=null;
@@ -651,6 +657,7 @@ namespace Siltline
             hud?.CancelTruckDrag();
             pressedUnit = -1;
             lastClicked = null;
+            lastGroup=-1;
         }
 
         void SetLive(bool live)
@@ -989,6 +996,7 @@ namespace Siltline
             if (!acceptInput || keyboard==null || CommandHeld) plainTab=false;
             bool wasModal = Modal;
             SetLive(acceptInput && !wasModal);
+            if (groupSide!=Game.Viewer) ClearControlGroups();
             NoteFrame(!acceptInput);
             if (keyboard!=null && keyboard.f8Key.wasPressedThisFrame) Diagnostics.Mark();
             steering = false;
@@ -1102,6 +1110,7 @@ namespace Siltline
             var inspection=(SelectedPerson,Following);
             bool pauseRequested=false;
             if (readKeys) KeyboardOrders(keyboard,drawers,ref pauseRequested);
+            else if (Live && keyboard!=null && !InAir && CommandHeld) NumberKeys(keyboard,bind:true);
             Settle();
             ValidateOrderTool();
             if (!InAir && !Modal && First!=null && Game.Map.Cuts.Count!=0 && !OverHud &&
@@ -1593,13 +1602,7 @@ namespace Siltline
                 NotifyPlacementSnap(true);
             }
             else if (drawers.Recruit) Act(Action.Recruit);
-            // Number keys belong to the visible order cards, then to the roster.
-            for (int i = 0; i < 9; ++i)
-            {
-                if (!k[Key.Digit1 + i].wasPressedThisFrame) continue;
-                if (hud.Keys) hud.Press(i);
-                else SelectNumber(i);
-            }
+            NumberKeys(k,bind:false);
             ClockKeys(k,ref pauseRequested);
             if (k.nKey.wasPressedThisFrame && !k.altKey.isPressed && CanVisit)
             {
@@ -3086,9 +3089,8 @@ namespace Siltline
                     break;
                 case Action.Frame:
                     BeginNavigation();
-                    Vector2 center = Vector2.zero;
-                    foreach (var g in Selection) center += g.Position;
-                    Rig.Frame(Selection.Count > 0 ? center/Selection.Count : Game.Own.Sites[0].Position);
+                    if (Selection.Count>1) Rig.FrameSelection(Selection);
+                    else Rig.Frame(First?.Position ?? Game.Own.Sites[0].Position);
                     break;
                 case Action.Restart: if (!Lan.Active) Push(Panel.Confirm); break;
                 case Action.Confirm:
@@ -3147,9 +3149,87 @@ namespace Siltline
             Notify($"{found.Call} / {found.Reports[member].Name} / {Mathf.Sqrt(farthest):0} m from squad");
         }
 
+        void ClearControlGroups()
+        {
+            groupSide=Game?.Viewer ?? 0;
+            System.Array.Clear(controlGroups,0,controlGroups.Length);
+            recalled.Clear();
+            lastGroup=-1;
+        }
+
+        void NumberKeys(Keyboard k,bool bind)
+        {
+            if (hud.SupplyOpen || k.altKey.isPressed) return;
+            for (int i=0;i<9;++i)
+            {
+                if (!k[Key.Digit1+i].wasPressedThisFrame) continue;
+                if (bind || hud.Keys) lastGroup=-1;
+                if (bind) BindGroup(i,k.shiftKey.isPressed);
+                else if (hud.Keys) hud.Press(i);
+                else SelectNumber(i);
+            }
+        }
+
+        // Incapacitated squads can recover, and boarding can precede the carrier report.
+        static bool LeftField(Group g) => g.Safe || g.LostAt>=0;
+
+        void BindGroup(int slot,bool append)
+        {
+            var members=controlGroups[slot] ??= new List<Group>();
+            if (append) members.RemoveAll(LeftField);
+            else members.Clear();
+            foreach (var g in Selection)
+                if (!LeftField(g) && g.Party<0 && Game.CanOrder(g.Riding ?? g) && !members.Contains(g)) members.Add(g);
+            string label=$"Group {slot+1}";
+            if (members.Count==0)
+            {
+                controlGroups[slot]=null;
+                Notify(append ? $"{label} empty" : $"{label} cleared");
+            }
+            else
+            {
+                Notify(members.Count==1 ? $"{label} · {members[0].Call}" : $"{label} · {members.Count} units");
+                SelectSound();
+            }
+        }
+
+        bool RecallGroup(int slot,bool twice)
+        {
+            var members=controlGroups[slot];
+            // A lost group must not silently redirect the next order to the numbered squad.
+            if (members==null) return false;
+            members.RemoveAll(LeftField);
+            recalled.Clear();
+            foreach (var g in members)
+            {
+                // Passengers share one target until they dismount. Keep their original bindings.
+                var target=g.Riding ?? g;
+                if (Game.CanOrder(target) && !recalled.Contains(target)) recalled.Add(target);
+            }
+            if (recalled.Count==0)
+            {
+                Notify($"Group {slot+1} · No units ready");
+                return true;
+            }
+            if (twice && Selection.SequenceEqual(recalled)) Act(Action.Frame);
+            else
+            {
+                BeginSelection(false);
+                Selection.AddRange(recalled);
+                Training.Picked(First);
+                SelectSound();
+                lastGroup=slot;
+                lastGroupAt=Time.unscaledTime;
+            }
+            Debug.Assert(!Following && Selection.SequenceEqual(recalled));
+            return true;
+        }
+
         void SelectNumber(int slot)
         {
+            bool twice=lastGroup==slot && Time.unscaledTime-lastGroupAt<Prefs.DoubleClick.Value*.001f;
             Cancel();
+            if (RecallGroup(slot,twice)) return;
             string key=(slot+1).ToString();
             foreach (var g in Game.OwnGroups)
             {
@@ -3177,7 +3257,7 @@ namespace Siltline
             if (revision!=selectionRevision) ValidateOrderTool();
         }
 
-        void Choose(Group g, bool additive, bool inspect=false)
+        void BeginSelection(bool additive)
         {
             ++selectionRevision;
             if (Aiming) ReleasePointer();
@@ -3185,6 +3265,11 @@ namespace Siltline
             if (following) BeginNavigation(keepMap:true);
             SelectedPerson = -1;
             if (!additive) Selection.Clear();
+        }
+
+        void Choose(Group g, bool additive, bool inspect=false)
+        {
+            BeginSelection(additive);
             if (g == null || g.ReportedAt < 0 || g.Safe || g.Archived(Game.Ticks)) return;
             if (!Selection.Remove(g)) Selection.Add(g);
             if (!additive && !inspect) Training.Picked(g);

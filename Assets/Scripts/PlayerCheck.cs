@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Unity.Collections;
 using System.Runtime.InteropServices;
+using Key=UnityEngine.InputSystem.Key;
 using Profiler=UnityEngine.Profiling.Profiler;
 using Unity.Profiling;
 using UnityEngine.Experimental.Rendering;
@@ -2453,6 +2454,30 @@ namespace Siltline
                 Require(!field.Rig.Covered && lens.cullingMask!=0 ? null : "Closing the district hid the field camera");
                 yield return Sample("Market",game.Count);
                 Save(lens,target,"FullHUD");
+                var line=field.First;
+                var other=game.OwnGroups.Where(g=>g!=line && game.CanOrder(g))
+                    .OrderByDescending(g=>(g.Position-line.Position).sqrMagnitude).First();
+                var orders=(line.Issued,other.Issued);
+                var original=(field.Rig.Focus,field.Rig.Span);
+                yield return PressKey(Key.LeftCtrl,Key.Digit9);
+                field.Act(Action.Group,other.Id);
+                yield return PressKey(Key.LeftMeta,Key.LeftShift,Key.Digit9);
+                yield return PressKey(Key.Digit9);
+                Require(field.Selection.SequenceEqual(new[]{line,other}) ? null : "Saved group lost its original or appended squad");
+                yield return PressKey(Key.Digit9);
+                for (int i=0;i<30 && field.Rig.Gliding;i++) field.Rig.Steer(.05f,default);
+                yield return null;
+                foreach (var g in new[]{line,other})
+                {
+                    var screen=lens.WorldToViewportPoint(g.Position.World(game.Map.Elevation(g.Position)));
+                    Require(screen.z>0 && screen.x>0 && screen.x<1 && screen.y>0 && screen.y<1 ?
+                        null : $"Double-tap left {g.Call} out of view at {screen}");
+                }
+                Require(orders==(line.Issued,other.Issued) ? null : "Group shortcuts issued orders");
+                Save(lens,target,"ControlGroup");
+                field.Act(Action.Group,line.Id);
+                field.Rig.Frame(original.Focus,original.Span);
+                yield return null;
                 yield return CompactRoster(field,hud,lens,target);
             }
         }

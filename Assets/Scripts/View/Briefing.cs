@@ -1350,6 +1350,7 @@ namespace Siltline
                 ("Num+ / Num-","Zoom with the keypad"),
                 ("Q / E","Rotate the view"),
                 ("Home / O","Your base / cycle rival bases"),
+                ("F / I","Return to squad / follow a soldier"),
                 ("Backtick","Show the whole district"),
             }),
             ("Map, radio and Reaper Drone",new[] {
@@ -1373,9 +1374,10 @@ namespace Siltline
                 ("Shift+Click","Toggle a unit"),
                 ("Shift+Drag","Add units in a box"),
                 ("Double-click","Same role in view"),
-                ("1-9","Select unit if no card numbers"),
+                ("Ctrl+1-9","Save or clear group · Cmd on Mac"),
+                ("Shift+Ctrl+1-9","Add selected units to group"),
+                ("1-9","Recall group / unit · twice to frame"),
                 ("Tab","Select mobile units free of duties"),
-                ("F / I","Return to squad / follow a soldier"),
                 ("J / C","Locate stray / regroup infantry"),
             }),
             ("Give orders",new[] {
