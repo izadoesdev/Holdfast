@@ -219,8 +219,77 @@ namespace Siltline.Editor
             return map.Layout.Name+":"+summary+Yards(game);
         }
 
+        static void HomeTerritory()
+        {
+            const int width=220,height=100,row=50,home=46,near=home+64,far=home+146;
+            var cost=new byte[width*height];
+            Array.Fill(cost,(byte)5);
+            Array.Fill(cost,(byte)3,row*width,width);
+            var field=new ControlHistory(width,height);
+            Vector2 Point(int x,int offset=0) => new((x+.5f)*ControlHistory.Cell,(row+offset+.5f)*ControlHistory.Cell);
+            int Cell(int x,int offset=0) => (row+offset)*width+x;
+            int Area()
+            {
+                int held=0;
+                foreach (var s in field.Strength) if (s.own>=ControlHistory.BorderLevel) ++held;
+                return held;
+            }
+            int Gaps()
+            {
+                int gaps=0;
+                // The two reports must meet across a strip 40 m off the road.
+                for (int x=home;x<=near;x++)
+                    if (field.At(Cell(x,10)).own<ControlHistory.BorderLevel) ++gaps;
+                return gaps;
+            }
+            void Survey(float reach,byte[] help=null,bool patrol=false,bool raid=false)
+            {
+                field.Seeds.Clear();
+                field.Presence(cost,Point(home),reach,true);
+                if (patrol)
+                {
+                    field.Presence(cost,Point(near),Skirmish.PresenceReach,true,help);
+                    field.Presence(cost,Point(far),Skirmish.PresenceReach,true,help);
+                }
+                if (raid) field.Presence(cost,Point(near,15),Skirmish.PresenceReach,false);
+                field.Survey(cost,ref field.Seeds);
+            }
+
+            float old=Skirmish.BaseReach(new Site{Type=Works.ForwardBase,MainYard=true});
+            Survey(old);
+            int before=Area();
+            Survey(old,patrol:true);
+            int gap=Gaps();
+            field.ResetDistrict();
+            var support=field.YardSupport(cost,Point(home));
+            Survey(ControlHistory.YardReach);
+            int after=Area();
+            Require(after>2*before && gap>0,"yard footprint did not grow beyond construction reach");
+            Survey(ControlHistory.YardReach,patrol:true);
+            Require(Gaps()>0,"a larger yard alone swallowed the road patrol");
+            Survey(ControlHistory.YardReach,support,patrol:true);
+            int flank=Cell(near,15);
+            byte Zone()
+            {
+                var (own,foe)=field.At(flank);
+                return FieldHud.Zone(own,foe);
+            }
+            Require(Gaps()==0 && Zone()==1 && field.At(Cell(far,15)).own<ControlHistory.BorderLevel &&
+                field.At(Cell(far)).own>=ControlHistory.BorderLevel,"home road did not join or a distant patrol borrowed its reach");
+            Survey(ControlHistory.YardReach,support,patrol:true,raid:true);
+            Require(Zone()==3,"the linked patrol hid a live contest");
+            Survey(0,patrol:true,raid:true);
+            Require(Zone()==2,"losing the yard left its bonus on the flank");
+            Survey(ControlHistory.YardReach);
+            Require(Zone()==2,"old patrol ground recaptured the flank without a live report");
+            Survey(ControlHistory.YardReach,support,patrol:true);
+            Require(Zone()==1,"a returning patrol failed to recover the flank");
+            Debug.Log($"Yard control: {before} to {after} cells, {gap} missing cells beside the road to zero");
+        }
+
         static void Territory()
         {
+            HomeTerritory();
             Require(FieldHud.ControlFade(62,0,1)==0 && FieldHud.ControlFade(120,0,1)==0,
                 "control covered the field as soon as unit counters appeared");
             float first=FieldHud.ControlFade(300,0,1f/60);

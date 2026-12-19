@@ -18,9 +18,11 @@ namespace Siltline
         readonly int across, down, runs;
         readonly bool[] dirty, refresh, touched;
         readonly bool[] dirtyRows, refreshRows;
-        readonly (byte own,byte foe)[] sources, forward;
+        // Carry the yard's full range through both sweeps. Only map colours and
+        // saved claims saturate at 255.
+        readonly (ushort own,ushort foe)[] sources, forward;
         readonly (byte own,byte foe)[] claims;
-        internal readonly (byte own,byte foe)[] Strength;
+        internal readonly (ushort own,ushort foe)[] Strength;
         List<(int cell,int strength)> previous=new(256);
 
         internal ControlHistory(int width,int height,ControlHistory sharedField=null)
@@ -34,9 +36,9 @@ namespace Siltline
             refreshRows=new bool[height];
             // Both histories can leave pixels to replace on a switch. Share only coverage.
             touched=sharedField?.touched??new bool[dirty.Length];
-            sources=new (byte,byte)[width*height];
-            forward=new (byte,byte)[sources.Length];
-            Strength=new (byte,byte)[sources.Length];
+            sources=new (ushort,ushort)[width*height];
+            forward=new (ushort,ushort)[sources.Length];
+            Strength=new (ushort,ushort)[sources.Length];
             claims=new (byte,byte)[sources.Length];
         }
 
@@ -50,12 +52,13 @@ namespace Siltline
         internal (byte own,byte foe) At(int cell)
         {
             var live=Strength[cell];
-            return live.own>=BorderLevel && live.foe>=BorderLevel ? live : claims[cell];
+            return live.own>=BorderLevel && live.foe>=BorderLevel ? (Limit(live.own),Limit(live.foe)) : claims[cell];
         }
 
         internal void ResetDistrict()
         {
             System.Array.Clear(claims,0,claims.Length);
+            ClaimHash=0;
             System.Array.Clear(touched,0,touched.Length);
             System.Array.Clear(refresh,0,refresh.Length);
             System.Array.Clear(refreshRows,0,refreshRows.Length);
@@ -63,6 +66,7 @@ namespace Siltline
             System.Array.Clear(Strength,0,Strength.Length);
             foreach (var (cell,_) in previous) sources[cell]=default;
             previous.Clear();
+            Seeds.Clear();
         }
 
         void Mark(int cell,bool[] pending,bool[] rows)
@@ -95,8 +99,8 @@ namespace Siltline
             foreach (var (cell,strength) in seeds)
             {
                 ref var s=ref sources[cell];
-                if (strength>0) s.own=(byte)Mathf.Max(s.own,strength);
-                else s.foe=(byte)Mathf.Max(s.foe,-strength);
+                if (strength>0) s.own=(ushort)Mathf.Max(s.own,strength);
+                else s.foe=(ushort)Mathf.Max(s.foe,-strength);
             }
             (seeds,previous)=(previous,seeds);
             ++Revision;
@@ -105,7 +109,7 @@ namespace Siltline
             return true;
         }
 
-        void Spread(int direction,byte[] cost,(byte own,byte foe)[] input,(byte own,byte foe)[] output)
+        void Spread(int direction,byte[] cost,(ushort own,ushort foe)[] input,(ushort own,ushort foe)[] output)
         {
             int rowStep=direction*across;
             for (int y=direction>0?0:down-1;(uint)y<down;y+=direction)
@@ -137,7 +141,7 @@ namespace Siltline
                             r=Mathf.Max(Mathf.Max(r,b.own),Mathf.Max(c.own,d.own)-extra);
                             g=Mathf.Max(Mathf.Max(g,b.foe),Mathf.Max(c.foe,d.foe)-extra);
                         }
-                        var next=((byte)Mathf.Max(input[i].own,r-step),(byte)Mathf.Max(input[i].foe,g-step));
+                        var next=((ushort)Mathf.Max(input[i].own,r-step),(ushort)Mathf.Max(input[i].foe,g-step));
                         if (next==output[i]) continue;
                         output[i]=next;
                         if (direction<0)
@@ -165,15 +169,17 @@ namespace Siltline
             }
         }
 
+        static byte Limit(int strength) => (byte)Mathf.Min(byte.MaxValue,strength);
+
         // Only a live overlap is contested. Keep the last uncontested field,
         // including its sub-cell edge, but never feed it back into Spread.
-        internal static (byte own,byte foe) HoldGround(ref (byte own,byte foe) claim,byte own,byte foe)
+        internal static (byte own,byte foe) HoldGround(ref (byte own,byte foe) claim,int own,int foe)
         {
-            if (own>=BorderLevel && foe>=BorderLevel) return (own,foe);
+            if (own>=BorderLevel && foe>=BorderLevel) return (Limit(own),Limit(foe));
             if ((own>=BorderLevel && claim.foe>=BorderLevel) || (foe>=BorderLevel && claim.own>=BorderLevel))
                 claim=default;
-            if (own>claim.own) claim.own=own;
-            if (foe>claim.foe) claim.foe=foe;
+            if (own>claim.own) claim.own=Limit(own);
+            if (foe>claim.foe) claim.foe=Limit(foe);
             // Between two old claims neither bilinear sampling nor a handover may invent a contest.
             const int neutral=BorderLevel-1;
             if (claim.own+claim.foe>2*neutral)
@@ -212,9 +218,27 @@ namespace Siltline
             return costs;
         }
 
+        internal const int YardReach=96;
+
+        // The route from each starting yard is fixed by the terrain. Measure it
+        // once, without patrols or old claims, so they can never extend the bonus.
+        internal byte[] YardSupport(byte[] cost,Vector2 yard)
+        {
+            Presence(cost,yard,YardReach,true);
+            Survey(cost,ref Seeds);
+            // Share half the overlap with a patrol's ordinary reach, up to
+            // double its range. An isolated report gets no help.
+            const int patrol=(int)(2*Skirmish.PresenceReach);
+            var support=new byte[cost.Length];
+            for (int i=0;i<support.Length;i++)
+                support[i]=(byte)Mathf.Clamp((Strength[i].own+patrol-BorderLevel)/2,0,patrol);
+            ResetDistrict();
+            return support;
+        }
+
         // Report strength falls by two units per metre at the source. Seed
         // the surrounding centres so motion within a cell moves the frontier.
-        internal void Presence(byte[] cost,Vector2 at,float reach,bool friendly)
+        internal void Presence(byte[] cost,Vector2 at,float reach,bool friendly,byte[] support=null)
         {
             if (reach<=0) return;
             int left=Mathf.FloorToInt(at.x/Cell-.5f), bottom=Mathf.FloorToInt(at.y/Cell-.5f);
@@ -225,6 +249,7 @@ namespace Siltline
                 if (cost[cell]==255) continue;
                 var delta=new Vector2((x+.5f)*Cell,(y+.5f)*Cell)-at;
                 int strength=BorderLevel+Mathf.RoundToInt(2*(reach-delta.magnitude));
+                if (support!=null) strength+=support[cell];
                 Seeds.Add((cell,friendly ? strength : -strength));
             }
         }
@@ -237,12 +262,12 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         byte[] controlCost;
+        byte[][] yardSupport;
         ControlHistory[] ground;
         internal ControlHistory CommandGround => ground?[MatchRules.IndexOf(Viewer)];
 
         void InitTownGround()
         {
-            controlCost=ControlHistory.Costs(Map);
             ground=new ControlHistory[sides.Length];
             for (int i=0;i<ground.Length;i++)
             {
@@ -267,20 +292,41 @@ namespace Siltline
 
         internal void SurveyControl(ControlHistory field,int side,Dictionary<int,Sighting> picture=null,bool reveal=false)
         {
-            var cost=controlCost??=ControlHistory.Costs(Map);
+            if (controlCost==null)
+            {
+                controlCost=ControlHistory.Costs(Map);
+                yardSupport=new byte[sides.Length][];
+                for (int i=0;i<sides.Length;i++) yardSupport[i]=field.YardSupport(controlCost,sides[i].Yard);
+            }
+            var cost=controlCost;
             field.Seeds.Clear();
+            int yards=0;
             foreach (var army in sides)
                 for (int i=0;i<army.Sites.Count;i++)
                 {
                     if (!ControlNode(army,i,side,reveal)) continue;
                     var site=army.Sites[i];
-                    field.Presence(cost,site.Position,BaseReach(site),army.Side==side);
+                    if (site.MainYard) yards|=1<<MatchRules.IndexOf(army.Side);
+                    float reach=site.MainYard ? ControlHistory.YardReach : BaseReach(site);
+                    field.Presence(cost,site.Position,reach,army.Side==side);
                 }
+            byte[] Support(int owner)
+            {
+                int i=MatchRules.IndexOf(owner);
+                return (yards & (1<<i))!=0 ? yardSupport[i] : null;
+            }
             var desk=Desk(side);
+            var home=Support(side);
             foreach (var g in desk.Units)
-                if (ControlHistory.Current(g,Ticks)) field.Presence(cost,g.Position,PresenceReach,true);
+                if (ControlHistory.Current(g,Ticks)) field.Presence(cost,g.Position,PresenceReach,true,home);
             foreach (var report in (picture??desk.Contacts).Values)
-                if (ControlHistory.Current(report.At,Ticks)) field.Presence(cost,report.Position,PresenceReach,false);
+            {
+                if (!ControlHistory.Current(report.At,Ticks)) continue;
+                // Only the reported identity and position are known. A synthetic
+                // contact has no uniform, so never use ContactSide's viewer fallback.
+                bool identified=(uint)report.Key<people.Count || (uint)(report.Key-FirstReplacement)<replacementSides.Count;
+                field.Presence(cost,report.Position,PresenceReach,false,identified ? Support(ContactSide(report.Key)) : null);
+            }
             field.Survey(cost,ref field.Seeds);
         }
     }
