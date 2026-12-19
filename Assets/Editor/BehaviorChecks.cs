@@ -362,6 +362,22 @@ namespace Siltline.Editor
             Advance(300);
             Check(Guard(a) is Person fresh && fresh.Target==null && Vector2.Dot(fresh.Facing,Vector2.one.normalized)>.45f,
                 "cleared rear threat held the trench facing home");
+
+            foreach (var army in game.Armies)
+            {
+                var away=(game.Map.Size.Center-army.Yard).normalized;
+                var beyond=game.Map.Size.Center+away*100;
+                var half=Vector2.Perpendicular(away)*4;
+                foreach (int sign in new[]{1,-1})
+                {
+                    var mid=beyond+away*(sign*10);
+                    game.Map.Excavate(mid-half*sign,mid+half*sign,army.Side);
+                    var cut=game.Map.Cuts[^1];
+                    var bank=game.Map.Banks.Batches[^1].Cuts[^1];
+                    Check(bank.Run.Front==cut.front && Vector2.Dot(Vector2.Perpendicular(cut.b-cut.a)*cut.front,away)>0 &&
+                        Vector2.Dot(game.Map.Outward(army.Side,mid),away)>0,"backwards bank beyond midfield for "+army.Side);
+                }
+            }
         }
 
         static void FireOrders(Vale flat,Vector2 at)
