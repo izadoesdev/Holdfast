@@ -3316,7 +3316,12 @@ namespace Siltline.Editor
 
             var clear=vale.home+Vector2.up*190;
             reports.BaseReport(1,clear,true,tick+100);
-            reports.Receive(new Sighting(2001,tick+100,"Armour",near,Vector2.left,Role.Tank),tick+100);
+            // The tank covers the near base from beyond the old 110 m proximity test.
+            var tank=near+Vector2.right*150;
+            float reach=Profile.Roster[(int)Role.Tank].DirectRange;
+            Require(Vector2.Distance(near,tank)<reach && Vector2.Distance(clear,tank)>reach,
+                "The two objectives must be on opposite sides of the reported tank's reach");
+            reports.Receive(new Sighting(2001,tick+100,"Armour",tank,Vector2.left,Role.Tank),tick+100);
             Vector2 Target()
             {
                 var planner=new Commander(own,vale.relays);
