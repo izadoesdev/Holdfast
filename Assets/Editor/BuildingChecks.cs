@@ -893,6 +893,8 @@ namespace Siltline.Editor
         static void WindowLaunch()
         {
             var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            // The starting riflemen now reach the entrance during the escort's walk.
+            foreach (var team in game.Teams(1)) team.Isolated=true;
             var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
             var crew=game.StageCheck(-1,Role.AntiArmor,house.Door).People;
             var escort=crew[2];
@@ -911,11 +913,7 @@ namespace Siltline.Editor
                 "launcher abandoned the other wall for a distant IFV already under watch");
             p.Facing=(ifv.Position-p.Position).normalized;
             p.NextCheck=game.Ticks+1;
-            for (int i=0;i<20 && !p.Inside;i++)
-            {
-                game.Tick();
-                if (i==0 || i==19) Debug.Log($"DOOR {game.Ticks} free {house.DoorFreeAt} at {house.Door} shooter {p.Duty} {p.Position} goal {p.Goal} walking {p.Walking} travel {p.TravelPending} resting until {p.RestUntil} pinned {p.Pinned} building {p.Building?.Model} seen {p.Seen?.Key} escort {escort.Position}");
-            }
+            for (int i=0;i<20 && !p.Inside;i++) game.Tick();
             Require(p.Inside && p.Seen?.Key==ifv.Key && p.Target==null && house.Faces(p.Post,road) && p.Post!=escort.Post,
                 $"launcher inside {p.Inside}, saw {p.Seen?.Key}/{ifv.Key}, target {p.Target?.Key}, post {p.Post} escort {escort.Post}, faces road {house.Faces(p.Post,road)}, at {p.Position} health {p.Health}");
             for (int i=0;i<320 && !p.AtPost;i++) game.Tick();

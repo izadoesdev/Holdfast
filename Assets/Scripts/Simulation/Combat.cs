@@ -805,7 +805,9 @@ namespace Siltline
         int steadyTicks, pauseUntil, moveUntil, fallBackAt;
         const int KneelTicks=12;
         internal float GuardFocus => Mathf.Lerp(.26f,.62f,(steadyTicks-6*BurstInterval)/50f);
-        internal float RifleFocus => Mathf.Lerp(.25f,1,steadyTicks/(MemberRole==Role.Sniper ? 16f : 36f));
+        internal int AimTicks => steadyTicks;
+        // Marksmen already wait for a settled shot in ReadyToFire.
+        internal float RifleFocus => MemberRole==Role.Sniper ? 1 : Mathf.Lerp(.25f,1,steadyTicks/36f);
         internal int BurstRound => Feed.Fired;
 
         // Smooth fit to the PEO Soldier stressed-fire estimates at 200, 300 and

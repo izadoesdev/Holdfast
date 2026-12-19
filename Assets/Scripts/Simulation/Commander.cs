@@ -2001,13 +2001,13 @@ namespace Siltline
         }
 
         // Where an attack assembles: on the line from the objective out
-        // through the way it will come in, 110 metres out (less on a short
-        // trip), on open ground for people on foot that no reported weapon covers.
+        // through the way it will come in. Leave enough room for the section
+        // to form up beyond rifle fire, even before defenders are reported.
         Vector2? RallyFor(Vector2 toward)
         {
             if (map==null) return null;
             var u=(toward-objective).sqrMagnitude>1 ? (toward-objective).normalized : (home-objective).normalized;
-            float reach=Mathf.Min(115,Vector2.Distance(home,objective)*.6f);
+            float reach=Mathf.Min(Person.RifleRange+35,Vector2.Distance(home,objective)*.6f);
             if (reach<70) return null;
             map.Routes.Nearest(home,Travel.Foot,out var start,8);
             // Nearest the line first; then further out or a little round,
@@ -2089,10 +2089,11 @@ namespace Siltline
                 bestDistance=float.PositiveInfinity;
                 var u=(assembly-objective).normalized;
                 phaseLine=null;
-                if (plan==Approach.Advance && Vector2.Distance(assembly,objective)>=100 && map!=null)
+                const float regroup=Person.RifleRange+12;
+                if (plan==Approach.Advance && Vector2.Distance(assembly,objective)>=regroup+8 && map!=null)
                 {
                     map.Routes.Nearest(home,Travel.Foot,out var start,8);
-                    if (Ground(objective+u*92,start,out var line))
+                    if (Ground(objective+u*regroup,start,out var line))
                     {
                         phaseLine=line;
                         // If a group already reported from the far side, the

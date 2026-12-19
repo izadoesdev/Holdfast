@@ -545,15 +545,14 @@ namespace Siltline
         }
 
         // The weapon, rounds and angle have to belong to the same reported member.
-        static bool CanCover(Group crew,int slot,int tick,float distanceSquared,bool gunner=false)
+        static bool CanCover(Group crew,int slot,int tick,float distanceSquared)
         {
             ref readonly var p=ref crew.Reports[slot];
             if (!p.CanReport || p.Ammo<=0 || p.Pinned || p.EnRoute || p.At<0 ||
                 tick-p.At is <0 or >=CommandPost.Expiry || p.Duty is Duty.Working or Duty.Carrying or Duty.Assisting or Duty.Evacuated)
                 return false;
-            float reach=crew.Stats.Human ? Person.RangeAgainstInfantry(crew.Stats.Member(slot).Family,gunner) :
-                crew.Stats.DirectRange;
-            return reach>0 && distanceSquared<=reach*reach;
+            return crew.Stats.Member(slot).Family!=Role.AntiArmor && p.WeaponRange>0 &&
+                distanceSquared<=p.WeaponRange*p.WeaponRange;
         }
 
         internal static bool ReportedWatch(Group crew,Structure room,int window,int tick,Vector2? target=null)
@@ -571,7 +570,7 @@ namespace Siltline
                 else if (p.Building!=room.Id || p.Position!=point) continue;
                 if (!CurrentPost(room,window,p.At)) continue;
                 float distance=target.HasValue ? (target.Value-room.Window(window)).sqrMagnitude : 0;
-                if (CanCover(crew,slot,tick,distance,room.GunPost(p.Post))) return true;
+                if (CanCover(crew,slot,tick,distance)) return true;
             }
             return false;
         }

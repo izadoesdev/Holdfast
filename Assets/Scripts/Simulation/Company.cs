@@ -352,6 +352,8 @@ namespace Siltline
         public readonly int Key;
         public readonly string Name;
         public readonly Vector2 Position, Facing;
+        internal readonly Vector2 Aperture;
+        internal readonly float WeaponRange;
         public readonly Condition Condition;
         public readonly Duty Duty;
         public readonly float Fatigue, Strain;
@@ -409,6 +411,8 @@ namespace Siltline
             Name = p.Name;
             Position = p.Position;
             Facing = p.Facing;
+            Aperture = p.Aperture;
+            WeaponRange = p.Range;
             Duty = p.Duty;
             Aboard=p.Aboard;
             Running = p.Running;

@@ -209,13 +209,13 @@ namespace Siltline
         void SupportLegend(Rect slot,Group g)
         {
             bool indirect=Profile.Indirect(g.Role),drone=g.Role==Role.Drone;
-            var team=Game.Sections(Game.Viewer)[g.Id];
             string issue=indirect || drone ? null : SpecialistStatus(g);
             string title=indirect ? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",MissionReach(g.Stats)) :
                 drone ? Join("Drone  /  ",DroneReach,g.Scouting ? Phrase("  /  {0} in view",droneContacts.Count) : null) :
-                issue ?? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",Metres(team.People[0].Range));
+                issue ?? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",Metres(g.Reports[0].WeaponRange));
             bool diving=play.Mode==Tool.DroneStrike || g.FlightState==DroneState.Diving;
-            string first=diving ? "One-way dive" : indirect ? "Red dashes   Too close" : !drone ? "Dashed ring   Range" :
+            string first=diving ? "One-way dive" : indirect ? "Red dashes   Too close" :
+                g.Role==Role.AntiArmor ? Join("Effective   ",Metres(Person.AntiArmorEffective)) : !drone ? "Dashed ring   Range" :
                 g.Scouting ? "White dashes   Patrol" : Activity(g);
             string second=diving ? g.Scouting ? "Click a marked enemy" : "Gold line   Target" :
                 indirect ? Game.MissionPoint(g)==null && CoversDistrict(g) ? DistrictReach : "Gold line   Target" :
@@ -337,8 +337,8 @@ namespace Siltline
                 equipped=true;
                 if (direct && report.Ammo==0) continue;
                 loaded=true;
-                float d=(point-report.Position).sqrMagnitude;
-                if (direct ? d>member.RangeSquared : !Person.InThrowRange(d)) continue;
+                float d=(point-report.Aperture).sqrMagnitude;
+                if (direct ? d>report.WeaponRange*report.WeaponRange : !Person.InThrowRange(d)) continue;
                 close=true;
                 if (report.Pinned && (!direct || member.Launcher || member.MemberRole==Role.Sniper)) continue;
                 ready=true;
@@ -493,8 +493,8 @@ namespace Siltline
             }
             else if (SpecialistStatus(g)==null)
             {
-                float reach=team.People[0].Range;
-                var arc=SupportRing(bounds,map,g.Reports[0].Position,reach,ice,true);
+                float reach=g.Reports[0].WeaponRange;
+                var arc=SupportRing(bounds,map,g.Reports[0].Aperture,reach,ice,true);
                 string distance=Metres(reach);
                 RangeCaption(bounds,map,arc,"Range ",distance,distance,ice);
             }

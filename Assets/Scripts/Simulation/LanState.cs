@@ -293,7 +293,7 @@ namespace Siltline
             public void FireControl(Person p)
             {
                 Add(p.NextRound); Add(p.Burst); Add(p.FireUntil); Add(p.LastSuppression); Add(p.SuppressiveBurst);
-                Add(p.PersonalFeed); Add(p.PostBelt);
+                Add(p.PersonalFeed); Add(p.PostBelt); Add(p.AimTicks);
             }
             public void Add(float v) => Add(Mathf.RoundToInt(v*1024));
             public void Add(Vector2 v) { Add(Mathf.RoundToInt(v.x*32)); Add(Mathf.RoundToInt(v.y*32)); }
@@ -390,6 +390,7 @@ namespace Siltline
                 Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
                 if (report.Aboard) Add(true);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
+                Add(report.Aperture); Add(report.WeaponRange);
                 Add(report.Building); Add(report.Post); Add(report.EnRoute); Contact(report.Direct); Contact(report.Shared);
                 Add((int)report.Stance); Add(report.Strain); Add(report.Pinned); Add(report.UnderFire);
                 Add(report.Ammo); Add(report.Reserve);
