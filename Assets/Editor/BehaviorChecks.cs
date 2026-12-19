@@ -158,6 +158,10 @@ namespace Siltline.Editor
             }
             Debug.Log($"MARCH handover at {swap}, {gaps} ticks without aim, {moving} advancing");
             Check(line.Overwatch && line.Bound!=old && moving>0 && gaps==0,"handover stalled or left the line unwatched");
+            foreach (var p in line.People) p.NextRound=int.MaxValue;
+            int next=line.NextBound;
+            while (match.Ticks<next && line.Relief==null) match.Tick();
+            Check(line.Relief!=null,"no incoming rifle to stand down on the next handover");
             line.DirectFire(match.Ticks,hold:true);
             match.Tick();
             Check(line.Relief==null && Array.TrueForAll(line.People,p=>p.Target==null),"held rifles kept covering a contact");

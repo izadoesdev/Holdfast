@@ -20,6 +20,22 @@ namespace Siltline
     public sealed partial class FieldView
     {
         internal bool SurveySettled => sight.Settled;
+        internal Mesh[] CheckRematchGround(Mesh[] previous)
+        {
+            land.CheckGround();
+            var current=land.GroundMeshesForCheck();
+            if (previous==null) return current;
+            int reused=0;
+            foreach (var mesh in current.Intersect(previous))
+            {
+                if (mesh.isReadable) throw new InvalidOperationException("Carried an excavated tile into a rematch");
+                ++reused;
+            }
+            if (reused==0) throw new InvalidOperationException("Rebuilt the entire survey on a rematch");
+            Debug.Log($"SURVEY reused {reused} of {current.Length} ground meshes");
+            return current;
+        }
+
         internal void VerifySurvey(bool on)
         {
             if (!on)
@@ -4632,6 +4648,7 @@ namespace Siltline
             Sample("menu");
             bool detail=Flag("-memory-assets");
             WeakReference previous=null, terrain=null;
+            Mesh[] survey=null;
             for (int run=1;run<=3;run++)
             {
                 if (run==1)
@@ -4652,6 +4669,7 @@ namespace Siltline
                 Sample($"opening-{run}");
                 if (detail)
                 {
+                    survey=field.View.CheckRematchGround(survey);
                     if (previous!=null) Debug.Log($"RETAINED previous match {previous.IsAlive}, terrain {terrain.IsAlive}");
                     previous=new WeakReference(field.Game);
                     terrain=new WeakReference(field.Game.Map);

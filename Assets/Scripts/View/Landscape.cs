@@ -554,6 +554,8 @@ namespace Siltline
             mesh.RecalculateBounds();
         }
 
+        internal Mesh[] GroundMeshesForCheck() => tiles.Values.Select(tile=>tile.Filter.sharedMesh).ToArray();
+
         internal void CheckGround()
         {
             int count=0;
