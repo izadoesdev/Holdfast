@@ -1266,6 +1266,7 @@ namespace Siltline.Editor
             Require(guard.PinnedDown && guard.EmptyAmmo && Pins()==0 && ai.Orders.Count==1 &&
                 ai.Orders[0].Group==truck.Id && !town.Contains(ai.Orders[0].Point),
                 "A pinned guard drew a supply truck into the fight or left without waiting");
+            truck.Leader.Position=ai.Orders[0].Point;
             Review(102);
             Require(guard.PinnedDown && Pins()==0,"Pin status followed the radio cooldown");
             Review(grace+2);
@@ -2574,6 +2575,66 @@ namespace Siltline.Editor
             Require(record.Issued==1 && truck.Reserve<truck.Capacity && crew.Reserve>0 && post.Issued==0,
                 $"No single-order delivery: {record.Issued} orders, {truck.Reserve} aboard, {crew.Reserve} delivered, "+
                 $"{truck.Position} to {record.Destination} for {crew.Position}, {record.Activity}, crew {post.Activity} ({post.Issued} orders)");
+            EmptySquadMeetsStandoffTruck(game);
+        }
+
+        static void EmptySquadMeetsStandoffTruck(Skirmish game)
+        {
+            var fight=game.Map.Size.Center;
+            var home=fight-Vector2.right*180;
+            foreach (var (role,blocked) in new[]{(Role.Line,false),(Role.Line,true),(Role.AntiArmor,false)})
+            {
+                var own=new Force(-1,home,"Test",0);
+                own.Depot.Ammo=200;
+                var desk=new CommandPost();
+                var ai=game.Resident.Opponent(own);
+                var team=Register(desk,game.Map,role,fight,1,reserve:0);
+                var truck=Register(desk,game.Map,Role.Hauler,home,1,reserve:100);
+                team.Leader.Ammo=0;
+                if (role==Role.AntiArmor) team.Leader.Strain=.3f;
+                else foreach (var member in team.People) member.Ammo=0;
+                var enemy=blocked ? Vector2.MoveTowards(fight,home,35) : fight;
+                void Review(int tick,bool contact=true)
+                {
+                    ReportAt(desk,team,team.Position,tick);
+                    desk.Receive(new RollCall(truck,tick),tick);
+                    if (contact) desk.Receive(new Sighting(501,tick,"Contact",enemy,Vector2.left,Role.Line),tick);
+                    ai.Think(desk,tick,false);
+                }
+                Review(2);
+                var stop=ai.Orders.Find(d=>d.Group==truck.Id);
+                Require(stop.Group==truck.Id && Vector2.Distance(stop.Point,team.Position)>own.TruckReach &&
+                    !ai.Orders.Exists(d=>d.Group==team.Id),"Dry infantry left before the truck staged");
+                truck.Leader.Position=stop.Point;
+                Review(202);
+                if (role==Role.AntiArmor)
+                {
+                    var g=desk.Units[team.Id];
+                    Require(g.EmptyAmmo && g.ReportedSupply.stock>0 && g.UnderFire &&
+                        !ai.Orders.Exists(d=>d.Group==team.Id),"An empty launcher pulled armed escorts out of a fight");
+                    continue;
+                }
+                if (blocked)
+                {
+                    Require(!ai.Orders.Exists(d=>d.Group==team.Id),"Dry infantry crossed a reported fight for supplies");
+                    Review(202+Skirmish.ContactWindow,false);
+                    Require(ai.Orders.Exists(d=>d.Group==truck.Id && Vector2.Distance(d.Point,fight)<=own.TruckReach) &&
+                        !ai.Orders.Exists(d=>d.Group==team.Id),"The truck stayed back after the approach cleared");
+                    continue;
+                }
+                var meet=ai.Orders.Find(d=>d.Group==team.Id);
+                Require(meet.Reason=="Meet supply truck" && Vector2.Distance(meet.Point,truck.Position)<=own.TruckReach &&
+                    !Skirmish.Contested(desk,meet.Point,202) && !ai.Orders.Exists(d=>d.Group==truck.Id),
+                    $"No safe meeting beside the parked driver at {truck.Position}: {meet.Reason} {meet.Point}");
+                // Close some distance, then keep reporting from the same two positions.
+                team.Leader.Position=Vector2.MoveTowards(fight,meet.Point,10);
+                for (int tick=402;tick<=1202;tick+=200) Review(tick);
+                Require(ai.Orders.Exists(d=>d.Group==team.Id && d.Reason=="Meet supply truck"),
+                    "Closing the gap did not extend the delivery");
+                Review(1402);
+                Require(ai.Orders.Exists(d=>d.Group==team.Id && d.Reason=="Recover and resupply" &&
+                    Vector2.Distance(d.Point,home)<own.ResupplyReach),"A parked driver stranded the empty squad");
+            }
         }
 
         static void AmbulanceArrival()

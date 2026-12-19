@@ -777,11 +777,11 @@ namespace Siltline
                     bool stalled=distance>10 && (now-run.Progress>=900 || run.Issued>=0 && g.OrderedAt==run.Issued &&
                         g.ReportedAt>=g.OrderedAt && FailedMove(g).HasValue);
                     if (run.Job.Kind==Service.Freight && distance<=10 && !g.EnRoute &&
-                        desk.Units[run.Job.Team] is Group target && !target.Stats.Human)
+                        desk.Units[run.Job.Team] is Group target && (!target.Stats.Human || target.EmptyAmmo))
                     {
                         // Arrival buys time to meet. Only closing the gap or receiving rounds buys more.
                         float gap=Vector2.Distance(target.Position,g.Position);
-                        int rounds=target.Reports[0].Ammo;
+                        int rounds=target.ReportedAmmo.stock;
                         if (run.TransferAt<0 || gap<run.Gap-4 || rounds>run.Rounds)
                         {
                             run.TransferAt=now;
@@ -875,13 +875,15 @@ namespace Siltline
 
         void Serve(Group g,Run run,Request request)
         {
-            // A moving recipient must not push its parked driver farther down the road.
-            if (request.Kind==Service.Freight && run.Active && run.TransferAt>=0 && run.Job.Team==request.Team &&
-                desk.Units[request.Team].EmptyAmmo && !Skirmish.Contested(desk,g,now)) return;
-            bool standoff=request.Kind==Service.Freight && request.At!=desk.Units[request.Team].Position;
+            var recipient=request.Kind==Service.Freight ? desk.Units[request.Team] : null;
+            bool standoff=recipient!=null && request.At!=recipient.Position;
+            // Hold the truck while the recipient closes. If the threat clears first, drive to the waiting infantry.
+            if (recipient!=null && run.Active && run.TransferAt>=0 && run.Job.Team==request.Team &&
+                recipient.EmptyAmmo && (!recipient.Stats.Human || standoff || recipient.EnRoute) &&
+                !Skirmish.Contested(desk,g,now)) return;
             if (standoff && map!=null && !map.Routes.Reachable(g.Position,request.At,Travel.Wheel))
             {
-                var at=Skirmish.Standoff(own,desk,map,now,desk.Units[request.Team].Position,g.Position,home);
+                var at=Skirmish.Standoff(own,desk,map,now,recipient.Position,g.Position,home);
                 request=new Request(Service.Freight,at,request.Priority,request.Team);
             }
             bool same=run.Matches(request);
@@ -898,7 +900,7 @@ namespace Siltline
             if (same && run.Issued>=0 && !g.EnRoute && now-run.Issued<600 &&
                 (g.Destination-request.At).sqrMagnitude<12*12) return;
             bool park=request.Immobile && g.Role==Role.Ambulance ||
-                request.Kind==Service.Freight && !standoff && !desk.Units[request.Team].Stats.Human;
+                recipient!=null && !standoff && !recipient.Stats.Human;
             float gap=(g.Destination-request.At).sqrMagnitude;
             if (same && g.EnRoute && gap<10*10 && (!park || gap>=6*6)) return;
             var goal=request.At;
@@ -921,21 +923,40 @@ namespace Siltline
 
         bool ParkBeside(Group g,Vector2 point,out Vector2 goal)
         {
-            var approach=(g.Position-point).normalized;
+            var from=g.Stats.Human ? Departure(g) : g.Position;
+            var approach=(from-point).normalized;
             if (approach==Vector2.zero) approach=ahead;
             goal=point+approach*8;
-            if (map==null) return true;
-            for (int i=0;i<4;i++)
+            for (int i=0;i<4;i++,approach=Vector2.Perpendicular(approach))
             {
-                if (map.Routes.NearestReachable(g.Position,point+approach*8,Travel.Wheel,out var at,2) &&
-                    (at-point).sqrMagnitude is >=36 and <100)
-                {
-                    goal=at;
-                    return true;
-                }
-                approach=Vector2.Perpendicular(approach);
+                var at=point+approach*8;
+                if (map!=null && (!map.Routes.NearestReachable(from,at,g.Stats.Travel,out at,2) ||
+                    (at-point).sqrMagnitude is <36 or >=100)) continue;
+                if (g.Stats.Human && (map!=null && !map.Routes.OpenSegment(from,at,Travel.Foot) ||
+                    !SafeWithdrawal(from,at))) continue;
+                goal=at;
+                return true;
             }
             return false;
+        }
+
+        // Allow a retreat out of contact, but never through a reported fight, even after a failed delivery.
+        bool SafeWithdrawal(Vector2 from,Vector2 to)
+        {
+            if (CrossesFire(from,to,out _,nearest:false)) return false;
+            foreach (var threat in threats)
+            {
+                var pass=Battlefield.NearestOnLine(threat.At,from,to);
+                if (Covers(threat,to) || pass!=from && Covers(threat,pass)) return false;
+            }
+            foreach (var seen in reportedContacts.Values)
+            {
+                if (now-seen.At>=Skirmish.ContactWindow) continue;
+                var closest=Battlefield.NearestOnLine(seen.Position,from,to);
+                if (closest==from) closest=to;
+                if ((closest-seen.Position).sqrMagnitude<Skirmish.ContestRadius*Skirmish.ContestRadius) return false;
+            }
+            return true;
         }
 
         float Danger(Vector2 p)
@@ -1433,7 +1454,7 @@ namespace Siltline
         Vector2? RecoveryPoint(Group g,bool stock,bool lastGuard)
         {
             Vector2 start=default;
-            bool checkRoute=map!=null && (lastGuard || stock && !g.Stats.Human);
+            bool checkRoute=map!=null && (lastGuard || stock && (!g.Stats.Human || g.EmptyAmmo));
             var mode=g.Stats.Human ? Travel.Foot : Travel.Wheel;
             if (checkRoute && !map.Routes.Nearest(Departure(g),mode,out start,4)) return null;
             Vector2? chosen=null;
@@ -2348,20 +2369,19 @@ namespace Siltline
                 }
                 if (casualties || low && (!delivery || g.EmptyAmmo))
                 {
+                    bool dry=!casualties && !lastGuard && g.Stats.Human && g.EmptyAmmo;
+                    if (dry && (delivery && (g.PinnedDown || g.Entry.Active || OnDuty(g)) ||
+                        g.ReportedSupply.stock>0 && Engaged(g,tick))) continue;
                     assault.Remove(g.Id);
                     if (!casualties) committed.Remove(g.Id);
-                    // Stay at the reported rendezvous while the delivery is active.
+                    // Wait for the driver to stop before choosing a meeting point.
                     if (!casualties && delivery)
                     {
-                        if (g.Stats.Human || runs[driver.Id].TransferAt<0 || driver.Pending || driver.EnRoute)
-                        {
-                            if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
-                            continue;
-                        }
                         int reach=driver.Stats.ArmoredSupply ? own.ArmorSupplyReach : own.TruckReach;
-                        if ((g.Position-driver.Position).sqrMagnitude<=reach*reach)
+                        bool parked=runs[driver.Id].TransferAt>=0 && !driver.Pending && !driver.EnRoute;
+                        if (!parked || (g.Position-driver.Position).sqrMagnitude<=reach*reach)
                         {
-                            if (g.EnRoute && (g.Destination-driver.Position).sqrMagnitude>reach*reach)
+                            if (g.EnRoute && (!parked || (g.Destination-driver.Position).sqrMagnitude>reach*reach))
                                 Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
                             continue;
                         }
@@ -2370,11 +2390,19 @@ namespace Siltline
                             Task(g,new Direction(g.Id,meet,"Meet supply truck"),tick,100,true);
                             continue;
                         }
+                        if (g.Stats.Human)
+                        {
+                            // A new contact can close a route the squad has already started.
+                            if (g.EnRoute) Task(g,new Direction(g.Id,g.Position,"Wait for stores"),tick,100,true);
+                            continue;
+                        }
                     }
                     if (RecoveryPoint(g,low,lastGuard) is not Vector2 at) continue;
+                    var goal=Around(g,at);
+                    if (dry && !SafeWithdrawal(Departure(g),goal)) continue;
                     bool returning=recovering.ContainsKey(g.Id);
                     recovering[g.Id]=tick+300;
-                    Task(g,new Direction(g.Id,Around(g,at),"Recover and resupply"),tick,returning?300:100);
+                    Task(g,new Direction(g.Id,goal,"Recover and resupply"),tick,returning?300:100);
                     continue;
                 }
                 if (recovering.TryGetValue(g.Id,out int until))
