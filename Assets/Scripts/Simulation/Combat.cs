@@ -2196,7 +2196,7 @@ namespace Siltline
                 {
                     float clear=(guard ? p.GuardFocus : .82f)*(.66f+.34f*Mathf.Clamp01(movement))*(1-.62f*p.Strain);
                     float ratio=distance/Look.Close;
-                    chance=Mathf.Lerp(chance,clear,Mathf.SmoothStep(1,0,ratio*.5f)/(1+4*ratio*ratio));
+                    chance=Mathf.Lerp(chance,clear,Mathf.SmoothStep(1,0,ratio*.5f)/(1+1.5f*ratio*ratio));
                 }
             }
             bool atWindow=enemy.AtPost;

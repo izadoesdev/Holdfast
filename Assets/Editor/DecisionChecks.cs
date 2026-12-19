@@ -2303,7 +2303,7 @@ namespace Siltline.Editor
                         if (op.Kind==Approach.Stop && op.End>=0 && !op.Failed) leg=Vector2.Distance(op.Objective,alder);
                     Require(resumed && game.Resident.Secured==3 && closest<leg &&
                         operations[^1].Objective==alder && !operations[^1].Failed,
-                        $"No attack beyond the third checkpoint by {game.Seconds:F0}s, nearest Line {closest:F1} m");
+                        $"No attack beyond the third checkpoint by {game.Seconds:F0}s, nearest Line {closest:F1} m, last stop {leg:F1} m, regrouped {resumed}, secured {game.Resident.Secured}, yard {alder}, last {operations[^1].Kind} at {operations[^1].Objective} failed {operations[^1].Failed} from {operations[^1].Start*Skirmish.Step:F0}s");
                     // A probe sends the smaller group ahead before the Line moves.
                     // Allow one attack from its actual start, including that probe.
                     limit=operations[^1].Start+Commander.AdvanceTicks;

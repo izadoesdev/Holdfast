@@ -911,7 +911,11 @@ namespace Siltline.Editor
                 "launcher abandoned the other wall for a distant IFV already under watch");
             p.Facing=(ifv.Position-p.Position).normalized;
             p.NextCheck=game.Ticks+1;
-            for (int i=0;i<20 && !p.Inside;i++) game.Tick();
+            for (int i=0;i<20 && !p.Inside;i++)
+            {
+                game.Tick();
+                if (i==0 || i==19) Debug.Log($"DOOR {game.Ticks} free {house.DoorFreeAt} at {house.Door} shooter {p.Duty} {p.Position} goal {p.Goal} walking {p.Walking} travel {p.TravelPending} resting until {p.RestUntil} pinned {p.Pinned} building {p.Building?.Model} seen {p.Seen?.Key} escort {escort.Position}");
+            }
             Require(p.Inside && p.Seen?.Key==ifv.Key && p.Target==null && house.Faces(p.Post,road) && p.Post!=escort.Post,
                 $"launcher inside {p.Inside}, saw {p.Seen?.Key}/{ifv.Key}, target {p.Target?.Key}, post {p.Post} escort {escort.Post}, faces road {house.Faces(p.Post,road)}, at {p.Position} health {p.Health}");
             for (int i=0;i<320 && !p.AtPost;i++) game.Tick();

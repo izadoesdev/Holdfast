@@ -690,7 +690,8 @@ namespace Siltline.Editor
             {
                 var match=new Skirmish(flat);
                 var team=match.StageCheck(side,role,at);
-                var contact=match.StageCheck(-side,Role.Line,at+Vector2.right*side*18);
+                // Leave targets standing through recovery, outside close-range magazine dumps.
+                var contact=match.StageCheck(-side,Role.Line,at+Vector2.right*side*42);
                 foreach (var p in contact.People) p.NextRound=int.MaxValue;
                 team.Leader.Suppress(contact.Position,1,match.Ticks);
                 bool automatic=false, normal=false, resumed=false, reported=false;
