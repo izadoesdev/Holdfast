@@ -623,47 +623,8 @@ namespace Siltline
         Transform TowerRuin(Building b)
         {
             var s=b.Data;
-            var h=s.Half;
             var filter=b.Rubble.GetComponent<MeshFilter>();
-            var wall=WallFinish(s);
-            var strike=BreakAtWall(s,out var outward);
-            var facing=Quaternion.LookRotation(outward.World(0));
-            kit.StartDistrict();
-            kit.Box(Finish.Crete,0,-.12f,0,2*h.x,.68f,2*h.y);
-            // Pancaked slabs are staggered toward the failed bay. Windows
-            // and beams are still legible at the normal district zoom.
-            for (int row=-1;row<=1;row++)
-            for (int col=-2;col<=2;col++)
-            {
-                float x=col*h.x*.386f,z=row*h.y*.62f;
-                float angle=(row*5+col)*2.4f+s.Id;
-                float lean=Mathf.Sin(angle);
-                float crush=Mathf.Clamp01(1-(new Vector2(x,z)-strike).magnitude/h.magnitude);
-                for (int layer=0;layer<3;layer++)
-                {
-                    float y=.26f+layer*(.225f-crush*.046f);
-                    kit.Box(layer==1 ? wall : Finish.Crete,x+layer*.08f*lean,y,z+layer*.06f,
-                        h.x*.34f,.19f,h.y*.55f,Quaternion.Euler(lean*4,angle*3,layer*2*Mathf.Cos(angle)));
-                }
-                float span=1.18f+.2f*lean;
-                var frame=Quaternion.Euler(0,angle*19,0);
-                for (int sign=-1;sign<=1;sign+=2)
-                {
-                    var offset=frame*new Vector3(sign*span*.5f,0,0);
-                    kit.Box(Finish.Trim,x+offset.x,.88f,z+offset.z,.095f,.11f,.98f,frame);
-                    offset=frame*new Vector3(0,0,sign*.45f);
-                    kit.Box(Finish.Trim,x+offset.x,.88f,z+offset.z,span,.11f,.09f,frame);
-                }
-                kit.Box(Finish.Rust,x,.97f,z,span*1.48f,.09f,.13f,frame*Quaternion.Euler(0,34,0));
-            }
-            for (int i=0;i<12;i++)
-            {
-                var p=strike-outward*(.42f+i*.21f)+Vector2.Perpendicular(outward)*Mathf.Sin(i*1.82f);
-                p=Vector2.Max(-h+Vector2.one,Vector2.Min(p,h-Vector2.one));
-                kit.Box(i%2==0 ? wall : Finish.Crete,p.x,.84f,p.y,1.4f-i*.07f,.21f,.38f,
-                    facing*Quaternion.Euler(12,i*39,6));
-            }
-            var mesh=kit.EndDistrict("Fallen apartment floors");
+            var mesh=kit.FallenFloors(s);
             districtMeshes.Add((filter.sharedMesh,-1000-s.Id),mesh);
             filter.sharedMesh=mesh;
             b.Rubble.enabled=true;
@@ -710,6 +671,135 @@ namespace Siltline
                 var mesh=Part(name,false);
                 mesh.SetTriangles(indices,0);
                 return mesh;
+            }
+
+            internal Mesh FallenFloors(Structure house)
+            {
+                StartDistrict();
+                var h=house.Half;
+                var wall=WallFinish(house);
+                var strike=BreakAtWall(house,out var outward);
+                var random=new System.Random(61+house.Id);
+                float Range(float lo,float hi) => Mathf.Lerp(lo,hi,(float)random.NextDouble());
+                Box(Finish.Alloy,0,-.16f,0,2*h.x,.6f,2*h.y);
+
+                // Rubble thins at the failed bay. On the far side a few
+                // masonry returns still carry the facade's light concrete band.
+                float Away(Vector2 p) => Mathf.Clamp01((p-strike).magnitude/8);
+                for (int x=-1;x<=1;x+=2)
+                for (int z=-1;z<=1;z+=2)
+                {
+                    float height=.24f+.86f*Away(new Vector2(x*h.x,z*h.y));
+                    float width=Range(1.5f,5.6f), depth=Range(.8f,3.8f);
+                    for (int j=0;j<3;j++)
+                    {
+                        float rise=height/3;
+                        var tile=j==2 && x==z ? Finish.Plaster : wall;
+                        Box(tile,x*(h.x-width*.5f),rise*(j+.5f),z*(h.y-.19f),width,rise,.38f);
+                        Box(wall,x*(h.x-.19f),rise*(j+.5f),z*(h.y-.38f-depth*.5f),.38f,rise,depth);
+                        width*=Range(.38f,.86f);
+                        depth*=Range(.32f,.87f);
+                    }
+                }
+
+                // A crushed bed of darker fragments shows between the fallen decks.
+                for (int i=0;i<120;i++)
+                {
+                    float w=Range(.58f,1.96f),d=w*Range(.42f,.86f);
+                    var turn=Quaternion.Euler(Range(-16,16),Range(0,180),Range(-11,11));
+                    var p=Place(w,d,turn,.17f);
+                    float height=Range(.18f,.38f)+.17f*Away(p);
+                    var tile=i%5==0 ? Finish.Alloy : i%3==0 ? wall : i%2==0 ? Finish.Roof : Finish.Crete;
+                    Box(tile,p.x,.1f+.43f*height,p.y,w,height,d,turn);
+                }
+
+                // Shear the two ends independently. The low, dark course under
+                // each tilted floor leaves a deep seam where the slabs overlap.
+                for (int i=0;i<19;i++)
+                {
+                    float w=i<8 ? Range(3.4f,5.8f) : Range(1.3f,3.7f);
+                    float d=w*Range(.32f,.74f);
+                    float angle=Range(-34,34)+(i%4==0 ? 90 : 0);
+                    var turn=Quaternion.Euler(0,angle,0);
+                    var p=Place(w,d,turn,.23f);
+                    float top=.51f+.22f*Away(p)+Range(-.08f,.05f);
+                    float slope=Range(.15f,.29f)*(i%2==0 ? 1 : -1);
+                    float rake=Range(-1,1)<0 ? -1 : 1;
+                    Plate(i%3==0 ? wall : Finish.Roof,true);
+                    Plate(i%5==1 ? Finish.Plaster : Finish.Crete,false);
+
+                    // Keep the steel and loose aggregate seated on this deck.
+                    if (i<7)
+                    {
+                        bool beam=i<4;
+                        for (int j=0;j<(beam ? 1 : 3);j++)
+                        {
+                            float z=beam ? 0 : (j-1)*.1f;
+                            float gauge=beam ? .13f : .042f;
+                            var a=OnDeck(-.38f,beam ? Range(-.29f,.29f) : z);
+                            var b=OnDeck(Range(.24f,.47f),z+Range(-.05f,.06f));
+                            var mid=(a+b)*.5f;
+                            Box(beam ? Finish.Alloy : Finish.Rust,mid.x,mid.y+gauge*.25f,mid.z,
+                                (a-b).magnitude,gauge,gauge,Quaternion.FromToRotation(Vector3.right,b-a));
+                        }
+                    }
+                    int chips=i<8 ? (int)Range(1,4) : (int)Range(0,2);
+                    for (int j=0;j<chips;j++)
+                    {
+                        float x=Range(-.26f,.26f);
+                        var chip=OnDeck(x,-rake*x+Range(-.08f,.08f));
+                        Box(j==0 ? wall : Finish.Steel,chip.x,chip.y,chip.z,Range(.16f,.44f),.15f,.22f,
+                            Quaternion.Euler(13,Range(0,180),9));
+                    }
+
+                    Vector3 OnDeck(float x,float z) => p.World(top+slope*(x-z))+turn*new Vector3(x*w,0,z*d);
+                    void Plate(Finish tile,bool baseLayer)
+                    {
+                        int start=points.Count;
+                        Box(tile,0,0,0,1,1,1);
+                        float left=Range(.08f,.56f),right=Range(.04f,.53f);
+                        for (int k=start;k<points.Count;k++)
+                        {
+                            var v=points[k];
+                            if (v.x<0 && rake*v.z<0) v.x+=left;
+                            else if (v.x>0 && rake*v.z>0) v.x-=right;
+                            var at=OnDeck(v.x,v.z);
+                            if (baseLayer) at.y=v.y>0 ? Mathf.Max(.14f,at.y-.16f) : .08f;
+                            else if (v.y<0) at.y-=.21f;
+                            points[k]=at;
+                        }
+                        for (int k=start;k<points.Count;k+=4)
+                        {
+                            var u=(points[k+1]-points[k]).normalized;
+                            var n=Vector3.Cross(u,points[k+3]-points[k]).normalized;
+                            for (int a=k;a<k+4;a++) { normals[a]=n; tangents[a]=new Vector4(u.x,u.y,u.z,1); }
+                        }
+                    }
+                }
+
+                // One folded balcony, with the original rail infill and torn end.
+                var rail=new Vector3(outward.x>0 ? -2.7f : 2.7f,.33f,(h.y-1.6f)*(outward.y>0 ? -1 : 1));
+                var lean=Quaternion.Euler(52,Range(-17,17),-3);
+                Rail(0,.02f,3.38f,.19f,Finish.Crete);
+                Rail(-.26f,.31f,2.74f,.43f,wall==Finish.Brick ? Finish.Cargo : Finish.Rust);
+                Rail(-.37f,.93f,2.78f,.073f,Finish.Alloy);
+                for (int j=0;j<4;j++) Rail(-1.51f+.74f*j,.48f,.064f,.95f,Finish.Trim);
+                return EndDistrict("Fallen apartment floors");
+
+                void Rail(float x,float y,float w,float height,Finish tile)
+                {
+                    var at=rail+lean*new Vector3(x,y,0);
+                    Box(tile,at.x,at.y,at.z,w,height,tile==Finish.Crete ? .42f : .08f,lean);
+                }
+
+                Vector2 Place(float w,float d,Quaternion turn,float margin)
+                {
+                    var a=turn*Vector3.right;
+                    var b=turn*Vector3.forward;
+                    float x=h.x-margin-.5f*(Mathf.Abs(a.x)*w+Mathf.Abs(b.x)*d);
+                    float z=h.y-margin-.5f*(Mathf.Abs(a.z)*w+Mathf.Abs(b.z)*d);
+                    return new Vector2(Range(-x,x),Range(.68f-z,z));
+                }
             }
 
             internal void Edges(Structure house,Battlefield map)

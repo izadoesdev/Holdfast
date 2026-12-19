@@ -76,6 +76,7 @@ namespace Siltline
         // All instances of one house model share the same inspection meshes.
         readonly Dictionary<Mesh,Mesh> lowWalls = new();
         readonly MaterialPropertyBlock exposedRoom = new();
+        readonly MaterialPropertyBlock[] apartments={new(),new(),new(),new()};
         readonly List<Transform> lines = new List<Transform>();
         readonly Material faded;
         readonly MaterialPropertyBlock fade = new MaterialPropertyBlock();
@@ -191,6 +192,7 @@ namespace Siltline
             public Structure Data;
             public bool OpenNest;
             public Transform Body, Ruin;
+            public TowerFall Falling;
             public ConstructionKit.Build Station;
             public EntryDoor Entry;
             public Renderer RoofStairs;
@@ -487,6 +489,11 @@ namespace Siltline
             lamps=new Texture2D(game.Map.Width,game.Map.Height,TextureFormat.RG16,false,true);
             faded = Resources.Load<Material>("Field/Faded");
             exposedRoom.SetColor("_BaseColor",new Color(.48f,.43f,.39f,1));
+            // The tower above each podium has its own render and brick finish.
+            apartments[0].SetColor("_BaseColor",new Color(1.34f,1.23f,1.04f));
+            apartments[1].SetColor("_BaseColor",new Color(.77f,.96f,1.18f));
+            apartments[2].SetColor("_BaseColor",new Color(1.17f,.86f,.74f));
+            apartments[3].SetColor("_BaseColor",new Color(.86f,1.06f,.97f));
         }
 
         internal Landscape.SurveyMeshes DetachSurvey() => new(land);
@@ -1284,6 +1291,40 @@ namespace Siltline
             if (r && r.enabled != on) r.enabled = on;
         }
 
+        // Drop the authored upper structure onto the failing podium. Only
+        // the view moves. The simulation has already evacuated the building.
+        sealed class TowerFall
+        {
+            readonly float start;
+            readonly Vector3 pivot, offset, axis;
+            readonly Quaternion rotation;
+            public TowerFall(Building b,float now)
+            {
+                start=now;
+                var s=b.Data;
+                pivot=s.Center.World(s.Foundation+s.Plan.top);
+                var toward=(s.LastStrike?.Ground() ?? s.BreakOrigin)-s.Center;
+                axis=Vector3.Cross(Vector3.up,toward.sqrMagnitude>.01f ? toward.normalized.World(0) : b.Body.forward);
+                offset=b.RoofDamaged.transform.position-pivot;
+                rotation=b.RoofDamaged.transform.rotation;
+            }
+
+            public void Draw(Building b,float now)
+            {
+                float seconds=Mathf.Max(0,(now-start)*Skirmish.Step);
+                float drop=.5f*9.81f*seconds*seconds;
+                // The two lower storeys fail in sequence under the descending floors.
+                Toggle(b.ShellDamaged,drop<2.4f);
+                Toggle(b.UpperDamaged,drop<b.Data.Plan.top-.6f);
+                bool falling=drop<b.Data.Height+2;
+                Toggle(b.RoofDamaged,falling);
+                if (!falling) { b.Falling=null; return; }
+                var tilt=Quaternion.AngleAxis(5*Mathf.Clamp01(drop/b.Data.Height),axis);
+                b.RoofDamaged.transform.SetPositionAndRotation(
+                    pivot+tilt*offset-Vector3.up*drop,tilt*rotation);
+            }
+        }
+
         Transform PlaceRuin(Building b)
         {
             var s=b.Data;
@@ -1394,6 +1435,11 @@ namespace Siltline
                     {
                         effects.Collapse(s,game.Ticks);
                         b.Ruin=PlaceRuin(b);
+                        if (s.Tower && b.RoofDamaged && b.Open<.98f)
+                        {
+                            FadePart(b.RoofDamaged,b.Paint,0,apartments[s.Id%apartments.Length]);
+                            b.Falling=new TowerFall(b,game.Ticks+tickFraction);
+                        }
                     }
                 }
                 bool opened=!s.Collapsed && open.Contains(s.Id);
@@ -1413,8 +1459,9 @@ namespace Siltline
                     Storeys(b,near);
                     Toggle(b.Roof,b.Roof == roof && b.Open < .98f);
                     Toggle(b.RoofDamaged,b.RoofDamaged == roof && b.Open < .98f);
-                    if (roof) FadePart(roof,b.Paint,b.Open);
+                    if (roof) FadePart(roof,b.Paint,b.Open,s.Tower ? apartments[s.Id%apartments.Length] : null);
                 }
+                b.Falling?.Draw(b,game.Ticks+tickFraction);
                 if (s.CanAdapt && !s.Collapsed && (near || b.Open>.01f)) LightRooms(b,camera);
             }
         }

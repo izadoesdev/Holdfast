@@ -3046,6 +3046,30 @@ namespace Siltline
             return n==0 ? "-" : $"p50 {sorted[n/2]:F2} p95 {sorted[n*95/100]:F2} p99 {sorted[n*99/100]:F2} max {sorted[n-1]:F2}";
         }
 
+        // Crossing the door precedes reaching a post.
+        static void WaitForPosts(Skirmish game,Structure building,int expected,Section arriving=null)
+        {
+            for (int i=0;i<120*Production.TicksPerSecond && game.Winner==0;i++)
+            {
+                game.Tick();
+                if (building.Inside!=expected || building.Holders.Count(p=>p is { AtPost:true })!=expected) continue;
+                Debug.Log($"HOUSES {building.Name}: {expected} at posts after {(i+1)*Skirmish.Step:F1}s");
+                return;
+            }
+            foreach (var p in building.Holders)
+                if (p is { AtPost:false })
+                    Debug.Log($"HOUSES waiting for {p.Team.Id}/{p.Slot} at {p.Position}, {p.Duty}, {p.IndoorPosition}");
+            if (arriving!=null)
+            {
+                var report=game.Groups[arriving.Id];
+                var routes=game.Map.Routes;
+                Debug.Log($"HOUSES {report.Activity} / {report.Feedback} ordered {report.Issued}, received {arriving.LastReceived}, door {building.Door} open {routes.Free(building.Door,Travel.Foot)}");
+                foreach (var p in arriving.People)
+                    Debug.Log($"HOUSES {p.Slot}: {p.Position} to {p.Goal}, {p.Health} {p.Duty}, post {p.Post}, connected {routes.Reachable(p.Position,building.Door,Travel.Foot)}");
+            }
+            Require($"{building.Name} holds {building.Inside}/{expected}, {building.Holders.Count(p=>p is { AtPost:true })} at posts, winner {game.Winner}");
+        }
+
         static IEnumerator FoundryStreets(FieldGame field,Camera lens,RenderTexture target)
         {
             if (!field.Paused) field.Act(Action.Pause);
@@ -3055,8 +3079,22 @@ namespace Siltline
             var tower=game.Structures.Where(b=>b.Model=="Slab").OrderBy(b=>(b.Center-square).sqrMagnitude).First();
             var guards=game.StageCheck(1,Role.Line,tower.Door+(tower.Door-tower.Center).normalized*6);
             Require(game.Garrison(game.Groups[guards.Id],tower) ? null : "Apartment rejected squad");
-            for (int i=0;i<120*Production.TicksPerSecond && tower.Inside<guards.People.Length;i++) game.Tick();
-            Require(tower.Inside==guards.People.Length ? null : $"Only {tower.Inside} soldiers reached the tower");
+            using var film=DetailFilm.Open(lens,target,"Foundry");
+            IEnumerator Roll(int frames,Vector2 a,float start,Vector2 b,float finish)
+            {
+                if (film==null) yield break;
+                field.Act(Action.Pause);
+                for (int i=0;i<frames;i++)
+                {
+                    float t=Mathf.SmoothStep(0,1,i/(frames-1f));
+                    field.Rig.Frame(Vector2.Lerp(a,b,t),Mathf.Lerp(start,finish,t));
+                    yield return null;
+                    yield return film.Record(true);
+                }
+                field.Act(Action.Pause);
+            }
+            WaitForPosts(game,tower,guards.People.Length,guards);
+            Require(guards.People.All(p=>p.AtPost && p.Building==tower) ? null : "Guards never reached their windows");
             IEnumerator Still(string name,Vector2 at,float span)
             {
                 field.Rig.Frame(at,span);
@@ -3066,10 +3104,22 @@ namespace Siltline
             yield return SettleSurvey(field);
             yield return Still("UnionSquare",square,138);
             var frame=tower.Center+field.Rig.North*9;
+            if (film!=null)
+            {
+                Time.captureFramerate=30;
+                film.StartSound();
+                yield return Roll(96,square,125,frame,51);
+            }
             yield return Still("Apartments",frame,53);
             field.Act(Action.Group,guards.Id);
-            yield return Still("TowerPosts",tower.Center,23);
+            yield return Still("TowerPosts",tower.Center,22);
             Require(field.OpenRoofs.Contains(tower.Id) ? null : "Tower did not cut away above the garrison");
+            yield return Roll(54,tower.Center,22,tower.Center,18);
+            bool lower=field.View.LookingDownstairs(tower);
+            field.View.SwitchFloor(tower);
+            yield return Still(lower ? "TowerUpper" : "TowerGround",tower.Center,22);
+            Require(field.View.LookingDownstairs(tower)!=lower ? null : "Tower floor switch failed");
+            yield return Roll(48,tower.Center,19,tower.Center,21);
             field.Selection.Clear();
 
             // Follow a real struck jamb through the simulation and the cut facade.
@@ -3084,19 +3134,39 @@ namespace Siltline
             var hit=ShotPath.First(game.Map,from,to);
             Require(hit.Wall==tower ? null : $"No jamb at {port}");
             yield return Still("WallIntact",port,12);
+            yield return Roll(24,port,13,port,12);
             game.StageBreach(from,hit,tower);
             Require(!ShotPath.First(game.Map,from,to).Blocked && tower.FractureCount>0 ?
                 null : "The breach still stopped a shot");
-            for (int i=0;i<32;i++) game.Tick();
+            void Advance(int count) { for (int i=0;i<count;i++) game.Tick(); }
+            if (film==null) Advance(12);
+            else yield return Roll(18,port,12,port,12);
             yield return Still("WallOpen",port,12);
-            // The existing siege drill finishes the structural load over time.
+            if (film==null) Advance(5*Production.TicksPerSecond);
+            else yield return Roll(150,port,12,port,10);
+            Require(ShotPath.First(game.Map,from,to).Passed ? null : "The opening sealed before repair");
+            yield return Still("WallCleared",port,10);
+            yield return Roll(66,port,10,frame,53);
+            // Let the view see each damage stage before following the fall.
+            field.Rig.Frame(frame,53);
             tower.PendingDamage=tower.Integrity;
-            for (int i=0;i<15*Production.TicksPerSecond && !tower.Collapsed;i++) game.Tick();
+            for (int i=0;i<15*Production.TicksPerSecond && !tower.Collapsed;i++)
+            {
+                int before=tower.Stage;
+                game.Tick();
+                if (tower.Stage!=before) yield return null;
+            }
             Require(tower.Collapsed && tower.Inside==0 && !game.Garrison(game.Groups[guards.Id],tower)
                 ? null : "Collapsed apartments remained occupied or accepted orders");
+            yield return null;
+            if (film==null) Advance(Production.TicksPerSecond*3/2);
+            else yield return Roll(45,frame,53,frame,53);
             yield return Still("TowerFall",frame,53);
-            for (int i=0;i<7*Production.TicksPerSecond;i++) game.Tick();
+            yield return Roll(105,frame,53,tower.Center,34);
+            Advance(12*Production.TicksPerSecond);
             yield return Still("TowerRubble",tower.Center,34);
+            yield return Roll(54,tower.Center,34,tower.Center,31);
+            Time.captureFramerate=60;
             Debug.Log($"FOUNDRY {tower.Model} at {tower.Center}, {tower.Holders.Length} posts, breach at {hit.Point}");
         }
 
@@ -3436,30 +3506,7 @@ namespace Siltline
                     if (pose.CrossingDoor && (pose.Position-house.Doorway).sqrMagnitude<1) crossing=pose;
                 }
             }
-            // The second wave also marches from the depot. Crossing the door precedes reaching a post.
-            void WaitForPosts(Structure building,int expected,Section arriving=null)
-            {
-                for (int i=0;i<120*Production.TicksPerSecond && game.Winner==0;i++)
-                {
-                    game.Tick();
-                    if (building.Inside!=expected || building.Holders.Count(p=>p is { AtPost:true })!=expected) continue;
-                    Debug.Log($"HOUSES {building.Name}: {expected} at posts after {(i+1)*Skirmish.Step:F1}s");
-                    return;
-                }
-                foreach (var p in building.Holders)
-                    if (p is { AtPost:false })
-                        Debug.Log($"HOUSES waiting for {p.Team.Id}/{p.Slot} at {p.Position}, {p.Duty}, {p.IndoorPosition}");
-                if (arriving!=null)
-                {
-                    var report=game.Groups[arriving.Id];
-                    var routes=game.Map.Routes;
-                    Debug.Log($"HOUSES {report.Activity} / {report.Feedback} ordered {report.Issued}, received {arriving.LastReceived}, door {building.Door} open {routes.Free(building.Door,Travel.Foot)}");
-                    foreach (var p in arriving.People)
-                        Debug.Log($"HOUSES {p.Slot}: {p.Position} to {p.Goal}, {p.Health} {p.Duty}, post {p.Post}, connected {routes.Reachable(p.Position,building.Door,Travel.Foot)}");
-                }
-                Require($"{building.Name} holds {building.Inside}/{expected}, {building.Holders.Count(p=>p is { AtPost:true })} at posts, winner {game.Winner}");
-            }
-            WaitForPosts(house,house.Capacity);
+            WaitForPosts(game,house,house.Capacity);
             int upstairs=0;
             for (int i=0;i<house.Capacity;i++) if (house.Holders[i]!=null && house.Holders[i].Inside && house.Storey(i)>1) ++upstairs;
             Require(house.Inside==house.Capacity && upstairs>=4 ? null : $"{house.Name} holds {house.Inside}/{house.Capacity}, {upstairs} upstairs");
@@ -3769,7 +3816,7 @@ namespace Siltline
             var guards=game.StageCheck(1,Role.Line,bazaar.Door+new Vector2(10,-2));
             var unit=game.Groups[guards.Id];
             Require(game.Garrison(unit,bazaar) ? null : "Grand bazaar hold order refused");
-            WaitForPosts(bazaar,guards.People.Length,guards);
+            WaitForPosts(game,bazaar,guards.People.Length,guards);
             field.Act(Action.Group,guards.Id);
             field.Rig.Inspect(bazaar.Center,false);
             yield return Shot("GrandBazaarGarrison",away,60);
