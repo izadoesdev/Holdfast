@@ -2376,7 +2376,13 @@ namespace Siltline.Editor
             Require(Check()==Skirmish.NearEnemy && game.NearestThreat(force,at,150,out var threat) && threat==reports[-2].Position,
                 "The footprint hid a threat or the gun turned toward the first report");
             reports.Remove(-2);
-            Require(Check()==Skirmish.NearEnemy,"A minute-old report expired early");
+            Require(Check()=="Blocked by East","A stale report masked the footprint blocker");
+            int cutoff=game.Ticks-10*Production.TicksPerSecond;
+            Sighting Report(int tick) => new(-1,tick,"Scout",at+Vector2.right*7,Vector2.left,Role.Line);
+            reports[-1]=Report(cutoff+1);
+            Require(Check()==Skirmish.NearEnemy,"The contact expired a tick early");
+            reports[-1]=Report(cutoff);
+            Require(Check()=="Blocked by East","The contact still blocked construction after ten seconds");
             reports.Remove(-1);
             Require(Check()=="Blocked by East","Missed an existing rotated corner or named the planned work first");
             site.Lost=true;

@@ -4453,10 +4453,11 @@ namespace Siltline.Editor
                     var ward=at+Vector2.right*20;
                     game.Complete(new Assignment { Type=Works.Clinic, Side=1, Start=ward, End=ward });
                 }
-                // A long detour occupies the search queue. The medic needs only
-                // the short trip around the end of the same wall.
-                nav.Wall(at+new Vector2(5,-1),at+new Vector2(5,240));
-                var detour=at+Vector2.up*120;
+                // Keep the walker queued through radio delivery while the medic
+                // has a short route around the near end of the same wall.
+                const int halfWall=320;
+                nav.Wall(at+new Vector2(5,-1),at+new Vector2(5,2*halfWall));
+                var detour=at+Vector2.up*halfWall;
                 var walker=game.StageCheck(1,Role.Line,detour).Leader;
                 Check(walker.Position==detour,$"detour start moved from {detour} to {walker.Position}");
                 Check(walker.Accept(game.Map,walker.Position+Vector2.right*10,walker.LastOrder),"detour refused");
