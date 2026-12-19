@@ -173,7 +173,9 @@ namespace Siltline
         internal string MissionError(Vector2 point) => MissionSmoke && !First.Stats.CanScreen ? NoSmoke : Game.MissionError(First,point);
         bool CanPickTarget => Selection.Count==1 && SelectedPerson<0 && Game.CanOrder(First) && Profile.Indirect(First.Role);
         public Group First => Selection.Count > 0 ? Selection[0] : null;
-        internal bool CanHelp => Selection.Exists(g=>(g.Stats.Human || g.Role==Role.Mole) && Game.CanOrder(g));
+        internal bool CanHelp => AnyOrderable(static g=>g.Stats.Human || g.Role==Role.Mole);
+        internal bool HasCombatInfantry => AnyOrderable(static g=>g.Stats.CanCapture);
+        internal bool HasInfantry => AnyOrderable(static g=>g.Stats.Human);
         List<Group> SelectedExcavator => First?.Role==Role.Mole ? new List<Group>{First} : null;
         internal bool VehiclesOnly => First!=null && !Selection.Exists(g=>g.Stats.Human);
         // Milliseconds spent in parts of the last frame, read by the player benchmark.
@@ -1091,11 +1093,7 @@ namespace Siltline
                 OverHud ? null : pick.house ?? HoveredWork?.Building;
             // A roof or label may project outside the job's ground footprint.
             if (selecting && HoveredStructure != null && HoveredWork?.Building != HoveredStructure)
-            {
-                HoveredWork = null;
-                foreach (var job in Game.WorksInProgress)
-                    if (job.Building == HoveredStructure) { HoveredWork = job; break; }
-            }
+                HoveredWork=HouseWork(HoveredStructure);
             var display=(InAir,Minimal);
             var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,corners.Count,House,First);
             int drawnSelection=selectionRevision;
@@ -1574,7 +1572,7 @@ namespace Siltline
                 return;
             }
             if (k.f1Key.wasPressedThisFrame) { Act(Action.Guide); return; }
-            if (k.uKey.wasPressedThisFrame && !ShiftHeld && !k.altKey.isPressed && !CommandHeld &&
+            if (k.uKey.wasPressedThisFrame && !ShiftHeld && !k.altKey.isPressed &&
                 Mode is Tool.Select or Tool.Patrol && CanPatrol && !Aiming && !Dragging && !draggingMap)
             {
                 Act(Action.Patrol);
@@ -3055,7 +3053,7 @@ namespace Siltline
                     ++selectionRevision;
                     Selection.Clear();
                     SelectedPerson = -1;
-                    foreach (var g in Game.OwnGroups)
+                    foreach (var g in Game.OwnDesk.Units)
                         if (Game.CanOrder(g) && !g.Busy && !g.Posted && !g.Reserved) Selection.Add(g);
                     if (First==null) Notify("No mobile units free  /  Select one to change its orders");
                     break;
@@ -3238,7 +3236,7 @@ namespace Siltline
             for (int i = 0; i < View.VisibleGroups; ++i)
             {
                 var g = Game.OwnGroups[i];
-                if (!Game.CanOrder(g) || Selection.Contains(g)) continue;
+                if (!Game.CanOrder(g) || additive && Selection.Contains(g)) continue;
                 if (hud.CounterOverlaps(g.Id,rect))
                 {
                     Selection.Add(g);
@@ -3272,11 +3270,11 @@ namespace Siltline
         bool SelectGarrison(Structure b, bool additive)
         {
             bool any = false;
-            foreach (var g in Game.OwnGroups)
+            foreach (var g in Game.OwnDesk.Units)
             {
                 if (g.Garrison != b.Id || !Game.CanOrder(g)) continue;
                 if (!any && !additive) Selection.Clear();
-                if (!Selection.Contains(g)) Selection.Add(g);
+                if (!additive || !Selection.Contains(g)) Selection.Add(g);
                 any = true;
             }
             if (any)
@@ -3287,8 +3285,12 @@ namespace Siltline
             return any;
         }
 
-        internal bool HasCombatInfantry => Selection.Exists(g=>g.Stats.CanCapture && Game.CanOrder(g));
-        internal bool HasInfantry => Selection.Exists(g=>g.Stats.Human && Game.CanOrder(g));
+        bool AnyOrderable(System.Predicate<Group> matches)
+        {
+            foreach (var g in Selection)
+                if (matches(g) && Game.CanOrder(g)) return true;
+            return false;
+        }
 
         internal Assignment HouseWork(Structure house)
         {
