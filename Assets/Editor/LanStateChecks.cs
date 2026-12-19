@@ -654,13 +654,34 @@ namespace Siltline.Editor
             var copy=Transfer(a,b,hold);
             Require(hold.Apply(a).Ok && copy.Apply(b).Ok && a.LanFingerprint()==b.LanFingerprint(),
                 "Birch order diverged on Flint");
-            foreach (var game in new[]{a,b}) { game.Handover(2); game.Handover(-2); }
+            var peers=new[]{a,b};
+            void CheckFlint()
+            {
+                foreach (var game in peers)
+                {
+                    var teams=game.Sections(-2);
+                    Require(teams[0].OrderedStance==null && !teams[1].SuppressionOrdered,
+                        "Flint retained manual stance or suppression after takeover");
+                }
+            }
+            foreach (var game in peers)
+            {
+                var flint=game.Desk(-2).Units;
+                Require(game.SetPosture(flint[0],Stance.Prone) && game.ToggleSuppression(new(){flint[1]})==true,
+                    "could not issue separate Flint stance and suppression orders");
+                game.Handover(2);
+                Require(!game.Sections(2)[unit.Id].HoldFire && game.Posture(flint[0])==Stance.Prone &&
+                    game.Sections(-2)[flint[1].Id].SuppressionOrdered,"Birch takeover changed the wrong fire orders");
+                game.Handover(-2);
+            }
+            CheckFlint();
             for (int i=0;i<40;i++)
             {
-                if (i==10) { a.Reclaim(-2); b.Reclaim(-2); }
+                if (i==10) { a.Reclaim(-2); b.Reclaim(-2); CheckFlint(); }
                 if (i==20) { a.Reclaim(2); b.Reclaim(2); }
                 a.Tick();
                 b.Tick();
+                if (i==0) CheckFlint();
                 Require(a.LanFingerprint()==b.LanFingerprint(),"four-army handover diverged");
             }
         }

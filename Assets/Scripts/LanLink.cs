@@ -27,8 +27,8 @@ namespace Siltline
     {
         internal const int Port = 47621, MaxPlayers = 4, MaxAddressLength = 15;
         internal const int MaxControlPacket = 512;
-        // Peers must agree on weapon reach, shot dispersion and threat surveys.
-        internal const uint Protocol = 0x534C0049;
+        // Peers must agree on the orders a squad retains during AI takeover.
+        internal const uint Protocol = 0x534C004A;
         internal long BytesSent { get; private set; }
         internal long BytesReceived { get; private set; }
         internal bool Writable => Connected && !Backlogged;

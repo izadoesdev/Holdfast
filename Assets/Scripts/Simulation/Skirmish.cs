@@ -715,7 +715,10 @@ namespace Siltline
             else if (Rules.HasSide(side)) extraPlanners[MatchRules.IndexOf(side)]??=resident.Opponent(Of(side));
             else throw new System.ArgumentOutOfRangeException(nameof(side));
             foreach (var team in Teams(side))
-                if (team.HoldFire || team.ForcedTarget.HasValue) team.DirectFire(Ticks);
+            {
+                team.OrderedStance=null;
+                if (team.HoldFire || team.ForcedTarget.HasValue || team.SuppressionOrdered) team.DirectFire(Ticks);
+            }
         }
 
         internal void Reclaim(int side)
