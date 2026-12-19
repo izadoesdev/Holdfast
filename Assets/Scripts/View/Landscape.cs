@@ -252,8 +252,33 @@ namespace Siltline
             Trenches = new Trenchworks(map,root);
         }
 
+        // Move only immutable GPU meshes across a rematch, never the old renderers or battlefield.
+        internal sealed class SurveyMeshes : System.IDisposable
+        {
+            internal readonly Dictionary<Vector2Int,Mesh> Uncut;
+
+            internal SurveyMeshes(Landscape source)
+            {
+                Uncut=new(source.tiles.Count);
+                foreach (var tile in source.tiles.Values)
+                {
+                    if (tile.Fine || !tile.Mesh) continue;
+                    Debug.Assert(!tile.Mesh.isReadable);
+                    Uncut.Add(tile.Key,tile.Mesh);
+                    tile.Mesh=null;
+                }
+            }
+
+            // The loader also disposes its iterator when interrupted partway through a new field.
+            public void Dispose()
+            {
+                foreach (var mesh in Uncut.Values) Object.Destroy(mesh);
+                Uncut.Clear();
+            }
+        }
+
         // Bound work between loading frames, even when the district grows.
-        internal IEnumerable<string> Build()
+        internal IEnumerable<string> Build(SurveyMeshes survey)
         {
             var clock=System.Diagnostics.Stopwatch.StartNew();
             for (int z = -ApronRows; z < field.Height/Size+ApronRows; ++z)
@@ -267,11 +292,15 @@ namespace Siltline
             foreach (var patch in tiles.Values)
             {
                 var key=patch.Key;
-                var mesh=patch.Mesh=new Mesh { name = $"Land {key.x}/{key.y}" };
-                if (patch.Pending || field.Size.Inside((Vector2)key*Size)) Fill(patch,patch.Pending);
-                else Border(field,key,mesh,vertices);
-                patch.Pending=false;
-                if (!patch.Fine) mesh.UploadMeshData(true);
+                if (patch.Pending || survey==null || !survey.Uncut.Remove(key,out patch.Mesh))
+                {
+                    patch.Mesh=new Mesh { name = $"Land {key.x}/{key.y}" };
+                    if (patch.Pending || field.Size.Inside((Vector2)key*Size)) Fill(patch,patch.Pending);
+                    else Border(field,key,patch.Mesh,vertices);
+                    patch.Pending=false;
+                    if (!patch.Fine) patch.Mesh.UploadMeshData(true);
+                }
+                var mesh=patch.Mesh;
                 var tile=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
                 tile.transform.SetParent(parent,false);
                 patch.Filter=tile.GetComponent<MeshFilter>();
@@ -1259,7 +1288,7 @@ namespace Siltline
             if (clearedCrowns) Object.Destroy(clearedCrowns);
             Trenches.Dispose();
             Object.Destroy(turf);
-            foreach (var patch in tiles.Values) Object.Destroy(patch.Mesh);
+            foreach (var patch in tiles.Values) if (patch.Mesh) Object.Destroy(patch.Mesh);
         }
     }
 }

@@ -893,7 +893,6 @@ namespace Siltline.Editor
             var sun=RenderSettings.sun;
             var lamps=Shader.GetGlobalTexture("_LampSpill");
             var vale=Shader.GetGlobalVector("_Vale");
-            var frost=Shader.GetGlobalFloat("_Frostmill");
             var drift=Shader.GetGlobalVector("_SiltlineGlassDrift");
             try
             {
@@ -2343,7 +2342,6 @@ namespace Siltline.Editor
                 RenderSettings.sun=sun;
                 Shader.SetGlobalTexture("_LampSpill",lamps);
                 Shader.SetGlobalVector("_Vale",vale);
-                Shader.SetGlobalFloat("_Frostmill",frost);
                 Shader.SetGlobalVector("_SiltlineGlassDrift",drift);
                 UnityEngine.Object.DestroyImmediate(root.gameObject);
                 // FieldView.Dispose uses delayed destruction, unavailable in edit mode.

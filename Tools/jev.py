@@ -23,8 +23,10 @@ MODEL = "jev-latest"
 HOST = "api.typesafe.ai"
 CHECKS = {"stock": "JevStock", "live": "Jev", "replay": "JevReplay"}
 RULES = ("Holdfast Town Control has five towns, each with four blocks. A squad holds one block "
-         "with at least two fit members on foot. Each town pays one point per second to the army "
-         "leading with at least two blocks. A contested block does not count. A 2-2 split pays nobody. "
+         "with at least two fit members on foot. A town pays one point per second to the army leading "
+         "in uncontested blocks. One block is enough if friendly ground surrounds the town, the "
+         "approaches are clear of enemy control and no rival holds or challenges a block. "
+         "Otherwise the leader needs at least two blocks. A tie pays nobody. "
          "The forecast accounts for empty blocks expiring. A lead at or above the goal wins. Ties play on. "
          "We play as 'us'. Pick one town to favour for the next 180 game seconds or leave the normal "
          "game AI in control. A preference does not guarantee ownership.")
@@ -261,7 +263,7 @@ def parse_args(argv=None):
     parser.add_argument("--map", choices=["RedSalt"], default="RedSalt")
     parser.add_argument("--battle", choices=["TownControl", "Holdout", "Breakthrough", "Conquest"], default="TownControl")
     parser.add_argument("--level", choices=["Easy", "Regular", "Veteran"], default="Veteran")
-    parser.add_argument("--supplies", type=int, choices=[100, 200, 300], default=100)
+    parser.add_argument("--supplies", type=int, choices=[100, 200, 300, 500, 1000], default=100)
     parser.add_argument("--seed-offset", type=int, default=0, help="add to the rival commander seed for paired trials")
     parser.add_argument("--target", type=int, choices=[2400, 3600, 4500, 5400], default=2400,
                         help="Town Control score target (4500 for standard length)")
