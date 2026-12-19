@@ -192,13 +192,18 @@ namespace Siltline.Editor
                     var town=game.Towns[2];
                     int block=trial%Town.BlockCount;
                     var target=town.BlockCenter(block);
+                    // Follow the diagonal street so the end of the line stays inside the Bazaar.
+                    var axis=new Vector2(-1,1).normalized;
                     var gun=game.StageCheck(1,role,target+Vector2.right*(320*direction));
-                    if (trench) game.Map.Excavate(target-Vector2.up*9,target+Vector2.up*9);
+                    if (trench) game.Map.Excavate(target-axis*9,target+axis*9);
                     var center=Line(target);
                     var flank=Line(town.OuterPost(block));
                     for (int i=0;i<4;i++) game.Tick();
-                    if (Count(center)!=6 || Count(flank)!=6 || game.FireMission(game.Groups[gun.Id],target)!=null)
-                        throw new InvalidOperationException($"Could not stage {role} against {town.BlockName(block)}");
+                    int start=Count(center),reserve=Count(flank);
+                    if (start!=6 || reserve!=6)
+                        throw new InvalidOperationException($"{town.BlockName(block)} defenders at {target} and {town.OuterPost(block)}: {start}/{reserve}");
+                    if (game.FireMission(game.Groups[gun.Id],target) is string error)
+                        throw new InvalidOperationException($"{role} against {town.BlockName(block)}: {error}");
                     int fired=0,last=0;
                     for (int t=0;t<1200;t++)
                     {
@@ -227,7 +232,7 @@ namespace Siltline.Editor
                         for (int i=0;i<squad.People.Length;i++)
                         {
                             var p=squad.People[i];
-                            p.Position=p.Goal=p.Previous=at+Vector2.up*((i-2.5f)*1.4f);
+                            p.Position=p.Goal=p.Previous=at+axis*((i-2.5f)*1.4f);
                         }
                         return squad;
                     }
