@@ -63,7 +63,7 @@ namespace Siltline
             {
                 Role.Badger=>new(i<2 ? -1.13f : 1.13f,3.13f,.07f+.74f*(i%2)),
                 Role.Sokol=>new(i<2 ? -.47f : .47f,1.74f,3.12f+.49f*(i%2)),
-                _=>Skirmish.RailOffset(role,i*(Profile.Roster[(int)role].PersonalStores/RackCount))
+                _=>(Vector3)Skirmish.RailOffset(role,i*(Profile.Roster[(int)role].PersonalStores/RackCount))
             };
 
             internal void Pose(Person p,float now,bool own,float impact)
