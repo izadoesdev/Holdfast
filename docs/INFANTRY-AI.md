@@ -2293,21 +2293,11 @@ Preserve this behavior.
 
 Test cited (`BehaviorChecks.ArmorCrossing`) · [Movement.cs:2018-2048,2221-2225](../Assets/Scripts/Simulation/Movement.cs#L2018-L2048)
 
-#### IND-024 · Marching Halt-to-Fire (`PauseToAim`)
+#### IND-024 · Stopping to fire on the march
 
-Walking (`Duty == Moving`, `OnMarch`, `!InPassage`, `!Overwatch`, `!MovingAway`, `!TrenchDuty`) with `CanShoot && Ammo > 0 && !Pinned && tick + (Launcher ? 12 : 4) >= RoundAt`.
+Outside squad overwatch, an eligible soldier can [pause to aim](../Assets/Scripts/Simulation/Combat.cs#L841) for 1.5 seconds and then move for 1.5–1.9 seconds before another pause. The soldier keeps the route. Soldiers skip this pause in narrow passages, while retreating, while waiting for a route or on trench duty.
 
-Alternates `30`-tick halt (`pauseUntil`, `Brace` crouching toward `LookFacing`) with `30–38`-tick march (`moveUntil`). Also holds while `tick < FireUntil || tick < ThrowUntil`.
-
-**Judgment**
-
-Prevents units from gliding while firing sniper rifles or rockets, but combines poorly with `settle = 3` and `RifleFocus` (`C-04`), firing 31%-focus snap shots every pause.
-
-**Recommendation**
-
-Raise `Walking` settle time at medium/long range (`> 24 m`) so `PauseToAim` produces a genuinely aimed shot.
-
-Test cited (`BehaviorChecks.MovingFire`) · [Combat.cs:824-837](../Assets/Scripts/Simulation/Combat.cs#L824-L837), [Movement.cs:2216-2220](../Assets/Scripts/Simulation/Movement.cs#L2216-L2220)
+The original review found that a moving rifleman could fire after just three steady ticks at any distance. [The firing decision](../Assets/Scripts/Simulation/Combat.cs#L1981) now waits for 12 steady ticks on a fresh, distant aimed shot. In the [paired march drill](#c-04--stopping-to-aim), the 95 m shot came 0.45 seconds later and the 30 m shot stayed on the same tick. The rifleman resumed the march in both trials.
 
 #### IND-025 · Refuge Search, Directional Screening & Anti-Shuttle Crossfire Lock (`Refuge` / `CoveredHere` / `Suppress`)
 
@@ -2757,15 +2747,11 @@ Source inference · [Combat.cs:839-858,970-996](../Assets/Scripts/Simulation/Com
 
 `Line`/`Guard` squad marches past an enemy spotted at `61–125 m` (no rounds landed yet).
 
-`March()` sees `p.Seen` `< 60` ticks → enables `Overwatch = true` (halting half the squad every `54–76` ticks). Meanwhile `React()` requires `seen.CloseTo(Position)` (`< 60 m`) to set `alarmUntil`, so `alarmUntil == 0` → `TravelStep` keeps `rushing = false`. Half the squad stops while the other half walks lazily at normal pace.
+A recent sighting can trigger alternating overwatch even when the contact is too far away to raise the close alarm. With no incoming pressure or Run order, the advancing soldiers can keep walking. As the groups swap, one soldier can now stop early to take over the watch if another can keep moving.
 
 **Judgment**
 
-Squads advancing at new `61–125 m` rifle distances crawl at half speed in slow-motion leapfrog until someone actually shoots near them.
-
-**Recommendation**
-
-Set `rushing = true` for the bounding half whenever `Team.Overwatch && CanBound` (or gate `Overwatch` on `tick < alarmUntil || Strain > 0.3`).
+The [handover drill](#c-04--stopping-to-aim) measured uninterrupted movement and aim through one swap. It did not measure time to reach the destination or the cost of sprinting. The original estimate of half speed was unverified.
 
 Source inference · [Skirmish.cs:535](../Assets/Scripts/Simulation/Skirmish.cs#L535), [Combat.cs:1303](../Assets/Scripts/Simulation/Combat.cs#L1303), [Company.cs:471](../Assets/Scripts/Simulation/Company.cs#L471), [Movement.cs:2394](../Assets/Scripts/Simulation/Movement.cs#L2394)
 
