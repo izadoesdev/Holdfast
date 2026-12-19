@@ -499,6 +499,8 @@ namespace Siltline.Editor
             Send(dive);
             Send(dive,false);
             Advance(10);
+            Require(a.DroneSees(pilots,tracked) && !a.DroneSees(pilots,a.Sections(1)[^2].Leader),
+                "dive dropped the tracked contact or revealed a second one");
             Require(unit.FlightState==DroneState.Diving && !unit.Scouting && tracked.Injuries==0 &&
                 a.Rival.Supplies==Skirmish.DivePrice && a.Shells.Count==0,"dive charged twice, kept surveying or hit early");
             foreach (var game in new[]{a,b}) game.Sections(1)[^1].Leader.Position+=Vector2.right*6;

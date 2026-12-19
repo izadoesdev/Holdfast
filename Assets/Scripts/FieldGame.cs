@@ -1827,10 +1827,15 @@ namespace Siltline
                     if (Mode==Tool.DroneStrike)
                     {
                         int contact=hud.DiveTarget(out var divePoint);
-                        if (Game.DiveError(First,contact,out _) is string refusal) { Result(refusal,null); return; }
+                        if (Game.DiveError(First,contact,out _) is string refusal)
+                        {
+                            Result(refusal,null);
+                            TrackShortfall(OrderCheck.Cost(Game.Own,Skirmish.DivePrice));
+                            return;
+                        }
                         var dive=Order(new(Request.DroneStrike,First,contact){Ticket=First.DroneLaunch});
                         if (dive.Ok) { Cancel(); Mark(divePoint); }
-                        Result(dive.Error,"Drone diving");
+                        Result(dive.Error,"Dive committed");
                     }
                     else if (Mode==Tool.Patrol)
                     {

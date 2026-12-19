@@ -111,8 +111,7 @@ namespace Siltline
             if (g.FlightState!=DroneState.Diving) return;
             int i=PersonIndex(s.DroneTarget);
             // Losing the feed freezes the aim point. Never reacquire a runner behind cover.
-            if (i>=0 && Ticks<s.DroneUntil && s.CanScout(Ticks) && InDroneView(s.DronePoint,people[i]) &&
-                ClearDroneView(s.DronePoint,people[i],DroneAltitude(s.Flight)) && !ProtectedYard(s.Company,people[i].Position))
+            if (i>=0 && DroneSees(s,people[i]))
                 s.PatrolCenter=people[i].Position;
             else s.DroneTarget=-1;
 
@@ -226,9 +225,16 @@ namespace Siltline
                 new Sighting(contact,Ticks,s.Call),Supported(s));
         }
 
-        internal bool DroneSees(Section s,Person p) =>
-            p.Team.Side!=s.Side && Desk(s.Side).Units[s.Id].Scouting &&
-            InDroneView(s.DronePoint,p) && ClearDroneView(s.DronePoint,p);
+        internal bool DroneSees(Section s,Person p)
+        {
+            if (p.Team.Side==s.Side) return false;
+            if (Desk(s.Side).Units[s.Id].Scouting)
+                return InDroneView(s.DronePoint,p) && ClearDroneView(s.DronePoint,p);
+            // During a dive only the locked contact can stay visible.
+            return s.DroneTarget==p.Key && Ticks<s.DroneUntil && s.CanScout(Ticks) &&
+                InDroneView(s.DronePoint,p) && !ProtectedYard(s.Company,p.Position) &&
+                ClearDroneView(s.DronePoint,p,DroneAltitude(s.Flight));
+        }
 
         static bool InDroneView(Vector2 eye,Person p) =>
             p.Mobile && !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&

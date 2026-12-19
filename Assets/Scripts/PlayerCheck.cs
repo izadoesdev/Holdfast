@@ -2266,9 +2266,10 @@ namespace Siltline
                 {
                     bool truck=role==Role.Hauler;
                     var axis=field.Rig.Right;
-                    var site=game.OpenField(axis,q=>q.x>300 && q.x<520 && q.y<380 &&
+                    // Keep both pilots outside the previous firefight. Taking cover interrupts guidance.
+                    var site=game.OpenField(axis,q=>q.y<160 && !game.ProtectedYard(game.Own,q) &&
                         game.Map.ClearPlot(q-axis*32,6) && game.Map.ClearView(q-axis*32,2,q,2) &&
-                        game.People.All(p=>(q-p.Position).sqrMagnitude>90*90),district:true);
+                        game.People.All(p=>(q-p.Position).sqrMagnitude>240*240),district:true);
                     var operators=game.StageCheck(1,Role.Drone,site-axis*32);
                     operators.HoldFire=true;
                     var pilots=game.Groups[operators.Id];
@@ -2307,24 +2308,22 @@ namespace Siltline
                     if (hud.ExpandedMap) field.Act(Action.Chart);
                     Point(mouse,lens.pixelRect.center+Vector2.right*240);
                     var selected=victim.People.First(p=>p.Key==chosen);
-                    string lost=null;
                     for (int i=0;i<100 && pilots.FlightState==DroneState.Diving;i++)
                     {
                         game.Tick();
                         yield return null;
-                        if (lost==null && operators.DroneTarget<0 && pilots.FlightState==DroneState.Diving)
-                            lost=$"lost at {game.Ticks} drone {operators.DronePoint} target {selected.Position} {selected.Health} " +
-                                $"operator {operators.Position} {operators.Leader.Duty} available {operators.CanScout(game.Ticks)}";
+                        Require(pilots.FlightState!=DroneState.Diving || operators.DroneTarget==chosen ?
+                            null : $"Lost {role} in open ground, operator {operators.Position}, available {operators.CanScout(game.Ticks)}");
                         if (i==24 && truck) Save(lens,target,"DroneDive");
                     }
                     game.Tick();
                     yield return null;
                     Save(lens,target,truck ? "DroneDiveImpact" : "DroneDiveInfantry");
                     Require(pilots.FlightState==DroneState.Refitting && !game.DronePose(pilots,1,out _) ?
-                        null : $"After diving on {role}, drone was {pilots.FlightState} at {operators.DronePoint}, {lost}");
-                    Require(selected.Injuries>0 ? null : $"Missed {role} at {selected.Position}, burst at {operators.DronePoint}, {lost}");
+                        null : $"After diving on {role}, drone was {pilots.FlightState} at {operators.DronePoint}");
+                    Require(selected.Injuries>0 ? null : $"Missed {role} at {selected.Position}, burst at {operators.DronePoint}");
                     Require(operators.Position==start && pilots.Issued==order ?
-                        null : $"Diving on {role} displaced pilots from {start} to {operators.Position}, order {order}/{pilots.Issued}, {lost}");
+                        null : $"Diving on {role} displaced pilots from {start} to {operators.Position}, order {order}/{pilots.Issued}");
                 }
                 yield return AirReview(field,hud,lens,target,mouse);
             }

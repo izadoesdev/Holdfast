@@ -821,7 +821,8 @@ Select a team and open the district map with **M** to see its reach.
   costs 75 supplies and ends scouting. A warning about nearby friendlies
   still lets you attack. The blast can hurt your own troops.
   A direct hit destroys a truck or takes 7 of a tank’s 20 health.
-  If the target breaks sight, the drone dives at its last seen position.
+  The drone tracks just that target for up to 12 seconds. If it loses sight
+  or the crew has to take cover, it dives at the last seen position.
   Medical teams and enemies in protected starting yards cannot be targeted.
   The crew gets a replacement 60 seconds after impact and launches again
   when stopped outdoors.
