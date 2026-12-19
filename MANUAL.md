@@ -578,8 +578,11 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 Press **M** for the district map. Scroll over **Map** or **Control** to zoom
 toward the pointer. Use **+ / −** to zoom around the center. Drag the zoomed
 map or use **WASD** to pan. **Backtick** fits the whole district again.
-At street level the short blue marks show entrances. Hover a roof to
-inspect a building. Map and Control keep the same view when you switch.
+When zoomed in, click the small district map in the sidebar to jump to
+another street at the same scale. The gold frame shows the area in view.
+Hover a roof to highlight its entrance and check its last report. On
+**Control**, point at a block to see its name and status in the sidebar.
+Map and Control keep the same view when you switch.
 
 The bright roads connect the towns. Fine
 contours mark three metres of elevation. Point at the map to read the grid,

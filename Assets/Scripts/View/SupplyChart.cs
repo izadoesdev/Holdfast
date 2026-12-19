@@ -512,14 +512,8 @@ namespace Siltline
                 bool hot=Hitbox(frame,Action.SupplyZoom,"View the whole district",3);
                 Paint(frame,ink);
                 var inset=new Rect(frame.x+5,frame.y+5,width,width*.8f);
-                DistrictTerrain(inset);
-                Paint(inset,Fade(ink,.43f));
+                var area=Locator(inset,supplyWindow);
                 float scale=width/Game.Map.Width;
-                var area=new Rect(inset.x+supplyWindow.x*scale,inset.yMax-supplyWindow.yMax*scale,
-                    supplyWindow.width*scale,supplyWindow.height*scale);
-                area.min=Vector2.Max(area.min,inset.min);
-                area.max=Vector2.Min(area.max,inset.max);
-                Paint(area,Fade(amber,.15f));
                 Vector2 Point(Vector2 p) => new(inset.x+p.x*scale,inset.yMax-p.y*scale);
                 if (destination.Valid)
                 {
@@ -536,12 +530,7 @@ namespace Siltline
                 }
                 Border(area,amber,1.5f);
                 Text("District",frame.x+8,frame.yMax-14,14,paper,Type.Heavy);
-                // Give GridName one key per district square, not a new string
-                // for every sub-metre movement of a tracked truck.
-                var center=supplyWindow.center;
-                float dx=(float)Game.Map.Width/columns.Length,dy=Game.Map.Height/6f;
-                var square=new Vector2((Mathf.Floor(center.x/dx)+.5f)*dx,(Mathf.Floor(center.y/dy)+.5f)*dy);
-                Code(GridName(square),frame.xMax-8,frame.yMax-14,amber,13,Align.Right);
+                Code(GridName(supplyWindow.center),frame.xMax-8,frame.yMax-14,amber,13,Align.Right);
                 Border(frame,hot?amber:steel);
                 reserved.Add(frame);
                 break;

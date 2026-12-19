@@ -25,7 +25,7 @@ namespace Siltline
         AirCycle, AirTrack, AirScope,
         TrenchShape, Support, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll, Delivery, RadioRange,
-        AddSupplyTruck, DroneStrike
+        AddSupplyTruck, DroneStrike, MapInset
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -1246,6 +1246,7 @@ namespace Siltline
             ambience.Update(Game,Rig,Phase,stopped,Muted || AudioListener.volume<=0,Fast,View.Effects);
             stage=Timings.Lap(Timings.Part.Ambience,stage);
             if (!InAir && hud.SupplyOpen && !Modal) hud.PrepareSupplyShot(remainder/Skirmish.Step);
+            Rig.Covered=hud.DistrictOpen && !Minimal && !Modal && !InAir && !Away;
             View.Display(Rig.Lens,elapsed,Phase,remainder/Skirmish.Step,Picture,OpenRoofs,owner:this);
             stage=Timings.Lap(Timings.Part.PreGround,stage);
             Voices.Update(stopped);
@@ -1741,7 +1742,7 @@ namespace Siltline
                     return;
                 }
                 // Supply uses its own destinations. Inspection must never move the hidden field selection.
-                if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.Tab or Action.Blueprint or Action.Extend or Action.SapPost or Action.Delivery) return;
+                if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.MapInset or Action.Tab or Action.Blueprint or Action.Extend or Action.SapPost or Action.Delivery) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
                 if (fortify && MissionShortcut(hit) is Vector2 aim && FireMission(aim)) return;
@@ -2692,6 +2693,9 @@ namespace Siltline
                         BeginNavigation();
                         Rig.Frame(held.Center);
                     }
+                    break;
+                case Action.MapInset:
+                    hud.CenterDistrict(Pointer);
                     break;
                 case Action.Overview:
                     if (hud.ZoomedDistrict) { ReleasePointer(); hud.FitDistrict(); break; }

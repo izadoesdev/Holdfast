@@ -903,7 +903,7 @@ namespace Siltline
         internal static float ShadowCoverage(float size) =>
             1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(30,38,size));
 
-        public void Render(Camera camera,float phase,float tick,Skirmish game)
+        public void Render(Camera camera,float phase,float tick,Skirmish game,bool covered)
         {
             for (int i=gusts.Count-1;i>=0;--i)
             {
@@ -920,6 +920,7 @@ namespace Siltline
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
             Trenches.Update(camera);
             Timings.Lap(Timings.Part.Trenches,rebuilt);
+            if (covered) return;
             float size=camera.orthographicSize, detail=size/DrawDistance;
             UpdateVisibility(camera,size,detail);
             if (falls.Count!=0) CollectFalls(detail,tick);

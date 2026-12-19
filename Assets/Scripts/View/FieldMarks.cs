@@ -1050,7 +1050,7 @@ namespace Siltline
             // The expanded map reads off-screen orders and the supply drawer reads truck courses.
             var units=play.Game.OwnDesk.Units;
             foreach (var g in units) play.Game.UpdateCourse(g);
-            if (play.Display.SupplyOpen) { Clear(); return; }
+            if (play.Display.SupplyOpen || play.Rig.Covered) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
             pixel=play.Rig.Span/Mathf.Max(1,play.Rig.Lens.pixelHeight);
             // A ground-space pixel along the view direction is foreshortened by the camera pitch.

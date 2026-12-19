@@ -82,7 +82,6 @@ namespace Siltline
             lastControlTick=0;
             zoomControl=0;
             var map=Game.Map;
-            gridNames.Clear();
             Across=map.Width/Cell;
             Down=map.Height/Cell;
             MapFlags();
@@ -374,11 +373,12 @@ namespace Siltline
             {
                 int k=i%4;
                 float fraction=(float)totals[k]/fronts.Length;
-                float y=r.y+104+(i-1)*34;
+                float y=r.y+104+(i-1)/2*30;
+                float left=r.x+(i-1)%2*(r.width*.5f+4);
                 Block(x,r.y+74,r.width*fraction,12,zoneInk[k]);
                 x+=r.width*fraction;
-                Block(r.x+6,y-6,12,12,zoneInk[k]);
-                Text(zones[k],r.x+30,y,18,paper,Type.Heavy);
+                Block(left+3,y-5,9,10,zoneInk[k]);
+                Text(zones[k],left+20,y,16,paper,Type.Heavy,max:r.width*.5f-83);
                 total+=totals[k];
                 // A contested town alone is less than 1% of this district.
                 // Never print zero beside a visible patch of occupied ground.
@@ -386,11 +386,10 @@ namespace Siltline
                 int tenths=cumulative-rounded;
                 string share=tenths==0 && totals[k]>0?"<0.1%":
                     Join(Number(tenths/10),".",Number(tenths%10),"%");
-                Code(share,r.xMax-5,y,zoneInk[k],18,Align.Right);
+                Code(share,left+r.width*.5f-7,y,zoneInk[k],16,Align.Right);
                 rounded=cumulative;
-                Block(r.x,y+16,r.width,1,steel);
             }
-            var point=chart.Contains(mouse)?ToMap(play.Pointer):play.Rig.Focus;
+            var point=InspectionPoint;
             int zone=ZoneAt(point);
             int own=0,foe=0,latest=-1;
             const float radius=InspectReach;
@@ -402,7 +401,7 @@ namespace Siltline
                     ++foe;
                     latest=Mathf.Max(latest,report.At);
                 }
-            float top=r.y+236;
+            float top=r.y+158;
             Paint(new Rect(r.x,top,r.width,73),slate);
             Block(r.x,top,3,73,zoneInk[zone]);
             Text(Join(GridName(point),"  /  ",zones[zone]),r.x+12,top+16,17,zoneInk[zone],Type.Heavy);
@@ -411,19 +410,31 @@ namespace Siltline
                 controlRevealed ? (foe==1?"   /   1 enemy":Phrase("   /   {0} enemies",foe)) :
                 foe==1?"   /   1 enemy report":Phrase("   /   {0} enemy reports",foe)),
                 r.x+12,top+38,15,paper);
-            Text(controlRevealed?"Fog of war off":latest>=0?Join("Last enemy report  /  ",ReportLabel(latest)):
-                "Move over the map to inspect another area.",r.x+12,top+58,14,quiet,max:r.width-18);
+            string block=null;
+            if (ZoomedDistrict && Game.Rules.Mode!=BattleMode.Holdout)
+                foreach (var town in Game.Towns)
+                {
+                    int i=town.BlockAt(point);
+                    if (i<0 || Game.IsGate(town) && i is not (1 or 2)) continue;
+                    block=BlockCaption(town,i);
+                    break;
+                }
+            string age=controlRevealed?"Fog of war off":latest>=0?ReportLabel(latest):null;
+            if (block!=null)
+                Text(block,r.x+12,top+58,15,focusGold,Type.Heavy,max:r.width-(age==null ? 18 : 112));
+            if (age!=null) Text(age,r.xMax-10,top+58,14,quiet,align:Align.Right);
             float y0=top+97;
             if (Game.Towns.Count>0)
             {
                 Text(Game.Rules.Towns ? "Town blocks" : "Objectives",r.x+4,y0,18,paper,Type.Heavy);
                 Text("Click to locate",r.xMax-4,y0,14,quiet,align:Align.Right);
                 MapTowns(r,y0+16,r.yMax-47,Action.TownLabel);
+                DistrictLocator(r,y0+16+Game.Towns.Count*48,r.yMax-47);
             }
             else
             {
                 Text(Phrase("Bases and reports from the last {0}s",ControlHistory.ReportLife/Production.TicksPerSecond),r.x+4,y0,15,quiet);
-                Text("Click the map to center your view.",r.x+4,y0+27,15,ice);
+                DistrictLocator(r,y0+16,r.yMax-47);
             }
             PinButton(r);
         }

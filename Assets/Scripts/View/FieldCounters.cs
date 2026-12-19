@@ -210,6 +210,12 @@ namespace Siltline
                 bool fresh = !t.Known || (t.World-centre).sqrMagnitude > 64;
                 t.World = fresh ? centre : Vector3.Lerp(t.World,centre,settle);
                 t.Known = true;
+                if (DistrictOpen)
+                {
+                    t.Rect=default;
+                    t.Shown=t.PlateVisible=t.LabelVisible=false;
+                    continue;
+                }
                 t.Shown = Place(t.World,out t.Ground) && t.Ground.x > -60 && t.Ground.x < w+60 && t.Ground.y > -60 && t.Ground.y < h+60;
                 t.Anchor=t.Ground;
                 // Lift before clustering so the layout accounts for the space
@@ -242,7 +248,7 @@ namespace Siltline
                 t.Rise = fresh ? rise : Mathf.MoveTowards(t.Rise,eased,Mathf.Min(1,24*frameDt)/(perMetre*Scale));
                 if (t.Shown) shown[shownCount++] = id;
             }
-            Layout();
+            if (!DistrictOpen) Layout();
         }
 
         int Root(int i)

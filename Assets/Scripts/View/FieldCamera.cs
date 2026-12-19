@@ -96,6 +96,8 @@ namespace Siltline
         Vector3 tremor;
         internal Vector3 RenderOffset => tremor;
         bool shaken, surveying;
+        internal bool Covered;
+        int? fieldMask;
         static FieldCamera current;
         static bool hooked;
 
@@ -350,7 +352,16 @@ namespace Siltline
         static void Jolted(ScriptableRenderContext context,Camera camera)
         {
             var rig = current;
-            if (rig == null || camera != rig.Lens || rig.surveying || rig.shaken || rig.tremor == Vector3.zero) return;
+            if (rig == null || camera != rig.Lens) return;
+            // The district covers the lens. Keep reports and audio running, and
+            // leave the HUD camera and the next frame's detail layers untouched.
+            if (rig.Covered)
+            {
+                rig.fieldMask ??= camera.cullingMask;
+                camera.cullingMask=0;
+                return;
+            }
+            if (rig.surveying || rig.shaken || rig.tremor == Vector3.zero) return;
             camera.transform.position += rig.tremor;
             rig.shaken = true;
         }
@@ -358,7 +369,13 @@ namespace Siltline
         static void Steadied(ScriptableRenderContext context,Camera camera)
         {
             var rig = current;
-            if (rig == null || camera != rig.Lens || !rig.shaken) return;
+            if (rig == null || camera != rig.Lens) return;
+            if (rig.fieldMask is int mask)
+            {
+                camera.cullingMask=mask;
+                rig.fieldMask=null;
+            }
+            if (!rig.shaken) return;
             camera.transform.position -= rig.tremor;
             rig.shaken = false;
         }

@@ -721,9 +721,9 @@ namespace Siltline
 
         void DistrictMap(Rect area)
         {
-            if (chart.Contains(mouse))
+            if (chart.Contains(mouse) || ZoomedDistrict)
             {
-                var point=ToMap(play.Pointer);
+                var point=InspectionPoint;
                 Code(GridName(point),area.x+4,area.y+16,focusGold,17);
                 Text(Join("Elevation ",Metres(Game.Map.Natural(point))),area.x+48,area.y+16,16,paper);
                 if (play.First is Group unit && OnMap(unit))
@@ -761,6 +761,7 @@ namespace Siltline
                 }
             }
             if (Game.Towns.Count>0) MapTowns(area,y,area.yMax,Action.Town);
+            DistrictLocator(area,y+Game.Towns.Count*48,area.yMax);
         }
 
         internal readonly struct OrderGrid

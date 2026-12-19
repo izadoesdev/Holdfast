@@ -556,7 +556,7 @@ namespace Siltline
             ClearHits();
             fieldPanels.Clear();
             ClearReservations();
-            chart=default;
+            chart=mapInset=default;
             Inset = 0;
             if (play.Game==null && play.Menu!=Panel.Loading) return;
             MeasureScreen(drawnAt.size,drawnAt.scale);

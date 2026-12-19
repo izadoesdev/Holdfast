@@ -24,11 +24,12 @@ namespace Siltline
         public Vector2 Clamp(Vector2 p,float margin=.5f) =>
             new(Mathf.Clamp(p.x,margin,Width-margin),Mathf.Clamp(p.y,margin,Height-margin));
 
+        static readonly string[] squares=new string[8*6];
         public string Grid(Vector2 at)
         {
             int column=Mathf.Clamp((int)(at.x*8/Width),0,7);
             int row=Mathf.Clamp((int)((Height-at.y)*6/Height),0,5);
-            return $"{(char)('A'+column)}{row+1}";
+            return squares[row*8+column] ??= $"{(char)('A'+column)}{row+1}";
         }
     }
 

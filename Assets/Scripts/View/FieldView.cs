@@ -1560,7 +1560,7 @@ namespace Siltline
             gestureBlend=Mathf.SmoothStep(0,1,levels.FineBlend(4));
             contactBlend=1-Mathf.SmoothStep(0,1,(camera.orthographicSize-9)/7);
             sight.Update(game,owner?.Lan.LocalSeat ?? -1,AirFeed,RevealEnemies || owner?.AtTitle==true,Time.unscaledDeltaTime);
-            land.Render(camera,phase,game.Ticks+fraction,game);
+            land.Render(camera,phase,game.Ticks+fraction,game,owner?.Rig.Covered==true);
             t=Timings.Lap(Timings.Part.Ground,t);
             Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,levels.Detail);
             SyncGroups(displaying:true);

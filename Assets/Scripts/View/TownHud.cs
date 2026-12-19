@@ -242,6 +242,7 @@ namespace Siltline
                         if (Hitbox(new Rect(p.x-7,p.y-7,14,14),Action.TownLabel,id:i)) hint=TownHint(town);
                         continue;
                     }
+                    if (ZoomedDistrict && !Grow(district,Town.SearchRadius).Contains(town.Center)) continue;
                     if (layer==MapLayer.Control || play.OuterStreets || town.Contested ||
                         hover==(Action.TownLabel,i) || hover==(Action.Town,i) ||
                         chart.Contains(mouse) && (p-mouse).sqrMagnitude<60*60)
@@ -266,12 +267,25 @@ namespace Siltline
             }
         }
 
+        string BlockCaption(Town town,int i)
+        {
+            var b=town.Block(i);
+            string state=Game.IsGate(town) ? "Cross here" : b.Contested ? "Contested" :
+                b.Receding ? Phrase("Fading · {0}s",b.PhaseLeft) :
+                b.Claimant==Game.Viewer ? Phrase(b.Owner==0 ? "Taking · {0}s" : "Clearing · {0}s",b.PhaseLeft) :
+                b.Claimant!=0 ? Join(OwnerName(b.Claimant),Phrase(" · {0}s",b.PhaseLeft)) :
+                b.Empty ? Phrase("{0}s left",Town.Grace-b.VacantSeconds+1) :
+                b.Owner==Game.Viewer && b.GraceUsed>0 ? Phrase("Grace · {0}s",Town.Grace-b.GraceUsed) : OwnerName(b.Owner);
+            return Join(town.BlockName(i),"   ",state);
+        }
+
         // Draw in ground coordinates. The block captions are ink only so an
         // order on a street, building or trench still reaches that location.
         void DrawBlocks(Town town,Rect bounds,bool map)
         {
             bool gate=Game.IsGate(town);
             bool pickup=Game.Rules.Mode==BattleMode.Holdout;
+            int inspected=map && ZoomedDistrict && layer==MapLayer.Control ? town.BlockAt(InspectionPoint) : -1;
             for (int i=0;i<Town.BlockCount;i++)
             {
                 if (gate && i is not (1 or 2)) continue;
@@ -285,7 +299,7 @@ namespace Siltline
                 {
                     var to=SupportScreen(points[j%points.Count],map);
                     if (SpanIn(bounds,a,to,out var from,out var end))
-                        Trace(from,end,Fade(tint,map ? .94f : .67f),map ? 1 : 1.5f);
+                        Trace(from,end,i==inspected ? focusGold : Fade(tint,map ? .78f : .67f),i==inspected ? 2 : map ? 1 : 1.5f);
                     a=to;
                 }
                 if (play.OuterStreets)
@@ -300,13 +314,8 @@ namespace Siltline
                 }
                 if (pickup || (map ? layer!=MapLayer.Control || DistrictWindow.width>320 : play.Rig.Span>245)) continue;
                 var p=SupportScreen(town.BlockCenter(i),map);
-                string state=gate ? "Cross here" : b.Contested ? "Contested" :
-                    b.Receding ? Phrase("Fading · {0}s",b.PhaseLeft) :
-                    b.Claimant==Game.Viewer ? Phrase(b.Owner==0 ? "Taking · {0}s" : "Clearing · {0}s",b.PhaseLeft) :
-                    b.Claimant!=0 ? Join(OwnerName(b.Claimant),Phrase(" · {0}s",b.PhaseLeft)) :
-                    b.Empty ? Phrase("{0}s left",Town.Grace-b.VacantSeconds+1) :
-                    b.Owner==Game.Viewer && b.GraceUsed>0 ? Phrase("Grace · {0}s",Town.Grace-b.GraceUsed) : OwnerName(b.Owner);
-                string caption=Join(town.BlockName(i),"   ",state);
+                if (map && !gate && !b.Contested && b.Claimant==0 && !b.Empty && b.GraceUsed==0) continue;
+                string caption=BlockCaption(town,i);
                 float width=Length(caption,13,Type.Heavy)+18;
                 var box=new Rect(p.x-width*.5f,p.y-36,width,22);
                 if (!bounds.Contains(box.min) || !bounds.Contains(box.max) || !Clear(box)) continue;

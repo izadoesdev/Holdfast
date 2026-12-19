@@ -17,12 +17,7 @@ namespace Siltline
         readonly HashSet<int> labeledHosts=new();
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
-        readonly Dictionary<Vector2,string> gridNames=new();
-        string GridName(Vector2 p)
-        {
-            if (!gridNames.TryGetValue(p,out var grid)) Store(gridNames,p,grid=Game.Map.Size.Grid(p));
-            return grid;
-        }
+        string GridName(Vector2 p) => Game.Map.Size.Grid(p);
 
         Rect district;
         float zoomWidth;
@@ -92,6 +87,56 @@ namespace Siltline
         }
 
         void DistrictTerrain(Rect box) => Paint(box,white,DistrictSource(-4));
+
+        Rect mapInset;
+        Vector2 InspectionPoint => chart.Contains(mouse) ? ToMap(play.Pointer) :
+            ZoomedDistrict ? district.center : play.Rig.Focus;
+
+        // Both locators use the full survey, even when the main map is cropped.
+        Rect Locator(Rect inset,Rect window)
+        {
+            Paint(inset,white,new Rect(-4*sheetWidth,0,sheetWidth,SheetHeight));
+            Paint(inset,Fade(ink,.26f));
+            float scale=inset.width/Game.Map.Width;
+            var area=new Rect(inset.x+window.x*scale,inset.yMax-window.yMax*scale,
+                window.width*scale,window.height*scale);
+            area.min=Vector2.Max(area.min,inset.min);
+            area.max=Vector2.Min(area.max,inset.max);
+            Paint(area,Fade(amber,.15f));
+            return area;
+        }
+
+        void DistrictLocator(Rect panel,float top,float bottom)
+        {
+            if (!ZoomedDistrict) return;
+            float height=Mathf.Min(panel.width*.8f,bottom-top-20);
+            if (height<84) return;
+            float width=height*1.25f;
+            mapInset=new Rect(panel.center.x-width*.5f,top+12,width,height);
+            bool hot=Hitbox(mapInset,Action.MapInset,"Click to move the map here");
+            var area=Locator(mapInset,district);
+            float scale=width/Game.Map.Width;
+            Vector2 Point(Vector2 p) => new(mapInset.x+p.x*scale,mapInset.yMax-p.y*scale);
+            foreach (var town in Game.Towns) Dot(Point(town.Center),6,TownTint(town));
+            foreach (var g in play.Selection)
+                if (OnMap(g))
+                {
+                    var p=Point(g.Position);
+                    Dot(p,8,ink);
+                    Dot(p,5,ice);
+                }
+            Border(Grow(area,1),ink,2);
+            Border(area,focusGold,Mathf.Max(1.6f,1/Scale));
+            Border(Grow(mapInset,1),hot?paper:steel);
+        }
+
+        internal void CenterDistrict(Vector2 pointer)
+        {
+            if (!ZoomedDistrict || mapInset.width<=0) return;
+            var p=Rect.PointToNormalized(mapInset,ToHud(pointer));
+            zoomWidth=0;
+            SetDistrict(new Vector2(p.x*Game.Map.Width,(1-p.y)*Game.Map.Height),district.width);
+        }
 
         void ChartStroke(Vector2 a,Vector2 b,float width,Color32 tint)
         {
@@ -259,7 +304,7 @@ namespace Siltline
             var origin=MapPoint(new Vector2(0,Game.Map.Height));
             var extent=MapPoint(new Vector2(Game.Map.Width,0))-origin;
             float dx=extent.x/columns.Length,dy=extent.y/rows;
-            var reference=chart.Contains(mouse) ? mouse : MapPoint(play.Rig.Focus);
+            var reference=chart.Contains(mouse) ? mouse : ZoomedDistrict ? chart.center : MapPoint(play.Rig.Focus);
             int column=Mathf.FloorToInt((reference.x-origin.x)/dx);
             int row=Mathf.FloorToInt((reference.y-origin.y)/dy);
             var line=Fade(paper,.28f);
@@ -322,29 +367,24 @@ namespace Siltline
 
         void StreetDetail()
         {
-            float scale=chart.width/DistrictWindow.width;
-            if (scale<=1.8f) return;
-            float detail=Mathf.InverseLerp(1.8f,3,scale);
-            var cursor=ToMap(play.Pointer);
-            foreach (var b in Buildings)
+            if (hover.action!=Action.Map || !chart.Contains(mouse) || chart.width/DistrictWindow.width<=1.8f) return;
+            var b=Game.Map.StructureAt(ToMap(play.Pointer),0);
+            if (b==null || !ShowChartBuilding(b)) return;
+            var last=MapPoint(b.Corner(3));
+            for (int i=0;i<4;i++)
             {
-                if (!ShowChartBuilding(b) || !Grow(DistrictWindow,b.Half.magnitude).Contains(b.Center)) continue;
-                bool hot=hover.action==Action.Map && chart.Contains(mouse) && b.Contains(cursor);
-                var edge=Fade(hot?focusGold:paper,detail*(hot?1:.72f));
-                var last=MapPoint(b.Corner(3));
-                for (int i=0;i<4;i++)
-                {
-                    var next=MapPoint(b.Corner(i));
-                    ChartStroke(last,next,2.7f,Fade(ink,detail));
-                    ChartStroke(last,next,hot?2:1,edge);
-                    last=next;
-                }
-                var door=MapPoint(b.Doorway);
-                var step=MapPoint(b.Door);
-                ChartStroke(door,step,4,Fade(ink,detail));
-                ChartStroke(door,step,2,Fade(hot?focusGold:ice,detail));
-                if (hot) hint=Join(b.Name,"  /  ",StructureStatus(b,Known(b)));
+                var next=MapPoint(b.Corner(i));
+                if (SpanIn(chart,last,next,out var a,out var end)) Trace(a,end,focusGold,2);
+                last=next;
             }
+            var step=MapPoint(b.Door);
+            if (SpanIn(chart,MapPoint(b.Doorway),step,out var from,out var to)) Trace(from,to,focusGold,2);
+            if (Grow(chart,-5).Contains(step))
+            {
+                Dot(step,9,ink);
+                Dot(step,5,focusGold);
+            }
+            hint=Join(b.Name,"  /  ",StructureStatus(b,Known(b)));
         }
 
         void Map()
@@ -365,7 +405,22 @@ namespace Siltline
                         RouteStroke(line.Source.Position,line.Destination?.Position??line.Target.Position,line.Destination?.Priority==Urgency.Paused?quiet:amber);
             if (play.Mode==Tool.Build) ConstructionAreas();
             if (ExpandedMap && layer==MapLayer.Control && chart.Contains(mouse))
-                ChartRing(ToMap(play.Pointer),InspectReach,Fade(white,ZoomedDistrict ? .46f : .78f),true);
+            {
+                float radius=InspectReach*chart.width/DistrictWindow.width;
+                if (radius<120) ChartRing(ToMap(play.Pointer),InspectReach,Fade(white,.78f),true);
+                else
+                {
+                    // At street scale mark the sampled perimeter without crossing every road.
+                    for (int i=0;i<16;i++)
+                    {
+                        float angle=i*(Mathf.PI/8);
+                        var direction=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+                        var p=mouse+direction*radius;
+                        var half=Vector2.Perpendicular(direction)*6;
+                        ChartStroke(p-half,p+half,2,Fade(white,.72f));
+                    }
+                }
+            }
             if (ExpandedMap) Viewport();
             var north=chart.min+new Vector2(11,11);
             if (!ExpandedMap) Dot(north,17,Fade(ink,.84f));
@@ -470,8 +525,11 @@ namespace Siltline
                     foreach(var point in g.Course)
                     {
                         Vector2 q=MapPoint(point);
-                        ChartStroke(last,q,3,shadow);
-                        ChartStroke(last,q,1.65f,g.Pending?amber:friendlyMark);
+                        if (SpanIn(chart,last,q,out var start,out var end))
+                        {
+                            Stroke(start,end,3,shadow);
+                            Stroke(start,end,1.65f,g.Pending?amber:friendlyMark);
+                        }
                         last=q;
                     }
                     if (!ExpandedMap && g.Course.Count>0) Dot(last,9,white,true);
@@ -759,7 +817,8 @@ namespace Siltline
                 var a=input[i];
                 var b=input[(i+1)%count];
                 if (fill>0 && i>0 && i<count-1) Quad(input[0],a,b,b,Fade(white,fill),default);
-                Trace(a,b,white,weight);
+                if (ZoomedDistrict) Stroke(a,b,weight,Fade(white,.42f));
+                else Trace(a,b,white,weight);
             }
             // Only the real top edge carries the heading, never a clipped bank.
             float size=ExpandedMap ? 9 : 6;

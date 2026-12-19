@@ -75,6 +75,7 @@ namespace Siltline
     {
         internal int ChartQuads => vertexCount/4;
         internal string ChartHint => hint;
+        internal Vector2 InsetSize => mapInset.size*Scale;
         internal Vector2 ChartPixel(Vector2 world)
         {
             var center=ControlCenter(Action.Map);
@@ -2381,6 +2382,7 @@ namespace Siltline
                 field.Act(Action.Group,game.Groups.First(g=>g.Role==Role.Line).Id);
                 field.Rig.Frame(game.Map.Size.Center);
                 for(int i=0;i<15;i++) yield return null;
+                Require(!field.Rig.Covered && lens.cullingMask!=0 ? null : "Closing the district hid the field camera");
                 yield return Sample("Market",game.Count);
                 Save(lens,target,"FullHUD");
                 yield return CompactRoster(field,hud,lens,target);
@@ -2434,11 +2436,19 @@ namespace Siltline
                 yield return MapCost(field,hud,"pan",mouse);
                 Require(Vector2.Distance(hud.ToMap(center),point)<.15f ? null : "Round trip pan moved the district");
             }
+            var jump=hud.ControlCenter(Action.MapInset)-hud.InsetSize*.25f;
+            var streetScale=Vector2.Distance(hud.ToMap(cursor),hud.ToMap(center));
+            yield return Click(mouse,jump);
+            Require(hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(center),field.Game.Map.Size.Center*.5f)<4 &&
+                Mathf.Abs(Vector2.Distance(hud.ToMap(cursor),hud.ToMap(center))-streetScale)<.05f ?
+                null : $"District inset landed at {hud.ToMap(center)} or lost zoom");
+            Save(lens,target,"MapJump");
             yield return PressKey(UnityEngine.InputSystem.Key.Minus);
             Require(Vector2.Distance(hud.ToMap(cursor),hud.ToMap(center))>width*.125f && field.Rig.Focus==focus && field.Rig.Span==span ?
                 null : "Map keys missed the chart or moved the battlefield underneath");
             yield return Click(mouse,hud.ControlCenter(Action.Overview));
-            Require(hud.ExpandedMap && !hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(cursor),anchor)<.1f ?
+            Require(hud.ExpandedMap && !hud.ZoomedDistrict && !hud.HasPanelControl(Action.MapInset,0) &&
+                Vector2.Distance(hud.ToMap(cursor),anchor)<.1f ?
                 null : "Fit district did not recover the full map");
         }
 

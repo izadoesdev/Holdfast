@@ -609,7 +609,7 @@ def surface(lots,props,h,salt,dune,rng):
     return plan
 
 
-def district(h,buildings,plans):
+def district(h,buildings,growth,plans):
     # Two texels per metre. Sample cell centres north up, just like the HUD.
     from scipy.ndimage import map_coordinates
     z,x=np.ogrid[0:2*H,0:2*W]
@@ -618,27 +618,43 @@ def district(h,buildings,plans):
     south,east=np.gradient(smooth,.5)
     # Raking light from the northwest and a thin isoline every three metres.
     slope=np.hypot(south,east)
-    light=(south+east)*47/(1+slope)
+    light=(south+east)*68/(1+slope)
     contour=np.abs((smooth+1.5)%3-1.5)/np.maximum(.025,slope)
     light-=17*saturate(1-contour)
     light+=np.clip((smooth-gaussian_filter(smooth,14))*6,-15,14)
-    color=rgb("26353a")+saturate((smooth-2)/18)[:,:,None]*rgb("373122")
+    # The field atlas carries the actual access paths, yards and rock beds.
+    # Keep their local contrast under the height wash and surveyed road ink.
+    with Image.open(OUT/"RedSaltGround.png") as atlas:
+        soil=atlas.convert("L").resize((2*SPAN,2*SPAN),Image.Resampling.LANCZOS)
+    soil=np.asarray(soil.crop((64,2*(NORTH-H),64+2*W,2*NORTH)),dtype="f")
+    light+=.18*(soil-154)+.54*(soil-gaussian_filter(soil,9))
+    color=rgb("344545")+saturate((smooth-2)/18)[:,:,None]*rgb("443721")
     paper=image(color+light[:,:,None])
     # Draw smooth shoulders alongside the road spline. Rounding each short
     # segment to the output grid made the curves visibly stair-step at 8x.
     k=8
     ink=Image.new("RGBA",(W*k,H*k))
     d=ImageDraw.Draw(ink)
+    for p in growth:
+        if p["model"]=="Tuft": continue
+        tree=p["model"].startswith("Aspen")
+        stone=p["model"]=="Stone"
+        r=k*p["size"]*(2.1 if tree else .9)
+        a,b=k*p["x"],k*(H-p["z"])
+        d.ellipse((a-r*.6,b-r*.5,a+r*1.5,b+r*1.6),"#233234")
+        d.ellipse((a-r,b-r,a+r,b+r),"#676761" if stone else "#466453")
+        d.ellipse((a-r*.9,b-r*.9,a+r*.34,b+r*.34),"#868278" if stone else "#768764")
     roads=[]
     for width,nodes in sorted(ROADS):
         points=path(nodes,[])*[k,-k]+[0,H*k]
         tangent=np.gradient(points,axis=0)
         normal=tangent[:,::-1]*[1,-1]/np.linalg.norm(tangent,axis=1)[:,None]
         roads.append((width,points,normal))
-    for edge in (True,False):
+    for fraction in (.56,.43,.30):
         for width,points,normal in roads:
-            offset=normal*k*width*(.5 if edge else .36)
-            fill="#18262b" if edge else "#e2ca90" if width>5 else "#b8b295" if width>=4 else "#858d82"
+            offset=normal*k*width*fraction
+            fill="#1d2a2c" if fraction==.56 else "#918268" if fraction==.43 else (
+                "#eed092" if width>5 else "#bfb69b" if width>=4 else "#959a87")
             d.polygon(list(map(tuple,np.concatenate((points+offset,(points-offset)[::-1])))),fill)
     # Use room dimensions, not the radius cleared for the yard. The two
     # relay houses are placed by Battlefield rather than the prop survey.
@@ -653,14 +669,21 @@ def district(h,buildings,plans):
             return k*(a+c*u-s*v),k*(b+s*u+c*v)
         if p["model"] not in half:
             r=p["radius"]*.68
-            d.polygon([at(-r,-r/2),at(r,-r/2),at(r,r/2),at(-r,r/2)],"#54605d")
+            d.polygon([at(-r,-r/2),at(r,-r/2),at(r,r/2),at(-r,r/2)],"#74776a",outline="#223435",width=3)
             continue
         w,l=half[p["model"]]
         corners=[at(-w,-l),at(w,-l),at(w,l),at(-w,l)]
-        d.polygon([(x+k*.6,y+k*.9) for x,y in corners],"#142026")
-        d.polygon(corners,"#9f9e91")
-        d.polygon([at(-w,0),at(w,0),*corners[2:]],"#777e79")
-        d.line(corners+[corners[0]],"#1b282c",width=k//2)
+        shadow=min(2.4,.4*min(w,l))*k
+        d.polygon([(x+shadow,y+shadow) for x,y in corners],"#152124")
+        d.polygon(corners,"#a8a598")
+        d.line(corners+[corners[0]],"#162527",width=k)
+        if p["model"] in ("Barn","Farm","Mill","Hangar"):
+            d.polygon([at(-w+.5,0),at(w-.5,0),at(w-.5,l-.5),at(-w+.5,l-.5)],"#717973")
+            d.line([at(-w+.5,0),at(w-.5,0)],"#e6d4ac",width=4)
+        else:
+            d.line([at(-w+.7,l-.7),at(-w+.7,-l+.7),at(w-.7,-l+.7)],"#ded2b6",width=4)
+            if min(w,l)>5:
+                d.polygon([at(w-3,l-3),at(w-1,l-3),at(w-1,l-1),at(w-3,l-1)],"#656c68")
     ink=ink.resize(paper.size,Image.Resampling.LANCZOS)
     paper.paste(ink,mask=ink.getchannel("A"))
     save(paper,OUT/"RedSaltDistrict.png")
@@ -718,8 +741,8 @@ def bake():
         clear &= d>APRON
     props.extend(p for p in growth if clear[p["z"],p["x"]] and not blocks_alley(p["x"],p["z"],3))
     ground.export("RedSalt",BASES[0],props,SITES,ROADS,[],None,h,folder=OUT)
-    district(np.rint(h*100).astype("f")/100,props[:len(lots)],plans)
     plan=surface(lots,props,h,salt,dune,rng)
+    district(np.rint(h*100).astype("f")/100,props[:len(lots)],props[len(lots):],plans)
     chart(plan,h,lots,props)
 
 
