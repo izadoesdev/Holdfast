@@ -101,7 +101,61 @@ namespace Siltline.Editor
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
             var at=new Vector2(25.5f,213.5f);
+            MarchingContact(flat,at);
             return PoseDraws(flat,at)+"; "+CloseResponses(flat,at)+"; "+CoverArrivals(flat,at);
+        }
+
+        static void MarchingContact(Vale flat,Vector2 at)
+        {
+            // Bring the rifle up against the same kind of target after a period of movement.
+            foreach (int distance in new[]{30,95})
+            {
+                var game=new Skirmish(flat);
+                var team=game.StageCheck(1,Role.Line,at-Vector2.up*6);
+                foreach (var member in team.People) member.NextRound=int.MaxValue;
+                var p=team.Leader;
+                StartLeg(game.Map,p,at);
+                p.Facing=Vector2.up;
+                p.NextRound=28;
+                var target=game.StageCheck(-1,Role.Hauler,at+Vector2.up*distance).Leader;
+                int ammo=p.Ammo;
+                while (game.Ticks<80 && p.Ammo==ammo) game.Tick();
+                int aim=p.AimTicks, fired=game.Ticks;
+                var from=p.Position;
+                Check(p.Target==target && p.Ammo<ammo && p.Walking && from.y>at.y+1,"missing shot on the march");
+                for (int i=0;i<45;i++) game.Tick();
+                Debug.Log($"MARCH at {distance} m fired at tick {fired}, steady {aim} ticks, resumed {p.Position.y-from.y:F2} m");
+                Check(p.Goal==p.MarchGoal && p.Position.y>from.y+1,"shooting cancelled the march");
+            }
+
+            // Count the gap between the two halves actually aiming, not the order to switch.
+            var match=new Skirmish(flat);
+            var line=match.StageCheck(1,Role.Line,at);
+            var truck=match.StageCheck(-1,Role.Hauler,at+Vector2.up*95).Leader;
+            foreach (var p in line.People)
+            {
+                StartLeg(match.Map,p,at+Vector2.right*(p.Slot*2));
+                p.Facing=Vector2.up;
+                p.NextRound=90;
+            }
+            while (!line.Overwatch && match.Ticks<20) match.Tick();
+            Check(line.Overwatch,"no covering group on first contact");
+            int swap=line.NextBound, old=line.Bound, gaps=0, moving=0;
+            while (match.Ticks<swap+Person.ContactInterval)
+            {
+                match.Tick();
+                if (match.Ticks<swap-Person.ContactInterval) continue;
+                bool aimed=false,advanced=false;
+                foreach (var p in line.People)
+                {
+                    aimed|=p.Target==truck && p.AimTicks>0 && p.Ammo>0;
+                    advanced|=p.Position.y>p.Previous.y+.01f;
+                }
+                if (!aimed) ++gaps;
+                if (advanced) ++moving;
+            }
+            Debug.Log($"MARCH handover at {swap}, {gaps} ticks without aim, {moving} advancing");
+            Check(line.Overwatch && line.Bound!=old && moving>0,"handover stalled");
         }
 
         static string PoseDraws(Vale flat,Vector2 at)
