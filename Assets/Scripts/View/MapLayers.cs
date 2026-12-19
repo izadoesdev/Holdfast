@@ -35,22 +35,13 @@ namespace Siltline
             if (next==MapLayer.Supply) OpenSupply();
         }
 
-        void LayerTabs(Rect r,bool mini=false)
+        void LayerTabs(Rect r)
         {
-            float third=r.width/3;
+            float width=r.width/layers.Length;
             for (int i=0;i<layers.Length;i++)
-            {
-                var b=new Rect(r.x+i*third,r.y,third,r.height);
-                bool pinned=mini && !ExpandedMap && i!=0 && (int)Pinned==i;
-                if (pinned)
-                {
-                    b.width-=29;
-                    ToolIcon(new Rect(b.xMax,b.y,29,b.height),15,Action.PinLayer,"Remove field overlay");
-                }
-                PanelTab(b,mini && i==0?"Map   M":layers[i],mini && i==0?Action.Chart:Action.MapLayer,i,
-                    pinned || ExpandedMap && (int)layer==i,i==0?"District map   M":
-                    i==1?"Show reported control and contested ground":"Inspect stores and assign supply trucks");
-            }
+                PanelTab(new Rect(r.x+i*width,r.y,width,r.height),layers[i],Action.MapLayer,i,(int)layer==i,
+                    i==0?"District map   M":i==1?"Show reported control and contested ground":"Inspect stores and assign supply trucks",
+                    i==0?28:i==1?20:11);
         }
 
         internal float TerritoryOpacity => play.Minimal || play.InAir || play.Modal || ExpandedMap ||

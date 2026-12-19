@@ -448,15 +448,14 @@ namespace Siltline
             bool ready=flight && air.OnStation(Game.Ticks);
             string help=ready ? "Reaper Drone on station   /   Y opens the view" :
                 flight ? "Reaper Drone en route" : TurnsBuilding && index is 2 or 3 ? "R turns the building" : tab.help;
-            bool hot=Hitbox(cell,Action.Tab,open ? "Close   Esc" : help,index);
-            if (open || hot) Paint(cell,open?focusGold:fieldHover);
-            var tint=open ? ink : ready ? focusGold : white;
+            var tint=TabFace(cell,Action.Tab,index,open,open ? "Close   Esc" : help);
+            if (ready && !open) tint=focusGold;
             float x=cell.center.x;
             if (flight)
                 Text(FlightTime(ready?air.Remaining(Game.Ticks):air.UntilReady(Game.Ticks)),x,cell.y+15,
                     17,tint,Type.Mono,Align.Center);
             else Icon(tab.icon,x-12,cell.y+3,24,tint);
-            Text(tab.title,x,cell.yMax-11,15,open||hot||ready?tint:quiet,Type.Mono,Align.Center,max:cell.width-4);
+            Text(tab.title,x,cell.yMax-11,15,tint,Type.Mono,Align.Center,max:cell.width-4);
         }
 
         void ResourcesBar(float left)
@@ -656,12 +655,24 @@ namespace Siltline
             BaseReport(new Rect(chart.xMax+8,chart.y,body.xMax-chart.xMax-8,chart.height));
         }
 
-        void PanelTab(Rect r,string label,Action action,int id,bool selected,string help=null)
+        Color32 TabFace(Rect cell,Action action,int id,bool selected,string help)
         {
-            bool hot=Hitbox(r,action,help,id);
-            var face=new Rect(r.x+1,r.y,r.width-2,r.height-2);
-            CommandState(face,hot,selected);
-            Text(label,r.center.x,r.center.y-1,16,selected?focusGold:hot?white:quiet,Type.Mono,Align.Center,max:r.width-7);
+            bool hot=Hitbox(cell,action,help,id);
+            if (selected || hot) Paint(cell,selected?focusGold:fieldHover);
+            return selected ? ink : hot ? white : paper;
+        }
+
+        void PanelTab(Rect r,string label,Action action,int id,bool selected,string help=null,int icon=-1)
+        {
+            var tint=TabFace(r,action,id,selected,help);
+            float x=r.center.x,width=r.width-7;
+            if (icon>=0 && Length(label,16,Type.Mono)+22<=width)
+            {
+                Icon(icon,x-(Length(label,16,Type.Mono)+22)*.5f,r.center.y-9,18,tint);
+                x+=11;
+                width-=22;
+            }
+            Text(label,x,r.center.y,16,tint,Type.Mono,Align.Center,max:width);
         }
 
         (string hold,string clock) DeliveryTiming => Game.Sites[0].Lost ? ("Main FOB lost","OFFLINE") :

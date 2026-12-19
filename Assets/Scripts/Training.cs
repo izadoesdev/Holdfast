@@ -127,7 +127,7 @@ namespace Siltline
             Step.Look => "Pan with WASD. Zoom with the wheel or + / −.",
             Step.Select => "Click a squad badge or open the stacked Units icon.",
             Step.Move => Towns ? "Right-click a town beside the score." : "Right-click open ground near your squad.",
-            Step.Recruit => "Press R for Recruit, then 1 for a squad.",
+            Step.Recruit => "Press R for Infantry, then 1 for a squad.",
             Step.Build => "Press T and drag near your base. Release on green.",
             Step.Reports => "Press L to open Radio.",
             Step.Capture => Towns ? Town.CaptureRule :
