@@ -640,6 +640,7 @@ namespace Siltline.Editor
 
             var reports=new CommandPost();
             var planner=new Commander(new Force(-1,vale.home,"Test",0),vale.relays,towns:new[]{town});
+            from=town.Center-Vector2.up*(VehicleLibrary.MountedRange+60);
             Register(reports,field,Role.Line,from,1);
             var team=reports.Units[0];
             team.Position=from;

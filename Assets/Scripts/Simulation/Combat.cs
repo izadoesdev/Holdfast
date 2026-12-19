@@ -805,6 +805,7 @@ namespace Siltline
         int steadyTicks, pauseUntil, moveUntil, fallBackAt;
         const int KneelTicks=12;
         internal float GuardFocus => Mathf.Lerp(.26f,.62f,(steadyTicks-6*BurstInterval)/50f);
+        internal float RifleFocus => Mathf.Lerp(.25f,1,steadyTicks/(MemberRole==Role.Sniper ? 16f : 36f));
         internal int BurstRound => Feed.Fired;
 
         // Smooth fit to the PEO Soldier stressed-fire estimates at 200, 300 and
@@ -2164,6 +2165,7 @@ namespace Siltline
             bool guard=p.MemberRole==Role.Guard || p.Gunner;
             bool sniper=p.MemberRole==Role.Sniper && !p.Gunner;
             bool scout=sniper || !guard && p.Team.Role==Role.Scout;
+            float sightScale=sniper ? .42f : scout ? .8f : 1;
             float pauseRoll=Roll();
             var mode=FireMode.Measured;
             bool mounted=p.Team.Stats.MountedGun;
@@ -2186,15 +2188,15 @@ namespace Siltline
             else
             {
                 float movement=p.MovementAccuracy();
-                float scale=sniper ? .42f : scout ? .8f : 1;
-                chance=Person.RifleChance(distance*scale);
-                if (guard) chance*=p.GuardFocus;
+                // A snap shot has less time to settle. Losing the target resets focus.
+                chance=Person.RifleChance(distance*sightScale)*(guard ? p.GuardFocus : p.RifleFocus);
                 chance*=movement*(1-.78f*p.Strain)*(.88f+Mathf.Min(p.Experience,80)*.005f);
                 // At arm's length the target fills the sight even during a short rush.
                 if (distance<2*Look.Close)
                 {
                     float clear=(guard ? p.GuardFocus : .82f)*(.66f+.34f*Mathf.Clamp01(movement))*(1-.62f*p.Strain);
-                    chance=Mathf.SmoothStep(clear,chance,distance/(2*Look.Close));
+                    float ratio=distance/Look.Close;
+                    chance=Mathf.Lerp(chance,clear,Mathf.SmoothStep(1,0,ratio*.5f)/(1+4*ratio*ratio));
                 }
             }
             bool atWindow=enemy.AtPost;
@@ -2247,7 +2249,7 @@ namespace Siltline
             if (!hit)
             {
                 // Scale the miss cloud with the same sight picture as the shot.
-                float spread=Mathf.Min(.7f*span,atWindow ? 2 : 4.7f+distance*(sniper ? .021f : scout ? .04f : .05f));
+                float spread=Mathf.Min(.7f*span,atWindow ? 2 : 4.7f+distance*.05f*sightScale);
                 if (mounted && !atWindow)
                 {
                     float motion=Mathf.Clamp01(p.Velocity.magnitude/p.Team.Speed);

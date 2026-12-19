@@ -109,13 +109,17 @@ namespace Siltline.Editor
             var other=new Section(0,-1,Role.Line,"Red",at+Vector2.right*5,-1,game.Map,50);
             const int trials=1024;
             int reversed=0;
-            int Hits(float gap,bool moving=false)
+            int Hits(float gap,bool moving=false,bool settled=true,Vector2 velocity=default)
             {
                 int hits=0;
                 for (int i=0;i<trials;i++)
                 {
                     var actor=new Person("Blue",line,at,21,1) { Experience=0 };
                     var subject=new Person("Red",other,at+Vector2.right*gap,51,1);
+                    actor.Acquire(subject,0);
+                    if (settled && !moving)
+                        for (int tick=1;tick<=40;tick++) actor.ReadyToFire(tick);
+                    subject.Velocity=velocity;
                     if (moving)
                     {
                         actor.Velocity=Vector2.up*line.Stats.Speed;
@@ -133,12 +137,15 @@ namespace Siltline.Editor
             Check(first>trials*.12f && first<trials*.22f && second>trials*.06f && second<trials*.14f &&
                 medium>first && first>second && second>limit && limit>0,
                 $"aimed rifle hits of {trials}: 50m {first}, 75m {second}, limit {limit}");
+            int snap=Hits(30,settled:false), crossing=Hits(30,velocity:Vector2.up*4), closing=Hits(30,velocity:Vector2.left*4);
+            Check(snap<medium/2 && crossing<closing && closing>medium*.8f,
+                $"30m aimed {medium}, snap {snap}, crossing {crossing}, closing {closing}");
             line.SuppressionOrdered=true;
             int suppressed=Hits(5);
             Check(suppressed>0 && suppressed<near/2,"suppression should reduce hits without guaranteeing immunity");
             Check(adjacent>near && near>trials/2 && near<trials*9/10 && near>moving && moving>trials/3 &&
                 moving>medium && medium>distant && distant>0 && reversed==0,$"pose draws {adjacent}, {near}, {moving}, {medium}, {distant}, reversed {reversed}");
-            return $"line hits of {trials} adjacent {adjacent}, near {near}, moving {moving}, 30 {medium}, 65 {distant}, 50 {first}, 75 {second}, {Person.RifleRange} {limit}, reversed {reversed}";
+            return $"line hits of {trials} adjacent {adjacent}, near {near}, moving {moving}, 30 {medium}, 65 {distant}, 50 {first}, 75 {second}, {Person.RifleRange} {limit}, snap {snap}, crossing {crossing}, closing {closing}, reversed {reversed}";
         }
 
         static string CloseResponses(Vale flat,Vector2 at)
@@ -713,7 +720,7 @@ namespace Siltline.Editor
                     if (team.Leader.Strain==0) Check(supporting==0,"automatic suppression continued after recovery");
                 }
                 if (side>0) Check(reported,"completed suppression missing from the delayed roll call");
-                Check(automatic && normal && resumed,"missing automatic suppression, ordinary fire or recovery for "+role);
+                Check(automatic && normal && resumed,$"{role} automatic {automatic}, ordinary fire {normal}, resumed {resumed}, enemies left {Array.FindAll(contact.People,p=>p.Mobile).Length}");
             }
             Automatic(1,Role.Line);
             Automatic(-1,Role.Guard);

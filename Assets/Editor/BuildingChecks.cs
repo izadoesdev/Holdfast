@@ -913,7 +913,7 @@ namespace Siltline.Editor
             p.NextCheck=game.Ticks+1;
             for (int i=0;i<20 && !p.Inside;i++) game.Tick();
             Require(p.Inside && p.Seen?.Key==ifv.Key && p.Target==null && house.Faces(p.Post,road) && p.Post!=escort.Post,
-                "escort sight blocked a launcher window or the launcher kept a lock in the hall");
+                $"launcher inside {p.Inside}, saw {p.Seen?.Key}/{ifv.Key}, target {p.Target?.Key}, post {p.Post} escort {escort.Post}, faces road {house.Faces(p.Post,road)}, at {p.Position} health {p.Health}");
             for (int i=0;i<320 && !p.AtPost;i++) game.Tick();
             Require(p.AtPost && escort.AtPost,"launcher failed to reach its own window");
             // Same wall, just beyond reach from this sash and within reach from the next.
