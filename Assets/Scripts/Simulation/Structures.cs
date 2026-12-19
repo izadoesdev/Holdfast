@@ -1029,6 +1029,30 @@ namespace Siltline
             return length;
         }
 
+        float BetweenPosts(int from,int to)
+        {
+            int last=Steps(from)-1, junction=Junction(from,to,last);
+            return HallLength(from,junction,last)+HallLength(to,junction,Steps(to)-1);
+        }
+
+        // Keep the old path until its junction. Other guards must not claim
+        // the same refuge, even if the blast catches several windows at once.
+        internal int Refuge(int from)
+        {
+            int taken=0, best=-1;
+            foreach (var other in Holders)
+                if (other is { Relief:>=0 }) taken|=1<<other.Relief;
+            float shortest=float.MaxValue;
+            for (int i=0;i<Holders.Length;i++)
+            {
+                if (Holders[i]!=null || (taken & (1<<i))!=0 || !Available(i) ||
+                    !HasSill(i) || Storey(i)!=Storey(from)) continue;
+                float distance=BetweenPosts(from,i);
+                if (distance<shortest) { best=i; shortest=distance; }
+            }
+            return best;
+        }
+
         // Stacked windows can share a footprint. Use only the witnessed opening
         // when known, never the opposing building's current occupants.
         internal int Response(Person p,Battlefield map,(Vector2 point,Profile stats,Vector2 facing,int post) report,
@@ -1122,8 +1146,7 @@ namespace Siltline
                 // furniture and stairs, keeping the first post on a tie.
                 if (reposition && canFire && Storey(i)==Storey(p.Post))
                 {
-                    int last=Steps(p.Post)-1, junction=Junction(p.Post,i,last);
-                    float length=HallLength(p.Post,junction,last)+HallLength(i,junction,Steps(i)-1);
+                    float length=BetweenPosts(p.Post,i);
                     if (length<shortest && Covers(p,i,matches)) { shortest=length; best=i; }
                     continue;
                 }
@@ -1525,6 +1548,17 @@ namespace Siltline
         // Someone still outside can keep the same route to another window.
         internal void LosePost(Battlefield map,int tick)
         {
+            // Losing a sill does not condemn the whole floor. Retreat through
+            // the hall before using the street, even on Hold Fire.
+            if (Inside && Mobile && !exiting && Building.WindowLost(Post))
+            {
+                if (relief>=0 && Building.Available(relief) && Building.Holders[relief]==null) return;
+                if (AtPost && !Building.Contested)
+                {
+                    int safe=Building.Refuge(Post);
+                    if (safe>=0) { BeginRound(safe); return; }
+                }
+            }
             if (Inside || !Mobile) { LeaveRoom(map); return; }
             Building.Release(this,Post);
             Post=Building.Reserve(this,map);
@@ -1878,7 +1912,7 @@ namespace Siltline
                 reached = exiting ? hall.Count-1 : relief>=0 || Meeting ? reached-1 : reached+1;
                 // Reconsider a directed shot at a junction or landing, never halfway up a flight.
                 bool turning=hall.Count==0 ? relief>=0 : vertical!=0;
-                if (turning && Duty==Duty.Holding && !Meeting && !exiting && CanChangeWatch(tick) &&
+                if (turning && Duty==Duty.Holding && !Meeting && !exiting && Building.Available(Post) && CanChangeWatch(tick) &&
                     DirectedTarget is Sighting order)
                 {
                     int other=Building.Response(this,map,(order.Position,order.Stats,order.Facing,order.Post));
@@ -1893,7 +1927,7 @@ namespace Siltline
                 if (relief>=0)
                 {
                     // Turn at a real junction if a different approach becomes threatened.
-                    if (reliefOrder>=0 && WatchReport(tick) is { } report)
+                    if (Building.Available(Post) && reliefOrder>=0 && WatchReport(tick) is { } report)
                     {
                         int best=Building.Response(this,map,report,displace:changingSill);
                         if (best>=0 && best!=relief && Building.Junction(Post,best,reached)<reached)
@@ -1987,7 +2021,7 @@ namespace Siltline
         void FinishExit(Battlefield map,int tick,bool forced)
         {
             Inside=exiting=displaced=Ducked=Exposed=Meeting=false;
-            GrenadeCoverUntil=0;
+            GrenadeCoverUntil=sillUntil=warnedUntil=shiftAfter=0;
             relief=reached=-1;
             Lift=0;
             steps.Clear();

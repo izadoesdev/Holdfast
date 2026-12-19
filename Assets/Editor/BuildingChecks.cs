@@ -682,6 +682,24 @@ namespace Siltline.Editor
             }
             Require(p.AtPost && p.Post!=old && block.Holders[old]==null && block.Faces(p.Post,back) &&
                 block.Storey(p.Post)==block.Storey(old),"guard ignored a new approach in the hall");
+
+            int struck=p.Post;
+            team.DirectFire(tick,hold:true);
+            block.StrikeWall(block.Port(struck).World(block.Foundation+block.Floor+block.Storey(struck)+1.38f),.16f,tick);
+            Require(!block.Available(struck),"the destroyed sill remained a usable post");
+            p.LosePost(map,++tick);
+            int refuge=p.Relief;
+            Require(refuge>=0 && block.Storey(refuge)==block.Storey(struck),"no same-floor refuge after a breach");
+            for (int i=0;i<400 && !p.AtPost;i++)
+            {
+                if (p.Post==struck) p.LosePost(map,tick);
+                var at=p.Position;
+                p.Step(map,++tick);
+                Require(p.Inside && (p.Position-at).sqrMagnitude<.04f,
+                    "breach sent a fit guard outside or skipped the hall");
+            }
+            Require(p.AtPost && p.Post==refuge && block.Holders[struck]==null && team.HoldFire,
+                "lost the replacement window or forgot Hold Fire");
         }
 
         static void TacticalWatch()
