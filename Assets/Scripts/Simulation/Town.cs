@@ -455,7 +455,7 @@ namespace Siltline
                 foreach (var force in sides)
                     Desk(force.Side).LogAt(Ticks,report,town.Contested || previous.Owner==force.Side && town.Scoring==0,town.Center);
             }
-            int winner=TownForecast(stackalloc int[Rules.TeamCount]).winner;
+            int winner=TownForecast(stackalloc int[Rules.TeamCount],projectExpiry:false).winner;
             foreach (var force in sides)
                 if (Planner(force) is Commander planner) planner.ForecastWinner=winner;
         }

@@ -55,6 +55,11 @@ namespace Siltline.Editor
                 "town order or street count disclosed an unseen occupation");
             Require(partial.Block(far)==flag.Block(far) && flag.Approach(group,1<<near,false,partial.Seen)!=near,
                 "fog removed a known street or a friendly reservation");
+            var desk=new CommandPost();
+            DecisionChecks.Station(desk,game.Map,Role.Line,flag.BlockCenter(near),1);
+            var known=flag.Reported(desk,1);
+            Require(known.Block(near)!=null && known.Block(far)==null &&
+                flag.Reported(desk,1+CommandPost.Expiry).Seen==0,"commander saw an unreported or expired street");
         }
 
         internal static string City(Vale layout)

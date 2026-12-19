@@ -17,6 +17,7 @@ namespace Siltline
     {
         readonly IReadOnlyList<Town> towns;
         readonly int[] townPosts, townBlocks, townSupport;
+        readonly Town.Observation[] streets;
         readonly float[] townPressure;
         readonly List<Sighting> townApproaches=new();
         readonly List<(Vector2 point,float radius)> mortarWarnings=new(4);
@@ -140,21 +141,22 @@ namespace Siltline
             g.ReportedAt>=0 && tick-g.ReportedAt<CommandPost.Expiry && !recovering.ContainsKey(g.Id) &&
             g.Reports[g.LeaderSlot].CanReport && !g.PinnedDown && (allowLow || !g.LowAmmo) && !OnDuty(g);
 
-        bool Challenged(Town town)
+        bool Challenged(int i)
         {
             for (int b=0;b<Town.BlockCount;b++)
             {
-                var block=town.Block(b);
+                var block=streets[i].Block(b);
+                if (block==null) continue;
                 if (block.Contested || block.Claimant!=0 && block.Claimant!=own.Side) return true;
             }
             return false;
         }
 
-        int PostsNeeded(int i) => towns[i].RequiredBlocks(own.Side);
+        int PostsNeeded(int i) => streets[i].Required(own.Side);
 
         bool NeedsReserve(int i) => townPosts[i]==PostsNeeded(i) &&
-            (Challenged(towns[i]) || towns[i].Income!=own.Side &&
-                (towns[i].Contested || towns[i].Held(own.Side)>=PostsNeeded(i) || townGuards[i]?.PinnedDown==true));
+            (Challenged(i) || towns[i].Income!=own.Side &&
+                (towns[i].Contested || streets[i].Held(own.Side)>=PostsNeeded(i) || townGuards[i]?.PinnedDown==true));
 
         static Vector2 TownApproach(Town town,Vector2 point)
         {
@@ -205,6 +207,7 @@ namespace Siltline
             }
             for (int i=0;i<towns.Count;i++)
             {
+                streets[i]=towns[i].Reported(desk,now);
                 var center=towns[i].Center;
                 var approach=ReportedApproach(center,i);
                 townReports[i]=(approach,null,-1,false);
@@ -285,10 +288,10 @@ namespace Siltline
             for (int b=0;b<Town.BlockCount;b++)
             {
                 if ((townBlocks[i]&(1<<b))!=0) continue;
-                var block=town.Block(b);
-                int priority=(awaitingRelief[i]&(1<<b))!=0 ? 0 :
+                var block=streets[i].Block(b);
+                int priority=(awaitingRelief[i]&(1<<b))!=0 ? 0 : block==null ? 3 :
                     block.Owner==own.Side || block.Claimant==own.Side ? 1 :
-                    block.Owner!=0 && town.Held(block.Owner)>=town.RequiredBlocks(block.Owner) ? 2 :
+                    block.Owner!=0 && block.Owner==town.Owner ? 2 :
                     block.Contested || block.Owner!=0 || block.Claimant!=0 ? 4 : 3;
                 var rank=(priority,(g.Position-town.BlockCenter(b)).sqrMagnitude);
                 if (rank.CompareTo(best)>=0) continue;
@@ -912,8 +915,8 @@ namespace Siltline
                     var g=available[j];
                     int block=OnPost(g,town,now);
                     if (block<0 || (guarded&(1<<block))!=0 || !town.Contains(g.Position)) continue;
-                    var street=town.Block(block);
-                    if (paired && !NeedsReserve(i) && street.Owner!=own.Side && street.Claimant!=own.Side) continue;
+                    var street=streets[i].Block(block);
+                    if (paired && !NeedsReserve(i) && street?.Owner!=own.Side && street?.Claimant!=own.Side) continue;
                     guarded|=1<<block;
                     paired=true;
                     Post(g,i,block);
@@ -1072,7 +1075,7 @@ namespace Siltline
                 {
                     var town=towns[i];
                     if (townPosts[i]<PostsNeeded(i) || !town.Contains(own.Size.Center) || town.Owner!=0 ||
-                        Challenged(town) || townReports[i].approach.HasValue) continue;
+                        Challenged(i) || townReports[i].approach.HasValue) continue;
                     var rear=Vector2.MoveTowards(town.Center,home,Town.SearchRadius);
                     foreach (var g in reports.Units)
                         if (g.Role==Role.Mole && g.Ready && !g.ActiveOrder && !PlayerOrder(g) &&
@@ -1154,7 +1157,7 @@ namespace Siltline
                 int needed=PostsNeeded(i);
                 bool ours=town.Owner==own.Side;
                 bool relief=(awaitingRelief[i]&~townBlocks[i])!=0;
-                bool danger=Challenged(town) || relief || townGuards[i]?.PinnedDown==true ||
+                bool danger=Challenged(i) || relief || townGuards[i]?.PinnedDown==true ||
                     (support || townPosts[i]<needed) && townReports[i].approach.HasValue;
                 float cost=Vector2.Distance(g.Position,town.Center);
                 if (g.EnRoute && town.Contains(g.Destination)) cost-=100;

@@ -499,6 +499,7 @@ namespace Siltline
             townBuildings=new List<Structure>[this.towns.Count];
             for (int i=0;i<townBuildings.Length;i++) townBuildings[i]=new List<Structure>();
             townBlocks=new int[this.towns.Count];
+            streets=new Town.Observation[this.towns.Count];
             awaitingRelief=new int[this.towns.Count];
             townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
             fortifyAfter=new int[this.towns.Count];
@@ -2380,16 +2381,17 @@ namespace Siltline
             // Respond to a publicly claimed route. Without one the central road is shortest.
             var town=route[1];
             int block=own.Side==1 ? 3 : 1;
-            bool located=false;
-            for (int i=0;i<route.Count-1 && !located;i++)
+            for (int i=0;i<route.Count-1;i++)
+            {
+                var known=route[i].Reported(desk,now);
+                int seen=-1;
                 for (int j=0;j<Town.BlockCount;j++)
-                    if (route[i].Block(j).Scoring==1 || route[i].Block(j).Claimant==1)
-                    {
-                        town=route[i];
-                        block=j;
-                        located=true;
-                        break;
-                    }
+                    if (known.Block(j) is { Scoring:1 } or { Claimant:1 }) { seen=j; break; }
+                if (seen<0 && !route[i].RouteHeld) continue;
+                town=route[i];
+                if (seen>=0) block=seen;
+                break;
+            }
             var post=town.BlockCenter(block);
             // Include orders on the radio so the next section does not abandon the gate.
             Group anchor=null;

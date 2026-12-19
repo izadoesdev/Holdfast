@@ -34,6 +34,26 @@ namespace Siltline
             }
         }
 
+        // Planners have roll calls, not the live occupant list. A flag on the
+        // radio doesn't tell them which unvisited street to counterattack.
+        internal Observation Reported(CommandPost desk,int tick)
+        {
+            int seen=0;
+            foreach (var g in desk.Units)
+            {
+                if (!g.Ready || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry) continue;
+                foreach (ref readonly var p in g.Reports)
+                {
+                    if (!p.CanReport || !p.OnField || p.At<0 || tick-p.At is <0 or >=CommandPost.Expiry) continue;
+                    int block=BlockAt(p.Position);
+                    if (block<0) continue;
+                    seen|=1<<block;
+                    if (seen==AllBlocks) return new Observation(this,seen);
+                }
+            }
+            return new Observation(this,seen);
+        }
+
         readonly Vector2[][] blocks=new Vector2[BlockCount][];
         readonly (Vector2 low,Vector2 high)[] bounds=new (Vector2,Vector2)[BlockCount];
         readonly (int first,int last)[] lots=new (int,int)[BlockCount];
