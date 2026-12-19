@@ -856,6 +856,10 @@ namespace Siltline.Editor
             Require(launcher.Launcher && steady>.5f && clear>.5f && clear<1 &&
                 Chance(tank,target,tank.Range)<clear && Chance(launcher,target,launcher.Range)<steady,
                 "single shots lost their useful range or distance falloff");
+            float effective=Chance(launcher,target,Person.AntiArmorEffective);
+            Require(steady>effective && effective>Chance(launcher,target,launcher.Range) &&
+                Chance(tank,foot,tank.Range)/Chance(tank,foot)<Chance(tank,target,tank.Range)/clear,
+                "launcher envelope or relative loss of accuracy on small targets ignored");
             Require(clear>Chance(tank,light) && Chance(tank,light)>Chance(tank,foot),"target size ignored");
             tank.Velocity=Vector2.right*tank.Team.Stats.Speed;
             launcher.Strain=.5f;

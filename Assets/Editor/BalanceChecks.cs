@@ -56,10 +56,9 @@ namespace Siltline.Editor
                 {
                     var game=new Skirmish(flat);
                     game.StageEncounter(i*1021);
-                    var left=new Vector2(18.5f,120.5f);
-                    var right=left+Vector2.right*Distance;
-                    var source=game.StageCheck(side,role,side>0 ? left : right);
-                    var target=game.StageCheck(-side,opponent,side>0 ? right : left);
+                    // Stay outside both starting garrisons' fields of fire.
+                    var source=game.StageCheck(side,role,Spot(side));
+                    var target=game.StageCheck(-side,opponent,Spot(side,Distance));
                     foreach (var p in target.People) p.NextRound=int.MaxValue;
                     void Fault(string reason) => throw new InvalidOperationException(
                         $"Balance {label} trial={i} tick={game.Ticks} at {source.Position} vs {target.Position}: {reason}");
@@ -88,7 +87,7 @@ namespace Siltline.Editor
                             }
                             if (shot.Tick!=game.Ticks) continue;
                             if (shot.Side!=side || !Near(source,shot.Muzzle) || !Near(target,shot.Impact))
-                                Fault("unrelated shot or return fire");
+                                Fault($"unrelated shot or return fire from side {shot.Side} at {shot.Muzzle} to {shot.Impact}");
                             first[i]=Math.Min(first[i],game.Ticks);
                             shots++;
                             if (shot.Hit) hits++;

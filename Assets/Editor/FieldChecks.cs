@@ -4179,6 +4179,8 @@ namespace Siltline.Editor
                     (target-Vector2.right*12).World(1),(target+Vector2.right*12).World(1)),
                     role+" failed to cut sight through the crossing");
             if (!Profile.Battery(role)) return;
+            Require(Skirmish.BatterySpread(1,stats.MinRange)<1 && Skirmish.BatterySpread(1,stats.MaxRange)>1,
+                role+" did not spread beyond the calibration distance");
             Require(!Town.CanHold(gun) && !game.CanDirectFire(group) && gun.Ammo==initial-fired &&
                 crew.NextMortar>game.Ticks && crew.Mission==null,role+" bypassed its firing cycle");
             // After receiving the order, the light rack should be empty before the tracked mortar is ready.

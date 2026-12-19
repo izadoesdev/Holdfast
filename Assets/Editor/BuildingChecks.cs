@@ -949,7 +949,7 @@ namespace Siltline.Editor
             foreach (var team in game.Teams(1)) team.Isolated=true;
             var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
             // Keep the escorts out of the tank's arc so only the firing window draws a response.
-            var p=game.StageCheck(1,Role.AntiArmor,house.Door+Vector2.right*160).People[0];
+            var p=game.StageCheck(1,Role.AntiArmor,house.Door+Vector2.right*(VehicleLibrary.ArmorRange+65)).People[0];
             p.Team.Reserve=0;
             p.Position=p.Previous=house.Door;
             Require(p.Hold(game.Map,house,1),"ambush entry refused");
@@ -971,7 +971,8 @@ namespace Siltline.Editor
                 game.Tick();
                 if (game.Ticks<p.FireUntil) continue;
                 Require(p.AtPost && p.Ducked && !p.Exposed && tank.FireUntil==0 &&
-                    !new Look(tank,game.Ticks,true).Sees(game.Map,p),"tank tracked a reload below the sill");
+                    !new Look(tank,game.Ticks,true).Sees(game.Map,p),
+                    $"window reload at {game.Ticks}, post {p.AtPost}, ducked {p.Ducked}, exposed {p.Exposed}, tank fired until {tank.FireUntil} at {tank.Target?.Key}, launcher {p.Key}");
             }
             Require(p.Target==null && tank.Target==null && p.Ammo==load-1,"reload retained a live target");
             var barrel=tank.Position.World(game.Map.Elevation(tank.Position)+Skirmish.BodyHeight(game.Map,tank));

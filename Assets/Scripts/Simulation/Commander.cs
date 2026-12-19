@@ -1539,7 +1539,8 @@ namespace Siltline
                 float cover = 0;
                 for (int k = 1; k <= 8; ++k)
                 {
-                    var q = Vector2.Lerp(target+dir*8,at,k/8f);
+                    // Sample cover across the exposed approach, including the stretch before the final assault.
+                    var q=own.Size.Clamp(target+dir*Mathf.Lerp(8,Person.RifleRange,k/8f));
                     if (!map.ClearView(target,1.6f,q,1.4f)) cover += 1;
                     if (map.Sheltered(q)) cover += .5f;
                 }
@@ -2703,7 +2704,7 @@ namespace Siltline
                 {
                     if (!assault.Contains(g.Id)) continue;
                     if (released<0) Task(g,new Direction(g.Id,axis[g.Id],"Form up"),tick,600);
-                    else if (g.Id==lead || tick-released>=300)
+                    else if (g.Id==lead || tick-released>=300 || reports.Units[lead].Contact)
                     {
                         var goal=axis[g.Id];
                         int waypointFrom=released;
@@ -2717,7 +2718,7 @@ namespace Siltline
                                 Vector2.Dot(g.Position-spot,phaseLine.Value-objective)<=0))
                                 halted[g.Id]=reached=tick;
                             if (reached==0) goal=spot;
-                            else if (tick-reached<300) continue;
+                            else if (tick-reached<300 && !g.Contact) continue;
                             else waypointFrom=reached;
                         }
                         // Keep the normal radio interval on release from a rally
