@@ -504,13 +504,13 @@ namespace Siltline
             return CanReverse(roads,start,shortStep) ? shortStep : start;
         }
 
-        internal bool CanReverse(Routes roads,Vector2 from,Vector2 to)
+        internal bool CanReverse(Routes roads,Vector2 from,Vector2 to,RoadUser behind=null)
         {
             if (!roads.Cruise(from,to,Travel.Wheel)) return false;
             var half=Routes.Sweep(Chassis,Facing,to-from);
             var middle=(from+to)*.5f;
             foreach (var other in roads.Traffic)
-                if (other!=this && Routes.Gap(half,Facing,Routes.WreckSize(other.Chassis),other.Facing,
+                if (other!=this && other!=behind && Routes.Gap(half,Facing,Routes.WreckSize(other.Chassis),other.Facing,
                     middle-other.At)<=0) return false;
             foreach (var owner in roads.Streets)
                 if (owner!=this && owner.StreetBlocks(middle,Facing,half)) return false;
@@ -2830,12 +2830,13 @@ namespace Siltline
                 Velocity=Vector2.zero;
                 if (Driver.Behind is not { } wreck) return;
                 // A rear corner can catch a wreck even with an open route ahead.
-                // Pull straight clear before pivoting. Traffic sees the leg next tick.
-                if (wreck.Wreck && Driver.Still>=40 && current<.05f && !Backing &&
+                // The sweep includes our starting pose. Only the wreck already touching
+                // the tail can be in that sweep. WreckStep checks separation every tick.
+                if (wreck.Wreck && Driver.Still>=40 && Driver.Speed<.05f && !Backing &&
                     Vector2.Dot(wreck.At-Position,Facing)<0)
                 {
                     var ahead=Position+Facing*(Routes.WreckSize(Team.Role).magnitude+1);
-                    if (Driver.CanReverse(nav,Position,ahead) && nav.WreckClear(Driver,ahead,Facing) &&
+                    if (Driver.CanReverse(nav,Position,ahead,wreck) && nav.WreckClear(Driver,ahead,Facing) &&
                         nav.OpenSegment(ahead,next,Travel.Wheel))
                     {
                         steps.Insert(cursor,ahead);

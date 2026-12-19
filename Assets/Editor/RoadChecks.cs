@@ -13,6 +13,7 @@ namespace Siltline.Editor
             WreckClearance();
             WreckPivot();
             WreckPivot(rear:true);
+            WreckPivot(rear:true,overlap:true);
             WreckPass(Role.IFV);
             WreckPass(Role.Hauler);
             WreckPass(null); // Scheduled delivery
@@ -375,22 +376,26 @@ namespace Siltline.Editor
             return "";
         }
 
-        static void WreckPivot(bool rear=false)
+        static void WreckPivot(bool rear=false,bool overlap=false)
         {
             var layout=Vale.Load();
             layout.props=Array.Empty<Vale.Prop>();
             var game=new Skirmish(layout);
             var at=new Vector2(185.5f,40.5f);
             var driver=game.StageCheck(1,rear?Role.Tank:Role.IFV,at).Leader;
-            driver.Facing=rear ? new Vector2(.93f,-.36f).normalized : Vector2.right;
-            var goal=at+(rear ? new Vector2(19,20) : Vector2.left*18);
+            driver.Facing=overlap ? new Vector2(.61f,.79f).normalized : rear ? new Vector2(.93f,-.36f).normalized : Vector2.right;
+            var goal=at+(overlap ? new Vector2(1,24) : rear ? new Vector2(19,20) : Vector2.left*18);
             if (!driver.Accept(game.Map,goal,1)) throw new InvalidOperationException("Pivot route refused");
             // Room to stand, but not to pivot. Rear obstruction from the long battle.
             float gap=Routes.WreckSize(Role.IFV).x+Routes.WreckSize(Role.Hauler).y+.1f;
-            var offset=rear ? new Vector2(-2.61f,-3.64f) : Vector2.right*gap;
-            var wreck=game.StageCheck(1,rear?Role.Ambulance:Role.Hauler,at+offset).Leader;
-            wreck.Facing=rear ? new Vector2(.76f,-.65f).normalized : Vector2.up;
+            var offset=overlap ? new Vector2(.67f,-5.55f) : rear ? new Vector2(-2.61f,-3.64f) : Vector2.right*gap;
+            var wreck=game.StageCheck(1,rear && !overlap ? Role.Ambulance : Role.Hauler,at+offset).Leader;
+            wreck.Facing=overlap ? new Vector2(-.47f,-.88f).normalized : rear ? new Vector2(.76f,-.65f).normalized : Vector2.up;
             wreck.Wound(false,game.Ticks);
+            float Separation() => Routes.Gap(Routes.WreckSize(driver.Team.Role),driver.Facing,
+                Routes.WreckSize(wreck.Team.Role),wreck.Facing,driver.Position-wreck.Position);
+            float initial=Separation();
+            if (overlap && initial>=0) throw new InvalidOperationException("Missing rear overhang at wreck formation");
             bool cleared=false;
             for (int t=0;t<20*20;t++)
             {
@@ -398,8 +403,9 @@ namespace Siltline.Editor
                 game.Tick();
                 var shift=driver.Position-start;
                 cleared|=rear ? Vector2.Dot(shift,driver.Facing)>.005f : Vector2.Dot(shift,driver.Facing)<-.005f;
-                if (shift.sqrMagnitude>.25f || Routes.Overlap(driver.Team.Role,driver.Position,driver.Facing,
-                    wreck.Team.Role,wreck.Position,wreck.Facing))
+                float separation=Separation();
+                if (separation>0) overlap=false;
+                if (shift.sqrMagnitude>.25f || (overlap ? separation<initial-.001f : separation<=0))
                     throw new InvalidOperationException("Pivot jumped or clipped the wreck");
                 if (cleared && !driver.Walking && (driver.Position-goal).sqrMagnitude<.25f) return;
             }
