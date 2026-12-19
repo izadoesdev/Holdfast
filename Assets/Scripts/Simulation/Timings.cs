@@ -72,7 +72,8 @@ namespace Siltline
         public static long Cpu => Wall;
         public static bool MeasuresCpu => false;
 #endif
-        public static long Wall => (long)(Stopwatch.GetTimestamp()*(1e9/Stopwatch.Frequency));
+        static readonly double WallScale = 1e9/Stopwatch.Frequency;
+        public static long Wall => (long)(Stopwatch.GetTimestamp()*WallScale);
 
         public static long Now => On ? Cpu : 0;
 
@@ -157,6 +158,7 @@ namespace Siltline
             internal void Record(long ns)
             {
                 ++Count;
+                if (ns == 0) { ++histogram[0]; return; }
                 total += ns;
                 if (ns > worst) { worst = ns; MaxAt = Clock; }
                 ++histogram[Bucket(ns)];
@@ -166,7 +168,7 @@ namespace Siltline
             // even when another sample pushes the maximum over that boundary.
             static int Bucket(long ns)
             {
-                if (ns > 0) --ns;
+                --ns;
                 if (ns < 1_000_000) return (int)(ns/10_000);
                 if (ns < 10_000_000) return 100+(int)((ns-1_000_000)/100_000);
                 if (ns < 100_000_000) return 190+(int)((ns-10_000_000)/1_000_000);
@@ -220,14 +222,17 @@ namespace Siltline
         // "part mean/p99/max(at)" for every part in the range that did any work.
         public static string Report(Part first,Part last)
         {
-            var text = new System.Text.StringBuilder();
+            System.Text.StringBuilder text = null;
             for (var p = first; p <= last; ++p)
             {
-                if (Max(p) == 0) continue;
-                if (text.Length > 0) text.Append(", ");
-                text.Append($"{p} {Mean(p):F3}/{Percentile(p,.99):F2}/{Max(p):F2}@{MaxAt(p)}");
+                var stats = parts[(int)p];
+                double max = stats.Max;
+                if (max == 0) continue;
+                if (text == null) text = new System.Text.StringBuilder("mean/p99/max ms (at): ");
+                else text.Append(", ");
+                text.Append($"{p} {stats.Mean:F3}/{stats.Percentile(.99):F2}/{max:F2}@{stats.MaxAt}");
             }
-            return text.Length == 0 ? "nothing measured" : "mean/p99/max ms (at): "+text;
+            return text?.ToString() ?? "nothing measured";
         }
     }
 }
