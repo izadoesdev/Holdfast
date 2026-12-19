@@ -104,14 +104,15 @@ namespace Siltline
         {
             // A seat on the last roll call is not necessarily a working crew.
             bool down=false;
-            foreach (var g in Desk(post.Side).Units)
+            var units=Desk(post.Side).Units;
+            foreach (var g in units)
             {
                 if (g.Safe || g.Garrison!=post.Host.Id || g.Held==0) continue;
                 if (PostOccupancy(g,post).staffed) return (Crewing.Manned,null);
                 down=true;
             }
             if (IncomingCrew(post.Host) is { } team)
-                return (Crewing.OnTheWay,PostDelay(post,Desk(post.Side).Units[team.Id]) ?? c.Arrival(team,down));
+                return (Crewing.OnTheWay,PostDelay(post,units[team.Id]) ?? c.Arrival(team,down));
             // An order can be stuck behind another job at the same FOB.
             if (PostPurchase(post) is { } order) return (Crewing.OnTheWay,PostStatus(post,order.Role));
             if (c.Watch.Count==0) return (Crewing.Off,down ? "Crew down · Request relief" : "Unmanned · Request a team");
@@ -172,10 +173,11 @@ namespace Siltline
         Section IncomingCrew(Structure building)
         {
             int side=building.BuiltBy;
+            var teams=Teams(side);
             foreach (var group in Desk(side).Units)
             {
                 if (!group.Ready) continue;
-                var team=Teams(side)[group.Id];
+                var team=teams[group.Id];
                 if (group.Target!=building.Id && team.ExitPost?.Host!=building) continue;
                 if (CanServe(team)) return team;
             }
@@ -189,9 +191,12 @@ namespace Siltline
         {
             int side = b.BuiltBy;
             var desk = Desk(side);
+            var teams=Teams(side);
+            var door=b.Door;
             Section best = null;
             float top = float.PositiveInfinity;
             var planner=automatic ? Planner(Of(side)) : null;
+            bool fitCrew=planner!=null && Rules.Towns;
             int overflow=int.MaxValue;
             foreach (var g in desk.Units)
             {
@@ -199,14 +204,16 @@ namespace Siltline
                 // and its last report must be clear before it can be reassigned.
                 if (!g.Ready || g.ReportedAt<0 || g.ActiveOrder || g.Reserved || g.Party>=0 || !g.Stats.Human ||
                     g.Posted || g.Role==Role.Medic || g.FlightState!=DroneState.Grounded || g.OnMission) continue;
-                var s = Teams(side)[g.Id];
-                if (s.InboundOrder || s.Mission!=null || !CanServe(s)) continue;
-                float d = Vector2.Distance(g.Position,b.Door);
-                int outside=planner!=null && Rules.Towns ? Commander.CrewOverflow(g,b) : 0;
+                // A move can be issued on the opening tick.
+                if (automatic && g.Order.HasValue && Ticks-g.OrderedAt<60*Production.TicksPerSecond) continue;
+                var s=teams[g.Id];
+                if (s.InboundOrder || s.Mission!=null || automatic && s.PendingAssignment.HasValue) continue;
+                float d=Vector2.Distance(g.Position,door);
+                // A post at the edge of reach can face away from the crew.
+                if (automatic && d>CrewReach && (g.Position-b.Center).sqrMagnitude>CrewReach*CrewReach) continue;
+                int outside=fitCrew ? Commander.CrewOverflow(g,b) : 0;
                 if (outside>overflow || outside==overflow && d>=top) continue;
-                if (automatic && (d>CrewReach || s.PendingAssignment.HasValue ||
-                    g.OrderedAt>0 && Ticks-g.OrderedAt<1200 ||
-                    planner?.CanSpare(g,desk,Ticks,b)==false)) continue;
+                if (!CanServe(s) || planner?.CanSpare(g,desk,Ticks,b)==false) continue;
                 overflow=outside;
                 top = d;
                 best = s;
