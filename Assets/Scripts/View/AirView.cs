@@ -13,6 +13,7 @@ namespace Siltline
         bool airDragging, centering;
         float airGoal,irisOpened;
         internal int AirSelection { get; private set; }=-1;
+        internal Vector3? AirImpact { get; private set; }
         internal bool AirFollowing { get; private set; }
         internal bool InAir => airTicket!=0;
         internal bool Infrared { get; private set; }
@@ -273,15 +274,19 @@ namespace Siltline
             float response=MenuMotion && !Paused ?
                 Mathf.SmoothStep(-.66f,0,(Time.unscaledTime-irisOpened)/.32f) : 0;
             float age=(AirTick-air.Impact)*Skirmish.Step;
-            if (MenuMotion && air.Strike==AirStrike.Complete && age>=0 && age<.82f)
+            // The blast can destroy its own roof. Keep the viewer's recorded hit
+            // for the confirmation even when camera motion is disabled.
+            AirImpact=null;
+            if (air.Strike==AirStrike.Complete && age>=0 && age<2)
             {
-                // Light caught by the lens, then a damped return. A burst
-                // outside the picture must never shake or bleach this view.
                 var shells=Game.Shells;
                 for (int i=shells.Count-1;i>=0;i--)
                 {
                     var s=shells[i];
                     if (!s.Hellfire || s.Side!=Game.Viewer || s.Tick!=air.Impact || !s.Burst) continue;
+                    AirImpact=s.Landing;
+                    if (!MenuMotion || age>=.82f) break;
+                    // A burst outside the picture must never shake or bleach this view.
                     var local=Quaternion.Inverse(rotation)*(s.Landing-center.World(Game.Map.Elevation(center)));
                     float edge=Mathf.Max(Mathf.Abs(local.x)/Rig.Lens.aspect,Mathf.Abs(local.y))/AirSpan;
                     float weight=Mathf.InverseLerp(.5f,.26f,edge)*(.53f+.47f*AirZoomFraction);
@@ -294,6 +299,17 @@ namespace Siltline
             }
             Rig.SurveyShot(center,AirSpan,rotation,Game.Map.Elevation(center));
             video.AirLook(true,Infrared,response);
+        }
+    }
+
+    public sealed partial class FieldView
+    {
+        internal Vector3 AirSurface(Vector2 at,out bool roof)
+        {
+            // Match the chart's visible roofs. Launch geometry excludes passing hulls.
+            var surface=game.ShellLanding(at,out var b,launch:true);
+            roof=b!=null && (b.BuiltBy==0 || b.Service==null || ShowsSite(b.Service));
+            return roof ? surface : at.World(game.Map.Elevation(at));
         }
     }
 
@@ -342,7 +358,7 @@ namespace Siltline
             float left=(air.Impact-tick)*Skirmish.Step;
             if (left>1) return;
             Vector3 point;
-            if (Skirmish.TryStrikePoint(air.Contact,out var ground)) point=ground.World(game.Map.Elevation(ground));
+            if (Skirmish.TryStrikePoint(air.Contact,out var ground)) point=view.AirSurface(ground,out _);
             else if (!view.InSight.Contains(air.Contact) || view.DisplayedAlpha(air.Contact,out point)<=0) return;
             var rise=Vector3.ProjectOnPlane(Vector3.up,forward).normalized;
             var sweep=rise*32-Vector3.Cross(rise,forward)*24-forward*18;
@@ -705,9 +721,9 @@ namespace Siltline
             bool Visible(Vector2 at) => picture.Contains(at) && !Covered(new Rect(at,Vector2.one));
             AirFrame();
             bool inbound=air.Strike==AirStrike.Inbound;
-            bool impact=air.Strike==AirStrike.Complete && play.AirSelection<0 &&
-                play.AirTick-air.Impact<2*Production.TicksPerSecond && Skirmish.TryStrikePoint(air.Contact,out _);
-            int pick=inbound || impact ? air.Contact : play.AirSelection;
+            var impact=air.Strike==AirStrike.Complete && play.AirSelection<0 &&
+                Skirmish.TryStrikePoint(air.Contact,out _) ? play.AirImpact : null;
+            int pick=inbound || impact.HasValue ? air.Contact : play.AirSelection;
             Vector2 lockAt=default;
             float lockRadius=0;
             string name=null,hovered=null;
@@ -786,13 +802,16 @@ namespace Siltline
                 slash.x=-slash.x;
                 AirLine(mouse-slash,mouse+slash,2,accent);
             }
+            else if (impact is Vector3 hit)
+            {
+                Debug.Assert(Skirmish.TryStrikePoint(key,out var aim) && (hit.Ground()-aim).sqrMagnitude<.0001f,
+                    "Strike confirmation moved from the ordered point");
+                if (Place(hit,out var spot) && Visible(spot))
+                    Brackets(new Rect(spot.x-24,spot.y-24,48,48),brass);
+            }
             else if (Skirmish.TryStrikePoint(key,out var ground))
             {
-                // Sight the visible roof through the tilted lens, never a passing hull.
-                // AirBurst records the actual impact at terrain height.
-                var surface=Game.ShellLanding(ground,out var building,launch:true);
-                bool roof=building!=null && ShowChartBuilding(building);
-                if (!roof || impact) surface=ground.World(Game.Map.Elevation(ground));
+                var surface=play.View.AirSurface(ground,out bool roof);
                 if (Place(surface,out var spot) && Visible(spot))
                 {
                     if (air.Strike==AirStrike.Ready && error==null)
@@ -803,7 +822,6 @@ namespace Siltline
                     }
                     if (preview || error!=null)
                         Brackets(new Rect(spot.x-14,spot.y-14,28,28),error!=null ? accent : dangerClose ? brass : phosphor);
-                    else if (impact) Brackets(new Rect(spot.x-24,spot.y-24,48,48),brass);
                     else Lock(spot,24,ground);
                 }
             }
