@@ -635,6 +635,8 @@ def district(h,buildings,growth,plans):
     k=8
     ink=Image.new("RGBA",(W*k,H*k))
     d=ImageDraw.Draw(ink)
+    edges=Image.new("L",ink.size)
+    cover=ImageDraw.Draw(edges)
     for p in growth:
         if p["model"]=="Tuft": continue
         tree=p["model"].startswith("Aspen")
@@ -655,7 +657,9 @@ def district(h,buildings,growth,plans):
             offset=normal*k*width*fraction
             fill="#1d2a2c" if fraction==.56 else "#918268" if fraction==.43 else (
                 "#eed092" if width>5 else "#bfb69b" if width>=4 else "#959a87")
-            d.polygon(list(map(tuple,np.concatenate((points+offset,(points-offset)[::-1])))),fill)
+            ribbon=list(map(tuple,np.concatenate((points+offset,(points-offset)[::-1]))))
+            d.polygon(ribbon,fill)
+            if fraction==.43: cover.polygon(ribbon,255)
     # Use room dimensions, not the radius cleared for the yard. The two
     # relay houses are placed by Battlefield rather than the prop survey.
     half={name:(p["x"],p["z"]) for name,p in plans.items()}
@@ -667,25 +671,53 @@ def district(h,buildings,growth,plans):
         c,s=cos(radians(p["yaw"])),sin(radians(p["yaw"]))
         def at(u,v):
             return k*(a+c*u-s*v),k*(b+s*u+c*v)
-        if p["model"] not in half:
+        model=p["model"]
+        if model not in half:
             r=p["radius"]*.68
-            d.polygon([at(-r,-r/2),at(r,-r/2),at(r,r/2),at(-r,r/2)],"#74776a",outline="#223435",width=3)
+            if p.get("variety") in ("CourtWall","YardWall"):
+                d.line([at(-r,0),at(r,0)],"#84867a",width=5)
+            else:
+                rectangle=[at(-r,-r/2),at(r,-r/2),at(r,r/2),at(-r,r/2)]
+                d.polygon(rectangle,"#867c62",outline="#253637",width=3)
             continue
-        w,l=half[p["model"]]
+        w,l=half[model]
         corners=[at(-w,-l),at(w,-l),at(w,l),at(-w,l)]
         shadow=min(2.4,.4*min(w,l))*k
         d.polygon([(x+shadow,y+shadow) for x,y in corners],"#152124")
-        d.polygon(corners,"#a8a598")
-        d.line(corners+[corners[0]],"#162527",width=k)
-        if p["model"] in ("Barn","Farm","Mill","Hangar"):
-            d.polygon([at(-w+.5,0),at(w-.5,0),at(w-.5,l-.5),at(-w+.5,l-.5)],"#717973")
-            d.line([at(-w+.5,0),at(w-.5,0)],"#e6d4ac",width=4)
+        cover.polygon(corners,255)
+        d.polygon(corners,"#bcb59e")
+        d.line(corners+[corners[0]],"#162527",width=k//2)
+        plan=plans.get(model,{})
+        if plan.get("family")!="bazaar":
+            # Keep the ridgeline legible from either approach.
+            edge=min(w,l)*.64
+            d.polygon([at(-w,0),at(w,0),*corners[2:]],"#747e79")
+            d.polygon([corners[0],at(-w+edge,0),corners[3]],"#989888")
+            d.polygon([corners[1],at(w-edge,0),corners[2]],"#666f6d")
+            d.line([at(-w+edge,0),at(w-edge,0)],"#e5d5ae",width=4)
+        elif model in ("GrandBazaar","SaltExchange","SaltArcade"):
+            # The domes are landmarks for switching back to the field.
+            for u in ((-2.15,0,2.15) if model=="SaltArcade" else (0,)):
+                cx,cy=at(u,0)
+                r=k*{"GrandBazaar":2.96,"SaltExchange":4.04,"SaltArcade":1.02}[model]
+                for offset,size,tone in ((.15,1,"#514d45"),(0,.95,"#9b7354"),(-.22,.62,"#d6b07b"),(-.36,.23,"#f4dcaa")):
+                    d.ellipse((cx+r*(offset-size),cy+r*(offset-size),cx+r*(offset+size),cy+r*(offset+size)),tone)
+        elif model=="DryingHall":
+            for u in (-5.3,0,5.3):
+                d.line([at(u,1-l),at(u,l-1)],"#737d78",width=2*k)
         else:
-            d.line([at(-w+.7,l-.7),at(-w+.7,-l+.7),at(w-.7,-l+.7)],"#ded2b6",width=4)
-            if min(w,l)>5:
-                d.polygon([at(w-3,l-3),at(w-1,l-3),at(w-1,l-1),at(w-3,l-1)],"#656c68")
+            d.polygon([at(-w+.6,-l+.6),at(w-.6,-l+.6),at(w-.6,l-.6),at(-w+.6,l-.6)],"#86877a")
+            d.polygon([at(w-3,l-3),at(w-1,l-3),at(w-1,l-1),at(w-3,l-1)],"#d6c59e")
     ink=ink.resize(paper.size,Image.Resampling.LANCZOS)
     paper.paste(ink,mask=ink.getchannel("A"))
+    # Filter coverage before reduction so the shader can recover a fine
+    # edge on magnification from the same BC7 lookup as the district colour.
+    coverage=edges.filter(ImageFilter.GaussianBlur(.52*k)).resize(paper.size,Image.Resampling.BOX)
+    assert coverage.getextrema()==(0,255)
+    for p in buildings+relays:
+        if p["model"] in half:
+            assert coverage.getpixel((int(2*p["x"]),int(2*(H-p["z"]))))>240, p
+    paper.putalpha(coverage)
     save(paper,OUT/"RedSaltDistrict.png")
 
 

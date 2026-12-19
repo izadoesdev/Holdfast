@@ -27,7 +27,7 @@ Shader "Siltline/Ink"
             SAMPLER(sampler_District);
             TEXTURE2D(_Glyphs);
             SAMPLER(sampler_Glyphs);
-            float4 _MainTex_TexelSize, _Glyphs_TexelSize;
+            float4 _MainTex_TexelSize, _Glyphs_TexelSize, _District_TexelSize;
             struct Print { float4 clip:SV_POSITION; float2 uv:TEXCOORD0; half4 tint:COLOR; };
             Print Vert(float3 pos:POSITION,float2 uv:TEXCOORD0,half4 tint:COLOR)
             {
@@ -42,7 +42,13 @@ Shader "Siltline/Ink"
                 if (i.uv.x<-2.5)
                 {
                     float2 uv=i.uv+float2(4,0);
-                    half3 land=SAMPLE_TEXTURE2D_BIAS(_District,sampler_District,uv,-.45h).rgb;
+                    half4 survey=SAMPLE_TEXTURE2D_BIAS(_District,sampler_District,uv,-.45h);
+                    // Recover the surveyed edge only when a texel spans several pixels.
+                    half footprint=fwidth(uv.y)*_District_TexelSize.w;
+                    half aa=max(.035h,footprint*.22h);
+                    half inside=smoothstep(.5h-aa,.5h+aa,survey.a);
+                    half detail=1-smoothstep(.35h,1.0h,footprint);
+                    half3 land=survey.rgb*(1+detail*(inside-survey.a));
                     half3 fog=land*half3(.57,.64,.73)+half3(.002,.003,.004);
                     return half4(lerp(fog,land*1.28h,GroundObservation(uv)),1)*i.tint;
                 }
