@@ -369,7 +369,7 @@ namespace Siltline
                 var pick=hud.ControlCenter(Action.District,(int)selection);
                 var hit=hud.Hit(pick,out _);
                 Require(hit==(Action.District,(int)selection) ? null : "District selector blocked");
-                field.Act(hit.action,hit.id);
+                field.Act(hit.action,hit.value);
                 field.Act(Action.ChangeMode,(int)BattleMode.TownControl);
                 yield return null;
                 Save(lens,target,name+"Setup");
