@@ -4079,6 +4079,7 @@ namespace Siltline
             Require(buildHud.InspectedJob==roof && buildHud.HasPanelControl(Action.CancelWork,roof.Ticket) &&
                 roof.CancellationRefund==bunker.ConversionCost ? null : "Site did not expose the unworked refund");
             Save(lens,target,"BunkerJob");
+            yield return CompactStation(lens,"BunkerJobShort",Action.CancelWork,roof.Ticket,585,338);
             yield return Click(mouse,buildHud.ControlCenter(Action.CancelWork,roof.Ticket));
             Require(game.WorkAt(pit.Center)==null && game.Supplies==bunker.ConversionCost && pit.Model=="MGNest" &&
                 buildHud.InspectedJob==null ? null : "Cancelling the job lost the nest or its refund");
@@ -4107,6 +4108,19 @@ namespace Siltline
             Require(!works.Contains(roof) && buildHud.InspectedJob==null && pit.Model=="Bunker" && pit.Capacity==5 && pit.Yaw==defences[0].Yaw &&
                 game.Structures[pit.Id]==pit && match.Cast<Transform>().Any(t=>t.name==bunker.Model &&
                     t.position.Ground()==pit.Center && t.gameObject.activeInHierarchy) ? null : "Bunker did not replace the pit in place");
+            var guards=pit.Holders.Where(p=>p is { Inside:true }).ToArray();
+            Require(guards.Length==3 ? null : $"Roof displaced the original crew ({guards.Length}/3)");
+            foreach (var guard in guards)
+            {
+                float floor=game.Map.Natural(pit.Center)+pit.Floor+guard.Lift;
+                float drawn=field.View.Member(game.Groups[guard.Team.Id],guard.Slot).y;
+                Require(Mathf.Abs(drawn-floor)<.01f ? null : $"Guard {guard.Slot} stood at {drawn:F2}, bunker floor {floor:F2}");
+            }
+            Save(lens,target,"BunkerHandover");
+            for (int i=0;i<20*Production.TicksPerSecond && (nearby.GarrisonName!=pit.Name || pit.Inside<5);i++) game.Tick();
+            for (int i=0;i<6;i++) yield return null;
+            Require(pit.Inside==5 && nearby.GarrisonName==pit.Name && guards.All(p=>p.Building==pit && p.AtPost) ?
+                null : $"Crew failed to fill bunker / {nearby.GarrisonName}, {pit.Inside} inside");
             Save(lens,target,"BunkerReady");
             if (!paused) field.Act(Action.Pause);
         }

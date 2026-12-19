@@ -288,15 +288,15 @@ namespace Siltline
             BattleMode.TownControl=>"Select two squads. Right-click a town name.",
             BattleMode.Holdout=>BriefingSide==1 ? "Bring infantry and a supply truck into West Wells." : "Block the road from West Wells to Alder.",
             BattleMode.Breakthrough=>BriefingSide==1 ? "Leave a squad on your route to East Gate." : "Defend the eastern streets of East Gate.",
-            _=>"Select infantry and right-click an enemy base."
+            _=>"Right-click an enemy base with a combat squad."
         };
 
         string ModeTip(MatchRules rules) => rules.Mode switch
         {
-            BattleMode.TownControl=>Phrase("Two fit soldiers in one squad hold a block in {0}s.",Town.Seconds),
+            BattleMode.TownControl=>Phrase("Two fit soldiers in a combat squad take a block in {0}s.",Town.Seconds),
             BattleMode.Holdout=>BriefingSide==1 ? "Stop within 20 m of Alder to deliver a group." : "Prevent two deliveries to Alder.",
             BattleMode.Breakthrough=>BriefingSide==1 ? "Run or use the truck. Unload before crossing." : "Cut the route behind advancing squads.",
-            _=>Phrase("Infantry capture an undefended base in {0}s.",Site.CaptureSeconds)
+            _=>Phrase("Combat squads take an undefended base in {0}s.",Site.CaptureSeconds)
         };
 
         // Use the printed survey while the real terrain is still being built.
@@ -464,7 +464,7 @@ namespace Siltline
                 "Under Support, press 3 for the command bus or Y for the Reaper Drone.",
                 "The bus carries squads. Park it to relay orders."),
             ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
-                "Unopposed infantry take a base in 20 seconds.",
+                "A combat squad takes an empty base in 20 seconds.",
                 "Outnumber defenders two to one to take it in a minute.",
                 "Drive enemies out of your base to resume recruitment."),
             ("LAN",27,Art(Works.Relay).picture,"Co-op, teams or free-for-all",
@@ -478,7 +478,7 @@ namespace Siltline
             ("Building",Glyph(Works.Trench),Art(Works.Trench).picture,"Draw your trench",
                 "Press T and drag. Your excavator drives over to dig.",
                 "Select infantry and right-click the plan to help.",
-                "Work pauses if the excavator leaves. Recruit one under Vehicles."),
+                "Click a work marker to find the crew or check your refund."),
             ("Recruiting",Insignia(Role.Line),Picture(Role.Line),"Choose your first orders",
                 $"Each bunkhouse adds {Blueprint.Of(Works.Bunkhouse).Slots} unit slots.",
                 $"At {DeliverySchedule.Reserve} spare people, trucks bring extra supplies instead.",

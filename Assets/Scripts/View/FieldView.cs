@@ -454,7 +454,7 @@ namespace Siltline
             public float Rise, RiseVelocity, HoldUntil, Standing, PortLift, TuckWeight;
             public Vector3 MountSide,TuckNormal;
             public int LastRoom=-1, LastPost=-1;
-            public float LastFloor, Missing, Opacity=1;
+            public float LastFloor, LastDeck, Missing, Opacity=1;
             public FieldWear Wear;
             public float Heat;
             public SnowPath Prints;
@@ -1775,8 +1775,11 @@ namespace Siltline
                 (f.LastRoom!=pose.Building || pose.Post>=0 && f.LastPost!=pose.Post);
             // A new report can skip the stairs without moving a step across the map.
             float rise=f!=null ? pose.Storey-f.LastFloor : 0;
+            // A roofed nest keeps the room ID but lowers the whole floor at once.
+            // Interpolating down from the old deck leaves the crew above the roof on pause.
+            bool newDeck=pose.Indoors && f!=null && f.LastRoom==pose.Building && f.LastDeck!=pose.Lift;
             bool ejectedCasualty=!pose.Indoors && f is { LastRoom:>=0 } && Fallen(pose);
-            if (pose.Pose!=Duty.Evacuated && (skippedExit || ejectedCasualty || rise*rise>=MaxStepSquared))
+            if (pose.Pose!=Duty.Evacuated && (newDeck || skippedExit || ejectedCasualty || rise*rise>=MaxStepSquared))
             {
                 ResetPlacement(f);
                 if (ejectedCasualty) f.Hit=default;
@@ -1830,6 +1833,7 @@ namespace Siltline
             f.LastRoom=pose.Building;
             f.LastPost=pose.Post;
             f.LastFloor=pose.Storey;
+            f.LastDeck=pose.Lift;
             return window;
         }
 

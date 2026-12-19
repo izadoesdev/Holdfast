@@ -1828,9 +1828,12 @@ namespace Siltline
                 168+(HouseService(play.House) ? 53 : 0)+(RepairNest(play.House) ? 53 : 0);
             // Use the opening click, never the moving pointer. Try either side
             // of it, then the open lanes beside and above the selection.
+            // Leave the gun and its projected sector visible beside the upgrade choice.
+            float pad=play.House.HasFixedGun ? Mathf.Clamp((w-Side-width)*.16f,10,144) : 10;
             for (int i=0;i<4;i++)
             {
-                float x=i switch { 0=>cursor.x+10, 1=>cursor.x-width-10, 2=>card.xMax+gap, _=>gap };
+                float x=i switch { 0=>cursor.x+pad, 1=>cursor.x-width-pad, 2=>card.xMax+gap, _=>gap };
+                if (i<2 && (x<gap || x+width>w-Side-gap) && pad>10) continue;
                 x=Mathf.Clamp(x,gap,w-Side-width-gap);
                 var (top,bottom)=PanelClearance(x,width,gap);
                 if (bottom-top>=height) return new Rect(x,Mathf.Clamp(cursor.y-30,top,bottom-height),width,height);
@@ -1873,7 +1876,7 @@ namespace Siltline
             {
                 var plan=Blueprint.Of(Works.Bunker);
                 Row(y+107,"Upgrade to bunker",error ?? Join(Phrase("{0} supplies · ",plan.ConversionCost),
-                    BuildTime(Works.Bunker,0,b.Center,b,true)," · 5 posts"),Action.Adapt,error==null,(int)Works.Bunker);
+                    BuildTime(Works.Bunker,0,b.Center,b,true)," · 5 posts · Narrow arc"),Action.Adapt,error==null,(int)Works.Bunker);
                 if (RepairNest(b))
                 {
                     string repair=Game.FortifyError(b);
