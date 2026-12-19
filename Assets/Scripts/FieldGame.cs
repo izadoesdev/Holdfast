@@ -774,6 +774,7 @@ namespace Siltline
 
         static bool CommandHeld => Keyboard.current is Keyboard k &&
             (k.ctrlKey.isPressed || k.leftMetaKey.isPressed || k.rightMetaKey.isPressed);
+        bool ModifierOrder => Prefs.Modifier.Enabled && CommandHeld && Mouse.current?.leftButton.wasPressedThisFrame==true;
 
         bool AirShortcut(Keyboard k) => k.yKey.wasPressedThisFrame && (InAir || !k.altKey.isPressed);
 
@@ -1045,7 +1046,8 @@ namespace Siltline
                     hud.SupplyOpen && hit.action is not (Action.Map or Action.SupplySite or Action.SupplyUnit) : overPanel;
                 bool turnWheel=Rig.SpinLocked && readKeys && keyboard.shiftKey.isPressed && !OverHud && !covered &&
                     !Dragging && !Rig.Grabbing && !BuildPending && mouse!=null && mouse.scroll.ReadValue().y!=0;
-                var navigation=Rig.Update(navigationTime,covered || blockPointer || turnWheel,draggingMap || Dragging || Aiming,hud.ExpandedMap || InAir);
+                var navigation=Rig.Update(navigationTime,covered || blockPointer || turnWheel,
+                    draggingMap || Dragging || Aiming || !InAir && ModifierOrder,hud.ExpandedMap || InAir);
                 if (turnWheel && Rig.PanelWheel!=0)
                 {
                     held=BuildYaw+15*Mathf.Clamp(Rig.PanelWheel,-1,1);
@@ -1752,13 +1754,12 @@ namespace Siltline
             if (hud.SupplyOpen && hud.UpdateTruckDrag(hit.action,hit.value,mouse.leftButton.isPressed,
                 mouse.leftButton.wasReleasedThisFrame,mouse.rightButton.wasPressedThisFrame)) return;
             var k = Keyboard.current;
-            bool modifier = Prefs.Modifier.Enabled && CommandHeld;
             bool click = mouse.leftButton.wasPressedThisFrame;
-            bool order = mouse.rightButton.wasPressedThisFrame || (click && modifier);
+            bool order = mouse.rightButton.wasPressedThisFrame || ModifierOrder;
             if (House!=null && order)
             {
                 // Only a field destination can both dismiss inspection and receive the order.
-                bool panel=OverHouse || OverHud && !fieldLabel && hit.action!=Action.Map;
+                bool panel=OverHouse || OverHud && !fieldLabel && !hud.OverChart(Pointer);
                 House=null;
                 if (panel) return;
             }
@@ -1791,7 +1792,7 @@ namespace Siltline
                 if (hud.SupplyOpen || hud.HitUnitCard || hit.action is Action.MapInset or Action.Tab or Action.Blueprint or Action.Extend or Action.SapPost or Action.Delivery) return;
                 bool shift = k != null && k.shiftKey.isPressed;
                 bool fortify = k != null && k.altKey.isPressed;
-                if (fortify && MissionShortcut(hit) is Vector2 aim && FireMission(aim)) return;
+                if (fortify && MissionShortcut(hit,fieldLabel) is Vector2 aim && FireMission(aim)) return;
                 if (!shift && !fortify && Selection.Count==1 && Game.CanHaul(First))
                 {
                     var group=hit.action is Action.Group or Action.Unit ? Game.OwnGroups[hit.value] : Hovered;
@@ -1833,10 +1834,7 @@ namespace Siltline
                     Issue(site.Position,shift,site:site);
                 }
                 else if (hit.action is Action.Group or Action.Unit)
-                {
-                    var targetGroup=Game.OwnGroups[hit.value];
-                    Issue((targetGroup.Riding ?? targetGroup).Position,shift);
-                }
+                    Issue(UnitPoint(hit.value),shift);
                 else if (hit.action is Action.Base or Action.LocateBase)
                 {
                     var site=Game.Sites[hit.value];
@@ -2396,11 +2394,12 @@ namespace Siltline
                     }
                     break;
                 case Action.AirStrike:
-                    // Enter and the button share the last displayed frame's
-                    // eligibility, including clipping and panel occlusion.
-                    if (InAir && !AirPending && Game.Own.Air.Strike==AirStrike.Ready &&
-                        AirSelection>=0 && hud.HasPanelControl(Action.AirStrike,AirSelection))
-                        SendAir(Request.Strike);
+                    if (!InAir || AirPending || Game.Own.Air.Strike!=AirStrike.Ready ||
+                        AirSelection<0 || !hud.HasPanelControl(action,AirSelection)) break;
+                    // Keys run before clicks. A new pick or cancellation must win over Enter.
+                    if (Mouse.current is Mouse mouse && (mouse.rightButton.wasPressedThisFrame ||
+                        mouse.leftButton.wasPressedThisFrame && hud.Hit(Pointer,out _) != (action,AirSelection))) break;
+                    SendAir(Request.Strike);
                     break;
                 case Action.RecallAir:
                     if (InAir || Game.Own.Air.Active && id==Game.Own.Air.Ticket)
@@ -3401,19 +3400,29 @@ namespace Siltline
                 (people > b.Capacity ? $"  /  {b.Capacity} posts, the rest in cover outside" : ""));
         }
 
-        Vector2? MissionShortcut((Action action,int value) hit) => hit.action switch
+        Vector2 UnitPoint(int id)
+        {
+            var unit=Game.OwnGroups[id];
+            return (unit.Riding ?? unit).Position;
+        }
+
+        Vector2? MissionShortcut((Action action,int value) hit,bool fieldLabel) => hit.action switch
         {
             Action.Enemy=>hud.EnemySite(hit.value).Position,
             Action.Structure=>Game.Structures[hit.value].Center,
             Action.Town or Action.TownLabel=>Game.Towns[hit.value].Center,
+            Action.Group or Action.Unit when fieldLabel || hud.OverChart(Pointer)=>UnitPoint(hit.value),
+            Action.Base or Action.Outpost or Action.Care or Action.LocateBase when fieldLabel || hud.OverChart(Pointer)=>
+                Game.Sites[hit.value].Position,
+            Action.WorkSite or Action.PlanWatch when fieldLabel=>Game.Own.WorkByTicket(hit.value)?.Focus,
             Action.Ground or Action.Map=>MissionPoint,
             _=>null
         };
 
-        internal bool WarnMission((Action action,int value) hit)
+        internal bool WarnMission((Action action,int value) hit,bool fieldLabel=false)
         {
             if (Mode!=Tool.Select || Keyboard.current?.altKey.isPressed!=true || MissionSmoke || OverHouse ||
-                Rig.Grabbing || Dragging || draggingMap || Aiming || hud.SupplyOpen || MissionShortcut(hit) is not Vector2 at)
+                Rig.Grabbing || Dragging || draggingMap || Aiming || hud.SupplyOpen || MissionShortcut(hit,fieldLabel) is not Vector2 at)
                 return false;
             foreach (var g in Selection)
                 if (Profile.Indirect(g.Role) && Game.MissionError(g,at)==null && Game.MissionDanger(g,at)) return true;
