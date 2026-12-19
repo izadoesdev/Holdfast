@@ -34,8 +34,7 @@ namespace Siltline.Editor
             FreightLoss();
         }
 
-        static Faction Owner(Profile model) => Profile.Battery(model.Family) ?
-            Enum.GetValues(typeof(Faction)).Cast<Faction>().Single(f=>Profile.FireSupport(f)==model.Family) :
+        static Faction Owner(Profile model) => Profile.Battery(model.Family) ? Profile.BatteryFaction(model.Family) :
             model==Profile.FieldBus ? Faction.FreeTowns : Faction.Union;
 
         static void FleetOrders()
@@ -367,7 +366,7 @@ namespace Siltline.Editor
             var meshes=kit.Armament(model);
             var racks=parts.Select(r=>r.GetComponent<MeshFilter>()).Where(m=>m && m.sharedMesh==meshes.Loads[0]).ToArray();
             int Rounds() => racks.Sum(r=>r.sharedMesh ? r.sharedMesh.vertexCount : 0)/meshes.Loads[1].vertexCount;
-            Require(racks.Length==4 && rig.Spec.Gun==null && !rig.Turret && !rig.Cargo && !rig.Canopy &&
+            Require(racks.Length==FieldView.BatteryRig.RackCount && rig.Spec.Gun==null && !rig.Turret && !rig.Cargo && !rig.Canopy &&
                 rig.Plates.All(plate=>plate.Part.gameObject.activeSelf) && parts.All(r=>!r.name.Contains("_Turret") &&
                     !r.name.Contains("_Emitter") && !r.name.Contains("_Canopy") && !r.name.Contains("_Freight")),
                 model.Name+" retained stock geometry or lost a rack");
@@ -385,17 +384,20 @@ namespace Siltline.Editor
             Require(Quaternion.Angle(rest,raising)>5 && Quaternion.Angle(raising,mount.Tube.rotation)>5 &&
                 Rounds()==model.PersonalStores,model.Name+" failed to set up with a full rack");
             using var counter=new AllocationCheck();
+            bool rockets=Profile.RocketBattery(model.Family);
             while (p.Ammo>0)
             {
-                var muzzle=model.Family==Role.Branik ? racks[p.Ammo-1] : mount.Tube.GetComponent<MeshFilter>();
-                var tip=muzzle.transform.TransformPoint(Vector3.forward*muzzle.sharedMesh.bounds.min.z);
                 --p.Ammo;
                 var launched=Skirmish.BatteryMuzzle(p,map,team.Lay);
-                Require((tip-launched).magnitude<.002f,model.Name+" muzzle missed its round");
+                var muzzle=rockets ? racks[p.Ammo/(meshes.Loads.Length-1)] : mount.Tube.GetComponent<MeshFilter>();
+                var tip=muzzle.transform.InverseTransformPoint(launched);
+                bool Loaded() => muzzle.sharedMesh && muzzle.sharedMesh.vertices.Any(v=>(v-tip).sqrMagnitude<.002f*.002f);
+                Require(rockets ? Loaded() : (tip-Vector3.forward*muzzle.sharedMesh.bounds.min.z).magnitude<.002f,
+                    $"{model.Name} muzzle missed round {p.Ammo}");
                 p.MortarFireUntil=ready+Person.FireGestureTicks;
                 var before=mount.Tube.TransformPoint(Vector3.back);
                 mount.Pose(p,ready+1,true,0);
-                Require(Rounds()==p.Ammo && (mount.Tube.TransformPoint(Vector3.back)-before).magnitude>.01f,
+                Require(Rounds()==p.Ammo && (!rockets || !Loaded()) && (mount.Tube.TransformPoint(Vector3.back)-before).magnitude>.01f,
                     model.Name+" failed to recoil or clear the spent round");
                 ready+=Person.FireGestureTicks;
                 mount.Pose(p,ready,true,0);

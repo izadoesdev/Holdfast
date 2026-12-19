@@ -2211,7 +2211,7 @@ namespace Siltline
                     var point=play.MissionPoint;
                     string error=play.MissionError(point);
                     tint=MissionTint(error);
-                    TargetMark(SupportScreen(point,onMap),tint,g.Role==Role.Branik && (!onMap || ExpandedMap) ? 10 : 24);
+                    TargetMark(SupportScreen(point,onMap),tint,Profile.RocketBattery(g.Role) && (!onMap || ExpandedMap) ? 10 : 24);
                     string order=error ?? (play.MissionSmoke ? "Click for smoke" :
                         Game.MissionDanger(g,point) ? "Friendlies nearby  /  Click to fire" :
                         g.Stats.CanScreen ? "Click to fire  /  Shift for smoke" : "Click to fire");

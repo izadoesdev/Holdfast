@@ -1391,7 +1391,8 @@ namespace Siltline
                 var narrowRecruit=hud.ControlCenter(Action.Recruit);
                 foreach (var (tab,vehicles) in new[] {
                     (4,new[]{Role.Hauler,Role.Ambulance}),
-                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole,Profile.FireSupport(f.Faction)}) })
+                    (3,new[]{Role.Tank,Role.IFV,Role.AFV,Role.Warden,Role.Mole}
+                        .Concat(Profile.Batteries.Where(p=>f.Offers(p)).Select(p=>p.Family)).ToArray()) })
                 {
                     if (tab==4) yield return Click(mouse,hud.ControlCenter(Action.Support));
                     else
@@ -6990,26 +6991,27 @@ namespace Siltline
             bool complete=listener ? bursts>=3 : bursts==Skirmish.EffectRounds && onTarget>bursts/2;
             Require(complete ? null : $"Mortar volley: {bursts} impacts, {onTarget} on target in view");
             if (!listener)
-                foreach (Faction faction in Enum.GetValues(typeof(Faction)))
-                    yield return BatteryOrders(field,hud,lens,target,faction);
+                foreach (var stats in Profile.Batteries)
+                    yield return BatteryOrders(field,hud,lens,target,stats);
         }
 
-        static IEnumerator BatteryOrders(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,Faction faction)
+        static IEnumerator BatteryOrders(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,Profile stats)
         {
+            var role=stats.Family;
+            var faction=Profile.BatteryFaction(role);
             field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:faction));
             if (!field.Paused) field.Act(Action.Pause);
             yield return null;
             var game=field.Game;
             var force=game.Company;
-            var role=Profile.FireSupport(faction);
-            var stats=Profile.Roster[(int)role];
             force.Supplies=stats.Cost;
             force.Personnel=stats.Personnel;
             var mouse=UnityEngine.InputSystem.Mouse.current;
             yield return Click(mouse,hud.ControlCenter(Action.Recruit));
             if (hud.Tab!=3) yield return Click(mouse,hud.ControlCenter(Action.Tab,3));
-            foreach (var other in new[]{Role.Badger,Role.Sokol,Role.Branik})
-                Require(hud.HasPanelControl(Action.Buy,(int)other)==(role==other) ? null : faction+" offered "+other);
+            foreach (var other in Profile.Batteries)
+                Require(hud.HasPanelControl(Action.Buy,other.OrderId)==(Profile.BatteryFaction(other.Family)==faction) ?
+                    null : faction+" wrong roster for "+other.Name);
             Save(lens,target,role+"Order");
             yield return Click(mouse,hud.ControlCenter(Action.Buy,(int)role));
             Require(force.Queue.Count==1 && force.Queue[0].Role==role && force.Supplies==0 && force.Personnel==0 ?
@@ -7046,14 +7048,27 @@ namespace Siltline
                 null : role+" supply card missed the first shot");
             Save(lens,target,role+"Firing");
             yield return CompactSupport(hud,lens,target,Action.AimMission,role+"Compact");
+            if (role==Role.Katyusha)
+            {
+                for (int i=0;i<160 && team.Leader.Ammo>stats.PersonalStores/2;i++) { game.Tick(); yield return null; }
+                Require(team.Leader.Ammo==8 ? null : "Katyusha stopped during the first sweep");
+                yield return null;
+                Save(lens,target,"KatyushaRipple");
+            }
             for (int i=0;i<500 && team.Mission!=null;i++) game.Tick();
             Require(team.Leader.Ammo==stats.PersonalStores-stats.MissionRounds ? null : role+" salvo size");
-            if (role==Role.Branik)
+            if (Profile.RocketBattery(role))
             {
                 for (int i=0;i<4;i++) yield return null;
                 Require(hud.SelectedSupply(game.Groups[team.Id])==(0,stats.PersonalStores) ?
                     null : "Empty rocket rack showed rounds on the supply card");
-                Save(lens,target,"BranikEmpty");
+                Save(lens,target,role+"Empty");
+                if (role==Role.Katyusha)
+                {
+                    field.Rig.Frame(mark,54);
+                    for (int i=0;i<40;i++) { game.Tick(); yield return null; }
+                    Save(lens,target,"KatyushaImpacts");
+                }
             }
             if (stats.CanScreen)
             {

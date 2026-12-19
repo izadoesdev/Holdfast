@@ -356,11 +356,12 @@ namespace Siltline
             TargetMark(point,seen ? amber : quiet,map && !ExpandedMap ? 16 : 32);
         }
 
-        void RocketArea(Rect bounds,bool map,Vector2 from,Vector2 target,Color32 tint)
+        void RocketArea(Rect bounds,bool map,Role role,Vector2 from,Vector2 target,Color32 tint)
         {
             var bearing=(target-from).normalized;
-            var across=Vector2.Perpendicular(bearing)*(Skirmish.RocketWidth*.5f);
-            var along=bearing*(Skirmish.RocketDepth*.5f);
+            var half=Skirmish.RocketPattern(role)*.5f;
+            var across=Vector2.Perpendicular(bearing)*half.x;
+            var along=bearing*half.y;
             var district=new Rect(0,0,Game.Map.Width,Game.Map.Height);
             Vector2 Corner(int i) => target+(i is 1 or 2 ? across : -across)+(i<2 ? along : -along);
             var last=Corner(3);
@@ -431,8 +432,8 @@ namespace Siltline
                         string error=play.MissionError(point);
                         var tint=MissionTint(error);
                         MissionLine(preview,tint,2);
-                        if (g.Role==Role.Branik && error==null && (!map || ExpandedMap))
-                            RocketArea(bounds,map,g.Position,point,tint);
+                        if (Profile.RocketBattery(g.Role) && error==null && (!map || ExpandedMap))
+                            RocketArea(bounds,map,g.Role,g.Position,point,tint);
                         if (map && !chart.Contains(mouse) && bounds.Contains(preview)) TargetMark(preview,tint,14);
                     }
                     if (!map && bounds.Contains(origin))

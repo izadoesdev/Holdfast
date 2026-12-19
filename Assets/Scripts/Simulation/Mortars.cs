@@ -19,7 +19,7 @@ namespace Siltline
         public int Explosion => Tick+Flight;
         // The Reaper publishes its shell only at impact, after tracking the contact.
         internal BlastCharge Charge => Flight==0 ? BlastCharge.Hellfire :
-            Source==Role.Sokol ? BlastCharge.Howitzer : Source==Role.Branik ? BlastCharge.Rocket : BlastCharge.Mortar;
+            Source==Role.Sokol ? BlastCharge.Howitzer : Profile.RocketBattery(Source) ? BlastCharge.Rocket : BlastCharge.Mortar;
 
         internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting,int audioId=0,
             bool heardClose=false,Role source=Role.Mortar,bool smoke=false)
@@ -197,9 +197,11 @@ namespace Siltline
             (stats.Family==Role.Mortar ? tooClose : $"Too close: {stats.MinRange:F0} m minimum") :
             range>stats.MaxRange ? "Out of range" : null;
 
-        internal const float RocketWidth=32, RocketDepth=12;
-        internal static float PatternRadius(Role role) => role==Role.Branik ?
-            .5f*Mathf.Sqrt(RocketWidth*RocketWidth+RocketDepth*RocketDepth) : 0;
+        internal static Vector2 RocketPattern(Role role) => role switch
+        {
+            Role.Katyusha=>new Vector2(64,32), Role.Branik=>new Vector2(32,12), _=>Vector2.zero
+        };
+        internal static float PatternRadius(Role role) => RocketPattern(role).magnitude*.5f;
         static float WarningRadius(Role role) => DangerClose+PatternRadius(role);
         internal bool MissionDanger(Group g,Vector2 point) => Near(point,g.Side,WarningRadius(g.Role));
 
@@ -380,17 +382,25 @@ namespace Siltline
             Role.Badger=>(.44f,3.45f,1.55f,65f),
             Role.Sokol=>(1.65f,3.08f,4.4f,35f),
             Role.Branik=>(1.48f,3.55f,2.7f,35f),
+            Role.Katyusha=>(1.65f,3.62f,4.25f,35f),
             _=>throw new System.ArgumentOutOfRangeException(nameof(role))
+        };
+
+        internal static Vector2 RailOffset(Role role,int slot) => role switch
+        {
+            Role.Katyusha=>new Vector2((slot%8-3.5f)*.285f,slot>=8 ? .19f : -.19f),
+            Role.Branik=>new Vector2((slot-1.5f)*.46f,0), _=>Vector2.zero
         };
 
         internal static Vector3 BatteryMuzzle(Person p,Battlefield map,Vector2 bearing)
         {
             var (aft,height,length,elevation)=BatteryMount(p.Team.Role);
             float angle=elevation*Mathf.Deg2Rad;
-            // Ammo has already been debited, so the rails empty from 3 to 0.
-            float lateral=p.Team.Role==Role.Branik ? (p.Ammo-1.5f)*.46f : 0;
-            return (p.Position-p.Facing*aft+bearing*(length*Mathf.Cos(angle))+Vector2.Perpendicular(bearing)*lateral)
-                .World(map.Natural(p.Position)+.026f+height+length*Mathf.Sin(angle));
+            // After spending a rocket the remaining count indexes the just-emptied rail.
+            var rail=RailOffset(p.Team.Role,p.Ammo);
+            float reach=length*Mathf.Cos(angle)-rail.y*Mathf.Sin(angle);
+            return (p.Position-p.Facing*aft+bearing*reach+Vector2.Perpendicular(bearing)*rail.x)
+                .World(map.Natural(p.Position)+.026f+height+length*Mathf.Sin(angle)+rail.y*Mathf.Cos(angle));
         }
 
         void FindMission(Section s,ref bool reportsReady)
@@ -463,16 +473,19 @@ namespace Siltline
             int count=s.Stats.MissionRounds;
             if (Ticks>=s.VolleyReset) s.VolleySpent=0;
             mission.Rounds=Mathf.Min(mission.Rounds,Mathf.Min(count-s.VolleySpent,p.Ammo));
-            bool rockets=s.Role==Role.Branik;
+            bool rockets=Profile.RocketBattery(s.Role);
             var aim=mission.Target+mission.Offset;
             Vector2 landing;
             if (mission.Smoke) landing=ScreenPoint(mission.Target,bearing,mission.Rounds,count);
             else if (rockets)
             {
-                // One pair either side of the road, with gaps in the pattern.
-                int slot=s.VolleySpent;
-                float across=(slot switch { 0=>-3,1=>1,2=>-1,_=>3 })*RocketWidth/8;
-                float along=(slot<2 ? -1 : 1)*RocketDepth/4;
+                // Branik leaves gaps between pairs. Katyusha sweeps back across the far row.
+                int slot=s.VolleySpent, half=count/2;
+                int lane=s.Role==Role.Katyusha ? (slot<half ? slot : count-1-slot) :
+                    slot switch { 0=>0,1=>2,2=>1,_=>3 };
+                var pattern=RocketPattern(s.Role);
+                float across=((lane+.5f)/half-.5f)*pattern.x;
+                float along=(slot<half ? -1 : 1)*pattern.y/4;
                 landing=aim+Vector2.Perpendicular(bearing)*(across+Gauss()*1.5f)+bearing*(along+Gauss()*1.5f);
             }
             else
@@ -494,8 +507,8 @@ namespace Siltline
             // The chassis owns the firing cycle. Retargeting and resupply cannot reset it.
             ++s.VolleySpent;
             bool end=s.VolleySpent==count;
-            int delay=rockets ? (s.VolleySpent==2 ? 60 : 12) : s.Role==Role.Sokol ? 90 : 48;
-            s.VolleyReset=Ticks+(rockets ? 95 : s.Role==Role.Sokol ? 50 : 35)*Production.TicksPerSecond;
+            int delay=rockets ? (s.Role==Role.Branik && s.VolleySpent==2 ? 60 : 12) : s.Role==Role.Sokol ? 90 : 48;
+            s.VolleyReset=Ticks+(s.Role==Role.Katyusha ? 150 : rockets ? 95 : s.Role==Role.Sokol ? 50 : 35)*Production.TicksPerSecond;
             s.NextMortar=end ? s.VolleyReset : Ticks+delay;
             if (--mission.Rounds>0 && !end && p.Ammo>0) return;
             mission.Rounds=0;
@@ -843,7 +856,7 @@ namespace Siltline
                     c.score=score;
                     mortarReports[i]=c;
                 }
-                if (score<=best || Profile.Battery(s.Role) && score<1.5f ||
+                if (score<=best || Profile.Battery(s.Role) && score<(s.Role==Role.Katyusha ? 2.5f : 1.5f) ||
                     Near(c.position,s.Side,WarningRadius(s.Role))) continue;
                 bool taken=false;
                 foreach (var team in Teams(s.Side))
@@ -851,7 +864,9 @@ namespace Siltline
                     if (team==s || !Profile.Indirect(team.Role)) continue;
                     var record=Desk(team.Side).Units[team.Id];
                     var assigned=team.SendingMission(record) ? team.OrderedPoint : team.Mission?.Target ?? team.PendingAssignment;
-                    if (assigned.HasValue && DistanceSquared(assigned.Value,c.position)<30*30) { taken=true; break; }
+                    if (!assigned.HasValue) continue;
+                    float separation=Mathf.Max(30,PatternRadius(s.Role)+PatternRadius(team.Role));
+                    if (DistanceSquared(assigned.Value,c.position)<separation*separation) { taken=true; break; }
                 }
                 if (taken) continue;
                 best=score;

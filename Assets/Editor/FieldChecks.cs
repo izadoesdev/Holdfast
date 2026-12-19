@@ -4092,6 +4092,7 @@ namespace Siltline.Editor
             Require(LanStateChecks.Transfer(game,game,order).Apply(game).Ok,role+" radio order failed");
             int expected=role==Role.Mortar ? 3 : stats.MissionRounds;
             int fired=0,impacts=0,first=-1,last=-1;
+            float sweep=0;
             var initial=gun.Ammo;
             for (int t=0;t<1800 && impacts<expected;t++)
             {
@@ -4103,6 +4104,16 @@ namespace Siltline.Editor
                     {
                         Require(shot.Smoke==smoke && shot.Launch && !shot.Adjusting,role+" wrong payload");
                         if (first<0) first=game.Ticks;
+                        if (role==Role.Katyusha)
+                        {
+                            var hit=shot.Landing.Ground()-target;
+                            bool near=fired<expected/2;
+                            Require(shot.Charge==BlastCharge.Rocket && (near ? hit.x<0 : hit.x>0) &&
+                                (fired==0 || game.Ticks-last==12) &&
+                                (fired%(expected/2)==0 || (near ? hit.y>sweep : hit.y<sweep)),
+                                $"Katyusha missed its sweep on rocket {fired+1} at {hit}");
+                            sweep=hit.y;
+                        }
                         last=game.Ticks;
                         ++fired;
                     }
@@ -4123,6 +4134,9 @@ namespace Siltline.Editor
                 Require(last-crew.LaidAt+stats.SetTicks<Profile.Roster[(int)Role.Badger].SetTicks,
                     "Rocket truck lost its quick strike advantage");
             int cost=fired*stats.RoundCost, stock=cost-1;
+            if (role==Role.Katyusha)
+                Require(fired==16 && last-first==9*Production.TicksPerSecond && cost==320 &&
+                    crew.NextMortar==last+150*Production.TicksPerSecond,"Katyusha firing or supply cycle");
             Require(gun.ReloadVehicle(ref stock,cost)==cost-stats.RoundCost && gun.Ammo==initial-1 &&
                 stock==stats.RoundCost-1,role+" paid for a partial round");
             ++stock;
@@ -4143,11 +4157,12 @@ namespace Siltline.Editor
             Debug.Log($"{role} fired {fired} in {(last-first)*Skirmish.Step:F1} s, {cost} stores to replace, packed and moved");
         }
 
-        static void BreakSalvo(Vale flat)
+        static void BreakSalvo(Vale flat,Role role)
         {
-            var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Faction.FreeTowns));
+            var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Profile.BatteryFaction(role)));
             var at=new Vector2(260,300);
-            var crew=game.StageCheck(1,Role.Branik,at);
+            var crew=game.StageCheck(1,role,at);
+            int capacity=crew.Stats.PersonalStores;
             var group=game.Groups[crew.Id];
             var target=at+Vector2.right*320;
             void Report(int key,Vector2 point) =>
@@ -4156,33 +4171,58 @@ namespace Siltline.Editor
             for (int i=0;i<60;i++) game.Tick();
             Require(crew.Mission==null && !crew.PendingAssignment.HasValue,"rockets wasted on one sighting");
             Report(9002,target+Vector2.right*2);
+            if (role==Role.Katyusha)
+            {
+                for (int i=0;i<60;i++) game.Tick();
+                Require(crew.Mission==null && !crew.PendingAssignment.HasValue,"heavy barrage wasted on two sightings");
+                Report(9003,target+Vector2.up*2);
+            }
             for (int i=0;i<600 && crew.VolleySpent==0;i++) game.Tick();
             Require(crew.Mission is { Ordered:false } && crew.VolleySpent==1,"no automatic rocket salvo on cluster");
 
             // Only the far end of the rack pattern puts this squad in danger.
-            game.StageCheck(1,Role.Line,target+Vector2.up*55);
+            game.StageCheck(1,Role.Line,target+Vector2.up*(role==Role.Katyusha ? 73 : 55));
             for (int i=0;i<20;i++) game.Tick();
-            Require(crew.Mission==null && crew.Leader.Ammo==3 && game.MissionDanger(group,target),
+            Require(crew.Mission==null && crew.Leader.Ammo==capacity-1 && game.MissionDanger(group,target),
                 "second automatic rocket endangered newly arrived infantry");
             int next=crew.NextMortar;
             Require(game.FireMission(group,target)==null,"warned manual rocket order refused");
             while (game.Ticks<next-1) game.Tick();
-            Require(crew.Leader.Ammo==3 && crew.Mission is { Ordered:true },"order bypassed the firing interval");
-            for (int i=0;i<100;i++) game.Tick();
+            Require(crew.Leader.Ammo==capacity-1 && crew.Mission is { Ordered:true },"order bypassed the firing interval");
+            for (int i=0;i<200 && crew.Mission!=null;i++) game.Tick();
             Require(crew.Leader.Ammo==0 && crew.Mission==null && crew.NextMortar==crew.VolleyReset,
-                "retargeting reset the pair sequence or skipped the rack cooldown");
+                "retargeting reset the firing sequence or skipped the rack cooldown");
 
             // Two small turns together exceed the original mounting arc.
             Vector2 Turn(float degrees) => at+new Vector2(Mathf.Cos(degrees*Mathf.Deg2Rad),Mathf.Sin(degrees*Mathf.Deg2Rad))*320;
-            int stock=120;
-            Require(crew.Leader.ReloadVehicle(ref stock,stock)==120,"rocket rack did not refill");
+            int load=capacity*crew.Stats.RoundCost, stock=load;
+            Require(crew.Leader.ReloadVehicle(ref stock,stock)==load,"rocket rack did not refill");
             Require(game.FireMission(group,Turn(18))==null,"small correction refused");
             for (int i=0;i<120 && crew.Mission==null;i++) game.Tick();
             Require(crew.Mission!=null && crew.PackUntil<=game.Ticks,"small correction packed up the launcher");
             Require(game.FireMission(group,Turn(36))==null,"large correction refused");
             for (int i=0;i<120 && crew.PackUntil<=game.Ticks;i++) game.Tick();
-            Require(crew.PackUntil>game.Ticks && crew.LaidAt<0 && crew.Leader.Ammo==4,
+            Require(crew.PackUntil>game.Ticks && crew.LaidAt<0 && crew.Leader.Ammo==capacity,
                 "small corrections walked the firing arc around the launcher");
+        }
+
+        static void RocketOpening(Vale vale)
+        {
+            var game=new Skirmish(vale,new MatchRules(BattleMode.TownControl,versus:true,
+                alderFaction:Faction.Frontier,birchFaction:Faction.Frontier));
+            var sides=new[]{game.Company,game.Rival};
+            Advance(game,DeliverySchedule.First+3*DeliverySchedule.Period);
+            foreach (var side in sides)
+                Require(game.CheckRecruit(side,Role.Sokol,false,null,out _).Error==null &&
+                    game.CheckRecruit(side,Role.Katyusha,false,null,out _).Missing==MissingResource.Supplies,
+                    "Fourth delivery should afford the howitzer alone");
+            Advance(game,DeliverySchedule.Period);
+            foreach (var side in sides)
+                Require(game.OrderUnit(side,Role.Katyusha)==null && side.Supplies==0 &&
+                    side.Personnel==DeliverySchedule.Reserve-6,"Fifth delivery did not fund a full rocket crew at "+side.Yard);
+            Advance(game,Skirmish.Duration(Role.Katyusha));
+            foreach (var side in sides)
+                Require(game.Sections(side.Side)[side.Count-1].Role==Role.Katyusha,"Rocket truck missing at "+side.Yard);
         }
 
         static string Mortars(Vale vale)
@@ -4198,11 +4238,14 @@ namespace Siltline.Editor
             var flat=Vale.Load();
             flat.props=Array.Empty<Vale.Prop>();
             Array.Clear(flat.levels,0,flat.levels.Length);
+            RocketOpening(vale);
             MobileFire(flat,Faction.Union,Role.Badger,true);
             MobileFire(flat,Faction.Frontier,Role.Sokol,false);
+            MobileFire(flat,Faction.Frontier,Role.Katyusha,false);
             MobileFire(flat,Faction.FreeTowns,Role.Branik,false);
             MobileFire(flat,Faction.Union,Role.Mortar,true);
-            BreakSalvo(flat);
+            BreakSalvo(flat,Role.Branik);
+            BreakSalvo(flat,Role.Katyusha);
             (int adjusting,int effect,float worst,float mean,int first,float impact,float volley,int close,float drift,float nearest) Mission(
                 Vale layout,Vector2 from,Vector2 to,bool observed=false,Faction faction=Faction.Union,bool deployed=false)
             {

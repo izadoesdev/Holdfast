@@ -268,6 +268,36 @@ namespace Siltline
             voices[slot].Set(level,path.Pan,path.Cutoff);
         }
 
+        // Bake the rail knock, accelerating whistle and exhaust into one
+        // mono voice. The field bus applies pitch, reflections and distance.
+        static AudioClip rocketRush;
+        internal static AudioClip RocketRush()
+        {
+            if (rocketRush!=null) return rocketRush;
+            const int rate=22050;
+            var data=new float[rate*4/5];
+            var random=new System.Random(7139);
+            float rumble=0,jet=0,phase=0;
+            for (int i=0;i<data.Length;i++)
+            {
+                float t=i/(float)rate;
+                float n=(float)random.NextDouble()*2-1;
+                rumble+=(n-rumble)*.052f;
+                jet+=(n-jet)*.47f;
+                float rise=1-Mathf.Exp(-5*t);
+                phase+=(2*Mathf.PI/rate)*(245+665*rise+36*rumble);
+                float knock=(.38f*Mathf.Sin(590*t)+.24f*(n-jet))*Mathf.Exp(-34*t);
+                float rush=1.25f*rumble+(.25f+.37f*rise)*(jet-rumble);
+                float whistle=(.11f+.06f*jet)*Mathf.Sin(phase)+.043f*Mathf.Sin(phase*2.013f);
+                float tail=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.16f,.8f,t));
+                float wave=knock+Mathf.Clamp01(20*t)*tail*(rush+rise*whistle);
+                data[i]=Mathf.Clamp01(400*t)*wave/(1+Mathf.Abs(wave));
+            }
+            rocketRush=AudioClip.Create("Katyusha",data.Length,1,rate,false);
+            rocketRush.SetData(data,0);
+            return rocketRush;
+        }
+
         // One contact per material and continuous wheel textures,
         // made once with private noise streams, shared across matches.
         internal static AudioClip Make(FoleyTone tone,bool rolling=false)

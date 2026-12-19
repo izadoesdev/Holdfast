@@ -451,12 +451,13 @@ namespace Siltline.Editor
         static void ArtilleryPosts(Vale vale,Battlefield field)
         {
             var town=new Town(field,2);
-            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            foreach (var battery in Profile.Batteries)
             {
+                var faction=Profile.BatteryFaction(battery.Family);
                 var desk=new CommandPost();
                 var own=new Force(-1,vale.home,"Test",0,faction:faction);
                 var ai=new Commander(own,vale.relays,map:field,towns:new[]{town});
-                var team=Register(desk,field,Profile.FireSupport(faction),vale.home,1);
+                var team=Register(desk,field,battery.Family,vale.home,1);
                 ai.Think(desk,1,false);
                 var move=ai.Orders.Find(d=>d.Group==team.Id && d.Kind==Directive.Move);
                 float distance=Vector2.Distance(town.Center,move.Point);

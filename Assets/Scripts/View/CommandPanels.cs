@@ -84,7 +84,7 @@ namespace Siltline
                 new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
             ("Vehicles","Ground vehicles",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
-                new(Role.Badger),new(Role.Sokol),new(Role.Branik) }),
+                new(Role.Badger),new(Role.Sokol),new(Role.Branik),new(Role.Katyusha) }),
             ("Support","Order supply trucks, ambulances, convoy upgrades and the Reaper Drone",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Hauler,Action.Fleet),new(Profile.FieldBus) })
         };
@@ -146,7 +146,7 @@ namespace Siltline
         static int Picture(Role role) => role switch
         {
             Role.Drone=>42, Role.Mortar=>40, Role.Badger=>(int)Role.IFV,
-            Role.Sokol or Role.Branik=>(int)Role.Hauler, _=>(int)role
+            Role.Sokol or Role.Branik or Role.Katyusha=>(int)Role.Hauler, _=>(int)role
         };
         internal static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
             unit==Profile.FieldBus ? 29 : Picture(unit.Family);
@@ -863,6 +863,7 @@ namespace Siltline
                 Role.Badger => Join("Mortar · smoke or shells · ",MissionReach(unit)),
                 Role.Sokol => Join("Howitzer · ",MissionReach(unit)),
                 Role.Branik => Join("Rocket salvo · ",MissionReach(unit)),
+                Role.Katyusha => Join("16 rockets · ",MissionReach(unit)),
                 _ => null
             };
 

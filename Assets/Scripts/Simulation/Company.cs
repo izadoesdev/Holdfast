@@ -7,7 +7,7 @@ namespace Siltline
     {
         Line=0, Scout=1, Medic=2, Engineer=3, Guard=4, Warden=5, Mole=6, Hauler=7, Ambulance=8,
         Workshop=9, AntiArmor=10, Tank=11, IFV=12, AFV=13, Sniper=14, Specialist=15, Mortar=16, Drone=17,
-        Badger=18, Sokol=19, Branik=20
+        Badger=18, Sokol=19, Branik=20, Katyusha=21
     }
     public enum Works { Trench, ForwardBase, Clinic, Fortify, Bunker, MGNest, Sandbags, Wire, TankTraps, Depot, Relay, Bunkhouse, Outpost }
     public enum Condition { Fit, Injured, Exhausted, Unable, Dead }
@@ -72,34 +72,36 @@ namespace Siltline
         internal int PersonalStores { get; private set; }
         internal int RoundCost => Family switch
         {
-            Role.Badger=>10, Role.Sokol=>20, Role.Branik=>30, Role.Tank or Role.AntiArmor=>6, _=>1
+            Role.Badger=>10, Role.Sokol or Role.Katyusha=>20, Role.Branik=>30, Role.Tank or Role.AntiArmor=>6, _=>1
         };
-        internal static bool Battery(Role role) => role is Role.Badger or Role.Sokol or Role.Branik;
+        internal static bool RocketBattery(Role role) => role is Role.Branik or Role.Katyusha;
+        internal static bool Battery(Role role) => role is Role.Badger or Role.Sokol || RocketBattery(role);
         internal static bool Indirect(Role role) => role==Role.Mortar || Battery(role);
-        internal static Role FireSupport(Faction faction) => faction switch
+        internal static Faction BatteryFaction(Role role) => role switch
         {
-            Faction.Frontier=>Role.Sokol, Faction.FreeTowns=>Role.Branik, _=>Role.Badger
+            Role.Badger=>Faction.Union, Role.Sokol or Role.Katyusha=>Faction.Frontier,
+            Role.Branik=>Faction.FreeTowns, _=>throw new System.ArgumentOutOfRangeException(nameof(role))
         };
         internal bool CanScreen => Family is Role.Badger or Role.Mortar;
         internal float MinRange => Family switch
         {
-            Role.Badger=>90, Role.Sokol=>230, Role.Branik=>215, _=>Skirmish.MortarMinimum
+            Role.Badger=>90, Role.Sokol=>230, Role.Branik=>215, Role.Katyusha=>240, _=>Skirmish.MortarMinimum
         };
         internal float MaxRange => Family switch
         {
-            Role.Badger=>440, Role.Sokol=>450, Role.Branik=>435, _=>Skirmish.MortarMaximum
+            Role.Badger=>440, Role.Sokol=>450, Role.Branik=>435, Role.Katyusha=>410, _=>Skirmish.MortarMaximum
         };
         internal int MissionRounds => Family switch
         {
-            Role.Badger or Role.Branik=>4, Role.Sokol=>3, _=>Skirmish.EffectRounds
+            Role.Badger or Role.Branik=>4, Role.Sokol=>3, Role.Katyusha=>16, _=>Skirmish.EffectRounds
         };
         internal int SetTicks => Family switch
         {
             Role.Branik=>7*Production.TicksPerSecond, Role.Badger=>12*Production.TicksPerSecond,
-            Role.Sokol=>16*Production.TicksPerSecond,
+            Role.Sokol=>16*Production.TicksPerSecond, Role.Katyusha=>18*Production.TicksPerSecond,
             _=>Skirmish.LayTicks
         };
-        internal int PackTicks => (Family switch { Role.Branik=>4, Role.Badger=>7, _=>8 })*Production.TicksPerSecond;
+        internal int PackTicks => (Family switch { Role.Branik=>4, Role.Badger=>7, Role.Katyusha=>10, _=>8 })*Production.TicksPerSecond;
         internal int BlastCapacity => Family==Role.Tank ? PersonalStores/2 : 0;
         public float Speed { get; private set; }
         public readonly Travel Travel;
@@ -168,7 +170,8 @@ namespace Siltline
             new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move.", Travel.Foot,2,180,2.8f),
             new Profile("Badger M81","Tracked mortar. Fire four bombs or lay smoke.",Travel.Wheel,1,425,crew:4),
             new Profile("Sokol 122","Truck howitzer. Fires three shells at one position.",Travel.Wheel,1,545,crew:5),
-            new Profile("Branik Four","Rocket flatbed. Fires two pairs across a road.",Travel.Wheel,1,490,crew:3)
+            new Profile("Branik Four","Rocket flatbed. Fires two pairs across a road.",Travel.Wheel,1,490,crew:3),
+            new Profile("Katyusha","Sweep a wide area with 16 rockets. Stop early to save rounds.",Travel.Wheel,1,760,crew:6)
         };
 
         // The command bus shares the truck's cost and crew, but has its own order ID after the stable role IDs.
@@ -177,7 +180,7 @@ namespace Siltline
         // An outpost hires its own courier. It shares the infantry rig, never a combat slot.
         internal static readonly Profile Runner=new("Runner","Outpost supplies and reports",Travel.Foot,1,40,3.15f)
             { Family=Role.Line, Model="Line" };
-        internal static readonly Profile[] SharedOrders;
+        internal static readonly Profile[] SharedOrders, Batteries;
         internal static readonly Profile[] Orders=new List<Profile>(Roster) { FieldBus, Runner }.ToArray();
 
         static Profile()
@@ -191,7 +194,7 @@ namespace Siltline
                     profile.Family=(Role)i;
                     profile.Model=profile.Family switch
                     {
-                        Role.Badger=>"IFV", Role.Sokol or Role.Branik=>"Hauler", _=>profile.Family.ToString()
+                        Role.Badger=>"IFV", Role.Sokol or Role.Branik or Role.Katyusha=>"Hauler", _=>profile.Family.ToString()
                     };
                 }
                 if (profile!=Runner && (profile.Human || Armored(profile.Family) || Battery(profile.Family)))
@@ -201,10 +204,11 @@ namespace Siltline
                 if (Battery(profile.Family))
                     profile.RivalModel=profile.FreeModel=profile.Family switch
                     {
-                        Role.Sokol=>"RivalHauler", Role.Branik=>"FreeHauler", _=>profile.Model
+                        Role.Sokol or Role.Katyusha=>"RivalHauler", Role.Branik=>"FreeHauler", _=>profile.Model
                     };
                 if (!profile.Human) profile.Speed=VehicleLibrary.For(profile,Faction.Union).Speed;
             }
+            Batteries=System.Array.FindAll(Roster,p=>Battery(p.Family));
             SharedOrders=System.Array.FindAll(Roster,p=>!Battery(p.Family));
         }
     }

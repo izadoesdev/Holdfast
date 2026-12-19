@@ -220,10 +220,11 @@ namespace Siltline.Editor
         {
             var flat=Flat(vale);
             var report=new StringBuilder($"Salt Market, 320 m, one unobserved salvo, {2*Trials} trials per row");
-            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            foreach (var battery in Profile.Batteries)
             foreach (bool trench in new[]{false,true})
             {
-                var role=Profile.FireSupport(faction);
+                var role=battery.Family;
+                var faction=Profile.BatteryFaction(role);
                 int held=0,relief=0,bothLost=0,fit=0,outerFit=0;
                 for (int trial=0;trial<Trials;trial++)
                 foreach (int direction in new[]{1,-1})
@@ -264,10 +265,11 @@ namespace Siltline.Editor
             const int second=Production.TicksPerSecond;
             var flat=Flat(vale);
             var report=new StringBuilder($"Salt Market, three salvos 15 s apart, four rifle squads, {2*Town.BlockCount} trials per row");
-            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            foreach (var battery in Profile.Batteries)
             foreach (bool spread in new[]{false,true})
             {
-                var role=Profile.FireSupport(faction);
+                var role=battery.Family;
+                var faction=Profile.BatteryFaction(role);
                 int held=0,denied=0;
                 for (int block=0;block<Town.BlockCount;block++)
                 foreach (int direction in new[]{1,-1})

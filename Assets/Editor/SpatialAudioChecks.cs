@@ -389,6 +389,28 @@ namespace Siltline.Editor
                 FieldAudio.EffectsVolume=1;
                 Listen(false);
                 Check(radio.volume>0,"squelch stayed muted on resume");
+
+                // Finish the crossing above. Keep both launches well ahead
+                // of the public incoming warning, with the same listener.
+                game.AdvancePoseClock();
+                Move(middle);
+                var rack=game.StageCheck(-1,Role.Katyusha,middle);
+                var muzzle=middle.World(game.Map.Natural(middle)+6);
+                var target=middle+Vector2.up*320;
+                void Fire(bool witnessed)
+                {
+                    game.AdvancePoseClock();
+                    game.QueueShell(rack,new FireMission { Effect=true },muzzle,target,140,witnessed,true);
+                    Move(middle);
+                }
+                requested=audio.Requested;
+                Fire(false);
+                Check(audio.Requested==requested,"an unseen rocket rack announced its launch");
+                Fire(true);
+                Move(middle);
+                Check(audio.Requested==requested+1 &&
+                    audio.PlayingSounds.Count(v=>v.Sound.Clip==FieldFoley.RocketRush())==1,
+                    "a witnessed rocket launch lost or repeated its motor");
             }
             finally
             {

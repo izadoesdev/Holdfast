@@ -127,7 +127,7 @@ namespace Siltline
         {
             if (role==Role.Badger) return 24;
             if (role==Role.Sokol) return 12;
-            if (role==Role.Branik) return 4;
+            if (Profile.RocketBattery(role)) return Profile.Roster[(int)role].MissionRounds;
             if (role==Role.Mortar) return 48;
             if (role==Role.AntiArmor) return 8;
             if (Profile.Armored(role)) return VehicleLibrary.For(Profile.Roster[(int)role],Faction.Union).Gun.Capacity;
@@ -156,7 +156,7 @@ namespace Siltline
             Role.Medic => 9,
             Role.Line or Role.Ambulance => 16, Role.Mortar => 20,
             Role.Guard => 21, Role.Sniper => 34,
-            Role.Warden => 32, Role.Badger=>35, Role.Sokol=>44, Role.Branik=>40,
+            Role.Warden => 32, Role.Badger=>35, Role.Sokol=>44, Role.Branik=>40, Role.Katyusha=>56,
             Role.Tank => 48, Role.IFV => 36, Role.AFV => 28, _ => 18
         };
 

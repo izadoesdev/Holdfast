@@ -1234,6 +1234,20 @@ namespace Siltline
                 if (reserve.HasValue || roster[(int)role]>=count || !Eligible(role)) return;
                 reserve=role;
             }
+            void NeedBattery()
+            {
+                if (reserve.HasValue) return;
+                bool barrage=reportedContacts.Count>=6 && roster[(int)Role.Hauler]>0;
+                Role? pick=null;
+                foreach (var battery in Profile.Batteries)
+                {
+                    var role=battery.Family;
+                    if (Profile.BatteryFaction(role)!=own.Faction) continue;
+                    if (roster[(int)role]>0) return;
+                    if (role!=Role.Katyusha || barrage) pick=role;
+                }
+                if (pick.HasValue) Need(pick.Value);
+            }
             bool lateSupport=vehicle is not Role.Warden && minutes>=8;
             void FieldSupport()
             {
@@ -1277,7 +1291,7 @@ namespace Siltline
                     }
                     Need(Role.AFV);
                     if (reportedContacts.Count>=3 && posts>=required && lateSupport)
-                        Need(Profile.FireSupport(own.Faction));
+                        NeedBattery();
                     Need(Role.IFV);
                     Need(Role.Mortar);
                     Need(Role.Drone);
@@ -1290,7 +1304,7 @@ namespace Siltline
                     FieldSupport();
                     if (secured>0) Need(Role.Line,3);
                     if (!vehicle.HasValue && lateSupport && reportedContacts.Count>=3 && secured>0)
-                        Need(Profile.FireSupport(own.Faction));
+                        NeedBattery();
                     if (!vehicle.HasValue) Need(Role.Mortar);
                     if (!vehicle.HasValue && lateSupport && secured>=1)
                     {

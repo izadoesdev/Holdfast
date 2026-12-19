@@ -1658,11 +1658,30 @@ namespace Siltline
         static Vector3 Tube(in Shell round) =>
             round.Landing==default ? Vector3.up : (round.At(round.Tick+1)-round.Muzzle).normalized;
 
+        // Only the first few metres of boost. A witnessed enemy muzzle
+        // doesn't entitle us to reconstruct the redacted flight path.
+        const float BoostTime=.21f;
+        static bool ShowsBoost(in Shell round) => round.Source==Role.Katyusha && round.Landing!=default;
+
         void Thump(Camera camera,in Shell round)
         {
             if (!InView(camera,round.Muzzle)) return;
             var along=Tube(round);
             float born=round.Tick;
+            if (ShowsBoost(round))
+            {
+                // The trajectory is fixed at launch. Give each puff its own
+                // birth tick so the trail grows behind the motor even at 4x.
+                int count=camera.orthographicSize>45 ? 5 : 10;
+                for (int i=0;i<count;i++)
+                {
+                    float t=(i+.5f)/count;
+                    float when=born+t*BoostTime/Skirmish.Step;
+                    var drift=Scatter()*.55f+Vector3.up*.42f-along*(1.8f-t);
+                    Cloud(round.At(when),drift,when,1.5f-t*.65f+Noise()*.38f,.52f-t*.25f,
+                        .79f,1.7f,new Color(.85f,.84f,.8f,.42f-.2f*t));
+                }
+            }
             Cloud(round.Muzzle+along*.4f,along*2.6f+Vector3.up*.2f,born,2.4f+Noise(),.16f,.8f,2.3f,new Color(.74f,.73f,.7f,.42f));
             Cloud(round.Muzzle+along*.2f,along*.6f,born,1.6f,.1f,.5f,2,new Color(.66f,.64f,.6f,.3f));
             Kick(round.Muzzle,born,7,1.4f,.2f,Soil(.32f));
@@ -3416,12 +3435,25 @@ namespace Siltline
             {
                 var shell=shells[i];
                 float fired=BurstAge(shell.Tick,game.Ticks,tick);
-                if (fired>=0 && fired<.105f && ShowsTube(game,view,shell) && InView(camera,shell.Muzzle))
+                if (fired>=0 && fired<(ShowsBoost(shell) ? BoostTime : .105f) &&
+                    ShowsTube(game,view,shell) && InView(camera,shell.Muzzle))
                 {
-                    float fade=1-fired/.105f;
-                    var along=Tube(shell);
-                    Muzzle(shell.Muzzle,along,toward,right,up,fade,2*Mathf.Sqrt(scale),shell.Tick);
-                    Illuminate(camera,shell.Muzzle+along*.27f,26*fade*fade);
+                    if (fired<.105f)
+                    {
+                        float fade=1-fired/.105f;
+                        var along=Tube(shell);
+                        Muzzle(shell.Muzzle,along,toward,right,up,fade,2*Mathf.Sqrt(scale),shell.Tick);
+                        Illuminate(camera,shell.Muzzle+along*.27f,26*fade*fade);
+                    }
+                    if (ShowsBoost(shell))
+                    {
+                        var tip=shell.At(tick);
+                        var tail=shell.At(tick-.065f/Skirmish.Step);
+                        float heat=1-Mathf.InverseLerp(.13f,BoostTime,fired);
+                        float width=Mathf.Max(.09f,stroke*1.5f);
+                        Streak(tail,tip,toward,width,new Color(3,.4f,.03f,0),new Color(6,3.9f,1.1f,heat));
+                        FlashPuff(tip,right*width*3,up*width*3,new Color(5,1.24f,.13f,.67f*heat));
+                    }
                 }
                 float age=BurstAge(shell.Explosion,game.Ticks,tick);
                 if (shell.Smoke || (!shell.Burst && !view.RevealEnemies) || age<0 || age>=FlashLife) continue;

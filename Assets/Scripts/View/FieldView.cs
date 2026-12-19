@@ -1515,7 +1515,8 @@ namespace Siltline
             if (Profile.Roster[(int)role].Human)
                 return p.x>-.16f && p.x<1.16f && p.y>-.4f && p.y<1.25f;
             // A boom or raised barrel can remain in frame after its hull leaves.
-            float extent=(role==Role.Sokol ? 8 : role is Role.Mole or Role.Branik ? 7.4f : 5.5f)/(2*camera.orthographicSize);
+            float extent=(role==Role.Katyusha ? 8.6f : role==Role.Sokol ? 8 :
+                role is Role.Mole or Role.Branik ? 7.4f : 5.5f)/(2*camera.orthographicSize);
             float x=Mathf.Max(.16f,extent/camera.aspect);
             return p.x>-x && p.x<1+x && p.y>-Mathf.Max(.4f,extent) && p.y<1+Mathf.Max(.25f,extent);
         }

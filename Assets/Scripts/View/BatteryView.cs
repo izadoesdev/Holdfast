@@ -32,16 +32,16 @@ namespace Siltline
                 }
                 var model=kit.Armament(unit);
                 var (aft,height,_,raise)=Skirmish.BatteryMount(role);
-                rest=role==Role.Sokol ? 11 : 3;
+                rest=role==Role.Sokol ? 11 : role==Role.Katyusha ? 6 : 3;
                 elevation=raise;
                 Deck=Fit(model.Deck,body,Vector3.zero);
                 Yoke=Fit(model.Yoke,body,new Vector3(0,height,aft)).transform;
                 Tube=Fit(model.Tube,Yoke,Vector3.zero).transform;
                 Tube.localRotation=Quaternion.Euler(rest,0,0);
                 loads=model.Loads;
+                bool rail=Profile.RocketBattery(role);
                 for (int i=0;i<racks.Length;i++)
                 {
-                    bool rail=role==Role.Branik;
                     racks[i]=Fit(loads[0],rail ? Tube : body,Rack(role,i));
                     if (!rail) racks[i].transform.localRotation=Quaternion.Euler(90,0,0);
                 }
@@ -63,7 +63,7 @@ namespace Siltline
             {
                 Role.Badger=>new(i<2 ? -1.13f : 1.13f,3.13f,.07f+.74f*(i%2)),
                 Role.Sokol=>new(i<2 ? -.47f : .47f,1.74f,3.12f+.49f*(i%2)),
-                _=>new((i-1.5f)*.46f,0,0)
+                _=>Skirmish.RailOffset(role,i*(Profile.Roster[(int)role].PersonalStores/RackCount))
             };
 
             internal void Pose(Person p,float now,bool own,float impact)
@@ -91,7 +91,7 @@ namespace Siltline
                 float kick=p!=null && p.MortarFireUntil>now ?
                     Stroke((now-p.MortarFireUntil+Person.FireGestureTicks)*Skirmish.Step,0,.055f,.08f,.49f) : 0;
                 float pitch=Mathf.SmoothStep(rest,elevation,set)-9*impact;
-                if (role==Role.Branik) pitch+=kick*2;
+                if (Profile.RocketBattery(role)) pitch+=kick*2;
                 var turn=Quaternion.Euler(pitch,0,0);
                 float slide=role==Role.Sokol ? .34f : role==Role.Badger ? .1f : 0;
                 Tube.SetLocalPositionAndRotation(turn*Vector3.forward*(kick*slide),turn);
@@ -126,10 +126,10 @@ namespace Siltline
                 var role=unit.Family;
                 if (armaments.TryGetValue(role,out var cached)) return cached;
                 var (aft,height,length,_)=Skirmish.BatteryMount(role);
-                bool mortar=role==Role.Badger, rockets=role==Role.Branik;
+                bool mortar=role==Role.Badger, rockets=Profile.RocketBattery(role), katyusha=role==Role.Katyusha;
                 float floor=mortar ? 2.93f : 1.36f;
                 float baseY=height-(mortar ? .32f : .8f);
-                float width=mortar ? .38f : rockets ? 1.01f : .51f;
+                float width=mortar ? .38f : katyusha ? 1.22f : rockets ? 1.01f : .51f;
 
                 ResetParts();
                 Block(0,Armor,0,floor+.08f,aft,mortar ? 1.93f : 2.14f,.2f,mortar ? 1.73f : 2.38f);
@@ -177,7 +177,37 @@ namespace Siltline
                 var yoke=EndDistrict("Trunnions");
 
                 ResetParts();
-                if (rockets)
+                if (katyusha)
+                {
+                    // Each open beam carries one rocket above and another below.
+                    float span=length+.24f, mid=.4f-span*.5f, bay=(span-.28f)/3;
+                    float edge=width-.05f;
+                    for (int i=0;i<unit.PersonalStores/2;i++)
+                    {
+                        float x=Skirmish.RailOffset(role,i).x;
+                        Block(0,Tile.Steel,x,0,mid,.052f,.13f,span);
+                        for (int s=-1;s<=1;s+=2)
+                            Block(0,Tile.Alloy,x,s*.067f,mid,.145f,.024f,span);
+                    }
+                    for (int i=0;i<4;i++)
+                    {
+                        float z=.26f-i*bay;
+                        Block(0,Enamel,0,0,z,2*edge,.12f,.14f);
+                        for (int s=-1;s<=1;s+=2)
+                        {
+                            float x=s*edge;
+                            Block(0,i==3 ? Tile.Team : Armor,x,0,z,.074f,.6f,.14f);
+                            if (i<3) Beam(0,Tile.Steel,new(x,-.27f,z),new(x,.27f,z-bay),.056f,.06f);
+                        }
+                    }
+                    for (int s=-1;s<=1;s+=2)
+                    {
+                        float x=s*edge;
+                        Block(0,Enamel,x,.27f,mid,.068f,.072f,span);
+                        Block(0,Enamel,x,-.27f,mid,.068f,.072f,span);
+                    }
+                }
+                else if (rockets)
                 {
                     for (int i=0;i<BatteryRig.RackCount;i++)
                     {
@@ -222,21 +252,35 @@ namespace Siltline
 
                 var loads=new Mesh[1+unit.PersonalStores/BatteryRig.RackCount];
                 ResetParts();
-                Block(0,Tile.Tarp,0,0,rockets ? -1.08f : -.06f,rockets ? .29f : mortar ? .49f : .87f,
-                    rockets ? .29f : mortar ? .68f : .43f,rockets ? 2.95f : .14f);
+                // Share the same partial-load meshes across both halves of both tiers.
+                float lane=katyusha ? Skirmish.RailOffset(role,1).x-Skirmish.RailOffset(role,0).x : 0;
+                if (katyusha)
+                {
+                    float span=lane*(loads.Length-2);
+                    Block(0,Tile.Tarp,span*.5f,0,(.35f-length)*.5f,span+.25f,.24f,length+.35f);
+                }
+                else
+                    Block(0,Tile.Tarp,0,0,rockets ? -1.08f : -.06f,rockets ? .29f : mortar ? .49f : .87f,
+                        rockets ? .29f : mortar ? .68f : .43f,rockets ? 2.95f : .14f);
                 loads[0]=EndDistrict("Covered rack");
                 ResetParts();
                 for (int i=0;i<loads.Length-1;i++)
                 {
-                    float x=rockets ? 0 : mortar ? (i%2-.5f)*.197f : (i-1)*.27f;
+                    float x=rockets ? i*lane : mortar ? (i%2-.5f)*.197f : (i-1)*.27f;
                     float y=mortar ? (i/2-1)*.2f : 0;
                     float tip=rockets ? -length : mortar ? -.32f : -.66f;
-                    float radius=rockets ? .142f : mortar ? .076f : .109f;
-                    float shoulder=tip*.78f;
+                    float radius=katyusha ? .108f : rockets ? .142f : mortar ? .076f : .109f;
+                    float shoulder=katyusha ? tip+.46f : tip*.78f;
                     Barrel(x,y,Tile.Steel,tip,0,shoulder,radius);
                     Barrel(x,y,Tile.Hazard,shoulder,radius,shoulder+.046f,radius);
                     Barrel(x,y,Enamel,shoulder+.046f,radius,rockets ? .35f : 0,radius);
                     if (rockets) Barrel(x,y,Black,.35f,radius,.35f,0);
+                    if (katyusha)
+                    {
+                        Barrel(x,y,Panel,-.22f,.11f,-.12f,.11f);
+                        Block(0,Tile.Steel,x,y,.14f,.264f,.026f,.34f);
+                        Block(0,Tile.Steel,x,y,.14f,.026f,.22f,.34f);
+                    }
                     loads[i+1]=EndDistrict(rockets ? "Rocket" : "Ready rounds");
                 }
                 return armaments[role]=(deck,yoke,tube,loads);

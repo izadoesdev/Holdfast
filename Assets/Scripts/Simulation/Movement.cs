@@ -204,7 +204,7 @@ namespace Siltline
         internal bool Moving;
         internal Role Chassis => vehicle?.Team.Role switch
         {
-            Role.Branik or Role.Sokol or null=>Role.Hauler, Role.Badger=>Role.IFV, _=>vehicle.Team.Role
+            Role.Branik or Role.Katyusha or Role.Sokol or null=>Role.Hauler, Role.Badger=>Role.IFV, _=>vehicle.Team.Role
         };
         internal bool Wreck => vehicle!=null ? vehicle.Health==Condition.Dead : truck.Wrecked;
         Battlefield map;

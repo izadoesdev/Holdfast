@@ -220,6 +220,7 @@ namespace Siltline
                 if (!groups.TryGetValue(sound,out var list)) groups.Add(sound,list = new());
                 list.Add(BattleBus.Decode(clip));
             }
+            groups.Add("Katyusha",new() { BattleBus.Decode(FieldFoley.RocketRush()) });
             foreach (var pair in groups)
             {
                 // Unity does not guarantee resource order. Keep each numbered
@@ -631,7 +632,7 @@ namespace Siltline
             if (skipped || now>heardTo || speed>lastSpeed)
             {
                 var shells=game.Shells;
-                for (int i=0;i<shells.Count;++i) Mortar(rig,shells[i],now,speed,fraction);
+                for (int i=0;i<shells.Count;++i) Mortar(rig,shells[i],i,now,speed,fraction);
             }
             lastSpeed=speed;
             Collapses(rig);
@@ -845,13 +846,19 @@ namespace Siltline
             }
         }
 
-        void Mortar(FieldCamera rig,in Shell round,int now,float speed,float fraction)
+        void Mortar(FieldCamera rig,in Shell round,int index,int now,float speed,float fraction)
         {
             if (round.Flight>0 && round.Tick > heardTo && round.Tick <= now)
             {
                 if (round.Launch && (view is not { AirFeed:true } || game.AirSeesPoint(round.Muzzle)))
-                    Hear(rig,round.Muzzle.Ground(),"MortarLaunch",.78f,Heavy,elevation:round.Muzzle.y);
-                else Anonymous("MortarLaunch",.78f,0);
+                {
+                    bool rocket=round.Source==Role.Katyusha;
+                    Hear(rig,round.Muzzle.Ground(),rocket ? "Katyusha" : "MortarLaunch",rocket ? .68f : .78f,
+                        Heavy,elevation:round.Muzzle.y);
+                }
+                // ShellReports masks unseen sources as mortars. Suppress even
+                // anonymous thumps that would identify a rack by its cadence.
+                else if (game.AllShells[index].Source!=Role.Katyusha) Anonymous("MortarLaunch",.78f,0);
             }
             int warn = round.Explosion-WarningTicks(speed);
             bool incoming=round.Tick<=now && warn<=now && now<round.Explosion &&

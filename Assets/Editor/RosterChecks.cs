@@ -21,7 +21,7 @@ namespace Siltline.Editor
             foreach (var model in Profile.Orders)
             {
                 bool excluded=model==Profile.Runner || Profile.Retired(model.Family) ||
-                    model.Family is Role.Badger or Role.Sokol;
+                    model.Family is Role.Badger or Role.Sokol or Role.Katyusha;
                 if (excluded)
                 {
                     uint before=game.LanFingerprint();
@@ -1102,7 +1102,7 @@ namespace Siltline.Editor
                 data.Position=0;
                 using var reader=new BinaryReader(data);
                 bool retired=role is Role.Scout or Role.Specialist or Role.Engineer or Role.Workshop;
-                bool unavailable=retired || role is Role.Sokol or Role.Branik;
+                bool unavailable=retired || role is Role.Sokol or Role.Branik or Role.Katyusha;
                 Require(Profile.Retired(role)==retired && f.Offers(profile)!=unavailable,"Wrong recruitment status: "+role);
                 try
                 {
