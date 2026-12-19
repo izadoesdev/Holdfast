@@ -1735,12 +1735,14 @@ namespace Siltline
                 Text(picking ? "Cancel" : "Set patrol",patrol.center.x,patrol.center.y,16,ink,Type.Heavy,Align.Center);
                 ToolIcon(find,Insignia(g),Action.FindDrone,Join("Find drone   /   ",DroneReach));
                 var readout=Rect.MinMaxRect(r.x+8,r.y,find.x-6,r.yMax);
-                bool jump=Hitbox(readout,locate ? Action.FindReport : Action.MapLayer,
-                    locate ? "Find last report" : "Open patrol map");
+                bool jump=Hitbox(readout,locate && !aiming ? Action.FindReport : Action.MapLayer,
+                    locate && !aiming ? "Find last report" : "Open patrol map");
                 string task=team.DroneTask==Patrol.Hover ? "Hover" : "Orbit";
                 if (team.DroneTask!=Patrol.Local && (team.DronePoint-Game.PatrolPoint(team)).sqrMagnitude>1) task="En route";
                 state=Join(task,readout.width>230 ? Join("  /  ",DroneReach) : null,Phrase("  /  {0} in view",droneContacts.Count));
-                detail=report is Sighting last ? ReportDetail(last) : "Awaiting contact";
+                detail=aiming ? Join(Phrase("{0} supplies",Skirmish.DivePrice),
+                    Phrase("  /  {0}s refit",Skirmish.DroneRefit/Production.TicksPerSecond)) :
+                    report is Sighting last ? ReportDetail(last) : "No radio report yet";
                 Text(state,readout.x,r.y+13,15,ice,Type.Heavy,max:readout.width);
                 Text(detail,readout.x,r.y+31,14,jump ? amber : paper,max:readout.width);
                 return;

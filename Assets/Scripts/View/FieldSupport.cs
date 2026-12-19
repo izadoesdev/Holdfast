@@ -273,7 +273,7 @@ namespace Siltline
             {
                 var p=SupportScreen(point,map);
                 if (!bounds.Contains(p)) continue;
-                float size=map ? ExpandedMap ? 24 : 14 : 45;
+                float size=aiming ? map ? 7 : 10 : map ? ExpandedMap ? 24 : 14 : 45;
                 Dot(p,size+3,ink,true);
                 Dot(p,size,aiming ? amber : ice,true);
             }

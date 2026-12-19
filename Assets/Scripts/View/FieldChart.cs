@@ -2217,8 +2217,11 @@ namespace Siltline
                     reach=error ?? (danger ? "Friendlies nearby  /  Click to dive" : "Click to dive  /  Drone will be lost");
                     if (key>=0)
                     {
-                        TargetMark(SupportScreen(aim,onMap),tint,onMap && !ExpandedMap ? 12 : 30);
-                        if (error==null && (!onMap || ExpandedMap))
+                        var spot=SupportScreen(aim,onMap);
+                        bool mini=onMap && !ExpandedMap;
+                        float radius=mini ? 8 : 16;
+                        Brackets(new Rect(spot.x-radius,spot.y-radius,2*radius,2*radius),danger || error!=null ? accent : white);
+                        if (error==null && !mini)
                             SupportRing(onMap ? chart : new Rect(0,0,w-Side,h),onMap,aim,BlastCharge.Rocket.FragmentRadius,tint,true);
                     }
                 }

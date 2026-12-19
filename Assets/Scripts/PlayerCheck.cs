@@ -2315,9 +2315,9 @@ namespace Siltline
                         Require(pilots.FlightState!=DroneState.Diving || operators.DroneTarget==chosen ?
                             null : $"Lost {role} in open ground, operator {operators.Position}, available {operators.CanScout(game.Ticks)}");
                         if (i==24 && truck) Save(lens,target,"DroneDive");
+                        if (i==25) field.Rig.Frame(site,truck ? 36 : 26);
                     }
-                    game.Tick();
-                    yield return null;
+                    for (int i=0;i<4;i++) { game.Tick(); yield return null; }
                     Save(lens,target,truck ? "DroneDiveImpact" : "DroneDiveInfantry");
                     Require(pilots.FlightState==DroneState.Refitting && !game.DronePose(pilots,1,out _) ?
                         null : $"After diving on {role}, drone was {pilots.FlightState} at {operators.DronePoint}");
