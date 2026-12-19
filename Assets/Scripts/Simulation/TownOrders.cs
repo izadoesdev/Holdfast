@@ -152,8 +152,9 @@ namespace Siltline
 
         int PostsNeeded(int i) => towns[i].RequiredBlocks(own.Side);
 
-        bool NeedsReserve(int i) => townPosts[i]==PostsNeeded(i) && towns[i].Income!=own.Side &&
-            (towns[i].Contested || towns[i].Held(own.Side)>=PostsNeeded(i) || Challenged(towns[i]) || townGuards[i]?.PinnedDown==true);
+        bool NeedsReserve(int i) => townPosts[i]==PostsNeeded(i) &&
+            (Challenged(towns[i]) || towns[i].Income!=own.Side &&
+                (towns[i].Contested || towns[i].Held(own.Side)>=PostsNeeded(i) || townGuards[i]?.PinnedDown==true));
 
         static Vector2 TownApproach(Town town,Vector2 point)
         {

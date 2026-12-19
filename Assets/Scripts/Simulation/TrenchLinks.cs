@@ -1168,10 +1168,10 @@ namespace Siltline
                 if (q.Team!=team)
                 {
                     if (q.Team.Id<team.Id) rear=false;
-                    wing+=Vector2.Dot(offset,across)*.1f;
+                    if (q==q.Team.Leader) wing+=Vector2.Dot(offset,across)*.1f;
                 }
                 for (int i=0;i<compass.Length;i++)
-                    if (Vector2.Dot(compass[i],q.Outlook)>.85f) scores[i]-=1.25f-.6f*gap/(reach*reach);
+                    if (Vector2.Dot(compass[i],q.Outlook)>.85f) scores[i]-=q.Team==team ? 2f : 1.25f-.6f*gap/(reach*reach);
             }
 
             var preferred=front+across*Mathf.Clamp(.18f*wing,-.65f,.65f);
