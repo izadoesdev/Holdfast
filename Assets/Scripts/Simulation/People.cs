@@ -138,9 +138,9 @@ namespace Siltline
         public bool Walking => cursor < steps.Count;
         internal bool OnBreak(int tick) => Team.Smoker==this && Mobile && Health==Condition.Fit &&
             Stance==Stance.Stand && tick-Team.SmokeStart<Section.SmokeDuration && QuietAt(tick);
-        bool Undisturbed(int tick) => !Stalled && !Gunner && !Pinned && !Team.Overwatch &&
-            Team.Work==null && tick>=Team.TransferUntil &&
-            !Inside && Building==null && Helper==null && patient==null && Target==null &&
+        bool Undisturbed(int tick) => !Inside && Building==null && Target==null &&
+            !Stalled && !Pinned && !Team.Overwatch && Team.Work==null && tick>=Team.TransferUntil &&
+            Helper==null && patient==null &&
             !UnderFire(tick) && !HasNews(tick) && tick>=DiveUntil && tick>=ThrowUntil &&
             tick>=FireUntil && tick>=LookUntil;
         internal bool QuietAt(int tick) => Duty==Duty.Waiting && !Walking &&
@@ -152,7 +152,8 @@ namespace Siltline
         // Where the current route ends, and how many waypoints are left on it.
         internal Vector2 Destination => destination;
         internal int StepsLeft => steps.Count-cursor;
-        public bool HasNews(int tick) => Sighting.Recent(seen?.At ?? -1,SharedReport?.Value.At ?? -1,tick);
+        public bool HasNews(int tick) => (seen.HasValue || SharedReport!=null) &&
+            Sighting.Recent(seen?.At ?? -1,SharedReport?.Value.At ?? -1,tick);
         Sighting? RecentReport(int tick) => !HasNews(tick) ? null :
             SharedReport!=null && (!seen.HasValue || SharedReport.Value.At>seen.Value.At) ? SharedReport.Value : seen;
 
@@ -629,8 +630,9 @@ namespace Siltline
             Seen = report;
             if (!Team.Stats.Human && Team.ArrivalOrder==LastOrder) return;
             face = Vector2.zero;
-            if (Team.Stats.Human && !Walking && (report.Position-Position).sqrMagnitude > .001f)
-                face = (report.Position-Position).normalized;
+            if (!Team.Stats.Human || Walking) return;
+            var direction=report.Position-Position;
+            if (direction.sqrMagnitude>.001f) face=direction.normalized;
         }
 
         public void Hear(Sighting report) => Hear(new Sighting.Snapshot(report));
@@ -960,7 +962,8 @@ namespace Siltline
                         return true;
                     }
                 }
-                if (pickup && (!map.RefugeGround(patient.Position,out _,out _) || !CoveredHere(map,patient.Position,tick)))
+                if (pickup && (!map.RefugeGround(patient.Position,out _,out bool onFloor) ||
+                    !CoveredHere(map,patient.Position,tick,onFloor)))
                 {
                     var refuge=map.Refuge(this,tick,out var path);
                     if (refuge!=Position && StartCarry(map,refuge,tick,path)) return true;
@@ -1122,10 +1125,9 @@ namespace Siltline
                 Fatigue-=.15f;
             }
             bool ready=tick>=nextCover;
-            React(map,tick);
+            bool alert=React(map,tick);
             bool recovering=resting && !Inside && (Helper!=null || needsInjuryRest);
             if (recovering) RestAfterInjury(tick);
-            bool alert=tick<alarmUntil || Strain>=.3f;
             if (!alert || Sheltered) exposedSince=-1;
             else if (exposedSince<0) exposedSince=tick;
             if (Inside || patient != null || Helper != null || tick < DiveUntil ||
@@ -1151,7 +1153,7 @@ namespace Siltline
             if (Duty==Duty.SeekingShelter)
             {
                 bool valid=review && ready
-                    ? map.RefugeGround(destination,out _,out _) && CoveredHere(map,destination,tick)
+                    ? map.RefugeGround(destination,out _,out bool onFloor) && CoveredHere(map,destination,tick,onFloor)
                     : map.Routes.Free(destination,Travel.Foot);
                 if (!valid || review && Walking && !map.RoomFor(this,destination,reserved:true))
                 {

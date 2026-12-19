@@ -385,7 +385,7 @@ namespace Siltline
             }
             if (window==null && !enemy.Inside)
             {
-                if (!InReach(distanceSquared,Radius*exposure.Value) && observer.Target!=enemy) return false;
+                if (exposure.Value!=1 && observer.Target!=enemy && !InReach(distanceSquared,Radius*exposure.Value)) return false;
                 if (!GroundSight(map,enemy,point)) return false;
             }
             else if (!Spot(map,enemy,point,exposure,false,out _)) return false;
@@ -470,9 +470,12 @@ namespace Siltline
             if (!InReach(d,reach,into,post)) return false;
             // Foot travel and attention can diverge while sidestepping or backing
             // away. Only a known contact can use the last observed bearing.
-            if (!overall && window==null && !Profile.Armored(observer.Team.Role) && d>CloseSquared &&
-                Vector2.Dot(observer.Facing,delta)<-.18f*Mathf.Sqrt(d) &&
-                (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
+            if (!overall && window==null && d>CloseSquared && !Profile.Armored(observer.Team.Role))
+            {
+                float forward=Vector2.Dot(observer.Facing,delta);
+                if (forward<0 && forward<-.18f*Mathf.Sqrt(d) &&
+                    (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
+            }
             if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
             return true;
         }
@@ -597,10 +600,15 @@ namespace Siltline
 
         // One slot per opposing army in match order, skipping our own.
         SightMemory firstSight, secondSight, thirdSight;
-        internal ref SightMemory SightFor(int side)
+        internal static int SightSlot(int viewer,int owner)
         {
-            int i=MatchRules.IndexOf(side);
-            if (i>MatchRules.IndexOf(Team.Side)) --i;
+            int i=MatchRules.IndexOf(viewer);
+            return i>MatchRules.IndexOf(owner) ? i-1 : i;
+        }
+
+        internal ref SightMemory SightFor(int side) => ref SightAt(SightSlot(side,Team.Side));
+        internal ref SightMemory SightAt(int i)
+        {
             if (i==0) return ref firstSight;
             if (i==1) return ref secondSight;
             return ref thirdSight;
@@ -804,7 +812,7 @@ namespace Siltline
             get { float range=Range; return range*range; }
         }
         internal bool WatchingPost => AtPost && Building.HasPort(Post) && Duty is Duty.Holding or Duty.Working;
-        internal bool Launcher => MemberRole==Role.AntiArmor && !Gunner;
+        internal bool Launcher => MemberRole==Role.AntiArmor;
         public bool CanShoot => Target!=null && Mobile && !Team.Isolated && patient==null &&
             !(Serving && Team.Mission!=null && Team.CanFireMortar || Team.Flight>0 && Team.Leader==this) &&
             Duty is not (Duty.Working or Duty.SeekingShelter or Duty.Returning or Duty.Carrying) &&
@@ -908,7 +916,7 @@ namespace Siltline
 
         internal bool ArmorAlert(int tick) => tick<armorUntil &&
             (armorAt-Position).sqrMagnitude<=ArmorRadius*ArmorRadius;
-        bool UnderPressure => Mobile && Strain>=.25f;
+        bool UnderPressure => Strain>=.25f && Mobile;
         // Shot at, suppressed or alarmed by a sighting just now.
         internal bool UnderFire(int tick) => UnderPressure || tick<alarmUntil;
 
@@ -998,7 +1006,7 @@ namespace Siltline
             bool aiming=reload && Ammo>0 && !Team.HoldFire ||
                 Target!=null && Mathf.Max(RoundAt,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
             bool look=(tick+Key*13)%(pressed ? 24 : alert ? 16 : 100)<(pressed ? 8 : alert ? 9 : 32);
-            if (!alert && Seen.HasValue && tick-Seen.Value.At<ContactInterval*2) look=true;
+            if (!alert && seen.HasValue && tick-seen.Value.At<ContactMemory) look=true;
             Exposed=!Pinned && tick>=DiveUntil && (firing || aiming || look);
             if (Ducked && Exposed) NextCheck=Mathf.Min(NextCheck,tick+1);
             Ducked=!Exposed && alert;
@@ -1156,10 +1164,10 @@ namespace Siltline
 
         internal void Track(Battlefield map,int tick,Skirmish game=null)
         {
-            if (!Mobile || Target==null) return;
-            float d=(Target.Aperture-Aperture).sqrMagnitude;
-            if (!Target.Mobile || Target.Team.Safe || Target.Team.Isolated ||
-                !CanEngage(Target,d,tick,RangeSquared) || !new Look(this,tick).Spot(map,Target,out bool blocked,game))
+            if (Target==null || !Mobile) return;
+            if (!Target.Mobile || Target.Team.Isolated ||
+                !CanEngage(Target,(Target.Aperture-Aperture).sqrMagnitude,tick,RangeSquared) ||
+                !new Look(this,tick).Spot(map,Target,out bool blocked,game))
                 DropContact(tick);
             else if (blocked)
             {
@@ -1298,13 +1306,19 @@ namespace Siltline
 
         void UpdateCover(Battlefield map,int tick)
         {
+            if (Inside)
+            {
+                InTrench=false;
+                Sheltered=true;
+                return;
+            }
             bool cover=map.Sheltered(Position,out bool onFloor);
-            InTrench=onFloor && !Inside && (!Walking || AwaitingPostRoute);
-            Sheltered=Inside || InTrench || (cover || !Walking && map.NearBarrier(Position)) &&
-                CoveredHere(map,Position,tick);
+            InTrench=onFloor && (!Walking || AwaitingPostRoute);
+            Sheltered=InTrench || (cover || !Walking && map.NearBarrier(Position)) &&
+                CoveredHere(map,Position,tick,onFloor);
         }
 
-        void React(Battlefield map,int tick)
+        bool React(Battlefield map,int tick)
         {
             // A sighting far off is watched, not ducked from; fire is another matter (Suppress).
             if (tick<pressureUntil)
@@ -1337,15 +1351,15 @@ namespace Siltline
                 Building==null && Team.Work==null && Team.Party<0 && !Serving;
             Stance=Inside ? Stance.Crouch : (Pinned || stayLow) && !Withdrawing(tick) ? Stance.Prone :
                 alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
-            if (!alert || Inside || Walking || Pinned || patient!=null || Team.Work!=null ||
-                Building!=null || Team.Party>=0 || tick<DiveUntil) return;
-            if (!Sheltered) Stance=Stance.Prone;
+            if (alert && !Sheltered && !Inside && !Walking && !Pinned && patient==null && Team.Work==null &&
+                Building==null && Team.Party<0 && tick>=DiveUntil) Stance=Stance.Prone;
+            return alert;
         }
 
         // The same test when choosing, travelling to and occupying a refuge.
         // Strain alone (e.g. exhaustion) supplies no direction.
-        internal bool CoveredHere(Battlefield map,Vector2 at,int tick) =>
-            tick>=alarmUntil || map.CutWeight(at)>=Battlefield.TrenchFloor || Screens(map,at,danger);
+        internal bool CoveredHere(Battlefield map,Vector2 at,int tick,bool? onFloor=null) =>
+            tick>=alarmUntil || (onFloor ?? map.CutWeight(at)>=Battlefield.TrenchFloor) || Screens(map,at,danger);
 
         internal static bool Screens(Battlefield map,Vector2 at,Vector2 threat)
         {
@@ -1492,7 +1506,7 @@ namespace Siltline
         int indexed=-1, visibleAt=-1, visibleSide;
         List<Person> visible => Picture(Viewer).Contacts;
         Look[] observers;
-        (Vector2 min,Vector2 max,float radiusSquared,int first,int end)[] observerBounds;
+        (Vector2 min,Vector2 max,float radiusSquared,int first,int end,ulong columns)[] observerBounds;
         int[] observerRows;
         (int count,ulong columns)[] observerBands;
         bool observersReady;
@@ -1644,6 +1658,14 @@ namespace Siltline
                 Mathf.Min(Rows,1+(int)(center.y+radius)/Sector)-y);
         }
 
+        // Walk the same rows and linked lists in order, including for blast damage rolls.
+        (int first,int stop,int width) SectorRows(Vector2 center,float radius)
+        {
+            var area=Nearby(center,radius);
+            int left=area.xMin;
+            return (area.yMin*Columns+left,area.yMax*Columns+left,area.xMax-left);
+        }
+
         // Presentation memory, never a live contact. Check at the actual loss
         // tick, not at the next rendered frame (which can skip several ticks).
         internal List<VisibleEnemy> WitnessedWrecks => Picture(Viewer).Wrecks;
@@ -1673,7 +1695,7 @@ namespace Siltline
             }
             foreach (var p in vehicles)
             {
-                if (p.Team.Side==side || p.DamageTick!=Ticks || p.Health!=Condition.Dead ||
+                if (p.DamageTick!=Ticks || p.Health!=Condition.Dead || p.Team.Side==side ||
                     p.Team.Isolated || p.Team.Safe || p.WreckExpired(Ticks)) continue;
                 if (picture.WitnessedLoss(p.Key,Ticks)) continue;
                 if (Visible(p,side)) picture.Wrecks.Add(new VisibleEnemy(p,1,Ticks));
@@ -1709,7 +1731,7 @@ namespace Siltline
             if (observers!=null && own.ObserverSlots<=observers.Length) return;
             int capacity=Mathf.NextPowerOfTwo(Mathf.Max(32,own.ObserverSlots));
             observers=new Look[capacity];
-            observerBounds=new (Vector2,Vector2,float,int,int)[capacity];
+            observerBounds=new (Vector2,Vector2,float,int,int,ulong)[capacity];
             observerRows=new int[Rows*capacity];
             observerBands ??= new (int,ulong)[Rows];
         }
@@ -1717,9 +1739,9 @@ namespace Siltline
         void IndexObservers(int group,int first,int end,Vector2 min,Vector2 max)
         {
             float reach=observers[first].Radius+.01f; // Round the search bounds outwards.
-            observerBounds[group]=(min,max,reach*reach,first,end);
             int left=ObserverColumn(min.x-reach), right=ObserverColumn(max.x+reach);
             ulong columns=ulong.MaxValue<<left & ulong.MaxValue>>(63-right);
+            observerBounds[group]=(min,max,reach*reach,first,end,columns);
             int last=ObserverRow(max.y+reach);
             for (int row=ObserverRow(min.y-reach);row<=last;row++)
             {
@@ -1735,7 +1757,7 @@ namespace Siltline
         {
             var prior=sight.LiveWitness;
             sight.Witness=prior;
-            if (prior!=null && prior.Mobile && !prior.Team.Isolated && !prior.Team.Safe && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
+            if (prior!=null && prior.Mobile && !prior.Team.Isolated && new Look(prior,Ticks,true).Sees(Map,enemy)) return true;
             sight.Witness=null;
             foreach (var drone in (sweep ?? Picture(side)).Drones)
                 if (DroneSees(drone,enemy)) return true;
@@ -1791,16 +1813,20 @@ namespace Siltline
             if (batch)
             {
                 int row=ObserverRow(point.y), offset=row*observerBounds.Length;
-                var band=observerBands[row];
-                if (band.count==0 || (band.columns & (1UL<<ObserverColumn(point.x)))==0) return false;
+                ref readonly var band=ref observerBands[row];
+                if (band.count==0) return false;
+                ulong column=1UL<<ObserverColumn(point.x);
+                if ((band.columns & column)==0) return false;
                 for (int j=0;j<band.count;j++)
                 {
                     ref readonly var group=ref observerBounds[observerRows[offset+j]];
+                    if ((group.columns & column)==0) continue;
                     // The nearest point in the eye bounds is at least as close as any eye.
                     float dx=point.x-Mathf.Clamp(point.x,group.min.x,group.max.x);
-                    if (dx*dx>group.radiusSquared) continue;
+                    float dx2=dx*dx;
+                    if (dx2>group.radiusSquared) continue;
                     float dy=point.y-Mathf.Clamp(point.y,group.min.y,group.max.y);
-                    if (dx*dx+dy*dy>group.radiusSquared) continue;
+                    if (dx2+dy*dy>group.radiusSquared) continue;
                     for (int i=group.first;i<group.end;i++)
                         if (observers[i].TryWitness(Map,enemy,ref sight,point,ref exposure)) return true;
                 }
@@ -1818,13 +1844,15 @@ namespace Siltline
             foreach (var force in sides)
             {
                 if (force.Side==side) continue;
+                int slot=Person.SightSlot(side,force.Side);
                 foreach (var team in Teams(force.Side))
                 {
                     if (team.Isolated || team.Safe) continue;
                     foreach (var p in team.People)
                     {
-                        ref var sight=ref p.SightFor(side);
-                        if (p.Recovered || p.WreckExpired(Ticks) || Ticks<sight.NextLook) continue;
+                        if (p.Recovered || p.WreckExpired(Ticks)) continue;
+                        ref var sight=ref p.SightAt(slot);
+                        if (Ticks<sight.NextLook) continue;
                         if (Visible(p,side,ref sight,picture,record)) picture.Contacts.Add(p);
                         // A new view need not produce a target or even a report.
                         else if (record) sight.NextLook=Ticks+1;
@@ -2210,12 +2238,13 @@ namespace Siltline
             {
                 float movement=p.MovementAccuracy();
                 // A snap shot has less time to settle. Losing the target resets focus.
-                chance=Person.RifleChance(distance*sightScale)*(guard ? p.GuardFocus : p.RifleFocus);
+                float focus=guard ? p.GuardFocus : p.RifleFocus;
+                chance=Person.RifleChance(distance*sightScale)*focus;
                 chance*=movement*(1-.78f*p.Strain)*(.88f+Mathf.Min(p.Experience,80)*.005f);
                 // At arm's length the target fills the sight even during a short rush.
                 if (distance<2*Look.Close)
                 {
-                    float clear=(guard ? p.GuardFocus : .82f)*(.66f+.34f*Mathf.Clamp01(movement))*(1-.62f*p.Strain);
+                    float clear=(guard ? focus : .82f)*(.66f+.34f*Mathf.Clamp01(movement))*(1-.62f*p.Strain);
                     float ratio=distance/Look.Close;
                     chance=Mathf.Lerp(chance,clear,Mathf.SmoothStep(1,0,ratio*.5f)/(1+1.5f*ratio*ratio));
                 }
@@ -2240,8 +2269,11 @@ namespace Siltline
                 chance*=1-.12f*Mathf.Clamp01(enemy.Velocity.magnitude/4)-.23f*Mathf.Clamp01(crossing/4);
             }
             if (mode==FireMode.Dump) chance*=p.PersonalFeed.Accuracy;
-            else if ((!heavy || mounted) && !launcher && p.BurstRound>1)
-                chance/=1+(p.BurstRound-1)*(guard || mounted ? .18f : .55f);
+            else if ((!heavy || mounted) && !launcher)
+            {
+                int fired=p.BurstRound;
+                if (fired>1) chance/=1+(fired-1)*(guard || mounted ? .18f : .55f);
+            }
             bool hit=Roll()<Mathf.Min(.95f,chance*(suppressing ? .2f : 1));
             var start=DirectPoint(p);
             var impact=DirectPoint(enemy);
@@ -2405,8 +2437,8 @@ namespace Siltline
             var charge=shot.Charge;
             bool guard=shot.Weapon is Weapon.Machinegun or Weapon.MountedGun, sniper=shot.Sniper;
             var impact=shot.Impact;
+            var at=impact.Ground();
             var from=shot.Muzzle.Ground();
-            var aim=(impact.Ground()-from).normalized;
             bool hit=shot.Hit;
             // Only an explosive round damages the room on a clean hit through a window.
             if (!suppressing && wall!=null && (charge!=null || !hit))
@@ -2417,11 +2449,12 @@ namespace Siltline
                     Weapon.Autocannon => .015f,
                     _ => .0002f
                 };
-                Damage(wall,damage,impact.Ground());
+                Damage(wall,damage,at);
             }
             if (hit && enemy.Mobile && !enemy.Team.Isolated &&
                 !(shot.Weapon==Weapon.MountedGun && Profile.Armored(enemy.Team.Role)))
             {
+                var aim=(at-from).normalized;
                 bool hull=!enemy.Team.Stats.Human;
                 if (Profile.Armored(enemy.Team.Role) || shot.Weapon==Weapon.Launcher && shot.Strike==Strike.Armor)
                 {
@@ -2431,7 +2464,7 @@ namespace Siltline
                 }
                 else if (charge==BlastCharge.Tank && enemy.Team.Stats.Human)
                 {
-                    BlastPerson(charge,impact.Ground(),enemy,0,aim,direct:true,head:head);
+                    BlastPerson(charge,at,enemy,0,aim,direct:true,head:head);
                 }
                 else enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll(),Ticks,aim,head,
                     blast:shot.Weapon==Weapon.Autocannon);
@@ -2443,7 +2476,7 @@ namespace Siltline
             }
             if (charge!=null && shot.Strike!=Strike.Pass)
             {
-                if (shot.Strike==Strike.Ground) Map.Routes.MarkImpact(impact.Ground());
+                if (shot.Strike==Strike.Ground) Map.Routes.MarkImpact(at);
                 // Skip only a confirmed hit. A miss affects the intended
                 // target just like anybody else at that distance.
                 Explode(charge,impact,wall,hit ? enemy : null,shot.Muzzle,screen:enemy);
@@ -2467,13 +2500,13 @@ namespace Siltline
                 if (!felt) enemy.Suppress(from,pressure*.5f,Ticks);
                 return;
             }
-            var area=Nearby(impact.Ground(),reach);
-            for (int y=area.yMin;y<area.yMax;y++)
-            for (int x=area.xMin;x<area.xMax;x++)
-            for (var q=sectors[y*Columns+x];q!=null;q=q.NextInSector)
+            var (first,stop,width)=SectorRows(at,reach);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var q=sectors[cell];q!=null;q=q.NextInSector)
             {
                 if (q.Team.Side==shot.Side || (direct && q==enemy)) continue;
-                float d=DistanceSquared(q.Aperture,impact.Ground());
+                float d=DistanceSquared(q.Aperture,at);
                 if (d>=reach*reach) continue;
                 // The sector grid is flat. A wall strike in one room should
                 // not pin the people upstairs or on their way through the hall.
@@ -2636,10 +2669,10 @@ namespace Siltline
         internal bool DiveClear(in Person.DivePath path)
         {
             // A diver in the next sector can already have claimed a landing in this one.
-            var area=Nearby(path.Start,(path.Front-path.Start).magnitude+Person.DiveReach+Person.DiveGap);
-            for (int y=area.yMin;y<area.yMax;y++)
-            for (int x=area.xMin;x<area.xMax;x++)
-            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            var (first,stop,width)=SectorRows(path.Start,(path.Front-path.Start).magnitude+Person.DiveReach+Person.DiveGap);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=sectors[cell];p!=null;p=p.NextInSector)
                 if (path.BlockedBy(p)) return false;
             return true;
         }
@@ -2700,10 +2733,10 @@ namespace Siltline
                 ShotPath.Crosses(Map,screen,from,impact,out float time))
                 hullOrigin=Vector3.MoveTowards(Vector3.Lerp(from,impact,time),from,.01f);
             float reach2=radius*radius;
-            var area=Nearby(at,radius);
-            for (int y=area.yMin;y<area.yMax;y++)
-            for (int x=area.xMin;x<area.xMax;x++)
-            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            var (first,stop,width)=SectorRows(at,radius);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=sectors[cell];p!=null;p=p.NextInSector)
             {
                 if (p==struck || !p.Mobile || p.Team.Isolated) continue;
                 var delta=p.Position-at;
