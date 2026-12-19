@@ -38,7 +38,8 @@ namespace Siltline.Editor
             RelaySupply();
             BaseTruckOrder();
             ConvoyOrders();
-            OccupiedTruck();
+            OccupiedTruck(danger:false);
+            OccupiedTruck(danger:true);
             PartialLoad();
             EmptyTransfer();
             LostPickup();
@@ -1132,7 +1133,7 @@ namespace Siltline.Editor
             progress.Require();
         }
 
-        static void OccupiedTruck()
+        static void OccupiedTruck(bool danger)
         {
             var map=Vale.Load();
             map.props=Array.Empty<Vale.Prop>();
@@ -1153,9 +1154,37 @@ namespace Siltline.Editor
             Require(squad.Riding==truck && !game.AvailableTruck(truck) && game.AvailableTruck(truck,selected:true) &&
                 game.AssignSupply(truck,game.Company.Sites[0],target:target)==null,
                 "Boarded troops blocked a freight order");
+
+            var line=driver.Supply;
+            int issued=truck.Issued;
+            var pickup=game.StageCheck(1,Role.Line,park+Vector2.up*18);
+            var second=game.Groups[pickup.Id];
+            Require(game.Board(second,truck)==null && game.SeatsReserved(truck)>0 && !game.CanHaul(truck),
+                "A parked supply truck refused a pickup or accepted a new route during boarding");
+            var spare=game.SupplyTruck(line.Source,null,target);
+            Require(spare!=null && !game.CurrentDelivery(line.Source,null,target) &&
+                game.SendTruck(null,target,null,out var repeated)==null && repeated==line && spare.Supply==null,
+                "Boarding sent a second truck to the same squad");
+            game.Distribute(game.Company);
+            Require(truck.Issued==issued && line.Bay==null,"Routine delivery left before the squad boarded");
+            if (danger)
+            {
+                var start=driver.Position;
+                Contact(game,target.Position);
+                game.Distribute(game.Company);
+                Require(line.Wait==SupplyWait.Contact && truck.Issued>issued && truck.Order==Intent.Supply,
+                    "Seat reservations prevented a retreat");
+                for (int i=0;i<Skirmish.ContactWindow && (second.Boarding!=null || Vector2.Distance(driver.Position,start)<2);i++)
+                    game.Tick();
+                Require(game.SeatsReserved(truck)==0 && pickup.Riding==null && passengers.Riding==driver &&
+                    driver.Supply==line && Vector2.Distance(driver.Position,start)>=2,
+                    "Retreat stranded a reservation, lost the route or changed the passengers");
+                return;
+            }
             for (int i=0;i<90*Production.TicksPerSecond && team.Reserve<team.Capacity;i++) game.Tick();
-            Require(team.Reserve==team.Capacity && driver.Supply.Delivered==1 && squad.Riding==truck &&
-                passengers.Leader.Position==driver.Position,"A supply trip lost its passengers or cargo");
+            Require(team.Reserve==team.Capacity && driver.Supply==line && line.Delivered==1 && squad.Riding==truck &&
+                second.Riding==truck && passengers.Leader.Position==driver.Position && pickup.Leader.Position==driver.Position,
+                "A supply trip lost its passengers or cargo");
         }
 
         static void ConvoyOrders()

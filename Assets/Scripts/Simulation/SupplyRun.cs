@@ -899,8 +899,12 @@ namespace Siltline
         internal bool Evacuating(Group truck) => Rules.Mode==BattleMode.Holdout &&
             truck is { Side:1, Role:Role.Hauler } && truck.Id==EvacuationTruck;
 
-        public bool CanHaul(Group truck) => Orderable(truck) && truck.Role==Role.Hauler && !Evacuating(truck) &&
-            truck.Stats.Cargo>0 && SeatsReserved(truck)==0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
+        bool SupplyDriverReady(Group truck) => Orderable(truck) && truck.Role==Role.Hauler && !Evacuating(truck) &&
+            truck.Stats.Cargo>0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
+
+        bool AwaitingPassengers(Group truck) => transporting && SeatsReserved(truck)>0;
+
+        public bool CanHaul(Group truck) => SupplyDriverReady(truck) && !AwaitingPassengers(truck);
 
         // Only an explicit assignment may divert a held truck or its passengers.
         internal bool AvailableTruck(Group truck,bool selected=false)
@@ -1012,7 +1016,7 @@ namespace Siltline
         internal SupplyLine Serving(Site site,Group target)
         {
             foreach (var g in Desk(site?.Side ?? target?.Side ?? Viewer).Units)
-                if (g.Supply is SupplyLine line && line.Destination==site && line.Target==target && CanHaul(g))
+                if (g.Supply is SupplyLine line && line.Destination==site && line.Target==target && SupplyDriverReady(g))
                     return line;
             return null;
         }
@@ -1292,6 +1296,8 @@ namespace Siltline
             // Safety can supersede a message still on the radio. Ordinary
             // legs must wait until the previous order reaches the driver.
             if (s.AwaitingOrder(line.Truck) || waiting && (site!=null || s.Leader.TravelPending || s.Reserve==0)) return;
+            // Keep the pickup until everyone boards. WaitForSupply can still order a retreat.
+            if (!waiting && AwaitingPassengers(line.Truck)) return;
 
             if (line.Loading && !waiting)
             {
