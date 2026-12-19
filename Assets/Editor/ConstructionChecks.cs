@@ -18,11 +18,12 @@ namespace Siltline.Editor
             Sapping();
             GunEntrances();
             DefenceDrafts();
-            var grid=new FieldHud.OrderGrid(new Rect(0,0,312,228),6,false,true,false);
+            var area=new Rect(0,0,312,228);
+            var grid=new FieldHud.OrderGrid(area,6,false);
             for (int i=0;i<6;i++)
             {
                 var slot=grid.Slot(i);
-                Require(slot.width>=150 && slot.height>=40 && slot.yMax<=188.01f,"compact build card clipped");
+                Require(slot.width==area.width/2 && slot.height==area.height/3 && slot.yMax<=area.yMax,"compact build card clipped");
                 for (int j=0;j<i;j++) Require(!slot.Overlaps(grid.Slot(j)),"compact build cards overlap");
             }
             var kit=new FieldView.ConstructionKit();

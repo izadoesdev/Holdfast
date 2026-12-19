@@ -225,7 +225,7 @@ namespace Siltline
             var training=play.Training;
             if (!ShowsTraining || !(training.Active || training.Finished)) return;
             var box=ExpandedMap ? new Rect(12,HeaderBottom+VoteSpace,w-Side-24,32) : TrainingBounds;
-            PanelPlate(box,ink);
+            PanelPlate(box,glass);
             float x=box.x+14,y=box.y;
             if (training.Finished)
             {

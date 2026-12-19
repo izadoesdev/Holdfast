@@ -1028,25 +1028,25 @@ namespace Siltline.Editor
 
         static void OrderTargets()
         {
-            // The shortest drawer leaves 228 units between tabs and production.
-            foreach (var (count,infantry,plans,flight) in new[] { (3,false,true,false), (4,false,true,false),
-                (8,true,false,false), (7,true,false,false), (5,false,false,false), (4,false,false,true),
-                (2,false,false,false), (3,false,false,false) })
+            // Include every filtered roster and the full nine-model vehicle catalog.
+            foreach (var (count,flight) in new[] { (2,false), (3,false), (4,false), (5,false), (6,false),
+                (7,false), (8,false), (9,false), (3,true), (4,true) })
             foreach (float height in new[]{228f,266f,423f,662f})
-            foreach (float scale in new[]{.5f,.58f,.75f,1f,1.4f})
+            foreach (float scale in new[]{.5f,390f/676,.58f,.75f,1f,1.4f})
             {
                 var area=new Rect(12,358,312,height);
-                var grid=new FieldHud.OrderGrid(area,count,infantry,plans,flight);
-                Require(grid.Bottom+(plans?40:0)<=area.yMax+.01f,"Orders cover the queue or placement help");
-                if (flight) Require(grid.Bottom<=grid.Flight.y && grid.Flight.yMax<=area.yMax+.01f &&
-                    grid.Flight.height>=64,"Flight control overlaps production or a vehicle");
+                var grid=new FieldHud.OrderGrid(area,count,flight);
+                if (flight) Require(grid.Flight.yMax<=area.yMax+.01f && grid.Flight.height>=64 &&
+                    grid.Flight.x==area.x && grid.Flight.width==area.width,"Flight controls clipped");
+                float bottom=flight?grid.Flight.y-4:area.yMax;
                 for (int i=0;i<count;i++)
                 {
                     var slot=grid.Slot(i);
-                    Require(area.Contains(slot.center) && slot.xMin>=area.x && slot.xMax<=area.xMax &&
-                        slot.yMin>=area.y && slot.yMax<=grid.Bottom+.01f && slot.height>=40 &&
-                        slot.width*scale>=75 && slot.width>=(infantry?150:250),
+                    Require(slot.xMin==area.x+i%2*area.width*.5f && slot.width==area.width*.5f &&
+                        slot.yMin>=area.y && slot.yMax<=bottom+.01f && slot.height>=40 &&
+                        slot.width*scale>=75 && slot.width>=150,
                         "Order target out of bounds or too small");
+                    if (i%2==1) Require(grid.Slot(i-1).y==slot.y,"Order pair split across rows");
                     for (int j=0;j<i;j++)
                         Require(!grid.Slot(j).Overlaps(slot),"One order covers another");
                 }

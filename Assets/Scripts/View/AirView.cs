@@ -44,6 +44,7 @@ namespace Siltline
             {
                 if (hud.OpenPanel!=Action.Support) Cancel();
                 Notify(error,true);
+                TrackShortfall(OrderCheck.Cost(f,Sortie.Price));
                 OrderSound(false);
                 return;
             }
@@ -336,40 +337,44 @@ namespace Siltline
             bool ready=air.OnStation(Game.Ticks);
             int wait=air.UntilReady(Game.Ticks);
             bool transit=air.Active && !ready;
-            bool shortfall=!air.Active && wait==0 && Game.Supplies<Sortie.Price;
+            bool offer=!air.Active && wait==0 && !play.AirPending;
+            bool shortfall=offer && Game.Supplies<Sortie.Price;
             bool recall=transit && !play.AirPending;
-            string detail=airSchedule;
-            string label;
-            if (play.AirPending) label="Waiting for host";
-            else if (ready)
-            {
-                label=Join("Open view   ",FlightTime(air.Remaining(Game.Ticks)));
-                detail=Join("On station   /   ",GridName(air.Station));
-            }
-            else if (wait>0) label=Join(transit ? "Arriving   " : "Refit   ",FlightTime(wait));
-            else label=shortfall ? Phrase("Need {0} more",Sortie.Price-(int)Game.Supplies) : "Dispatch";
-            string help=ready ? "Open the live picture   Y" : transit ? "View available after arrival" : airTerms;
             var link=r;
             if (recall) link.xMax-=88;
-            bool hot=Hitbox(link,Action.AirView,help);
-            Shade(r,hot ? raised : slate,new Color32(20,23,23,255),true);
-            float artHeight=r.height-35;
-            ReaperArt(new Vector2(r.xMax-68,r.y+artHeight*.52f),Mathf.Min(1,artHeight/66));
-            float left=r.x+12;
-            bool compact=r.height<88;
-            float titleY=r.y+(compact?15:18);
-            Text(Sortie.Name,left,titleY,19,white,Type.Heavy);
-            if (!transit && wait==0 && !play.AirPending)
-                Code("[Y]",left+133,titleY,quiet,14);
-            if (!compact) Text(detail,left,r.y+40,15,paper,max:171);
-            float y=r.yMax-17;
-            Block(r.x+10,y-17,r.width-20,1,steel);
-            Text(label,left,y,17,shortfall ? accent : amber,Type.Heavy,max:172);
+            bool hot=Hitbox(link,Action.AirView);
+            if (hot && play.Prefs.Hints.Enabled)
+            {
+                if (offer)
+                {
+                    int need=Sortie.Price-(int)Game.Supplies;
+                    string action=need==1 ? "Need 1 more supply" : shortfall ? Phrase("Need {0} more supplies",need) : "Click to choose a station";
+                    OrderHelp(Sortie.Name,"Y",airTerms,action,null,shortfall);
+                }
+                else hint=ready ? Join("Open the live picture   Y   /   ",GridName(air.Station)) :
+                    transit ? "View available after arrival" : airSchedule;
+            }
+
+            float left=r.x+(recall?84:128);
+            float y=r.center.y;
+            float prior=opacity;
+            if (shortfall) opacity*=.5f;
+            ReaperArt(new Vector2(r.x+(recall?42:69),y),recall?.55f:.8f);
+            opacity=prior;
+            if ((ready || offer) && !play.AirPending) Code("Y",r.x+10,r.y+12,focusGold,14,Align.Center);
+            Text(Sortie.Name,left,y-10,17,shortfall?quiet:white,Type.Heavy);
+            if (offer)
+                OrderPrice(left,y+10,Number(Sortie.Price),0,shortfall?MissingResource.Supplies:MissingResource.None);
+            else
+            {
+                string label=play.AirPending ? "Waiting for host" :
+                    ready ? Join("Open view   ",FlightTime(air.Remaining(Game.Ticks))) :
+                    Join(transit ? "Arriving   " : "Refit   ",FlightTime(wait));
+                Text(label,left,y+10,16,focusGold,Type.Heavy,max:link.xMax-left-4);
+            }
             if (recall)
                 StationButton(new Rect(link.xMax,r.yMax-34,84,34),"Recall",Action.RecallAir,air.Ticket,paper,"End this flight without refund");
-            else if (!air.Active && !play.AirPending)
-                Text(airPrice,r.xMax-10,y,15,shortfall ? accent : paper,Type.Heavy,Align.Right);
-            if (hot) Border(r,amber);
+            if (hot) Border(link,amber,2);
             if (air.Active || wait>0)
             {
                 float share=ready ? (float)air.Remaining(Game.Ticks)/Sortie.Duration :

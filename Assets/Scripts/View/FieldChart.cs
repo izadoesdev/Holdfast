@@ -176,7 +176,7 @@ namespace Siltline
             var frame=new Rect(chart.x-7,chart.y-35,chart.width+14,chart.height+42);
             var tabs=new Rect(frame.center.x-138,frame.y+2,276,31);
             var overview=new Rect(frame.xMax-132,frame.y+3,34,29);
-            PanelPlate(frame,ink);
+            PanelPlate(frame,glass);
             Icon(28,frame.x+12,frame.y+9,17,quiet);
             Text(ChartTitle,frame.x+36,tabs.center.y,15,white,Type.Heavy,max:tabs.x-frame.x-46);
             LayerTabs(tabs);
@@ -1653,7 +1653,7 @@ namespace Siltline
         void HouseOrders(Structure b,Assignment job,bool convert)
         {
             var box=houseBox;
-            PanelPlate(box,ink);
+            PanelPlate(box,glass);
             float x=box.x+12,y=box.y;
             Text(b.Name,x,y+19,18,white,Type.Heavy,max:226);
             ToolIcon(new Rect(box.xMax-36,y+5,28,26),15,Action.DismissHouse,"Close   Esc");
@@ -1746,7 +1746,7 @@ namespace Siltline
                 }
             }
             Debug.Assert(!fieldTip || Clear(r,panelsOnly:true),"Field tooltip overlaps a control");
-            Paint(r,ink);
+            Paint(r,play.Modal?ink:glass);
             Text(text,position.x,position.y,size,color,Type.Heavy,Align.Center,max:width-18);
         }
 

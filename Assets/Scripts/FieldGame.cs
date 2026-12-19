@@ -187,6 +187,7 @@ namespace Siltline
         internal SquadVoices Voices { get; private set; }
         AudioClip select, confirm, fail;
         float remainder, toastTime;
+        (MissingResource resource,int balance) shortage;
         bool draggingMap, frameMap, following, focusTransition, steering;
         Preference draggedMixer;
         bool plainTab, hadFocus = true;
@@ -1154,6 +1155,8 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             Lan.Publish();
+            if (Message!=null && shortage.resource!=MissingResource.None && Balance(shortage.resource)!=shortage.balance)
+                Message=null;
             if (InAir) SyncAir();
             else if (!Modal && Game.Own.Air.OnStation(Game.Ticks) && beforeNetwork<Game.Own.Air.Arrival)
                 Notify("Reaper Drone on station   /   Y to view",true);
@@ -1310,9 +1313,18 @@ namespace Siltline
 
         void Notify(string text,bool priority)
         {
+            shortage=default;
             Message=sentRequest && !priority ? "Order sent to host" : text;
             PriorityMessage=priority;
             toastTime = Prefs.Notices.Value;
+        }
+
+        int Balance(MissingResource resource) => resource==MissingResource.Supplies ? (int)Game.Supplies : Game.Personnel;
+
+        // A shortfall quotes the balance at the instant of the rejected purchase.
+        void TrackShortfall(OrderCheck quote)
+        {
+            if (quote.Shortage && quote.Error==Message) shortage=(quote.Missing,Balance(quote.Missing));
         }
 
         void Result(string error, string success, bool priority=false, bool sound=true)
@@ -2817,7 +2829,9 @@ namespace Siltline
                     Result(Order(new(Request.Refund){Ticket=id}).Error,"Order cancelled / resources refunded");
                     break;
                 case Action.Fleet:
-                    Result(Order(new(Request.Fleet)).Error,$"Convoy upgrade queued at {Game.Sites[0].Name} / {Production.ConvoySeconds}s");
+                    var fleet=Order(new(Request.Fleet));
+                    Result(fleet.Error,$"Convoy upgrade queued at {Game.Sites[0].Name} / {Production.ConvoySeconds}s");
+                    if (fleet.Error!=null) TrackShortfall(Game.CheckRecruit(Game.Own,Role.Hauler,true,null,out _));
                     break;
                 case Action.AddSupplyTruck:
                     if (hud.Station is not { Type:Works.ForwardBase } receiving || (uint)id>=Game.Sites.Count ||
@@ -2863,7 +2877,9 @@ namespace Siltline
                     var buy=BattleOrder.Recruit(model,muster);
                     var post=buy.Site;
                     string route=post!=null ? $"{post.Parent?.Name} to {post.Name}" : Game.DepotName;
-                    Result(Order(buy).Error,$"{Game.Own.UnitName(model)} queued at {route} / {Skirmish.Duration(role)}s");
+                    var recruit=Order(buy);
+                    Result(recruit.Error,$"{Game.Own.UnitName(model)} queued at {route} / {Skirmish.Duration(role)}s");
+                    if (recruit.Error!=null) TrackShortfall(Game.CheckRecruit(Game.Own,role,false,post,out _));
                     break;
                 case Action.UndoPoint:
                     if (Mode==Tool.Build && !BuildPending && UndoCorner(corners,Dragging))

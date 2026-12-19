@@ -70,8 +70,9 @@ namespace Siltline
         readonly Color32 paper = new(247,243,231,255);
         internal static readonly Color32 white = new(255,248,233,255);
         internal static readonly Color32 friendlyMark = new(253,233,193,255);
-        readonly Color32 quiet = new(190,181,164,255);
-        readonly Color32 slate = new(48,43,37,255);
+        Color32 quiet => play.Modal ? new(190,181,164,255) : new(211,199,182,255);
+        static readonly Color32 slate = new(48,43,37,255);
+        static readonly Color32 glassInset = Fade(slate,.56f);
         readonly Color32 raised = new(74,66,54,255);
         readonly Color32 keyline = new(137,121,100,255);
         readonly Color32 focusGold = new(255,190,88,255);
@@ -80,6 +81,9 @@ namespace Siltline
         readonly Color32 ice = new(198,228,223,255);
         internal static readonly Color32 accent = new(255,131,136,255);
         readonly Color32 calm = new(98,225,205,255);
+        // Linear blending over sunlit sand needs a denser tint than an sRGB overlay.
+        static readonly Color32 glass = Fade(ink,.88f);
+        static readonly Color32 alertText = Color32.Lerp(accent,white,.45f);
         readonly Color32 shadow = new(10,8,6,128);
 
         public static FieldHud Create(FieldGame game)
@@ -320,7 +324,7 @@ namespace Siltline
 
         void ControlFace(Rect r,bool hot,bool selected=false)
         {
-            Paint(r,selected ? hot?white:amber : hot?raised:slate);
+            Paint(r,selected ? hot?white:amber : hot?raised:play.Modal?slate:glassInset);
             if (!selected) Block(r.x,r.yMax-1,r.width,1,hot?focusGold:keyline);
         }
 
@@ -717,10 +721,10 @@ namespace Siltline
             int id=lan.VoteId;
             if (id<=0) return;
             var r=new Rect(center-201,top,402,VoteHeight);
-            PanelPlate(r,ink);
+            PanelPlate(r,glass);
             Block(r.x,top,3,r.height,amber);
             Text(VoteQuestion,r.x+12,top+11,16,white,Type.Heavy,max:178);
-            Text(Phrase("{0}s left",lan.VoteSeconds),r.x+258,top+11,14,amber,align:Align.Right);
+            Text(Phrase("{0}s left",lan.VoteSeconds),r.x+258,top+11,14,focusGold,align:Align.Right);
             string tally=Join(Number(lan.VoteYes)," yes   ·   ",Phrase("{0} to pass",lan.VoteNeeded));
             string detail=Join(lan.VoteProposer,"   ·   ",tally);
             Text(Length(detail,14)<=246 ? detail : tally,r.x+12,top+28,14,ice);

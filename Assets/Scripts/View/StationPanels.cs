@@ -114,7 +114,7 @@ namespace Siltline
         void StationPanel()
         {
             var r=stationPanel;
-            PanelPlate(r,ink);
+            PanelPlate(r,glass);
             float x=r.x+20, right=r.xMax-20;
             float nameWidth=Outpost==null?140:100;
             Icon(Glyph(Station.Type),x,r.y+9,22,ice);
@@ -523,7 +523,7 @@ namespace Siltline
             int reach=Game.Own.CareReach(Clinic);
             float x=r.x,y=r.y;
             StationHeader(r,Clinic.Name,Phrase("{0} m radius",reach),ice);
-            Paint(new Rect(x,y+41,r.width,81),slate);
+            Paint(new Rect(x,y+41,r.width,81),glassInset);
             Text(Clinic.Capture>0?"Care paused":ward.Treating==0?"Ready for patients":Phrase("{0} in care",ward.Treating),
                 x+10,y+60,17,Clinic.Capture>0?accent:calm,Type.Heavy,max:172);
             Text(Phrase("{0} recovered",ward.Recovered),r.xMax-10,y+60,14,paper,Type.Heavy,Align.Right,max:111);

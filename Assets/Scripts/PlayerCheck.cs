@@ -1420,9 +1420,11 @@ namespace Siltline
                         Save(lens,narrow,"ConvoyShortfall");
                         yield return Click(mouse,hud.ControlCenter(Action.Fleet,(int)Role.Hauler));
                         Require(f.Queue.Count==0 && f.Supplies==game.FleetPrice-1 ? null : "Ordered an unaffordable convoy");
+                        var refusal=field.Message;
                         f.Supplies=funds;
                         Point(mouse,new Vector2(8,24));
                         yield return null;
+                        Require(refusal!=null && field.Message!=refusal ? null : "Convoy shortfall did not clear after resupply");
                     }
                     Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
@@ -6186,8 +6188,10 @@ namespace Siltline
             Require(hud.OpenPanel==Action.Support && field.Mode==Tool.Select && !game.Own.Air.Active && game.Own.Supplies==Sortie.Price-1 ?
                 null : "Unaffordable flight entered placement or debited supplies");
             Save(lens,target,"ReaperShortfall");
+            var shortage=field.Message;
             game.Own.Supplies=Sortie.Price;
             yield return null;
+            Require(shortage!=null && field.Message!=shortage ? null : "Reaper shortfall did not clear after resupply");
             Save(lens,target,"SupportReady");
             yield return CompactStation(lens,"AirOffer",Action.AirView,0,585,338);
             yield return Click(mouse,hud.ControlCenter(Action.AirView));
