@@ -10,6 +10,7 @@ namespace Siltline
     internal readonly struct TrenchHub
     {
         public const float Apron = 2.35f;
+        const float GunLip=.55f;
         public readonly Vector2 Center;
         public readonly Blueprint Plan;
         public readonly int Side;
@@ -43,6 +44,8 @@ namespace Siltline
         public Vector2 Port(int face) => Gun && host is { LinkedEntrance:true } ? host.Door :
             Center+Normal(face)*(main ? 7.65f : Edge(face)+Apron);
 
+        internal Vector2 GunCutEnd => Sill(0)+back*GunLip;
+
         // The last grid cell of a gun belongs to its indoor route.
         internal Vector2 Approach(int face) => Gun ? Sill(face)+back*1.45f : Sill(face);
 
@@ -70,7 +73,7 @@ namespace Siltline
                 if (Gun)
                 {
                     if (host==null || host.LinkedEntrance || !ClearApproach(map,port,Approach(face))) return;
-                    sill+=back*.55f;
+                    sill=GunCutEnd;
                     host.LinkEntrance(map,port);
                 }
                 else if (TrenchWalk.OnFloor(map,port,sill) || !ClearApproach(map,port,sill)) continue;

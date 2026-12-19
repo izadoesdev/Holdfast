@@ -555,6 +555,7 @@ namespace Siltline.Editor
             var main=us.Sites[0];
             foreach (var team in campaign.Sections(1)) team.Safe=true;
             us.Personnel=12;
+            us.Supplies=us.UnitCost(Role.Line);
             Require(campaign.OrderUnit(us,Role.Line)==null,"raid recruitment setup");
             var recruit=us.Queue[0];
             var entry=campaign.YardApproach(campaign.ResidentDesk.Units[0],main);
@@ -3757,8 +3758,9 @@ namespace Siltline.Editor
             var site=ClearSite(game,Works.Bunkhouse,vale.home+new Vector2(-4,26));
             Require(game.Commission(Works.Bunkhouse,site,site)==null,"bunkhouse order");
             var job=game.WorksInProgress[0];
-            Advance(game,2);
-            Require(job.Progress>0 && job.LastWorkTick==game.Ticks,"bunkhouse never started");
+            // Wait for the machine to reach the work face before killing the squad.
+            for (int i=0;i<20*Production.TicksPerSecond && job.Progress==0;i++) game.Tick();
+            Require(job.Progress>0 && job.LastWorkTick==game.Ticks,"bunkhouse never started / "+game.ExcavatorStatus(job));
             foreach (var p in Crew(game,game.Groups[0]).People) p.Health=Condition.Dead;
             for (int t=0;t<20*60 && game.WorksInProgress.Contains(job);t++) game.Tick();
             Require(game.Sites.Exists(s=>s.Type==Works.Bunkhouse),"losing a squad stopped work at base");

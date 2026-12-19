@@ -1797,6 +1797,7 @@ namespace Siltline
         internal float ImpactFloor(Vector2 at,float cut) => Natural(at)+Mathf.Max(BoardLevel,Deformation(cut));
         internal float ImpactFloor(Vector2 at) => ImpactFloor(at,CutWeight(at));
         const float CutRadius=2.2f;
+        internal static float CutDepth(Vector2 point,Vector2 a,Vector2 b) => CutRadius-DistanceToLine(point,a,b);
         // The brush rounds the end of a cut. The timber cap is at the
         // endpoint, one floor radius before that rounded surface runs out.
         internal const float TrenchFloorRadius=CutRadius-TrenchFloor;
@@ -1972,7 +1973,7 @@ namespace Siltline
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
             {
-                float weight = CutRadius - DistanceToLine(new Vector2(x*.5f, z*.5f), a, b);
+                float weight = CutDepth(new Vector2(x*.5f, z*.5f),a,b);
                 brush[x,z] = Mathf.Max(brush[x,z], weight);
             }
             (Banks??=new TrenchBanks(this)).Add(a,b,deferBanks);

@@ -119,6 +119,15 @@ namespace Siltline.Editor
                 game.Cancel(job);
                 Require(game.Company.Supplies==cost+cost/2 && gun.Capacity==3 && guard.AtPost && gun.Holders[0]==guard,
                     "cancelling a partial roof changed the garrison or refunded finished work");
+                if (gunFirst)
+                {
+                    var flank=center+Vector2.up*(bunker.Width*.5f+1);
+                    map.Dig(flank-Vector2.right,flank+Vector2.right);
+                    int stock=game.Company.Supplies;
+                    Require(!order.Apply(game).Ok && game.Company.Supplies==stock && game.WorkAt(center)==null,
+                        "the rear entrance exemption swallowed an unrelated trench");
+                    continue;
+                }
                 Require(order.Apply(game).Ok,"cancelled roof could not be ordered again");
                 game.Complete(game.WorkAt(center));
                 Require(game.Structures[gun.Id]==gun && gun.Model=="Bunker" && gun.Capacity==5 && gun.Holders[1]==guard &&

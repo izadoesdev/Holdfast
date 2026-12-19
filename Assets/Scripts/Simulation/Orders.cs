@@ -896,6 +896,8 @@ namespace Siltline
                         return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
             bool gun=type is Works.MGNest or Works.Bunker;
             if (gun && Map.CutWeight(at)>.45f) return "A trench is in the way";
+            bool linked=nest is { LinkedEntrance:true };
+            var lip=linked ? new TrenchHub(Blueprint.Of(Works.MGNest),at,yaw,f.Side).GunCutEnd : default;
             float hw = plan.Width*.5f+.4f, hd = plan.Depth*.5f+.4f;
             var right=Footprint.ToWorld(Vector2.right,Vector2.zero,yaw);
             var forward=Vector2.Perpendicular(right);
@@ -916,9 +918,11 @@ namespace Siltline
                 }
                 // Only the exterior padding at the rear doorway may overlap an existing apron.
                 bool entrance=gun && z<-plan.Depth*.5f && Mathf.Abs(x)<=TrenchBanks.StepWidth;
-                if (nest is { LinkedEntrance:true } && z<=-plan.Depth*.5f+.6f && Mathf.Abs(x)<=TrenchBanks.StepWidth)
-                    entrance=true;
-                if (!entrance && Map.CutWeight(p)>.45f) return "A trench is in the way";
+                // The dug passage has sloping banks wider than the doorway. Reuse
+                // its full brush, but reject any deeper cut from another trench.
+                float cut=Map.CutWeight(p);
+                if (!entrance && cut>.45f && (!linked || cut>Battlefield.CutDepth(p,nest.Door,lip)+.001f))
+                    return "A trench is in the way";
                 if (DeliveryLane(p,.2f)) return "Leave the delivery road open";
                 float h = Map.Natural(p);
                 if (h < low) low = h;
@@ -1299,14 +1303,19 @@ namespace Siltline
         const float ExcavatorReach=7.5f;
         const string NoExcavator="Recruit an excavator under Vehicles";
 
+        internal Group AssignedExcavator(Assignment job)
+        {
+            foreach (var g in Desk(job.Side).Units)
+                if (g.Role==Role.Mole && g.Ready && (g.PendingWork==job || Team(g).Work==job)) return g;
+            return null;
+        }
+
         internal string ExcavatorStatus(Assignment job)
         {
             if (job.Sappers!=null) return job.Excavating ? "Digging by hand" : "Moving to trench face";
             if (job.Excavating) return "Working";
             if (job.RetryAt>Ticks) return "Approach blocked";
-            foreach (var g in Desk(job.Side).Units)
-                if (g.Role==Role.Mole && g.Ready && (g.PendingWork==job || Team(g).Work==job))
-                    return g.WorkBlocked ? "Excavator blocked" : "Excavator en route";
+            if (AssignedExcavator(job) is Group g) return g.WorkBlocked ? "Excavator blocked" : "Excavator en route";
             return HasExcavator(Of(job.Side)) ? "Awaiting excavator" : "Recruit excavator";
         }
 
@@ -1590,7 +1599,7 @@ namespace Siltline
 
         void Assist(Section team,Assignment w)
         {
-            float reach=w.Line ? w.Plan.Width*.5f+2.2f : 3+(w.Building?.Radius ?? 0);
+            float reach=w.Line ? w.Plan.Width*.5f+2.2f : 3+(w.Hardening ? 0 : w.Building?.Radius ?? 0);
             foreach (var p in team.People)
             {
                 if (!w.Excavating || !p.Mobile || p.TravelPending || !p.HasTeamOrder || p.Inside ||
