@@ -4118,6 +4118,10 @@ namespace Siltline.Editor
             if (!Profile.Battery(role)) return;
             Require(!Town.CanHold(gun) && !game.CanDirectFire(group) && gun.Ammo==initial-fired &&
                 crew.NextMortar>game.Ticks && crew.Mission==null,role+" bypassed its firing cycle");
+            // After receiving the order, the light rack should be empty before the tracked mortar is ready.
+            if (role==Role.Branik)
+                Require(last-crew.LaidAt+stats.SetTicks<Profile.Roster[(int)Role.Badger].SetTicks,
+                    "Rocket truck lost its quick strike advantage");
             int cost=fired*stats.RoundCost, stock=cost-1;
             Require(gun.ReloadVehicle(ref stock,cost)==cost-stats.RoundCost && gun.Ammo==initial-1 &&
                 stock==stats.RoundCost-1,role+" paid for a partial round");

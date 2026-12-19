@@ -95,10 +95,11 @@ namespace Siltline
         };
         internal int SetTicks => Family switch
         {
-            Role.Badger or Role.Branik=>12*Production.TicksPerSecond, Role.Sokol=>16*Production.TicksPerSecond,
+            Role.Branik=>7*Production.TicksPerSecond, Role.Badger=>12*Production.TicksPerSecond,
+            Role.Sokol=>16*Production.TicksPerSecond,
             _=>Skirmish.LayTicks
         };
-        internal int PackTicks => (Family==Role.Badger ? 7 : 8)*Production.TicksPerSecond;
+        internal int PackTicks => (Family switch { Role.Branik=>4, Role.Badger=>7, _=>8 })*Production.TicksPerSecond;
         internal int BlastCapacity => Family==Role.Tank ? PersonalStores/2 : 0;
         public float Speed { get; private set; }
         public readonly Travel Travel;

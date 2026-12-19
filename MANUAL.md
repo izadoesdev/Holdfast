@@ -900,10 +900,10 @@ order a shot through a friendly-fire warning. The rounds can hit your own troops
 |---|---:|---:|---:|---:|---:|---:|
 | Union Badger M81 | 90–440 m | 12 / 7 s | 24 | 4 | 40 | 35 s |
 | Frontier Sokol 122 | 230–450 m | 16 / 8 s | 12 | 3 | 60 | 50 s |
-| Free Towns Branik Four | 215–435 m | 12 / 8 s | 4 | 4 | 120 | 95 s |
+| Free Towns Branik Four | 215–435 m | 7 / 4 s | 4 | 4 | 120 | 95 s |
 
 With standard deliveries and no other purchases, the first Badger can
-finish setup at **2:32**, the Branik at **3:22** and the Sokol at **3:30**.
+finish setup at **2:32**, the Branik at **3:17** and the Sokol at **3:30**.
 Add travel and radio time. Two AT teams cost 390 supplies and can both
 leave the yard by **2:03**. A foot mortar can finish setup at **1:50**.
 
@@ -915,8 +915,9 @@ leave the yard by **2:03**. A foot mortar can finish setup at **1:50**.
 - **Sokol** hits buildings hardest. Keep a spotter watching the impact
   so the crew can correct later shots.
 - **Branik** fires two pairs across the marked 32 × 12 m area. Aim across
-  a crossing just ahead of moving troops. Leave a truck nearby for the
-  empty rack. A full 360-store truck can replace three complete salvos.
+  a crossing just ahead of moving troops. It can fire all four rockets in
+  4.2 seconds and pack in four more. Move back to a truck during the long
+  reload. A full 360-store truck can replace three complete salvos.
 
 Turning over 25° from the original aim costs the Sokol and Branik another
 pack and setup cycle, even in small steps. The Badger can turn 90° either way.
