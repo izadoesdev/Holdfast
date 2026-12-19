@@ -2,7 +2,7 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers [Holdfast 1.4.0 for Mac, Windows and Web](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
+This manual covers the current development build. Mobile artillery, smoke orders and outer street orders are new since [Holdfast 1.4.0 for Mac, Windows and Web](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
 
 | I want to… | Start here |
 | --- | --- |
@@ -29,7 +29,7 @@ four desktop players on the same build.
 
 **Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. Install 1.4.0 manually if you have 1.2.0 or earlier.
 
-**LAN** — Use 1.4.0 on every Mac and Windows computer in the match.
+**LAN** — Everyone needs the same build. The development build uses a newer LAN protocol than 1.4.0.
 
 **Web** — Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and follow the [web instructions](Tools/Web-README.md). The browser build supports solo play. Download a new ZIP for each release.
 
@@ -924,6 +924,10 @@ pack and setup cycle, even in small steps. The Badger can turn 90° either way.
 Changing targets or reloading keeps the firing interval. Automatic fire
 requires a cluster of reports. The crew checks for friendlies before each
 launch and stops if they enter the danger area.
+
+The selected gun shows rounds left as it fires. The supply map uses the last
+radio report. **On report** means you can assign a truck now. It waits for
+the crew to report spent rounds before leaving.
 
 To retake a block, spread out on the outer streets when you hear the
 incoming warning. Send a team inside the gun's minimum range while it packs.
