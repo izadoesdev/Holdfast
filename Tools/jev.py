@@ -7,7 +7,7 @@ python3 Tools/jev.py stock Logs/direct/stock --batch
 python3 Tools/jev.py stock Logs/direct/timed --timed
 python3 Tools/jev.py live Logs/next/towns --sweep --version 5 --supplies 200
 python3 Tools/jev.py stock Logs/next/new-starts --sweep --seed-offset 1000
-python3 Tools/jev.py stock Logs/direct/conquest --maps --battle Conquest
+python3 Tools/jev.py stock Logs/direct/conquest --map Foundry --maps --battle Conquest
 """
 import argparse
 import http.client
@@ -260,7 +260,8 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=CHECKS)
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--map", choices=["RedSalt"], default="RedSalt")
+    parser.add_argument("--map", choices=["RedSalt", "Foundry"], default="RedSalt",
+                        help="one map for the entire run (default: RedSalt)")
     parser.add_argument("--battle", choices=["TownControl", "Holdout", "Breakthrough", "Conquest"], default="TownControl")
     parser.add_argument("--level", choices=["Easy", "Regular", "Veteran"], default="Veteran")
     parser.add_argument("--supplies", type=int, choices=[100, 200, 300, 500, 1000], default=100)

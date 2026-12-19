@@ -381,10 +381,11 @@ namespace Siltline.Editor
             if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(root))
                 throw new InvalidOperationException("Set SILTLINE_JEV_DIR to an absolute match directory");
             string suite=Environment.GetEnvironmentVariable("SILTLINE_JEV_BATCH");
+            var map=Setting("MAP",District.RedSalt);
+            if (map!=Vale.Normalize(map)) throw new InvalidOperationException("Invalid Jev setting MAP");
             var modeSetting=Setting("MODE",BattleMode.TownControl);
             var levelSetting=Setting("LEVEL",Difficulty.Veteran);
-            if (suite==null || suite=="0") return Play(root,guided,replay,Setting("MAP",District.RedSalt),
-                modeSetting,levelSetting,out _);
+            if (suite==null || suite=="0") return Play(root,guided,replay,map,modeSetting,levelSetting,out _);
             var modes=suite switch
             {
                 "timed"=>new[]{BattleMode.Holdout,BattleMode.Breakthrough},
@@ -397,7 +398,6 @@ namespace Siltline.Editor
             foreach (var mode in modes)
             foreach (var level in levels)
             {
-                const District map=District.RedSalt;
                 var folder=Path.Combine(root,$"{mode}-{level}-{map}");
                 string line=Play(folder,guided,replay,map,mode,level,out int winner);
                 Debug.Log("JEV result "+line);

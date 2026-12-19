@@ -27,13 +27,17 @@ class JevTests(unittest.TestCase):
                     selected = jev.parse_args([mode, "trial", "--supplies", str(amount)])
                     self.assertEqual(selected.supplies, amount)
 
-    def test_only_red_salt_can_be_selected(self):
-        args = ["stock", "trial"]
-        self.assertEqual(jev.parse_args(args).map, "RedSalt")
-        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
-            jev.parse_args([*args, "--map", "Unknown"])
-        self.assertEqual(error.exception.code, 2)
-        self.assertEqual(jev.parse_args([*args, "--map", "RedSalt"]).map, "RedSalt")
+    def test_map_selection_for_singles_and_suites(self):
+        for mode, flags in (("stock", []), ("live", ["--sweep"]), ("replay", ["--maps"]), ("stock", ["--batch"])):
+            args = [mode, "trial", *flags]
+            with self.subTest(mode=mode, flags=flags):
+                self.assertEqual(jev.parse_args(args).map, "RedSalt")
+                for name in ("RedSalt", "Foundry"):
+                    self.assertEqual(jev.parse_args([*args, "--map", name]).map, name)
+        for invalid in ("Unknown", "Alder"):
+            with self.subTest(invalid=invalid), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                jev.parse_args(["stock", "trial", "--map", invalid])
+            self.assertEqual(error.exception.code, 2)
 
     def test_lull_alternatives_respect_ownership_and_previous_choice(self):
         flags = " | 1 West Wells ours scoring | 2 Quarry neutral idle | 3 Salt Market theirs scoring | 4 Kilns neutral idle"
