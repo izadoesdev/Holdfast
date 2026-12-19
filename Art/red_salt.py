@@ -135,10 +135,9 @@ def approaches():
     return distance_transform_edt(clear)
 
 
-def streets(walk):
+def streets(walk,plans):
     # Each centre has real rooms on both sides of the junction. Architecture
     # names go into the survey directly. Keep the parent lot for yard painting.
-    plans={p["name"]:p for p in json.loads((OUT/"Architecture.json").read_text())["buildings"]}
     radii=dict(Farm=3.7,Mill=4,Barn=4.3,Hangar=6.6,Cistern=2.2,Ruin=3.2,Stores=1.7)
     # The level pad extends one metre past the yard. Include the corners
     # of halls that outgrow their parent lot without scaling the doorway.
@@ -610,7 +609,7 @@ def surface(lots,props,h,salt,dune,rng):
     return plan
 
 
-def district(h,lots):
+def district(h,buildings,plans):
     # Two texels per metre. Sample cell centres north up, just like the HUD.
     from scipy.ndimage import map_coordinates
     z,x=np.ogrid[0:2*H,0:2*W]
@@ -625,21 +624,45 @@ def district(h,lots):
     light+=np.clip((smooth-gaussian_filter(smooth,14))*6,-15,14)
     color=rgb("26353a")+saturate((smooth-2)/18)[:,:,None]*rgb("373122")
     paper=image(color+light[:,:,None])
-    d=ImageDraw.Draw(paper)
-    roads=[(w,[(2*a,2*(H-b)) for a,b in path(nodes,[])]) for w,nodes in ROADS]
-    for width,line in roads:
-        d.line(line,"#182328",round(width*1.35)+4,joint="curve")
-    for width,line in sorted(roads):
-        d.line(line,"#e3cd95" if width>5 else "#b8b295" if width>=4 else "#858d82",
-               round(width*1.35),joint="curve")
-    for p in lots:
+    # Draw smooth shoulders alongside the road spline. Rounding each short
+    # segment to the output grid made the curves visibly stair-step at 8x.
+    k=8
+    ink=Image.new("RGBA",(W*k,H*k))
+    d=ImageDraw.Draw(ink)
+    roads=[]
+    for width,nodes in sorted(ROADS):
+        points=path(nodes,[])*[k,-k]+[0,H*k]
+        tangent=np.gradient(points,axis=0)
+        normal=tangent[:,::-1]*[1,-1]/np.linalg.norm(tangent,axis=1)[:,None]
+        roads.append((width,points,normal))
+    for edge in (True,False):
+        for width,points,normal in roads:
+            offset=normal*k*width*(.5 if edge else .36)
+            fill="#18262b" if edge else "#e2ca90" if width>5 else "#b8b295" if width>=4 else "#858d82"
+            d.polygon(list(map(tuple,np.concatenate((points+offset,(points-offset)[::-1])))),fill)
+    # Use room dimensions, not the radius cleared for the yard. The two
+    # relay houses are placed by Battlefield rather than the prop survey.
+    half={name:(p["x"],p["z"]) for name,p in plans.items()}
+    half.update(Farm=(2.845,2.85),Mill=(3.1,2.85),Barn=(3.9,3.37),Ruin=(2.9,2.9))
+    relays=[dict(x=x,z=z,model=model,yaw=yaw) for (x,z),model,yaw in
+            [(SITES[0],"Farm",12),(SITES[2],"Mill",-34)]]
+    for p in buildings+relays:
         a,b=p["x"],H-p["z"]
         c,s=cos(radians(p["yaw"])),sin(radians(p["yaw"]))
-        r=p["radius"]
-        w,l=p.get("half",(r,r*(1.14 if p["model"]=="Hangar" else .8)))
-        corners=[(2*(a+c*u-s*v),2*(b+s*u+c*v)) for u,v in [(-w,-l),(w,-l),(w,l),(-w,l)]]
-        d.polygon([(x+2,y+3) for x,y in corners],"#19232a")
-        d.polygon(corners,"#aaa79a",outline="#2a3336",width=2)
+        def at(u,v):
+            return k*(a+c*u-s*v),k*(b+s*u+c*v)
+        if p["model"] not in half:
+            r=p["radius"]*.68
+            d.polygon([at(-r,-r/2),at(r,-r/2),at(r,r/2),at(-r,r/2)],"#54605d")
+            continue
+        w,l=half[p["model"]]
+        corners=[at(-w,-l),at(w,-l),at(w,l),at(-w,l)]
+        d.polygon([(x+k*.6,y+k*.9) for x,y in corners],"#142026")
+        d.polygon(corners,"#9f9e91")
+        d.polygon([at(-w,0),at(w,0),*corners[2:]],"#777e79")
+        d.line(corners+[corners[0]],"#1b282c",width=k//2)
+    ink=ink.resize(paper.size,Image.Resampling.LANCZOS)
+    paper.paste(ink,mask=ink.getchannel("A"))
     save(paper,OUT/"RedSaltDistrict.png")
 
 
@@ -678,7 +701,8 @@ def chart(plan,h,lots,props):
 
 def bake():
     walk=approaches()
-    lots,props,old_town=streets(walk)
+    plans={p["name"]:p for p in json.loads((OUT/"Architecture.json").read_text())["buildings"]}
+    lots,props,old_town=streets(walk,plans)
     survey(lots,walk)
     rng=np.random.default_rng(8802)
     terrain,salt,dune=relief(rng)
@@ -694,7 +718,7 @@ def bake():
         clear &= d>APRON
     props.extend(p for p in growth if clear[p["z"],p["x"]] and not blocks_alley(p["x"],p["z"],3))
     ground.export("RedSalt",BASES[0],props,SITES,ROADS,[],None,h,folder=OUT)
-    district(np.rint(h*100).astype("f")/100,lots)
+    district(np.rint(h*100).astype("f")/100,props[:len(lots)],plans)
     plan=surface(lots,props,h,salt,dune,rng)
     chart(plan,h,lots,props)
 

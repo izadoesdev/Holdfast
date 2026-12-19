@@ -73,6 +73,13 @@ namespace Siltline
 
     public sealed partial class FieldHud
     {
+        internal string ChartHint => hint;
+        internal Vector2 ChartPixel(Vector2 world)
+        {
+            var center=ControlCenter(Action.Map);
+            var middle=ToMap(center);
+            return center+(world-middle)*16/(ToMap(center+Vector2.one*16)-middle);
+        }
         internal bool HasContactMark(int key) => hits.Any(hit=>hit.action==Action.AirContact && hit.id==key);
         internal bool CounterGround(Vector2 screen) => OnField(ToHud(screen));
         internal Vector2 StationCenter => new Vector2(stationPanel.center.x,h-stationPanel.center.y)*Scale;
@@ -2153,12 +2160,7 @@ namespace Siltline
                 yield return Click(mouse,Ground(crew.Position+Vector2.right*18));
                 Require(!hud.SupportPoint(battery).HasValue ? null : "Invalid point accepted");
                 Require(field.Mode==Tool.AimMission ? null : "Invalid point forced a restart");
-                Vector2 OnChart(Vector2 worldPoint)
-                {
-                    var center=hud.ControlCenter(Action.Map);
-                    var middle=hud.ToMap(center);
-                    return center+(worldPoint-middle)*16/(hud.ToMap(center+Vector2.one*16)-middle);
-                }
+                Vector2 OnChart(Vector2 worldPoint) => hud.ChartPixel(worldPoint);
                 var aiming=SteadyField(field);
                 yield return Click(mouse,OnChart(crew.Position));
                 Require(field.Mode==Tool.AimMission && !hud.SupportPoint(battery).HasValue && !field.DraggingMap ?
@@ -2379,6 +2381,17 @@ namespace Siltline
             }
         }
 
+        internal static IEnumerator ZoomStreet(FieldGame field,UnityEngine.InputSystem.Mouse mouse,Vector2 cursor)
+        {
+            for (int i=0;i<5;i++)
+            {
+                Point(mouse,cursor,field.Rig.ReverseWheel ? -3 : 3);
+                yield return null;
+            }
+            Point(mouse,cursor);
+            for (int i=0;i<30;i++) yield return null;
+        }
+
         static IEnumerator DistrictZoom(FieldGame field,FieldHud hud,Camera lens,RenderTexture target,UnityEngine.InputSystem.Mouse mouse)
         {
             var center=hud.ControlCenter(Action.Map);
@@ -2387,19 +2400,20 @@ namespace Siltline
             float width=Vector2.Distance(anchor,hud.ToMap(center));
             var focus=field.Rig.Focus;
             float span=field.Rig.Span;
-            for (int i=0;i<5;i++)
-            {
-                Point(mouse,cursor,field.Rig.ReverseWheel ? -3 : 3);
-                yield return null;
-            }
-            Point(mouse,cursor);
-            for (int i=0;i<30;i++) yield return null;
+            yield return ZoomStreet(field,mouse,cursor);
             Require(hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(cursor),hud.ToMap(center))<width*.3f ?
                 null : "Wheel did not reach street detail");
             Require(field.Prefs.Anchor.Enabled || Vector2.Distance(hud.ToMap(cursor),anchor)<.1f ?
                 null : $"Zoom moved the district point at {cursor} from {anchor} to {hud.ToMap(cursor)}");
-            Save(lens,target,"MapStreet");
             var point=hud.ToMap(center);
+            var market=field.Game.Map.Structures.First(b=>b.Model=="GrandBazaar");
+            var roof=hud.ChartPixel(market.Center);
+            Point(mouse,roof);
+            yield return null;
+            yield return null;
+            Require(market.Contains(hud.ToMap(roof)) && hud.ChartHint?.Contains(market.Name)==true ?
+                null : $"Hover at {roof} missed {market.Name}, showed {hud.ChartHint}");
+            Save(lens,target,"MapStreet");
             var delta=new Vector2(110,40);
             yield return Drag(mouse,center,center+delta);
             Require(Vector2.Distance(hud.ToMap(center+delta),point)<.15f ? null : "Map drag lost its street");
@@ -8256,22 +8270,34 @@ namespace Siltline
             hud.Fold();
             var covered=squads[0];
             var coveredGround=field.View.Anchor(covered).Ground();
-            field.Rig.Frame(coveredGround-field.Rig.Right*(80*lens.aspect*.37f),80);
+            field.Rig.Frame(coveredGround,80);
             Mouse(new Vector2(8,24));
             yield return Frames(4);
             var scale=field.Prefs.HudScale;
             int originalScale=scale.Selected;
-            var stable=SteadyField(field);
+            Vector2 side=default;
             for (int choice=0;choice<scale.Labels.Length;choice++)
             {
                 scale.Choose(choice);
+                // Only the cards block input. The open space below them is playable terrain.
+                hud.ShowOrders(0);
                 yield return null;
                 Canvas.ForceUpdateCanvases();
+                var card=hud.ControlCenter(Action.Blueprint,(int)Works.Depot);
+                if (choice==originalScale) side=card;
+                hud.Fold();
+                field.Rig.Center(field.Rig.Focus+coveredGround-field.Rig.Intersect(card));
+                yield return Frames(6);
+                Canvas.ForceUpdateCanvases();
+                var stable=SteadyField(field);
                 Need(hud.CounterScreen(covered.Id,out var plate),"covered counter did not start exposed");
                 hud.SetCollapsed(false);
                 yield return null;
                 Canvas.ForceUpdateCanvases();
                 stable("Open drawer at "+scale.Value+"%");
+                var under=hud.Hit(plate,out bool fieldLabel);
+                Need(!fieldLabel && under.action==Action.Blueprint,
+                    $"Counter at {plate} missed the order cards at {scale.Value}% (aim {card}, hit {under})");
                 Mouse(Centre(),middleButton:true);
                 yield return null;
                 Need(field.Rig.Grabbing,"could not start a camera drag clear of the drawer");
@@ -8552,7 +8578,6 @@ namespace Siltline
             yield return Calm("trackpad stream with a momentum tail");
             // Deliver the shortcut, drag movement and wheel notch together, before
             // the canvas has had a frame to put the new panel under the pointer.
-            var side=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.40f);
             foreach (var (key,page) in new[] {
                 (UnityEngine.InputSystem.Key.R,Action.Recruit),(UnityEngine.InputSystem.Key.Z,Action.Build),
                 (UnityEngine.InputSystem.Key.L,Action.Traffic),
@@ -8584,7 +8609,7 @@ namespace Siltline
             Keys();
             Mouse(spot);
             yield return null;
-            var panel=new Vector2(lens.pixelWidth-30,lens.pixelHeight*.5f);
+            var panel=hud.ControlCenter(Action.Blueprint,(int)Works.Depot);
             Need(hud.Hit(panel,out _).action!=Action.Ground,"no panel at the sidebar point");
             before=field.Rig.Span;
             for (int i=0;i<20;i++) { Mouse(panel,.2f); yield return null; }
@@ -9752,13 +9777,7 @@ namespace Siltline
                 Require(hud.ExpandedMap && !hud.Dispatches && !hud.HasPanelControl(Action.Posture,-1) &&
                     !hud.HasPanelControl(Action.RosterPage,-1)?null:"Chart retained underlying controls");
                 var mapCenter=hud.ControlCenter(Action.Map);
-                for (int i=0;i<4;i++)
-                {
-                    Point(pointer,mapCenter,field.Rig.ReverseWheel ? -3 : 3);
-                    yield return null;
-                }
-                Point(pointer,mapCenter);
-                for (int i=0;i<25;i++) yield return null;
+                yield return ZoomStreet(field,pointer,mapCenter);
                 Save(lens,small,"CompactStreet");
                 CheckButton(Action.Group,last);
                 field.Act(Action.Chart);

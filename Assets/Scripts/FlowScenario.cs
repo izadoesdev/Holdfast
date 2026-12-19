@@ -651,6 +651,15 @@ namespace Siltline
                     "Control map unavailable "+suffix);
                 PlayerCheck.Save(lens,target,"TownControlMap"+suffix);
                 if (target!=desktop) yield return Tap(Key.Escape);
+                else
+                {
+                    var market=hud.ControlCenter(Action.Map);
+                    yield return PlayerCheck.ZoomStreet(field,mouse,market);
+                    Check(hud.ZoomedDistrict && Vector2.Distance(hud.ToMap(market),center)<1,"Control drifted off Salt Market");
+                    PlayerCheck.Save(lens,target,"TownStreet");
+                    yield return Tap(click:Action.Overview);
+                    Check(hud.ExpandedMap && !hud.ZoomedDistrict,"Control lost the full district");
+                }
             }
 
             yield return Tap(click:Action.PinLayer,id:(int)MapLayer.Control);
