@@ -97,7 +97,8 @@ namespace Siltline
             return true;
         }
 
-        internal bool CanDirectFire(Group g) => Orderable(g) && (g.Stats.Human || g.Stats.DirectArmor);
+        internal bool CanControlFire(Group g) => Orderable(g) && (g.Stats.Human || g.Stats.DirectArmor || Profile.Battery(g.Role));
+        internal bool CanDirectFire(Group g) => CanControlFire(g) && !Profile.Battery(g.Role);
 
         // Fire controls and stance take effect locally, route orders on receipt.
         static void CancelWatch(Section team)
@@ -109,7 +110,7 @@ namespace Siltline
         {
             if (selection==null) return false;
             foreach (var g in selection)
-                if (CanDirectFire(g) && !Team(g).HoldFire) return true;
+                if (CanControlFire(g) && !Team(g).HoldFire) return true;
             return false;
         }
 
@@ -126,7 +127,7 @@ namespace Siltline
             }
             foreach (var g in selection)
             {
-                if (!CanDirectFire(g)) continue;
+                if (target.HasValue ? !CanDirectFire(g) : !CanControlFire(g)) continue;
                 var team=Team(g);
                 if (target is Sighting contact)
                 {

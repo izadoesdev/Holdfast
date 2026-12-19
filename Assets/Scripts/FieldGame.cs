@@ -3220,7 +3220,7 @@ namespace Siltline
             SelectSound();
         }
 
-        bool CanAim()
+        internal bool CanAim()
         {
             foreach (var g in Selection)
                 if (Game.CanDirectFire(g)) return true;
@@ -3247,7 +3247,7 @@ namespace Siltline
 
         void FireDiscipline(bool toggle)
         {
-            if (!CanAim()) { Result("Select an armed unit",null); return; }
+            if (!Selection.Exists(Game.CanControlFire)) { Result("Select an armed unit",null); return; }
             if (Mode!=Tool.Select || Aiming || Dragging) Cancel();
             var order=Order(new(toggle ? Request.HoldFire : Request.FireAtWill,flag:toggle){Teams=Selection});
             if (order.Pending) { Notify(FieldHud.WaitingForHost); return; }

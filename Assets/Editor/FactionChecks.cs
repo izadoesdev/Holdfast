@@ -143,7 +143,7 @@ namespace Siltline
             var dead=team.People[1];
             dead.Position=field+Vector2.down*3;
             var vehicle=game.StageCheck(side,frontier.LightTransport,field+Vector2.down*8).Leader;
-            vehicle.Wound(false);
+            vehicle.Wound(false,game.Ticks);
             vehicle.Health=Condition.Injured;
 
             float Aid()
@@ -183,12 +183,13 @@ namespace Siltline
             float next=Aid();
             if (extra!=0 || Mathf.Abs(next-rate)>.000001f)
                 return $"Truck aid after prior treatment: same tick {extra}/0, next tick {next}/{rate}";
-            if (Reports(game,team,enemy) is string report) return report;
+            // Check first aid before waiting for radio reports. Hull repairs also advance Aid.
             if (dead.Health!=Condition.Dead || dead.Aid!=0 || vehicle.Aid!=0 ||
                 dead.TreatedAt>=0 || vehicle.TreatedAt>=0 ||
                 vehicle.Injuries!=1 || vehicle.Health!=Condition.Injured)
                 return $"Truck aid, fallen/vehicle {dead.Aid}/{vehicle.Aid}, treatment ticks "+
                     $"{dead.TreatedAt}/{vehicle.TreatedAt}, damage {vehicle.Injuries}/1";
+            if (Reports(game,team,enemy) is string report) return report;
             var visible=new System.Collections.Generic.List<VisibleEnemy>();
             game.VisibleEnemies(1,visible);
             if (opposing.Contacts.Count!=contacts || visible.Count!=0)

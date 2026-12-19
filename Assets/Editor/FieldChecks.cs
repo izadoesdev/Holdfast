@@ -4246,6 +4246,22 @@ namespace Siltline.Editor
             for (int i=0;i<100 && crew.VolleySpent==1;i++) game.Tick();
             Require(crew.VolleySpent==2 && !game.Shells[^1].Smoke && game.Ticks-first==48 &&
                 crew.Mission?.Rounds==2,"Switching payload inherited rapid fire or reset the salvo");
+
+            var line=game.StageCheck(1,Role.Line,crew.Position+Vector2.up*20);
+            var mission=crew.Mission;
+            int impact=game.Shells[^1].Explosion, stock=crew.Leader.Ammo;
+            var toggle=new BattleOrder(Request.HoldFire,flag:true) { Teams=new(){game.Groups[line.Id],group} };
+            var pause=LanStateChecks.Transfer(game,game,toggle).Apply(game);
+            Require(pause.HoldingFire && pause.Directed==2 && line.HoldFire && crew.HoldFire,
+                "mixed hold fire left the battery firing");
+            while (game.Ticks<impact) game.Tick();
+            Require(game.Shells[^1].Burst && crew.Leader.Ammo==stock && crew.Mission==mission && mission.Rounds==2,
+                "hold fire recalled an airborne shell or spent the next round");
+            var resume=toggle.Apply(game);
+            Require(resume.Ok && !line.HoldFire && !crew.HoldFire,"mixed fire order did not resume");
+            game.Tick();
+            Require(crew.Mission==mission && mission.Rounds==1 && crew.Leader.Ammo==stock-1,
+                "resuming the battery lost its place in the salvo");
         }
 
         static void BreakSalvo(Vale flat,Role role)

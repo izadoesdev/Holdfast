@@ -7557,7 +7557,12 @@ namespace Siltline
             Require(hud.SelectedSupply(game.Groups[team.Id])==(team.Leader.Ammo,stats.PersonalStores) ?
                 null : role+" supply card missed the first shot");
             Save(lens,target,role+"Firing");
+            Require(!hud.HasPanelControl(Action.ForceTarget,0) ? null : role+" offered direct fire");
+            yield return PressKey(UnityEngine.InputSystem.Key.Slash);
+            Require(team.HoldFire ? null : role+" ignored hold fire");
             yield return CompactSupport(hud,lens,target,Action.AimMission,role+"Compact");
+            yield return Click(mouse,hud.ControlCenter(Action.FireAtWill));
+            Require(!team.HoldFire && team.Mission?.Ordered==true ? null : role+" lost the paused mission");
             if (role==Role.Katyusha)
             {
                 var launch=game.Shells.First(s=>s.Source==role && s.Launch);

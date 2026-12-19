@@ -1518,7 +1518,8 @@ namespace Siltline
                     inboundSeats+=Game.SeatsReserved(unit);
                 }
                 if (unit.Pending) ++awaitingReplies;
-                if (!mixedFire && Game.CanDirectFire(unit))
+                // A single battery has its pause control beside the mission.
+                if (!mixedFire && (play.Selection.Count==1 ? Game.CanDirectFire(unit) : Game.CanControlFire(unit)))
                 {
                     var team=Game.Sections(Game.Viewer)[unit.Id];
                     if (fireOrder is { } firstOrder)
@@ -1670,8 +1671,9 @@ namespace Siltline
 
         Rect FireControls(Rect row,bool hold,bool marked)
         {
-            var aim=new Rect(row.x,row.y,44,row.height);
-            CommandIcon(aim,18,Action.ForceTarget,"Force target   P   /   Click a visible enemy",marked || play.Mode==Tool.ForceTarget);
+            var aim=new Rect(row.x,row.y,play.CanAim() ? 44 : 0,row.height);
+            if (aim.width>0)
+                CommandIcon(aim,18,Action.ForceTarget,"Force target   P   /   Click a visible enemy",marked || play.Mode==Tool.ForceTarget);
             var key=new Rect(aim.xMax,row.y,88,row.height);
             if (!hold || mixedFire)
                 OrderLink(key,"Hold fire",Action.HoldFire,"Hold fire without stopping movement   /",false);
@@ -1886,15 +1888,15 @@ namespace Siltline
                     team.NextMortar>Game.Ticks ? Phrase("Ready  /  Next report check in {0}s",SecondsUntil(team.NextMortar)) :
                     "Ready  /  Checking reports";
                 string reach=MissionReach(g.Stats);
-                state=Join(state,rounds==1 ? "  /  1 round" : Phrase("  /  {0} rounds",rounds),"  /  ",reach);
+                state=Join(state,rounds==1 ? "  /  1 round" : Phrase("  /  {0} rounds",rounds));
+                if (!battery) state=Join(state,"  /  ",reach);
                 detail=fire.point is Vector2 at ?
                     Join(MissionLabel(g,team,fire.ordered),GridName(at),
                         Phrase("  /  {0} m",Mathf.RoundToInt(Vector2.Distance(at,g.Position))),
+                        battery ? Join("  /  ",reach) :
                         fire.lastImpact>0 ? packing ? Phrase("  /  Impact in {0}s",SecondsUntil(fire.lastImpact)) : null : "  /  X to hold") :
                     rounds==0 ? "Resupply at a depot or supply truck." :
-                    battery ? Join(Phrase("Set up {0}s",Mathf.CeilToInt(g.Stats.SetTicks*Skirmish.Step)),
-                        Phrase("  /  Pack {0}s",Mathf.CeilToInt(g.Stats.PackTicks*Skirmish.Step)),
-                        g.Role==Role.Branik ? "  /  Two rocket pairs" : Phrase("  /  {0} per salvo",g.Stats.MissionRounds)) :
+                    battery ? Join(reach,g.Role==Role.Branik ? "  /  Two rocket pairs" : Phrase("  /  {0} per salvo",g.Stats.MissionRounds)) :
                     g.Holding ? "Move or pick a target to resume." :
                     CoversDistrict(g) ? "All ground outside the red ring is in range." :
                     "Red dashes mark the inner limit. Gold marks the outer limit.";
@@ -1902,6 +1904,9 @@ namespace Siltline
                 label=picking ? "Cancel" : "Pick target";
                 tip=picking ? "Cancel targeting   Esc" : Join("Pick on the field or map  /  ",reach,
                     "  /  Alt + right-click",g.Stats.CanScreen ? "  /  Hold Shift for smoke" : null);
+                if (battery && !picking)
+                    tip=Join(tip,Phrase("  /  Set up {0}s",Mathf.CeilToInt(g.Stats.SetTicks*Skirmish.Step)),
+                        Phrase("  /  Pack {0}s",Mathf.CeilToInt(g.Stats.PackTicks*Skirmish.Step)));
             }
             if (ShortCard) Paint(r,glass);
             var key=new Rect(r.xMax-116,r.y+5,110,r.height-10);
@@ -1918,6 +1923,15 @@ namespace Siltline
                 Paint(key,over?white:ice);
                 string link=indirect ? (locate?"Find target":"Show range") : "Find report";
                 Text(link,key.center.x,key.center.y,15,ink,Type.Heavy,Align.Center);
+                if (Profile.Battery(g.Role))
+                {
+                    key.x-=94;
+                    key.width=88;
+                    if (team.HoldFire)
+                        OrderLink(key,"Resume",Action.FireAtWill,"Resume fire   Shift+P",true);
+                    else
+                        OrderLink(key,"Hold fire",Action.HoldFire,"Pause fire   /   Rounds in flight still land",false);
+                }
             }
             float width=key.x-r.x-16;
             Text(state,r.x+8,r.y+12,15,ice,Type.Heavy,max:width);

@@ -2656,6 +2656,21 @@ namespace Siltline.Editor
             mate.Position=squad.Position;
             Check(game.TryThrow(squad.Leader,enemy) && game.AllGrenades[^1].Landing.y<lookout.FloorHeight,
                 "a friendly on the terrace blocked a throw at street level");
+
+            var lip=at+Vector2.up*45;
+            var trench=lip+Vector2.right*1.5f;
+            map.Excavate(trench-Vector2.up*5,trench+Vector2.up*5);
+            guard.Position=lip;
+            thrower.Position=lip-Vector2.right*18;
+            friends[0].Position=trench;
+            stock=thrower.Grenades;
+            next=thrower.Team.NextAreaEvent;
+            Check(map.Elevation(lip)-map.Elevation(trench)>Structure.Upstairs*.5f &&
+                !game.TryThrow(thrower,guard) && thrower.Grenades==stock && thrower.Team.NextAreaEvent==next,
+                "a friendly just below the lip was inside fragment reach");
+            friends[0].Position=at;
+            Check(game.TryThrow(thrower,guard) && thrower.Grenades==stock-1,
+                "clearing the trench did not free the throw");
         }
 
         static void ShellWindow(Vale flat,string model,bool boarded=false)

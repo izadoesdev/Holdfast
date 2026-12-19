@@ -2509,9 +2509,15 @@ namespace Siltline
                     if (team.Isolated || team.Safe || team.Riding!=null) continue;
                     foreach (var mate in team.People)
                     {
-                        if (mate.Health==Condition.Dead || DistanceSquared(mate.Position,point)>=25) continue;
+                        if (mate.Health==Condition.Dead) continue;
+                        float d2=DistanceSquared(mate.Position,point);
+                        if (d2>=25) continue;
                         float floor=Map.SightBase(mate.Position,mate.Inside ? mate.Building : null)+mate.FloorHeight;
                         if (Mathf.Abs(floor-height)<FloorTolerance) return false;
+                        // A trench lip can separate floors without putting the soldier beyond fragments.
+                        float dy=height-BlastBody(mate,floor);
+                        float radius=BlastCharge.Grenade.FragmentRadius;
+                        if (d2+dy*dy<=radius*radius) return false;
                     }
                 }
                 return true;
@@ -2643,6 +2649,15 @@ namespace Siltline
 
         static bool OpenPosition(Structure room) => !room.CanAdapt && room.Overhead==0;
 
+        float BlastBody(Person p,float floor)
+        {
+            if (!p.Team.Stats.Human) return floor+1.5f;
+            if (!p.Inside && Map.CutWeight(p.Position)>Battlefield.TrenchBank) return floor+BodyHeight(Map,p,Ticks);
+            if (p.Inside && p.Building.Model=="Outpost")
+                return floor+TorsoHeight(true,p.Ducked ? Stance.Prone : p.Exposed ? Stance.Stand : p.Stance);
+            return floor+(p.Stance==Stance.Prone ? .37f : p.AtPost && !p.Ducked ? 1.02f : .8f);
+        }
+
         void Explode(BlastCharge charge,Vector3 impact,Structure building,Person struck=null,
             Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
@@ -2689,11 +2704,7 @@ namespace Siltline
                 var room=p.Inside ? p.Building : null;
                 float floor=Map.SightBase(p.Position,room)+p.FloorHeight;
                 bool human=p.Team.Stats.Human;
-                float body=floor+(!human ? 1.5f : p.Stance==Stance.Prone ? .37f : p.AtPost && !p.Ducked ? 1.02f : .8f);
-                // Use the same raised or resting torso as a direct shot across the trench lip.
-                if (human && room==null && Map.CutWeight(p.Position)>1.09f) body=floor+BodyHeight(Map,p,Ticks);
-                else if (human && room?.Model=="Outpost")
-                    body=floor+TorsoHeight(true,p.Ducked ? Stance.Prone : p.Exposed ? Stance.Stand : p.Stance);
+                float body=BlastBody(p,floor);
                 float dy=impact.y-body;
                 float distance2=d2+dy*dy;
                 if (warningUntil.HasValue ? distance2>reach2 : distance2>=reach2) continue;
