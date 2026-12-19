@@ -179,7 +179,7 @@ namespace Siltline
         bool NeedsPickup => Health==Condition.Unable && settledInjury!=Injuries;
         float aidDistance;
         bool tending, resumeAfterAid, needsInjuryRest;
-        int interruptedOrder = -1, committedUntil;
+        int interruptedOrder = -1, settleOrder = -1, committedUntil;
         int exposedSince=-1;
 
         float Composure => (Temper switch
@@ -1048,8 +1048,7 @@ namespace Siltline
             return true;
         }
 
-        // Interrupt an exposed advance once per order. Keep Goal intact:
-        // normal rest recovery resumes it, and a new order can replace it.
+        // An exposed advance keeps its onward goal through the break.
         void BreakAdvance(Battlefield map,int tick)
         {
             interruptedOrder=LastOrder;
@@ -1113,6 +1112,9 @@ namespace Siltline
             {
                 if (tick==fallBackAt && !Sheltered && !HoldingStation && !TrenchDuty && LastOrder==Team.LastOrder)
                 {
+                    // A kneeling marcher still has a route, even with zero velocity.
+                    bool idle=Duty==Duty.Waiting || resting && Goal==Position;
+                    if (idle && !TravelPending && !Short && !resumeAfterAid) settleOrder=LastOrder;
                     BreakAdvance(map,tick);
                     return;
                 }
@@ -1287,8 +1289,9 @@ namespace Siltline
                 Fatigue < (Health == Condition.Injured ? .48f : .62f) &&
                 (Building != null || Team.Party >= 0 || Strain < RestThreshold*.55f))
             {
-                // Separation or a carry can move the patient after Hold arrived.
-                if (needsInjuryRest && HoldHere) Goal=Position;
+                // Use the spot actually reached, even if the first refuge was taken.
+                if (settleOrder==LastOrder || needsInjuryRest && HoldHere) Goal=Position;
+                settleOrder=-1;
                 needsInjuryRest=false;
                 committedUntil = tick + 100 + Key%41;
                 nextCover = Mathf.Max(nextCover,committedUntil);

@@ -907,6 +907,28 @@ namespace Siltline.Editor
             for (int i=0;i<24 && actor.FireUntil==0;i++) game.Tick();
             Check(actor.FireUntil>game.Ticks && actor.Target==ifv && actor.Walking && actor.Goal==actor.MarchGoal,
                 "launcher failed to stop for an IFV or lost its route");
+            var fallback=RecoverLauncher(game,actor);
+            Check(actor.Walking && actor.Destination==actor.MarchGoal && actor.Position.y>fallback.y+1,
+                "launcher abandoned its onward march after firing");
+            actor.Suppress(ifv.Position,1,game.Ticks);
+            game.Tick();
+            Check(actor.Pinned && actor.Duty==Duty.Resting,"an earlier launch prevented pinning on the same march");
+            for (int i=0;i<120;i++) game.Tick();
+            Check(!actor.Pinned && actor.Walking && actor.Destination==actor.MarchGoal,
+                "launcher lost its onward march after pin recovery");
+        }
+
+        static Vector2 RecoverLauncher(Skirmish game,Person launcher)
+        {
+            // Isolate the recovery from a second shot at a surviving vehicle.
+            launcher.NextRound=int.MaxValue;
+            for (int i=0;i<100 && launcher.Duty!=Duty.Resting;i++) game.Tick();
+            Check(launcher.Duty==Duty.Resting && launcher.RestUntil>game.Ticks,"launcher never rested after firing");
+            var fallback=launcher.Position;
+            for (int i=0;i<160 && launcher.Duty==Duty.Resting;i++) game.Tick();
+            Check(game.Ticks>=launcher.RestUntil && launcher.Duty!=Duty.Resting,"launcher never recovered");
+            for (int i=0;i<40;i++) game.Tick();
+            return fallback;
         }
 
         static void TeamRoles(Vale flat,Vector2 at)
@@ -936,12 +958,24 @@ namespace Siltline.Editor
                         "visible flight must lift clear, accelerate and meet its impact");
                     Check(new Motion(squad.People[1],0,game.Ticks).FlinchAge==0,
                         "nearby escort ignored the launch");
+                    var trench=at+Vector2.up*6;
+                    game.Map.Excavate(trench-Vector2.right*5,trench+Vector2.right*5);
                     launches++;
                 }
                 withdrew|=launches>0 && launcher.Duty==Duty.SeekingShelter && pose.Speed>.2f;
             }
             Check(launches==1 && withdrew && squad.People[1].Ammo==squad.Stats.Member(1).PersonalStores &&
                 squad.People[2].Ammo==squad.Stats.Member(2).PersonalStores,$"AT launches {launches}, withdrew {withdrew}");
+
+            var fallback=RecoverLauncher(game,launcher);
+            Check(launcher.Duty==Duty.Waiting && !launcher.Walking && launcher.InTrench &&
+                (launcher.Goal-fallback).sqrMagnitude<.25f && (launcher.Position-at).sqrMagnitude>9,
+                "idle launcher walked back to the exposed firing point");
+            squad.LastOrder=squad.MarchOrder=squad.RunOrder=1;
+            launcher.MarchGoal=at;
+            Check(launcher.Accept(game.Map,at,1) && launcher.Walking,"launcher refused a new move after recovery");
+            for (int i=0;i<100 && launcher.Walking;i++) game.Tick();
+            Check(!launcher.Walking && (launcher.Position-at).sqrMagnitude<.1f,"launcher ignored the ordered return");
 
             launcher.Wound(true,game.Ticks);
             Check(squad.Leader!=launcher && squad.Leader.TargetScore(target,42*42,game.Ticks)==float.MaxValue,
