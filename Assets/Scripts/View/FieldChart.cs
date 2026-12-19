@@ -463,7 +463,7 @@ namespace Siltline
                 bool muster=site.Type==Works.ForwardBase && !site.Lost;
                 var color=site.Type==Works.Clinic?calm:site==depot?amber:territoryFriendly;
                 var badge=ChartSite(p,site,site.Lost,color);
-                if (!site.Lost && site.Run is {Idle:false} trip && !Game.Sites[0].Lost &&
+                if (!site.Lost && site.Run is {Idle:false} trip && Game.Own.SupplyRoot!=null &&
                     (FieldLayer==MapLayer.Supply || badge.Contains(mouse)))
                     MapPath(trip.Road,1.35f,trip.Linked?calm:amber);
                 if (!site.Lost && site.Node && Site.LowSupply(Game.ReportedStores(site),site.Goal))
@@ -706,7 +706,7 @@ namespace Siltline
         string FreightLabel(Site site)
         {
             var run=site.Run;
-            if (Game.Sites[0].Lost) return run.Wrecked ? "Truck lost / Main base lost" : "Main base lost";
+            if (Game.Own.SupplyRoot==null) return run.Wrecked ? "Truck lost / No active FOB" : "No active FOB";
             if (run.Wrecked) return run.ReplacementRemaining>0 ?
                 Phrase("Lost / replace in {0}s",(run.ReplacementRemaining+19)/20) : "Awaiting clear bay";
             if (run.Idle) return run.Reason ?? "Waiting for work";
@@ -764,8 +764,8 @@ namespace Siltline
             var face=run?.Facing ?? owner.Inbound.Direction;
             var along=field ? new Vector2(Vector2.Dot(face,play.Rig.Right),-Vector2.Dot(face,play.Rig.North)) :
                 new Vector2(face.x,-face.y);
-            bool waiting=owner.Sites[0].Lost || run?.Idle==true;
             // The main convoy follows the delivery clock and has no site run.
+            bool waiting=run==null ? owner.Sites[0].Lost : run.Idle || owner.SupplyRoot==null;
             var tint=rival!=null ? OpponentTint(rival.Side,Game.Viewer,accent) : run==null ? InboundTint :
                 waiting ? quiet : run.State==Freight.Blocked ? accent : amber;
             if (rival==null && !field && run==null && (p-mouse).sqrMagnitude<81)

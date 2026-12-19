@@ -198,7 +198,7 @@ namespace Siltline
             if (stop.Interrupted || stop.Service?.Blocked==true) return ("Blocked",accent);
             if (Station==Game.Sites[0]) return DeliveryTiming.hold is string hold ? (hold,accent) :
                 (Game.Inbound.State==Freight.Unloading?"Unloading":"Scheduled",calm);
-            if (Station.Parent==null) return ("No link",amber);
+            if (Station.Parent==null && Station!=Game.Own.SupplyRoot) return ("No link",amber);
             // Opening the dock hides the field label. Keep its live staffing reason here.
             if (Outpost!=null && Game.CrewStatus(Station.Host) is string crew) return (crew,amber);
             if (stop.Stock<0) return ("Awaiting report",quiet);
@@ -258,13 +258,13 @@ namespace Siltline
             else if (home)
             {
                 Text(Phrase("Every {0}s",inbound.Interval),right,y+48,15,paper,align:Align.Right,max:88);
-                bool ordered=queued.ContainsKey((Profile.Roster[(int)Role.Hauler],true));
+                int planned=Game.Own.PlannedFleet;
                 float pitch=Mathf.Min(17,gaugeWidth/DeliverySchedule.FleetLimit);
                 for (int i=0;i<DeliverySchedule.FleetLimit;i++)
                 {
                     var center=new Vector2(gaugeEnd-(DeliverySchedule.FleetLimit-i-.5f)*pitch,y+48);
                     Dot(center,11,i<inbound.Fleet?white:quiet,ring:i>=inbound.Fleet);
-                    if (ordered && i==inbound.Fleet) Dot(center,5,amber);
+                    if (i>=inbound.Fleet && i<planned) Dot(center,5,amber);
                 }
             }
             else
@@ -369,32 +369,32 @@ namespace Siltline
             var quote=RecruitQuote(unit,fleet:fleet,ordered:first!=null,supplyTo:automatic?Station:null);
             bool here=automatic || quote.source==Station;
             string error=here?quote.result.Error:"Queued here";
-            string order=fleet ? Phrase("{0}s · No slots",Production.ConvoySeconds) :
+            string order=fleet ? Phrase("{0}s · 0 slots",Production.ConvoySeconds) :
                 Phrase(automatic?"Automatic · {0}s · 1 slot":"{0}s · 1 slot",Skirmish.Duration(role));
             string help=error ?? (automatic?Join("Buy at ",quote.source.Name,". Automatically resupplies this FOB.") :
-                fleet?ConvoyHint():Join("Order at ",Station.Name,". You choose this truck’s deliveries."));
+                fleet ? (first==null ? ConvoyHint() : "Queue another convoy upgrade") :
+                Join("Order at ",Station.Name,". You choose this truck’s deliveries."));
             string queue=null;
             if (first!=null)
             {
                 var (seconds,blocked)=Game.Own.DispatchEstimate(first);
                 queue=first.Left>0 && blocked!=null ? Join(Phrase("{0} · ",entry.count),blocked) :
                     Join(Phrase("{0} queued · ",entry.count),first.Left<=0?BlockClock(first):Minutes(seconds));
-                help=Join(first.Left<=0?BlockReason(first):help," / Right-click to refund ",RefundAmount(entry.last));
+                help=Join(first.Left<=0?BlockReason(first):help,
+                    entry.count>1?" / Right-click to refund last · ":" / Right-click to refund ",RefundAmount(entry.last));
             }
             // A teammate can move muster while this base still has orders.
             if (!here || quote.complete || automatic && stop.Paused) action=first==null ? Action.Block : Action.RefundOnly;
             int id=action==Action.RefundOnly ? entry.last.Ticket : automatic?stop.Id:unit.OrderId;
-            var refund=action==Action.RefundOnly || fleet ? entry.last : null;
+            var refund=action==Action.RefundOnly ? entry.last : null;
             bool buy=refund==null && error==null && !StationPending;
-            string name=fleet ? (refund?.Name??"Upgrade convoy") :
+            string name=fleet ? (quote.complete?"Convoy":"Upgrade convoy") :
                 automatic ? (buy?AddSupplyTruck:"Supply truck") : buy?"Order manual truck":"Manual truck";
             string status=error??order;
-            if (fleet && !quote.complete)
-            {
-                string interval=Join(Phrase("{0}s → ",Game.Inbound.Interval),Phrase("{0}s",Game.Inbound.UpgradedInterval));
-                if (refund!=null) name=Join(name,"  ·  ",interval);
-                else queue=interval;
-            }
+            if (fleet && first!=null)
+                name=Join(name," · ",Pair(Game.Own.PlannedFleet,DeliverySchedule.FleetLimit)," planned");
+            else if (fleet && !quote.complete)
+                queue=Join(Phrase("{0}s → ",Game.Inbound.Interval),Phrase("{0}s",Game.Inbound.UpgradedInterval));
             if (refund!=null && !StationPending) status="Right-click to refund";
             if (automatic && queue==null && stop.Assigned>0) queue=Phrase("{0} assigned",stop.Assigned);
             StationRow(row,name,action,id,help,quote.price,quote.staff,status,queue,refund!=null || error==null,

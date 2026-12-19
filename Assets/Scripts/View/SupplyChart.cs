@@ -590,9 +590,10 @@ namespace Siltline
                     if (vehicle.Stock>0 && IdleTruck(vehicle.Group)) SupplyRange(TruckPosition(vehicle.Group),Game.Own.TruckReach);
             }
             SupplyRoutes();
+            bool supplied=Game.Own.SupplyRoot!=null;
             foreach (var owner in Game.Sites)
             {
-                if (Game.Sites[0].Lost || owner.Lost || owner.Run is not { Idle:false } run) continue;
+                if (!supplied || owner.Lost || owner.Run is not { Idle:false } run) continue;
                 var at=OnSupplyMap(run.Position);
                 if (!bounds.Contains(at)) continue;
                 if (run.Destination!=null && !run.Wrecked)

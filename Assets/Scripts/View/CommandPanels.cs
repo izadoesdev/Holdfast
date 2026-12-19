@@ -254,14 +254,14 @@ namespace Siltline
 
             public ProductionRow(Rect area,int bases,int index)
             {
-                // Fill down before pairing. A new FOB replaces only the extra
-                // description beside a queue, never its refund buttons.
+                // The drawer grows upward for the first three FOBs, then pairs rows.
+                // Anchor to its fixed bottom so a new base never moves a refund.
                 int rows=Mathf.Max(Mathf.FloorToInt(area.height/MinPitch),(bases+1)/2);
                 int line=index%rows;
                 Paired=line+rows<bases;
                 float pitch=area.height/rows;
                 float width=(area.width-2)/2;
-                Row=new Rect(area.x+index/rows*(width+2),area.y+line*pitch+2,
+                Row=new Rect(area.x+index/rows*(width+2),area.yMax-(line+1)*pitch+2,
                     Paired?width:area.width,pitch-2);
                 float room=width-Button-2;
                 WaitingSlots=Mathf.Clamp(Mathf.FloorToInt((room-50)/Button),0,Production.QueueLimit-1);
@@ -376,7 +376,12 @@ namespace Siltline
             return left<0 ? reason : Join(reason,Phrase(" / Refund in {0}s if still blocked",left));
         }
 
-        string RefundAmount(Production job) => Join(Phrase("{0} supplies, ",job.Cost),PeopleCount(job.Staff));
+        string RefundAmount(Production job)
+        {
+            // Later upgrades drop one price tier, so the total credit equals the last price.
+            if (job.Fleet && queued.TryGetValue((job.Stats,true),out var upgrades)) job=upgrades.last;
+            return Join(Phrase("{0} supplies, ",job.Cost),PeopleCount(job.Staff));
+        }
 
         string RefundHint(Production job,bool waiting)
         {
@@ -943,11 +948,12 @@ namespace Siltline
             var f=Game.Own;
             var source=f.ProductionSite(out int depth,fleet,supplyTo);
             int price=fleet?Game.FleetPrice:unit.Cost;
+            int planned=fleet?f.PlannedFleet:0;
             var key=((int)Game.Supplies,Game.Personnel,full ?? f.Count+f.Reserved>=f.Slots,
-                source,depth,Game.Inbound.Fleet,ordered,supplyTo?.Priority==Urgency.Paused);
+                source,depth,planned,ordered,supplyTo?.Priority==Urgency.Paused);
             ref var check=ref recruitChecks[supplyTo!=null?Profile.Orders.Length+1:fleet?Profile.Orders.Length:unit.OrderId];
             if (check.key!=key) check=(key,Game.CheckRecruit(f,role,fleet,supplyTo,out _));
-            bool complete=fleet && Game.Inbound.FleetFull;
+            bool complete=fleet && planned>=DeliverySchedule.FleetLimit;
             return (check.result,source,depth,price,complete?0:fleet?Production.ConvoyStaff:unit.Personnel,complete);
         }
 
