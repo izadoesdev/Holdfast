@@ -256,10 +256,7 @@ namespace Siltline
             s.LastOrder=serial;
             s.Accepted=record.Details;
             if (Profile.Battery(s.Role) && record.Order!=Intent.Mission && s.LaidAt>=0)
-            {
-                s.PackUntil=Ticks+s.Stats.PackTicks;
-                s.LaidAt=-1;
-            }
+                s.PackBattery(Ticks);
             s.Mission=null;
             return true;
         }

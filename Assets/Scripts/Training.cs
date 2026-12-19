@@ -145,13 +145,13 @@ namespace Siltline
             return Lesson switch
             {
                 Step.Look => Panned ? "Pan complete. Zoom next." : Zoomed ? "Zoom complete. Pan next." : "Home returns to base.",
-                Step.Select => HasUnit ? "You can click the same squad again." : "Infantry can take and hold ground.",
+                Step.Select => HasUnit ? "You can click the same squad again." : "Combat infantry can take and hold ground.",
                 Step.Move => HasUnit ? "The dotted line shows your order." : "Select an available unit first.",
                 Step.Recruit => play.Display.RecruitProgress(),
                 Step.Build => play.Mode==Tool.Build && play.Construction==Works.Trench ?
                     "Drag on clear ground. Esc cancels." : "Your excavator digs it for free.",
                 Step.Reports => "Click a report with a grid reference to go there.",
-                Step.Capture => play.Paused ? "Space resumes the battle." : "Only infantry can capture ground.",
+                Step.Capture => play.Paused ? "Space resumes the battle." : "Support can defend. Combat infantry capture.",
                 _ => null
             };
         }

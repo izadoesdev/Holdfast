@@ -461,7 +461,7 @@ namespace Siltline
                 $"Soldiers refill within {Skirmish.InfantryReach} m of a stocked supply site."),
             ("Free Towns",30,Picture(Profile.FieldBus),"Lead the Free Towns",
                 "Play as the rebels in solo or LAN battles.",
-                "Find the command bus and Reaper Drone under Support.",
+                "Under Support, press 3 for the command bus or Y for the Reaper Drone.",
                 "The bus carries squads. Park it to relay orders."),
             ("Bases",Glyph(Works.ForwardBase),Art(Works.ForwardBase).picture,"Contested bases",
                 "Unopposed infantry take a base in 20 seconds.",
@@ -482,7 +482,7 @@ namespace Siltline
             ("Recruiting",Insignia(Role.Line),Picture(Role.Line),"Choose your first orders",
                 $"Each bunkhouse adds {Blueprint.Of(Works.Bunkhouse).Slots} unit slots.",
                 $"At {DeliverySchedule.Reserve} spare people, trucks bring extra supplies instead.",
-                "Hover over Delivery to see what the next convoy brings."),
+                "Hover over Delivery for the next load. Click to open HQ."),
             ("Updates",46,Art(Works.Relay).picture,"Smaller downloads",
                 "The game reuses matching data from your installed copy.",
                 "It chooses the download with the fewest bytes left.",
@@ -1498,7 +1498,7 @@ namespace Siltline
             Tip("Give an order","Click a squad or drag a box. Right-click to move. Portraits only inspect.",
                 FirstOrder(rules));
             Tip("Keep a base supplied","Click a forward base and choose "+AddSupplyTruck+" for repeat deliveries.",
-                "Use Send truck to assign one you own. Upgrade the convoy at your main base.");
+                "Use Send truck for one you own. Click Delivery to upgrade the convoy at HQ.");
             Tip("Build","Press Z, choose a card and click a green site. Check the cost and time.",
                 "An excavator builds. Right-click a job with infantry to help.");
             Tip("Draw a trench","Press T and drag. As drawn follows your hand. Try Straight or Zigzag.",

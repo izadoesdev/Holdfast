@@ -381,7 +381,7 @@ namespace Siltline
             int id=action==Action.RefundOnly ? entry.last.Ticket : automatic?stop.Id:unit.OrderId;
             var refund=action==Action.RefundOnly || fleet ? entry.last : null;
             bool buy=refund==null && error==null && !StationPending;
-            string name=fleet ? (buy?"Upgrade convoy":"Convoy truck") :
+            string name=fleet ? (refund?.Name??"Upgrade convoy") :
                 automatic ? (buy?AddSupplyTruck:"Supply truck") : buy?"Order manual truck":"Manual truck";
             string status=error??order;
             if (fleet && !quote.complete)

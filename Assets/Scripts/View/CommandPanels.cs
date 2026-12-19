@@ -68,7 +68,7 @@ namespace Siltline
             public readonly Action Command;
             public readonly int Id;
             public Choice(Works type) => (Command,Id)=(Action.Blueprint,(int)type);
-            public Choice(Role role,Action command=Action.Buy) => (Command,Id)=(command,(int)role);
+            public Choice(Role role) => (Command,Id)=(Action.Buy,(int)role);
             public Choice(Profile model) => (Command,Id)=(Action.Buy,model.OrderId);
         }
         static readonly (string title,int icon,string help,Choice[] cards)[] tabs =
@@ -84,7 +84,7 @@ namespace Siltline
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
                 new(Role.Badger),new(Role.Sokol),new(Role.Branik),new(Role.Katyusha) }),
             ("Support",Insignia(Role.Hauler),"Trucks, ambulances and Reaper Drone   /   Y",new Choice[] {
-                new(Role.Hauler),new(Role.Ambulance),new(Role.Hauler,Action.Fleet),new(Profile.FieldBus) })
+                new(Role.Hauler),new(Role.Ambulance),new(Profile.FieldBus) })
         };
         bool TurnsBuilding => play.Mode==Tool.Build && !play.Plan.Line;
         readonly Choice[][] recruitCards=new Choice[tabs.Length][];
@@ -491,7 +491,8 @@ namespace Siltline
                 Block(left+124,OrderTop-4,54*Mathf.Clamp01((float)used/Mathf.Max(1,Game.Slots)),2,used>=Game.Slots?accent:ice);
             }
             var (hold,clock)=DeliveryTiming;
-            Stock(186,72,9,clock,hold==null?white:alertText,Action.Delivery,Join("Delivery   /   Find main base   /   ",hold??load));
+            Stock(186,72,9,clock,hold==null?white:alertText,Action.Delivery,Join("Delivery   /   ",hold??load,
+                Game.Sites[0].Lost ? null : "   /   Click for convoy orders at HQ"));
             Block(left+258,12,Hairline,height-8,fieldRule);
             CommandIcon(new Rect(left+258,8,36,height),28,Action.Chart,"Map   M   /   District, control and supply",ExpandedMap);
             CommandIcon(new Rect(left+294,8,36,height),27,Action.Traffic,"Radio   L   /   Next alert   N   /   Return   Shift+N",Dispatches);
@@ -703,13 +704,13 @@ namespace Siltline
             var inbound=Game.Inbound;
             var clock=new Rect(r.x,head.yMax+3,r.width,r.yMax-head.yMax-3);
             string fleetSize=Join("Convoy ",Pair(inbound.Fleet,DeliverySchedule.FleetLimit));
-            if (Hitbox(clock,Action.LocateBase,null,0))
+            if (Hitbox(clock,Action.Delivery))
             {
                 Paint(clock,raised);
                 hint=hold!=null ? Join(hold," / Delivery clock stopped") :
                     Join(fleetSize,Phrase(" / Next delivery in {0}s",inbound.Remaining),
                         Phrase(" / Then every {0}s / ",inbound.Interval),
-                        Game.FleetError() ?? "For faster deliveries, choose Support → Convoy truck");
+                        Game.FleetError() ?? "Choose Upgrade convoy at HQ for faster deliveries");
             }
             string leg=hold!=null || !inbound.Visible ? fleetSize :
                 inbound.State==Freight.Unloading ? "Unloading" : inbound.State==Freight.Homebound ? "Returning" : "Inbound";
@@ -786,7 +787,7 @@ namespace Siltline
             public Rect Slot(int index)
             {
                 int row=index/Columns;
-                float width=area.width/Columns;
+                float width=area.width/Mathf.Min(count,Columns);
                 float x=area.x+index%Columns*width;
                 // One remaining unit gets the full row, like the Reaper in Support.
                 float right=index==count-1 ? area.xMax : x+width;
@@ -817,7 +818,7 @@ namespace Siltline
                 var choice=Cards[i];
                 bool over=Hitbox(c,choice.Command,null,choice.Id);
                 if (plans) BuildCard(c,(Works)choice.Id,i,over);
-                else RecruitCard(c,Profile.Orders[choice.Id],i,full,choice.Command==Action.Fleet,over);
+                else RecruitCard(c,Profile.Orders[choice.Id],i,full,over);
             }
         }
 
@@ -918,38 +919,32 @@ namespace Siltline
             return (check.result,source,depth,price,complete?0:fleet?Production.ConvoyStaff:unit.Personnel,complete);
         }
 
-        void RecruitCard(Rect c,Profile unit,int index,bool full,bool fleet,bool over)
+        void RecruitCard(Rect c,Profile unit,int index,bool full,bool over)
         {
             var role=unit.Family;
             var f=Game.Own;
-            string name=fleet?"Convoy truck":f.UnitName(unit);
-            queued.TryGetValue((unit,fleet),out var entry);
+            string name=f.UnitName(unit);
+            queued.TryGetValue((unit,false),out var entry);
             var last=entry.last;
             bool replacement=full && Game.ReplacesExcavator(f,role);
             if (replacement) full=false;
-            var (check,source,depth,price,staff,complete)=RecruitQuote(unit,full,fleet,last!=null);
-            bool reserved=last!=null && fleet;
-            bool blocked=!check.Success && !reserved && !complete;
+            var (check,source,depth,price,staff,_)=RecruitQuote(unit,full);
+            bool blocked=!check.Success;
             if (over && play.Prefs.Hints.Enabled)
             {
-                int seconds=fleet?Production.ConvoySeconds:Skirmish.Duration(role);
-                string schedule=complete?null:reserved?last.Source.Name:
-                    Join(Phrase("{0}s prep",seconds),source==null?null:" at ",source?.Name);
-                string description=complete ? Phrase("Deliveries every {0}s",Game.Inbound.Interval) :
-                    fleet ? ConvoyHint() : UnitDescription(unit);
+                string schedule=Join(Phrase("{0}s prep",Skirmish.Duration(role)),source==null?null:" at ",source?.Name);
+                string description=UnitDescription(unit);
                 if (Profile.Battery(role)) description=Join(description," ",MissionReach(unit));
-                if (!fleet && unit.Seats>0) description=Join(Phrase("{0} passenger seats. ",unit.Seats),description);
-                string action=check.Error ??
-                    (fleet ? "Click to upgrade the convoy" : depth>0 ? Phrase("Click to queue · #{0}",depth+1) : "Click to order");
+                if (unit.Seats>0) description=Join(Phrase("{0} passenger seats. ",unit.Seats),description);
+                string action=check.Error ?? (depth>0 ? Phrase("Click to queue · #{0}",depth+1) : "Click to order");
                 string extra=last!=null ? Join("Right-click to cancel last order at ",BaseLabel(last.Source)," · ",RefundAmount(last)) :
-                    fleet ? "Uses no unit slot" : replacement ? "One replacement allowed at capacity" : "Uses 1 unit slot";
+                    replacement ? "One replacement allowed at capacity" : "Uses 1 unit slot";
                 OrderHelp(name,schedule,description,action,extra,blocked);
             }
             // The card quotes the next click. Existing work keeps its own clock,
             // price and refund ticket in the base row, even after a muster change.
             var art=unit.Human ? TeamArt(role) : OrderArt(Picture(unit));
-            Card(c,art,name,complete?"Max":Number(reserved?last.Cost:price),
-                reserved?last.Staff:staff,check.Missing,over,last!=null,index,blocked || complete,convoy:fleet);
+            Card(c,art,name,Number(price),staff,check.Missing,over,last!=null,index,blocked);
         }
 
         WrappedLine orderDescription;
@@ -973,7 +968,7 @@ namespace Siltline
         }
 
         void Card(Rect c,Rect picture,string name,string cost,int staff,MissingResource missing,
-            bool over,bool active,int index,bool blocked,bool ring=false,bool convoy=false)
+            bool over,bool active,int index,bool blocked,bool ring=false)
         {
             TopPlate(c,over);
             if (index%OrderGrid.Columns!=0) Block(c.x,c.y+6,Hairline,c.height-12,fieldRule);
@@ -986,13 +981,6 @@ namespace Siltline
             float prior=opacity;
             if (blocked) opacity*=.62f;
             if (ring) RingPortrait(art.center,Mathf.Min(art.width,art.height*1.25f));
-            else if (convoy)
-            {
-                var truck=new Rect(art.min,art.size*.7f);
-                OrderPortrait(picture,truck);
-                truck.position=art.max-truck.size;
-                OrderPortrait(picture,truck);
-            }
             else OrderPortrait(picture,art);
             opacity=prior;
             if (wide)

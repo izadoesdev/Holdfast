@@ -171,7 +171,7 @@ namespace Siltline
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,270,2.3f),
             new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius. Can dive on enemies.", Travel.Foot,2,180,2.8f),
-            new Profile("Badger M81","Tracked mortar. Fire four bombs or lay smoke.",Travel.Wheel,1,425,crew:4),
+            new Profile("Badger M81","Short-range tracked mortar. Fires smoke twice as fast as HE, then packs automatically.",Travel.Wheel,1,425,crew:4),
             new Profile("Sokol 122","Truck howitzer. Fires three shells at one position.",Travel.Wheel,1,545,crew:5),
             new Profile("Branik Four","Rocket flatbed. Fires two pairs across a road.",Travel.Wheel,1,490,crew:3),
             new Profile("Katyusha","Sweep a wide area with 16 rockets. Stop early to save rounds.",Travel.Wheel,1,760,crew:6)

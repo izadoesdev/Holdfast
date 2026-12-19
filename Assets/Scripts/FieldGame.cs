@@ -2310,12 +2310,12 @@ namespace Siltline
         internal void Act(Action action, int id = 0)
         {
             if (action==Action.Training) { Train(id); return; }
+            if (action==Action.Fleet && hud.Station!=Game.Sites[0]) { Notify(BattleOrder.Stale); return; }
             if (action is (Action.Buy or Action.Fleet or Action.AddSupplyTruck or Action.CancelProduction or
                 Action.PostTeam or Action.HireRunner or Action.Route or Action.SupplyPost) && hud.Station!=null)
             {
                 if (hud.StationPending) { Notify(FieldHud.WaitingForHost); return; }
-                if (!hud.StationAvailable || action==Action.Buy && Game.Own.Depot!=hud.Station ||
-                    action==Action.Fleet && hud.Station!=Game.Sites[0])
+                if (!hud.StationAvailable || action==Action.Buy && Game.Own.Depot!=hud.Station)
                 { Notify(BattleOrder.Stale); return; }
             }
             if (action is Action.VisitReport or Action.NextAlert or Action.ReturnView or Action.Speaker && !CanVisit) return;
@@ -2574,6 +2574,11 @@ namespace Siltline
                 case Action.LocateBase:
                     BeginNavigation();
                     Rig.Frame(Game.BasePosition(id));
+                    if (action==Action.Delivery && Game.CanSupplyTo(0))
+                    {
+                        Cancel();
+                        hud.Station=Game.Sites[0];
+                    }
                     break;
                 case Action.Town:
                 case Action.TownLabel:

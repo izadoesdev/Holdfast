@@ -1037,7 +1037,7 @@ namespace Siltline.Editor
         {
             // Include every filtered roster and the full nine-model vehicle catalog.
             foreach (var (count,flight) in new[] { (2,false), (3,false), (4,false), (5,false), (6,false),
-                (7,false), (8,false), (9,false), (3,true), (4,true) })
+                (7,false), (8,false), (9,false), (2,true), (3,true) })
             foreach (float height in new[]{228f,266f,423f,662f})
             foreach (float scale in new[]{.5f,390f/676,.58f,.75f,1f,1.4f})
             {
@@ -1049,8 +1049,9 @@ namespace Siltline.Editor
                 for (int i=0;i<count;i++)
                 {
                     var slot=grid.Slot(i);
-                    float width=i==count-1 ? area.width-i%3*area.width/3 : area.width/3;
-                    Require(slot.xMin==area.x+i%3*area.width/3 && slot.width==width &&
+                    float cell=area.width/Math.Min(3,count);
+                    float width=i==count-1 ? area.width-i%3*cell : cell;
+                    Require(slot.xMin==area.x+i%3*cell && slot.width==width &&
                         slot.yMin>=area.y && slot.yMax<=bottom+.01f &&
                         slot.width*scale>=52 && slot.height*scale>=38,
                         "Order target out of bounds or too small");

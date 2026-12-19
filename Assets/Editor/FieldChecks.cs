@@ -4091,7 +4091,8 @@ namespace Siltline.Editor
             var crew=game.StageCheck(1,role,new Vector2(260,300));
             var group=game.Groups[crew.Id];
             var gun=crew.Leader;
-            var target=gun.Position+Vector2.right*320;
+            var origin=gun.Position;
+            var target=origin+Vector2.right*320;
             if (smoke) game.StageCheck(1,Role.Line,target);
             for (int i=0;i<4;i++) game.Tick();
             Require(game.MissionError(group,group.Position+Vector2.right*(stats.MinRange-1))!=null &&
@@ -4110,6 +4111,7 @@ namespace Siltline.Editor
             for (int t=0;t<1800 && impacts<expected;t++)
             {
                 game.Tick();
+                if (game.Ticks<crew.PackUntil) Require(gun.Position==origin,role+" moved before packing finished");
                 foreach (var shot in game.Shells)
                 {
                     if (shot.Source!=role || shot.Side!=1) continue;
@@ -4117,6 +4119,10 @@ namespace Siltline.Editor
                     {
                         Require(shot.Smoke==smoke && shot.Launch && !shot.Adjusting,role+" wrong payload");
                         if (first<0) first=game.Ticks;
+                        else if (role==Role.Badger)
+                            Require(game.Ticks-last==(smoke ? 24 : 48),"Badger smoke and HE firing intervals");
+                        else if (role==Role.Mortar)
+                            Require(game.Ticks-last>=Skirmish.EffectInterval,"Foot crew used the mounted smoke drill");
                         if (role==Role.Branik)
                         {
                             float lane=fired switch { 0=>-12,1=>4,2=>-4,_=>12 };
@@ -4135,6 +4141,9 @@ namespace Siltline.Editor
                         }
                         last=game.Ticks;
                         ++fired;
+                        if (role==Role.Badger && smoke && fired==expected)
+                            Require(crew.LaidAt<0 && crew.PackUntil==last+stats.PackTicks &&
+                                game.Move(group,origin+Vector2.right*30),"Badger did not pack on the last smoke shot");
                     }
                     if (shot.Explosion==game.Ticks && shot.Burst) ++impacts;
                 }
@@ -4153,6 +4162,11 @@ namespace Siltline.Editor
                 Require(last-crew.LaidAt+stats.SetTicks<Profile.Roster[(int)Role.Badger].SetTicks,
                     "Rocket truck lost its quick strike advantage");
             int cost=fired*stats.RoundCost, stock=cost-1;
+            if (role==Role.Badger)
+                Require(fired==4 && cost==40 && crew.NextMortar==last+35*Production.TicksPerSecond &&
+                    (smoke ? crew.PackUntil==last+stats.PackTicks && (gun.Position-origin).sqrMagnitude>4 :
+                        crew.LaidAt==first && crew.PackUntil==0),
+                    "Badger lost its reload, packed after HE or failed to move under smoke");
             if (role==Role.Katyusha)
                 Require(fired==16 && last-first==9*Production.TicksPerSecond && cost==320 &&
                     crew.NextMortar==last+150*Production.TicksPerSecond,"Katyusha firing or supply cycle");
@@ -4161,6 +4175,7 @@ namespace Siltline.Editor
             ++stock;
             Require(gun.ReloadVehicle(ref stock,cost)==stats.RoundCost && stock==0 && gun.Ammo==initial,
                 role+" failed to restore its last round");
+            if (smoke) return;
             int ready=crew.NextMortar;
             Require(game.FireMission(group,target)==null,role+" could not queue next mission");
             for (int t=0;t<100;t++) game.Tick();
@@ -4174,6 +4189,21 @@ namespace Siltline.Editor
             for (int t=0;t<160;t++) game.Tick();
             Require((gun.Position-position).sqrMagnitude>4,role+" never left the firing position");
             Debug.Log($"{role} fired {fired} in {(last-first)*Skirmish.Step:F1} s, {cost} stores to replace, packed and moved");
+        }
+
+        static void SwitchBadgerRounds(Vale flat)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.TownControl,versus:true));
+            var crew=game.StageCheck(1,Role.Badger,game.Company.Yard+Vector2.right*30);
+            var group=game.Groups[crew.Id];
+            var mark=crew.Position+Vector2.right*240;
+            Require(game.FireMission(group,mark,true)==null,"Badger refused smoke");
+            for (int i=0;i<400 && crew.VolleySpent==0;i++) game.Tick();
+            int first=game.Ticks;
+            Require(crew.VolleySpent==1 && game.FireMission(group,mark)==null,"Badger could not switch to HE");
+            for (int i=0;i<100 && crew.VolleySpent==1;i++) game.Tick();
+            Require(crew.VolleySpent==2 && !game.Shells[^1].Smoke && game.Ticks-first==48 &&
+                crew.Mission?.Rounds==2,"Switching payload inherited rapid fire or reset the salvo");
         }
 
         static void BreakSalvo(Vale flat,Role role)
@@ -4259,10 +4289,12 @@ namespace Siltline.Editor
             Array.Clear(flat.levels,0,flat.levels.Length);
             RocketOpening(vale);
             MobileFire(flat,Faction.Union,Role.Badger,true);
+            MobileFire(flat,Faction.Union,Role.Badger,false);
             MobileFire(flat,Faction.Frontier,Role.Sokol,false);
             MobileFire(flat,Faction.Frontier,Role.Katyusha,false);
             MobileFire(flat,Faction.FreeTowns,Role.Branik,false);
             MobileFire(flat,Faction.Union,Role.Mortar,true);
+            SwitchBadgerRounds(flat);
             BreakSalvo(flat,Role.Branik);
             BreakSalvo(flat,Role.Katyusha);
             (int adjusting,int effect,float worst,float mean,int first,float impact,float volley,int close,float drift,float nearest) Mission(

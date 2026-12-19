@@ -95,7 +95,7 @@ namespace Siltline
             Mathf.Max(0,RefundSeconds-(tick-BlockedSince)/TicksPerSecond);
         internal int Slots => Fleet ? 0 : 1;
         internal Faction Faction;
-        public string Name => Fleet ? "Convoy truck" : Stats.OrderName(Faction);
+        public string Name => Fleet ? "Convoy upgrade" : Stats.OrderName(Faction);
     }
 
     internal sealed partial class Person

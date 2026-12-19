@@ -89,6 +89,12 @@ namespace Siltline
             }
         }
         internal int NextMortar;
+
+        internal void PackBattery(int tick)
+        {
+            LaidAt=-1;
+            PackUntil=tick+Stats.PackTicks;
+        }
     }
 
     // Where a mortar stands for the view: the company's own always, the other
@@ -457,8 +463,7 @@ namespace Siltline
             if (s.LaidAt>=0 && ((s.Baseplate-p.Position).sqrMagnitude>.01f ||
                 Vector2.Angle(s.MountFacing,bearing)>(s.Role==Role.Badger ? 90 : 25)))
             {
-                s.LaidAt=-1;
-                s.PackUntil=Ticks+s.Stats.PackTicks;
+                s.PackBattery(Ticks);
                 return;
             }
             if (s.LaidAt<0)
@@ -468,10 +473,13 @@ namespace Siltline
                 s.LaidAt=Ticks+s.Stats.SetTicks;
             }
             s.Lay=bearing;
-            if (Ticks<s.LaidAt || Ticks<s.NextMortar) return;
+            int count=s.Stats.MissionRounds;
+            // Only consecutive rounds of the same screen get the fast drill. Retargeting waits the full interval.
+            const int badgerInterval=48;
+            int advance=mission.Smoke && mission.Rounds<count ? badgerInterval/2 : 0;
+            if (Ticks<s.LaidAt || Ticks+advance<s.NextMortar) return;
             if (p.Ammo==0) { s.Mission=null; Radio(s,"Out of rounds",true); return; }
 
-            int count=s.Stats.MissionRounds;
             if (Ticks>=s.VolleyReset) s.VolleySpent=0;
             mission.Rounds=Mathf.Min(mission.Rounds,Mathf.Min(count-s.VolleySpent,p.Ammo));
             bool rockets=Profile.RocketBattery(s.Role);
@@ -508,12 +516,13 @@ namespace Siltline
             // The chassis owns the firing cycle. Retargeting and resupply cannot reset it.
             ++s.VolleySpent;
             bool end=s.VolleySpent==count;
-            int delay=rockets ? (s.Role==Role.Branik && s.VolleySpent==2 ? 60 : 12) : s.Role==Role.Sokol ? 90 : 48;
+            int delay=rockets ? (s.Role==Role.Branik && s.VolleySpent==2 ? 60 : 12) : s.Role==Role.Sokol ? 90 : badgerInterval;
             s.VolleyReset=Ticks+(s.Role==Role.Katyusha ? 150 : rockets ? 95 : s.Role==Role.Sokol ? 50 : 35)*Production.TicksPerSecond;
             s.NextMortar=end ? s.VolleyReset : Ticks+delay;
             if (--mission.Rounds>0 && !end && p.Ammo>0) return;
             mission.Rounds=0;
             s.Mission=null;
+            if (mission.Smoke) s.PackBattery(Ticks);
             Radio(s,p.Ammo==0 ? "Out of rounds" : "Last round away",p.Ammo==0);
         }
 

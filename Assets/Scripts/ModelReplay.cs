@@ -117,7 +117,8 @@ namespace Siltline
             field.Act(Action.Support);
             yield return null;
             Canvas.ForceUpdateCanvases();
-            Require(hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId) ? null : "No district bus in Support");
+            Require(hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId) && hud.HasPanelControl(Action.AirView,0) &&
+                !hud.HasPanelControl(Action.Fleet,(int)Role.Hauler) ? null : "Wrong Free Towns support choices");
             Save(lens,target,"FreeSupport",inspect:pixels=>
             {
                 // Sample beside the glyphs to verify the selected tile in the rendered frame.
@@ -143,6 +144,16 @@ namespace Siltline
             game.Tick();
             Require(game.Inbound.Deliveries==1 && game.Company.Personnel==before+DeliverySchedule.FirstRecruits &&
                 game.Company.Supplies==supplies+DeliverySchedule.Stores ? null : "Incorrect opening load");
+            field.Act(Action.Support);
+            yield return null;
+            yield return PressKey(UnityEngine.InputSystem.Key.Digit3);
+            var order=game.Company.Queue.Single();
+            Require(order.Stats==Profile.FieldBus && !order.Fleet && game.Company.Reserved==1 ?
+                null : "Support 3 did not reserve the command bus");
+            field.Act(Action.CancelProduction,order.Ticket);
+            Require(game.Company.Reserved==0 && game.Company.Personnel==before+DeliverySchedule.FirstRecruits &&
+                game.Company.Supplies==supplies+DeliverySchedule.Stores ? null : "Command bus refund changed the opening load");
+            field.Act(Action.Back);
             while (game.Ticks<(Town.Seconds+1)*Production.TicksPerSecond && game.Winner==0) game.Tick();
             Require(town.Held(1)==2 && town.Scoring==1 && game.CompanyScore==1 &&
                 game.Company.NextRecruits==DeliverySchedule.Recruits ? null :

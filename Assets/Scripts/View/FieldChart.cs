@@ -468,7 +468,7 @@ namespace Siltline
                 if(muster)
                 {
                     bool hot=Hitbox(badge,Action.Base,null,i);
-                    if (hot) hint=Join(site.Name,"  /  ",StockReport(site),BaseHint);
+                    if (hot) hint=Join(site.Name,"  /  ",StockReport(site),BaseHint(i));
                 }
                 else if (!site.Lost && site.Type==Works.Outpost)
                     Hitbox(badge,Action.Outpost,"Manage automatic outpost teams",i);
@@ -1200,7 +1200,8 @@ namespace Siltline
 
         bool LabelHit(Rect r,Action action,int id) => opacity>=LabelHitAlpha && action!=Action.Block && Hitbox(r,action,null,id);
 
-        const string BaseHint="  /  Click to inspect this base or order a supply truck";
+        static string BaseHint(int id) => id==0 ? "  /  Click to inspect HQ or upgrade the convoy" :
+            "  /  Click to inspect this base or order a supply truck";
         string SiteAction(Site site) => Game.Protected(site) ? "Protected headquarters" :
             "Right-click with combat infantry to capture. Support can contest.";
 
@@ -1218,7 +1219,7 @@ namespace Siltline
                 if (over) hint=StructureHint(Game.Structures[line.Id]);
             }
             over|=LabelHit(target,action,id);
-            if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),BaseHint);
+            if (over && action==Action.Base) hint=Join(StockReport(Game.Sites[id]),BaseHint(id));
             else if (over && action==Action.Outpost)
             {
                 var post=Game.Sites[id];

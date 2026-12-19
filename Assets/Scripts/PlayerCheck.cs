@@ -1416,25 +1416,34 @@ namespace Siltline
                         var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)vehicle),out bool label);
                         Require(!label && hit==(Action.Buy,(int)vehicle) && f.Queue.Count==0 ? null : "Covered vehicle order "+vehicle);
                     }
-                    if (tab==4)
+                    Save(lens,narrow,tab==FieldHud.SupportTab?"SupportModels":"GroundModels");
+                    if (tab==FieldHud.SupportTab)
                     {
-                        var convoy=hud.Hit(hud.ControlCenter(Action.Fleet,(int)Role.Hauler),out bool label);
-                        Require(!label && convoy==(Action.Fleet,(int)Role.Hauler) ? null : "Covered convoy upgrade");
+                        const int truck=(int)Role.Hauler;
+                        Require(!hud.HasPanelControl(Action.Fleet,truck) &&
+                            hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId)==f.FreeTowns ?
+                            null : "Support mixed convoy and field orders");
+                        if (!f.FreeTowns) yield return PressKey(UnityEngine.InputSystem.Key.Digit3);
+                        Require(f.Queue.Count==0 ? null : "Support 3 still ordered a convoy");
+                        yield return Click(mouse,hud.ControlCenter(Action.Delivery));
+                        var upgrade=hud.ControlCenter(Action.Fleet,truck);
+                        Require(hud.Station==f.Sites[0] && hud.Hit(upgrade,out bool label)==(Action.Fleet,truck) && !label ?
+                            null : "Delivery did not open the HQ upgrade");
                         var funds=f.Supplies;
                         f.Supplies=game.FleetPrice-1;
-                        Point(mouse,hud.ControlCenter(Action.Fleet,(int)Role.Hauler));
+                        Point(mouse,upgrade);
                         yield return null;
                         yield return null;
                         Save(lens,narrow,"ConvoyShortfall");
-                        yield return Click(mouse,hud.ControlCenter(Action.Fleet,(int)Role.Hauler));
-                        Require(f.Queue.Count==0 && f.Supplies==game.FleetPrice-1 ? null : "Ordered an unaffordable convoy");
+                        yield return Click(mouse,upgrade);
+                        Require(f.Queue.Count==0 && f.Supplies==game.FleetPrice-1 && f.Personnel==60 &&
+                            field.Message==game.FleetError() ? null : "HQ charged for a short load or hid the shortage");
                         var refusal=field.Message;
                         f.Supplies=funds;
                         Point(mouse,new Vector2(8,24));
                         yield return null;
                         Require(refusal!=null && field.Message!=refusal ? null : "Convoy shortfall did not clear after resupply");
                     }
-                    Save(lens,narrow,tab==4?"SupportModels":"GroundModels");
                 }
                 yield return CheckBuildOrders(narrow,"Narrow");
                 if (resume) field.Act(Action.Pause);
@@ -1998,18 +2007,31 @@ namespace Siltline
                 game.Company.Supplies=1000;
                 game.Company.Personnel=60;
                 int initialCount=game.Count;
-                field.Act(Action.Tab,4);
-                field.Act(Action.Buy,(int)Role.Ambulance);
-                field.Act(Action.Buy,(int)Role.Hauler);
-                field.Act(Action.Fleet);
+                var input=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                yield return Click(input,hud.ControlCenter(Action.Tab,FieldHud.SupportTab));
+                yield return PressKey(UnityEngine.InputSystem.Key.Digit2);
+                yield return PressKey(UnityEngine.InputSystem.Key.Digit1);
+                var orders=game.Company.Queue;
+                field.Act(Action.Fleet,(int)Role.Hauler);
+                Require(orders.Count==2 && orders[0].Role==Role.Ambulance && orders[1].Role==Role.Hauler &&
+                    !orders[1].Fleet && !hud.HasPanelControl(Action.Fleet,(int)Role.Hauler) ?
+                    null : "Support shortcuts or a stale convoy click changed the two field orders");
+                yield return Click(input,hud.ControlCenter(Action.Delivery));
+                yield return Click(input,hud.ControlCenter(Action.Fleet,(int)Role.Hauler));
+                Require(orders.Count==3 && orders[2].Fleet && orders[2].Waiting && orders[2].Source==game.Sites[0] &&
+                    game.Company.Reserved==2 ? null : "HQ upgrade displaced a field order or used a unit slot");
+                yield return Click(input,hud.ControlCenter(Action.Tab,FieldHud.SupportTab));
                 for (int i=0;i<20*56 && game.Count<initialCount+2;i++) game.Tick();
                 if (game.Count!=initialCount+2 || game.Company.Queue.Count!=1)
                     throw new Exception($"FOB did not dispatch orders: {game.Count} groups, {string.Join(", ",game.Company.Queue.Select(item=>$"{item.Role}: left {item.Left} blocked {item.BlockedSince}"))}");
                 field.Rig.Frame(game.Depot);
                 for (int i=0;i<30;i++) yield return null;
                 Save(lens,target,"SupportOrders");
-                var input=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+                PressRight(input,hud.ControlCenter(Action.Buy,(int)Role.Hauler));
+                yield return null;
                 Point(input,new Vector2(690,430));
+                yield return null;
+                Require(orders.Count==1 && orders[0].Fleet ? null : "Truck card refunded the HQ upgrade");
                 field.Act(Action.Tab,1);
                 field.Act(Action.Blueprint,(int)Works.MGNest);
                 yield return null;
@@ -6416,7 +6438,7 @@ namespace Siltline
             yield return Click(mouse,hud.ControlCenter(Action.Tab,FieldHud.SupportTab));
             Require(hud.OpenPanel==Action.Support && hud.Keys && hud.Tab==FieldHud.SupportTab && hud.HasPanelControl(Action.AirView,0)
                 && hud.HasPanelControl(Action.Buy,(int)Role.Hauler) && hud.HasPanelControl(Action.Buy,(int)Role.Ambulance)
-                && hud.HasPanelControl(Action.Fleet,(int)Role.Hauler)
+                && !hud.HasPanelControl(Action.Fleet,(int)Role.Hauler)
                 ? null : "Support did not present flights and field vehicles together");
             yield return Click(mouse,hud.ControlCenter(Action.Tab,FieldHud.SupportTab));
             field.Rig.CancelNavigation();
@@ -7296,6 +7318,12 @@ namespace Siltline
             foreach (var other in Profile.Batteries)
                 Require(hud.HasPanelControl(Action.Buy,other.OrderId)==(Profile.BatteryFaction(other.Family)==faction) ?
                     null : faction+" wrong roster for "+other.Name);
+            if (role==Role.Badger)
+            {
+                Point(mouse,hud.ControlCenter(Action.Buy,(int)role));
+                yield return null;
+                yield return null;
+            }
             Save(lens,target,role+"Order");
             foreach (var (number,expected) in new[]{(3,force.LightTransport),(4,Role.Mole),(role==Role.Katyusha ? 6 : 5,role)})
             {
@@ -7386,6 +7414,12 @@ namespace Siltline
             }
             if (stats.CanScreen)
             {
+                Require(team.LaidAt<0 && team.PackUntil==game.Ticks+stats.PackTicks && game.MissionPoint(game.Groups[team.Id]).HasValue ?
+                    null : "Badger did not start packing with smoke still in flight");
+                for (int i=0;i<stats.PackTicks/2;i++) game.Tick();
+                yield return null;
+                yield return posed;
+                Save(lens,target,"BadgerPacking");
                 for (int i=0;i<500 && game.Map.Smoke.Count<stats.MissionRounds;i++) game.Tick();
                 Require(game.Map.Smoke.Count>=stats.MissionRounds ? null : "No smoke over the crossing");
                 field.Rig.Frame(mark,42);
@@ -9261,13 +9295,17 @@ namespace Siltline
                 var cancel=Button(Action.CancelProduction,ticket);
                 yield return Click(mouse,Button(Action.Tab,FieldHud.SupportTab));
                 yield return Click(mouse,Button(Action.Buy,truck));
+                Require(!hud.HasPanelControl(Action.Fleet,truck) && Button(Action.CancelProduction,ticket)==cancel ?
+                    null : "Support duplicated the HQ order or moved the queue");
+                yield return Click(mouse,Button(Action.Delivery,0));
                 yield return Click(mouse,Button(Action.Fleet,truck));
+                yield return Click(mouse,Button(Action.Tab,FieldHud.SupportTab));
                 Require(f.Supplies==0 && f.Queue.Count==capacity && f.Queue[^3].Role==f.LightTransport &&
                     f.Queue[^2].Role==Role.Hauler && !f.Queue[^2].Fleet && f.Queue[^1].Fleet &&
                     f.Queue[^1].Source==home ? null : $"Compact vehicle or convoy order failed: {field.Message}");
                 Button(Action.Buy,truck);
-                Button(Action.Fleet,truck);
-                Require(Button(Action.CancelProduction,ticket)==cancel ? null : "Switching to Support moved the queue");
+                Require(!hud.HasPanelControl(Action.Fleet,truck) && Button(Action.CancelProduction,ticket)==cancel ?
+                    null : "Ordering at HQ moved the queue or restored the convoy card");
                 yield return CaptureQueue("SupportQueueShort");
                 yield return Click(mouse,Button(Action.Tab,3));
                 Button(Action.Buy,(int)f.LightTransport);
