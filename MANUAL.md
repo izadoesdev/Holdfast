@@ -294,7 +294,7 @@ order for a squad cancels its reservation.
 | Free Towns command bus | 18 |
 | Supply truck | 12 |
 | Infantry support vehicle | 8 |
-| Carrier, utility pickup or radio relay | 6 |
+| Carrier, utility pickup or MRAP | 6 |
 | Ambulance | 4 |
 
 Tanks have no passenger seats. End a supply route before
@@ -454,7 +454,7 @@ Click a card or press its number on the open tab. Hover to check the cost.
 |---|---|---|---|
 | 1 | Infantry / Volunteers | Tank | Supply truck |
 | 2 | Medics / Rescue crew | Infantry support | Ambulance |
-| 3 | Gunners / Town guard | Radio relay | Convoy truck |
+| 3 | Gunners / Town guard | MRAP | Convoy truck |
 | 4 | AT team | Carrier / Utility pickup | Command bus (Free Towns) |
 | 5 | Mortars | Excavator | |
 | 6 | Marksmen | [Mobile artillery](#mobile-artillery) | |
@@ -467,8 +467,11 @@ A squad costs 180 supplies and six people. Training takes 16 seconds
 plus travel time. Free Towns uses the second name where two are listed.
 See the [Free Towns roster](#free-towns).
 
-**Infantry support** carries 120 stores separately from the vehicle’s own
-ammunition. The **Radio relay** speeds messages within 35 m.
+The **Swift MRAP** (Union) and **Sova MRAP** (Frontier) carry six passengers.
+Park an MRAP or IFV within 15 m of a squad to share up to 120 stores.
+The crew keeps its own ammunition separate. The MRAP’s raised floor protects
+against low blasts directly underneath. Explosions beside the wheels or at
+cab height can still damage the vehicle.
 
 Right-click a recruit card to cancel the last matching manual order.
 Cancel automatic staffing at the outpost or medbay that requested it. Press **G**
@@ -521,7 +524,7 @@ Only Free Towns can order the command bus.
 | Carrier / Utility pickup | 240 | 2 |
 | Mortars | 270 | 3 |
 | Marksmen | 280 | 2 |
-| Radio relay | 280 | 2 |
+| MRAP | 280 | 2 |
 | Infantry support vehicle | 390 | 3 |
 | Union Badger M81 | 425 | 4 |
 | Free Towns Branik Four | 490 | 3 |
@@ -759,7 +762,7 @@ nearby relays and the leader’s condition.
 Toggle **Radio range** on the squad card or in **Map**. Solid blue rings
 mark faster messages. Broken rings show planned or inactive coverage.
 Headquarters reaches 40 m, a linked forward base 52 m, a radio station
-65 m, a parked command bus 50 m, a radio relay 35 m and a Frontier field
+65 m, a parked command bus 50 m and a Frontier field
 station 15 m. [Outpost stock reports](#supply) use a separate network.
 
 **Settings → Audio → Radio chatter** defaults to **Reduced**. Choose
@@ -794,7 +797,7 @@ range and a clear shot. An AT launcher can engage an IFV or truck within
 
 Against a full-strength tank, AT teams need three rocket hits from the
 front or two from the side or rear. A carrier, infantry support vehicle
-or radio relay can survive one rocket to the front. A direct side or rear
+or MRAP can survive one rocket to the front. A direct side or rear
 hit destroys it. The hull's facing at impact counts.
 Launchers duck behind window sills to reload, then come back up to
 find their target. A rooftop offers no such protection.
@@ -865,8 +868,9 @@ keeps them moving. Vehicle turrets can track contacts while driving.
 Select a vehicle to check the last load its crew reported. A tank starts
 with 12 **Punch** and 12 **Blast** rounds. The crew chooses Punch against
 vehicles and Blast against infantry, switching automatically if either runs
-out. Other armed vehicles start with 180 rounds. An IFV's cargo is separate
-from its own ammunition. The crew reports low and empty loads over the radio.
+out. IFVs start with 180 autocannon rounds. Carriers and Dorna pickups
+carry 240 machine gun rounds. MRAPs carry 300. Each 60-round belt takes
+five seconds to replace. Crews report low and empty loads over the radio.
 
 Park within reach of a stocked base or use **Send truck**. A tank round
 costs six stores and other vehicle rounds cost one each. A tank refills
@@ -1007,8 +1011,11 @@ marks a burst of radio messages.
 Rockets take the longest to cross the screen. Tank rounds have a bright
 leading edge and IFVs leave shorter, faster streaks. The flash and sound
 of impact follow the round’s arrival. Tanks fire their main gun with a dust ring
-round the muzzle and a rock of the hull. IFVs, armoured cars and carriers fire
-quicker, smaller autocannon bursts. Anti-tank teams fire rockets
+round the muzzle and a rock of the hull. IFVs fire explosive autocannon bursts.
+Carriers and pickups fire their roof guns out to 95 m, MRAPs to 105 m.
+They use shorter bursts at long range and shoot more accurately at a halt.
+Use them against infantry and unarmoured vehicles. Their bullets bounce off
+armour. Anti-tank teams fire rockets
 with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,
 flashes and glows where it was struck. Its own damage smoke and a burning
 wreck follow. Heavy rounds into a building blow out brick and plaster.
@@ -1087,8 +1094,9 @@ All three factions share six vehicle roles. The Free Towns can also
 use a command bus for transport, supplies and radio coverage.
 When you play as Union, your four-wheel carrier has an open ring.
 The rival carrier has a long bonnet and a spare wheel
-on its side. Your six-wheel relay carries a high aerial array that flexes
-as it turns and brakes. Your tank has broad skirts over its tracks. The
+on its side. Both six-wheel MRAPs have flexible bumper guides. The Swift
+has a rear engine and the Sova carries its engine up front.
+Your tank has broad skirts over its tracks. The
 rival tank has a rounded turret and six exposed wheels on each side.
 
 Your IFV lowers a rear ramp to share supplies. The rival IFV lowers a

@@ -1194,6 +1194,7 @@ namespace Siltline.Editor
             infantry.Leader.Position=home.Position+Vector2.right*60;
             foreach (var carrier in new[]{units[start+1],units[start+2]})
             {
+                var parking=carrier.Leader.Position;
                 infantry.Reserve=0;
                 carrier.Leader.Position=home.Position;
                 carrier.Reserve=0;
@@ -1208,7 +1209,7 @@ namespace Siltline.Editor
                 Require(infantry.Reserve>0 && infantry.Reserve+carrier.Reserve==36 &&
                     carrier.Leader.Ammo==carrier.Stats.PersonalStores && !game.MobileRelay(infantry),
                     carrier.Role+" transfer changed ammunition, stock or radio coverage");
-                carrier.Leader.Position=home.Position;
+                carrier.Leader.Position=parking;
             }
             CheckReports(game);
             CheckSiteReports(Works.Outpost,1);
