@@ -90,6 +90,7 @@ namespace Siltline.Editor
             ArtilleryPosts(vale,field);
             MortarApproach(vale,field);
             MortarDetour();
+            ArmourSurvey();
             ScreenedApproach(vale,field);
             PendingFlank(vale,field);
             TownReports(vale,field);
@@ -591,6 +592,26 @@ namespace Siltline.Editor
             ReportMove(g,expires+2,from+Vector2.right*32);
             Correct(expires+203,target);
             Require(g.EnRoute && !ai.Orders.Exists(d=>d.Group==g.Id),"A reopened detour displaced a newer player run");
+        }
+
+        static void ArmourSurvey()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var planner=new Commander(new Force(-1,flat.home,"Test",0),flat.relays,map:new Battlefield(flat));
+            var desk=new CommandPost();
+            var at=flat.Size.Center;
+            desk.Receive(new Sighting(501,1,"Tank",at,Vector2.left,Role.Tank),1);
+            float reach=Profile.Roster[(int)Role.Tank].DirectRange;
+            // On flat ground the first 16 probes finish east and only start the next bearing.
+            var diagonal=at+new Vector2(.92388f,.38268f)*(reach-1);
+            foreach (int tick in new[]{1,101})
+            {
+                planner.Think(desk,tick,false);
+                Require(planner.ArmourCovers(diagonal) && planner.ArmourCovers(at+Vector2.right*reach) &&
+                    !planner.ArmourCovers(at+Vector2.right*(reach+1)), $"Open armour survey changed effective reach at tick {tick}");
+            }
         }
 
         static void ScreenedApproach(Vale vale,Battlefield field)

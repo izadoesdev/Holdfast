@@ -893,7 +893,7 @@ and taking cover make people harder to see. Firing gives them away.
 | IFV autocannon | 200 m | 215 m |
 | Tank gun | 300 m | 315 m |
 
-The marksman’s companion and scouts see 170 m but carry ordinary rifles.
+The marksman’s companion sees 170 m and carries an ordinary rifle.
 Medics, drone crews and mortar crews use their rifles for defence within 40 m.
 
 Holding the same target in sight improves aim. Turning to a new target or

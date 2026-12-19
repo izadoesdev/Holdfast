@@ -161,13 +161,13 @@ namespace Siltline
         {
             var d=p-t.At;
             float distance=d.magnitude;
-            if (distance>=t.Reach) return false;
+            if (distance>t.Reach) return false;
             if (distance<12) return true;
             float angle=Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg;
             if (angle<0) angle+=360;
             int b=Mathf.RoundToInt(angle/(360f/Bearings))%Bearings;
-            float clear=t.Clear[b];
-            return clear<0 || distance<=clear+10;
+            // An unfinished bearing stores the last successful probe, not an obstruction.
+            return b>=t.Surveyed || distance<=t.Clear[b]+10;
         }
 
         // How much reported fire covers a point, in units of the kill zones
@@ -208,28 +208,30 @@ namespace Siltline
             }
         }
 
-        bool ArmourCovers(Vector2 p) => CoveringArmour(p)!=null;
+        internal bool ArmourCovers(Vector2 p) => CoveringArmour(p)!=null;
 
-        Threat CoveringArmour(Vector2 p)
+        Threat CoveringArmour(Vector2 p,bool stationary=false)
         {
-            // A moving vehicle at the door matters while the report is live.
+            Threat nearest=null;
+            float best=float.PositiveInfinity;
             foreach (var t in threats)
-                if (t.Armour && (t.Still || towns.Count>0 && Sighting.Recent(t.Seen,-1,now) &&
-                    (p-t.At).sqrMagnitude<30*30) && Covers(t,p)) return t;
-            return null;
+            {
+                if (!t.Armour) continue;
+                float d=(p-t.At).sqrMagnitude;
+                // A recent moving vehicle at a town door matters for entry, not for a sustained hunt.
+                if (!t.Still && (stationary || towns.Count==0 || d>=30*30 || !Sighting.Recent(t.Seen,-1,now))) continue;
+                if (d>=best || !Covers(t,p)) continue;
+                if (!stationary) return t;
+                nearest=t;
+                best=d;
+            }
+            return nearest;
         }
 
         internal bool GunNear(Vector2 p)
         {
             foreach (var t in threats)
                 if (!t.Armour && (t.At-p).sqrMagnitude<20*20) return true;
-            return false;
-        }
-
-        bool StillArmourNear(Vector2 p,float radius)
-        {
-            foreach (var t in threats)
-                if (t.Armour && t.Still && (t.At-p).sqrMagnitude<radius*radius) return true;
             return false;
         }
 
@@ -326,9 +328,11 @@ namespace Siltline
             now-g.ReportedAt<CommandPost.Expiry && now-g.Reports[0].At<CommandPost.Expiry &&
             !recovering.ContainsKey(g.Id);
 
+        Group ArmourGun() => armour.Find(g=>g.Role==Role.Tank) ?? armour.Find(g=>!g.Stats.MountedGun);
+
         bool CanFightArmour(CommandPost reports)
         {
-            if (armour.Exists(g=>!g.Stats.MountedGun)) return true;
+            if (ArmourGun()!=null) return true;
             foreach (var g in reports.Units)
                 if (LauncherReady(g)) return true;
             return false;
@@ -362,7 +366,7 @@ namespace Siltline
             if (front==float.MinValue) front=-60;
             if (sides==float.MinValue) sides=-60;
             bool pair=assault.Count>=2;
-            bool uncontested=StillArmourNear(target,110) && !CanFightArmour(reports);
+            bool uncontested=CoveringArmour(target,stationary:true)!=null && !CanFightArmour(reports);
             float Best(float a,float b) => a>b ? a : b;
             // A direct advance takes the best covered way in (see Plan); fire
             // and flank needs covered ground out to the sides. Ground counts
@@ -420,14 +424,11 @@ namespace Siltline
         // up to two minutes, until no report places it there any more.
         bool ArmourFirst(CommandPost reports,int tick)
         {
-            Threat target=null;
-            float best=110*110;
-            foreach (var t in threats)
-            {
-                float d=(t.At-objective).sqrMagnitude;
-                if (t.Armour && t.Still && d<best) { best=d; target=t; }
-            }
-            if (target==null || hunters.Count==0 && armour.Count==0 || map==null) return false;
+            if (map==null) return false;
+            var gun=hunters.Count==0 ? ArmourGun() : null;
+            if (hunters.Count==0 && gun==null) return false;
+            var target=CoveringArmour(objective,stationary:true);
+            if (target==null) return false;
             if (tick-released>=2400)
             {
                 // Still there after two minutes: no infantry goes into it. Break
@@ -446,11 +447,7 @@ namespace Siltline
             // Give the cannon its firing position instead of sending a routine
             // escort order first and locking it out for the rest of the review.
             Vector2? armourPost=null;
-            if (hunters.Count==0)
-            {
-                var gun=armour.Find(g=>g.Role==Role.Tank) ?? armour.Find(g=>!g.Stats.MountedGun);
-                if (gun!=null) { escort=gun.Id; armourPost=post; }
-            }
+            if (gun!=null) { escort=gun.Id; armourPost=post; }
             hunters.Clear();
             Escort(reports,tick,armourPost);
             foreach (var g in available)

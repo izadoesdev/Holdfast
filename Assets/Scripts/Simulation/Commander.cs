@@ -413,7 +413,7 @@ namespace Siltline
             bool armoured=CanFightArmour(reports);
             void Consider(int key,Vector2 point,float priority)
             {
-                if (!armoured && StillArmourNear(point,110)) priority+=120;
+                if (!armoured && CoveringArmour(point,stationary:true)!=null) priority+=120;
                 // After the hard cooldown, let the previous failure lose its
                 // influence gradually without blocking a sole remaining choice.
                 foreach (var failure in failures)
@@ -2276,7 +2276,7 @@ namespace Siltline
             posted.Clear();
             hunters.Clear();
             if (towns.Count>0) System.Array.Clear(awaitingRelief,0,awaitingRelief.Length);
-            bool hunting=launched>=0 && objectiveKey!=0 && !checkpoint && StillArmourNear(objective,150);
+            bool hunting=launched>=0 && objectiveKey!=0 && !checkpoint && CoveringArmour(objective,stationary:true)!=null;
             // A building of its own being overrun counts as a threat even unseen.
             Site pressed = null;
             bool lost=false;
