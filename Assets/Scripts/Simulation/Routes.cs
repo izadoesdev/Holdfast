@@ -1859,13 +1859,14 @@ namespace Siltline
                 public int Seen, Slot, Cost, Parent;
             }
             public readonly Node[] Nodes;
-            readonly (int index,int rank)[] heap;
+            (int index,int rank)[] heap;
             public int Open, Search;
 
             public SearchHeap(int size)
             {
                 Nodes=new Node[size];
-                heap=new (int,int)[size+1];
+                // Only the open perimeter needs ranks. Closed cells stay in Nodes.
+                heap=new (int,int)[Math.Min(4096,size)+1];
             }
 
             public void Begin()
@@ -1883,6 +1884,7 @@ namespace Siltline
             public void Push(int index,int parent,int cost,int rank,int slot=0)
             {
                 if (slot==0) slot=++Open;
+                if (slot==heap.Length) Array.Resize(ref heap,Math.Min(slot*2,Nodes.Length+1));
                 while (slot>1 && heap[slot/2].rank>rank)
                 {
                     var above=heap[slot/2];

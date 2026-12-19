@@ -46,11 +46,23 @@ namespace Siltline
         internal int TileCount => tiles[0].Length;
         internal int PanelCount => count;
 
+        internal void ClearField()
+        {
+            map=null;
+            weather=default;
+            house=null;
+            partitions.Clear();
+            portals.Clear();
+            nearby.Clear();
+            indexed=count=cuts=raySteps=0;
+            Silent=true;
+        }
+
         public void Reset(Battlefield field,int viewer=1)
         {
+            ClearField();
             map=field;
             listener=viewer;
-            Silent=true;
             columns=(field.Width+Cell-1)/Cell;
             rows=(field.Height+Cell-1)/Cell;
             if (tiles.Count==0 || TileCount!=columns*rows)
@@ -60,10 +72,6 @@ namespace Siltline
             }
             else foreach (var bank in tiles) System.Array.Clear(bank,0,bank.Length);
             for (int i=0;i<Sectors;i++) directions[i]??=new(8);
-            partitions.Clear();
-            portals.Clear();
-            nearby.Clear();
-            indexed=count=cuts=raySteps=0;
             Index();
         }
 

@@ -368,7 +368,7 @@ namespace Siltline
         internal readonly List<(Vale.Prop prop,int tick,int side,Vector2 direction)> Cleared = new();
         internal static bool Tree(string model) => model.StartsWith("Fir",StringComparison.Ordinal) ||
             model.StartsWith("Aspen",StringComparison.Ordinal);
-        readonly bool[,] cover;
+        readonly bool[][] cover;
         readonly byte[] roads;
         int Stride => Width+1;
         readonly float[] surface;
@@ -406,7 +406,8 @@ namespace Siltline
         }
 
         // A half-metre sampling lattice is shared by the terrain mesh and the movement model.
-        readonly float[,] brush;
+        readonly float[][] brush;
+        readonly float[] uncut;
         bool hasExcavation;
 
         public Battlefield(Vale layout)
@@ -422,12 +423,15 @@ namespace Siltline
             propCells=new List<int>[growth.Length];
             sightEdits=new int[growth.Length];
             shotCells=new List<Structure>[growth.Length];
-            cover=new bool[Width*2,Height*2];
+            cover=new bool[Height*2][];
             surface=new float[Stride*(Height+1)];
             dugTiles=new bool[tileCount];
             tileTops=new float[tileCount];
             blockTops=new float[growth.Length];
-            brush=new float[Width * 2 + 1, Height * 2 + 1];
+            // Most half-metre rows never see a trench. Share an untouched row until the first cut.
+            brush=new float[Height*2+1][];
+            uncut=new float[Width*2+1];
+            System.Array.Fill(brush,uncut);
             if (!string.IsNullOrEmpty(layout.roads))
             {
                 roads=Convert.FromBase64String(layout.roads);
@@ -1785,8 +1789,10 @@ namespace Siltline
             if (!hasExcavation || !Size.Inside(p) || !dugTiles[Tile((int)p.x,(int)p.y)]) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
-            return Mathf.Lerp(Mathf.Lerp(brush[i,j], brush[i+1,j], x-i),
-                Mathf.Lerp(brush[i,j+1], brush[i+1,j+1], x-i), z-j);
+            var low=brush[j];
+            var high=brush[j+1];
+            return Mathf.Lerp(Mathf.Lerp(low[i], low[i+1], x-i),
+                Mathf.Lerp(high[i], high[i+1], x-i), z-j);
         }
 
         internal const float TrenchBank=1.09f;
@@ -1812,7 +1818,7 @@ namespace Siltline
         {
             float cut=CutWeight(p);
             onFloor=cut>=TrenchFloor;
-            return cut>TrenchBank || (Size.Inside(p) && cover[(int)(p.x*2),(int)(p.y*2)]);
+            return cut>TrenchBank || (Size.Inside(p) && cover[(int)(p.y*2)]?[(int)(p.x*2)]==true);
         }
 
         public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)
@@ -1900,7 +1906,8 @@ namespace Siltline
             int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y)*2)-4), z1 = Mathf.Min(Height*2-1, Mathf.CeilToInt(Mathf.Max(a.y, b.y)*2)+4);
             for (int z = z0; z <= z1; ++z)
             for (int x = x0; x <= x1; ++x)
-                if (DistanceToLine(new Vector2(x*.5f+.25f, z*.5f+.25f), a, b) < 1.35f) cover[x,z] = true;
+                if (DistanceToLine(new Vector2(x*.5f+.25f, z*.5f+.25f), a, b) < 1.35f)
+                    (cover[z]??=new bool[Width*2])[x]=true;
         }
 
         public static float DistanceToLine(Vector2 p,Vector2 a,Vector2 b) => (p-NearestOnLine(p,a,b)).magnitude;
@@ -1971,10 +1978,14 @@ namespace Siltline
                 sightEdits[SightBlock(x*TileSize,z*TileSize)]=sightRevision;
             }
             for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x)
             {
-                float weight = CutDepth(new Vector2(x*.5f, z*.5f),a,b);
-                brush[x,z] = Mathf.Max(brush[x,z], weight);
+                var row=brush[z];
+                if (row==uncut) row=brush[z]=new float[uncut.Length];
+                for (int x = x0; x <= x1; ++x)
+                {
+                    float weight = CutDepth(new Vector2(x*.5f, z*.5f),a,b);
+                    row[x]=Mathf.Max(row[x],weight);
+                }
             }
             (Banks??=new TrenchBanks(this)).Add(a,b,deferBanks);
         }

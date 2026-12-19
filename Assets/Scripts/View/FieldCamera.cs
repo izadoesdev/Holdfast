@@ -101,6 +101,11 @@ namespace Siltline
         static FieldCamera current;
         static bool hooked;
 
+        internal void Detach()
+        {
+            if (current==this) current=null;
+        }
+
         // Open over the local army’s yard, facing into the district.
         public FieldCamera(Camera lens, Battlefield map, int side = 1)
         {

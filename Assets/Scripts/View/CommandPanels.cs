@@ -25,13 +25,34 @@ namespace Siltline
         internal bool UnitDetails => detailGroup!=null;
         internal void ToggleUnit() => detailGroup=detailGroup==null ? play.First : null;
 
+        // The HUD outlives a match. A single old station can retain its entire supply network.
+        internal void ClearBattle()
+        {
+            ResetSupply();
+            stops.Clear();
+            fleet.Clear();
+            shuttles.Clear();
+            offers.Clear();
+            markCount=0;
+            System.Array.Clear(supplyMarks,0,supplyMarks.Length);
+            truckOrder=null;
+            Station=Clinic=truckBase=dockedStation=DisplayedCare=DisplayedMuster=null;
+            InspectedJob=null;
+            busy.Clear();
+            queued.Clear();
+            supplyOrders=default;
+            waitingOnStock.Clear();
+            drawnPause=null;
+            drawnUnit=detailGroup=rosterFocus=null;
+            rosterStart=0;
+            rosterUnits.Clear();
+            ClearTracking();
+        }
+
         internal void ResetPanels()
         {
             ResetControl();
-            DisplayedMuster=null;
-            detailGroup=null;
             RadioRange=false;
-            waitingOnStock.Clear();
             for (int tab=2;tab<tabs.Length;tab++)
                 recruitCards[tab]=System.Array.FindAll(tabs[tab].cards,c=>Game.Own.Offers(Profile.Orders[c.Id]));
         }
@@ -112,7 +133,6 @@ namespace Siltline
         const int RosterPitch=40, PageBar=30;
         int rosterStart, rosterRows;
         Group rosterFocus;
-        Skirmish rosterGame;
 
         internal void PageRoster(int direction)
         {
@@ -1116,7 +1136,6 @@ namespace Siltline
             else if (first!=null && play.Mode!=Tool.Build) MeasureSelection(first);
             dockedStation=Station;
             int rows=Mathf.Max(1,Mathf.FloorToInt((h-RosterTop-12-PageBar)/RosterPitch));
-            if (rosterGame!=Game) { rosterGame=Game; rosterStart=0; rosterFocus=null; }
             if (first!=null && (first!=rosterFocus || rows!=rosterRows))
             {
                 int index=rosterUnits.IndexOf(first);

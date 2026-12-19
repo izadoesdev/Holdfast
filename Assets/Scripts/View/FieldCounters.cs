@@ -50,7 +50,6 @@ namespace Siltline
         int[] shown = new int[64], parent = new int[64];
         int[] counterColumns=new int[32];
         (int id,int next)[] counterPairs=new (int,int)[3*64+1];
-        Skirmish trackedGame;
         int trackedFrame = -1;
         int shownCount;
         float frameDt;
@@ -157,21 +156,22 @@ namespace Siltline
             return p.z > 0;
         }
 
+        void ClearTracking()
+        {
+            System.Array.Clear(tracks,0,tracks.Length);
+            System.Array.Clear(buildChecks,0,buildChecks.Length);
+            System.Array.Clear(recruitChecks,0,recruitChecks.Length);
+            slots.Clear();
+            structureLines.Clear();
+            memberMarks.Clear();
+            clusterGrace=lastSpan=0;
+        }
+
         // Once per rendered frame: smooth each unit's centre, project it, and
         // lay out the counters. Runs at every zoom so state is warm when the
         // counters fade in.
         void TrackUnits()
         {
-            if (trackedGame != Game)
-            {
-                trackedGame = Game;
-                System.Array.Clear(tracks,0,tracks.Length);
-                System.Array.Clear(buildChecks,0,buildChecks.Length);
-                System.Array.Clear(recruitChecks,0,recruitChecks.Length);
-                slots.Clear();
-                structureLines.Clear();
-                clusterGrace=lastSpan=0;
-            }
             int frame = Time.frameCount;
             frameDt = frame == trackedFrame ? 0 : Mathf.Clamp(Time.deltaTime,0,.1f);
             trackedFrame = frame;

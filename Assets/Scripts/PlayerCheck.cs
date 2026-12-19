@@ -4551,6 +4551,8 @@ namespace Siltline
             Capture(lens,target);
             for (int i=0;i<60;i++) yield return null;
             Sample("menu");
+            bool detail=Flag("-memory-assets");
+            WeakReference previous=null, terrain=null;
             for (int run=1;run<=3;run++)
             {
                 if (run==1)
@@ -4569,9 +4571,16 @@ namespace Siltline
                 Require(field.Menu==Panel.Field && field.Game.Ticks<10 ? null : "Expected a fresh battle");
                 for (int i=0;i<90;i++) yield return null;
                 Sample($"opening-{run}");
+                if (detail)
+                {
+                    if (previous!=null) Debug.Log($"RETAINED previous match {previous.IsAlive}, terrain {terrain.IsAlive}");
+                    previous=new WeakReference(field.Game);
+                    terrain=new WeakReference(field.Game.Map);
+                }
                 field.Rig.Frame(field.Game.StageWorst(12));
                 for (int i=0;i<300;i++)
                 {
+                    if (detail && run==1 && i is 0 or 49 or 149 or 160) Sample($"frame-{i}");
                     if (i==150) field.Rig.Overview();
                     if (i%50==0) Capture(lens,target);
                     yield return null;

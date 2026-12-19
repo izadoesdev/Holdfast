@@ -373,16 +373,32 @@ namespace Siltline
                 Voices=null;
                 View=null;
                 marks=null;
+                sounds=null;
+                Rig.Detach();
+                Rig=null;
+                ambience.Ear.ClearField();
+                Game=null;
+                Selection.Clear();
+                Picture.Clear();
+                hoveredSite=null;
+                Hovered=null;
+                HoveredStructure=House=null;
+                HoveredWork=null;
+                trenchSelection.Clear();
+                ResetBuild();
+                hud.ClearBattle();
                 world.gameObject.SetActive(false);
                 Destroy(world.gameObject);
                 yield return "Clearing the field";
+                // Let Destroy finish, then reclaim the old grids before allocating the new map.
+                if (loading!=null) System.GC.Collect();
             }
-            world = new GameObject("Match").transform;
-            world.SetParent(transform, false);
-            if (Game==null)
+            else
             {
                 foreach (var step in FieldWarmup.Run()) yield return step;
             }
+            world = new GameObject("Match").transform;
+            world.SetParent(transform, false);
             LoadStage=1;
             yield return "Mapping the roads";
             var selected=SelectedLayout;
@@ -414,8 +430,6 @@ namespace Siltline
             Voices = new SquadVoices(Game, world);
             ApplyOptions();
             marks = new FieldMarks(this, world);
-            Selection.Clear();
-            Picture.Clear();
             hud.PinLayer(MapLayer.Field);
             hud.ResetPanels();
             hud.Tab = 0;
@@ -428,13 +442,8 @@ namespace Siltline
             SelectedPerson = -1;
             MenuTime = remainder = Pulse = toastTime = 0;
             SetPhase(0);
-            Hovered = null;
-            HoveredStructure = Conversion = House = null;
-            ResetBuild();
-            HoveredWork = null;
             TrenchNeeded=0;
             TrenchPlaces.Clear();
-            trenchSelection.Clear();
             Path.Clear();
             OpenRoofs.Clear();
             Message = Invalid = null;
@@ -620,6 +629,7 @@ namespace Siltline
             Voices?.Dispose();
             ambience?.Dispose();
             loading?.Dispose();
+            Rig?.Detach();
             video?.Restore();
             View?.Dispose();
             marks?.Dispose();

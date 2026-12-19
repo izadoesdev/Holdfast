@@ -139,6 +139,7 @@ namespace Siltline
         {
             public Vector2Int Key;
             public Mesh Mesh;
+            public MeshFilter Filter;
             // Whole metres (inclusive) to recompute, when Pending.
             public int X0, Z0, X1, Z1;
             public bool Pending, Fine;
@@ -267,9 +268,14 @@ namespace Siltline
                 if (patch.Pending || field.Size.Inside((Vector2)key*Size)) Fill(patch,patch.Pending);
                 else Border(field,key,mesh,vertices);
                 patch.Pending=false;
-                var tile = MeshObject(mesh, turf, mesh.name, parent);
+                if (!patch.Fine) mesh.UploadMeshData(true);
+                var tile=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
+                tile.transform.SetParent(parent,false);
+                patch.Filter=tile.GetComponent<MeshFilter>();
+                patch.Filter.sharedMesh=mesh;
                 var renderer=tile.GetComponent<MeshRenderer>();
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.sharedMaterial=turf;
+                renderer.shadowCastingMode=ShadowCastingMode.Off;
                 if (clock.ElapsedMilliseconds>=9)
                 {
                     yield return "Surveying the valley";
@@ -400,15 +406,6 @@ namespace Siltline
 
         static float TreePhase(float x,float z) => Mathf.Repeat(x*.754878f+z*.56984f,1);
 
-        static Transform MeshObject(Mesh mesh, Material mat, string name, Transform parent)
-        {
-            var obj = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
-            obj.transform.SetParent(parent, false);
-            obj.GetComponent<MeshFilter>().sharedMesh = mesh;
-            obj.GetComponent<MeshRenderer>().sharedMaterial = mat;
-            return obj.transform;
-        }
-
         internal static float RootHeight(Battlefield field,Vector2 p,float offset=0) => field.RootHeight(p,offset);
 
         // Keep Y at one so a bank's own profile can be added before normalization.
@@ -443,7 +440,15 @@ namespace Siltline
         {
             patch.Fine=fine;
             Recompute(patch,0,0,Size,Size);
+            // A first excavation replaces a GPU-only survey tile with a writable fine mesh.
+            var previous=patch.Mesh;
+            if (patch.Filter) patch.Mesh=new Mesh { name=previous.name };
             UploadGround(patch.Mesh,vertices,fine);
+            if (patch.Filter)
+            {
+                patch.Filter.sharedMesh=patch.Mesh;
+                Object.Destroy(previous);
+            }
         }
 
         internal static void UploadGround(Mesh mesh,GroundVertex[] vertices,bool fine)
