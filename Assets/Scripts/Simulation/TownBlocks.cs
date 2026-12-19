@@ -200,10 +200,12 @@ namespace Siltline
                         Vector2.zero,new(5,-36),new(13,-58),new(-1,-57),new(-41,-44),new(-50,-25),new(-57,2));
                     break;
                 case 2: // Salt Market
+                    // Follow the fork so a squad arriving at the bazaar stays on its side of the street.
+                    var fork=new Vector2(-5,30);
                     Plot("Grand Bazaar",new(-10.5f,29.5f),
-                        Vector2.zero,new(-18,0),new(-36,-5),new(-46,-10),new(-58,-21),new(-53,20),new(-38,54),new(-15,37),new(-7,28),new(-2,18));
+                        Vector2.zero,new(-18,0),new(-36,-5),new(-46,-10),new(-58,-21),new(-53,20),new(-38,54),new(-15,37),fork,new(-2,18));
                     Plot("Merchants’ row",new(7,25),
-                        Vector2.zero,new(-2,18),new(-7,28),new(-15,37),new(-38,54),new(-33,62),new(-25,65),new(55,27),new(58,19),new(57,15),new(47,8),new(30,2));
+                        Vector2.zero,new(-2,18),fork,new(-15,37),new(-38,54),new(-33,62),new(-25,65),new(55,27),new(58,19),new(57,15),new(47,8),new(30,2));
                     Plot("Caravanserai",new(20.5f,-17.5f),
                         Vector2.zero,new(30,2),new(47,8),new(57,15),new(45,-31),new(28,-55),new(17,-44),new(7,-29),new(3,-18));
                     Plot("South arcades",new(-3,-23),
