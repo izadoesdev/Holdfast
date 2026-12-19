@@ -1826,9 +1826,9 @@ namespace Siltline
                     if (Mode==Tool.Patrol)
                     {
                         var point=MissionPoint;
-                        var order=Order(new(Request.Patrol,First,flag:ShiftHeld){Point=point,Ticket=First.Issued});
-                        if (order.Ok) { Cancel(); Mark(point); }
-                        Result(order.Error,(ShiftHeld ? "Drone hover  /  " : "Drone orbit  /  ")+Game.Location(point));
+                        var patrolReceipt=Order(new(Request.Patrol,First,flag:ShiftHeld){Point=point,Ticket=First.Issued});
+                        if (patrolReceipt.Ok) { Cancel(); Mark(point); }
+                        Result(patrolReceipt.Error,(ShiftHeld ? "Drone hover  /  " : "Drone orbit  /  ")+Game.Location(point));
                     }
                     else FireMission(MissionPoint);
                     return;
