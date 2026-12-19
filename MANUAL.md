@@ -132,7 +132,11 @@ For a second way into each block, hold **Alt** and right-click the town
 name. The rings mark the outer rally points. Right-click the ground to pick
 an exact spot. Leave mortars and artillery out of the selection for this
 order, since they use Alt to fire.
-Open the score for standings. The map shows where each block ends.
+Open the score for standings. The town flag and points are public.
+Each block has a post. You need eyes on that post to see its owner,
+capture progress or vacancy timer. A dash means the street is unobserved.
+The instant you lose sight, the map drops that street's color and your
+next town order stops using its capture status.
 
 A squad holds one block with at least two fit members on foot. A house or
 trench counts. Infantry, gunners, AT teams and marksmen can take blocks.
@@ -151,7 +155,8 @@ Each town earns **one point per second**.
 **One block** is enough when friendly ground surrounds the entire town.
 Hold **two blocks and the lead** if any approach is unclaimed, if a rival
 holds or challenges another block, or if enemy or contested ground reaches
-within 30 m of the town. Check **Map → Control** for the current requirement.
+within 30 m of the town. Check **Map → Control** for the approaches.
+A rival can stop the income without revealing which street they took.
 
 If the front reaches a town you hold with one block, you keep that block
 but stop scoring. Take a second block or secure the approaches to resume.
@@ -163,7 +168,8 @@ with a lead to win. The default is 4,500. A tie plays on.
 A squad split between blocks counts where it has the most fit soldiers.
 Extra squads in one block cannot speed capture. A claim recedes by a second
 for each second it goes unguarded. Points begin the second after capture.
-The forecast includes empty blocks about to expire.
+With fog on, the forecast uses current income. With fog off it can also
+account for empty blocks about to expire.
 
 Choose 2,400, 3,600, 4,500 or 5,400 under **New battle → Point goal**. Holding three towns
 without interruption takes 13:20, 20:00, 25:00 or 30:00 respectively, plus the time
@@ -289,6 +295,17 @@ direction and release. Press **Esc** before releasing to cancel.
 **Shift** makes infantry run on that move. A normal move restores walking.
 Repeating the same move while it travels by radio keeps its place in line.
 Changing the destination, pace or facing sends a new order.
+
+To cover a junction, stop two squads on opposite corners without dragging
+a facing order. Resting soldiers consider friendly watches within 32 m,
+including sentries in separate trenches. They favor open approaches
+away from their own base. An isolated squad can keep one rear guard
+after a march.
+
+When an infantryman outside calls out a close contact, a squad leader
+or trench sentry within 20 m can turn to check the bearing if the caller
+is in view. They still need to spot the target themselves. **Hold fire**
+stays in force.
 
 Right-click a finished trench to occupy the available posts. Soldiers
 already in place keep their posts first. If the trench is short, the rest
@@ -630,8 +647,8 @@ The resident commander groups important reports and reacts after the
 and production every five seconds on all difficulties. The
 commander in Town Control sends guards to different blocks, moves a third
 squad to break ties and waits for relief before leaving a defended street.
-It sees the same public block status as you and relies on reports for enemy
-positions. In Holdout it can intercept the evacuation truck. In Breakthrough
+It uses public flags and recent reports from troops on the street to
+choose a block. In Holdout it can intercept the evacuation truck. In Breakthrough
 it can contest a route or defend the crossing. All armies use the same
 construction, recruitment and delivery rules.
 
@@ -665,15 +682,16 @@ and minimap. The colors stay visible at the widest zoom. Reported ground
 stays claimed when a unit leaves. If both sides leave a contested area,
 the last uncontested owner keeps it. **Map → Control** shows the same estimate. Mint
 marks friendly ground, coral marks enemy ground and amber marks contested
-ground. Neutral ground has no control color. Each town block shows its own
-status. Friendly ground stays clear of fog even
-when you hide the colors.
+ground. Neutral ground has no control color. An unobserved block also
+has no color. Point at it to check which applies.
 
 Field overlays appear only in select mode. Use **Keep control visible**
 to pin the colors. Pinning **Supply** replaces them with supply routes.
 Click the highlighted flag beside the minimap to unpin control.
-The estimate combines known bases, public town control and 30 seconds
-of unit reports. Roads extend its reach. Trees and slopes restrict it.
+The estimate combines known bases, visible blocks and the last 30 seconds
+of unit reports. Patrols that overlap an active headquarters can cover
+up to twice their usual reach. Roads help connect them. Trees and slopes
+restrict the link. Distant patrols and old claims cannot extend that bonus.
 Hover in **Control** to inspect reports within 60 m. Town Control uses
 your command post’s picture even when the overlay is hidden. Switching
 views never changes placement, spotting or scoring.
@@ -909,9 +927,9 @@ or entering a building keeps the mark. Work and supply orders clear it.
 
 Units observe and fire on their own. The map can lag behind events.
 Bright ground shows where your troops could see a standing
-person in the open. The field and map also stay
-bright on [friendly ground](#map-views). When ground becomes contested or
-changes hands, fog returns to the parts nobody can see. The Reaper camera
+person in the open. A light haze marks [friendly ground](#map-views)
+that nobody can see. Unwatched ground darkens when it becomes contested
+or changes hands. The Reaper camera
 uses its own view. Cover can still hide enemies or block a shot on bright ground.
 While an enemy is in sight, its marker follows it. When sight breaks,
 the marker returns to the last radio report and ages into a question mark.
@@ -1336,7 +1354,7 @@ or **Golden hour** for a fixed look.
 - **Settings → Gameplay → Fog of war** is on by default. In solo play, turn it off
   at the title or during a match to see enemy units and bases live on the field and map.
   With fog on, cooler shading marks ground outside your [field of view](#spotting-and-range).
-  Friendly ground stays clear.
+  Friendly territory outside your view keeps a light haze.
   Finding a new enemy site still requires a sighting within 80 m and a delivered report.
   The setting saves locally. Both sides keep their normal sight, targeting and radio reports.
 

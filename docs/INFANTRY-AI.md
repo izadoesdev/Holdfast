@@ -10,7 +10,37 @@
 4. **The commander now checks what can cover a base.** An incomplete survey could briefly point squads into reported danger. Some decisions also ignored guns more than 110 or 150 m from the objective. Both changed during this review. Against two parked tanks, the revised commander still took ten infantry losses across four games and did less damage to the tanks. That result warrants further work.
 5. **Specialists do different jobs within the same squad.** At 145 m the AT team's gunner engaged infantry, while its launcher and rifleman stayed silent. At 185 m only the marksman opened fire. At 42 m the pair lost 19 of 20 trials against a five-person gun section. Both sides had survivors in the last case.
 
-**How to read this report.** Gemini's judgments below concern local revision `231065c6`. They are design opinions and source-based predictions. I checked the priority findings against the implementation, corrected overstatements and added the measured results separately. The simulation and test revisions are identified with each set of results. Each case distinguishes a rule inferred from source from an assertion found in a test. An assertion can cover only part of a case. A proposed change is a recommendation. No playthrough covers every combination of casualties, terrain, orders and timing.
+**How to read this report.** Gemini's original 147 judgments concern local revision `231065c6`. They are design opinions and source-based predictions. I checked the priority findings against the implementation, corrected overstatements and added the measured results separately. The simulation and test revisions are identified with each set of results. Each case distinguishes a rule inferred from source from an assertion found in a test. An assertion can cover only part of a case. A proposed change is a recommendation. No playthrough covers every combination of casualties, terrain, orders and timing.
+
+## Do the squads work as an army?
+
+Gemini 4 Neon reviewed the army systems in `10db2d5e` by reading the source. Its strongest example of teamwork was a street fight where one group covers a move, a medic drags a casualty away and a supply truck keeps the position going. The weak point was what happened between squads. Two adjacent sections could duplicate the same watch, a trench could turn its sandbags back toward HQ beyond midfield, and the map could tell a commander exactly which street to attack through fog.
+
+The follow-up changes affect four situations a player can see.
+
+| Situation | What happens now | How to check it |
+|---|---|---|
+| Two squads stop together | The leaders divide visible approaches. The wings fill gaps. A rear guard can look back after a march. Dragging a facing order takes precedence. | [FieldWatch and NearbyWarning](../Assets/Editor/BehaviorChecks.cs) put two sections 16 m apart, obstruct a lane, dig separate trenches and introduce a rear threat. [Approach](../Assets/Editor/CohesionChecks.cs) compares the visible turn with the soldier's actual facing. |
+| A nearby soldier calls a contact | A free leader or trench sentry within earshot can check the bearing. The original timestamp travels with it. A second squad cannot turn that warning into a third squad's sighting. | The warning drill places listeners 14 m and 28 m away. The nearer leader turns without acquiring a target, stays on Hold Fire and resumes watching their lane. The distant leader and the nearer wing stay on watch. |
+| A patrol connects with HQ | A larger headquarters footprint and overlapping patrols close gaps along roads. A rival incursion still contests the ground. An isolated team keeps ordinary reach. | [HomeTerritory](../Assets/Editor/TownChecks.cs) measured 2,083 then 5,183 controlled cells on its test terrain. The strip 40 m off the road went from 32 gaps to zero. It also checks loss of the HQ link and recovery. |
+| The last observer leaves a street | The flag and score remain public. Street colors, timers, capture progress and order priorities lose the unavailable information. The rival planner uses recent roll calls to choose blocks. | [StreetReports](../Assets/Editor/TownChecks.cs) checks an unseen takeover and an expired report. [The player scenario](../Assets/Scripts/FlowScenario.cs) reveals a rival block and restores fog at the same paused instant. |
+
+### How much ground does HQ cover?
+
+[HomeGround](../Assets/Editor/TownChecks.cs) ran both headquarters through the same terrain survey in `e12360a2`. It counts 4 m × 4 m cells reached by the base alone, with no units, old claims or enemy pressure. Repeating the survey left the boundary unchanged. Restoring the old reach reproduced each starting count.
+
+| Map and starting side | Previous cells | Current cells | Area multiple |
+|---|---:|---:|---:|
+| Red Salt, southwest | 1,825 | 3,981 | 2.18× |
+| Red Salt, northeast | 1,903 | 3,944 | 2.07× |
+| Foundry, southwest | 2,109 | 5,639 | 2.67× |
+| Foundry, northeast | 2,169 | 5,426 | 2.50× |
+
+Roads and slopes explain why the same change covers different areas. Earlier claims stay on the map when a patrol moves on. Only overlap with an active HQ extends another patrol's reach. Light haze remains outside live sight. Construction range and spotting distance stay the same.
+
+In the native Red Salt scenario, the camera stayed paused at 07:02. East Gate showed four unseen blocks, then one enemy block with fog off, then four unseen blocks when fog returned. The public flag stayed visible throughout.
+
+The review also identified weaker links between aerial reconnaissance and artillery, and between automated transport and infantry movement. Those remain separate issues. These checks measure specific decisions. They do not measure how engaging a full match feels.
 
 ## What changed since the review
 
