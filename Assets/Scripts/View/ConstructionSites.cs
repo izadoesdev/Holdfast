@@ -16,7 +16,7 @@ namespace Siltline
 
             internal static Masonry CommandSurvey(Faction faction)
             {
-                var kit=new ConstructionKit { surveyTiles=new() };
+                var kit=new ConstructionKit { surveyTiles=new(32) };
                 kit.Cover(faction);
                 Faces(kit.indices,0,kit.points.Count);
                 // Use the same mirrored millimetres as baked shells. No scene or mesh readback.
@@ -39,6 +39,8 @@ namespace Siltline
                     });
                 return new Masonry { vertices=vertices,faces=kit.indices.ToArray(),impact=impact };
             }
+
+            Vector3? commandFlue;
 
             void Cover(Faction faction)
             {
@@ -63,12 +65,12 @@ namespace Siltline
                     for (int i=0;i<4;i++)
                         Block(76+i*4,Tile.Roof,x,3.78f,3.15f-i*2,6.06f,.16f,1.98f);
                     // Flashing where the authored stove flue passes through.
-                    var command=Resources.Load<GameObject>("Field/Models/Command");
-                    if (command && Flue(command.transform,0) is Transform pipe)
+                    if (!commandFlue.HasValue)
                     {
-                        var mouth=pipe.localPosition;
-                        Block(80,Tile.Steel,mouth.x,3.88f,mouth.z,.5f,.06f,.5f);
+                        var command=Resources.Load<GameObject>("Field/Models/Command");
+                        if (command && Flue(command.transform,0) is Transform pipe) commandFlue=pipe.localPosition;
                     }
+                    if (commandFlue is Vector3 mouth) Block(80,Tile.Steel,mouth.x,3.88f,mouth.z,.5f,.06f,.5f);
                     Bars(x,3.86f,-3.85f,6.06f,3.48f,90,Clad);
                     return;
                 }
@@ -123,8 +125,13 @@ namespace Siltline
             void Pennant(float x,float y,float z,float scale,int step,int off)
             {
                 Vector3 Fold(int i) => new(x+i*.23f*scale,y,z+.14f*scale*Mathf.Sin(i*1.1f));
+                var start=Fold(0);
                 for (int i=0;i<6;i++)
-                    Beam(step,i==1 ? Tile.Cream : Tile.Team,Fold(i),Fold(i+1),(.68f-.095f*i)*Mathf.Abs(scale),.035f,off);
+                {
+                    var end=Fold(i+1);
+                    Beam(step,i==1 ? Tile.Cream : Tile.Team,start,end,(.68f-.095f*i)*Mathf.Abs(scale),.035f,off);
+                    start=end;
+                }
             }
 
             // Art/works.py local metres after the FBX import mirrors X.
@@ -174,7 +181,7 @@ namespace Siltline
                     case "Bunker": Earthwork(); break;
                     case "MGNest": Rim(); break;
                     default:
-                        if (model.EndsWith("Sign")) Entrance(model);
+                        if (model.EndsWith("Sign",System.StringComparison.Ordinal)) Entrance(model);
                         else Grade(5,5);
                         break;
                 }
@@ -358,16 +365,18 @@ namespace Siltline
             void Rim()
             {
                 Block(3,Tile.Earth,0,-.05f,0,3.31f,.2f,3.31f);
+                var a=Point(0);
                 for (int i=0;i<=8;i++)
                 {
-                    var a=Point(i);
                     Block(9+i*4,Tile.Log,a.x,.45f,a.z,.074f,.9f,.074f,Frame);
                     if (i==8) break;
+                    var b=Point(i+1);
                     for (int j=0;j<4;j++)
                     {
                         var lift=Vector3.up*(.135f+.271f*j);
-                        Beam(44+i+j*14,Tile.Bag,a+lift,Point(i+1)+lift,.26f,.43f);
+                        Beam(44+i+j*14,Tile.Bag,a+lift,b+lift,.26f,.43f);
                     }
+                    a=b;
                 }
                 // Leave the entry open and fit the mount inside the rising
                 // parapet. Match the final nest's local +Z firing axis.

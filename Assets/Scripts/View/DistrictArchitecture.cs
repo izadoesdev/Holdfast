@@ -17,8 +17,20 @@ namespace Siltline
             Plaster, Clay, Timber, Decking, Fabric, Rug
         }
 
+        static readonly System.Type[] meshParts={typeof(MeshFilter),typeof(MeshRenderer)};
+        internal static MeshRenderer AttachMesh(Transform parent,Mesh mesh,Material paint,string name=null)
+        {
+            var part=new GameObject(name ?? mesh.name,meshParts);
+            part.transform.SetParent(parent,false);
+            part.GetComponent<MeshFilter>().sharedMesh=mesh;
+            var renderer=part.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial=paint;
+            return renderer;
+        }
+
         readonly Dictionary<(Mesh source,int variant),Mesh> districtMeshes=new();
-        Mesh roofFlight, gallery;
+        readonly CombineInstance[] roofParts=new CombineInstance[2];
+        Mesh roofFlight, gallery, ridge;
 
         // The FBX import mirrors model x. Keep collision in the original frame.
         static Rect RoofOpening
@@ -35,8 +47,10 @@ namespace Siltline
             foreach (var mesh in districtMeshes.Values) Object.Destroy(mesh);
             districtMeshes.Clear();
             windowSkies.Clear();
+            floorPaint.Clear();
             if (roofFlight) Object.Destroy(roofFlight);
             if (gallery) Object.Destroy(gallery);
+            if (ridge) Object.Destroy(ridge);
         }
 
         void DressDistrict(Building b)
@@ -49,7 +63,7 @@ namespace Siltline
                 if (!gallery) gallery=kit.Gallery(s.Floor);
                 b.Rooms=Attach(gallery,true);
             }
-            if (!s.CanAdapt || !b.Roof || (s.Variant==0 && !s.HasTerrace)) return;
+            if (!b.Roof || (s.Variant==0 && !s.HasTerrace)) return;
             if (!s.HasTerrace)
             {
                 // Keep the existing pitch, dormers and authored damaged roof.
@@ -61,13 +75,11 @@ namespace Siltline
                 if (s.Model=="Barn" && type==1 && b.Roof.name.Contains("_Style1_")) return;
                 if (!districtMeshes.TryGetValue((source,type),out var roof))
                 {
-                    var additions=kit.Ridge(s,type==1);
-                    roof=new Mesh { name=source.name+" "+additions.name };
-                    roof.CombineMeshes(new[] {
-                        new CombineInstance { mesh=source,transform=Matrix4x4.identity },
-                        new CombineInstance { mesh=additions,transform=filter.transform.worldToLocalMatrix*b.Body.localToWorldMatrix }
-                    });
-                    Object.Destroy(additions);
+                    ridge=kit.Ridge(s,type==1,ridge);
+                    roof=new Mesh { name=source.name+" "+ridge.name };
+                    roofParts[0]=new CombineInstance { mesh=source,transform=Matrix4x4.identity };
+                    roofParts[1]=new CombineInstance { mesh=ridge,transform=filter.transform.worldToLocalMatrix*b.Body.localToWorldMatrix };
+                    roof.CombineMeshes(roofParts);
                     districtMeshes.Add((source,type),roof);
                 }
                 filter.sharedMesh=roof;
@@ -101,11 +113,7 @@ namespace Siltline
 
             Renderer Attach(Mesh mesh,bool interior=false)
             {
-                var part=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
-                part.transform.SetParent(b.Body,false);
-                part.GetComponent<MeshFilter>().sharedMesh=mesh;
-                var renderer=part.GetComponent<MeshRenderer>();
-                renderer.sharedMaterial=b.Paint;
+                var renderer=AttachMesh(b.Body,mesh,b.Paint);
                 if (interior)
                 {
                     renderer.enabled=false;
@@ -117,32 +125,37 @@ namespace Siltline
 
         // The floorboards and exterior walls share a renderer. Only the low
         // inspection mesh can take the room probe without dimming the facade.
+        readonly Stack<MaterialPropertyBlock> floorPaint=new();
         struct CutFloor
         {
             Renderer shell;
             LightProbeUsage original;
             MaterialPropertyBlock paint;
+            Stack<MaterialPropertyBlock> pool;
 
-            public Renderer Bind(Renderer part)
+            public Renderer Bind(Renderer part,Stack<MaterialPropertyBlock> unused)
             {
                 if (shell || !part) return shell;
                 shell=part;
                 original=part.lightProbeUsage;
                 if (part.HasPropertyBlock())
                 {
-                    paint??=new MaterialPropertyBlock();
+                    pool=unused;
+                    paint=pool.Count==0 ? new MaterialPropertyBlock() : pool.Pop();
                     part.GetPropertyBlock(paint);
                 }
-                else paint?.Clear();
                 return shell;
             }
 
             public void Restore()
             {
-                if (!shell) return;
-                shell.lightProbeUsage=original;
-                shell.SetPropertyBlock(paint!=null && !paint.isEmpty ? paint : null);
-                shell=null;
+                if (shell)
+                {
+                    shell.lightProbeUsage=original;
+                    shell.SetPropertyBlock(paint!=null && !paint.isEmpty ? paint : null);
+                }
+                if (paint!=null) pool.Push(paint);
+                this=default;
             }
         }
 
@@ -183,12 +196,12 @@ namespace Siltline
             b.LightVersion=lightVersion;
             roomProbe[0]=RoomProbe(b,false,street);
             Fill(b.Rooms);
-            if (b.Lowered) Fill(b.LowerFloor.Bind(b.StandingLower));
+            if (b.Lowered) Fill(b.LowerFloor.Bind(b.StandingLower,floorPaint));
             if (!b.Data.TwoStorey || b.Cut>=.98f) return;
             roomProbe[0]=RoomProbe(b,true,street);
             Fill(b.Loft);
             Fill(b.RoofStairs);
-            if (b.Inspecting) Fill(b.UpperFloor.Bind(b.StandingUpper));
+            if (b.Inspecting) Fill(b.UpperFloor.Bind(b.StandingUpper,floorPaint));
 
             void Fill(Renderer part)
             {
@@ -212,7 +225,7 @@ namespace Siltline
         // so a hidden construction or a camera cut cannot change the light.
         sealed class WindowSky
         {
-            readonly List<(Building building,int stage)> neighbours=new();
+            readonly List<(Building building,int stage)> neighbours;
             readonly Vector3[] horizon;
 
             public WindowSky(List<Building> district,Building room)
@@ -221,8 +234,8 @@ namespace Siltline
                 street.Expand(32); // sixteen metres beyond each wall
                 foreach (var other in district)
                     if (other!=room && other.Data.CanAdapt && street.Intersects(other.RoomBounds))
-                        neighbours.Add((other,-1));
-                if (neighbours.Count>0) horizon=new Vector3[room.Data.Holders.Length];
+                        (neighbours??=new()).Add((other,-1));
+                if (neighbours!=null) horizon=new Vector3[room.Data.Holders.Length];
             }
 
             public (float cover,float beam) Exposure(int window,Vector2 facing,Vector3 ray)
@@ -244,6 +257,7 @@ namespace Siltline
 
             public bool Refresh(Battlefield map,Structure room)
             {
+                if (neighbours==null) return false;
                 bool changed=false;
                 for (int n=0;n<neighbours.Count;n++)
                 {
@@ -337,7 +351,7 @@ namespace Siltline
                 Finish.Cargo => new Color(.61f,.72f,.76f),
                 _ => new Color(1,.94f,.82f)
             };
-            var bounce=Color.Lerp(ground,sky,game.Map.Layout.Winter ? .5f : .08f);
+            var bounce=Color.Lerp(ground,sky,.08f);
             bounce*=Color.Lerp(wall,Color.white,access*.45f+.15f*s.Stage);
             light.AddAmbientLight(horizon*(.22f+.33f*access)+bounce*(.24f+.32f*access));
             light.AddDirectionalLight(Vector3.down,bounce,.36f*access);
@@ -357,12 +371,19 @@ namespace Siltline
             if (!districtMeshes.TryGetValue((source,0),out var room))
             {
                 var local=b.Body.worldToLocalMatrix*filter.transform.localToWorldMatrix;
-                var vertices=source.vertices;
-                var triangles=source.triangles;
+                var vertices=wallVertices;
+                var triangles=paneIndices;
+                source.GetVertices(vertices);
+                source.GetTriangles(triangles,0);
+                for (int part=1;part<source.subMeshCount;part++)
+                {
+                    source.GetTriangles(landingPart??=new(),part);
+                    triangles.AddRange(landingPart);
+                }
                 float floor=b.Data.Floor+Structure.Upstairs;
                 var well=RoofOpening;
                 int kept=0;
-                for (int i=0;i<triangles.Length;i+=3)
+                for (int i=0;i<triangles.Count;i+=3)
                 {
                     var p=local.MultiplyPoint3x4((vertices[triangles[i]]+vertices[triangles[i+1]]+vertices[triangles[i+2]])/3);
                     if (p.x>well.xMin-.01f && p.x<well.xMax+.01f && p.z>well.yMax-.01f &&
@@ -377,6 +398,7 @@ namespace Siltline
             }
             filter.sharedMesh=room;
         }
+        List<int> landingPart;
 
         // BreakOrigin may be inside or outside the shell. Resolve the closest
         // face once in Unity's mirrored building coordinates for both roof and spill.
@@ -405,11 +427,17 @@ namespace Siltline
             internal void Box(Finish tile,float x,float y,float z,float w,float h,float d,Quaternion? turn=null) =>
                 Solid((int)tile,6,5,new Vector3(x,y,z),new Vector3(w,h,d),turn??Quaternion.identity);
 
-            internal Mesh EndDistrict(string name)
+            internal Mesh EndDistrict(string name,Mesh reuse=null)
             {
-                var mesh=Part(name,false);
                 indices.Clear();
                 Faces(indices,0,points.Count);
+                if (reuse)
+                {
+                    reuse.name=name;
+                    UploadDistrict(reuse);
+                    return reuse;
+                }
+                var mesh=Part(name,false);
                 mesh.SetTriangles(indices,0);
                 return mesh;
             }
@@ -466,6 +494,11 @@ namespace Siltline
                     v.y+=map.Elevation(p.Ground())-world.m13;
                     points[i]=v;
                 }
+                UploadDistrict(mesh);
+            }
+
+            void UploadDistrict(Mesh mesh)
+            {
                 mesh.Clear();
                 mesh.SetVertices(points);
                 mesh.SetNormals(normals);
@@ -474,7 +507,7 @@ namespace Siltline
                 mesh.SetTriangles(indices,0);
             }
 
-            internal Mesh Ridge(Structure b,bool glazed)
+            internal Mesh Ridge(Structure b,bool glazed,Mesh reuse=null)
             {
                 StartDistrict();
                 bool shed=b.Model=="Hangar", barn=b.Model=="Barn";
@@ -483,7 +516,7 @@ namespace Siltline
                 {
                     for (int i=0;i<2;i++)
                         Stack(shed ? 1 : 1.55f+i*.79f,y-.77f,shed ? i*2.6f-1.3f : 1.09f,1.88f-i*.32f);
-                    return EndDistrict("Double stack");
+                    return EndDistrict("Double stack",reuse);
                 }
 
                 // A run of high lights with a shallow zinc gable, across the
@@ -505,7 +538,7 @@ namespace Siltline
                     Light(Finish.Steel,0,.06f,.61f*side,length+.04f,.063f,.148f);
                 }
                 Light(Finish.Trim,0,.84f,0,length+.34f,.088f,.15f);
-                return EndDistrict("Roof lantern");
+                return EndDistrict("Roof lantern",reuse);
             }
 
             void Stack(float x,float bottom,float z,float h)
