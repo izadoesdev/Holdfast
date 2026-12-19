@@ -470,6 +470,55 @@ namespace Siltline.Editor
             Require(!unit.Scouting && pilots.DroneTask==Patrol.Returning,"remote drone kept scouting on recall");
             Advance(360);
             Require(pilots.DroneTask==Patrol.Local && pilots.Position!=crewStart,"remote drone stranded its crew");
+
+            a=new Skirmish(flat,rules,17) { Viewer=-1 };
+            b=new Skirmish(flat,rules,17);
+            var mark=station+Vector2.right*75;
+            foreach (var game in new[]{a,b})
+            {
+                game.StageCheck(-1,Role.Hauler,mark+Vector2.up*16);
+                game.StageCheck(-1,Role.Drone,station).HoldFire=true;
+                game.StageCheck(1,Role.Ambulance,mark-Vector2.up*18);
+                game.StageCheck(1,Role.Tank,mark).HoldFire=true;
+            }
+            Advance(80);
+            pilots=a.Sections(-1)[^1];
+            unit=a.OwnGroups[pilots.Id];
+            var tracked=a.Sections(1)[^1].Leader;
+            var dive=new BattleOrder(Request.DroneStrike,unit,tracked.Key){Side=-1,Ticket=unit.DroneLaunch};
+            Require(a.DiveError(unit,tracked.Key,out bool warned)==null && warned,"nearby truck did not warn on dive");
+            var rejected=dive;
+            rejected.Value=pilots.Leader.Key;
+            Send(rejected,false);
+            rejected.Value=a.Sections(1)[^2].Leader.Key;
+            Send(rejected,false);
+            a.Rival.Supplies=b.Rival.Supplies=Skirmish.DivePrice-1;
+            Send(dive,false);
+            Require(unit.Scouting && a.Rival.Supplies==Skirmish.DivePrice-1,"rejected dive consumed drone or supplies");
+            a.Rival.Supplies=b.Rival.Supplies=2*Skirmish.DivePrice;
+            Send(dive);
+            Send(dive,false);
+            Advance(10);
+            Require(unit.FlightState==DroneState.Diving && !unit.Scouting && tracked.Injuries==0 &&
+                a.Rival.Supplies==Skirmish.DivePrice && a.Shells.Count==0,"dive charged twice, kept surveying or hit early");
+            foreach (var game in new[]{a,b}) game.Sections(1)[^1].Leader.Position+=Vector2.right*6;
+            for (int i=0;i<200 && unit.FlightState==DroneState.Diving;i++) Advance(1);
+            Require(unit.FlightState==DroneState.Refitting && !a.DronePose(unit,1,out _) &&
+                tracked.Injuries==7 && tracked.Mobile && a.Shells.Count==1 && a.Shells[0].Source==Role.Drone &&
+                a.Shells[0].Burst && !a.Shells[0].Hellfire,"dive missed moved tank, doubled splash or failed to expend drone");
+            Advance(Skirmish.DroneRefit-1);
+            Require(!a.DronePose(unit,1,out _) && !unit.Scouting,"replacement arrived early");
+            Advance(80);
+            Require(unit.Scouting && unit.DroneLaunch!=dive.Ticket,"replacement never launched");
+            Send(dive,false);
+            dive.Ticket=unit.DroneLaunch;
+            Send(dive);
+            Advance(4);
+            var lastSeen=pilots.PatrolCenter;
+            foreach (var game in new[]{a,b}) game.Sections(1)[^1].Leader.Position=station+Vector2.right*260;
+            Advance(180);
+            Require(pilots.DronePoint==lastSeen && tracked.Injuries==7 &&
+                unit.FlightState==DroneState.Refitting,"lost contact guided the drone beyond its sight");
             return $"Hellfire disabled {disabled}/{squad.Length} exposed troops, destroyed only the struck tank";
         }
 

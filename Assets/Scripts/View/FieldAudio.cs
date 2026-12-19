@@ -961,7 +961,7 @@ namespace Siltline
             heard.Add(sound);
             if (hit && !round.Smoke && Profile.Battery(source))
                 Pressure(sound,source==Role.Sokol ? .43f : .37f);
-            if (hit && round.Flight==0 && round.Burst && round.Side==game.Viewer && rig.AirCenter.HasValue)
+            if (hit && round.Hellfire && round.Burst && round.Side==game.Viewer && rig.AirCenter.HasValue)
             {
                 // Let the low body and falling grit arrive behind the crack.
                 // Use the same bus, attenuation, clock and limiter as the field.

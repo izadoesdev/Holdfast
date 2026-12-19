@@ -2192,7 +2192,7 @@ namespace Siltline
 
         static float ShellSize(in Shot shot) => shot.Charge?.Scale ?? (shot.Weapon==Weapon.Cannon ? .7f : .5f);
         // Scale the plume and its light together, leaving the pressure radius alone.
-        internal static float ShellSize(in Shell shell) => shell.Charge.Scale*(shell.Flight==0 ? 1.6f : shell.Source switch
+        internal static float ShellSize(in Shell shell) => shell.Charge.Scale*(shell.Hellfire ? 1.6f : shell.Source switch
         {
             Role.Badger=>1.3f, Role.Sokol=>1.5f, Role.Branik or Role.Katyusha=>1.55f, _=>1
         });

@@ -948,6 +948,12 @@ namespace Siltline
                 foreach (var s in Teams(f.Side))
                 {
                     Mix(s.Stats.OrderId); Mix(s.Reserve); Real(s.Spacing); Mix(s.NextAreaEvent);
+                    if (s.Role==Role.Drone)
+                    {
+                        var hash=LanHash.Start;
+                        hash.Drone(s,Desk(f.Side).Units[s.Id]);
+                        Mix(unchecked((int)hash.Value));
+                    }
                     Mix(s.ActingLeader?.Key ?? -1); Mix(s.HandoverTicks);
                     if (s.Replacement.Base!=null)
                     {

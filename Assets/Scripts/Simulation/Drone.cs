@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum DroneState { Grounded, Launching, Scouting, Recalling }
+    internal enum DroneState { Grounded, Launching, Scouting, Recalling, Diving, Refitting }
     internal enum Patrol { Local, Orbit, Hover, Returning }
 
     internal sealed partial class Section
@@ -15,6 +15,7 @@ namespace Siltline
         internal Vector2 DronePoint, PreviousDronePoint;
         internal Patrol DroneTask;
         internal Vector2 PatrolCenter;
+        internal int DroneTarget=-1, DroneUntil;
         internal bool CanScout(int tick)
         {
             if (Isolated || Safe || Wiped || Garrison!=null || !Leader.Mobile)
@@ -34,6 +35,7 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         internal System.Collections.Generic.List<Section> Drones => Picture(Viewer).Drones;
+        internal const int DivePrice=75, DroneRefit=60*Production.TicksPerSecond;
         static readonly float MaxDroneLean=Mathf.Tan(DroneMaxTilt*Mathf.Deg2Rad);
         internal static float DroneRotorSpeed(float flight) =>
             Mathf.SmoothStep(0,DroneRotorHz,flight*DroneTransferSeconds/DroneSpoolSeconds);
@@ -50,10 +52,12 @@ namespace Siltline
         internal Vector2 PatrolPoint(Section s,float ahead=0) => s.DroneTask==Patrol.Hover ? s.PatrolCenter :
             DroneLoop(s.DroneTask==Patrol.Orbit ? s.PatrolCenter : s.Position,Seconds*DroneOrbitRate+s.Id*2.4f+ahead);
 
+        bool CanPilot(Group g) => g?.Role==Role.Drone && Orderable(g) && g.Scouting && g.Boarding==null &&
+            !Team(g).AwaitingOrder(g) && Team(g).CanScout(Ticks);
+
         internal string PatrolError(Group g,Vector2 at)
         {
-            if (g?.Role!=Role.Drone || !Orderable(g) || !g.Scouting || g.Boarding!=null ||
-                Team(g).AwaitingOrder(g) || !Team(g).CanScout(Ticks)) return "Wait for the drone to launch";
+            if (!CanPilot(g)) return "Wait for the drone to launch";
             if (!Map.Size.Inside(at)) return "Outside district";
             return DistanceSquared(Team(g).Position,at)>DroneLink*DroneLink ? "Beyond control range" : null;
         }
@@ -74,9 +78,71 @@ namespace Siltline
             return (uint)index<(uint)people.Count && DroneSees(s,people[index]);
         }
 
+        internal string DiveError(Group g,int key,out bool danger)
+        {
+            danger=false;
+            if (!CanPilot(g)) return "Wait for the drone to launch";
+            var s=Team(g);
+            int i=PersonIndex(key);
+            if (i<0 || !DroneSees(s,people[i])) return "Pick an enemy in drone view";
+            var p=people[i];
+            if (ProtectedYard(s.Company,p.Position)) return YardNotice;
+            if (p.Team.Role is Role.Medic or Role.Ambulance) return "Medical unit";
+            danger=Near(p.Position,s.Side,BlastCharge.Rocket.PressureRadius);
+            return OrderCheck.Cost(s.Company,DivePrice).Error;
+        }
+
+        internal string OrderDive(Group g,int key)
+        {
+            if (DiveError(g,key,out _) is string error) return error;
+            var s=Team(g);
+            s.Company.Supplies-=DivePrice;
+            s.DroneTarget=key;
+            s.PatrolCenter=people[PersonIndex(key)].Position;
+            s.DroneUntil=Ticks+12*Production.TicksPerSecond;
+            g.FlightState=DroneState.Diving;
+            return null;
+        }
+
+        // Resolve after movement alongside other overhead bursts, with current hulls and cover.
+        void Dive(Section s)
+        {
+            var g=Desk(s.Side).Units[s.Id];
+            if (g.FlightState!=DroneState.Diving) return;
+            int i=PersonIndex(s.DroneTarget);
+            // Losing the feed freezes the aim point. Never reacquire a runner behind cover.
+            if (i>=0 && Ticks<s.DroneUntil && s.CanScout(Ticks) && InDroneView(s.DronePoint,people[i]) &&
+                ClearDroneView(s.DronePoint,people[i],DroneAltitude(s.Flight)) && !ProtectedYard(s.Company,people[i].Position))
+                s.PatrolCenter=people[i].Position;
+            else s.DroneTarget=-1;
+
+            var velocity=(s.DronePoint-s.PreviousDronePoint)/Step;
+            s.PreviousDronePoint=s.DronePoint;
+            s.PreviousFlight=s.Flight;
+            s.DronePoint=Vector2.MoveTowards(s.DronePoint,s.PatrolCenter,DroneNormalSpeed*Step);
+            const float descent=1.5f;
+            float remaining=Vector2.Distance(s.DronePoint,s.PatrolCenter);
+            s.Flight=Mathf.MoveTowards(s.Flight,Mathf.Clamp01(remaining/(DroneNormalSpeed*descent)),Step/descent);
+            DroneAttitude(s,velocity);
+            if (s.Flight>0 || remaining>0) return;
+
+            s.PreviousFlight=0;
+            s.DroneTask=Patrol.Local;
+            s.DroneTarget=-1;
+            s.DroneUntil=Ticks+DroneRefit;
+            g.FlightState=DroneState.Refitting;
+            AirBurst(s.Company,s.DronePoint,Role.Drone);
+        }
+
         void StepDrone(Section s,Radio radio)
         {
             var record=Desk(s.Side).Units[s.Id];
+            if (record.FlightState==DroneState.Diving) return;
+            if (record.FlightState==DroneState.Refitting)
+            {
+                if (Ticks<s.DroneUntil) return;
+                record.FlightState=DroneState.Grounded;
+            }
             bool idle=record.Boarding==null && !s.AwaitingOrder(record) && s.CanScout(Ticks);
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             var previousVelocity=s.Flight==0 ? Vector2.zero : (s.DronePoint-s.PreviousDronePoint)/Step;
@@ -106,6 +172,7 @@ namespace Siltline
             record.FlightState=!idle ? (s.Flight>0 ? DroneState.Recalling : DroneState.Grounded) :
                 s.Flight<1 ? DroneState.Launching : DroneState.Scouting;
             if (!record.Scouting) return;
+            if (!wasScouting) record.DroneLaunch=Ticks;
             // Check on arrival, then spread recurring work across the second.
             if (wasScouting && (Ticks+s.Id)%Production.TicksPerSecond!=0) return;
             Sweep(s,radio);
@@ -167,8 +234,10 @@ namespace Siltline
             p.Mobile && !p.Team.Isolated && (!p.Inside || p.AtPost && p.Building.IsRoof(p.Post)) &&
             DistanceSquared(eye,p.Position)<=DroneRadius*DroneRadius;
 
-        bool ClearDroneView(Vector2 eye,Person p) =>
-            Map.ClearSight(eye,DroneHeight,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
+        bool ClearDroneView(Vector2 eye,Person p,float altitude=DroneHeight) =>
+            Map.ClearSight(eye,altitude,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
+
+        static float DroneAltitude(float flight) => Mathf.SmoothStep(DroneReleaseHeight,DroneHeight,flight);
 
         bool DroneSeesPoint(Vector2 eye,Vector2 at,float height) =>
             DistanceSquared(eye,at)<=DroneRadius*DroneRadius &&
@@ -183,7 +252,7 @@ namespace Siltline
             if (flight<=0) return false;
             var at=Vector2.Lerp(s.PreviousDronePoint,s.DronePoint,fraction);
             // Clear the operator, then climb at up to 6 m/s over the normal three seconds.
-            point=at.World(Map.Elevation(at)+Mathf.SmoothStep(DroneReleaseHeight,DroneHeight,flight));
+            point=at.World(Map.Elevation(at)+DroneAltitude(flight));
             return true;
         }
     }

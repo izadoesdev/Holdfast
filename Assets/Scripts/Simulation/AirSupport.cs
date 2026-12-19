@@ -183,14 +183,17 @@ namespace Siltline
             }
             if (Ticks<air.Impact) return;
             air.Strike=AirStrike.Complete;
-            var at=p.Position;
+            AirBurst(f,p.Position);
+            Desk(f.Side).LogAt(Ticks,"Reaper Drone / Strike complete",position:p.Position);
+        }
+
+        // Only publish the impact. The flight path and target stay private.
+        void AirBurst(Force f,Vector2 at,Role source=Role.Mortar)
+        {
             var landing=at.World(Map.Elevation(at));
-            // Record only the burst. No launch, warning, or trajectory is
-            // published during the cancellable delay.
-            var round=new Shell(landing,landing,f.Side,Ticks,0,false,true,false,++nextAudioId);
+            var round=new Shell(landing,landing,f.Side,Ticks,0,false,true,false,++nextAudioId,source:source);
             foreach (var (_,picture) in pictures) picture.Shells.Add(round);
             ResolveBurst(shells.Count-1);
-            Desk(f.Side).LogAt(Ticks,"Reaper Drone / Strike complete",position:at);
         }
     }
 }

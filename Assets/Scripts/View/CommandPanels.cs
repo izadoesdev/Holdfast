@@ -1715,11 +1715,23 @@ namespace Siltline
             if (g.Role==Role.Drone && g.Scouting)
             {
                 if (ShortCard) Paint(r,glass);
-                var patrol=new Rect(r.xMax-118,r.y+5,112,r.height-10);
+                var strike=new Rect(r.xMax-100,r.y+5,94,r.height-10);
+                var patrol=new Rect(strike.x-96,strike.y,92,strike.height);
                 var find=new Rect(patrol.x-48,patrol.y,44,patrol.height);
+                bool aiming=play.Mode==Tool.DroneStrike;
+                bool overStrike=Hitbox(strike,Action.DroneStrike,aiming ? "Cancel dive   Esc" :
+                    Phrase("One-way explosive dive  /  Replacement in {0}s",Skirmish.DroneRefit/Production.TicksPerSecond));
+                Paint(strike,overStrike ? white : aiming ? ice : Game.Supplies<Skirmish.DivePrice ? quiet : amber);
+                if (aiming) Text("Cancel",strike.center.x,strike.center.y,16,ink,Type.Heavy,Align.Center);
+                else
+                {
+                    Text("Dive",strike.x+8,strike.center.y,16,ink,Type.Heavy);
+                    Icon(11,strike.x+45,strike.center.y-9,18,ink);
+                    Text(Number(Skirmish.DivePrice),strike.xMax-8,strike.center.y,15,ink,Type.Heavy,Align.Right);
+                }
                 bool picking=play.Mode==Tool.Patrol;
                 bool point=Hitbox(patrol,Action.Patrol,"Set patrol   U  /  Click to orbit  /  Shift-click to hover");
-                Paint(patrol,point ? white : picking ? ice : amber);
+                Paint(patrol,point ? white : picking ? ice : paper);
                 Text(picking ? "Cancel" : "Set patrol",patrol.center.x,patrol.center.y,16,ink,Type.Heavy,Align.Center);
                 ToolIcon(find,Insignia(g),Action.FindDrone,Join("Find drone   /   ",DroneReach));
                 var readout=Rect.MinMaxRect(r.x+8,r.y,find.x-6,r.yMax);
@@ -1727,7 +1739,7 @@ namespace Siltline
                     locate ? "Find last report" : "Open patrol map");
                 string task=team.DroneTask==Patrol.Hover ? "Hover" : "Orbit";
                 if (team.DroneTask!=Patrol.Local && (team.DronePoint-Game.PatrolPoint(team)).sqrMagnitude>1) task="En route";
-                state=Join(task,"  /  ",DroneReach,Phrase("  /  {0} in view",droneContacts.Count));
+                state=Join(task,readout.width>230 ? Join("  /  ",DroneReach) : null,Phrase("  /  {0} in view",droneContacts.Count));
                 detail=report is Sighting last ? ReportDetail(last) : "Awaiting contact";
                 Text(state,readout.x,r.y+13,15,ice,Type.Heavy,max:readout.width);
                 Text(detail,readout.x,r.y+31,14,jump ? amber : paper,max:readout.width);
@@ -1739,13 +1751,17 @@ namespace Siltline
                 {
                     DroneState.Launching => "Drone launching",
                     DroneState.Recalling => "Drone returning to team",
+                    DroneState.Diving => team.DroneTarget<0 ? "Diving on last sighting" : "Diving on target",
+                    DroneState.Refitting => Phrase("New drone in {0}s",SecondsUntil(team.DroneUntil)),
                     _ when g.Garrison>=0 || g.Posted => "Grounded  /  Move the team into the open",
                     _ when g.Busy => "Grounded  /  Team working",
                     _ when !team.Leader.Mobile => "Grounded  /  Operator unavailable",
                     _ => "Grounded  /  Waiting for the team to stop"
                 };
-                state=Join(state,"  /  ",DroneReach);
-                detail=report is Sighting seen ? ReportDetail(seen) : "Patrols when stationary outdoors.";
+                if (g.FlightState is not (DroneState.Diving or DroneState.Refitting)) state=Join(state,"  /  ",DroneReach);
+                detail=g.FlightState==DroneState.Diving ? GridName(team.PatrolCenter) :
+                    g.FlightState==DroneState.Refitting ? "Launches when stopped outdoors." :
+                    report is Sighting seen ? ReportDetail(seen) : "Patrols when stationary outdoors.";
                 bool airborne=Game.DronePose(g,1,out _);
                 bool stop=!airborne && g.EnRoute && !g.Busy && !g.Posted;
                 label=airborne ? "Find drone" : stop ? "Stop here" : "Find team";

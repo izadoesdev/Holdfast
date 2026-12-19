@@ -280,7 +280,7 @@ namespace Siltline
                 for (int i=shells.Count-1;i>=0;i--)
                 {
                     var s=shells[i];
-                    if (s.Flight!=0 || s.Side!=Game.Viewer || s.Tick!=air.Impact || !s.Burst) continue;
+                    if (!s.Hellfire || s.Side!=Game.Viewer || s.Tick!=air.Impact || !s.Burst) continue;
                     var local=Quaternion.Inverse(rotation)*(s.Landing-center.World(Game.Map.Elevation(center)));
                     float edge=Mathf.Max(Mathf.Abs(local.x)/Rig.Lens.aspect,Mathf.Abs(local.y))/AirSpan;
                     float weight=Mathf.InverseLerp(.5f,.26f,edge)*(.53f+.47f*AirZoomFraction);
@@ -309,7 +309,7 @@ namespace Siltline
                     var shell=shells[i];
                     float age=(tick-shell.Explosion)*Skirmish.Step;
                     if (shell.Smoke || !shell.Burst || age<0 || age>=4 || !game.AirSeesPoint(shell.Landing+Vector3.up)) continue;
-                    bool own=shell.Flight==0 && shell.Side==game.Viewer && shell.Tick==air.Impact;
+                    bool own=shell.Hellfire && shell.Side==game.Viewer && shell.Tick==air.Impact;
                     var center=shell.Landing+Vector3.up*.38f;
                     if (own && age<FlashLife)
                     {

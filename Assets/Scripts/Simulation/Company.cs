@@ -167,7 +167,7 @@ namespace Siltline
             new Profile("Specialists", "", Travel.Foot,4,105,3.05f),
             // A 60 mm mortar and about twenty rounds between three: slower than riflemen.
             new Profile("Mortars", $"Halts to fire on enemies reported {Skirmish.MortarMinimum:0} to {Skirmish.MortarMaximum:0} m off. Alt/Option + right-click: fire mission.", Travel.Foot,3,270,2.3f),
-            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius while idle. Recalls the drone to move.", Travel.Foot,2,180,2.8f),
+            new Profile("Drones", $"Scouts a {VehicleLibrary.DroneRadius:0} m radius. Can dive on enemies.", Travel.Foot,2,180,2.8f),
             new Profile("Badger M81","Tracked mortar. Fire four bombs or lay smoke.",Travel.Wheel,1,425,crew:4),
             new Profile("Sokol 122","Truck howitzer. Fires three shells at one position.",Travel.Wheel,1,545,crew:5),
             new Profile("Branik Four","Rocket flatbed. Fires two pairs across a road.",Travel.Wheel,1,490,crew:3),
@@ -687,6 +687,7 @@ namespace Siltline
             Mathf.Max(0,Profile.Durability(Role)-people[0].Injuries);
         internal bool Damaged => !Stats.Human && Ready && people[0].Injuries>0;
         internal DroneState FlightState;
+        internal int DroneLaunch;
         internal bool Scouting => FlightState==DroneState.Scouting;
         internal bool OnMission { get; set; }
         internal Vector2 MissionTarget, MissionAim;
@@ -820,6 +821,8 @@ namespace Siltline
             if (Contact) return "In contact";
             if (FlightState==DroneState.Launching) return "Launching";
             if (FlightState==DroneState.Recalling) return "Recalling";
+            if (FlightState==DroneState.Diving) return "Diving";
+            if (FlightState==DroneState.Refitting) return "Replacing drone";
             if (FlightState==DroneState.Scouting) return Holding ? "Holding / Scouting" : "Scouting";
             if (Holding) return "Holding";
             detail=ActivityDetail.Idle;

@@ -73,6 +73,28 @@ namespace Siltline
             }
         }
 
+        // Prefer the body under the cursor at close zoom. At a distance the
+        // same live rings are selectable on the field and both map sizes.
+        internal int DiveTarget(out Vector2 aim)
+        {
+            var cursor=ToHud(play.Pointer);
+            bool map=chart.Contains(cursor);
+            int? body=map ? null : EnemyUnderPointer(out _)?.Key;
+            float radius=map ? ExpandedMap ? 15 : 9 : 25;
+            float best=radius*radius;
+            int key=-1;
+            aim=default;
+            foreach (var contact in droneContacts)
+            {
+                float d=(SupportScreen(contact.position,map)-cursor).sqrMagnitude;
+                if (body.HasValue ? body!=contact.key : d>best) continue;
+                key=contact.key;
+                aim=contact.position;
+                best=d;
+            }
+            return key;
+        }
+
         Vector2 SupportScreen(Vector2 point,bool map)
         {
             if (map) return MapPoint(point);
@@ -187,9 +209,11 @@ namespace Siltline
             string title=indirect ? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",MissionReach(g.Stats)) :
                 drone ? Join("Drone  /  ",DroneReach,g.Scouting ? Phrase("  /  {0} in view",droneContacts.Count) : null) :
                 issue ?? Join(g.Stats.NameFor(Game.Own.Faction),"  /  ",Metres(team.People[0].Range));
-            string first=indirect ? "Red dashes   Too close" : !drone ? "Dashed ring   Range" :
+            bool diving=play.Mode==Tool.DroneStrike || g.FlightState==DroneState.Diving;
+            string first=diving ? "One-way dive" : indirect ? "Red dashes   Too close" : !drone ? "Dashed ring   Range" :
                 g.Scouting ? "White dashes   Patrol" : Activity(g);
-            string second=indirect ? Game.MissionPoint(g)==null && CoversDistrict(g) ? DistrictReach : "Gold line   Target" :
+            string second=diving ? g.Scouting ? "Click a marked enemy" : "Gold line   Target" :
+                indirect ? Game.MissionPoint(g)==null && CoversDistrict(g) ? DistrictReach : "Gold line   Target" :
                 drone ? "Small rings   In view" : "White ring   Last report";
             float step=Mathf.Min(23,slot.height/4);
             void Line(string text,float row,Color32 tint) =>
@@ -207,13 +231,16 @@ namespace Siltline
             var air=ground;
             if (!map) Project(aircraft,out air);
             bool picking=play.Mode==Tool.Patrol;
+            bool aiming=play.Mode==Tool.DroneStrike;
+            bool diving=g.FlightState==DroneState.Diving;
             bool preview=picking && (!play.OverHud || chart.Contains(mouse));
             if (picking) SupportRing(bounds,map,team.Position,VehicleLibrary.DroneLink,amber,true);
             var center=preview ? play.MissionPoint : team.DroneTask==Patrol.Local ? team.Position : team.PatrolCenter;
             var tint=preview && Game.PatrolError(g,center)!=null ? accent : preview ? ice : white;
             bool hover=preview ? play.ShiftHeld : team.DroneTask==Patrol.Hover;
-            if (g.Scouting && (preview || team.DroneTask!=Patrol.Local))
+            if (diving || !aiming && g.Scouting && (preview || team.DroneTask!=Patrol.Local))
             {
+                if (diving) { center=team.PatrolCenter; tint=amber; }
                 var mark=SupportScreen(center,map);
                 if (bounds.Contains(mark))
                 {
@@ -227,7 +254,7 @@ namespace Siltline
                 var arc=SupportRing(bounds,map,aircraft.Ground(),VehicleLibrary.DroneRadius,ice);
                 RangeCaption(bounds,map,arc,"View ",droneView,droneView,ice);
             }
-            if (!hover && g.FlightState!=DroneState.Recalling)
+            if (!hover && !aiming && !diving && g.FlightState!=DroneState.Recalling)
             {
                 Vector2 ProjectLoop(int step) => SupportScreen(Game.DroneLoop(center,step*Mathf.PI/24),map);
                 var from=ProjectLoop(0);
@@ -248,7 +275,7 @@ namespace Siltline
                 if (!bounds.Contains(p)) continue;
                 float size=map ? ExpandedMap ? 24 : 14 : 45;
                 Dot(p,size+3,ink,true);
-                Dot(p,size,ice,true);
+                Dot(p,size,aiming ? amber : ice,true);
             }
             if (bounds.Contains(air))
             {
@@ -467,7 +494,8 @@ namespace Siltline
                 RangeCaption(bounds,map,arc,"Range ",distance,distance,ice);
             }
 
-            if (team.ForcedTarget.HasValue || play.Mode==Tool.ForceTarget) return;
+            if (team.ForcedTarget.HasValue || play.Mode is Tool.ForceTarget or Tool.DroneStrike ||
+                g.FlightState==DroneState.Diving) return;
             var report=SupportReport(g);
             var fire=Game.MissionDisplay(g);
             if ((mission ? fire.point : report?.Position) is not Vector2 location) return;

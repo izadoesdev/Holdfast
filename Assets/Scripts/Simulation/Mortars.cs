@@ -17,8 +17,8 @@ namespace Siltline
         // An adjusting round is fired alone and watched; fire for effect follows.
         public readonly bool Adjusting;
         public int Explosion => Tick+Flight;
-        // The Reaper publishes its shell only at impact, after tracking the contact.
-        internal BlastCharge Charge => Flight==0 ? BlastCharge.Hellfire :
+        internal bool Hellfire => Flight==0 && Source!=Role.Drone;
+        internal BlastCharge Charge => Hellfire ? BlastCharge.Hellfire : Source==Role.Drone ? BlastCharge.Rocket :
             Source==Role.Sokol ? BlastCharge.Howitzer : Profile.RocketBattery(Source) ? BlastCharge.Rocket : BlastCharge.Mortar;
 
         internal Shell(Vector3 muzzle,Vector3 landing,int side,int tick,int flight,bool launch,bool burst,bool adjusting,int audioId=0,
@@ -340,6 +340,7 @@ namespace Siltline
                 foreach (var s in Teams(f.Side))
                     if (s.Role==Role.Mortar) Mortar(s,ref reportsReady);
                     else if (Profile.Battery(s.Role)) Battery(s,ref reportsReady);
+                    else if (s.Role==Role.Drone) Dive(s);
             }
         }
 
@@ -354,7 +355,7 @@ namespace Siltline
                 // disclose a hidden chassis or resurrect a roof lost in flight.
                 var point=landing;
                 if (hull!=null && hull.Team.Side!=side && !Visible(hull,side,record:false) &&
-                    !(round.Flight==0 && round.Side==side && AirSees(Of(side),hull)))
+                    !(round.Hellfire && round.Side==side && AirSees(Of(side),hull)))
                     point=ShellLanding(at,out _,launch:true);
                 bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side);
                 picture.Shells[index]=picture.Shells[index].Seen(spotted,point,!spotted && Near(at,side,MortarHearing));
@@ -366,9 +367,9 @@ namespace Siltline
             }
             // Only the hull actually struck takes the penetrating hit. The wreck
             // can still shield nearby troops from the blast.
-            if (round.Charge==BlastCharge.Hellfire && hull!=null)
-                hull.Wound(false,Ticks,Profile.Durability(hull.Team.Role));
-            Burst(landing,building,round.Charge);
+            if (round.Flight==0 && hull!=null)
+                hull.Wound(false,Ticks,round.Hellfire ? Profile.Durability(hull.Team.Role) : 7);
+            Burst(landing,building,round.Charge,round.Source==Role.Drone ? hull : null);
         }
 
         void ShiftInbound(int removed)
@@ -906,13 +907,13 @@ namespace Siltline
             return landing;
         }
 
-        void Burst(Vector3 landing,Structure building,BlastCharge charge)
+        void Burst(Vector3 landing,Structure building,BlastCharge charge,Person struck=null)
         {
             var at=landing.Ground();
             if (building!=null) Damage(building,charge==BlastCharge.Hellfire ? .24f :
                 charge==BlastCharge.Howitzer ? .20f : charge==BlastCharge.Rocket ? .05f : .14f,at);
             else DamageFreight(at);
-            Explode(charge,landing,building);
+            Explode(charge,landing,building,struck);
         }
     }
 }

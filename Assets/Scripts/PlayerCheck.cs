@@ -2261,6 +2261,64 @@ namespace Siltline
                     hud.HasPanelControl(Action.SupplyGroup,tankCard.Id) ? null : "No reported rounds or tank service control");
                 Save(lens,target,"ArmorLoad");
                 yield return CompactSupport(hud,lens,target,Action.ToggleUnit,"ArmorCompact");
+                if (!field.Paused) field.Act(Action.Pause);
+                foreach (var role in new[]{Role.Hauler,Role.Line})
+                {
+                    bool truck=role==Role.Hauler;
+                    var axis=field.Rig.Right;
+                    var site=game.OpenField(axis,q=>q.x>300 && q.x<520 && q.y<380 &&
+                        game.Map.ClearPlot(q-axis*32,6) && game.Map.ClearView(q-axis*32,2,q,2) &&
+                        game.People.All(p=>(q-p.Position).sqrMagnitude>90*90),district:true);
+                    var operators=game.StageCheck(1,Role.Drone,site-axis*32);
+                    operators.HoldFire=true;
+                    var pilots=game.Groups[operators.Id];
+                    for (int i=0;i<120 && !pilots.Scouting;i++) game.Tick();
+                    Require(game.SetPatrol(pilots,operators.Position,true));
+                    for (int i=0;i<80 && operators.DronePoint!=operators.PatrolCenter;i++) game.Tick();
+                    var victim=game.StageCheck(-1,role,site);
+                    victim.HoldFire=true;
+                    if (truck) game.StageCheck(1,Role.Hauler,site+axis*16);
+                    for (int i=0;i<5;i++) game.Tick();
+                    field.Act(Action.Group,operators.Id);
+                    field.Rig.Frame(site-axis*6,55);
+                    game.Own.Supplies=Skirmish.DivePrice;
+                    for (int i=0;i<6;i++) yield return null;
+                    if (truck) yield return CompactSupport(hud,lens,target,Action.DroneStrike,"DroneDiveCompact");
+                    var start=operators.Position;
+                    int order=pilots.Issued;
+                    yield return Click(mouse,hud.ControlCenter(Action.DroneStrike));
+                    yield return Click(mouse,OnChart(game.Map.Size.Center));
+                    Require(field.Mode==Tool.DroneStrike && pilots.Scouting && game.Own.Supplies==Skirmish.DivePrice ?
+                        null : "Empty map tap spent the drone or ended targeting");
+                    yield return PressKey(UnityEngine.InputSystem.Key.Escape);
+                    Require(field.Mode==Tool.Select && pilots.Scouting ? null : "Could not cancel dive");
+                    yield return Click(mouse,hud.ControlCenter(Action.DroneStrike));
+                    if (truck) yield return PressKey(UnityEngine.InputSystem.Key.M);
+                    var pick=truck ? OnChart(victim.Leader.Position) : Ground(victim.Leader.Position);
+                    Point(mouse,pick);
+                    yield return null;
+                    int chosen=hud.DiveTarget(out _);
+                    Require(victim.People.Any(p=>p.Key==chosen) && game.DiveError(pilots,chosen,out bool near)==null &&
+                        near==truck ? null : $"Dive failed to pick {role} or show proximity warning, picked {chosen}");
+                    Save(lens,target,truck ? "DroneDiveMap" : "DroneDiveTarget");
+                    yield return Click(mouse,pick);
+                    Require(operators.DroneTarget==chosen && pilots.FlightState==DroneState.Diving &&
+                        pilots.Issued==order && game.Own.Supplies==0 ? null : "Dive did not commit to selected contact");
+                    if (hud.ExpandedMap) field.Act(Action.Chart);
+                    Point(mouse,lens.pixelRect.center+Vector2.right*240);
+                    for (int i=0;i<100 && pilots.FlightState==DroneState.Diving;i++)
+                    {
+                        game.Tick();
+                        yield return null;
+                        if (i==24 && truck) Save(lens,target,"DroneDive");
+                    }
+                    Require(pilots.FlightState==DroneState.Refitting && operators.Position==start &&
+                        !game.DronePose(pilots,1,out _) && victim.People.Any(p=>p.Key==chosen && p.Injuries>0) ?
+                        null : $"Drone failed to hit {role} or moved its crew");
+                    game.Tick();
+                    yield return null;
+                    Save(lens,target,truck ? "DroneDiveImpact" : "DroneDiveInfantry");
+                }
                 yield return AirReview(field,hud,lens,target,mouse);
             }
 

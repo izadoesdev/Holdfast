@@ -2209,7 +2209,20 @@ namespace Siltline
                 bool hit=onMap || !ExpandedMap && !play.OverHud;
                 var tint=amber;
                 string reach="Pick on the field or map  /  Esc cancels";
-                if (play.Mode==Tool.Patrol && hit)
+                if (play.Mode==Tool.DroneStrike && hit)
+                {
+                    int key=DiveTarget(out var aim);
+                    var error=Game.DiveError(play.First,key,out bool danger);
+                    tint=error!=null || danger ? accent : amber;
+                    reach=error ?? (danger ? "Friendlies nearby  /  Click to dive" : "Click to dive  /  Drone will be lost");
+                    if (key>=0)
+                    {
+                        TargetMark(SupportScreen(aim,onMap),tint,onMap && !ExpandedMap ? 12 : 30);
+                        if (error==null && (!onMap || ExpandedMap))
+                            SupportRing(onMap ? chart : new Rect(0,0,w-Side,h),onMap,aim,BlastCharge.Rocket.FragmentRadius,tint,true);
+                    }
+                }
+                else if (play.Mode==Tool.Patrol && hit)
                 {
                     var team=Game.Sections(Game.Viewer)[play.First.Id];
                     var point=play.MissionPoint;

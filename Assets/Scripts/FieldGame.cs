@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation, ForceTarget, Patrol }
+    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation, ForceTarget, Patrol, DroneStrike }
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew }
     public enum Action
     {
@@ -25,7 +25,7 @@ namespace Siltline
         AirCycle, AirTrack, AirScope,
         TrenchShape, Support, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, ReportScroll, Delivery, RadioRange,
-        AddSupplyTruck
+        AddSupplyTruck, DroneStrike
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -163,7 +163,7 @@ namespace Siltline
         internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
         internal bool ShowTrench => TrenchNeeded>0 && (Mode==Tool.Occupy || aimTrench || Pulse<=0);
         internal Vector2 MissionPoint => Game.Map.Size.Clamp(hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse);
-        internal bool PickingPoint => Mode is Tool.AimMission or Tool.Patrol;
+        internal bool PickingPoint => Mode is Tool.AimMission or Tool.Patrol or Tool.DroneStrike;
         internal bool ShiftHeld => Keyboard.current?.shiftKey.isPressed==true;
         bool CanPatrol => Selection.Count==1 && SelectedPerson<0 && First.Role==Role.Drone && First.Scouting && Game.CanOrder(First);
         internal bool MissionSmoke => ShiftHeld;
@@ -1824,7 +1824,15 @@ namespace Siltline
                 }
                 if (PickingPoint && !Modal && (!OverHud || hud.OverChart(Pointer)))
                 {
-                    if (Mode==Tool.Patrol)
+                    if (Mode==Tool.DroneStrike)
+                    {
+                        int contact=hud.DiveTarget(out var divePoint);
+                        if (Game.DiveError(First,contact,out _) is string refusal) { Result(refusal,null); return; }
+                        var dive=Order(new(Request.DroneStrike,First,contact){Ticket=First.DroneLaunch});
+                        if (dive.Ok) { Cancel(); Mark(divePoint); }
+                        Result(dive.Error,"Drone diving");
+                    }
+                    else if (Mode==Tool.Patrol)
                     {
                         var point=MissionPoint;
                         var patrolReceipt=Order(new(Request.Patrol,First,flag:ShiftHeld){Point=point,Ticket=First.Issued});
@@ -2178,7 +2186,7 @@ namespace Siltline
         void ValidateOrderTool()
         {
             if (Mode==Tool.Occupy && First==null || Mode==Tool.ForceTarget && !CanAim() ||
-                Mode==Tool.AimMission && !CanPickTarget || Mode==Tool.Patrol && !CanPatrol)
+                Mode==Tool.AimMission && !CanPickTarget || Mode is Tool.Patrol or Tool.DroneStrike && !CanPatrol)
                 Cancel();
         }
 
@@ -2572,6 +2580,9 @@ namespace Siltline
                     break;
                 case Action.Patrol:
                     if (CanPatrol) BeginTool(Tool.Patrol);
+                    break;
+                case Action.DroneStrike:
+                    if (CanPatrol) BeginTool(Tool.DroneStrike);
                     break;
                 case Action.FindReport:
                     if (First!=null && hud.SupportPoint(First) is Vector2 reportPoint)

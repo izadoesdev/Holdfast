@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike,
-        ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol
+        ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol, DroneStrike
     }
 
     internal struct Receipt
@@ -113,6 +113,7 @@ namespace Siltline
                 case Request.RecallAir: result.Error=game.RecallAir(force,Ticket); break;
                 case Request.Strike: result.Error=game.OrderStrike(force,Ticket,Value); break;
                 case Request.Patrol: result.Error=Unit?.Issued==Ticket ? game.SetPatrol(Unit,Point,Flag) : Stale; break;
+                case Request.DroneStrike: result.Error=Unit?.DroneLaunch==Ticket ? game.OrderDive(Unit,Value) : Stale; break;
                 case Request.Move: accepted=game.Move(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.ForceTarget: case Request.HoldFire: case Request.FireAtWill:
@@ -307,6 +308,7 @@ namespace Siltline
             {
                 case Request.Mission: return Unit!=null && Profile.Indirect(Unit.Role) && (!Flag || Unit.Stats.CanScreen);
                 case Request.Patrol: return Unit?.Role==Role.Drone && Ticket>=0;
+                case Request.DroneStrike: return Unit?.Role==Role.Drone && Ticket>=0 && Value>=0;
                 case Request.Move: case Request.Hold:
                 case Request.Detach: return Unit!=null;
                 case Request.ForceTarget: return Teams.Count>0 && Value>=0;

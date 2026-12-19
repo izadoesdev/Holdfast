@@ -439,6 +439,14 @@ namespace Siltline
                 if (posts!=null) foreach (var point in posts) Add(point);
             }
 
+            public void Drone(Section s,Group g)
+            {
+                Add((int)g.FlightState); Add(g.DroneLaunch); Add(s.Flight); Add(s.DronePoint); Add((int)s.DroneTask);
+                if (s.DroneTask is Patrol.Orbit or Patrol.Hover || g.FlightState==DroneState.Diving) Add(s.PatrolCenter);
+                if (g.FlightState is DroneState.Diving or DroneState.Refitting)
+                { Add(s.DroneTarget); Add(s.DroneUntil); }
+            }
+
             public void Unit(Force f,Section s,Group g)
             {
                 Add(s.Id); Add(s.Stats.OrderId); Add(s.Party); Add(s.Wiped); Add(s.Safe); Add(s.Isolated);
@@ -481,11 +489,7 @@ namespace Siltline
                 {
                     Add(s.Replacement.Key); Add(s.Replacement.Order); Add(s.ReplacementDue);
                 }
-                if (s.Role==Role.Drone)
-                {
-                    Add((int)g.FlightState); Add(s.Flight); Add(s.DronePoint); Add((int)s.DroneTask);
-                    if (s.DroneTask is Patrol.Orbit or Patrol.Hover) Add(s.PatrolCenter);
-                }
+                if (s.Role==Role.Drone) Drone(s,g);
                 if (s.Role==Role.Hauler)
                 {
                     var line=s.Supply;

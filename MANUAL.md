@@ -816,6 +816,16 @@ Select a team and open the district map with **M** to see its reach.
   holds the aircraft over the point instead. You can redirect it in flight.
   Sight follows the aircraft as it travels. Moving the crew recalls it.
 
+  For a one-way attack, choose **Dive** and click a marked enemy soldier or
+  vehicle on the field or map. **Esc** cancels before you click. Committing
+  costs 75 supplies and ends scouting. A warning about nearby friendlies
+  still lets you attack. The blast can hurt your own troops.
+  A direct hit destroys a truck or takes 7 of a tank’s 20 health.
+  If the target breaks sight, the drone dives at its last seen position.
+  Medical teams and enemies in protected starting yards cannot be targeted.
+  The crew gets a replacement 60 seconds after impact and launches again
+  when stopped outdoors.
+
 Choose **Recruit → Infantry** and order a **Survey crew** for Free Towns
 or **Drones** for Union and Frontier. The two-person team costs 180 supplies.
 
