@@ -7,9 +7,7 @@ namespace Siltline
     {
         // One destination owns the drawer. Site inspections and placement
         // derive their title from the active tool instead of a second toggle.
-        const int DockWidth=336, BarHeight=52, NavRow=40, DrawerTop=BarHeight+NavRow;
-        const int UnderlineInset=2;
-        internal float NavUnderlineY => (h-DrawerTop+UnderlineInset)*Scale;
+        const int DockWidth=336, BarHeight=52, OrderTop=44, DrawerTop=92;
         Action page;
         Group detailGroup;
         internal Action OpenPanel => Clinic!=null ? Action.Care : Outpost!=null || WatchJob!=null ? Action.Outpost :
@@ -73,19 +71,19 @@ namespace Siltline
             public Choice(Role role,Action command=Action.Buy) => (Command,Id)=(command,(int)role);
             public Choice(Profile model) => (Command,Id)=(Action.Buy,model.OrderId);
         }
-        static readonly (string title,string help,Choice[] cards)[] tabs =
+        static readonly (string title,int icon,string help,Choice[] cards)[] tabs =
         {
-            ("Base","Base buildings",new Choice[] {
+            ("Base",Insignia(Role.Mole),"Base buildings   /   Z cycles construction",new Choice[] {
                 new(Works.ForwardBase),new(Works.Outpost),new(Works.Bunkhouse),new(Works.Clinic),new(Works.Depot),new(Works.Relay) }),
-            ("Defence","Defences",new Choice[] {
+            ("Defence",Insignia(Role.Guard),"Field defences   /   Z cycles construction",new Choice[] {
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Bunker) }),
-            ("Infantry","Infantry and support teams",new Choice[] {
+            ("Infantry",Insignia(Role.Line),"Infantry and support teams   /   R cycles orders",new Choice[] {
                 new(Role.Line),new(Role.Medic),new(Role.Guard),
                 new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
-            ("Vehicles","Ground vehicles",new Choice[] {
+            ("Vehicles",Insignia(Role.Tank),"Ground vehicles   /   R cycles orders",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
                 new(Role.Badger),new(Role.Sokol),new(Role.Branik),new(Role.Katyusha) }),
-            ("Support","Order supply trucks, ambulances, convoy upgrades and the Reaper Drone",new Choice[] {
+            ("Support",Insignia(Role.Hauler),"Trucks, ambulances and Reaper Drone   /   Y",new Choice[] {
                 new(Role.Hauler),new(Role.Ambulance),new(Role.Hauler,Action.Fleet),new(Profile.FieldBus) })
         };
         bool TurnsBuilding => play.Mode==Tool.Build && !play.Plan.Line;
@@ -397,7 +395,7 @@ namespace Siltline
         void CommandState(Rect cell,bool hot,bool active)
         {
             if (hot) Paint(Grow(cell,-2),fieldHover);
-            if (active) Block(cell.x+6,cell.yMax-UnderlineInset-1,cell.width-12,2,amber);
+            if (active) Block(cell.x+6,cell.yMax-3,cell.width-12,2,amber);
         }
 
         void CommandIcon(Rect cell,int icon,Action action,string help,bool active=false,string value=null)
@@ -424,31 +422,15 @@ namespace Siltline
             if (page==Action.ToggleScore) Objective();
             else ScoreSummary(ObjectiveCenter);
 
-            // Keep the entire strip under the pointer when a drawer opens.
-            var nav=new Rect(x,BarHeight,DockWidth,NavRow);
-            Hitbox(nav,Action.Block);
-            TopPlate(new Rect(x,8,DockWidth-6,DrawerTop-8));
+            // All five destinations stay put, including while the order grid is closed.
+            var dock=new Rect(x,8,DockWidth-6,DrawerTop-8);
+            TopPlate(dock);
+            Hitbox(dock,Action.Block);
             ResourcesBar(x);
-            Block(x,BarHeight-Hairline,DockWidth-6,Hairline,fieldRule);
-
-            float left=x;
-            void Link(int width,int icon,Action action,string help,string value=null)
-            {
-                bool active=OpenPanel==action;
-                CommandIcon(new Rect(left,nav.y,width,NavRow),icon,action,
-                    active && action is not (Action.Build or Action.Recruit) ? "Close   Esc" : help,active,value);
-                left+=width;
-            }
-            if (play.Prefs.Roster.Enabled)
-                Link(64,0,Action.ToggleRoster,"Units   /   Select again to locate",Number(rosterUnits.Count));
-            else Link(64,10,Action.LocateBase,"Go to your main base   Home");
-            Link(46,6,Action.Build,"Build structures and defences   /   Z cycles categories");
-            Link(46,12,Action.Recruit,TurnsBuilding?"Open Recruit   /   R turns the building":"Recruit units and vehicles   /   R cycles categories");
-            var support=new Rect(left,nav.y,82,NavRow);
-            SupportButton(support);
-            left=support.xMax;
-            Link(46,28,Action.Chart,"Map   M   /   District, control and supply");
-            Link(46,27,Action.Traffic,"Radio   L   /   Next alert   N   /   Return   Shift+N");
+            Block(x,OrderTop-Hairline,dock.width,Hairline,fieldRule);
+            float width=dock.width/tabs.Length;
+            for (int i=0;i<tabs.Length;i++)
+                OrderTab(new Rect(x+i*width,OrderTop,width,DrawerTop-OrderTop),i);
             if (companyHidden && !Dispatches && FieldLayer!=MapLayer.Field)
             {
                 var pin=new Rect(x+1,DrawerTop,DockWidth-1,36);
@@ -457,34 +439,63 @@ namespace Siltline
             }
         }
 
+        void OrderTab(Rect cell,int index)
+        {
+            var tab=tabs[index];
+            bool open=Keys && Tab==index;
+            var air=Game.Own.Air;
+            bool flight=index==SupportTab && air.Active;
+            bool ready=flight && air.OnStation(Game.Ticks);
+            string help=ready ? "Reaper Drone on station   /   Y opens the view" :
+                flight ? "Reaper Drone en route" : TurnsBuilding && index is 2 or 3 ? "R turns the building" : tab.help;
+            bool hot=Hitbox(cell,Action.Tab,open ? "Close   Esc" : help,index);
+            if (open || hot) Paint(cell,open?focusGold:fieldHover);
+            var tint=open ? ink : ready ? focusGold : white;
+            float x=cell.center.x;
+            if (flight)
+                Text(FlightTime(ready?air.Remaining(Game.Ticks):air.UntilReady(Game.Ticks)),x,cell.y+15,
+                    17,tint,Type.Mono,Align.Center);
+            else Icon(tab.icon,x-12,cell.y+3,24,tint);
+            Text(tab.title,x,cell.yMax-11,15,open||hot||ready?tint:quiet,Type.Mono,Align.Center,max:cell.width-4);
+        }
+
         void ResourcesBar(float left)
         {
             var f=Game.Own;
             int used=Game.Count+f.Reserved;
-            void Stock(float start,float size,int icon,string value,Color32 tint,Action action,string help,int id=0)
+            const int height=OrderTop-8;
+            void Stock(int start,int size,int icon,string value,Color32 tint,Action action,string help,int id=0)
             {
-                var r=new Rect(left+start,8,size,BarHeight-8);
-                if (play.Mode!=Tool.Select) action=Action.Block;
-                if (Hitbox(r,action,help,id) && action!=Action.Block) Paint(Grow(r,-2),fieldHover);
+                var r=new Rect(left+start,8,size,height);
+                if (play.Mode!=Tool.Select && action is not (Action.ToggleRoster or Action.LocateBase)) action=Action.Block;
+                bool hot=Hitbox(r,action,help,id);
+                CommandState(r,hot && action!=Action.Block,action==Action.ToggleRoster && OpenPanel==action);
                 if (start>0) Block(r.x,r.y+10,Hairline,r.height-20,fieldRule);
-                float x=r.center.x-(23+Mathf.Min(size-33,Length(value,17,Type.Mono)))*.5f;
-                Icon(icon,x,r.center.y-9,18,icon==11?focusGold:ice);
-                Text(value,x+23,r.center.y,17,tint,Type.Mono,max:size-33);
+                float x=r.center.x-(20+Mathf.Min(size-26,Length(value,16,Type.Mono)))*.5f;
+                Icon(icon,x,r.center.y-8,16,icon==11?focusGold:ice);
+                Text(value,x+20,r.center.y,16,tint,Type.Mono,max:size-26);
             }
             string load=Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
                 Phrase(" / Then every {0}s",Game.Inbound.Interval));
-            Stock(0,80,11,Number((int)Game.Supplies),white,Action.MapLayer,
+            Stock(0,66,11,Number((int)Game.Supplies),white,Action.MapLayer,
                 Phrase("Supply map   /   Next load +{0} supplies",f.NextSupplies),(int)MapLayer.Supply);
-            Stock(80,64,12,Number(Game.Personnel),white,Action.Recruit,
-                Join(Phrase("Recruit   /   Next load +{0}",f.NextRecruits),Phrase("   /   Supplies only at {0} in reserve",DeliverySchedule.Reserve)));
-            Stock(144,88,32,Pair(used,Game.Slots),used>=Game.Slots?alertText:white,
-                play.Prefs.Roster.Enabled?Action.ToggleRoster:Action.Block,
-                Join(Phrase("Unit slots   /   {0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
+            Stock(66,50,12,Number(Game.Personnel),white,Action.Recruit,
+                Join(Phrase("Infantry   /   Next load +{0}",f.NextRecruits),Phrase("   /   Supplies only at {0} in reserve",DeliverySchedule.Reserve)));
+            bool units=play.Prefs.Roster.Enabled;
+            Stock(116,70,units?0:10,Pair(used,Game.Slots),used>=Game.Slots?alertText:white,
+                units?Action.ToggleRoster:Action.LocateBase,
+                Join(units?"Units   /   ":"Find base   /   ",Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
                     used>=Game.Slots ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
+            if (OpenPanel!=Action.ToggleRoster)
+            {
+                Block(left+124,OrderTop-4,54,2,steel);
+                Block(left+124,OrderTop-4,54*Mathf.Clamp01((float)used/Mathf.Max(1,Game.Slots)),2,used>=Game.Slots?accent:ice);
+            }
             var (hold,clock)=DeliveryTiming;
-            Stock(232,DockWidth-238,9,clock,hold==null?white:alertText,Action.Delivery,Join("Delivery   /   Find main base   /   ",hold??load));
-            Block(left+152,BarHeight-5,72,2,steel);
-            Block(left+152,BarHeight-5,72*Mathf.Clamp01((float)used/Mathf.Max(1,Game.Slots)),2,used>=Game.Slots?accent:ice);
+            Stock(186,72,9,clock,hold==null?white:alertText,Action.Delivery,Join("Delivery   /   Find main base   /   ",hold??load));
+            Block(left+258,12,Hairline,height-8,fieldRule);
+            CommandIcon(new Rect(left+258,8,36,height),28,Action.Chart,"Map   M   /   District, control and supply",ExpandedMap);
+            CommandIcon(new Rect(left+294,8,36,height),27,Action.Traffic,"Radio   L   /   Next alert   N   /   Return   Shift+N",Dispatches);
         }
 
         string PauseHint => !play.Lan.Active ? (play.Paused ? "Resume   Space" : "Pause   Space") :
@@ -623,24 +634,12 @@ namespace Siltline
 
             ReadProduction();
             var body=Rect.MinMaxRect(panel.x+9,rail.yMax+9,panel.xMax-15,panel.yMax-8);
-            bool tabsVisible=OpenPanel!=Action.Support;
-            var header=new Rect(body.x,body.y,body.width,38);
-            if (tabsVisible) body.yMin+=header.height;
             // Make space before the first purchase so clicking again queues the same unit.
             int lanes=Mathf.Clamp(Game.Own.Built+1,1,3);
             float queueHeight=lanes*26;
             body.yMax-=queueHeight+12;
-            var grid=new OrderGrid(body,Cards.Length,!tabsVisible);
+            var grid=new OrderGrid(body,Cards.Length,Tab==SupportTab);
             bool queue=Game.Own.Queue.Count>0 || lanes>1 || Game.Sites[0].Lost;
-            if (tabsVisible)
-            {
-                TopPlate(header);
-                int first=OpenPanel==Action.Build ? 0 : 2;
-                float width=(header.width-36)/2;
-                for (int i=first;i<first+2;i++)
-                    PanelTab(new Rect(header.x+(i-first)*width,header.y,width,header.height),tabs[i].title,Action.Tab,i,Tab==i,tabs[i].help);
-                ToolIcon(new Rect(header.xMax-36,header.y,36,header.height),15,Action.Back,"Close   Esc");
-            }
             ShowCards(grid,Game.Count+Game.Own.Reserved>=Game.Slots);
             if (queue)
             {
@@ -745,6 +744,7 @@ namespace Siltline
             public const int Columns=3;
             readonly Rect area;
             readonly float pitch;
+            readonly int count;
             public readonly Rect Flight;
 
             public OrderGrid(Rect area,int count,bool flight)
@@ -753,6 +753,7 @@ namespace Siltline
                 float height=flight ? Mathf.Clamp(area.height*.25f,64,100) : 0;
                 pitch=Mathf.Min((area.height-(flight?height+4:0))/rows,flight?96:84);
                 this.area=area;
+                this.count=count;
                 float end=area.y+rows*pitch;
                 Flight=flight ? new Rect(area.x,end+4,area.width,height) : default;
             }
@@ -762,7 +763,9 @@ namespace Siltline
                 int row=index/Columns;
                 float width=area.width/Columns;
                 float x=area.x+index%Columns*width;
-                return Rect.MinMaxRect(x,area.y+row*pitch,x+width,Mathf.Min(area.yMax,area.y+(row+1)*pitch));
+                // One remaining unit gets the full row, like the Reaper in Support.
+                float right=index==count-1 ? area.xMax : x+width;
+                return Rect.MinMaxRect(x,area.y+row*pitch,right,Mathf.Min(area.yMax,area.y+(row+1)*pitch));
             }
         }
 
@@ -944,13 +947,14 @@ namespace Siltline
         void Card(Rect c,Rect picture,string name,string cost,int staff,MissingResource missing,
             bool over,bool active,int index,bool blocked,bool ring=false,bool convoy=false)
         {
-            // Tile only occupied slots, leaving the field visible past a short last row.
             TopPlate(c,over);
             if (index%OrderGrid.Columns!=0) Block(c.x,c.y+6,Hairline,c.height-12,fieldRule);
             if (active || over) Block(c.x+5,c.y,c.width-10,2,amber);
             // OrderHelp identifies the silhouette on hover. Keep labels for lessons and hints-off play.
+            bool wide=c.width>200;
             bool caption=!play.Prefs.Hints.Enabled || play.Training.Active;
-            var art=new Rect(c.x+7,c.y+4,c.width-14,c.height-(caption?42:26));
+            var art=wide ? new Rect(c.x+24,c.y+6,90,c.height-12) :
+                new Rect(c.x+7,c.y+4,c.width-14,c.height-(caption?42:26));
             float prior=opacity;
             if (blocked) opacity*=.62f;
             if (ring) RingPortrait(art.center,Mathf.Min(art.width,art.height*1.25f));
@@ -963,6 +967,14 @@ namespace Siltline
             }
             else OrderPortrait(picture,art);
             opacity=prior;
+            if (wide)
+            {
+                if (Keys) Code(Number(index+1),c.x+10,c.y+12,focusGold,14,Align.Center);
+                float left=art.xMax+14;
+                Text(name,left,c.center.y-10,17,blocked?quiet:white,Type.Heavy,max:c.xMax-left-6);
+                OrderPrice(left,c.center.y+10,cost,staff,missing,left+78);
+                return;
+            }
             if (caption) Text(name,c.center.x,c.yMax-29,15,over||active?focusGold:blocked?quiet:white,
                 Type.Mono,Align.Center,max:c.width-10);
             float baseline=c.yMax-12;
@@ -1075,7 +1087,7 @@ namespace Siltline
             if (first!=detailGroup) detailGroup=null;
             roster=new Rect(0,0,w,BarHeight);
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
-                companyHidden?NavRow+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
+                companyHidden?DrawerTop-BarHeight+(!Dispatches && FieldLayer!=MapLayer.Field?36:0):h-BarHeight);
             card = default;
             fireOrder=null;
             DisplayedCare=null;

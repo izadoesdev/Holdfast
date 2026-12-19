@@ -1047,7 +1047,8 @@ namespace Siltline.Editor
                 for (int i=0;i<count;i++)
                 {
                     var slot=grid.Slot(i);
-                    Require(slot.xMin==area.x+i%3*area.width/3 && slot.width==area.width/3 &&
+                    float width=i==count-1 ? area.width-i%3*area.width/3 : area.width/3;
+                    Require(slot.xMin==area.x+i%3*area.width/3 && slot.width==width &&
                         slot.yMin>=area.y && slot.yMax<=bottom+.01f &&
                         slot.width*scale>=52 && slot.height*scale>=38,
                         "Order target out of bounds or too small");

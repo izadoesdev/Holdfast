@@ -24,11 +24,7 @@ namespace Siltline
                 return Join(check.Error," · ",arrival);
             }
             if (!check.Success) return check.Error;
-            if (play.Mode==Tool.Build) return "Esc cancels placement. R opens Recruit.";
-            if (ExpandedMap) return "Press R to switch to Recruit.";
-            if (OpenPanel==Action.Support) return "Click Recruit, then press 1 for a squad.";
-            if (OpenPanel!=Action.Recruit) return "Click People or press R to recruit.";
-            if (!InfantryOpen) return "Choose the Infantry tab.";
+            if (!InfantryOpen) return "Choose Infantry, then press 1 for a squad.";
             string name=Game.Own.UnitName(unit);
             string order=Join("Press 1 to order ",name);
             return Game.Personnel==quote.staff ? Join(order," · Uses all recruits") : order;
@@ -93,11 +89,8 @@ namespace Siltline
                     }
                     if (!InfantryOpen)
                     {
-                        bool open=OpenPanel==Action.Recruit;
-                        if (open) GuideMark(Action.Tab,2);
-                        else GuideMark(Action.Recruit);
-                        return (open ? "Choose the Infantry tab." : "Select the people icon to recruit.",
-                            status,"Open infantry",Action.Tab,2);
+                        GuideMark(Action.Tab,2);
+                        return ("Select the helmet to recruit.",status,"Open infantry",Action.Tab,2);
                     }
                     if (quote.result.Success) GuideMark(Action.Buy,(int)Role.Line);
                     return (Join(Game.Own.UnitName(unit)," · ",OrderCost(quote.price,quote.staff)," · 1 slot"),
@@ -117,8 +110,7 @@ namespace Siltline
                             play.Shape==TrenchShape.Drawn ? "As drawn follows your drag. V pins a point." :
                             "Choose As drawn to follow your drag.","Find base",Action.LocateBase,0);
                     }
-                    if (OpenPanel!=Action.Build) GuideMark(Action.Build);
-                    else if (Tab!=1) GuideMark(Action.Tab,1);
+                    if (OpenPanel!=Action.Build || Tab!=1) GuideMark(Action.Tab,1);
                     else GuideMark(Action.Blueprint,(int)Works.Trench);
                     return ("Press T to draw a trench.",status,"Draw trench   T",Action.Trench,0);
                 case Lesson.Reports:

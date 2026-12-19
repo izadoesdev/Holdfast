@@ -74,7 +74,7 @@ In Town Control you start with two squads of Volunteers, a loaded Branik flatbed
 Send both squads to West Wells. They take separate streets.
 The first delivery brings enough people for another squad.
 
-Use **Recruit** for the usual infantry and vehicles, including mortars,
+Open **Infantry** or **Vehicles** for the usual units, including mortars,
 marksmen, tanks and IFVs. The Dorna utility pickup fills the carrier slot.
 
 **Branik Command** is a bus with 18 passenger seats and 90 stores. Order
@@ -95,7 +95,7 @@ a loaded supply truck and an excavator. Free Towns calls its squads **Volunteers
 1. **Look around.** Pan with **WASD** and zoom with the wheel or **+ / −**. **Home** returns to base.
 2. **Pick a squad.** Click a squad badge. **Find squad** brings one into view without selecting it.
 3. **Move.** Right-click **West Wells** beside the score. A left-click only moves the camera. You can also right-click a town name on the map (**M**).
-4. **Recruit.** Click **People** to open **Recruit**, choose **Infantry** and press **1**. If you need people, let the first truck arrive. The step counts when the squad enters the queue.
+4. **Recruit.** Click **Infantry** and press **1**. If you need people, let the first truck arrive. The step counts when the squad enters the queue.
 5. **Draw a trench.** Press **T** and drag a short line on clear ground near home. Release on green. The nearest idle excavator comes to dig. Your squad can keep moving.
 6. **Check the radio.** Press **L**. Click a report with a grid reference to visit it.
 7. **Control a town.** Send your second squad to **West Wells** too. It takes a different block. Keep at least two fit members of each squad there for 20 seconds. A fight on one street leaves the other blocks in play.
@@ -324,7 +324,7 @@ clear site or turn on **Fit nearby**.
 site. The order goes by radio. Each soldier at work adds 10% speed, up to
 60%. If the excavator leaves, the crew waits. Select another excavator
 and right-click the job to resume work.
-Order a replacement under **Recruit → Vehicles → 5**.
+Order a replacement under **Vehicles → 5**.
 
 **Draw a trench.** Press **T** and drag. **As drawn** follows your hand,
 **Straight** joins the ends and **Zigzag** adds bends. Check the joins and
@@ -445,8 +445,9 @@ supply cost rounded up. Replacing one member of an infantry squad costs 30 suppl
 
 ## Recruiting
 
-Choose **Recruit** for infantry and vehicles or **Support** for trucks and
-ambulances. Press **R** to cycle through Infantry, Vehicles and Support.
+Choose **Base**, **Defence**, **Infantry**, **Vehicles** or **Support**
+directly below your resources. Click the active tab again or press **Esc** to close it.
+**Z** cycles through construction and **R** cycles through recruitment and support.
 Click a card or press its number on the open tab. Hover to check the cost.
 
 | Number | Infantry | Vehicles | Support |
@@ -497,12 +498,12 @@ A **Forward base** costs 300 supplies and four people. It adds four slots,
 its own order queue and a supply road. Each outpost adds one slot.
 
 If you lose your last excavator at capacity, you can still order one under
-**Recruit → Vehicles → 5** for 150 supplies and one person. It counts toward
+**Vehicles → 5** for 150 supplies and one person. It counts toward
 your total. Build housing to reopen regular recruitment.
 
 ## Unit prices
 
-**Recruit** and **Support** show the full roster for your faction from the start.
+**Infantry**, **Vehicles** and **Support** show the full roster for your faction from the start.
 Shared units cost the same for everyone. Each faction has its own artillery.
 Only Free Towns can order the command bus.
 
@@ -612,7 +613,7 @@ Under the speed controls, click a numbered unit icon to select it. Click again
 to locate it, or Shift-click to add it to your selection.
 
 At the top right, click the crate for the supply map, the people to recruit,
-the tent for unit slots and the roster, or the truck to find your main base.
+the unit count for the roster or the truck to find your main base.
 Hover over the truck to see what the next delivery brings.
 
 Click a friendly **FOB** or **outpost** name in the field to see its
@@ -827,7 +828,7 @@ Select a team and open the district map with **M** to see its reach.
   The crew gets a replacement 60 seconds after impact and launches again
   when stopped outdoors.
 
-Choose **Recruit → Infantry** and order a **Survey crew** for Free Towns
+Choose **Infantry** and order a **Survey crew** for Free Towns
 or **Drones** for Union and Frontier. The two-person team costs 180 supplies.
 
 ### Weapons and ammunition
@@ -911,7 +912,7 @@ with a low ring of dust.
 
 ### Mobile artillery
 
-Open **Recruit → Vehicles** and press **6** for your faction’s gun or
+Open **Vehicles** and press **6** for your faction’s gun or
 **7** for Frontier’s Katyusha. Select the vehicle and
 use **Pick target** or **Alt+right-click** to fire at a point. You can
 order a shot through a friendly-fire warning. The rounds can hit your own troops.
@@ -1270,7 +1271,7 @@ cards. **Num** means the numeric keypad.
 | Home / O | Camera | Home shows your starting base. O cycles through rival starting bases. |
 | Backtick | Camera | Show the whole district, north up. |
 | Click / Right-click | Flag by the score | Look there or send squads to separate blocks. |
-| Click | Supplies / People / Slots / Delivery | Open supply map, Recruit, enabled roster or main base view. |
+| Click | Supplies / People / Slots / Delivery | Open supply map, Infantry, enabled roster or main base view. |
 | Click / Drag | Map | Center the view or move it across the map. |
 | Click / Drag | Field | Select one unit or draw a selection box. |
 | Shift+Click / Shift+Drag | Field | Toggle a unit or add a box of units. |
@@ -1347,7 +1348,7 @@ cards. **Num** means the numeric keypad.
 ## Troubleshooting
 
 - **The field is still.** Close the guide or menu. Check the pause indicator and press **Space** to resume. Changing speed alone keeps the game paused.
-- **A number picks the wrong thing.** Close Build or Recruit with **Esc** before choosing a unit. To order a card, open the panel with **Z** or **R** and look for numbers.
+- **A number picks the wrong thing.** Close the order tabs with **Esc** before choosing a unit. To order a card, open the panel with **Z** or **R** and look for numbers.
 - **R turns a building.** Press **Esc** to leave placement, then **R** to recruit.
 - **I can't add a supply truck.** Choose **Resume road** if the route is paused. Check the main base’s queue, supplies, people and unit slots. [See truck orders](#supply).
 - **A squad won't arrive.** Check free people, supplies, unit slots and the order queue. Let the clock run and keep the base exit clear.

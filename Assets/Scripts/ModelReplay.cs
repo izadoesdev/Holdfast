@@ -120,16 +120,15 @@ namespace Siltline
             Require(hud.HasPanelControl(Action.Buy,Profile.FieldBus.OrderId) ? null : "No district bus in Support");
             Save(lens,target,"FreeSupport",inspect:pixels=>
             {
-                // The active Support button has a bright underline on a dark plate.
-                // A valid hitbox and a completed camera can still produce only scenery.
-                var center=hud.ControlCenter(Action.Support);
-                int y=Mathf.FloorToInt(hud.NavUnderlineY);
-                for (int dx=-10;dx<=10;dx+=10)
+                // Sample beside the glyphs to verify the selected tile in the rendered frame.
+                var support=hud.ControlCenter(Action.Tab,FieldHud.SupportTab);
+                var vehicles=hud.ControlCenter(Action.Tab,3);
+                foreach (float side in new[]{-1f,1f})
                 {
-                    int x=Mathf.FloorToInt(center.x+dx*hud.Scale);
-                    var line=pixels.GetPixel(x,y);
-                    var plate=pixels.GetPixel(x,y+4);
-                    Require(line.r>line.b && line.r>plate.r+.4f ? null : "Support underline missing from the captured HUD");
+                    float offset=(support.x-vehicles.x)*.44f*side;
+                    var active=pixels.GetPixel((int)(support.x+offset),(int)support.y);
+                    var idle=pixels.GetPixel((int)(vehicles.x+offset),(int)vehicles.y);
+                    Require(active.r>active.b && active.r>idle.r+.4f ? null : "Support highlight missing from the captured HUD");
                 }
             });
             field.Act(Action.Back);

@@ -385,7 +385,7 @@ namespace Siltline
             int paused=game.Ticks;
             bool free=game.Rules.FreeTowns;
             var steady=PlayerCheck.SteadyField(field);
-            yield return FieldClick(Action.Support);
+            yield return FieldClick(Action.Tab,FieldHud.SupportTab);
             steady("Support");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Hauler) &&
                 !hud.HasPanelControl(Action.Buy,(int)Role.Workshop) &&
@@ -398,7 +398,6 @@ namespace Siltline
             Check(hud.OpenPanel==Action.Support && hud.Hit(truck,out _)==(Action.Buy,(int)Role.Hauler) &&
                 game.Company.Queue.Count==queued,"refocus activated or covered the truck order");
             steady("Support refocus");
-            yield return FieldClick(Action.Recruit);
             yield return FieldClick(Action.Tab,3);
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Warden) && hud.HasPanelControl(Action.Buy,(int)Role.Mole) &&
                 hud.HasPanelControl(Action.Buy,(int)Role.Tank) && hud.HasPanelControl(Action.Buy,(int)Role.IFV) &&
@@ -410,7 +409,8 @@ namespace Siltline
                 hud.HasPanelControl(Action.Buy,(int)Role.AntiArmor),"wrong faction choices in Infantry");
             Check(hud.HasPanelControl(Action.Buy,(int)Role.Drone) && hud.Keys,"missing drone crew");
             steady("Infantry orders");
-            yield return FieldClick(Action.Recruit);
+            yield return FieldClick(Action.Tab,2);
+            Check(!hud.Keys && hud.OpenPanel==Action.Ground,"infantry tab failed to close");
             steady("Close district orders");
             int jobs=game.WorksInProgress.Count;
             Input(Key.T);
@@ -645,12 +645,7 @@ namespace Siltline
                 steady("Recruit "+suffix);
                 var recruit=hud.ControlCenter(Action.Buy,(int)Role.Line);
                 Check(hud.Hit(recruit,out _)==(Action.Buy,(int)Role.Line),"covered recruit order "+suffix);
-                if (target==desktop && hud.Tab!=tab)
-                {
-                    if (tab<2) yield return Tap(click:Action.Build);
-                    if (tab==FieldHud.SupportTab) yield return Tap(click:Action.Support);
-                    else if (hud.Tab!=tab) yield return Tap(click:Action.Tab,id:tab);
-                }
+                if (target==desktop && hud.Tab!=tab) yield return Tap(click:Action.Tab,id:tab);
                 yield return Tap(click:Action.MapLayer,id:(int)MapLayer.Control);
                 Check(hud.ExpandedMap && hud.TerritoryOpacity==0 && hud.HasPanelControl(Action.PinLayer,(int)MapLayer.Control),
                     "Control map unavailable "+suffix);

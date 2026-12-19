@@ -1863,12 +1863,12 @@ namespace Siltline
                     }
                     draggingMap = true;
                 }
-                // The active destination closes on click. Repeated Z and R
-                // presses remain shortcuts for cycling through order categories.
-                else if (hit.action is Action.Build or Action.Recruit)
+                // Only clicking the same category closes it. Z and R still cycle.
+                else if (hit.action is Action.Tab or Action.Recruit)
                 {
-                    if (hud.OpenPanel==hit.action) Back();
-                    else Act(Action.Tab,hit.action==Action.Build ? 0 : 2);
+                    int tab=hit.action==Action.Recruit ? 2 : hit.value;
+                    if (hud.Keys && hud.Tab==tab) Back();
+                    else Act(Action.Tab,tab);
                 }
                 else if (hit.action==Action.Pause) pauseRequested=true;
                 else if (OverHud && !unit) Act(hit.action, hit.value);

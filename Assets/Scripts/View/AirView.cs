@@ -368,17 +368,6 @@ namespace Siltline
         static readonly string airPlacement=$"Click to dispatch   /   {Sortie.Radius:0} m radius   /   {airPrice}   /   {Sortie.TravelSeconds}s out   /   No refund   /   Esc cancels";
         static string FlightTime(int ticks) => Minutes((ticks+Production.TicksPerSecond-1)/Production.TicksPerSecond);
 
-        void SupportButton(Rect cell)
-        {
-            var air=Game.Own.Air;
-            bool ready=air.OnStation(Game.Ticks);
-            string clock=air.Active ? FlightTime(ready ? air.Remaining(Game.Ticks) : air.UntilReady(Game.Ticks)) : null;
-            bool open=OpenPanel==Action.Support;
-            CommandIcon(cell,Insignia(Role.Drone),Action.Support,open ? "Close   Esc" :
-                ready ? "Reaper Drone on station   /   Y opens the view" :
-                air.Active ? "Reaper Drone en route" : Join("Support   /   ",tabs[SupportTab].help),open || ready,clock);
-        }
-
         // The vehicle grid, numbers and queue stay put as a flight changes state.
         void SupportOrders(Rect r)
         {
