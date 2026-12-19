@@ -267,17 +267,24 @@ namespace Siltline
                 if (!ordered)
                 {
                     s.PendingAssignment=null;
-                    if (record.Issued!=serial || s.LastReceived!=serial || s.Holding || s.Mission!=null ||
+                    if (record.Issued!=serial || s.LastReceived!=serial || s.Holding || !s.CanFireMortar || s.Mission!=null ||
                         !s.Leader.Mobile || s.AvailableRounds==0) return;
                 }
                 else
                 {
-                    if (!ReceiveOrder(s,record,serial,network,s.AvailableRounds>0)) return;
+                    bool ring=InRing(s);
+                    if (!ReceiveOrder(s,record,serial,network,s.AvailableRounds>0 && (s.Garrison==null || ring))) return;
+                    // IssueOrder clears an old designated target. Only release the hold that
+                    // preceded this mission, never a newer fire order received during transit.
                     if (s.ResumeOnMission) s.DirectFire(Ticks);
                     s.Destination=s.Leader.BrakePoint(Map.Routes);
                     s.Heading=Vector2.zero;
-                    if (!InRing(s)) foreach (var p in s.People)
-                        if (p.Mobile) p.Accept(Map,s.Stats.Human ? p.Position : s.Destination,serial);
+                    foreach (var p in s.People)
+                    {
+                        if (!p.Mobile) continue;
+                        if (ring) p.Hold(Map,s.Garrison,serial);
+                        else p.Accept(Map,s.Stats.Human ? p.Position : s.Destination,serial);
+                    }
                 }
                 // The mission order stores the range ring's centre in Destination.
                 // Only a march can move the crew clear of that firing position.
@@ -299,7 +306,8 @@ namespace Siltline
                 s.Mission=new FireMission { Target=at, Ordered=ordered, Serial=serial, Smoke=smoke,
                     Effect=immediate, Rounds=!immediate ? 0 : s.Role==Role.Mortar ? 3 : s.Stats.MissionRounds,
                     Offset=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*uncertainty*(.7f+Roll()*.8f) };
-                s.Respond("Copy: fire mission",OrderReply.Acknowledged);
+                s.Respond(s.CanFireMortar ? "Copy: fire mission" : s.HoldFire ?
+                    "Fire mission paused / holding fire" : "Fire mission paused / direct target",OrderReply.Acknowledged);
                 network.Report(s,Supported(s));
             });
         }
@@ -536,18 +544,19 @@ namespace Siltline
             if (s.Safe || s.Isolated || s.Party>=0) return;
             Person gunner=null;
             int crew=0, tubeUntil=0;
+            bool marching=false;
             foreach (var p in s.People)
             {
                 // The tube finishes its recoil even if the gunner goes down.
                 tubeUntil=Mathf.Max(tubeUntil,p.MortarFireUntil);
-                if (p.Mobile) { ++crew; gunner??=p; }
+                if (!p.Mobile) continue;
+                ++crew;
+                gunner??=p;
+                // Walking to the tube or an assigned ring post is not a march.
+                marching|=s.Garrison==null && p.Walking && p.Duty!=Duty.SeekingShelter &&
+                    (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>StationRadiusSquared);
             }
             if (gunner==null) { s.Mission=null; s.LaidAt=-1; return; }
-            bool marching=false;
-            // A walk to a station at the tube is not a march.
-            foreach (var p in s.People)
-                marching|=p.Mobile && p.Walking && p.Duty!=Duty.SeekingShelter &&
-                    (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>StationRadiusSquared);
             if (marching || s.Garrison!=null && !InRing(s))
             {
                 // March order: the tube comes off the baseplate and the mission ends.
@@ -562,7 +571,7 @@ namespace Siltline
                 s.Lay=enemy.sqrMagnitude>1 ? enemy.normalized : gunner.Facing;
                 // Fewer hands, slower drill.
                 s.LaidAt=Ticks+LayTicks*3/Mathf.Max(1,Mathf.Min(3,crew));
-                if (s.Garrison==null) Stations(s);
+                Stations(s);
             }
             bool laid=Ticks>=s.LaidAt;
             Witnesses shown=default;
@@ -672,6 +681,8 @@ namespace Siltline
         // The crew takes its places around the tube, facing along the lay.
         void Stations(Section s)
         {
+            // A new traverse must not walk the crew out of its outpost.
+            if (s.Garrison!=null) return;
             var across=Vector2.Perpendicular(s.Lay);
             int rank=0;
             foreach (var p in s.People)
