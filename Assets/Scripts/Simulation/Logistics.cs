@@ -787,7 +787,7 @@ namespace Siltline
             if (Ticks%10==0)
             {
                 Distribute(f);
-                Replacements(f);
+                ServiceTeams(f);
             }
         }
 

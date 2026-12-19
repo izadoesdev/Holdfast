@@ -31,6 +31,7 @@ namespace Siltline.Editor
             TruckLoss();
             SeparateRoutes();
             PersonalLoads();
+            HullRepair();
             LocalInfantry();
             PartialPickup();
             Automatic();
@@ -64,6 +65,36 @@ namespace Siltline.Editor
             PickupBesideWreck();
             DisconnectedPickup();
             OccupiedApproach();
+        }
+
+        static void HullRepair()
+        {
+            var game=new Skirmish(Vale.Load());
+            game.StageEncounter(0);
+            var f=game.Company;
+            var tank=game.StageCheck(1,Role.Tank,f.Yard+Vector2.right*70);
+            var hull=tank.Leader;
+            var truck=game.StageCheck(1,Role.Hauler,hull.Position+Vector2.up*8);
+            truck.Reserve=0;
+            hull.Wound(false,game.Ticks,3);
+            f.Supplies=12;
+            Advance(game,8);
+            Require(hull.Injuries==3 && f.Supplies==12,"Empty truck repaired the tank");
+            truck.Reserve=truck.Capacity;
+            Advance(game,3);
+            Require(hull.Injuries==3 && hull.Aid>0,"Repair skipped the service interval");
+            hull.Wound(false,game.Ticks);
+            Advance(game,3);
+            Require(hull.Injuries==4 && hull.Aid==0 && f.Supplies==12,"Repair continued under fire");
+            Advance(game,1); // The first edge delivery also arrives at 15 seconds.
+            f.Supplies=12;
+            Advance(game,8);
+            Require(hull.Injuries==3 && f.Supplies==0,"Wrong repair debit or unpaid hull points");
+            f.Supplies=100;
+            hull.Wound(false,game.Ticks,Profile.Durability(Role.Tank));
+            Advance(game,10);
+            Require(!hull.Mobile && hull.Injuries==Profile.Durability(Role.Tank) && f.Supplies==100,
+                "Serviced a wreck");
         }
 
         static void PersonalLoads()
