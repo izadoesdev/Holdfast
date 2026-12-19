@@ -2811,9 +2811,11 @@ namespace Siltline
                     bool raised=p.AtPost && !p.Ducked && p.Stance!=Stance.Prone && room.HasPort(p.Post);
                     // A guard in the hall can be exposed through a breached door without occupying a firing port.
                     bool inHall=room.CanAdapt && !p.AtPost;
-                    // Facing still limits warnings. Fragments can enter through an open rear.
+                    // A smashed firing post can't be assigned again, but it can't shield the
+                    // occupant either. Trace the remaining wall until they get clear.
                     if (room!=building && !inHall && room.Model!="Outpost" && (!open || warningUntil.HasValue) &&
-                        (!raised || room.Model!="Bunker" && !room.Faces(p.Post,at))) return BlastPath.Blocked;
+                        (!raised || room.Model!="Bunker" && !room.WindowLost(p.Post) && !room.Faces(p.Post,at)))
+                        return BlastPath.Blocked;
                     // A lookout can be exposed through a narrow slot even when the torso is below it.
                     if (raised && room.Model=="Bunker")
                     {

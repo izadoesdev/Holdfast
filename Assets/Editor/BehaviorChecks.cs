@@ -2874,6 +2874,7 @@ namespace Siltline.Editor
             Check(guard.Strain>0 && guard.Injuries==0 && guard.DiveUntil==0,"fragments passed through the sill");
             if (model=="Farm")
             {
+                Check(house.WindowLost(guard.Post) && !house.Available(guard.Post),"shell left the broken post assignable");
                 var other=house.ToLocal(guard.Position);
                 other.x=-other.x;
                 var across=house.ToWorld(other).World(floor+1.3f);
