@@ -206,11 +206,6 @@ namespace Siltline
             var ground=SupportScreen(aircraft.Ground(),map);
             var air=ground;
             if (!map) Project(aircraft,out air);
-            if (g.Scouting)
-            {
-                var arc=SupportRing(bounds,map,aircraft.Ground(),VehicleLibrary.DroneRadius,ice);
-                RangeCaption(bounds,map,arc,"View ",droneView,droneView,ice);
-            }
             bool picking=play.Mode==Tool.Patrol;
             bool preview=picking && (!play.OverHud || chart.Contains(mouse));
             if (picking) SupportRing(bounds,map,team.Position,VehicleLibrary.DroneLink,amber,true);
@@ -220,8 +215,17 @@ namespace Siltline
             if (g.Scouting && (preview || team.DroneTask!=Patrol.Local))
             {
                 var mark=SupportScreen(center,map);
-                if (bounds.Contains(mark)) TargetMark(mark,tint,map && !ExpandedMap ? 8 : 19);
+                if (bounds.Contains(mark))
+                {
+                    TargetMark(mark,tint,map && !ExpandedMap ? 8 : 19);
+                    reserved.Add(new Rect(mark.x-17,mark.y-17,34,34));
+                }
                 if (SpanIn(bounds,air,mark,out var a,out var b)) Trace(a,b,tint,1.4f);
+            }
+            if (g.Scouting)
+            {
+                var arc=SupportRing(bounds,map,aircraft.Ground(),VehicleLibrary.DroneRadius,ice);
+                RangeCaption(bounds,map,arc,"View ",droneView,droneView,ice);
             }
             if (!hover && g.FlightState!=DroneState.Recalling)
             {

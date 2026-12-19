@@ -264,12 +264,9 @@ namespace Siltline
         void AirShot()
         {
             var air=Game.Own.Air;
+            // Lock to the interpolated frame. A second smoothing pass trails fast vehicles at 72×.
             if (AirFollowing && Game.AirTrackPoint(AirSelection,remainder/Skirmish.Step) is Vector2 target)
-            {
-                var desired=target-air.Station;
-                float mix=MenuMotion ? 1-Mathf.Exp(-14*Mathf.Min(.05f,Time.unscaledDeltaTime)) : 1;
-                airOffset=Vector2.Lerp(airOffset,desired,mix);
-            }
+                airOffset=target-air.Station;
             var center=Game.Map.Size.Clamp(air.Station+airOffset);
             var rotation=AirRotation(Rig.Bearing,MenuMotion ? AirProgress : 0);
             float response=MenuMotion && !Paused ?
@@ -603,11 +600,16 @@ namespace Siltline
                 var d=at-station;
                 return c+pixels*new Vector2(Vector2.Dot(d,right),-Vector2.Dot(d,north));
             }
-            Paint(r,Fade(backing,.78f));
+            Paint(r,backing);
             Hitbox(r,Action.AirScope);
-            Dot(c,radius*2,Fade(ice,.09f));
-            Dot(c,radius*2,Fade(ice,.62f),true);
-            Dot(c,radius,Fade(ice,.28f),true);
+            float scale=radius/ringOffsets[0].magnitude;
+            for (int i=1;i<ringOffsets.Length;i++)
+            {
+                var a=ringOffsets[i-1]*scale;
+                var b=ringOffsets[i]*scale;
+                Stroke(c+a,c+b,2,Fade(ice,.5f));
+                Stroke(c+a*.5f,c+b*.5f,1.5f,Fade(ice,.25f));
+            }
             Block(c.x-1,c.y-radius,2,2*radius,Fade(ice,.18f));
             Block(c.x-radius,c.y-1,2*radius,2,Fade(ice,.18f));
             var eye=Plot(play.Rig.SoundFocus);
@@ -615,7 +617,7 @@ namespace Siltline
             var frame=Rect.MinMaxRect(Mathf.Max(r.x+1,eye.x-vertical*play.Rig.Lens.aspect),
                 Mathf.Max(r.y+1,eye.y-vertical),Mathf.Min(r.xMax-1,eye.x+vertical*play.Rig.Lens.aspect),
                 Mathf.Min(r.yMax-1,eye.y+vertical));
-            Paint(frame,Fade(ice,.10f));
+            Paint(frame,Fade(ice,.055f));
             Brackets(frame,ice);
             foreach (var group in Game.OwnGroups)
             {

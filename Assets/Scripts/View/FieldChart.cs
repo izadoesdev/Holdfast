@@ -1214,6 +1214,7 @@ namespace Siltline
         {
             float wide=wideness, near=1-wide;
             var bounds=new Rect(6,6,w-14,h-12);
+            ReserveCounters();
             SupportOverlay(false);
             foreach (var team in play.Selection)
             {
@@ -1270,7 +1271,6 @@ namespace Siltline
                     float rise=Mathf.Max(16,tracks[g.Id].Rise*h/Mathf.Max(1,play.Rig.Span)+(selected?19:12));
                     Marker(p,g.Call,detail,Insignia(g),color,Action.Unit,g.Id,bounds,GroupKey|g.Id,rise:rise,alpha:closeness);
                 }
-            ReserveCounters();
             if (Game.Towns.Count>0)
             {
                 TownMarkers(bounds,false);

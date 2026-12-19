@@ -6394,11 +6394,14 @@ namespace Siltline
                 null : "Full Reaper view missed a contact at the edge of the station");
             Save(lens,target,"AirStation");
             yield return Click(mouse,hud.ControlCenter(Action.AirCycle,1));
-            for (int i=0;i<60 && (rig.SoundFocus-truck.Position).sqrMagnitude>1;i++) yield return null;
-            Require(field.AirSelection==truck.Key && field.AirFollowing && field.AirMagnification>9 &&
-                (rig.SoundFocus-truck.Position).sqrMagnitude<=1 ? null : "Vehicle cycle missed the edge contact");
+            Require(field.AirSelection==truck.Key && field.AirFollowing ? null :
+                $"Vehicle cycle selected {field.AirSelection}, wanted {truck.Key}, following {field.AirFollowing}");
+            for (int i=0;i<60 && field.AirMagnification<=9;i++) yield return null;
+            Require(field.AirMagnification>9 ? null : $"Vehicle cycle left the lens at {field.AirMagnification}×");
+            Require((rig.SoundFocus-truck.Position).sqrMagnitude<=1 ? null :
+                $"Tracking centered on {rig.SoundFocus}, edge truck at {truck.Position}");
             truck.Previous=truck.Position=truck.Position+Vector2.right*10;
-            for (int i=0;i<48 && (rig.SoundFocus-truck.Position).sqrMagnitude>.1f;i++) yield return null;
+            yield return null;
             Require((rig.SoundFocus-truck.Position).sqrMagnitude<=.1f && game.Ticks==start ?
                 null : "Tracking did not follow the truck while paused");
             Save(lens,target,"AirTrack");
