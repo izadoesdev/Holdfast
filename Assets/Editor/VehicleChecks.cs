@@ -396,11 +396,26 @@ namespace Siltline.Editor
                     $"{model.Name} muzzle missed round {p.Ammo}");
                 p.MortarFireUntil=ready+Person.FireGestureTicks;
                 var before=mount.Tube.TransformPoint(Vector3.back);
+                mount.Pose(p,ready,true,0);
+                Require(mount.Suspension(p,ready)==0 && (mount.Tube.TransformPoint(Vector3.back)-before).magnitude<.002f,
+                    model.Name+" kicked before the projectile cleared");
                 mount.Pose(p,ready+1,true,0);
                 Require(Rounds()==p.Ammo && (!rockets || !Loaded()) && (mount.Tube.TransformPoint(Vector3.back)-before).magnitude>.01f,
                     model.Name+" failed to recoil or clear the spent round");
-                ready+=Person.FireGestureTicks;
+                bool heavy=model.Family==Role.Sokol;
+                float push=mount.Suspension(p,ready+(heavy ? 4 : 2));
+                float rebound=mount.Suspension(p,ready+(heavy ? 11 : 7));
+                Require(push>0 && rebound<0 && -rebound<push,model.Name+" suspension missed its rebound");
+                mount.Pose(p,ready+2,true,0);
+                float slide=mount.Tube.localPosition.magnitude;
+                mount.Pose(p,ready+6,true,0);
+                float returning=mount.Tube.localPosition.magnitude;
+                Require(rockets ? slide==0 && returning==0 : slide>returning && returning>0,
+                    model.Name+" left its carriage or failed to return along the bore");
+                ready+=heavy ? 2*Person.FireGestureTicks : Person.FireGestureTicks;
                 mount.Pose(p,ready,true,0);
+                Require(mount.Suspension(p,ready)==0 && (mount.Tube.TransformPoint(Vector3.back)-before).magnitude<.002f,
+                    model.Name+" stayed out of battery");
             }
             counter.Start();
             mount.Pose(p,ready,true,0);

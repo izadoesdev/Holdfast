@@ -286,16 +286,79 @@ namespace Siltline
                 jet+=(n-jet)*.47f;
                 float rise=1-Mathf.Exp(-5*t);
                 phase+=(2*Mathf.PI/rate)*(245+665*rise+36*rumble);
-                float knock=(.38f*Mathf.Sin(590*t)+.24f*(n-jet))*Mathf.Exp(-34*t);
-                float rush=1.25f*rumble+(.25f+.37f*rise)*(jet-rumble);
-                float whistle=(.11f+.06f*jet)*Mathf.Sin(phase)+.043f*Mathf.Sin(phase*2.013f);
+                // A sharp rail strike, then a downward pressure sweep under
+                // the rising motor. Leave a gap in the roar before the next rail.
+                float knock=(.62f*Mathf.Sin(967*t)+.45f*(n-jet))*Mathf.Exp(-52*t);
+                float shove=.68f*Mathf.Sin(390*t+15*(1-Mathf.Exp(-31*t)))*Mathf.Exp(-13*t);
+                float rush=1.62f*rumble+(.48f-.24f*rise)*(jet-rumble);
+                float whistle=(.17f+.08f*jet)*Mathf.Sin(phase)+.068f*Mathf.Sin(phase*2.013f);
                 float tail=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.16f,.8f,t));
-                float wave=knock+Mathf.Clamp01(20*t)*tail*(rush+rise*whistle);
+                float wave=knock+shove+Mathf.Clamp01(64*t)*tail*(rush*(1-.56f*rise)+rise*whistle);
                 data[i]=Mathf.Clamp01(400*t)*wave/(1+Mathf.Abs(wave));
             }
             rocketRush=AudioClip.Create("Katyusha",data.Length,1,rate,false);
             rocketRush.SetData(data,0);
             return rocketRush;
+        }
+
+        // The low pulse lands behind the crack. Its second harmonic keeps
+        // the punch audible on small speakers without lifting the whole tail.
+        static AudioClip pressure;
+        internal static AudioClip Pressure()
+        {
+            if (pressure!=null) return pressure;
+            const int rate=22050;
+            var data=new float[rate/2];
+            var random=new System.Random(1791);
+            float air=0;
+            for (int i=0;i<data.Length;i++)
+            {
+                float t=i/(float)rate;
+                air+=((float)random.NextDouble()*2-1-air)*.036f;
+                float phase=314*t+16*(1-Mathf.Exp(-27*t));
+                float pulse=Mathf.Sin(phase)+.34f*Mathf.Sin(phase*2.07f);
+                data[i]=Mathf.Clamp01(t*142)*Mathf.Clamp01((.5f-t)*12)*
+                    (.51f*pulse*Mathf.Exp(-14*t)+.57f*air*Mathf.Exp(-6*t));
+            }
+            pressure=AudioClip.Create("Pressure",data.Length,1,rate,false);
+            pressure.SetData(data,0);
+            return pressure;
+        }
+
+        // Keep each dive on the warning clock. Changing the pitch of a
+        // stock whistle would also move its crescendo away from the blast.
+        static readonly System.Collections.Generic.Dictionary<Role,(string name,AudioClip clip)> dives=new();
+        internal static (string name,AudioClip clip) Dive(Role role)
+        {
+            if (dives.TryGetValue(role,out var cached) && cached.clip!=null) return cached;
+            var (high,low,air)=role switch
+            {
+                Role.Badger=>(1370,510,.25f),
+                Role.Sokol=>(765,185,.52f),
+                Role.Branik=>(1080,320,.93f),
+                Role.Katyusha=>(1570,410,.74f),
+                _=>throw new System.ArgumentOutOfRangeException(nameof(role))
+            };
+            const int rate=22050;
+            var data=new float[Mathf.RoundToInt(rate*FieldAudio.IncomingSeconds)];
+            var random=new System.Random(4510+(int)role);
+            float lowPass=0,phase=0;
+            for (int i=0;i<data.Length;i++)
+            {
+                float u=i/(float)(data.Length-1);
+                float n=(float)random.NextDouble()*2-1;
+                lowPass+=(n-lowPass)*.16f;
+                float hz=Mathf.Lerp(high,low,u*(.34f+.66f*u));
+                phase+=2*Mathf.PI/rate*hz*(1+.045f*lowPass);
+                float cry=Mathf.Sin(phase)+.29f*Mathf.Sin(phase*1.97f);
+                float roar=lowPass*2.8f+n*.28f;
+                float wave=(1-air*.76f)*cry+air*u*roar;
+                data[i]=u*u*Mathf.Clamp01((1-u)*320)*wave/(1+Mathf.Abs(wave));
+            }
+            string name=role+"Dive";
+            var clip=AudioClip.Create(name,data.Length,1,rate,false);
+            clip.SetData(data,0);
+            return dives[role]=(name,clip);
         }
 
         // One contact per material and continuous wheel textures,

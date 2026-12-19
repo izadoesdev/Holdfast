@@ -1647,8 +1647,7 @@ namespace Siltline
                 var round=shells[i];
                 if (events.Launch(round.Tick) && ShowsTube(game,view,round)) Thump(camera,round);
                 if (!round.Smoke && events.Burst(round,view.RevealEnemies))
-                    Blast(camera,round.Landing,round.Explosion,ShellSize(round),round.Charge.PressureRadius,
-                        hellfire:round.Charge==BlastCharge.Hellfire);
+                    Blast(camera,round.Landing,round.Explosion,ShellSize(round),round.Charge.PressureRadius,shell:round.Charge);
             }
         }
 
@@ -1658,34 +1657,67 @@ namespace Siltline
         static Vector3 Tube(in Shell round) =>
             round.Landing==default ? Vector3.up : (round.At(round.Tick+1)-round.Muzzle).normalized;
 
-        // Only the first few metres of boost. A witnessed enemy muzzle
-        // doesn't entitle us to reconstruct the redacted flight path.
-        const float BoostTime=.21f;
-        static bool ShowsBoost(in Shell round) => round.Source==Role.Katyusha && round.Landing!=default;
+        // The two ends are reported independently. Never infer a path from a
+        // muzzle alone or draw a line back to an unwitnessed gun.
+        const float BoostTime=.56f;
+        internal static bool ShellTrace(in Shell shell,float tick) =>
+            shell.Muzzle!=default && shell.Landing!=default && tick>=shell.Tick && tick<shell.Explosion;
+
+        // Exhaust clears the back of the launcher on the physical rail angle.
+        // The shell itself follows the simulated arc, including dispersion.
+        internal static Vector3 Exhaust(in Shell round,out Vector3 axis)
+        {
+            var mount=Skirmish.BatteryMount(round.Source);
+            float angle=mount.elevation*Mathf.Deg2Rad;
+            axis=(round.Landing-round.Muzzle).Ground().normalized.World(0)*Mathf.Cos(angle)+Vector3.up*Mathf.Sin(angle);
+            return round.Muzzle-axis*(mount.length+.4f);
+        }
 
         void Thump(Camera camera,in Shell round)
         {
-            if (!InView(camera,round.Muzzle)) return;
+            var tip=round.Muzzle;
+            if (!InView(camera,tip)) return;
             var along=Tube(round);
             float born=round.Tick;
-            if (ShowsBoost(round))
+            bool heavy=round.Source==Role.Sokol;
+            if (Profile.RocketBattery(round.Source) && ShellTrace(round,born))
             {
-                // The trajectory is fixed at launch. Give each puff its own
-                // birth tick so the trail grows behind the motor even at 4x.
-                int count=camera.orthographicSize>45 ? 5 : 10;
+                var rear=Exhaust(round,out var axis);
+                // Each parcel is born as the motor passes it, even at 4x.
+                int count=camera.orthographicSize>45 ? 12 : 28;
                 for (int i=0;i<count;i++)
                 {
-                    float t=(i+.5f)/count;
+                    float t=(i+Noise()*.6f)/count;
                     float when=born+t*BoostTime/Skirmish.Step;
-                    var drift=Scatter()*.55f+Vector3.up*.42f-along*(1.8f-t);
-                    Cloud(round.At(when),drift,when,1.5f-t*.65f+Noise()*.38f,.52f-t*.25f,
-                        .79f,1.7f,new Color(.85f,.84f,.8f,.42f-.2f*t));
+                    var drift=Scatter()*1.2f+Vector3.up*.65f-along*(3-2*t);
+                    Cloud(round.At(when),drift,when,2.9f-t+Noise()*.55f,.65f+Noise()*.28f,
+                        1.25f-t*.4f,1.7f,new Color(.84f,.82f,.76f,.67f-.31f*t));
+                }
+                for (int i=0;i<6;i++)
+                    Cloud(rear-axis*Noise(),-axis*(4+Noise()*5)+Scatter()*2,born,1.7f+Noise(),
+                        .56f,1.32f,3,new Color(.56f,.51f,.43f,.5f));
+                FireBurst(camera,rear-axis*.6f,-axis*6,born,.89f);
+                Kick(rear-axis*3,born,11,8,.65f,Soil(.72f));
+                Shake(camera,tip,.55f);
+                return;
+            }
+            if (heavy && ShellTrace(round,born))
+            {
+                var lateral=Vector3.Cross(Vector3.up,along).normalized;
+                for (int i=-1;i<=1;i+=2)
+                {
+                    var jet=lateral*(i*13f)-along*1.6f;
+                    Cloud(tip,jet,born,3.1f,.85f,1.6f,2.5f,new Color(.66f,.61f,.52f,.74f));
+                    FireBurst(camera,tip+jet*.04f,jet,born,.85f);
                 }
             }
-            Cloud(round.Muzzle+along*.4f,along*2.6f+Vector3.up*.2f,born,2.4f+Noise(),.16f,.8f,2.3f,new Color(.74f,.73f,.7f,.42f));
-            Cloud(round.Muzzle+along*.2f,along*.6f,born,1.6f,.1f,.5f,2,new Color(.66f,.64f,.6f,.3f));
-            Kick(round.Muzzle,born,7,1.4f,.2f,Soil(.32f));
-            Shake(camera,round.Muzzle,.16f);
+            float size=heavy ? 1.45f : round.Source==Role.Badger ? .91f : .56f;
+            FireBurst(camera,tip+along*.42f,along*7,born,size);
+            for (int i=0;i<5;i++)
+                Cloud(tip+along*Noise(),along*(2+Noise()*8)+Spread()*3,born,2.3f+Noise(),.56f*size,
+                    1.16f*size,2,new Color(.72f,.69f,.63f,.56f));
+            Kick(tip,born,heavy ? 18 : 10,8*size,.6f*size,Soil(.72f));
+            Shake(camera,tip,size*.83f);
         }
 
         // A column thins its individual fans at draw time. For single
@@ -2159,8 +2191,11 @@ namespace Siltline
         }
 
         static float ShellSize(in Shot shot) => shot.Charge?.Scale ?? (shot.Weapon==Weapon.Cannon ? .7f : .5f);
-        internal static float ShellSize(in Shell shell) =>
-            shell.Charge==BlastCharge.Hellfire ? 1.6f*shell.Charge.Scale : shell.Charge.Scale;
+        // Scale the plume and its light together, leaving the pressure radius alone.
+        internal static float ShellSize(in Shell shell) => shell.Charge.Scale*(shell.Flight==0 ? 1.6f : shell.Source switch
+        {
+            Role.Badger=>1.3f, Role.Sokol=>1.5f, Role.Branik or Role.Katyusha=>1.55f, _=>1
+        });
 
         // A heavy round: high explosive on the ground, on people and on walls,
         // and on armour a piercing hit that leaves the vehicle smoking.
@@ -2774,7 +2809,7 @@ namespace Siltline
                 map.ClearWalls(center,center.Ground().World(floor+.05f));
         }
 
-        void Blast(Camera camera,Vector3 center,float born,float size,float reach,Vector3 face=default,bool hellfire=false)
+        void Blast(Camera camera,Vector3 center,float born,float size,float reach,Vector3 face=default,BlastCharge shell=null)
         {
             bool water=InRiver(center);
             var spot=center.Ground();
@@ -2785,6 +2820,7 @@ namespace Siltline
                 powder=Scorch(spot,1.45f*size);
             }
             if (!InView(camera,center)) return;
+            bool hellfire=shell==BlastCharge.Hellfire;
             var medium=water ? BurstMedium.Wake : face!=Vector3.zero || !LiftsDust(map,center,floor,hellfire) ? BurstMedium.Elevated :
                 map.Bridge(spot) ? BurstMedium.Hard : powder ? BurstMedium.Powder :
                 map.OnRoad(spot) ? BurstMedium.Hard : BurstMedium.Soil;
@@ -2800,7 +2836,13 @@ namespace Siltline
                     Clod(surface,Spread()*(1.2f+Noise()*2)+Vector3.up*(3+Noise()*4)*size,born,.03f,.035f,new Color(.85f,.94f,1,.9f),.05f);
                 return;
             }
+            bool artillery=shell!=null && !hellfire;
             if (hellfire) FireBurst(camera,center+Vector3.up*(.25f*size),Vector3.up*3,born,size*.6f);
+            if (artillery)
+            {
+                // The hot gas vents up through the faster, darker jets of soil.
+                FireBurst(camera,center+Vector3.up*(.6f*size),Vector3.up*(6*size),born,size*.88f);
+            }
             if (center.y<floor+3) landscape.Stir(spot,born,Mathf.Min(6,size*6));
             // Sample the same support as the returning clods once at birth.
             // For a stationary column the launch direction is the surface normal.
@@ -2833,8 +2875,10 @@ namespace Siltline
                 bool hot=k%3!=1;
                 var velocity=fan*(speed*(16+Noise()*21));
                 if (k%3!=0) velocity.y*=.52f;
-                Ember(source,Outward(velocity,face),born,.085f+Noise()*(hot ? .13f : .19f),9.8f,floor,
-                    hot ? .047f : .015f,hot ? new Color(7,3.45f,1.22f) : new Color(.032f,.021f,.012f));
+                bool flare=artillery && hot;
+                float life=.085f+Noise()*(hot ? .13f : .19f);
+                Ember(source,Outward(velocity,face),born,flare ? life*1.9f : life,9.8f,floor,
+                    flare ? .089f : hot ? .047f : .015f,hot ? new Color(7,3.45f,1.22f) : new Color(.032f,.021f,.012f));
             }
         }
 
@@ -3435,24 +3479,42 @@ namespace Siltline
             {
                 var shell=shells[i];
                 float fired=BurstAge(shell.Tick,game.Ticks,tick);
-                if (fired>=0 && fired<(ShowsBoost(shell) ? BoostTime : .105f) &&
-                    ShowsTube(game,view,shell) && InView(camera,shell.Muzzle))
+                bool rack=Profile.RocketBattery(shell.Source);
+                float flash=rack ? .24f : shell.Source==Role.Sokol ? .18f : .12f;
+                bool boost=rack && fired<BoostTime;
+                bool incoming=tick>=shell.Explosion-6 && tick<shell.Explosion;
+                if (fired>=0 && (fired<flash || boost || incoming) && ShowsTube(game,view,shell))
                 {
-                    if (fired<.105f)
+                    bool path=ShellTrace(shell,tick);
+                    if (fired<flash && InView(camera,shell.Muzzle))
                     {
-                        float fade=1-fired/.105f;
+                        float fade=1-fired/flash;
+                        float size=(shell.Source==Role.Sokol ? 1.42f : shell.Source==Role.Mortar ? .55f : .88f)*Mathf.Sqrt(scale);
                         var along=Tube(shell);
-                        Muzzle(shell.Muzzle,along,toward,right,up,fade,2*Mathf.Sqrt(scale),shell.Tick);
-                        Illuminate(camera,shell.Muzzle+along*.27f,26*fade*fade);
+                        Plume(shell.Muzzle,along,right,up,fade,size,shell.Tick);
+                        Illuminate(camera,shell.Muzzle+along*.4f,100*size*size*fade*fade);
+                        if (boost && path)
+                        {
+                            var rear=Exhaust(shell,out var axis);
+                            Plume(rear,-axis,right,up,fade,size*1.28f,shell.Tick);
+                            Illuminate(camera,rear-axis,115*fade*fade);
+                        }
                     }
-                    if (ShowsBoost(shell))
+                    if (path && fired>0 && (boost || incoming))
                     {
-                        var tip=shell.At(tick);
-                        var tail=shell.At(tick-.065f/Skirmish.Step);
-                        float heat=1-Mathf.InverseLerp(.13f,BoostTime,fired);
-                        float width=Mathf.Max(.09f,stroke*1.5f);
-                        Streak(tail,tip,toward,width,new Color(3,.4f,.03f,0),new Color(6,3.9f,1.1f,heat));
-                        FlashPuff(tip,right*width*3,up*width*3,new Color(5,1.24f,.13f,.67f*heat));
+                        var head=shell.At(tick);
+                        if (!InView(camera,head) || view.AirFeed && !game.AirSeesPoint(head)) continue;
+                        var tail=shell.At(tick-1.6f);
+                        var along=(head-tail).normalized;
+                        if (boost)
+                        {
+                            float heat=1-Mathf.InverseLerp(.31f,BoostTime,fired);
+                            float width=Mathf.Max(.16f,stroke*1.7f);
+                            Rocket(head,along,toward,right,up,stroke,scale,Vector3.Distance(shell.Muzzle,head));
+                            Streak(tail,head,toward,width*1.8f,new Color(3,.28f,.025f,0),new Color(6,2.6f,.42f,heat));
+                            FlashPuff(head,right*width*5,up*width*5,new Color(5,1.24f,.13f,.84f*heat));
+                        }
+                        else Round(tail,head,along,toward,Mathf.Max(.063f,stroke),3,new Color(1.6f,.86f,.4f),true);
                     }
                 }
                 float age=BurstAge(shell.Explosion,game.Ticks,tick);

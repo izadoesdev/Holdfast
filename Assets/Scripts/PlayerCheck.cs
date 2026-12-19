@@ -7042,17 +7042,7 @@ namespace Siltline
             for (int i=0;i<600 && team.Leader.Ammo==stats.PersonalStores;i++) game.Tick();
             Require(team.Mission!=null && team.Mission.Ordered && team.Mission.Smoke==stats.CanScreen &&
                 team.Leader.Ammo==stats.PersonalStores-1 ? null : role+" did not fire the chosen payload");
-            // The opening bearing puts the raised rails behind the score strip.
-            var focus=open;
-            if (role==Role.Katyusha)
-            {
-                var rig=field.Rig;
-                for (int i=0;i<80 && Vector2.Dot(team.Lay,rig.North)>-.42f;i++)
-                    rig.Steer(.05f,new CameraInput { Spin=-1 });
-                focus+=rig.Right*3.5f+rig.North*2;
-            }
-            float span=role==Role.Katyusha ? 22 : 18;
-            field.Rig.Frame(focus,span);
+            var (focus,span)=FrameBattery(field,team,open);
             for (int i=0;i<5;i++) yield return null;
             Require(hud.SelectedSupply(game.Groups[team.Id])==(team.Leader.Ammo,stats.PersonalStores) ?
                 null : role+" supply card missed the first shot");
@@ -7089,7 +7079,7 @@ namespace Siltline
                     }
                 }
                 field.Act(Action.Pause);
-                yield return Recording("KatyushaView",17*30,Flag("-clip") ? 1 : 0,lens,target,Observe);
+                yield return Recording("KatyushaView",17*30,0,lens,target,Observe);
                 field.Act(Action.Pause);
                 Require(half && impacts ? null : "Katyusha stopped before completing both sweeps");
                 field.Rig.Frame(focus,span);
@@ -7111,6 +7101,93 @@ namespace Siltline
                 for (int i=0;i<48;i++) { game.Tick(); yield return null; }
                 Save(lens,target,"MarketScreen");
             }
+            if (Flag("-clip")) yield return BatteryFilm(field,lens,target,stats,open,mark);
+        }
+
+        static (Vector2 focus,float span) FrameBattery(FieldGame field,Section team,Vector2 open)
+        {
+            // Look across the bore. Leave room in front for the round and behind for the backblast.
+            var rig=field.Rig;
+            for (int i=0;i<80 && Vector2.Dot(team.Lay,rig.North)>-.42f;i++)
+                rig.Steer(.05f,new CameraInput { Spin=-1 });
+            bool rocket=Profile.RocketBattery(team.Role);
+            var focus=open+rig.Right*(rocket ? 3.5f : 1.5f)+rig.North*2;
+            float span=field.Minimal ? (rocket ? 17 : 15) : (rocket ? 22 : 18);
+            rig.Frame(focus,span);
+            return (focus,span);
+        }
+
+        // Shoot a fresh HE mission with the ordinary F2 view. The paused first-round
+        // HUD checks above would otherwise consume the launch sound before recording.
+        static IEnumerator BatteryFilm(FieldGame field,Camera lens,RenderTexture target,Profile stats,Vector2 open,Vector2 mark)
+        {
+            var role=stats.Family;
+            field.Restart(new MatchRules(BattleMode.TownControl,versus:true,alderFaction:Profile.BatteryFaction(role)));
+            if (!field.Paused) field.Act(Action.Pause);
+            yield return null;
+            var game=field.Game;
+            var team=game.StageCheck(1,role,open,stats.Name);
+            team.Leader.Facing=(open-mark).normalized;
+            for (int i=0;i<8;i++) game.Tick();
+            Require(game.FireMission(game.Groups[team.Id],mark));
+            const int second=Production.TicksPerSecond;
+            for (int i=0;i<600 && (team.LaidAt<0 || game.Ticks<team.LaidAt-second/2);i++) game.Tick();
+            Require(team.Mission is { Ordered:true,Smoke:false } && team.LaidAt>game.Ticks && field.MatchSpeed==1 ?
+                null : role+" not ready to film");
+            yield return CleanView(field);
+            FrameBattery(field,team,open);
+            for (int i=0;i<4;i++) yield return null;
+
+            var frame=new Rect(.03f,.05f,.94f,.9f);
+            bool Framed(Vector3 position)
+            {
+                var p=lens.WorldToViewportPoint(position);
+                return p.z>0 && frame.Contains(p);
+            }
+            int previous=game.Ticks,launched=0,landed=0,seen=0;
+            int frames=0,cut=-1,firstHit=0,lastShot=0;
+            void Observe()
+            {
+                foreach (var shot in game.Shells)
+                {
+                    if (shot.Side!=team.Side || shot.Source!=role || shot.Smoke) continue;
+                    if (shot.Launch && shot.Tick>previous && shot.Tick<=game.Ticks)
+                    {
+                        Require(cut<0 && Framed(shot.Muzzle) && Framed(shot.At(shot.Tick+2)) ?
+                            null : role+" launch out of frame");
+                        if (++launched==1) firstHit=shot.Explosion;
+                        lastShot=shot.Tick;
+                    }
+                    if (!shot.Burst || shot.Explosion<=previous || shot.Explosion>game.Ticks) continue;
+                    ++landed;
+                    if (cut>=0 && Framed(shot.Landing)) ++seen;
+                }
+                previous=game.Ticks;
+                // Finish the current frame before the cut. The next pose and listener
+                // then both start over town. Bound the size of the four long sequences.
+                Save(lens,target,$"{role}View{frames++:000}",true,quality:78);
+                // Hold through the last recoil, then cut in time for the incoming whistle.
+                // The long ripples overlap their first impacts.
+                if (cut<0 && launched==stats.MissionRounds && game.Ticks>=lastShot+second &&
+                    game.Ticks>=firstHit-second)
+                {
+                    cut=frames;
+                    var rig=field.Rig;
+                    // See the rocket rows sweep across the screen, clear of the rooftops.
+                    if (Profile.RocketBattery(role))
+                        for (int i=0;i<80 && Vector2.Dot(team.Lay,rig.North)<.95f;i++)
+                            rig.Steer(.05f,new CameraInput { Spin=1 });
+                    rig.Frame(mark,role==Role.Katyusha ? 46 : 32);
+                }
+            }
+            int seconds=role switch { Role.Badger=>22, Role.Branik=>13, _=>18 };
+            field.Act(Action.Pause);
+            yield return Recording(role+"View",seconds*30,0,lens,target,Observe,afterPose:true);
+            field.Act(Action.Pause);
+            yield return PressKey(UnityEngine.InputSystem.Key.F2);
+            Debug.Log($"BATTERY {role}: {launched} launches, cut frame {cut}, {seen}/{landed} impacts in frame");
+            Require(!field.Minimal && launched==stats.MissionRounds && landed==launched && seen>landed/2 ?
+                null : role+" incomplete salvo footage");
         }
 
         // What the speakers play for `frames` frames at 30 a second, written as
@@ -7146,7 +7223,7 @@ namespace Siltline
             float peak=0;
             foreach (float v in sound) peak=Mathf.Max(peak,Mathf.Abs(v));
             Debug.Log($"RECORDED {name}: {frames/30f:F0} s, audio {(hearing ? $"{sound.Count/channels/(float)AudioSettings.outputSampleRate:F1} s, peak {peak:F3}" : "unavailable")}");
-            if (film!=null || Flag("-check-distant") || Flag("-check-radio"))
+            if (film!=null || Flag("-check-distant") || Flag("-check-radio") || Flag("-check-mortar") && Flag("-clip"))
                 Require(hearing && channels==2 && peak>0 && peak<1 ? null : "Invalid stereo output: "+name);
         }
 
@@ -9578,22 +9655,22 @@ namespace Siltline
             Debug.Log(message);
         }
 
-        internal static void Save(Camera camera,RenderTexture buffer,string name,bool jpg=false,System.Action<Texture2D> inspect=null)
+        internal static void Save(Camera camera,RenderTexture buffer,string name,bool jpg=false,System.Action<Texture2D> inspect=null,int quality=92)
         {
             var pixels=new Texture2D(buffer.width,buffer.height,TextureFormat.RGB24,false);
             try
             {
                 Capture(camera,buffer,pixels);
                 inspect?.Invoke(pixels);
-                SavePixels(pixels,name,jpg);
+                SavePixels(pixels,name,jpg,quality);
             }
             finally { Destroy(pixels); }
         }
 
-        static void SavePixels(Texture2D pixels,string name,bool jpg=false)
+        static void SavePixels(Texture2D pixels,string name,bool jpg=false,int quality=92)
         {
             string dest=Path.GetFullPath(Path.Combine(Application.dataPath,"../../"+name+(jpg ? ".jpg" : ".png")));
-            if (jpg) { File.WriteAllBytes(dest,pixels.EncodeToJPG(92)); return; }
+            if (jpg) { File.WriteAllBytes(dest,pixels.EncodeToJPG(quality)); return; }
 
             // Only native rendering and the readback need the Unity thread.
             var data=pixels.GetRawTextureData<byte>();

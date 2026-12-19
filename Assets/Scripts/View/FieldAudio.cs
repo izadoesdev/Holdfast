@@ -8,7 +8,7 @@ namespace Siltline
     // picture: an unseen rifle is heard only where its rounds land, and its
     // report comes from no particular side. Loudness and side follow the view:
     // near the middle of the screen and zoomed in is loud, the far side of the
-    // district a murmur. Sounds are made by Art/sounds.py.
+    // district a murmur. FieldFoley supplements the Art/sounds.py recordings.
     //
     // Each report blends a close take into its distant counterpart as
     // the camera pulls away. Both share a single delayed event on the
@@ -24,7 +24,7 @@ namespace Siltline
         // Mix classes, not slot ranges. No class owns or preempts a voice.
         const int Pass=1, Landing=2, Heavy=3, Grenade=4, Collapse=5,
             Incoming=6, Blast=7, WreckBoom=8, WreckMetal=9;
-        const float IncomingSeconds = 1.6f;
+        internal const float IncomingSeconds = 1.6f;
         const float AnonymousDelay=.6f;
         readonly double epoch=AudioSettings.dspTime;
         float lastSpeed=1;
@@ -221,6 +221,12 @@ namespace Siltline
                 list.Add(BattleBus.Decode(clip));
             }
             groups.Add("Katyusha",new() { BattleBus.Decode(FieldFoley.RocketRush()) });
+            groups.Add("Pressure",new() { BattleBus.Decode(FieldFoley.Pressure()) });
+            foreach (var model in Profile.Batteries)
+            {
+                var dive=FieldFoley.Dive(model.Family);
+                groups.Add(dive.name,new() { BattleBus.Decode(dive.clip) });
+            }
             foreach (var pair in groups)
             {
                 // Unity does not guarantee resource order. Keep each numbered
@@ -846,19 +852,55 @@ namespace Siltline
             }
         }
 
+        // At fast forward several motors and tails overlap in real time.
+        // Share their energy without cutting off a single voice.
+        static float VolleyLevel(Role role,float speed)
+        {
+            if (!Profile.Battery(role)) return 1;
+            float overlap=Profile.RocketBattery(role) ? speed : speed/3;
+            return overlap>1 ? 1/Mathf.Sqrt(overlap) : 1;
+        }
+
+        // Reuse the report's origin, occlusion trace and propagation delay.
+        // Only the main report excites the valley return.
+        void Pressure(Heard cue,float amount)
+        {
+            cue.Sound="Pressure";
+            cue.Lane=Landing;
+            cue.Delay+=.055f;
+            cue.Gain*=amount;
+            heard.Add(cue);
+        }
+
+        void TubeReport(FieldCamera rig,in Shell round,float speed)
+        {
+            var (bank,gain,pitch)=round.Source switch
+            {
+                Role.Badger=>("MortarLaunch",1.03f,-.17f),
+                Role.Sokol=>("Cannon",1.3f,-.21f),
+                Role.Branik=>("Launcher",1.26f,-.14f),
+                Role.Katyusha=>("Katyusha",1.3f,0f),
+                _=>("MortarLaunch",.96f,0f)
+            };
+            var cue=Locate(rig,round.Muzzle.Ground(),Heavy,round.Muzzle.y);
+            cue.Sound=bank;
+            cue.PitchShift=pitch;
+            cue.Gain=cue.ListenerGain*gain*VolleyLevel(round.Source,speed);
+            heard.Add(cue);
+            if (round.Source is Role.Badger or Role.Sokol or Role.Branik) Pressure(cue,.34f);
+        }
+
+        bool SawLaunch(in Shell round) =>
+            round.Launch && (view is not { AirFeed:true } || game.AirSeesPoint(round.Muzzle));
+
         void Mortar(FieldCamera rig,in Shell round,int index,int now,float speed,float fraction)
         {
             if (round.Flight>0 && round.Tick > heardTo && round.Tick <= now)
             {
-                if (round.Launch && (view is not { AirFeed:true } || game.AirSeesPoint(round.Muzzle)))
-                {
-                    bool rocket=round.Source==Role.Katyusha;
-                    Hear(rig,round.Muzzle.Ground(),rocket ? "Katyusha" : "MortarLaunch",rocket ? .68f : .78f,
-                        Heavy,elevation:round.Muzzle.y);
-                }
+                if (SawLaunch(round)) TubeReport(rig,round,speed);
                 // ShellReports masks unseen sources as mortars. Suppress even
                 // anonymous thumps that would identify a rack by its cadence.
-                else if (game.AllShells[index].Source!=Role.Katyusha) Anonymous("MortarLaunch",.78f,0);
+                else if (!Profile.RocketBattery(game.AllShells[index].Source)) Anonymous("MortarLaunch",.78f,0);
             }
             int warn = round.Explosion-WarningTicks(speed);
             bool incoming=round.Tick<=now && warn<=now && now<round.Explosion &&
@@ -873,9 +915,27 @@ namespace Siltline
             var (gain,pan,distance,ground)=hidden ?
                 (RangeGain(heardAt),0f,heardAt,heardAt) : Place(rig,at);
             float listenerGain=gain;
-            gain*=incoming ? .9f : 1.2f;
             if (warnings.TryGetValue(round.AudioId,out var prior) && incoming) return;
             if (hit) warnings.Remove(round.AudioId);
+            // Never identify a concealed gun from the sound of a visible
+            // landing. Enemy approaches stay on the anonymous whistle.
+            bool known=!hidden && round.Flight>0 && SawLaunch(round);
+            var source=known ? round.Source : Role.Mortar;
+            var (bank,force,pitch)=source switch
+            {
+                Role.Badger=>("MortarBlast",1.45f,-.08f),
+                Role.Sokol=>("MortarBlast",1.49f,-.23f),
+                Role.Branik=>("Crush",1.36f,-.18f),
+                Role.Katyusha=>("Burst",1.28f,-.09f),
+                _=>("MortarBlast",known ? 1.34f : 1.2f,0f)
+            };
+            if (round.Smoke) (bank,force,pitch)=("Thud",1.2f,0f);
+            if (incoming)
+            {
+                bank=Profile.Battery(source) ? FieldFoley.Dive(source).name : "MortarIncoming";
+                force=Profile.RocketBattery(source) ? .76f : .9f;
+            }
+            gain*=force*VolleyLevel(source,speed);
             float delay;
             if (hit)
             {
@@ -889,7 +949,7 @@ namespace Siltline
             else delay=hidden ? AnonymousDelay : TravelDelay(ground);
             var sound=new Heard
             {
-                Sound=incoming ? "MortarIncoming" : round.Smoke ? "Thud" : "MortarBlast",
+                Sound=bank, PitchShift=incoming ? 0 : pitch,
                 Lane=incoming ? Incoming : Blast, Round=round.AudioId,
                 Elevation=hit && !hidden ? round.Landing.y : null,
                 Path=hit && !hidden ? Trace(at,round.Landing.y,reflect:true) : default,
@@ -899,6 +959,8 @@ namespace Siltline
             };
             if (incoming) warnings.Add(round.AudioId,sound);
             heard.Add(sound);
+            if (hit && !round.Smoke && Profile.Battery(source))
+                Pressure(sound,source==Role.Sokol ? .43f : .37f);
             if (hit && round.Flight==0 && round.Burst && round.Side==game.Viewer && rig.AirCenter.HasValue)
             {
                 // Let the low body and falling grit arrive behind the crack.

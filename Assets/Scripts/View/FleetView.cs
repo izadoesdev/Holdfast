@@ -692,15 +692,13 @@ namespace Siltline
             bool hit=age<1 && pose.ImpactDirection!=Vector2.zero;
             bool rolling=GroundRide(f,pose,heading,last,dt,age,hit,ref height);
             // The suspension loads quickly, then rebounds once before settling.
-            float recoil=0;
-            bool firing=gunner!=null && gunner.MortarFireUntil>game.Ticks;
-            if (firing || pose.Firing && !pose.Dead && rig.Spec.Gun!=null)
+            float recoil=rig.Battery?.Suspension(gunner,game.Ticks+tickFraction) ?? 0;
+            if (pose.Firing && !pose.Dead && rig.Spec.Gun!=null)
             {
-                int until=firing ? gunner.MortarFireUntil : pose.ActionUntil;
-                float since=(game.Ticks+tickFraction-(until-Person.FireGestureTicks))*Skirmish.Step;
+                float since=(game.Ticks+tickFraction-(pose.ActionUntil-Person.FireGestureTicks))*Skirmish.Step;
                 if (since>=0)
                 {
-                    bool heavy=role is Role.Tank or Role.Sokol;
+                    bool heavy=role==Role.Tank;
                     float t=since/(heavy ? .55f : .31f);
                     float weight=heavy ? 4.6f : role==Role.IFV ? 2.1f : .85f;
                     // The chassis follows the first sharp impulse, then rocks back more slowly.
@@ -709,14 +707,14 @@ namespace Siltline
                 }
             }
             // A broadside rocks the suspension sideways, not along the road.
-            var bearing=firing ? gunner.Team.Lay : pose.ActionFacing;
+            var bearing=gunner!=null ? gunner.Team.Lay : pose.ActionFacing;
             var kick=recoil==0 ? Vector3.zero : Quaternion.Inverse(heading)*bearing.World(0)*recoil;
             float pitch=rig.Pitching+shock*3-2*impact-kick.z;
             float bank=rig.Sway+sign*(4.2f*impact+shock*5)+kick.x;
             if (pose.Dead && age>=.68f) { pitch=-2; bank=sign*4.2f; }
             var road=f.GroundTilt*heading;
             var rotation=road*Quaternion.Euler(pitch,0,bank);
-            height-=Mathf.Abs(recoil)*.019f;
+            height-=rig.Battery!=null ? recoil*.024f : Mathf.Abs(recoil)*.019f;
             height+=Mathf.Abs(shock)*.046f-impact*(rig.Wheels.Length==0 ? .115f : .225f);
             RunningGear(f,pose,rotation,height,moved || rolling,impact);
             f.DisplayPoint=pose.Position.World(height);

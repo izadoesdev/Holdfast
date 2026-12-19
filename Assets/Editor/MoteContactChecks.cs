@@ -86,6 +86,20 @@ namespace Siltline.Editor
             Check(strike.Sample(end+20,out _,out float sweep) && tank.Sample(end+20,out _,out float shellSweep) &&
                 sweep>shellSweep && strike.FlashRadius(0)>tank.FlashRadius(0) && FieldEffects.ShellSize(visible)==BlastCharge.Mortar.Scale,
                 "the Reaper lost its wider flash or dust front, or changed a mortar burst");
+            foreach (var role in new[] { Role.Branik,Role.Katyusha })
+            {
+                var muzzle=new Vector3(90,6,85);
+                var mark=muzzle+Vector3.forward*320;
+                var rocket=new Shell(muzzle,mark,1,end,135,true,false,false,source:role);
+                var rear=FieldEffects.Exhaust(rocket,out var axis);
+                var flash=new Shell(muzzle,default,-1,end,135,true,false,false,source:role);
+                var blast=new Shell(default,mark,-1,end,135,false,true,false,source:role);
+                Check(rear.y<muzzle.y && rear.z<muzzle.z && rear.y>0 && Mathf.Abs(axis.sqrMagnitude-1)<.001f &&
+                    FieldEffects.ShellTrace(rocket,end) && FieldEffects.ShellTrace(rocket,rocket.Explosion-.1f) &&
+                    !FieldEffects.ShellTrace(rocket,rocket.Explosion) && !FieldEffects.ShellTrace(rocket,end-1) &&
+                    !FieldEffects.ShellTrace(flash,end) && !FieldEffects.ShellTrace(blast,end),
+                    role+" exhaust missed the rails or the trail revealed an unreported flight");
+            }
             var reported=new Grenade(Vector3.zero,Vector3.zero,0,end-Grenade.Fuse);
             static FieldEffects.FrameEvents Between(int previous,float from,int now,float to) =>
                 new(previous,previous+from,now,now+to);

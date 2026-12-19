@@ -411,6 +411,20 @@ namespace Siltline.Editor
                 Check(audio.Requested==requested+1 &&
                     audio.PlayingSounds.Count(v=>v.Sound.Clip==FieldFoley.RocketRush())==1,
                     "a witnessed rocket launch lost or repeated its motor");
+
+                // Both enemy approaches must stay anonymous, even the one
+                // whose motor was visible. Our own aim can carry a distinct dive.
+                var badger=game.StageCheck(1,Role.Badger,middle);
+                game.AdvancePoseClock();
+                var round=game.QueueShell(badger,new FireMission { Effect=true },muzzle,target,140,true,false);
+                Move(middle);
+                while (game.Ticks<round.Explosion-FieldAudio.WarningTicks(1)) game.AdvancePoseClock();
+                Move(target);
+                for (int i=0;i<13;i++) bus.Mix(block,2);
+                Check(audio.PlayingSounds.Count(v=>v.Sound.Clip.name.StartsWith("MortarIncoming",StringComparison.Ordinal) &&
+                    v.Pan==0)>=2 && audio.PlayingSounds.Count(v=>v.Sound.Clip==FieldFoley.Dive(Role.Badger).clip)==1 &&
+                    !audio.PlayingSounds.Any(v=>v.Sound.Clip==FieldFoley.Dive(Role.Katyusha).clip),
+                    "a battery warning identified an unseen approach or lost a known dive");
             }
             finally
             {
@@ -776,6 +790,19 @@ namespace Siltline.Editor
         public static void Run()
         {
             PlacementSounds();
+            foreach (var model in Profile.Batteries)
+            {
+                var dive=BattleBus.Decode(FieldFoley.Dive(model.Family).clip);
+                float early=0,late=0;
+                int third=dive.Samples.Length/3;
+                for (int i=0;i<third;i++)
+                {
+                    early+=Mathf.Abs(dive.Samples[i]);
+                    late+=Mathf.Abs(dive.Samples[i+2*third]);
+                }
+                Check(Mathf.Abs(dive.Length-FieldAudio.IncomingSeconds)<.001f && early>0 && late>4*early,
+                    model.Family+" approach lost its crescendo or missed the warning window");
+            }
             // FieldAudio decodes every clip at startup. Numbered takes are checked separately.
             var loops=VehicleLibrary.Field.SelectMany(v=>new[]{v.Engine,v.RunningGear}).ToHashSet();
             loops.UnionWith(new[]{"Fire","Hydraulic","Turret"});

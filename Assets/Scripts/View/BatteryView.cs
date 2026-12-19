@@ -66,6 +66,25 @@ namespace Siltline
                 _=>(Vector3)Skirmish.RailOffset(role,i*(Profile.Roster[(int)role].PersonalStores/RackCount))
             };
 
+            // Sample the discharge on the simulation clock. The load starts at zero
+            // on the launch tick and the rails settle before the next ripple.
+            static float SinceShot(Person p,float now) => p!=null && p.MortarFireUntil>0 ?
+                (now-(p.MortarFireUntil-Person.FireGestureTicks))*Skirmish.Step : -1;
+
+            internal float Suspension(Person p,float now)
+            {
+                float age=SinceShot(p,now);
+                if (age<=0 || age>=.9f) return 0;
+                // The carriage takes the first blow. Weight reaches the springs
+                // a little later, with one smaller rebound in the other direction.
+                float t=role==Role.Sokol ? age*.64f : age;
+                float load=Stroke(t,.02f,.11f,.13f,.31f)-.36f*Stroke(t,.24f,.36f,.38f,.56f);
+                return load*(role switch
+                {
+                    Role.Sokol=>3.15f, Role.Badger=>1.25f, Role.Branik=>1.85f, _=>1.5f
+                });
+            }
+
             internal void Pose(Person p,float now,bool own,float impact)
             {
                 // A closed rack gives away no reserve count on a contact or preview.
@@ -88,13 +107,30 @@ namespace Siltline
                 var home=Yoke.parent.rotation;
                 Yoke.rotation=swing>0 && team.Lay.sqrMagnitude>.5f ?
                     Quaternion.Slerp(home,Quaternion.LookRotation(-team.Lay.World(0)),swing) : home;
-                float kick=p!=null && p.MortarFireUntil>now ?
-                    Stroke((now-p.MortarFireUntil+Person.FireGestureTicks)*Skirmish.Step,0,.055f,.08f,.49f) : 0;
                 float pitch=Mathf.SmoothStep(rest,elevation,set)-9*impact;
-                if (Profile.RocketBattery(role)) pitch+=kick*2;
+                float slide=0, age=SinceShot(p,now);
+                if (age>0 && age<1)
+                {
+                    // The gun runs back along its bore and returns under damping.
+                    // The open rails flex at the pivot without sliding off the bed.
+                    if (role==Role.Sokol)
+                    {
+                        slide=.68f*Stroke(age,0,.085f,.16f,1);
+                        pitch+=1.6f*Stroke(age,0,.12f,.14f,.56f);
+                    }
+                    else if (role==Role.Badger)
+                    {
+                        slide=.18f*Stroke(age,0,.06f,.09f,.45f);
+                        pitch+=2.2f*Stroke(age,0,.08f,.1f,.36f);
+                    }
+                    else
+                    {
+                        float flick=Stroke(age,0,.068f,.09f,.25f)-.31f*Stroke(age,.19f,.29f,.31f,.52f);
+                        pitch+=flick*(role==Role.Branik ? 3.4f : 2.65f);
+                    }
+                }
                 var turn=Quaternion.Euler(pitch,0,0);
-                float slide=role==Role.Sokol ? .34f : role==Role.Badger ? .1f : 0;
-                Tube.SetLocalPositionAndRotation(turn*Vector3.forward*(kick*slide),turn);
+                Tube.SetLocalPositionAndRotation(turn*Vector3.forward*slide,turn);
             }
         }
 
