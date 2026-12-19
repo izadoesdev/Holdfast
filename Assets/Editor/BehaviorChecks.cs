@@ -4171,9 +4171,14 @@ namespace Siltline.Editor
                 var threat=at+new Vector2(20,55);
                 p.See(new Sighting(77,1,"Contact",threat,Vector2.left,Role.IFV));
                 p.Suppress(threat,.15f,1);
-                for (int t=1;t<=20;t++) p.Step(map,t);
+                for (int t=1;t<=20;t++)
+                {
+                    p.Previous=p.Position;
+                    p.Step(map,t);
+                }
                 Check(p.Duty==Duty.Moving && p.Running && p.Position.y>at.y+2 && p.Destination==p.MarchGoal,
-                    $"fit runner abandoned a crossing at {p.Position} for {p.Duty}");
+                    $"crossing from {at} to {p.MarchGoal} at {p.Position}, {p.Duty} {p.Stance}, "+
+                    $"running {p.Running}, speed {p.Velocity.magnitude:F2}, heading to {p.Destination}");
                 if (pin) p.Suppress(threat,1,21);
                 else
                 {

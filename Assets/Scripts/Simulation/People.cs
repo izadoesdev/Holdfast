@@ -1187,8 +1187,8 @@ namespace Siltline
             if (!underFire && nextBreakRange>0 && tick-alarmUntil>=ContactMemory &&
                 Duty==Duty.Moving && Walking) lastClearAdvance=tick;
             // A fit runner commits to the crossing. Pressure can still break their nerve.
-            if (alert && Health==Condition.Fit && Strain<RestThreshold &&
-                (Walking && OrderedRun || tick>=pressureUntil && (HoldingStation || Serving || Covering))) return;
+            if (alert && (CommittedRun ||
+                tick>=pressureUntil && (HoldingStation || Serving || Covering) && !Shaken)) return;
             if (review && ready && ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
                 !HoldingStation && !InPassage && !pendingFoot && interruptedOrder!=LastOrder && tick>=committedUntil &&
                 (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0)

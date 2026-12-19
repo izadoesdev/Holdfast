@@ -1333,7 +1333,7 @@ namespace Siltline
                 RecentReport(tick) is Sighting report)
                 face=(report.Position-Position).normalized;
             UpdateCover(map,tick);
-            bool stayLow=tick<lowUntil && !Sheltered && patient==null && Helper==null &&
+            bool stayLow=tick<lowUntil && !CommittedRun && !Sheltered && patient==null && Helper==null &&
                 Building==null && Team.Work==null && Team.Party<0 && !Serving;
             Stance=Inside ? Stance.Crouch : (Pinned || stayLow) && !Withdrawing(tick) ? Stance.Prone :
                 alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;

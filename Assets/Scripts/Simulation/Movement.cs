@@ -1315,6 +1315,7 @@ namespace Siltline
         const float RunBonus=1.94f;
         bool rushing;
         bool OrderedRun => Team.RunOrder==LastOrder && Duty==Duty.Moving && OnMarch;
+        bool CommittedRun => Walking && OrderedRun && !Pinned && !Shaken;
         float RunEffort => Walking && Health==Condition.Fit && Stance==Stance.Stand && !Pinned &&
             (rushing || OrderedRun)
                 ? Mathf.InverseLerp(.81f,.4f,Fatigue) : 0;
