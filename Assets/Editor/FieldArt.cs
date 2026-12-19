@@ -208,8 +208,8 @@ namespace Siltline.Editor
             int size = Mathf.NextPowerOfTwo(Mathf.Max(width, height));
             bool npot = !Mathf.IsPowerOfTwo(width) || !Mathf.IsPowerOfTwo(height);
             bool normal = image == "Wear" || image.EndsWith("_Normal", StringComparison.Ordinal);
-            bool ground = image == "RedSaltGround";
-            bool alpha = !normal && !ground && image is not ("RedSaltCanopy" or "Grit" or "RedSaltDistrict");
+            bool ground = image is "RedSaltGround" or "RedSaltDistrict";
+            bool alpha = !normal && !ground && image is not ("RedSaltCanopy" or "Grit");
             bool cutout = atlas && !normal;
             var scale = atlas || ground ? TextureImporterNPOTScale.ToLarger : TextureImporterNPOTScale.None;
             bool print = image is "Print" or "RedSaltDistrict", glyphs = image == "Glyphs";

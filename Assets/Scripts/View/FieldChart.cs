@@ -407,8 +407,17 @@ namespace Siltline
                 }
                 var tint=g.Party>=0?amber:picked || inspect?white:territoryFriendly;
                 float size=picked || inspect?10:ExpandedMap?7:5;
-                Dot(p,size+3,ink);
-                Dot(p,size,tint);
+                if (g.Stats.Human)
+                {
+                    Dot(p,size+3,ink);
+                    Dot(p,size,tint);
+                }
+                else
+                {
+                    var vehicle=new Rect(p.x-size*.5f,p.y-size*.5f,size,size);
+                    Paint(Grow(vehicle,1.5f),ink);
+                    Paint(vehicle,tint);
+                }
                 if (!ExpandedMap) continue;
                 if (picked || inspect) Dot(p,16,focusGold,true);
                 var rect=new Rect(p.x-8,p.y-8,16,16);
@@ -632,6 +641,9 @@ namespace Siltline
             input[2]=MapPoint(play.Rig.ViewCorner(field.max));
             input[3]=MapPoint(play.Rig.ViewCorner(new Vector2(field.xMin,field.yMax)));
             var front=(input[2]+input[3])*.5f;
+            // Keep the outline at overview zoom without whitening the entire district.
+            float coverage=(input[1]-input[0]).magnitude*(input[3]-input[0]).magnitude/(chart.width*chart.height);
+            float fill=.045f*Mathf.Clamp01(1-2*coverage);
             int count=4;
             for (int edge=0;edge<4;edge++)
             {
@@ -657,7 +669,7 @@ namespace Siltline
             {
                 var a=input[i];
                 var b=input[(i+1)%count];
-                if (i>0 && i<count-1) Quad(input[0],a,b,b,Fade(white,.065f),default);
+                if (fill>0 && i>0 && i<count-1) Quad(input[0],a,b,b,Fade(white,fill),default);
                 Trace(a,b,white,weight);
             }
             // Only the real top edge carries the heading, never a clipped bank.

@@ -576,8 +576,10 @@ out of the defenders' sight where the ground allows. Only then do both go in.
 ### Map views
 
 Press **M** for the district map. The bright roads connect the towns. Fine
-contours mark three metres of elevation. Hover a unit on the map or in the
-roster to trace its route. Select it to keep the route visible. The roster
+contours mark three metres of elevation. Point at the map to read the grid,
+elevation and straight-line range from your first selected unit. Friendly
+circles mark infantry and squares mark vehicles. Hover a unit on the map
+or in the roster to trace its route. Select it to keep the route visible. The roster
 lets you pick units that share a position. Hover a town for block boundaries
 or open **Control** to see all of them. The minimap's left edge has shortcuts
 to your base, the rival base, Control and Supply.

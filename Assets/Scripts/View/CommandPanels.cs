@@ -721,15 +721,24 @@ namespace Siltline
 
         void DistrictMap(Rect area)
         {
-            Text(Objective(Game.Rules,Game.Map.Layout),area.x+4,area.y+16,17,paper,Type.Heavy,max:area.width-8);
+            if (chart.Contains(mouse))
+            {
+                var point=ToMap(play.Pointer);
+                Code(GridName(point),area.x+4,area.y+16,focusGold,17);
+                Text(Join("Elevation ",Metres(Game.Map.Natural(point))),area.x+48,area.y+16,16,paper);
+                if (play.First is Group unit && OnMap(unit))
+                    Text(Join("Range ",Metres(Vector2.Distance(unit.Position,point))),area.xMax-4,area.y+16,16,ice,align:Align.Right);
+            }
+            else Text(Objective(Game.Rules,Game.Map.Layout),area.x+4,area.y+16,17,paper,Type.Heavy,max:area.width-8);
             var home=new Rect(area.x,area.y+40,area.width*.5f-2,40);
             StationButton(home,"Your base   Home",Action.LocateBase,0,ice);
             StationButton(new Rect(home.xMax+4,home.y,home.width,home.height),"Rival base   O",Action.Enemy,play.NextRival,paper,RivalBaseHint);
             RadioSwitch(new Rect(area.x,home.yMax+5,area.width,32));
             float y=home.yMax+48;
+            bool support=play.First!=null && ShowSupport(play.First);
             if (play.Prefs.Roster.Enabled && rosterUnits.Count>0 && !play.PickingPoint)
             {
-                float remaining=area.yMax-y-Game.Towns.Count*35-(play.First==null ? 0 : 44);
+                float remaining=area.yMax-y-Game.Towns.Count*35-(play.First==null ? 0 : support ? 152 : 44);
                 int rows=Mathf.Min((rosterUnits.Count+UnitColumns-1)/UnitColumns,(int)(remaining-10)/UnitHeight);
                 if (rows>0)
                 {
@@ -743,12 +752,12 @@ namespace Siltline
                     area.x+4,y+18,18,white,Type.Heavy,max:area.width-104);
                 StationButton(new Rect(area.xMax-90,y,90,36),"Focus   F",Action.Frame,0,paper);
                 y+=44;
-                if (ShowSupport(g))
+                if (support)
                 {
                     var slot=new Rect(area.x,y,area.width,100);
                     Paint(slot,glassInset);
                     SupportLegend(slot,g);
-                    return;
+                    y=slot.yMax+8;
                 }
             }
             if (Game.Towns.Count>0) MapTowns(area,y,area.yMax,Action.Town);
@@ -2418,7 +2427,8 @@ namespace Siltline
         Force ScoreArmy(int slot) => slot==0 ? Game.Own : RivalAt(slot-1);
 
         float ScoreWidth => Mathf.Min(Game.Rules.Towns || Game.Rules.Deadline>0 || page==Action.ToggleScore ? 620 : 392,w-2*DockWidth-12);
-        float HeaderBottom => BarHeight+(Game.Rules.Towns?34:4);
+        bool TownShortcuts => Game.Rules.Towns && (!ExpandedMap || SupplyOpen);
+        float HeaderBottom => BarHeight+(TownShortcuts?34:4);
         static readonly string[] shortTowns={"Wells","Quarry","Market","Kilns","Gate"};
 
         void ArmyScores(Rect score,bool hot)
@@ -2453,6 +2463,7 @@ namespace Siltline
             }
             Text("Goal",score.center.x,20,14,quiet,Type.Heavy,Align.Center);
             Text(Join(Number(Game.Rules.TownTarget),"  v"),score.center.x,39,17,focusGold,Type.Heavy,Align.Center);
+            if (!TownShortcuts) return;
             float width=ScoreWidth/Game.Towns.Count;
             for (int i=0;i<Game.Towns.Count;i++)
             {
