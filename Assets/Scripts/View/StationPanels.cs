@@ -232,6 +232,8 @@ namespace Siltline
             Text(stock,x+23,y+48,16,white,Type.Heavy,max:134);
 
             var inbound=Game.Inbound;
+            // Keep the gauge between the stock report and the right-aligned caption.
+            float gaugeEnd=right-94, gaugeWidth=gaugeEnd-(x+160);
             if (Outpost!=null)
             {
                 bool cut=Game.RadioCut(Station);
@@ -257,9 +259,10 @@ namespace Siltline
             {
                 Text(Phrase("Every {0}s",inbound.Interval),right,y+48,15,paper,align:Align.Right,max:88);
                 bool ordered=queued.ContainsKey((Profile.Roster[(int)Role.Hauler],true));
+                float pitch=Mathf.Min(17,gaugeWidth/DeliverySchedule.FleetLimit);
                 for (int i=0;i<DeliverySchedule.FleetLimit;i++)
                 {
-                    var center=new Vector2(right-150+i*17,y+48);
+                    var center=new Vector2(gaugeEnd-(DeliverySchedule.FleetLimit-i-.5f)*pitch,y+48);
                     Dot(center,11,i<inbound.Fleet?white:quiet,ring:i>=inbound.Fleet);
                     if (ordered && i==inbound.Fleet) Dot(center,5,amber);
                 }
@@ -267,8 +270,9 @@ namespace Siltline
             else
             {
                 int depth=Game.Own.QueueDepth(Station);
+                float pitch=Mathf.Min(14,gaugeWidth/Production.QueueLimit);
                 for (int i=0;i<Production.QueueLimit;i++)
-                    Block(right-146+i*14,y+43,11,10,i<depth?focusGold:steel);
+                    Block(gaugeEnd-(Production.QueueLimit-i)*pitch,y+43,pitch-2,10,i<depth?focusGold:steel);
                 Text(Join(Pair(depth,Production.QueueLimit)," queued"),right,y+48,15,paper,align:Align.Right,max:86);
             }
 

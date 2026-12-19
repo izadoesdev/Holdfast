@@ -240,6 +240,7 @@ namespace Siltline
         {
             public readonly Rect Row,Label,Cancel;
             public readonly bool Paired;
+            public readonly int WaitingSlots;
             const int MinPitch=24, Button=20;
 
             // Recapture restores the same base. Keep its place unless building
@@ -262,8 +263,10 @@ namespace Siltline
                 float width=(area.width-2)/2;
                 Row=new Rect(area.x+index/rows*(width+2),area.y+line*pitch+2,
                     Paired?width:area.width,pitch-2);
-                Label=new Rect(Row.x,Row.y,width-Button*Production.QueueLimit-2,Row.height);
-                Cancel=new Rect(Row.x+width-Button-2,Row.y,Button+2,Row.height);
+                float room=width-Button-2;
+                WaitingSlots=Mathf.Clamp(Mathf.FloorToInt((room-50)/Button),0,Production.QueueLimit-1);
+                Label=new Rect(Row.x,Row.y,room-Button*WaitingSlots,Row.height);
+                Cancel=new Rect(Row.x+room,Row.y,Button+2,Row.height);
             }
 
             public Rect Waiting(int slot) => new(Label.xMax+Button*(slot-1),Row.y,Button,Row.height);
@@ -325,13 +328,17 @@ namespace Siltline
                     Text(job.Name,left,center,15,white,max:row.xMax-left-(blocked?62:40));
                     Text(clock,row.xMax-3,center,14,blocked?accent:amber,Type.Mono,Align.Right,max:blocked?56:34);
                 }
-                for (int slot=1;slot<depth;slot++)
+                for (int slot=1;slot<depth && slot<=layout.WaitingSlots;slot++)
                 {
-                    var next=jobs[indices[slot]];
+                    // The count refunds just the newest ticket, like right-clicking a card.
+                    bool stack=slot==layout.WaitingSlots && slot<depth-1;
+                    var next=jobs[indices[stack?depth-1:slot]];
                     var waiting=layout.Waiting(slot);
                     bool hover=Hitbox(waiting,Action.CancelProduction,null,next.Ticket);
-                    if (hover) hint=RefundHint(next,true);
-                    Icon(hover?15:OrderIcon(next),waiting.center.x-10,row.center.y-10,20,hover?accent:quiet);
+                    if (hover) hint=Join(stack?"Last in queue / ":null,RefundHint(next,true));
+                    if (stack && !hover)
+                        Text(Phrase("+{0}",depth-slot),waiting.center.x,center,14,amber,Type.Heavy,Align.Center,max:waiting.width);
+                    else Icon(hover?15:OrderIcon(next),waiting.center.x-10,row.center.y-10,20,hover?accent:quiet);
                 }
                 var cancel=layout.Cancel;
                 bool over=Hitbox(cancel,Action.CancelProduction,null,job.Ticket);
