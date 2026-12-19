@@ -158,7 +158,61 @@ namespace Siltline.Editor
                 int mobile=Array.FindAll(team.People,p=>p.Mobile).Length;
                 log.AppendLine().Append($"CONTACT {role} {gap} {mode} first={first} slots={shooters} rounds={rounds} opposing={returnFire} pinned={pinned} mobile={mobile}");
             }
+            foreach (int gap in new[]{30,60})
+            foreach (bool incoming in new[]{false,true})
+                log.AppendLine().Append(ReturnFire(flat,gap,incoming));
             return log.ToString();
+        }
+
+        // Give a rifleman a silent target at 50 m. Add a second section on
+        // the other bearing, with or without one opening shot at the rifleman.
+        static string ReturnFire(Vale flat,int gap,bool incoming)
+        {
+            int stayed=0,switched=0,down=0,silent=0;
+            foreach (int side in new[]{1,-1})
+            for (int trial=0;trial<Trials;trial++)
+            {
+                var game=new Skirmish(flat);
+                game.StageEncounter(trial*1021);
+                var team=game.StageCheck(side,Role.Line,Spot(side));
+                var observer=team.Leader;
+                foreach (var p in team.People) p.NextRound=int.MaxValue;
+                var first=game.StageCheck(-side,Role.Line,Spot(side,40,30));
+                first.HoldFire=true;
+                for (int t=0;t<Production.TicksPerSecond;t++) game.Tick();
+                var second=game.StageCheck(-side,Role.Line,Spot(side,4*gap/5,-3*gap/5));
+                var shooter=second.Leader;
+                if (observer.Target?.Team!=first || !new Look(observer,game.Ticks).Sees(game.Map,shooter))
+                    throw new InvalidOperationException($"Missing rifle contact at {gap} m on side {side}");
+                if (incoming)
+                {
+                    if (!shooter.SpendRound()) throw new InvalidOperationException("Missing opening round");
+                    game.StageShot(shooter,observer);
+                }
+                second.HoldFire=true;
+                if (!observer.Mobile) { ++down; continue; }
+                // Allow a full scan before releasing only the observer's next round.
+                observer.NextRound=game.Ticks+Production.TicksPerSecond;
+                bool fired=false;
+                for (int t=0;t<3*Production.TicksPerSecond && !fired;t++)
+                {
+                    game.Tick();
+                    foreach (var shot in game.AllShots)
+                    {
+                        if (shot.Tick!=game.Ticks) continue;
+                        if (shot.Side!=side || shot.Slot!=observer.Slot || !Near(team,shot.Muzzle))
+                            throw new InvalidOperationException("Unrelated shot during rifle response");
+                        if (Near(first,shot.Impact)) ++stayed;
+                        else if (Near(second,shot.Impact)) ++switched;
+                        else throw new InvalidOperationException("Unattributed rifle response");
+                        fired=true;
+                    }
+                }
+                if (!fired) ++silent;
+            }
+            if (!incoming && (silent!=0 || down!=0 || gap<50 && switched==0))
+                throw new InvalidOperationException($"No reliable control at {gap} m, switched {switched}, silent {silent}, down {down}");
+            return $"RESPONSE gap={gap} incoming={incoming} stayed={stayed} switched={switched} down={down} silent={silent}";
         }
 
         // Both sides can shoot. Keep trades and timeouts separate from outright wins.
