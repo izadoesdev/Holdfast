@@ -6130,10 +6130,25 @@ namespace Siltline
         static IEnumerator Ricochets(FieldGame field,Camera lens,RenderTexture target)
         {
             var game=field.Game;
-            var axis=-field.Rig.Right+field.Rig.North*.32f;
-            var center=game.OpenField(axis.normalized,p=>game.Map.Routes.Free(p,Travel.Wheel));
+            var axis=(-field.Rig.Right+field.Rig.North*.32f).normalized;
+            var direct=-field.Rig.North+field.Rig.Right*.43f;
+            var spec=VehicleLibrary.For(Profile.Roster[(int)Role.Tank],game.Company.Faction);
+            spec.LoadPlates();
+            bool Clear(Vector2 at)
+            {
+                if (!game.Map.Routes.Free(at,Travel.Wheel)) return false;
+                var (from,to)=game.HullLane(at,direct);
+                if (!ShotPath.First(game.Map,from,to,true).Passed) return false;
+                for (int i=1;i<=4;i++)
+                {
+                    var lane=game.GrazeLane(spec.Plates,at,axis,i);
+                    if (!ShotPath.First(game.Map,lane.from,lane.to).Passed) return false;
+                }
+                return true;
+            }
+            var center=game.OpenField(axis,Clear,district:true);
             var tank=game.StageCheck(1,Role.Tank,center).Leader;
-            tank.Facing=tank.TurretFacing=axis.normalized;
+            tank.Facing=tank.TurretFacing=axis;
             tank.NextRound=int.MaxValue;
             field.SetPhase(444);
             field.Rig.Frame(tank.Position-field.Rig.North*1.7f,11);
@@ -6146,7 +6161,7 @@ namespace Siltline
                         game.StageGraze(tank,Weapon.MountedGun,1+frame%4); break;
                     case 61: game.StageGraze(tank,Weapon.Cannon,2); break;
                     case 101: game.StageGraze(tank,Weapon.Launcher,1); break;
-                    case 154: game.StageHullHit(tank,Weapon.Launcher,-field.Rig.North+field.Rig.Right*.43f); break;
+                    case 154: game.StageHullHit(tank,Weapon.Launcher,direct); break;
                 }
                 foreach (var shot in game.Shots)
                 {
@@ -10201,15 +10216,19 @@ namespace Siltline
 
         // Aim just inside the outside track. The normal and the outcome are
         // resolved by the same moving hull test as a shot in battle.
+        internal (Vector3 from,Vector3 to) GrazeLane(VehiclePlates plates,Vector2 at,Vector2 axis,float offset)
+        {
+            var face=plates.Hull;
+            foreach (var part in plates.Fixed)
+                if (part.max.z>face.max.z) face=part;
+            var across=Vector2.Perpendicular(axis);
+            var point=(at+axis*face.center.x+across*(face.max.z-.02f)).World(Map.Natural(at)+face.center.y);
+            return (point+(across*offset-axis*22).World(.9f),point);
+        }
+
         internal void StageGraze(Person tank,Weapon weapon,float offset)
         {
-            var face=tank.Team.Vehicle.Plates.Hull;
-            foreach (var part in tank.Team.Vehicle.Plates.Fixed)
-                if (part.max.z>face.max.z) face=part;
-            var across=Vector2.Perpendicular(tank.Facing);
-            var point=(tank.Position+tank.Facing*face.center.x+across*(face.max.z-.02f))
-                .World(Map.Natural(tank.Position)+face.center.y);
-            var muzzle=point+(across*offset-tank.Facing*22).World(.9f);
+            var (muzzle,point)=GrazeLane(tank.Team.Vehicle.Plates,tank.Position,tank.Facing,offset);
             StageFlight(new Shot(muzzle,point,-tank.Team.Side,Ticks+1,true,true,weapon,Strike.Armor,
                 struckVehicle:tank.Team.Id),tank);
         }
