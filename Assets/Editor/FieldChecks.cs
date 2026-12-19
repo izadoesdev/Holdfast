@@ -2900,8 +2900,8 @@ namespace Siltline.Editor
                 for (int i=0;i<metres;i++) map.Excavate(a+step*i,a+step*(i+1));
             }
 
-            // A climb into a 30 degree left turn with timber on both banks.
-            var start=new Vector2(185,144);
+            // Red Salt rises 15 cm per metre here before the 30 degree left turn.
+            var start=new Vector2(225,170);
             var slope=start+Vector2.right;
             var bend=start+Vector2.right*3;
             Line(start,Vector2.right,3);
