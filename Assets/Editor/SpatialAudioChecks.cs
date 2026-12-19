@@ -866,10 +866,8 @@ namespace Siltline.Editor
 
             // Real rotated house layouts on level ground; no audio device,
             // frame clock or playback timing required.
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
+            var flat=CheckTerrain.Flat();
             flat.roads=null;
-            Array.Clear(flat.levels,0,flat.levels.Length);
             flat.relays[0]=new Vector2(80,80);
             flat.relays[2]=new Vector2(145,80);
             var map=new Battlefield(flat);

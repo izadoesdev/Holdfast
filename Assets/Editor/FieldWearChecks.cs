@@ -38,8 +38,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
-            var layout=Vale.Load(District.RedSalt);
-            layout.props=Array.Empty<Vale.Prop>();
+            var layout=CheckTerrain.Open();
             layout.roads=null;
             var map=new Battlefield(layout);
             var house=map.Structures[0];

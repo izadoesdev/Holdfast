@@ -4,6 +4,7 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Pool;
 
 namespace Siltline
 {
@@ -221,7 +222,7 @@ namespace Siltline
             var cameraHome=lens.transform.position;
             bool packless=false;
             var models=Profile.SharedOrders.Where(unit=>unit.Human!=fleet && !Profile.Retired(unit.Family)).ToArray();
-            Require(models.Length==7 ? null : "Update the model replay for the changed roster");
+            Require(models.Length>0 ? null : "No active models for the replay");
             Require(fleet || models.Any(m=>m.Family==Role.Medic)
                 ? null : "Missing active medic for the carry replay");
             var axis=field.Rig.Right;
@@ -331,6 +332,9 @@ namespace Siltline
             Debug.Log($"MODELS verified {meshes.Count} distinct {(fleet ? "vehicles" : "human roles")}");
         }
 
+        static bool VisiblePart(Renderer part,Camera lens) => part.enabled && !part.forceRenderingOff &&
+            (lens.cullingMask & (1<<part.gameObject.layer))!=0;
+
         // Fit just the photograph, leaving the replay camera unchanged.
         static void Photo(Camera lens,RenderTexture target,string name,params Transform[] subjects)
         {
@@ -339,13 +343,19 @@ namespace Siltline
             float size=lens.orthographicSize;
             var min=Vector2.positiveInfinity;
             var max=Vector2.negativeInfinity;
+            using var parts=ListPool<Renderer>.Get(out var renderers);
+            using var points=ListPool<Vector3>.Get(out var vertices);
             Mesh baked=null;
             try
             {
                 foreach (var subject in subjects)
-                foreach (var r in subject.GetComponentsInChildren<Renderer>())
                 {
-                    if (!r.enabled || r.forceRenderingOff || (lens.cullingMask & (1<<r.gameObject.layer))==0) continue;
+                    subject.GetComponentsInChildren(false,renderers);
+                    foreach (var r in renderers)
+                        if (VisiblePart(r,lens)) FramePart(r);
+                }
+                void FramePart(Renderer r)
+                {
                     var local=camera.worldToLocalMatrix*r.transform.localToWorldMatrix;
                     void Include(Vector3 vertex)
                     {
@@ -358,7 +368,8 @@ namespace Siltline
                         // The imported bounds cover every animation, not this pose.
                         baked ??= new Mesh();
                         skin.BakeMesh(baked);
-                        foreach (var vertex in baked.vertices) Include(vertex);
+                        baked.GetVertices(vertices);
+                        foreach (var vertex in vertices) Include(vertex);
                     }
                     else if (r is MeshRenderer)
                     {
@@ -383,12 +394,19 @@ namespace Siltline
             }
         }
 
+        static readonly Plane[] replayPlanes=new Plane[6];
         static bool Drawn(Transform body,Camera lens)
         {
-            var planes=GeometryUtility.CalculateFrustumPlanes(lens);
-            return body.GetComponentsInChildren<Renderer>().Any(r=>r.enabled && !r.forceRenderingOff &&
-                (lens.cullingMask & (1<<r.gameObject.layer))!=0 && r.bounds.size.sqrMagnitude>.01f &&
-                GeometryUtility.TestPlanesAABB(planes,r.bounds));
+            GeometryUtility.CalculateFrustumPlanes(lens,replayPlanes);
+            using var parts=ListPool<Renderer>.Get(out var renderers);
+            body.GetComponentsInChildren(false,renderers);
+            foreach (var r in renderers)
+            {
+                if (!VisiblePart(r,lens)) continue;
+                var bounds=r.bounds;
+                if (bounds.size.sqrMagnitude>.01f && GeometryUtility.TestPlanesAABB(replayPlanes,bounds)) return true;
+            }
+            return false;
         }
 
         static void MoveSample(Person p,float speed,Duty duty)

@@ -3,6 +3,38 @@ using UnityEngine;
 
 namespace Siltline.Editor
 {
+    // Each fixture can edit its survey without changing a later check.
+    internal static class CheckTerrain
+    {
+        internal static Vale Open()
+        {
+            var layout=Vale.Load();
+            layout.props=Array.Empty<Vale.Prop>();
+            return layout;
+        }
+
+        internal static Vale Flat()
+        {
+            var layout=Open();
+            Array.Clear(layout.levels,0,layout.levels.Length);
+            return layout;
+        }
+
+        internal static Vale OpenRoad()
+        {
+            var layout=Open();
+            layout.home=new Vector2(35,130);
+            return layout;
+        }
+
+        internal static Vale Crossing()
+        {
+            var layout=OpenRoad();
+            for (int i=0;i<layout.relays.Length;i++) layout.relays[i]=new Vector2(140,80+i*40);
+            return layout;
+        }
+    }
+
     public static class RoadChecks
     {
         public static void Run()
@@ -44,9 +76,7 @@ namespace Siltline.Editor
 
         static void ParkedOrders()
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.Open());
             var start=new Vector2(185.5f,40.5f);
             var goal=start+Vector2.right*30;
             var team=game.StageCheck(1,Role.Hauler,start);
@@ -104,9 +134,7 @@ namespace Siltline.Editor
 
         static void ShortArrival()
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.Open());
             var start=new Vector2(185.5f,40.5f);
             var team=game.StageCheck(1,Role.Hauler,start);
             var truck=game.Groups[team.Id];
@@ -135,10 +163,7 @@ namespace Siltline.Editor
 
         static void AssignedSupply()
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            layout.home=new Vector2(35,130);
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.OpenRoad());
             var center=new Vector2(185.5f,40.5f);
             var source=new Site { Type=Works.Depot, Name="Pickup", Position=center-Vector2.right*30 };
             var site=new Site { Type=Works.Depot, Name="Delivery", Position=center+Vector2.right*30 };
@@ -242,9 +267,7 @@ namespace Siltline.Editor
         // with neither perpendicular exit open (seen in the long soak).
         static void BlockedFaces()
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.Open());
             var at=new Vector2(185.5f,40.5f);
             var nav=game.Map.Routes;
             nav.Block(at+new Vector2(-3,0),.51f,Travel.Foot);
@@ -268,10 +291,7 @@ namespace Siltline.Editor
 
         static string MixedLane(Encounter kind)
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            layout.home=new Vector2(35,130);
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.OpenRoad());
             var center=new Vector2(185.5f,40.5f);
             var road=Vector2.right;
             var nav=game.Map.Routes;
@@ -378,9 +398,7 @@ namespace Siltline.Editor
 
         static void WreckPivot(bool rear=false,bool overlap=false)
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.Open());
             var at=new Vector2(185.5f,40.5f);
             var driver=game.StageCheck(1,rear?Role.Tank:Role.IFV,at).Leader;
             driver.Facing=overlap ? new Vector2(.61f,.79f).normalized : rear ? new Vector2(.93f,-.36f).normalized : Vector2.right;
@@ -414,10 +432,7 @@ namespace Siltline.Editor
 
         static void WreckPass(Role? role,int angle=0)
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            layout.home=new Vector2(35,130);
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.OpenRoad());
             var at=new Vector2(185.5f,40.5f);
             var goal=at+Vector2.right*30;
             Person driver=null;
@@ -492,9 +507,7 @@ namespace Siltline.Editor
 
         static void WreckClearance()
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.Open());
             var at=new Vector2(185.5f,40.5f);
             var wreck=game.StageCheck(1,Role.Hauler,at).Leader;
             wreck.Wound(false,game.Ticks);
@@ -525,9 +538,7 @@ namespace Siltline.Editor
 
         static void BlockedReverse()
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            var roads=new Battlefield(layout).Routes;
+            var roads=new Battlefield(CheckTerrain.Open()).Routes;
             var start=new Vector2(185.5f,40.5f);
             var driver=new SupplyRun(start).Driver;
             var other=new SupplyRun(start-Vector2.right*6).Driver;
@@ -549,9 +560,7 @@ namespace Siltline.Editor
 
         static void InterruptedPass()
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            var map=new Battlefield(layout);
+            var map=new Battlefield(CheckTerrain.Open());
             var center=new Vector2(185.5f,40.5f);
             var a=new Section(0,1,Role.AFV,"Relay",center-Vector2.right*6,-1,map,0).Leader;
             var b=new Section(1,1,Role.Hauler,"Freight",center+Vector2.right*6,-1,map,1).Leader;
@@ -596,11 +605,7 @@ namespace Siltline.Editor
 
         static void Crossing(Vector2 center,bool straight)
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
-            layout.home=new Vector2(35,130);
-            for (int i=0;i<layout.relays.Length;i++) layout.relays[i]=new Vector2(140,80+i*40);
-            var game=new Skirmish(layout);
+            var game=new Skirmish(CheckTerrain.Crossing());
             // Force an oncoming truck to back out before it can pull aside.
             for (int x=-16;x<=16;x++)
             for (int side=-1;side<=1;side+=2)

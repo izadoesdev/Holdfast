@@ -7,11 +7,7 @@ namespace Siltline.Editor
     {
         public static void Run()
         {
-            var layout = Vale.Load();
-            layout.props = Array.Empty<Vale.Prop>();
-            layout.home = new Vector2(35,130);
-            for (int i=0; i<layout.relays.Length; ++i)
-                layout.relays[i] = new Vector2(140,80+i*40);
+            var layout = CheckTerrain.Crossing();
             var map = new Battlefield(layout);
             var center = new Vector2(185.5f,40.5f);
             var start = center-Vector2.right*30;
