@@ -19,6 +19,15 @@ namespace Siltline
     public sealed partial class FieldView
     {
         internal bool SurveySettled => sight.Settled;
+        internal void VerifySurvey(bool on)
+        {
+            if (!on)
+            {
+                if (sight.Verified==0) throw new InvalidOperationException("No stationary observations exercised");
+                Debug.Log($"Checked {sight.Verified} cached observations against fresh sight lines");
+            }
+            sight.VerifyRays(on);
+        }
 
         // Read the submitted material override, including a wreck whose
         // suspension and debris have already stopped animating.
@@ -3012,6 +3021,11 @@ namespace Siltline
                 bool reveal=pass==1;
                 if (pass!=0) SetFog(!reveal);
                 yield return SettleSurvey(field);
+                if (pass==0)
+                {
+                    field.View.VerifySurvey(true);
+                    yield return SettleSurvey(field);
+                }
                 var survey=(Texture2D)Shader.GetGlobalTexture("_SightMap");
                 var settings=Shader.GetGlobalVector("_SightState");
                 var near=game.Teams(game.Viewer)[0].Leader.Position;
@@ -3084,6 +3098,7 @@ namespace Siltline
                 Require(field.View.RivalDeliveryShown==(fog==0) ? null : "Wrong visibility for scheduled delivery");
                 if (fog==0) Save(lens,target,"FogDelivery");
             }
+            field.View.VerifySurvey(false);
             Debug.Log($"Fog of war passed: held ground {darkestHeld:F3} after departure and recovery vs disputed or lost {brightestFog:F3}, unchanged intelligence and rival freight");
         }
 
@@ -4664,6 +4679,8 @@ namespace Siltline
             var end=game.RollCallCounts;
             Debug.Log($"LOAD radio buffers with live view: {end.fresh-start.fresh} fresh arrays for {end.sent-start.sent} roll calls");
             Debug.Log("LOAD simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
+            Debug.Log($"LOAD sounds {field.Sounds.Requested} requested, {field.Sounds.Scheduled} scheduled, " +
+                $"{field.Sounds.Rendered} rendered, {field.Sounds.PeakOverlap} peak overlap, {field.Sounds.ActivePaths} live paths");
             Debug.Log("LOAD view per frame "+Timings.Report(Timings.FirstView,Timings.Part.Counters));
             Debug.Log($"LOAD view over 4 ms: {over}/{frames.Count}. Peak frame ms: "+
                 string.Join(", ",Enum.GetValues(typeof(Timings.Part)).Cast<Timings.Part>()

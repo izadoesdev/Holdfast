@@ -26,7 +26,7 @@ namespace Siltline
             // digging) and Trenches (trench meshes) are inside Ground; Raising
             // (a new building's model) and Fracturing (a damaged building's
             // meshes bent) inside Buildings; Counters inside Hud.
-            Frame, View, Simulation, Display, SelectionCamera, Ambience, PreGround, Ground, Earthworks, Trenches,
+            Frame, View, Simulation, Display, SelectionCamera, Ambience, PreGround, Ground, GroundSight, Earthworks, Trenches,
             Buildings, Raising, Fracturing, Figures, Contacts, Speech, VoiceClips, VoiceEffects, VoiceFilter, VoiceUpload,
             Preview, FitFeet, Effects, Shake, FieldAudio, AudioFollow, ContactsFoley, Marks, Hud, Counters,
         }

@@ -21,6 +21,19 @@ namespace Siltline
         readonly Eye[] eyes=new Eye[CachedEyes];
         readonly bool[] smoky=new bool[CachedEyes], marked=new bool[CachedEyes];
         readonly int[] nearby=new int[CachedEyes];
+        // A moving squad marks whole tiles, including ground still watched by a
+        // stationary neighbour. Cache both clear and blocked rays in tile order.
+        readonly (long eye,int tile,ulong tested,ulong seen)[] rays=new (long,int,ulong,ulong)[8192];
+        readonly long[] version=new long[CachedEyes];
+        long sequence;
+        internal int Verified { get; private set; } = -1;
+
+        internal void VerifyRays(bool on)
+        {
+            Verified=on ? 0 : -1;
+            if (on)
+                for (int i=0;i<Math.Min(count,eyes.Length);i++) Mark(Tiles(eyes[i]));
+        }
         int count, overflow, pending, cursor, source, cell, active=-1;
         int viewer,seat,tick=-1,revision;
         bool aerial,changed,enabled;
@@ -48,7 +61,7 @@ namespace Siltline
             internal readonly Vector2 At;
             internal readonly float Radius;
             readonly Look look;
-            readonly Structure room;
+            internal readonly Structure room;
             readonly int post,stage;
             readonly float height;
 
@@ -164,7 +177,11 @@ namespace Siltline
                 }
                 bool moved=n>=count || !eye.Same(eyes[n]);
                 marked[n]=moved || rebuild || smoky[n];
-                if (marked[n]) Mark(Tiles(eye),moved && n<count ? Tiles(eyes[n]) : default);
+                if (marked[n])
+                {
+                    version[n]=++sequence;
+                    Mark(Tiles(eye),moved && n<count ? Tiles(eyes[n]) : default);
+                }
                 smoky[n]=false;
                 eyes[n++]=eye;
             }
@@ -186,6 +203,29 @@ namespace Siltline
             if (active>=0 && (dirty[active/columns] & (1UL<<(active%columns)))!=0 && source<Traces) source=0;
             count=n;
             tick=game.Ticks;
+        }
+
+        bool Visible(int observer,in Eye eye,Vector2 at)
+        {
+            // A port can change without the observer moving. Smoke changes
+            // continuously, and marks the eye again as the cloud leaves.
+            if (observer<0 || eye.room!=null || smoky[observer]) return eye.Sees(map,at,hidden);
+            ref var entry=ref rays[(observer*197+active)&(rays.Length-1)];
+            if (entry.eye!=version[observer] || entry.tile!=active)
+                entry=(version[observer],active,0,0);
+            ulong bit=1UL<<cell;
+            if ((entry.tested & bit)==0)
+            {
+                if (eye.Sees(map,at,hidden)) entry.seen|=bit;
+                entry.tested|=bit;
+            }
+            else if (Verified>=0)
+            {
+                if (((entry.seen & bit)!=0)!=eye.Sees(map,at,hidden))
+                    throw new InvalidOperationException($"Stale ground observation at {at} from {eye.At}");
+                ++Verified;
+            }
+            return (entry.seen & bit)!=0;
         }
 
         // Resolve each cell before advancing. Only a cursor over unsuccessful
@@ -231,7 +271,7 @@ namespace Siltline
                         var eye=i<n ? eyes[nearby[i]] : Observer(game,overflow+cached+i-n);
                         if (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius)) continue;
                         if (!aerial) --traces;
-                        if (aerial || eye.Sees(map,at,hidden)) { seen=true; break; }
+                        if (aerial || Visible(i<n ? nearby[i] : -1,in eye,at)) { seen=true; break; }
                     }
                     if (!seen && source<limit) break;
                     ulong bit=1UL<<cell++;

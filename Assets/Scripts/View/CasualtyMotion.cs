@@ -232,15 +232,16 @@ namespace Siltline
             // Restore the shoe axes before testing heel, tread and toe cap.
             var front=angle*new Vector3(0,.885f,.466f);
             var up=angle*new Vector3(0,-.466f,.885f);
-            var side=angle*Vector3.right*.064f;
+            var side=angle*Vector3.right;
             var toe=joint ? angle*joint.localRotation : angle;
-            return Mathf.Max(Mathf.Max(Edge(-front*.081f-up*.092f),Edge(front*.065f-up*.093f)),
-                Edge(front*.112f-up*.059f+toe*new Vector3(0,.08f,-.032f)));
+            // The boot tapers at both ends. A full-width toe props up a rolled foot.
+            return Mathf.Max(Mathf.Max(Edge(-front*.081f-up*.092f,.05f),Edge(front*.065f-up*.093f,.069f)),
+                Edge(front*.112f-up*.059f+toe*new Vector3(0,.08f,-.032f),.041f));
 
-            float Edge(Vector3 offset)
+            float Edge(Vector3 offset,float width)
             {
-                var lo=(offset-side)*scale;
-                var hi=(offset+side)*scale;
+                var lo=(offset-side*width)*scale;
+                var hi=(offset+side*width)*scale;
                 return Mathf.Max(Floor(ankle+lo)-lo.y,Floor(ankle+hi)-hi.y);
             }
         }

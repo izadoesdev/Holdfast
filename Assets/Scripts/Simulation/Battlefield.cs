@@ -1609,18 +1609,24 @@ namespace Siltline
                         double low=start+rise*enter;
                         if (size==1)
                         {
-                            var cell=ReadSight(x,z);
-                            if (cell.Top>low)
+                            int tile=Tile(x,z);
+                            var entries=sight[tile];
+                            bool clear;
+                            if (entries==null && (!hasExcavation || !dugTiles[tile]))
+                                clear=layer==SightLayer.Walls || ceilings[z*width+x]<=low || ClearGround(enter,leave,false);
+                            else
                             {
+                                var cell=entries!=null ? entries[LocalCell(x,z)] : new SightCell(ceilings[z*width+x]);
                                 // An unobstructed shell was checked against the whole ray.
-                                bool skip=cell.Ceiling<=low && cell.Obstacle<=low &&
+                                clear=cell.Top<=low || cell.Ceiling<=low && cell.Obstacle<=low &&
                                     (layer==SightLayer.Terrain || tested.room!=null &&
-                                     cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room);
-                                if (!skip && !ClearCell(in cell,x,z,low,enter,leave))
-                                {
-                                    if (slot>=0) sightLines[slot].Blocker.Cell=z*width+x+1;
-                                    return false;
-                                }
+                                     cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room) ||
+                                    ClearCell(in cell,x,z,low,enter,leave);
+                            }
+                            if (!clear)
+                            {
+                                if (slot>=0) sightLines[slot].Blocker.Cell=z*width+x+1;
+                                return false;
                             }
                         }
                         else if (size==GrowthCell)
