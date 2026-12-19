@@ -7050,10 +7050,34 @@ namespace Siltline
             yield return CompactSupport(hud,lens,target,Action.AimMission,role+"Compact");
             if (role==Role.Katyusha)
             {
-                for (int i=0;i<160 && team.Leader.Ammo>stats.PersonalStores/2;i++) { game.Tick(); yield return null; }
-                Require(team.Leader.Ammo==8 ? null : "Katyusha stopped during the first sweep");
-                yield return null;
-                Save(lens,target,"KatyushaRipple");
+                // Run at normal speed so the launch rush and its tail overlap the next shot.
+                int empty=-1;
+                bool half=false,overTown=false,impacts=false;
+                void Observe()
+                {
+                    if (!half && team.Leader.Ammo==stats.PersonalStores/2)
+                    {
+                        half=true;
+                        Save(lens,target,"KatyushaRipple");
+                    }
+                    if (empty<0 && team.Leader.Ammo==0) empty=game.Ticks;
+                    if (empty<0) return;
+                    if (!overTown && game.Ticks>=empty+Production.TicksPerSecond)
+                    {
+                        overTown=true;
+                        field.Rig.Frame(mark,54);
+                    }
+                    if (!impacts && game.Ticks>=empty+2*Production.TicksPerSecond)
+                    {
+                        impacts=true;
+                        Save(lens,target,"KatyushaImpacts");
+                    }
+                }
+                field.Act(Action.Pause);
+                yield return Recording("KatyushaView",17*30,Flag("-clip") ? 1 : 0,lens,target,Observe);
+                field.Act(Action.Pause);
+                Require(half && impacts ? null : "Katyusha stopped before completing both sweeps");
+                field.Rig.Frame(open,18);
             }
             for (int i=0;i<500 && team.Mission!=null;i++) game.Tick();
             Require(team.Leader.Ammo==stats.PersonalStores-stats.MissionRounds ? null : role+" salvo size");
@@ -7063,12 +7087,6 @@ namespace Siltline
                 Require(hud.SelectedSupply(game.Groups[team.Id])==(0,stats.PersonalStores) ?
                     null : "Empty rocket rack showed rounds on the supply card");
                 Save(lens,target,role+"Empty");
-                if (role==Role.Katyusha)
-                {
-                    field.Rig.Frame(mark,54);
-                    for (int i=0;i<40;i++) { game.Tick(); yield return null; }
-                    Save(lens,target,"KatyushaImpacts");
-                }
             }
             if (stats.CanScreen)
             {
