@@ -3272,7 +3272,7 @@ namespace Siltline
                 }
             }
             // The second wave also marches from the depot. Crossing the door precedes reaching a post.
-            void WaitForPosts(Structure building,int expected)
+            void WaitForPosts(Structure building,int expected,Section arriving=null)
             {
                 for (int i=0;i<120*Production.TicksPerSecond && game.Winner==0;i++)
                 {
@@ -3284,6 +3284,14 @@ namespace Siltline
                 foreach (var p in building.Holders)
                     if (p is { AtPost:false })
                         Debug.Log($"HOUSES waiting for {p.Team.Id}/{p.Slot} at {p.Position}, {p.Duty}, {p.IndoorPosition}");
+                if (arriving!=null)
+                {
+                    var report=game.Groups[arriving.Id];
+                    var routes=game.Map.Routes;
+                    Debug.Log($"HOUSES {report.Activity} / {report.Feedback} ordered {report.Issued}, received {arriving.LastReceived}, door {building.Door} open {routes.Free(building.Door,Travel.Foot)}");
+                    foreach (var p in arriving.People)
+                        Debug.Log($"HOUSES {p.Slot}: {p.Position} to {p.Goal}, {p.Health} {p.Duty}, post {p.Post}, connected {routes.Reachable(p.Position,building.Door,Travel.Foot)}");
+                }
                 Require($"{building.Name} holds {building.Inside}/{expected}, {building.Holders.Count(p=>p is { AtPost:true })} at posts, winner {game.Winner}");
             }
             WaitForPosts(house,house.Capacity);
@@ -3591,7 +3599,7 @@ namespace Siltline
             var guards=game.StageCheck(1,Role.Line,bazaar.Door+new Vector2(10,-2));
             var unit=game.Groups[guards.Id];
             Require(game.Garrison(unit,bazaar) ? null : "Grand bazaar hold order refused");
-            WaitForPosts(bazaar,guards.People.Length);
+            WaitForPosts(bazaar,guards.People.Length,guards);
             field.Act(Action.Group,guards.Id);
             field.Rig.Inspect(bazaar.Center,false);
             yield return Shot("GrandBazaarGarrison",away,60);
@@ -4104,7 +4112,8 @@ namespace Siltline
                 null : "Active upgrade missing worker or partial refund");
             Save(lens,target,"BunkerWorks");
             for (int i=0;i<30*Production.TicksPerSecond && works.Contains(roof);i++) game.Tick();
-            for (int i=0;i<6;i++) yield return null;
+            yield return null;
+            yield return posed;
             Require(!works.Contains(roof) && buildHud.InspectedJob==null && pit.Model=="Bunker" && pit.Capacity==5 && pit.Yaw==defences[0].Yaw &&
                 game.Structures[pit.Id]==pit && match.Cast<Transform>().Any(t=>t.name==bunker.Model &&
                     t.position.Ground()==pit.Center && t.gameObject.activeInHierarchy) ? null : "Bunker did not replace the pit in place");
@@ -4117,10 +4126,12 @@ namespace Siltline
                 Require(Mathf.Abs(drawn-floor)<.01f ? null : $"Guard {guard.Slot} stood at {drawn:F2}, bunker floor {floor:F2}");
             }
             Save(lens,target,"BunkerHandover");
-            for (int i=0;i<20*Production.TicksPerSecond && (nearby.GarrisonName!=pit.Name || pit.Inside<5);i++) game.Tick();
+            // Let both the local roll call and its radio message reach HQ.
+            bool Reported() => nearby.Garrison==pit.Id && nearby.GarrisonName==pit.Name && nearby.Held==pit.Capacity && !nearby.EnRoute;
+            for (int i=0;i<20*Production.TicksPerSecond && !Reported();i++) game.Tick();
             for (int i=0;i<6;i++) yield return null;
-            Require(pit.Inside==5 && nearby.GarrisonName==pit.Name && guards.All(p=>p.Building==pit && p.AtPost) ?
-                null : $"Crew failed to fill bunker / {nearby.GarrisonName}, {pit.Inside} inside");
+            Require(pit.Inside==5 && Reported() && guards.All(p=>p.Building==pit && p.AtPost) ?
+                null : $"Crew failed to fill bunker / {nearby.Activity}, {pit.Inside} inside, {nearby.Held} reported");
             Save(lens,target,"BunkerReady");
             if (!paused) field.Act(Action.Pause);
         }

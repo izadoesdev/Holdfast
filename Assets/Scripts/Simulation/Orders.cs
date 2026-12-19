@@ -1805,6 +1805,7 @@ namespace Siltline
             // Retire the winning job before refunding competing plans.
             if (w.Conversion || w.Hardening) CancelInvalidWork(w.Building);
             Desk(w.Side).LogAt(Ticks,response,position:w.Start);
+            if (w.Hardening) Desk(w.Side).Notice?.Invoke(response);
         }
     }
 }

@@ -819,8 +819,13 @@ namespace Siltline
                 return Trench.posted==Present ? "Holding trench" :
                     Trench.unassigned>0 ? "Trench post needed" : "Taking trench positions";
             }
-            if (EnRoute) return Place==null ? "Moving" :
-                Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",Place);
+            if (EnRoute)
+            {
+                // A garrison can report its upgraded building while the last members are still on the way.
+                var goal=Garrison>=0 && Garrison==Target ? GarrisonName ?? Place : Place;
+                return goal==null ? "Moving" :
+                    Label(running*2>moving ? "Running to " : crawling*2>moving ? "Crawling to " : "Moving to ",goal);
+            }
             if (Wounded>0) return "Injured";
             if (Damaged) return "Damaged";
             if (resting) return "Resting";
