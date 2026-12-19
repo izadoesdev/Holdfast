@@ -3252,10 +3252,12 @@ namespace Siltline
             }
             float Light(Texture2D pixels)
             {
+                // The enemy base appears only with fog off. Compare the same
+                // bare ground below and right of it at every aspect ratio.
                 float ground=0;
-                for (int x=4;x<=6;x++)
-                for (int y=4;y<=6;y++)
-                    ground+=pixels.GetPixel(pixels.width*x/10,pixels.height*y/10).grayscale/9;
+                for (int x=2;x<=4;x++)
+                for (int y=5;y<=7;y++)
+                    ground+=pixels.GetPixel(pixels.width/2+pixels.height*x/20,pixels.height*y/20).grayscale/9;
                 return ground;
             }
             float clear=0;
@@ -3327,7 +3329,7 @@ namespace Siltline
                     else brightestFog=Mathf.Max(brightestFog,ground);
                 });
             }
-            Require(darkestHeld>brightestFog+.025f && brightestHeld<clear ? null :
+            Require(darkestHeld>brightestFog+.025f && clear>brightestHeld+.025f ? null :
                 $"Ground light clear {clear:F3}, held {darkestHeld:F3}–{brightestHeld:F3}, contested or lost {brightestFog:F3}");
             // At its own loading bay the rival truck must use the rival's
             // schedule and model, then leave the view when fog returns.
@@ -3344,7 +3346,7 @@ namespace Siltline
                 if (fog==0) Save(lens,target,"FogDelivery");
             }
             field.View.VerifySurvey(false);
-            Debug.Log($"Fog of war passed: held ground {darkestHeld:F3} after departure and recovery vs disputed or lost {brightestFog:F3}, unchanged intelligence and rival freight");
+            Debug.Log($"Fog of war passed: clear {clear:F3}, held ground {darkestHeld:F3} after departure and recovery vs disputed or lost {brightestFog:F3}, unchanged intelligence and rival freight");
         }
 
         static IEnumerator Buildings(FieldGame field,Camera lens,RenderTexture target)
