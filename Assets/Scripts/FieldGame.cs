@@ -1696,6 +1696,24 @@ namespace Siltline
             ReleasePointer();
         }
 
+        // Pick the surface under the reticle. Only the displayed Strike control or Enter fires.
+        void PickAirGround()
+        {
+            if (!InAir || AirPending || Game.Own.Air.Strike==AirStrike.Inbound) return;
+            ClearAirContact();
+            if (Game.Own.Air.Strike!=AirStrike.Ready || !Rig.Lens.pixelRect.Contains(Pointer)) return;
+            var ray=Rig.Lens.ScreenPointToRay(Pointer);
+            var end=WorldMouse.World(Game.Map.Elevation(WorldMouse));
+            var point=StructureUnder(Game.Map,ray,end,out float depth)!=null ? ray.GetPoint(depth).Ground() : WorldMouse;
+            int key=Skirmish.StrikePointKey(point);
+            if (!Skirmish.TryStrikePoint(key,out var aim)) { Notify("Choose a point on the battlefield",true); return; }
+            if (Game.StrikeError(Game.Own,key,out _) is string error) { Notify(error,true); return; }
+            Debug.Assert(Skirmish.StrikePointKey(aim)==key);
+            AirSelection=key;
+            Message=null;
+            SelectSound();
+        }
+
         void MouseOrders(Mouse mouse, (Action action, int value) hit, bool fieldLabel, ref bool pauseRequested)
         {
             if (hit.action is (Action.VoteYes or Action.VoteNo) && mouse.leftButton.wasPressedThisFrame)
@@ -2357,7 +2375,8 @@ namespace Siltline
                     break;
                 case Action.AirCycle: CycleAir(id,ShiftHeld); break;
                 case Action.AirTrack:
-                    if (InAir && AirSelection>=0) PickAirContact(AirSelection,!AirFollowing);
+                    if (InAir && AirSelection>=0 && !Skirmish.TryStrikePoint(AirSelection,out _))
+                        PickAirContact(AirSelection,!AirFollowing);
                     break;
                 case Action.AirScope:
                     if (InAir)
@@ -2371,7 +2390,8 @@ namespace Siltline
                 case Action.AirStrike:
                     // Enter and the button share the last displayed frame's
                     // eligibility, including clipping and panel occlusion.
-                    if (InAir && AirSelection>=0 && hud.HasPanelControl(Action.AirStrike,AirSelection))
+                    if (InAir && !AirPending && Game.Own.Air.Strike==AirStrike.Ready &&
+                        AirSelection>=0 && hud.HasPanelControl(Action.AirStrike,AirSelection))
                         SendAir(Request.Strike);
                     break;
                 case Action.RecallAir:
