@@ -14,7 +14,7 @@
 
 ## What changed since the review
 
-The numbered cases preserve Gemini's original review. These results describe the later local build `a41be50b`. Its simulation matches `fe44414e`, where the commander and service checks ran.
+The numbered cases preserve Gemini's original review. The [marching drills](#c-04--stopping-to-aim) compare `2eaeb4fa` with `1abec6aa`. The table below describes the earlier local build `a41be50b`. Its simulation matches `fe44414e`, where the commander and service checks ran.
 
 | Situation | What the player can expect | What we checked |
 |---|---|---|
@@ -24,7 +24,7 @@ The numbered cases preserve Gemini's original review. These results describe the
 | Friendly mortar fire crosses a march (XST-012) | A correction can bring a previously safe route under fire. The commander stops the advance until the ceasefire reaches the command post. | [ConquestSupport](../Assets/Editor/DecisionChecks.cs#L598) moved the reported aim onto the route, then withheld and delivered the ceasefire. Shells already in flight can still land. |
 | Two squads defend Salt Market | A squad standing at the Grand Bazaar post can now count toward its own block. | Before the street boundary moved, four of six members counted toward Merchants' Row alongside the other squad. After the boundary change, the AI held and staffed every town within the original 900 seconds. |
 
-**What stayed consistent.** In the `01d80fda` contact drill, all 16 target-choice results matched `f45f0603`. At 50 m, a visible attacker drew the next shot in 20 of 20 trials. A silent newcomer drew none. All 42 Hold Fire trials stayed silent. Six of 168 contacts changed, all at 5 m and only in rounds fired. The largest change was the marksman pair, from 22 to 34 rounds in five seconds in both facing directions. These drills measure decisions and ammunition use. The earlier win rates below still belong to their original builds.
+**What stayed consistent.** In the `01d80fda` contact drill, all 16 target-choice results matched `f45f0603`. At 50 m, a visible attacker drew the next shot in 20 of 20 trials. A silent newcomer drew none. All 42 Hold Fire trials stayed silent. Six of 168 contacts changed, all at 5 m and only in rounds fired. The largest change was the marksman pair, from 22 to 34 rounds in five seconds in both facing directions. These drills measure decisions and ammunition use. On `1abec6aa`, all 168 contact rows and all 16 target-choice rows matched `01d80fda` exactly.
 
 ## Find a situation
 
@@ -199,7 +199,7 @@ The 200 ms result measures the start of a firing action against a silent opponen
 
 ### Which teams survive contact
 
-[Counter tests](../Assets/Editor/BalanceChecks.cs) run 10 draws from each side of a flat battlefield. At 30 seconds, a win means only the first force has mobile members left. A trade means neither side does. A loss means only the second force does. Unresolved means both still have someone mobile. Each hull counts as one actor, even when it represents several crew. All 240 trials registered fire on `94ce59d5`. These are short, open-ground matchups with unequal forces.
+[Counter tests](../Assets/Editor/BalanceChecks.cs) run 10 draws from each side of a flat battlefield. At 30 seconds, a win means only the first force has mobile members left. A trade means neither side does. A loss means only the second force does. Unresolved means both still have someone mobile. Each hull counts as one actor, even when it represents several crew. All 240 trials registered fire on `94ce59d5` and `1abec6aa`. The win, trade, loss and unresolved counts matched for all 12 pairings. At 70 m, marksmen put eight gunners out of action in the later run, down from nine. The other casualty totals matched. These are short, open-ground matchups with unequal forces.
 
 | First force | Opponent | Gap | Setup | Win | Trade | Loss | Unresolved |
 |---|---|---:|---|---:|---:|---:|---:|
@@ -506,7 +506,7 @@ Gemini's highest priorities were the mismatch between planning distances and wea
 | High | A squad runs through a street covered by a distant gun. | The early survey bug and the old proximity checks were real. Other distances govern how close soldiers prefer to stand, which is a different question from whether a shot is possible. |
 | High | A defender ducks and repeatedly loses aim. | Ducking resets the aim counter. How often this happens depends on pressure, the firing animation, a held target and the lookout cycle. A permanent penalty is unproven. |
 | High | A squad passes a second threat without taking cover. | Movement now distinguishes a separate threat after a quiet advance from a continuing contact. See XST-004 for the distance and timing conditions. |
-| Medium | A moving soldier stops, fires early and starts walking again. | The minimum interval for a moving rifleman is three steady ticks. Target acquisition, readiness and weapon cooldown can delay that shot. |
+| Medium | A moving soldier stops, fires early and starts walking again. | A marching rifleman now takes more time for the first aimed shot beyond single-shot range. The close response stays quick. See C-04. |
 | Medium | A player can issue orders that a bot never uses. | The player has more direct actions. Automatic reactions and generic bot orders can still produce some similar outcomes. |
 | Medium | The same AI looks different in Holdout, Breakthrough and Conquest. | Different mode branches call different planning routines. Their relative success needs its own matchup tests. |
 | Lower | A depleted squad cannot replace a lost specialist. | A report confirming the loss now opens the slot. Check [service and recruitment conditions](../MANUAL.md#medbays-and-replacements) if the squad stays depleted. |
@@ -538,7 +538,20 @@ The [individual soldier](../Assets/Scripts/Simulation/Combat.cs) has a 90 m loca
 
 ### C-04 · Stopping to aim
 
-[PauseToAim](../Assets/Scripts/Simulation/Combat.cs#L825-L858) gives a marching soldier a stop of up to 30 ticks. Firing can become legal after three steady ticks. Firing at the first opportunity could spend that stop on a low-focus shot. Compare actual steady ticks at release for walking and stationary shooters at the same distances. The controlled shot test above establishes the cost of rushing, not the frequency of that choice in a march.
+[MarchingContact](../Assets/Editor/BehaviorChecks.cs#L107) starts a rifleman walking toward a silent truck. The rifle becomes available on tick 28. The drill records the first round spent, the time the weapon was steady and forward progress over the next 45 ticks. Distances are the starting gaps. One tick is 0.05 seconds.
+
+| Starting gap | First shot, before → after | Time steady, before → after | Forward progress after firing, before → after |
+|---|---|---|---|
+| 30 m | Tick 32 → 32 | 0.15 → 0.15 s | 4.33 → 4.33 m |
+| 95 m | Tick 32 → 41 | 0.15 → 0.60 s | 4.59 → 4.81 m |
+
+[The rifle rule](../Assets/Scripts/Simulation/Combat.cs#L654) uses the same distance that normally prompts single shots, 50 m for careful soldiers and 62.5 m for others. The extra wait fits within the existing pause. It applies to a fresh, aimed shot on the march. Suppressing fire, pinning and a burst already underway have their own timing. The delay is a game tuning choice. These runs measure when shots leave the rifle. They establish no change in hit rate.
+
+**Who watches while the squad moves?** In the six-person drill, the two halves swapped at tick 61 in both versions. Previously nobody had a steady aim for seven ticks. Now [one advancing member can brace early](../Assets/Scripts/Simulation/Skirmish.cs#L530) when another can still advance. Someone was aiming at the truck and someone advanced on every one of the 25 sampled ticks. The drill delays firing to isolate the handover. It also gives Hold Fire during the next handover and checks that everyone drops the target.
+
+This split between the squad choosing a role and the individual deciding whether they can perform it is also described in Tobias Karlsson’s [Squad Coordination in Days Gone](https://www.gameaipro.com/GameAIProOnlineEdition2021/GameAIProOnlineEdition2021_Chapter12_Squad_Coordination_in_Days_Gone.pdf). In Holdfast a soldier moving too fast to aim or looking at a ducked opponent no longer blocks a ready teammate from volunteering to suppress.
+
+**Run and cover.** [OrderedCrossing](../Assets/Editor/BehaviorChecks.cs#L4166) checks that a fit runner makes progress despite light fire from armour. Both receiving a normal move and getting pinned led to shelter and then a return to the destination. [The shelter drill](../Assets/Editor/ShelterChecks.cs#L154) distinguishes a friendly reservation, a hidden enemy order and an opponent who has physically arrived. Only the first and last can claim the space.
 
 ### C-05 · Player orders and bot capabilities
 

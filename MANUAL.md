@@ -951,10 +951,16 @@ moving breaks that focus. A target crossing the sight is harder to hit than
 one running straight towards it. Riflemen usually switch to single shots
 beyond half their range. Longer bursts spread out, especially on the move.
 
-Infantry pause to aim, then continue along their route. After reaching
-cover and moving on, they can take cover again if a new threat appears
-farther along the march. A **Run** order keeps them moving. Vehicle
-turrets can track contacts while driving.
+On a normal move, riflemen pause longer for a distant first shot. When a
+rifle or gun squad advances in two groups, one soldier can stop early to
+watch the target while the others move up. **Hold fire** still applies
+during the switch. A soldier can take cover again if a new threat appears
+farther along the route.
+
+Use **Run** to cross an exposed stretch. Fit soldiers keep going under
+light fire. Pinning, injury or exhaustion can still interrupt the crossing.
+A normal move lets them break for cover again. Vehicle turrets can track
+contacts while driving.
 
 Select a vehicle to check the last load its crew reported. A tank starts
 with 12 **Punch** and 12 **Blast** rounds. The crew chooses Punch against
