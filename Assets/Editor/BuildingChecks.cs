@@ -28,6 +28,7 @@ namespace Siltline.Editor
             EntryWindows();
             LauncherWatch();
             WindowLaunch();
+            WindowFallback();
             WindowAmbush(rear:true);
             WindowAmbush(rear:false);
             MarkedTransport();
@@ -941,6 +942,43 @@ namespace Siltline.Editor
                 fired|=shot.Side==p.Team.Side && shot.Tick==game.Ticks && shot.Weapon==Weapon.Launcher;
             Require(fired && p.AtPost && p.Target==ifv && p.Ammo==0 && p.FireUntil>game.Ticks && game.Ticks-loaded>=12,
                 "window launcher skipped the kneel or failed to fire after resupply");
+        }
+
+        static void WindowFallback()
+        {
+            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            game.StageEncounter(0);
+            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
+            // Leave the other members outside rifle range.
+            var post=game.StageCheck(-1,Role.Line,house.Door+Vector2.right*200).Leader;
+            post.Team.HoldFire=true;
+            post.Position=post.Previous=house.Door;
+            Require(post.Hold(game.Map,house,1),"window fallback entry refused");
+            for (int i=0;i<300 && !post.AtPost;i++) game.Tick();
+            Require(post.AtPost && house.HasSill(post.Post),"fallback needed a window");
+            var normal=house.Facing(post.Post);
+            var at=post.Aperture+normal*30;
+            var watch=game.StageCheck(1,Role.Line,at);
+            foreach (var p in watch.People) p.NextRound=int.MaxValue;
+            var rifle=watch.Leader;
+            rifle.Facing=-normal;
+            game.Tick();
+            game.Observe(rifle);
+            Require(rifle.Target==post,"rifleman missed the exposed window");
+            post.DuckForGrenade(game.Ticks,game.Ticks+6);
+            game.Observe(rifle);
+            Require(post.Ducked && rifle.Target==post && !rifle.ReadyToFire(game.Ticks),"lost or fired at the lone ducked contact");
+            var street=game.StageCheck(-1,Role.Line,at-normal*12+Vector2.Perpendicular(normal)*33);
+            street.HoldFire=true;
+            game.Tick();
+            game.Observe(rifle);
+            Require(rifle.Target?.Team==street && post.Ducked,"empty window masked a visible street contact");
+            for (int i=0;i<40 && post.Ducked;i++) game.Tick();
+            game.Observe(rifle);
+            Require(!post.Ducked && new Look(rifle,game.Ticks).Sees(game.Map,post),"window never reopened");
+            watch.DirectFire(game.Ticks,new Sighting(post,game.Ticks,rifle.ReportName));
+            game.Observe(rifle);
+            Require(rifle.Target==post,"could not refocus the reopened window");
         }
 
         static void WindowAmbush(bool rear)

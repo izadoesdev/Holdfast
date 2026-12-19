@@ -1020,15 +1020,20 @@ namespace Siltline
 
         internal void NoticeFire(Battlefield map,Person shooter,int tick)
         {
-            if (!Profile.Armored(Team.Role) || !CanEngage(shooter,(shooter.Aperture-Aperture).sqrMagnitude,tick,RangeSquared) ||
+            bool foot=Team.Stats.Human;
+            if (foot)
+            {
+                if (!shooter.Team.Stats.Human || !Mobile || Team.Isolated || Ducked) return;
+            }
+            else if (!Profile.Armored(Team.Role)) return;
+            if (!CanEngage(shooter,(shooter.Aperture-Aperture).sqrMagnitude,tick,RangeSquared) ||
                 !new Look(this,tick).Sees(map,shooter)) return;
-            // Coalesce repeated shots only while already answering a threat.
-            if (Target!=shooter && (!shooter.Threatens(this,tick) || Target?.Threatens(this,tick)!=true))
+            // Infantry weigh the threat on their normal scan. Don't restart aim on every round.
+            if (!foot && Target!=shooter && (!shooter.Threatens(this,tick) || Target?.Threatens(this,tick)!=true))
                 NextCheck=Mathf.Min(NextCheck,tick+1);
             shooter.ThreatenedKey=Key;
-            // Outlast the slowest reload (a tank's 160 ticks plus flight) so a
-            // steady attacker stays the answer between its rounds.
-            shooter.ThreatUntil=tick+ThreatMemory;
+            // Vehicle memory spans a tank reload. Foot contacts last only two looks.
+            shooter.ThreatUntil=tick+(foot ? ContactMemory : ThreatMemory);
         }
 
         bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared)
@@ -1078,8 +1083,13 @@ namespace Siltline
             {
                 if (MemberRole==Role.Sniper && (p.Gunner || p.Spotter ||
                     p.MemberRole is Role.Sniper or Role.Guard or Role.AntiArmor)) priority*=.35f;
-                else if ((Gunner || MemberRole==Role.Guard) && !p.Inside && !p.Sheltered &&
-                    p.Velocity.sqrMagnitude>.25f) priority*=.45f;
+                else
+                {
+                    bool crossing=(Gunner || MemberRole==Role.Guard) && !p.Inside && !p.Sheltered &&
+                        p.Velocity.sqrMagnitude>.25f;
+                    // One preference, even if a moving gunner is also firing at us.
+                    if (crossing || p.Threatens(this,tick) && (p==Target || ActiveBurst==0)) priority*=.45f;
+                }
             }
             float score=distance*priority*(p==Target ? 1 : 1+.09f*((p.Key*7+Key*3)%5));
             return score;
@@ -2297,7 +2307,13 @@ namespace Siltline
                 QueueFlight(shot,enemy,wall,head,destination,intended,path.Time,p.Range,atWindow ? enemy.Building : null,p,recipient);
                 enemy.NoticeFire(Map,p,Ticks);
             }
-            else Impact(shot,recipient,wall,head,mode);
+            else
+            {
+                // Check the intended soldier's view before pressure can turn them toward the sound.
+                if (recipient==enemy && enemy.Team.Stats.Human && !path.Blocked)
+                    enemy.NoticeFire(Map,p,Ticks);
+                Impact(shot,recipient,wall,head,mode);
+            }
             return shot;
         }
 

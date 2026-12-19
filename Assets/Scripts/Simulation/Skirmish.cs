@@ -304,7 +304,13 @@ namespace Siltline
                 if (tested!=null && look.Spot(Map,current,out bool blocked,this))
                 {
                     if (blocked) { other=current; nearestReport=d; }
-                    else { target=current; bestTarget=score; }
+                    else
+                    {
+                        // Keep the window as a fallback, but don't let a target below the sill
+                        // beat someone the soldier can actually engage.
+                        target=current;
+                        bestTarget=current.Ducked && s.Stats.Human ? float.MaxValue : score;
+                    }
                     if (s.Stats.Human && d<nearestArmor && Profile.Armored(current.Team.Role))
                     {
                         armor=current;

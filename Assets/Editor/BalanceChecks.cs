@@ -164,7 +164,45 @@ namespace Siltline.Editor
                 log.AppendLine().Append(ReturnFire(flat,gap,true));
                 if (gap is 50 or 60) log.AppendLine().Append(ReturnFire(flat,gap,true,continuing:true));
             }
+            FireDiscipline(flat);
             return log.ToString();
+        }
+
+        static void FireDiscipline(Vale flat)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var team=game.StageCheck(1,Role.Line,Spot(1));
+            var observer=team.Leader;
+            var first=game.StageCheck(-1,Role.Line,Spot(1,40,30)).Leader;
+            var shooter=game.StageCheck(-1,Role.Line,Spot(1,40,-30)).Leader;
+            const int tick=20;
+            observer.Facing=Vector2.right;
+            observer.Acquire(first,tick);
+            bool PrefersShooter(int now) =>
+                observer.TargetScore(shooter,(shooter.Position-observer.Position).sqrMagnitude,now) <
+                observer.TargetScore(first,(first.Position-observer.Position).sqrMagnitude,now);
+            if (PrefersShooter(tick)) throw new InvalidOperationException("Silent contact stole settled aim");
+            observer.NoticeFire(game.Map,shooter,tick);
+            if (!PrefersShooter(tick) || shooter.Threatens(team.People[1],tick) ||
+                PrefersShooter(tick+Person.ContactMemory))
+                throw new InvalidOperationException("Response missed its shooter, spread to a neighbour or outlived the contact");
+            observer.Burst=1;
+            if (PrefersShooter(tick)) throw new InvalidOperationException("New threat interrupted a burst");
+            observer.Burst=0;
+            team.DirectFire(tick,new Sighting(first,tick,observer.ReportName));
+            if (observer.TargetScore(shooter,2500,tick)!=float.MaxValue)
+                throw new InvalidOperationException("Retaliation overrode a marked target");
+            team.DirectFire(tick,hold:true);
+            if (observer.Target!=null || observer.TargetScore(shooter,2500,tick)!=float.MaxValue)
+                throw new InvalidOperationException("Retaliation overrode hold fire");
+            team.DirectFire(tick);
+            int later=tick+Person.ContactMemory;
+            game.Map.AddSmoke(Vector2.Lerp(observer.Position,shooter.Position,.5f).World(0),later-48);
+            game.Map.AdvanceSmoke(later);
+            observer.NoticeFire(game.Map,shooter,later);
+            if (new Look(observer,later).Sees(game.Map,shooter) || shooter.Threatens(observer,later))
+                throw new InvalidOperationException("An unseen shot renewed a personal threat");
         }
 
         // Give a rifleman a silent target at 50 m. Add a second section on
@@ -238,6 +276,8 @@ namespace Siltline.Editor
             }
             if (!incoming && (silent!=0 || down!=0 || gap<50 && switched==0))
                 throw new InvalidOperationException($"No reliable control at {gap} m, switched {switched}, silent {silent}, down {down}");
+            if (gap==50 && incoming && switched==0 || gap==90 && switched!=0)
+                throw new InvalidOperationException($"Unexpected response at {gap} m, incoming {incoming}, switched {switched}");
             return $"RESPONSE gap={gap} incoming={incoming} stayed={stayed} switched={switched} down={down} silent={silent}";
         }
 
