@@ -3514,7 +3514,7 @@ namespace Siltline
         // Four squads hold one two-storey farmhouse: the first pair takes windows on both
         // floors, the second fills the rest and spills outside. The roof lifts on the garrison with
         // the upper floor, then the ground floor under a hovered window. The house gets
-        // sandbags and boards, a resident section opens fire and the garrison ducks
+        // sandbags and boards, two resident sections open fire and the garrison ducks
         // below the sills between rounds. Empty houses show their furnishings.
         static IEnumerator Houses(FieldGame field,Camera lens,RenderTexture target)
         {
@@ -3697,11 +3697,15 @@ namespace Siltline
             Require(Showing(1) ? null : "Expected the upper floor before the house encounter");
             field.Act(Action.Pause);
 
-            // Only four windows face the doorstep. A front corner brings two walls into the scene.
-            var corner=house.Corner(1);
-            var front=(corner-house.Center).normalized;
-            var enemy=game.StageCheck(-1,Role.Line,corner+front*11);
-            foreach (var p in enemy.People) p.Facing=-front;
+            // Press opposite corners so the two pairs of walls have independent
+            // contacts. One patrol can be down before the other wings react.
+            for (int i=1;i<4;i+=2)
+            {
+                var corner=house.Corner(i);
+                var front=(corner-house.Center).normalized;
+                var enemy=game.StageCheck(-1,Role.Line,corner+front*11);
+                foreach (var p in enemy.People) p.Facing=-front;
+            }
             int most=0, fired=0, together=0, firstFrame=-1;
             for (int frame=0;frame<2400;frame++)
             {
