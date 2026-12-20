@@ -97,15 +97,12 @@ namespace Siltline
                 var foot=mouth+across*(width*lane)-outward*.1f+Vector3.up*(.44f*n-.4f);
                 float height=(j==0 ? 3.1f : 1.55f+1.23f*n)+.42f*fold;
                 var rise=Vector3.up*height+across*(.37f*fold+.23f*lane)+draft*(.19f*height);
-                var tip=foot+reach*(rise+outward*(.61f+.34f*n));
+                var tip=foot+reach*(rise+outward*(j==0 ? .73f : .25f+.45f*n));
                 float size=width*(j==0 ? .98f : .46f+.31f*n);
-                Flame(foot,tip,across*size,j==0 ? .79f : .65f+.09f*n,heat*.9f,clock);
-
-                // Folds roll out under the lintel, then lift into the soot.
-                if (j>=3) continue;
-                float t=Mathf.Repeat(clock,1);
-                var at=foot+reach*(rise*(t*.73f)+outward*(.72f*t*(2-t)));
-                Fireball(at,size*(.64f+.38f*t),t,n,heat*2.8f*t*(1-t),.69f-.16f*t);
+                // Keep the core against the sash. Turn the edges across the
+                // rising flow so the whole fire never goes edge-on at once.
+                var edge=j==0 ? across*size : SprayEdge(tip-foot,smokeForward,size);
+                Flame(foot,tip,edge,j==0 ? .77f : .62f+.09f*n,heat*.9f,clock);
             }
             Cinders(throat,outward,across,draft,right,up,age,seed,heat,1,detail,pixel);
         }
