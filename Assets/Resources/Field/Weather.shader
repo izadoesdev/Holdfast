@@ -206,12 +206,13 @@ Shader "Siltline/Wind"
             // flash. Zero disables the depth read on the distant path.
             half ContactFade(Varying i,half softness)
             {
+                half fade=1;
                 UNITY_BRANCH if (softness>.01h)
                 {
                     float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
-                    return smoothstep(0,softness,scene-i.eye);
+                    fade=smoothstep(0.0,(float)softness,scene-i.eye);
                 }
-                return 1;
+                return fade;
             }
 
             // Phase -4..-5 is one turn of the repeat-wrapped field clock.

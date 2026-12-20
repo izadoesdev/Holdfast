@@ -1101,8 +1101,16 @@ namespace Siltline.Editor
                 $"suppression did not pin a contact using ordinary ammo: pinned={pinned}, ammo={squad.Leader.Ammo}/{ammo}, reserve={squad.Reserve}, grenades={squad.Leader.Grenades}/{grenades}");
             Check(game.ToggleSuppression(selection)==false && !squad.SuppressionOrdered && !crew.SuppressionOrdered,
                 "automatic decisions did not resume");
-            foreach (var p in squad.People) p.NextRound=int.MaxValue;
-            for (int i=0;i<130;i++) game.Tick();
+            // Returning to automatic fire leaves the distant guard in range too.
+            Check(game.DirectFire(selection,null,true,out int held)==null && held==selection.Count,
+                "mixed selection did not hold fire");
+            for (int i=0;i<130;i++)
+            {
+                game.Tick();
+                foreach (var shot in game.Shots)
+                    Check(shot.Tick!=game.Ticks || shot.Side!=1 || shot.Shooter!=squad.Id && shot.Shooter!=crew.Id,
+                        "suppressing team fired after Hold fire");
+            }
             foreach (var p in contacts.People) Check(!p.Pinned,"contact stayed pinned after fire stopped");
         }
 
