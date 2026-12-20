@@ -418,13 +418,6 @@ namespace Siltline.Editor
             Check(!game.FriendlyInLane(gun,from,aim) &&
                 ShotPath.Remaining(game.Map,from,aim,false,0,0,game,gun,near,true).Contact==mate,
                 "smoke disclosed a hidden ally or made the shot pass through them");
-            var high=near.Position.World(2);
-            flank.Position=flank.Previous=flank.Goal=near.Position+Vector2.up;
-            game.Impact(new Shot(from,high,1,0,false,true,Weapon.Rifle,Strike.Pass),near,null,false);
-            Check(flank.Strain>0 && flank.Injuries==0 && near.Injuries==0,"a close pass failed to suppress the exposed pair");
-            float strain=flank.Strain;
-            game.Impact(new Shot(from,high+Vector3.up*9,1,0,false,true,Weapon.Rifle,Strike.Pass),near,null,false);
-            Check(flank.Strain==strain,"a distant flyover suppressed a bystander");
             // Force the committed shot, bypassing the live fire-control decision.
             mate.Position=at+Vector2.right*1.6f;
             var shot=game.StageShot(gun,near);
@@ -432,6 +425,21 @@ namespace Siltline.Editor
                 gun.ThreatenedKey<0,"a committed rifle round skipped a friendly or made them a hostile contact");
 
             // A round that passes over a ducking target can still catch a later crossing.
+            // Stage both listeners before the tick indexes the formation.
+            game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            targets=game.StageCheck(-1,Role.Sniper,at+Vector2.right*40);
+            targets.HoldFire=true;
+            near=targets.Leader;
+            flank=targets.People[1];
+            flank.Position=flank.Previous=flank.Goal=near.Position+Vector2.up*1.5f;
+            game.Tick();
+            var high=near.Position.World(2);
+            game.Impact(new Shot(from,high,1,game.Ticks,false,true,Weapon.Rifle,Strike.Pass),near,null,false);
+            Check(flank.Strain>0 && flank.Injuries==0 && near.Injuries==0,$"near pass bystander strain {flank.Strain}, injuries {flank.Injuries}/{near.Injuries}");
+            float strain=flank.Strain;
+            game.Impact(new Shot(from,high+Vector3.up*9,1,game.Ticks,false,true,Weapon.Rifle,Strike.Pass),near,null,false);
+            Check(flank.Strain==strain,"a distant flyover suppressed a bystander");
+
             game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
             var crew=game.StageCheck(1,Role.Warden,at);
             var crossing=game.StageCheck(1,Role.Sniper,at+new Vector2(60,8));
