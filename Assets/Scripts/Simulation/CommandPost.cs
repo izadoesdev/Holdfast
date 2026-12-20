@@ -425,7 +425,7 @@ namespace Siltline
         public readonly PersonReport[] People;
         public readonly (int posted,int unassigned,int watch,bool alert,bool pending) Trench;
 
-        public RollCall(Section s, int tick, bool fieldStation=false, PersonReport[] buffer=null)
+        public RollCall(Section s, int tick, bool fieldStation=false, PersonReport[] buffer=null, bool engineering=false)
         {
             FieldStation = fieldStation;
             Riding=s.Riding?.Id ?? -1;
@@ -442,7 +442,7 @@ namespace Siltline
             Safe = s.Safe;
             Surrendered=s.Surrendered;
             Destination = s.Destination;
-            Working = s.Work != null || s.Bridging;
+            Working = s.Work != null || s.Bridging || engineering;
             // Corrections can change again while this roll call is in transit.
             var mission=s.Mission;
             OnMission=mission!=null;
@@ -690,7 +690,8 @@ namespace Siltline
             var buffers=desk.Units[s.Id].SpareReports;
             ++ReportsSent;
             if (buffers.Count==0) { ++FreshArrays; FreshSlots+=s.People.Length; }
-            var packet = new RollCall(s,now,game!=null && game.FieldStation(s),buffers.Count>0 ? buffers.Pop() : null);
+            var packet = new RollCall(s,now,game!=null && game.FieldStation(s),buffers.Count>0 ? buffers.Pop() : null,
+                leader.Duty==Duty.Working && game!=null && game.WorkingEngineer(desk.Units[s.Id]));
             // The leader reports directly. Preserve that sample locally so a
             // successor's first roll call cannot rewind the previous leader.
             s.LocalReports[packet.LeaderSlot]=packet.People[packet.LeaderSlot];

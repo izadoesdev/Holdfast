@@ -436,7 +436,8 @@ namespace Siltline
                 if (foundry)
                 {
                     yield return FoundryStreets(field,lens,target);
-                    Passed("Headless check passed: Foundry setup, restart and demolition");
+                    yield return FoundryAftermath(field,lens,target);
+                    Passed("Headless check passed: Foundry setup, restart, demolition, structural fire and crossing");
                     Application.Quit();
                     yield break;
                 }
@@ -3222,6 +3223,73 @@ namespace Siltline
             yield return Roll(54,tower.Center,34,tower.Center,31);
             Time.captureFramerate=60;
             Debug.Log($"FOUNDRY {tower.Model} at {tower.Center}, {tower.Holders.Length} posts, {tucked} low rifle samples, breach at {hit.Point}");
+        }
+
+        // The demolition reel and its audio have closed. Follow a separate occupied street
+        // with the normal observer rules, including the smoke obscuring its own source.
+        static IEnumerator FoundryAftermath(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var north=field.Rig.North;
+            var (house,post,street)=(from b in game.Structures
+                where b.TwoStorey && b.Integrity==1 && b.Inside==0 && b.Fire==null
+                orderby (b.Center-game.Towns[2].Center).sqrMagnitude
+                from i in Enumerable.Range(0,b.Holders.Length)
+                where b.HasSill(i) && b.Storey(i)>0 && Vector2.Dot(b.Facing(i),north)<-.6f
+                let port=StructureFire.Mouth(b,i)+b.Facing(i).World(0)*.24f
+                let watch=port.Ground()-north*12
+                where game.Map.ClearPlot(watch,4) && game.Map.ClearSight(watch,1.4f,port.Ground(),port.y-game.Map.Elevation(port.Ground()))
+                select (b,i,watch)).FirstOrDefault();
+            Require(house!=null ? null : "No visible upper window along a clear street");
+            int impact=game.Ticks;
+            game.Detonate(house.Post(post));
+            Require(house.Fire!=null ? null : $"Mortar did not ignite {house.Model} at {house.Center}");
+            game.StageCheck(game.Viewer,Role.Line,street,"Flint");
+            var mouth=StructureFire.Mouth(house,house.Fire.Vents[0].post);
+            var focus=mouth.Ground()+north*5;
+            field.Rig.Frame(focus,14);
+            for (int i=0;i<35;i++) game.Tick();
+            yield return SettleSurvey(field);
+            Require(field.View.Burning.Any(p=>(p-mouth).sqrMagnitude<1) ?
+                null : $"No visible flames at {house.Model} window {mouth}");
+            pendingStill=()=>Save(lens,target,"WindowFire");
+            yield return posed;
+
+            var wide=focus+field.Rig.Right*2;
+            using (var film=DetailFilm.Open(lens,target,"FoundryFire"))
+            {
+                if (film!=null)
+                {
+                    field.Act(Action.Pause);
+                    film.StartSound();
+                    for (int i=0;i<8*60;i++)
+                    {
+                        float t=Mathf.SmoothStep(0,1,i/(8*60-1f));
+                        field.Rig.Frame(Vector2.Lerp(focus,wide,t),Mathf.Lerp(14,23,t));
+                        yield return null;
+                        yield return film.Record();
+                    }
+                    field.Act(Action.Pause);
+                }
+                else for (int i=0;i<8*Production.TicksPerSecond;i++) game.Tick();
+            }
+            Require(!house.Collapsed && house.Integrity<1 && house.Fire?.Vents.Count>1 &&
+                game.Map.Smoke.Any(c=>c.Side==0 && c.Tick>impact && (c.Origin-mouth).sqrMagnitude<1 && game.VisibleSmoke(c)) ?
+                null : $"No visible smoke or spread in standing {house.Model} at {house.Center}");
+            field.Rig.Frame(wide,23);
+            yield return null;
+            pendingStill=()=>Save(lens,target,"FireSpread");
+            yield return posed;
+
+            var road=game.Bridges.First(b=>b.Open && !b.Temporary);
+            var truck=game.StageCheck(game.Viewer,Role.Hauler,road.A+road.Axis*4);
+            truck.Leader.Facing=road.Axis;
+            field.Rig.Frame(road.Center,18);
+            for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
+            yield return SettleSurvey(field);
+            pendingStill=()=>Save(lens,target,"FoundryBridge");
+            yield return posed;
+            Debug.Log($"FOUNDRY {house.Model} fire at {mouth}, {house.Fire.Vents.Count} burning windows, bridge at {road.Center}");
         }
 
         static IEnumerator SettleSurvey(FieldGame field)

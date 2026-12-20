@@ -20,6 +20,7 @@ namespace Siltline.Editor
 
         public static void Run()
         {
+            MineClearance();
             FieldTruck();
             StockedGroup();
             StandbyPickup();
@@ -69,6 +70,51 @@ namespace Siltline.Editor
             PickupBesideWreck();
             DisconnectedPickup();
             OccupiedApproach();
+        }
+
+        static void MineClearance()
+        {
+            var game=new Skirmish(CheckTerrain.Flat(),new MatchRules(BattleMode.Conquest,supplies:500,versus:true));
+            void Work(Group crew,MineOrder order,Vector2 at)
+            {
+                var error=game.MineOrderAt(crew,order,at,true);
+                Require(error==null,$"{order} at {at} / {error}");
+                Advance(game,order==MineOrder.Clear ? 3 : 4);
+            }
+
+            var site=game.Company.Yard+Vector2.right*200;
+            game.Company.Sites[0].Ammo=Skirmish.Load;
+            game.Complete(new Assignment { Type=Works.ForwardBase,Side=1,Start=site,End=site });
+            var run=game.Company.Sites[^1].Run;
+            for (int i=0;i<300 && !run.Bay.HasValue;i++) game.Tick();
+            Require(run.Bay.HasValue && run.Cargo>0,"No loaded truck for the mined bay");
+            var bay=run.Bay.Value;
+            var across=Vector2.Perpendicular((bay-site).normalized);
+            var crew=game.Groups[game.StageCheck(1,Role.Engineer,bay+across*12).Id];
+            Work(crew,MineOrder.AT,bay);
+            for (int i=0;i<1800 && !run.WaitingForClearance;i++) game.Tick();
+            Advance(game,22);
+            Require(run.WaitingForClearance && run.Bay==bay && !run.TurnedBack && run.Cargo>0 &&
+                !game.Minefields[0].Contains(run.Position),"Truck entered a marked bay or dropped the load");
+            Work(crew,MineOrder.Clear,bay);
+            for (int i=0;i<600 && run.Deliveries==0;i++) game.Tick();
+            Require(run.Deliveries==1 && !run.WaitingForClearance,"Cleared truck never delivered");
+
+            var point=new Vector2(100.5f,256.5f);
+            crew=game.Groups[game.StageCheck(1,Role.Engineer,point+Vector2.up*14).Id];
+            Work(crew,MineOrder.AP,point);
+            var patient=game.StageCheck(1,Role.Line,point).Leader;
+            patient.Health=Condition.Injured;
+            patient.Duty=Duty.Resting;
+            patient.RestUntil=int.MaxValue;
+            var medic=game.StageCheck(1,Role.Medic,point+Vector2.left*12).Leader;
+            medic.Assist(game.Map,patient,tick:game.Ticks);
+            Advance(game,16);
+            Require(patient.Helper==medic && patient.Aid==0 && !game.Minefields[0].Contains(medic.Position),
+                "Medic abandoned the casualty or ignored the marked approach");
+            Work(crew,MineOrder.Clear,point);
+            Advance(game,10);
+            Require(patient.Health==Condition.Fit && game.AllGrenades.Count==0,"Medic never resumed after clearance");
         }
 
         static void HullRepair()
