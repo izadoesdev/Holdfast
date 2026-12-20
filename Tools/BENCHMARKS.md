@@ -97,6 +97,62 @@ the screenshot readback. The flight recorder marks missing or repeated GPU
 timings as unavailable and keeps the load interval out of stall triggers.
 `check Bench` reports wall-clock timings separately.
 
+### Terrain, movement and blast effects
+
+On 20 December 2026, `python3 Tools/siltline.py check MixedTraffic` measured
+the initial route grid and 32 detours around the same parked vehicle after
+an untimed first detour. Each repeat had to match the first route.
+A checkerboard of foot obstacles must isolate its interior from diagonal
+neighbours, let wheels through, and reopen when the obstacles are removed.
+
+| Editor revision | Initial grid | 32 detours | Expanded cells | Isolated pockets |
+| --- | ---: | ---: | ---: | --- |
+| `521afee1` | 44.938 ms | 2.495 ms | 3,616 | Failed |
+| `60c73713` | 29.084 ms | 1.741 ms | 3,616 | Passed |
+| `6e0a3518` | 13.824 ms | 1.913 ms | 3,616 | Passed |
+| `12be54b5` | 11.718 ms | 1.537 ms | 3,616 | Passed |
+
+Each row is one editor run. Grid times varied even with the same code.
+
+Run `python3 Tools/siltline.py scenario --app "$app" fire -- -profile-vfx`
+on a quiet host. The player warms each scene for 10 seconds and records
+600 frames at 1440 × 900, 60 captured frames per game second and 1× speed.
+`Vfx.csv` separates wall time, view time and the effects portion of that
+view time. Check for one wave up close and nine in the field. Filter on
+`waves == 9` to isolate the dense interval. The timings below measure
+main-thread CPU time for effects. The last column counts field frames
+where the whole view took over 4 ms of CPU time.
+
+| Mac check player | Close waves | Field p99 | Nine waves p50 | Nine waves p99 | Field view over 4 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mono `2370e0f4` | 1 | 0.906 ms | 0.516 ms | 0.947 ms | 0 |
+| Mono `6e0a3518` | 0 (failed) | 4.269 ms | 2.213 ms | 4.502 ms | 38 |
+| Mono `94f8957f` | 1 | 1.438 ms | 1.068 ms | 1.635 ms | 2 |
+| IL2CPP `94f8957f` | 1 | 0.302 ms | 0.254 ms | 0.446 ms | 0 |
+
+The earlier `2370e0f4` scene predates physical crater contact. It had
+2,297 peak sprites and different simulation hashes. The added terrain work
+still costs more than the earlier scene. The two later Mono runs matched
+simulation hashes at the start and end, with 2,157 peak field sprites and
+124 frames at nine waves. On `6e0a3518` a repeat hit mistook the rim for
+sandbags and lost the wave. On `94f8957f` impacts carry the surface
+material and effects reuse the same half-metre terrain vertices as wheels
+and fragments. Each row is a single run and host activity varied.
+
+The native IL2CPP and Mono players produced different simulation hashes.
+Compare timings within one backend. Four LAN seats on the same IL2CPP
+build recovered to a matching state and the disconnected guest rejoined.
+A separate native `load` run with 193 people recorded 3,600 frames. The
+median and p99 wall intervals were 1.29 and 3.67 ms. The longest interval
+was 15.66 ms including 13.84 ms for the screenshot. No interval exceeded
+150 ms. These are headless results on the M4 Max.
+
+Use `python3 Tools/siltline.py scenario --app "$app" foundry squad -- -capture-detail`
+separately from timing. Inspect the near and far wheels across the rim in
+`CraterCrossing`, the deck entry and exit in `FoundryBridge` and the change
+from smoke to sprint in `SmokeRetreat`. The squad scenario also compares
+cached ground visibility with fresh sight lines while the smoke moves.
+
 ## Local iteration
 
 ### Running focused checks on save
