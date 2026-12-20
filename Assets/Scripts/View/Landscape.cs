@@ -79,7 +79,6 @@ namespace Siltline
 
         internal static readonly Vector3 Breeze=Battlefield.Breeze;
         internal const int Size = 32;
-        internal SnowSurface Snow => null;
         internal FieldEffects Traffic;
         internal float Foliage=1, DrawDistance=1;
         const int Edges = Size * 2;

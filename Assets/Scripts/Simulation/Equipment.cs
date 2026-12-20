@@ -15,14 +15,19 @@ namespace Siltline
         internal Person Observer;
         internal bool Ready => Builder==null;
         internal Vector2 Half => Vector2.Perpendicular(Front)*Reach;
-        internal Vector2 Nearest(Vector2 point) => Kind==EquipmentKind.Roadblock ?
-            Battlefield.NearestOnLine(point,At-Half,At+Half) : At;
+        internal Vector2 Nearest(Vector2 point)
+        {
+            if (Kind!=EquipmentKind.Roadblock) return At;
+            var half=Half;
+            return Battlefield.NearestOnLine(point,At-half,At+half);
+        }
         internal float Progress(int tick) => Ready ? 1 : (tick-Start)/(float)(Finish-Start);
     }
 
     public sealed partial class Skirmish
     {
         internal readonly List<FieldEquipment> Equipment=new();
+        readonly List<FieldEquipment> deployedNets=new();
 
         internal static int RoadblockCost(Faction f) => f==Faction.FreeTowns ? 45 : 55;
         internal static int ObservationCost(Faction f) => f is Faction.FreeTowns or Faction.China ? 65 : 75;
@@ -45,7 +50,7 @@ namespace Siltline
 
         bool EquipmentCrew(Group unit,Vector2 at)
         {
-            if (!Orderable(unit) || unit.Pending || unit.Busy || unit.Boarding!=null || unit.Staffing!=null) return false;
+            if (!FreeForFieldWork(unit)) return false;
             var team=Team(unit);
             var leader=team.Leader;
             return !team.Isolated && team.Work==null && team.Garrison==null && leader.Mobile &&
@@ -71,6 +76,9 @@ namespace Siltline
                 _=>CamouflageCost(force.Faction)
             };
             if (OrderCheck.Cost(force,price).Error is string error) return error;
+            foreach (var item in Equipment)
+                if (DistanceSquared(at,item.At)<8*8 && EquipmentVisible(item,unit.Side))
+                    return "Leave 8 m between defences";
             var front=(at==team.Position ? team.Leader.Facing : at-team.Position).normalized;
             if (front==Vector2.zero) front=Vector2.up;
             if (kind==EquipmentKind.Roadblock && Map.OnRoad(at))
@@ -87,9 +95,6 @@ namespace Siltline
                     if (match>best) { best=match; front=axis; }
                 }
             }
-            foreach (var item in Equipment)
-                if (DistanceSquared(at,item.At)<8*8 && EquipmentVisible(item,unit.Side))
-                    return "Leave 8 m between defences";
             if (!EquipmentFits(kind,at,front)) return "Needs open, level ground";
             if (!apply) return null;
             force.Supplies-=price;
@@ -116,6 +121,7 @@ namespace Siltline
 
         void StepEquipment()
         {
+            if (Equipment.Count==deployedNets.Count) return;
             for (int i=Equipment.Count-1;i>=0;i--)
             {
                 var item=Equipment[i];
@@ -130,6 +136,7 @@ namespace Siltline
                     if (!complete) continue;
                     item.Builder=null;
                     if (item.Kind==EquipmentKind.Roadblock) BlockWheels(item,false);
+                    else if (item.Kind==EquipmentKind.Camouflage) deployedNets.Add(item);
                 }
                 if (item.Kind==EquipmentKind.Observation) StaffLookout(item);
             }
@@ -148,16 +155,18 @@ namespace Siltline
             if (item.Observer!=null) item.Observer.FieldObserver=false;
             item.Observer=null;
             float best=FieldEquipment.Reach*FieldEquipment.Reach;
+            int mask=SideBit(item.Side);
             var (first,stop,width)=SectorRows(item.At,FieldEquipment.Reach);
             for (int row=first;row<stop;row+=Columns)
             for (int cell=row;cell<row+width;cell++)
-            for (var p=sectors[cell];p!=null;p=p.NextInSector)
+            for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
             {
+                float gap=DistanceSquared(item.At,p.Position);
+                if (gap>=best) continue;
                 if (p.Team.Side!=item.Side || !p.Team.Stats.Human || p.Team.Stats==Profile.Runner ||
                     !p.Mobile || p.Health!=Condition.Fit || p.TravelPending || p.Inside || p.InCare ||
                     p.Ducked || p.UnderFire(Ticks) || p.Duty is not (Duty.Waiting or Duty.Resting)) continue;
-                float gap=DistanceSquared(item.At,p.Position);
-                if (gap>=best || !Map.Routes.OpenSegment(p.Position,item.At,Travel.Foot)) continue;
+                if (!Map.Routes.OpenSegment(p.Position,item.At,Travel.Foot)) continue;
                 item.Observer=p;
                 best=gap;
             }
@@ -167,8 +176,8 @@ namespace Siltline
         bool UnderNet(Person p)
         {
             if (p.Inside) return false;
-            foreach (var item in Equipment)
-                if (item.Kind==EquipmentKind.Camouflage && item.Ready && item.Side==p.Team.Side &&
+            foreach (var item in deployedNets)
+                if (item.Side==p.Team.Side &&
                     DistanceSquared(p.Position,item.At)<=FieldEquipment.Reach*FieldEquipment.Reach) return true;
             return false;
         }
@@ -176,8 +185,9 @@ namespace Siltline
         void BlockWheels(FieldEquipment item,bool remove)
         {
             // The reference-counted layer preserves trees and overlapping obstacles on clearance.
+            var half=item.Half;
             for (int i=-8;i<=8;i++)
-                Map.Routes.Scenery(item.At+item.Half*(i/8f),1.6f,Travel.Wheel,remove);
+                Map.Routes.Scenery(item.At+half*(i/8f),1.6f,Travel.Wheel,remove);
         }
 
         internal bool ClearRoadblock(Group unit,Vector2 at,bool apply)
@@ -196,12 +206,15 @@ namespace Siltline
 
         internal void BlastEquipment(BlastCharge charge,Vector3 impact)
         {
+            var at=impact.Ground();
+            float reach=charge.Core*charge.Core;
             for (int i=Equipment.Count-1;i>=0;i--)
             {
-                var target=Equipment[i].Nearest(impact.Ground());
+                var target=Equipment[i].Nearest(at);
+                if (DistanceSquared(at,target)>reach) continue;
                 float ground=Map.Elevation(target);
-                if ((impact-target.World(ground+.6f)).sqrMagnitude>charge.Core*charge.Core) continue;
-                if (Map.ClearViewAt(impact.Ground(),impact.y+.2f,target,ground+.6f)) RemoveEquipment(i);
+                if ((impact-target.World(ground+.6f)).sqrMagnitude>reach) continue;
+                if (Map.ClearViewAt(at,impact.y+.2f,target,ground+.6f)) RemoveEquipment(i);
             }
         }
 
@@ -214,6 +227,7 @@ namespace Siltline
                 Desk(item.Side).LogAt(Ticks,"Deployment interrupted / Supplies returned",position:item.At);
             }
             else if (item.Kind==EquipmentKind.Roadblock) BlockWheels(item,true);
+            else if (item.Kind==EquipmentKind.Camouflage) deployedNets.Remove(item);
             if (item.Observer!=null) item.Observer.FieldObserver=false;
             Equipment.RemoveAt(index);
         }

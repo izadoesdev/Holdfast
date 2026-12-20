@@ -14,7 +14,7 @@ namespace Siltline
         Battlefield field;
         Vector2 start,centre;
         float density,deck;
-        int cuts=-1, cells, holes;
+        int cuts=-1, cells, revision;
         bool indoors;
         Structure enclosure;
         float doorway;
@@ -26,6 +26,11 @@ namespace Siltline
                            Structure room=null,float storey=0)
         {
             var point=at.Ground();
+            int current=map.GroundVersion;
+            int coarseSize=walking ? 7 : Side;
+            // A stationary foot or settled body on coarse ground already has its full patch.
+            if (field==map && revision==current && !inside && !indoors && weight<=0 &&
+                density==1 && cells==coarseSize && centre.Equals(point)) return false;
             // A damaged shell has openings in different places. Never project
             // a falling person off an open platform or back through a breach.
             if (!inside || room is not { CanAdapt:true, Damaged:false } || !room.Contains(point)) room=null;
@@ -33,9 +38,11 @@ namespace Siltline
             // A live stride needs a much smaller patch than a loose fall.
             // Retain the full patch at half-metre resolution in excavations.
             bool fine=!inside && (weight>0 || map.NearExcavation(point,3));
-            int size=walking && !fine ? 7 : Side;
+            int size=fine ? Side : coarseSize;
             float resolution=fine ? 2 : 1;
-            bool same=field==map && holes==map.CraterVersion && cells==size && inside==indoors && (inside || density==resolution);
+            // Only appended cuts can be checked locally. A bridge or crater change invalidates the patch.
+            int added=map.Cuts.Count-cuts;
+            bool same=field==map && revision+added==current && cells==size && inside==indoors && (inside || density==resolution);
             if (same && (inside ?
                 deck==at.y && room==enclosure && entry==(doorway>0) :
                 (centre-point).sqrMagnitude<.36f && (weight>1.09f)==(Wall!=Vector3.zero)))
@@ -48,13 +55,17 @@ namespace Siltline
                     if (!inside && Battlefield.DistanceToLine(centre,cut.a,cut.b)<7) break;
                     cuts++;
                 }
-                if (cuts==map.Cuts.Count) return false;
+                if (cuts==map.Cuts.Count)
+                {
+                    revision=current;
+                    return false;
+                }
             }
             bool reuse=same && cuts==map.Cuts.Count;
             field=map;
             centre=point;
             cuts=map.Cuts.Count;
-            holes=map.CraterVersion;
+            revision=current;
             cells=size;
             indoors=inside;
             enclosure=room;
@@ -88,14 +99,16 @@ namespace Siltline
         {
             const int size=4;
             float resolution=weight>0 || map.NearExcavation(point,1) ? 2 : 1;
-            bool reuse=field==map && cells==size && cuts+holes==map.GroundVersion && density==resolution;
+            int current=map.GroundVersion;
+            bool reuse=field==map && cells==size && revision==current && density==resolution;
             if (reuse && (point.x-start.x)*density is >=1 and <2 &&
                 (point.y-start.y)*density is >=1 and <2) return;
             field=map;
             cells=size;
             cuts=map.Cuts.Count;
-            holes=map.CraterVersion;
+            revision=current;
             indoors=false;
+            enclosure=null;
             Wall=Vector3.zero;
             Fill(map,point,resolution,1,reuse);
         }
@@ -345,9 +358,9 @@ namespace Siltline
 
             public void Restore()
             {
-                if (folded)
+                if (folded is not null)
                 {
-                    folded.localScale=unfold;
+                    if (folded) folded.localScale=unfold;
                     folded=null;
                 }
                 if (!corrected) return;
@@ -390,8 +403,6 @@ namespace Siltline
                     Role.Medic=>(.445f,new Vector3(.127f,.253f,.438f)),
                     Role.Guard=>(.422f,new Vector3(.139f,.238f,.408f)),
                     Role.AntiArmor=>(.412f,new Vector3(.293f,.276f,.399f)),
-                    Role.Specialist=>(.411f,new Vector3(.158f,.283f,.405f)),
-                    Role.Sniper=>(.353f,new Vector3(.12f,.174f,.341f)),
                     _=>(.353f,new Vector3(.12f,.174f,.341f))
                 };
                 if (f.Person.Load==FieldLoad.NoPack)
@@ -845,6 +856,7 @@ namespace Siltline
 
             public void Shade(Figure f,FieldEffects effects,float weight)
             {
+                if (weight<=0) return;
                 var bones=f.Upper.Bones;
                 var head=bones[3].position;
                 var chest=bones[1].position;

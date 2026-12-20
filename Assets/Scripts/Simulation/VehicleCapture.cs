@@ -55,15 +55,17 @@ namespace Siltline
         bool AtHull(Person p,Person hull) => !p.Inside && DistanceSquared(p.Position,hull.Position)<=7*7 &&
             Map.Routes.OpenSegment(p.Position,hull.Position,Travel.Foot);
 
-        bool CaptureHands(Section squad,Person hull=null)
+        bool CaptureHands(Section squad,out int fit,Person hull=null)
         {
-            int fit=0;
+            fit=0;
+            int ready=0;
             foreach (var p in squad.People)
             {
                 if (!Town.CanHold(p) || p.Inside || p.Pinned || p.InCare) continue;
+                ++fit;
                 if (hull!=null && (!p.HasTeamOrder || p.TravelPending || p.UnderFire(Ticks) ||
                     Ticks<p.DiveUntil || !AtHull(p,hull))) continue;
-                if (++fit==2) return true;
+                if (++ready==2) return true;
             }
             return false;
         }
@@ -75,7 +77,7 @@ namespace Siltline
             if (!Map.Size.Inside(at)) return "Choose a point inside the district";
             var squad=Team(unit);
             if (unit.Boarding!=null || unit.Posted || unit.PendingWork!=null || squad.Work!=null ||
-                squad.InboundOrder || squad.Garrison!=null || squad.Wiped || !CaptureHands(squad))
+                squad.InboundOrder || squad.Garrison!=null || squad.Wiped || !CaptureHands(squad,out _))
                 return "Needs two fit soldiers free on foot";
 
             Person hull=null;
@@ -136,7 +138,7 @@ namespace Siltline
             if (squad.LastOrder!=claim.Order || squad.Reply is OrderReply.Refused or OrderReply.Unreachable)
                 return false;
 
-            bool ready=CaptureHands(squad,hull) && !HasRiders(hull.Team) && HullInSight(hull,g.Side);
+            bool ready=CaptureHands(squad,out int fit,hull) && !HasRiders(hull.Team) && HullInSight(hull,g.Side);
             if (ready)
                 foreach (var other in people)
                     if (other.Team.Side!=g.Side && Town.CanHold(other) && AtHull(other,hull))
@@ -147,7 +149,7 @@ namespace Siltline
             if (!ready)
             {
                 claim.Progress=0;
-                if (!CaptureHands(squad))
+                if (fit<2)
                 {
                     Desk(g.Side).LogAt(Ticks,$"{g.Call} / Capture stopped / Needs two fit soldiers",position:g.Position);
                     return false;

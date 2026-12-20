@@ -19,16 +19,19 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        internal int SeatsUsed(Group vehicle) => SeatsTaken(vehicle,false);
-        internal int SeatsReserved(Group vehicle) => SeatsTaken(vehicle,true);
+        internal int SeatsUsed(Group vehicle) => SeatsTaken(vehicle,reserved:false);
+        internal int SeatsReserved(Group vehicle) => SeatsTaken(vehicle,occupied:false);
 
         // Reservations start at dispatch and become occupied places on the
         // first roll call from the vehicle. Never count the permanent crew.
-        int SeatsTaken(Group vehicle,bool inbound)
+        int SeatsTaken(Group vehicle,bool occupied=true,bool reserved=true)
         {
             int count=0;
             foreach (var group in Desk(vehicle.Side).Units)
-                if ((inbound ? group.Boarding : group.Riding)==vehicle) count+=group.Present;
+            {
+                if (occupied && group.Riding==vehicle) count+=group.Present;
+                if (reserved && group.Boarding==vehicle) count+=group.Present;
+            }
             return count;
         }
 
@@ -44,13 +47,16 @@ namespace Siltline
             foreach (ref readonly var member in squad.Reports)
                 if (member.Condition==Condition.Unable || member.Duty is Duty.Assisting or Duty.Carrying)
                     return "Finish casualty care before boarding";
-            if (squad.Present>(free ?? vehicle.Stats.Seats-SeatsUsed(vehicle)-SeatsReserved(vehicle)))
+            if (squad.Present>(free ?? vehicle.Stats.Seats-SeatsTaken(vehicle)))
                 return "Not enough seats for the whole squad";
             return null;
         }
 
-        static bool Parked(Section vehicle) =>
-            !vehicle.Leader.TravelPending && vehicle.Leader.Velocity.sqrMagnitude<.01f;
+        static bool Parked(Section vehicle)
+        {
+            var driver=vehicle.Leader;
+            return !driver.TravelPending && driver.Velocity.sqrMagnitude<.01f;
+        }
 
         string PickupBlocked(Group vehicle,Section carrier)
         {
@@ -144,15 +150,16 @@ namespace Siltline
                         group.Boarding=null;
                         continue;
                     }
-                    if (carrier.Wiped || !carrier.Leader.Mobile)
+                    var driver=carrier.Leader;
+                    if (carrier.Wiped || !driver.Mobile)
                     {
                         if (Dismount(squad,carrier,true)) continue;
                     }
                     else
                     {
                         foreach (var p in squad.People)
-                            if (p.Aboard) p.TravelWith(carrier.Position,carrier.Leader.Facing);
-                        squad.Destination=carrier.Position;
+                            if (p.Aboard) p.TravelWith(driver.Position,driver.Facing);
+                        squad.Destination=driver.Position;
                         if (Ticks>=squad.NextReport) RadioFor(squad.Side).Report(squad,Supported(squad));
                     }
                 }
@@ -240,6 +247,7 @@ namespace Siltline
             const float doorReach=1.6f;
             int count=0;
             bool ready=squad.Flight==0;
+            var leader=squad.Leader;
             foreach (var p in squad.People)
             {
                 if (p.Health==Condition.Dead) continue;
@@ -251,11 +259,14 @@ namespace Siltline
                 }
                 if (waiting) continue;
                 if (!p.HasTeamOrder || p.Inside || p.Building!=null) { ready=false; continue; }
-                float reach=p==squad.Leader ? doorReach : 8;
+                // Once someone is still approaching, only a stranded member can cancel this tick.
+                bool stopped=p.Short || p.Duty==Duty.Waiting && !p.TravelPending;
+                if (!ready && !stopped) continue;
+                float reach=p==leader ? doorReach : 8;
                 if ((p.Position-squad.Destination).sqrMagnitude>reach*reach ||
                     !Map.Routes.OpenSegment(p.Position,squad.Destination,Travel.Foot))
                 {
-                    if (p.Short || !p.TravelPending && p.Duty==Duty.Waiting)
+                    if (stopped)
                     {
                         Cancel("Squad cannot reach the vehicle");
                         return;
@@ -273,8 +284,8 @@ namespace Siltline
             if (!ready || count==0) return;
             // Recheck the door after radio and walking delays. The driver may
             // have stopped again at a different place before the call arrived.
-            if (SeatsUsed(target)+SeatsReserved(target)-group.Present+count>target.Stats.Seats ||
-                !TransportDoor(vehicle,squad.Position,out var door) || (door-squad.Position).sqrMagnitude>doorReach*doorReach)
+            if (SeatsTaken(target)-group.Present+count>target.Stats.Seats ||
+                !TransportDoor(vehicle,leader.Position,out var door) || (door-leader.Position).sqrMagnitude>doorReach*doorReach)
             {
                 Cancel("Boarding space blocked. Reposition and try again");
                 return;
@@ -291,15 +302,16 @@ namespace Siltline
             squad.MarchOrder=squad.RunOrder=squad.TrenchOrder=squad.ArrivalOrder=-1;
             squad.Overwatch=false;
             squad.Accepted=default;
+            var driver=vehicle.Leader;
             foreach (var p in squad.People)
             {
                 if (p.Health==Condition.Dead) continue;
                 p.StandDown(Ticks);
                 p.InTrench=p.Sheltered=false;
-                p.TravelWith(vehicle.Position,vehicle.Leader.Facing);
+                p.TravelWith(driver.Position,driver.Facing);
             }
             squad.Riding=vehicle;
-            squad.Destination=vehicle.Position;
+            squad.Destination=driver.Position;
             squad.Respond("Aboard "+vehicle.Call);
             squad.NextReport=Ticks+1;
         }

@@ -14,9 +14,7 @@ namespace Siltline.Editor
         {
             var vale = Vale.Load();
             ReportSnapshots(vale);
-            // Mono first compiles the trench index dictionaries about 90 seconds
-            // into this battle. Exercise them and the commanders on a separate
-            // map before measuring the same four minutes from a fresh start.
+            // Warm the trench index and commanders before measuring a fresh battle.
             var warm = new Skirmish(vale);
             warm.StageWorst(12);
             for (int i = 0; i < 2*60*Production.TicksPerSecond; ++i) warm.Tick();
@@ -115,11 +113,8 @@ namespace Siltline.Editor
             return $"{name} {game.People.Count} people: {measurements.Summary}, heap {growth/1048576.0:+0.0;-0.0} MB";
         }
 
-        // What each tick costs the main thread, measured in the thread's own CPU
-        // time so another process taking the core doesn't count, and leaving out
-        // the first five seconds of each battle (the editor compiles each method
-        // on first use, which an IL2CPP player never does) and any tick in which
-        // the editor's garbage collector ran (its heap is the whole editor's).
+        // Peak and percentile timings exclude warm-up and editor collections.
+        // The full breakdown includes every tick and identifies the clock used.
         internal sealed class Measurements : IDisposable
         {
             const double SpikeMs = 1.5;
@@ -247,7 +242,7 @@ namespace Siltline.Editor
             string FrameWindow => $"estimate, battle {frameBattle}, ticks {frameEnd-frame.Length+1}-{frameEnd}";
 
             internal string Summary =>
-                $"worst tick {ticks.Max:F2} ms, tick p99 {ticks.Percentile(.99):F2} ms, worst 4x frame {WorstFrame:F2} ms ({FrameWindow}), "+
+                $"worst tick {ticks.Max:F2} ms, tick p99 {ticks.Percentile(.99):F2} ms, worst {frame.Length}x frame {WorstFrame:F2} ms ({FrameWindow}), "+
                 $"{growth/ticks.Count} bytes of managed heap growth per tick (most {worstGrowth}), "+
                 $"vehicle stall {vehicles.Longest*Skirmish.Step:F2} s, {vehicles.FreightSummary}";
         }

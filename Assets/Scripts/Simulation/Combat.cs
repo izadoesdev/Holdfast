@@ -348,6 +348,7 @@ namespace Siltline
         internal readonly Vector2 Recon;
         internal const float ReleaseMargin=.06f, Close=12, CloseSquared=Close*Close;
         readonly Person observer;
+        internal Person Observer => observer;
         readonly Structure window;
         readonly int tick;
         readonly bool overall;
@@ -1673,7 +1674,10 @@ namespace Siltline
         float hullReach;
         readonly List<Person> shotHulls=new();
 
-        internal List<Person> ShotHulls(Vector2 a,Vector2 b)
+        // A blast asks for the whole rectangle. A grenade can also drop beside its first contact.
+        internal List<Person> ShotHulls(Vector2 a,Vector2 b) => ShotHulls(a,b,0);
+
+        List<Person> ShotHulls(Vector2 a,Vector2 b,double slope)
         {
             if (hullTick!=Ticks || hullCount!=vehicles.Count)
             {
@@ -1699,10 +1703,13 @@ namespace Siltline
             var high=Vector2.Max(a,b)+margin;
             var (x0,x1,y0,y1)=ShotCells(low,high);
             for (int y=y0;y<=y1;y++)
-            for (int x=x0;x<=x1;x++)
-            for (var p=hullCells[y*Columns+x];p!=null;p=p.NextHull)
-                if (p.Position.x>=low.x && p.Position.x<=high.x &&
-                    p.Position.y>=low.y && p.Position.y<=high.y && p.HullPresent(Ticks)) shotHulls.Add(p);
+            {
+                var (first,last)=ShotRow(y,x0,x1,a,slope,margin.x+SectorPad);
+                for (int cell=first;cell<=last;cell++)
+                for (var p=hullCells[cell];p!=null;p=p.NextHull)
+                    if (p.Position.x>=low.x && p.Position.x<=high.x &&
+                        p.Position.y>=low.y && p.Position.y<=high.y && p.HullPresent(Ticks)) shotHulls.Add(p);
+            }
             return shotHulls;
         }
 
@@ -1710,30 +1717,55 @@ namespace Siltline
             (Mathf.Max(0,(int)low.x/Sector),Mathf.Min(Columns-1,(int)high.x/Sector),
              Mathf.Max(0,(int)low.y/Sector),Mathf.Min(Rows-1,(int)high.y/Sector));
 
+        static double ShotSlope(Vector2 delta) => Mathf.Abs(delta.y)<Sector ? 0 : (double)delta.x/delta.y;
+
+        // Project the padded row onto the line, rounding outwards inside the original bounds.
+        (int first,int last) ShotRow(int y,int left,int right,Vector2 a,double slope,float pad)
+        {
+            if (slope!=0 && left<right)
+            {
+                double center=a.x+(y*Sector+Sector*.5-a.y)*slope;
+                double margin=pad+.01;
+                double half=margin+(Sector*.5+margin)*System.Math.Abs(slope);
+                left=Mathf.Max(left,(int)(center-half)/Sector);
+                right=Mathf.Min(right,(int)(center+half)/Sector);
+            }
+            return (y*Columns+left,y*Columns+right);
+        }
+
         // Before firing, only a personally visible friendly can veto the lane.
         // After firing, a crossing body stops the round even in smoke.
         internal void Intercept(ref ShotPath path,Vector3 from,Vector3 aim,Vector2 a,Vector2 b,
-            Person shooter,Person target,bool friendlyOnly=false)
+            Person shooter,Person target,in Look look=default)
         {
+            bool friendlyOnly=look.Observer!=null;
+            Debug.Assert(!friendlyOnly || look.Observer==shooter);
             int side=friendlyOnly ? shooter.Team.Side : 0;
-            var lookout=friendlyOnly ? shooter : null;
-            foreach (var hull in ShotHulls(a,b))
+            var delta=b-a;
+            double slope=ShotSlope(delta);
+            foreach (var hull in ShotHulls(a,b,slope))
                 if (hull!=target && hull!=shooter && (!friendlyOnly || hull.Team.Side==side) &&
-                    path.CheckInterceptor(this,hull,from,aim,lookout)) return;
+                    path.CheckInterceptor(this,hull,from,aim,look)) return;
 
             if (indexed!=Ticks) IndexPeople();
             var pad=Vector2.one*(SectorPad+ProneRear+BodyGap);
             var (x0,x1,y0,y1)=ShotCells(Vector2.Min(a,b)-pad,Vector2.Max(a,b)+pad);
             int mask=friendlyOnly ? SideBit(side) : NeedsAid-1;
+            // Match NearestOnLine's division even at a grazing shoulder.
+            float lengthSquared=Mathf.Max(.0001f,delta.sqrMagnitude);
             for (int y=y0;y<=y1;y++)
-            for (int cell=y*Columns+x0;cell<=y*Columns+x1;cell++)
-            for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
             {
-                float reach=friendlyOnly && p.Team.Stats.Human ? ProneRear+BodyGap : p.ShotReach;
-                if (p==shooter || p==target || friendlyOnly && p.Team.Side!=side ||
-                    !p.Team.Stats.Human || !p.Mobile || p.Team.Isolated ||
-                    (p.Position-Battlefield.NearestOnLine(p.Position,a,b)).sqrMagnitude>reach*reach) continue;
-                if (path.CheckInterceptor(this,p,from,aim,lookout)) return;
+                var (first,last)=ShotRow(y,x0,x1,a,slope,pad.x);
+                for (int cell=first;cell<=last;cell++)
+                for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
+                {
+                    if (p==shooter || p==target || friendlyOnly && p.Team.Side!=side ||
+                        !p.Team.Stats.Human || !p.Mobile || p.Team.Isolated) continue;
+                    float reach=friendlyOnly ? ProneRear+BodyGap : p.ShotReach;
+                    float t=Mathf.Clamp01(Vector2.Dot(p.Position-a,delta)/lengthSquared);
+                    if ((p.Position-(a+delta*t)).sqrMagnitude>reach*reach) continue;
+                    if (path.CheckInterceptor(this,p,from,aim,look)) return;
+                }
             }
         }
 
@@ -2132,7 +2164,8 @@ namespace Siltline
                 if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
-                if (FriendlyBlocks(p,enemy,commit:true)) continue;
+                Vector3? firingPoint=null;
+                if (FriendlyBlocks(new Look(p,Ticks),enemy,ref firingPoint,commit:true)) continue;
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
                 Shoot(p,enemy,Mathf.Sqrt(d),suppressing);
             }
@@ -2323,32 +2356,39 @@ namespace Siltline
             return start+Vector3.ClampMagnitude((end-start)*.35f,barrel);
         }
 
-        internal bool FriendlyInLane(Person shooter,Vector3 from,Vector3 aim,bool rocket=false)
+        internal bool FriendlyInLane(Person shooter,Vector3 from,Vector3 aim,bool rocket=false) =>
+            FriendlyInLane(new Look(shooter,Ticks),from,aim,rocket);
+
+        bool FriendlyInLane(in Look look,Vector3 from,Vector3 aim,bool rocket=false)
         {
             var path=new ShotPath { Time=1, Bend=rocket ? ShotPath.Arc(aim-from) : default };
-            Intercept(ref path,from,aim,from.Ground(),aim.Ground(),shooter,null,true);
+            Intercept(ref path,from,aim,from.Ground(),aim.Ground(),look.Observer,null,look);
             return path.Contact!=null;
         }
 
-        bool FriendlyBlocks(Person p,Person target,bool commit=false)
+        bool FriendlyBlocks(in Look look,Person target,ref Vector3? firingPoint,bool commit=false)
         {
+            var p=look.Observer;
             if (p.NeedsGrenade(target.Team.Stats)) return false;
-            var start=DirectPoint(p);
+            // Only the unmodified origin is common to the scan. Kneeling and mounts move it.
+            firingPoint??=DirectPoint(p);
+            var start=firingPoint.Value;
             var end=DirectPoint(target);
             if (target.Team.Stats.Human && p.MountedNest==null && !p.Team.Stats.MountedGun)
             {
-                if (!FriendlyInLane(p,start,end)) return false;
+                if (!FriendlyInLane(look,start,end)) return false;
                 // A prone rifle can take a knee over another prone soldier.
                 // Selection only tests the lane. The actual rise costs aim time.
                 if (!p.CanKneel(Ticks)) return true;
                 start.y+=TorsoHeight(true,Stance.Crouch)-TorsoHeight(true,Stance.Prone);
-                if (FriendlyInLane(p,start,end) || ShotPath.First(Map,start,end).Blocked) return true;
+                if (FriendlyInLane(look,start,end) || ShotPath.First(Map,start,end).Blocked) return true;
                 if (commit) p.KneelToFire(Ticks);
                 return commit;
             }
-            var muzzle=Muzzle(p,ref start,end,(end-start).Ground().normalized,out _);
+            var aim=p.Team.Stats.MountedGun ? (end-start).Ground().normalized : default;
+            var muzzle=Muzzle(p,ref start,end,aim,out _);
             if (!target.Team.Stats.Human) end=HullPoint(Map,target,muzzle,end);
-            return start!=muzzle && FriendlyInLane(p,start,muzzle) || FriendlyInLane(p,muzzle,end,p.Launcher);
+            return start!=muzzle && FriendlyInLane(look,start,muzzle) || FriendlyInLane(look,muzzle,end,p.Launcher);
         }
 
         internal bool MountBlocked(Person p,Person target)
@@ -2365,7 +2405,8 @@ namespace Siltline
             {
                 Person first=null;
                 float time=1;
-                foreach (var hull in ShotHulls(from.Ground(),to.Ground()))
+                Vector2 a=from.Ground(), b=to.Ground();
+                foreach (var hull in ShotHulls(a,b,ShotSlope(b-a)))
                 {
                     if (!ShotPath.Crosses(Map,hull,from,to,out float t,rocket) || t>time) continue;
                     if (hull!=target && !new Look(p,Ticks,true).Sees(Map,hull,retainWitness:false)) continue;
@@ -2725,29 +2766,29 @@ namespace Siltline
                 if (!felt) enemy?.Suppress(from,pressure*.5f,Ticks);
                 return;
             }
+            bool areaFire=suppressing && enemy==null;
+            int mask=hit && enemy?.Team.Side==shot.Side ? NeedsAid-1 : Opponents(shot.Side);
             var (first,stop,width)=SectorRows(at,reach);
             for (int row=first;row<stop;row+=Columns)
             for (int cell=row;cell<row+width;cell++)
-            for (var q=sectors[cell];q!=null;q=q.NextInSector)
+            for (var q=(occupants[cell]&mask)!=0 ? sectors[cell] : null;q!=null;q=q.NextInSector)
             {
                 if (direct && q==enemy || q.Team.Side==shot.Side && !(hit && q==enemy)) continue;
                 float d=DistanceSquared(q.Aperture,at);
                 if (d>=reach*reach) continue;
-                if (overhead)
-                {
-                    if (q.Inside) continue;
-                    float dy=DirectPoint(q).y-impact.y;
-                    d+=dy*dy;
-                    if (d>=reach*reach) continue;
-                }
-                // The sector grid is flat. A wall strike in one room should
-                // not pin the people upstairs or on their way through the hall.
-                if (q.Inside && !q.AtPost || wall!=null && q.Inside && q.Building!=wall ||
-                    (wall!=null || q.Inside) && Mathf.Abs(DirectPoint(q).y-impact.y)>FloorTolerance) continue;
-                if (suppressing && enemy==null)
+                if (q.Inside && (overhead || !q.AtPost || wall!=null && q.Building!=wall)) continue;
+                bool checkFloor=wall!=null || q.Inside;
+                if (overhead || checkFloor || areaFire)
                 {
                     var body=DirectPoint(q);
-                    if (!Map.ClearViewAt(at,impact.y,body.Ground(),body.y)) continue;
+                    float dy=body.y-impact.y;
+                    if (overhead)
+                    {
+                        d+=dy*dy;
+                        if (d>=reach*reach) continue;
+                    }
+                    if (checkFloor && Mathf.Abs(dy)>FloorTolerance) continue;
+                    if (areaFire && !Map.ClearViewAt(at,impact.y,body.Ground(),body.y)) continue;
                 }
                 q.Suppress(from,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;

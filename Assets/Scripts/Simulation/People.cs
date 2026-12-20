@@ -133,7 +133,7 @@ namespace Siltline
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;
         internal bool Aboard => Team.Riding!=null && Health!=Condition.Dead;
         public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe && Team.Riding==null;
-        internal bool BreakingContact => Team.Accepted.Purpose==MovePurpose.Withdraw && OrderedRun && Walking;
+        internal bool BreakingContact => Team.Accepted.Purpose==MovePurpose.Withdraw && Walking && OrderedRun;
         internal bool CanSetPosture => Mobile && !BreakingContact && !Inside && !pinned && patient==null && Helper==null &&
             Duty is Duty.Waiting or Duty.Moving or Duty.Returning or Duty.Holding;
         public bool Walking => cursor < steps.Count;
@@ -197,7 +197,7 @@ namespace Siltline
         }) + .0015f*Mathf.Min(Experience,60);
 
         float RestThreshold => Composure - .12f*Fatigue - (Health == Condition.Injured ? .14f : 0);
-        internal bool Shaken => Strain>=RestThreshold || Health is Condition.Injured or Condition.Exhausted;
+        internal bool Shaken => Health is Condition.Injured or Condition.Exhausted || Strain>=RestThreshold;
         internal bool InCare => patient!=null || Helper!=null || Duty==Duty.Evacuated;
 
         public Person(string name, Section team, Vector2 at, int key, int slot)
@@ -1102,9 +1102,10 @@ namespace Siltline
                 // side, not a new long-range route or a made-up cover point.
                 var away=(Position-threat).normalized;
                 var side=Vector2.Perpendicular(away)*((Key&1)==0 ? 2 : -2);
+                var back=Position+away*3;
                 for (int i=0;i<3;i++)
                 {
-                    var point=Position+away*3+(i==0 ? side : i==1 ? -side : Vector2.zero);
+                    var point=back+(i==0 ? side : i==1 ? -side : Vector2.zero);
                     if (!map.Routes.Free(point,Travel.Foot) || map.Rail(point) ||
                         !map.Routes.OpenSegment(Position,point,Travel.Foot) || !map.RoomFor(this,point)) continue;
                     if (Route(map,point,Duty.SeekingShelter))
@@ -1125,15 +1126,17 @@ namespace Siltline
         {
             bool resting = Duty == Duty.Resting;
             if (Strain>0) Strain=Mathf.Max(0,Strain-.18f*Skirmish.Step);
-            // A reserved route can include long pauses for traffic or handovers.
-            bool restingFeet=!Walking || Velocity.sqrMagnitude<.01f;
             if (Duty==Duty.Working && Sapping) Fatigue=Mathf.Min(1,Fatigue+.014f*Skirmish.Step);
-            else if (!restingFeet)
+            // A reserved route can include long pauses for traffic or handovers.
+            else if (!Walking || Velocity.sqrMagnitude<.01f)
+            {
+                if (Fatigue>0) Fatigue=Mathf.Max(0,Fatigue-Skirmish.Step*.029f);
+            }
+            else
             {
                 float effort=Running ? .037f : .0063f;
                 Fatigue=Mathf.Min(1,Fatigue+Skirmish.Step*effort);
             }
-            else if (Fatigue>0) Fatigue=Mathf.Max(0,Fatigue-Skirmish.Step*.029f);
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
             if (resting && !Kit.Spent && Kit.Carried==Special.Thermos && Fatigue>.7f && !UnderFire(tick) && !Walking)
@@ -1222,11 +1225,10 @@ namespace Siltline
             bool hurt = Health == Condition.Injured && needsInjuryRest;
             // Take a quiet break before exhaustion on long open legs.
             // Never search for a refuge just because the walk was long.
-            bool winded=!spent && Fatigue>(Temper==Disposition.Careful ? .81f : .87f) &&
-                Walking && Duty==Duty.Moving && OnMarch && !InPassage && !Short &&
-                tick>=committedUntil && (Goal-Position).sqrMagnitude>225;
-            bool quiet=(spent || winded) && !alert && !underFire && !HasNews(tick);
-            if (winded && quiet) spent=true;
+            bool quiet=!alert && !underFire && (spent || Fatigue>(Temper==Disposition.Careful ? .81f : .87f) &&
+                Walking && Duty==Duty.Moving && !InPassage && !Short && tick>=committedUntil &&
+                OnMarch && (Goal-Position).sqrMagnitude>225) && !HasNews(tick);
+            if (quiet) spent=true;
             if (!spent)
             {
                 if (Team.Work!=null)
@@ -1507,20 +1509,23 @@ namespace Siltline
                 escort.Health!=Condition.Fit || companion.Health!=Condition.Injured ||
                 (escort.Position-companion.Position).sqrMagnitude>196))
                 escort=companion=null;
-            if (escort==null && tick>=nextEscort)
+            bool alreadyPaired=escort!=null;
+            if (!alreadyPaired && tick>=nextEscort)
             {
                 nextEscort=tick+32+Id%9;
                 float best=float.PositiveInfinity;
+                Person guide=null;
                 foreach (var slow in People)
                 {
                     if (slow.Health!=Condition.Injured || !CanPair(slow,tick)) continue;
+                    guide??=Leader;
                     foreach (var peer in People)
                     {
-                        if (peer.Health!=Condition.Fit || !CanPair(peer,tick) || peer.Fatigue>.8f) continue;
+                        if (peer.Health!=Condition.Fit || peer.Fatigue>.8f || !CanPair(peer,tick)) continue;
                         float gap=(slow.Position-peer.Position).sqrMagnitude;
                         if (gap>(Role==Role.Guard ? 144 : 100) ||
                             Vector2.Dot(slow.Leg,peer.Leg)<.8f) continue;
-                        float cost=gap+(peer==Leader ? 25 : 0)+peer.Fatigue*12-
+                        float cost=gap+(peer==guide ? 25 : 0)+peer.Fatigue*12-
                             (peer.Temper==Disposition.Kind ? 20 : peer.Temper==Disposition.Steady ? 8 : 0);
                         if (cost>=best || !nav.OpenSegment(peer.Position,slow.Position,Travel.Foot)) continue;
                         best=cost;
@@ -1532,7 +1537,8 @@ namespace Siltline
             if (escort==null || escort.InPassage || companion.InPassage ||
                 Vector2.Dot(escort.Leg,companion.Leg)<.8f) return;
             float ahead=Vector2.Dot(escort.Position-companion.Position,companion.Leg);
-            if (ahead>1.5f && nav.OpenSegment(escort.Position,companion.Position,Travel.Foot))
+            // A newly selected pair already passed this exact segment test above.
+            if (ahead>1.5f && (!alreadyPaired || nav.OpenSegment(escort.Position,companion.Position,Travel.Foot)))
                 escort.Headway=Mathf.Min(escort.Headway,Mathf.Lerp(1,.51f,Mathf.InverseLerp(1.5f,5,ahead)));
         }
 

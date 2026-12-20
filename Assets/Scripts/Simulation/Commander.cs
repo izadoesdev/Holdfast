@@ -104,9 +104,6 @@ namespace Siltline
         }
 
         static Step OpeningTrench => new(Works.Trench,36,0,.7f,0,18);
-        // Open ground needs no building programme. Dig for free
-        // while the first recruits deploy, then respond to actual shortages.
-        static readonly Step[] openProgram = { OpeningTrench };
         static readonly Step[] baseProgram =
         {
             new Step(Works.Outpost,22,4,.5f),
@@ -408,7 +405,7 @@ namespace Siltline
             bool known=reports.KnownBases.Count>0;
             bool needsStop=false;
             // When stock cannot cover a post, favour shorter trips from the yard.
-            float shortage=own.OpenCountry ? 0 : 1-Mathf.Clamp01(own.Supplies/Blueprint.Of(PostType).Cost);
+            float shortage=1-Mathf.Clamp01(own.Supplies/Blueprint.Of(PostType).Cost);
             // An objective held by reported armour waits for the means to fight it.
             bool armoured=CanFightArmour(reports);
             void Consider(int key,Vector2 point,float priority)
@@ -490,7 +487,7 @@ namespace Siltline
             this.own = own;
             vehicleMix=new[]{own.LightTransport,Role.IFV,Role.Tank};
             this.towns=towns ?? System.Array.Empty<Town>();
-            program=own.OpenCountry ? openProgram : this.towns.Count==0 ? baseProgram : townProgram;
+            program=this.towns.Count==0 ? baseProgram : townProgram;
             townPosts=new int[this.towns.Count];
             townSupport=new int[this.towns.Count];
             townPressure=new float[this.towns.Count];
@@ -981,7 +978,6 @@ namespace Siltline
 
         bool CheckpointReady()
         {
-            if (own.OpenCountry) return true;
             for (int i=0;i<buildings.Count;i++)
             {
                 var b=buildings[i];
@@ -1347,7 +1343,7 @@ namespace Siltline
             bool holdForBase=townMatch && !Ready(Works.ForwardBase) && reportedContacts.Count==0;
             // Fill open posts before spending a patrol's supplies on extra beds.
             bool needSlots=full || townMatch && posts>=required && own.Count+own.Reserved+Town.FrontBlocks>=own.Slots;
-            bool room=own.Works.Count<2, retry=tick>=retryConstruction && room && (!own.OpenCountry || !saveForUnit);
+            bool room=own.Works.Count<2, retry=tick>=retryConstruction && room;
             bool due=NextBuild(minutes,out var next,out var at,out int flag);
             int budget=due ? Mathf.Max(Skirmish.Price(next.Type,next.Span*1.3f),Mathf.CeilToInt(next.Supplies)) : 0;
             // Keep digging and building defences with surplus stores while recruits arrive.
@@ -1370,12 +1366,12 @@ namespace Siltline
             else if (room && !build && !needsPost && (!holdForBase || casualties>0 || needSlots && !Ready(Works.Bunkhouse)) &&
                 Refit(reserve,casualties,needSlots)) { }
             else if (retry && casualties>=3 && own.Works.Count==0 && !Ready(Works.Clinic) && own.Supplies>=Blueprint.Of(Works.Clinic).Cost &&
-                own.Personnel>=Blueprint.Of(Works.Clinic).Staff+(own.OpenCountry ? Profile.Roster[(int)Role.Line].Personnel : 0))
+                own.Personnel>=Blueprint.Of(Works.Clinic).Staff)
             {
                 rebuilding=true;
                 Orders.Add(Direction.Build(Works.Clinic,home+side*16,facing));
             }
-            else if (retry && !own.OpenCountry && Rebuild()) { }
+            else if (retry && Rebuild()) { }
             else if (retry && !needsPost && (!holdForBase || !Ready(Works.Bunkhouse)) &&
                 (full && (!due || own.SiteSlots(next.Type)<own.SiteSlots(Works.Bunkhouse)) || !saveForUnit && !due) &&
                 ExpandServices(minutes,full,hasArmour)) { }
@@ -2671,14 +2667,12 @@ namespace Siltline
             bool canStart=assault.Count==0 && tick>=regroupUntil;
             const float pairAt=5,commitAt=12;
             // A ready escort lets the first pair leave early while a third squad guards home.
-            bool readyPair=own.OpenCountry || minutes>pairAt || lost ||
+            bool readyPair=minutes>pairAt || lost ||
                 armour.Count>0 && defender!=null && available.Count>0;
             if (canStart && holder!=null && !danger.HasValue && readyPair)
             {
-                // Open districts can send the first pair from a quiet base
-                // without waiting for a clinic.
-                bool supported=own.OpenCountry || Ready(Works.Clinic);
-                if (stopRetries==0 && (supported || minutes>commitAt) && available.Count==0 && defender!=null && reports.KnownBases.Count>0)
+                if (stopRetries==0 && available.Count==0 && defender!=null && reports.KnownBases.Count>0 &&
+                    (minutes>commitAt || Ready(Works.Clinic)))
                 {
                     available.Add(defender);
                     defender=null;

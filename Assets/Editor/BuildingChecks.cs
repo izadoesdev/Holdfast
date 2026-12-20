@@ -352,8 +352,7 @@ namespace Siltline.Editor
 
         static Vale WatchLayout()
         {
-            var flat=Vale.Load();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             flat.props=new[]{ new Vale.Prop { model="PostOffice",x=210,z=211,size=1,radius=4 } };
             return flat;
         }
@@ -362,6 +361,12 @@ namespace Siltline.Editor
         {
             var map=new Battlefield(WatchLayout());
             return (map,map.Structures.Find(b=>b.Model=="PostOffice"));
+        }
+
+        static (Skirmish game,Structure house) WatchGame()
+        {
+            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            return (game,game.Map.Structures.Find(b=>b.Model=="PostOffice"));
         }
 
         static void GrenadeCover(Battlefield map,Person guard,Person visitor,ref int tick)
@@ -704,9 +709,8 @@ namespace Siltline.Editor
 
         static void TacticalWatch()
         {
-            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var (game,house)=WatchGame();
             var map=game.Map;
-            var house=map.Structures.Find(b=>b.Model=="PostOffice");
             var team=game.StageCheck(1,Role.Line,house.Door);
             var p=team.Leader;
             int tick=0;
@@ -894,9 +898,8 @@ namespace Siltline.Editor
 
         static void LauncherWatch()
         {
-            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var (game,house)=WatchGame();
             var map=game.Map;
-            var house=map.Structures.Find(b=>b.Model=="PostOffice");
             var crew=game.StageCheck(1,Role.AntiArmor,house.Door).People;
             // Reserve the first two levels before assigning the launcher.
             foreach (int i in new[]{1,2,0})
@@ -954,10 +957,9 @@ namespace Siltline.Editor
 
         static void WindowLaunch()
         {
-            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var (game,house)=WatchGame();
             // The starting riflemen now reach the entrance during the escort's walk.
             foreach (var team in game.Teams(1)) team.Isolated=true;
-            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
             var crew=game.StageCheck(-1,Role.AntiArmor,house.Door).People;
             var escort=crew[2];
             escort.Position=escort.Previous=house.Door;
@@ -1007,9 +1009,8 @@ namespace Siltline.Editor
 
         static void WindowFallback()
         {
-            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var (game,house)=WatchGame();
             game.StageEncounter(0);
-            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
             // Leave the other members outside rifle range.
             var post=game.StageCheck(-1,Role.Line,house.Door+Vector2.right*200).Leader;
             post.Team.HoldFire=true;
@@ -1044,9 +1045,8 @@ namespace Siltline.Editor
 
         static void WindowAmbush(bool rear)
         {
-            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
+            var (game,house)=WatchGame();
             foreach (var team in game.Teams(1)) team.Isolated=true;
-            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
             // Keep the escorts out of the tank's arc so only the firing window draws a response.
             var p=game.StageCheck(1,Role.AntiArmor,house.Door+Vector2.right*(VehicleLibrary.ArmorRange+65)).People[0];
             p.Team.Reserve=0;
@@ -1088,8 +1088,7 @@ namespace Siltline.Editor
 
         static void MarkedTransport()
         {
-            var game=new Skirmish(WatchLayout(),new MatchRules(BattleMode.Conquest,versus:true));
-            var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
+            var (game,house)=WatchGame();
             var crew=game.StageCheck(1,Role.AntiArmor,house.Door).People;
             var p=crew[0];
             var escort=crew[2];
@@ -2016,8 +2015,8 @@ namespace Siltline.Editor
             game.StageCheck(rival.Side,Role.Line,game.Towns[2].Center+Vector2.right*47);
             var depot=game.Adapt(other,Works.Depot,side:rival.Side);
             Require(depot==null,$"{other.Name} depot: {depot}");
-            var partial=rival.Works[0];
-            partial.Done=partial.Total*.5f;
+            var depotWork=rival.Works[0];
+            depotWork.Done=depotWork.Total*.5f;
             float supplies=game.Supplies, balance=rival.Supplies;
 
             first.Integrity=next.Integrity=other.Integrity=.25f;
@@ -2029,7 +2028,7 @@ namespace Siltline.Editor
             first.PendingDamage=next.PendingDamage=other.PendingDamage=.004f;
             game.Tick();
             Require(game.WorkAt(first.Center)?.Type==Works.Fortify && game.WorkAt(next.Center)==conversion &&
-                game.Personnel==0 && game.Supplies==supplies && rival.Works.Contains(partial) &&
+                game.Personnel==0 && game.Supplies==supplies && rival.Works.Contains(depotWork) &&
                 rival.Supplies==balance,"damage dropped a live conversion or changed its charge");
 
             game.Cancel(conversion);
@@ -2040,7 +2039,7 @@ namespace Siltline.Editor
                 game.Supplies==supplies,
                 "repair and adaptation did not charge one order");
 
-            balance+=partial.CancellationRefund;
+            balance+=depotWork.CancellationRefund;
             other.Integrity=other.PendingDamage=first.Integrity=first.PendingDamage=.002f;
             game.Tick();
             Require(Corner(5.82f)!=first,"collapsed roof still intercepted the pointer");
@@ -2216,9 +2215,7 @@ namespace Siltline.Editor
 
         static void MedbayService()
         {
-            var map=Vale.Load();
-            map.props=Array.Empty<Vale.Prop>();
-            map.home=new Vector2(35,130);
+            var map=CheckTerrain.OpenRoad();
             Array.Clear(map.levels,0,map.levels.Length);
             var game=new Skirmish(map);
             var f=game.Company;

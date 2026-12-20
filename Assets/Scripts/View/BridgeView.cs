@@ -8,6 +8,7 @@ namespace Siltline
         sealed class CrossingView
         {
             internal MeshRenderer Banks,Near,Far,Joint,Split,Wreck,Charge;
+            internal (bool open,bool temporary,bool split,int fellAt,bool wired) State;
             internal bool Landed;
         }
         CrossingView[] crossings;
@@ -27,10 +28,16 @@ namespace Siltline
 
         void DrawBridge()
         {
-            crossings??=new CrossingView[game.Bridges.Count];
+            if (game.Map.Bridges.Count==0) return;
+            crossings??=new CrossingView[game.Map.Bridges.Count];
             foreach (var span in game.Map.Bridges)
             {
                 var view=crossings[span.Id];
+                bool wired=span.Fuse>0 && (span.ArmedBy==game.Viewer || ShowsBlast(span.Charge));
+                bool split=span.Open && !span.Temporary && span.Strength<=70;
+                var state=(span.Open,span.Temporary,split,span.FellAt,wired);
+                // Bearings are fixed. A visible charge can move, and the splice must finish falling.
+                if (view!=null && !wired && view.State==state && (!span.Ruined || view.Landed)) continue;
                 var a=span.A.World(span.Height(span.A));
                 var b=span.B.World(span.Height(span.B));
                 var center=(a+b)*.5f;
@@ -47,8 +54,9 @@ namespace Siltline
                         view.Joint=BridgePiece(BridgePart.Joint,center,forward);
                     }
                 }
+                if (view.State.fellAt!=span.FellAt) view.Landed=false;
+                view.State=state;
                 Toggle(view.Banks,road || !span.Open);
-                bool wired=span.Fuse>0 && (span.ArmedBy==game.Viewer || ShowsBlast(span.Charge));
                 if (wired)
                 {
                     view.Charge??=BridgePiece(BridgePart.Charge,span.Charge,forward);
@@ -57,7 +65,6 @@ namespace Siltline
                 Toggle(view.Charge,wired);
                 Toggle(view.Near,!span.Temporary);
                 Toggle(view.Far,!span.Temporary);
-                bool split=span.Open && !span.Temporary && span.Strength<=70;
                 if (split && !view.Split) view.Split=BridgePiece(BridgePart.Split,center,forward);
                 Toggle(view.Split,split);
                 Toggle(view.Joint,span.Open && !span.Temporary && !split);

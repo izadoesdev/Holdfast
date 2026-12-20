@@ -23,6 +23,7 @@ namespace Siltline
         internal int Faces => Gun ? 1 : 4;
         internal Structure Entrance => Gun ? host : null;
         internal bool HasLanding => Active && (!Gun || host?.LinkedEntrance==true);
+        internal float LandingReach => Plan.Radius+4;
         public string Name => site?.Name ?? Plan.Name;
 
         public TrenchHub(Blueprint plan,Vector2 center,float yaw,int side,Site site=null,Structure host=null,bool main=false)
@@ -49,6 +50,17 @@ namespace Siltline
         // The last grid cell of a gun belongs to its indoor route.
         internal Vector2 Approach(int face) => Gun ? Sill(face)+back*1.45f : Sill(face);
 
+        // Both the clearance survey and the visible steps claim a port on first contact.
+        internal bool ClaimLanding(int face,Vector2 a,Vector2 b,HashSet<(Vector2 foot,Vector2 sill)> landings,
+            out Vector2 foot,out Vector2 sill)
+        {
+            foot=Port(face);
+            sill=default;
+            if (Battlefield.DistanceToLine(foot,a,b)>TrenchBanks.JoinRadius) return false;
+            sill=Sill(face);
+            return landings.Add((foot,sill));
+        }
+
         public static bool ClearApproach(Battlefield map,Vector2 port,Vector2 sill) =>
             map.Routes.OpenSegment(port,sill,Travel.Foot);
 
@@ -56,7 +68,8 @@ namespace Siltline
         // real cut at a landing, never a proposed or cancelled connection.
         public void JoinPost(Battlefield map,Vector2 a,Vector2 b)
         {
-            if ((!Gun && Plan.Type!=Works.Outpost) || !Active || Battlefield.DistanceToLine(Center,a,b)>Edge(0)+Apron+.51f) return;
+            if (Gun ? host is not { LinkedEntrance:false } : Plan.Type!=Works.Outpost) return;
+            if (!Active || Battlefield.DistanceToLine(Center,a,b)>Edge(0)+Apron+.51f) return;
             for (int face=0;face<Faces;face++)
             {
                 var port=Port(face);
@@ -64,7 +77,7 @@ namespace Siltline
                 var sill=Sill(face);
                 if (Gun)
                 {
-                    if (host==null || host.LinkedEntrance || !ClearApproach(map,port,Approach(face))) return;
+                    if (!ClearApproach(map,port,Approach(face))) return;
                     sill=GunCutEnd;
                     host.LinkEntrance(map,port);
                 }
@@ -807,11 +820,11 @@ namespace Siltline
             outward=default;
             float reach=plan.Depth*.5f+TrenchHub.Apron;
             float best=reach*reach+.001f;
+            var locked=turn.HasValue ? Footprint.ToWorld(Vector2.up,Vector2.zero,turn.Value) : default;
             foreach (var hub in Map.TrenchHubs)
             {
                 if (hub.Side!=owner.Side || hub.Plan.Type is not (Works.Outpost or Works.ForwardBase) || !hub.Active ||
                     (at-hub.Center).sqrMagnitude>18*18) continue;
-                var locked=turn.HasValue ? Footprint.ToWorld(Vector2.up,Vector2.zero,turn.Value) : default;
                 for (int face=0;face<hub.Faces;face++)
                 {
                     var normal=hub.Normal(face);
@@ -820,7 +833,7 @@ namespace Siltline
                     var port=hub.Port(face);
                     var center=port+direction*reach;
                     float gap=(center-at).sqrMagnitude;
-                    if (gap>=best || !PortOpen(hub,face)) continue;
+                    if (gap>=best || !PortOpen(hub,face,port)) continue;
                     var sill=port+direction*TrenchHub.Apron;
                     float yaw=turn ?? Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
                     if (!ApproachOpen(port,sill) || Placement(owner,plan.Type,center,yaw)!=null) continue;
@@ -960,15 +973,14 @@ namespace Siltline
             Vector2 face=default;
             best=3.2f;
             var fit=at;
+            bool NearPost(Vector2 center) => (at-center).sqrMagnitude<=12*12;
             void Post(TrenchHub hub)
             {
-                if (hub.Plan.Type!=Works.Outpost || hub.Side!=Viewer || !hub.Active ||
-                    (at-hub.Center).sqrMagnitude>12*12) return;
+                var delta=at-hub.Center;
+                float offset=Mathf.Max(hub.Plan.Width*.5f,PostRadius+bank)+half;
                 for (int i=0;i<4;i++)
                 {
                     var n=hub.Normal(i);
-                    var delta=at-hub.Center;
-                    float offset=Mathf.Max(hub.Plan.Width*.5f,PostRadius+bank)+half;
                     float gap=offset-Vector2.Dot(delta,n);
                     if (Mathf.Abs(gap)>=best || gap< -1.5f ||
                         Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(n)))>offset+1) continue;
@@ -977,9 +989,11 @@ namespace Siltline
                     face=n;
                 }
             }
-            foreach (var hub in Map.TrenchHubs) Post(hub);
+            foreach (var hub in Map.TrenchHubs)
+                if (hub.Plan.Type==Works.Outpost && hub.Side==Viewer && hub.Active && NearPost(hub.Center)) Post(hub);
             foreach (var job in Own.Works)
-                if (job.Type==Works.Outpost) Post(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side));
+                if (job.Type==Works.Outpost && job.Side==Viewer && NearPost(job.Start))
+                    Post(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side));
             if (face!=Vector2.zero) { normal=face; return fit; }
 
             float reach=bank+half;
@@ -1557,9 +1571,11 @@ namespace Siltline
         internal bool PortOpen(TrenchHub hub,int face)
         {
             if ((uint)face>=hub.Faces) return false;
-            var port=hub.Port(face);
-            return PortOpen(port) && (!hub.Plan.Garrison || ApproachOpen(port,hub.Approach(face)));
+            return PortOpen(hub,face,hub.Port(face));
         }
+
+        bool PortOpen(TrenchHub hub,int face,Vector2 port) =>
+            PortOpen(port) && (!hub.Plan.Garrison || ApproachOpen(port,hub.Approach(face)));
 
         // A cardinal outpost socket and the gun's rear socket share a single landing.
         void PairGun(TrenchHub gun,TrenchHub post)
@@ -1570,7 +1586,7 @@ namespace Siltline
             for (int i=0;i<post.Faces;i++)
             {
                 var port=post.Port(i);
-                if ((port-rear).sqrMagnitude>.01f || !PortOpen(post,i) || !PortOpen(gun,0)) continue;
+                if ((port-rear).sqrMagnitude>.01f || !PortOpen(post,i,port) || !PortOpen(gun,0,rear)) continue;
                 // The FOB already has a surface yard. Keep its foundation and delivery lane intact.
                 if (post.Plan.Type==Works.Outpost) post.JoinPost(Map,port,port);
                 gun.JoinPost(Map,port,port);
@@ -1584,10 +1600,13 @@ namespace Siltline
             var p=drawn[index];
             var result=NearestTrench(owner,p,3.6f,out _);
             float best=result.Attached ? (result.Point-p).sqrMagnitude : 3*3;
+            bool Distant(Blueprint plan,Vector2 center)
+            {
+                float reach=plan.Radius+6;
+                return (center-p).sqrMagnitude>reach*reach;
+            }
             void Consider(TrenchHub hub,bool planned)
             {
-                float reach=hub.Plan.Radius+6;
-                if ((hub.Center-p).sqrMagnitude>reach*reach) return;
                 bool inside=hub.Contains(p,.65f);
                 // A drag sampled through a roof should leave by the side it
                 // crosses, not double back through the building after snapping.
@@ -1604,7 +1623,7 @@ namespace Siltline
                     var q=hub.Port(face);
                     float score=(q-p).sqrMagnitude;
                     if (inside) score=-10-Vector2.Dot(toward,hub.Normal(face))+.002f*score;
-                    if (score>=best || !PortOpen(hub,face)) continue;
+                    if (score>=best || !PortOpen(hub,face,q)) continue;
                     best=score;
                     chosen=face;
                 }
@@ -1615,11 +1634,11 @@ namespace Siltline
                 result=new TrenchEnd(hub.Port(chosen),hub.Name,planned,hub.Sill(chosen),System.Math.Abs(trim-index));
             }
             foreach (var hub in Map.TrenchHubs)
-                if (hub.Side==owner.Side && hub.Active) Consider(hub,false);
+                if (hub.Side==owner.Side && hub.Active && !Distant(hub.Plan,hub.Center)) Consider(hub,false);
             foreach (var job in owner.Works)
-                if (!job.Line && job.Building==null && job.Plan.Placeable)
+                if (!job.Line && job.Building==null && job.Plan.Placeable && !Distant(job.Plan,job.Start))
                     Consider(new TrenchHub(job.Plan,job.Start,job.Yaw,job.Side),true);
-            if (draft.HasValue) Consider(draft.Value,true);
+            if (draft is TrenchHub draftHub && !Distant(draftHub.Plan,draftHub.Center)) Consider(draftHub,true);
             return result;
         }
 

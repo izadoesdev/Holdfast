@@ -64,7 +64,7 @@ namespace Siltline
                 }
                 kit.EndDistrict("Recovery lines",towCable);
             }
-            if (towRenderer) towRenderer.enabled=any;
+            Toggle(towRenderer,any);
         }
 
         internal sealed partial class ConstructionKit

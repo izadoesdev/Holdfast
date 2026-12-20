@@ -283,6 +283,9 @@ namespace Siltline.Editor
             Check(ground.Sample(map,p,false,0,true) && Mathf.Abs(ground.Floor(p)-p.y)<.001f,"boot above flat field");
             Check(!ground.Sample(map,p,false,0,true),"stationary support resampled");
             Check(ground.Sample(map,p,false,0),"fall reused the smaller stride patch");
+            var distant=at+Vector2.right*20;
+            map.Excavate(distant-Vector2.up,distant+Vector2.up);
+            Check(!ground.Sample(map,p,false,0),"distant digging disturbed a settled body");
             map.Excavate(at-Vector2.up*5,at+Vector2.up*5);
             Check(FieldView.Tread(map,at,false)==FoleyTone.Boards,"trench did not sound like the deck");
             Check(ground.Sample(map,p,false,map.CutWeight(at),true) &&
@@ -328,6 +331,10 @@ namespace Siltline.Editor
             var jamb=office.ToWorld(new Vector2(office.DoorHalfWidth-.05f,-office.Half.y)).World(p.y);
             Check(ground.Inside(clear,.09f)==clear && office.Contains(ground.Inside(jamb,.09f).Ground(),-.3f),
                 "a falling limb crossed the jamb of the narrow street door");
+            ground.SampleImpact(map,at,map.CutWeight(at));
+            Check(!ground.Enclosed && ground.Inside(jamb,.09f)==jamb &&
+                Mathf.Abs(ground.Floor(p)-map.Natural(at)-LandingSurface.Boards)<.001f,
+                "outdoor impact kept the previous room's walls or floor");
         }
 
         static void Landings(Vale flat,Vector2 at)
@@ -2470,9 +2477,7 @@ namespace Siltline.Editor
             Footwork();
             UpperTurns();
             Anatomy();
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var start=new Vector2(25.5f,139.5f);
             var goal=start+Vector2.up*78;
             Footwork(new Battlefield(flat),start);

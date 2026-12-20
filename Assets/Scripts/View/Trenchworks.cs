@@ -64,7 +64,7 @@ namespace Siltline
                     var cut=run.Cuts[i];
                     if (!Overlaps(a,a,0) || !Overlaps(b,b,0) || Reach<cut.reach ||
                         cut.first>cut.end || cut.end>Rims.Count ||
-                        (run.Ring && Reach<RingReach(a,b))) return false;
+                        (run.Ring && Reach<RingReach((b-a).magnitude))) return false;
                 }
                 return true;
             }
@@ -172,7 +172,7 @@ namespace Siltline
                         {
                             var part=run.Chunks[c];
                             for (int i=part.First;i<part.End;i++)
-                                part.Reach=Mathf.Max(part.Reach,RingReach(run[i],run[i+1]));
+                                part.Reach=Mathf.Max(part.Reach,RingReach((run[i+1]-run[i]).magnitude));
                             Mark(run,c);
                         }
                         break;
@@ -203,7 +203,7 @@ namespace Siltline
                             if (cut==0) Join(run,a,other,p,q);
                             Join(run,b,other,p,q);
                         }
-                        if (other.Ring && Battlefield.DistanceToLine((p+q)*.5f,a,b)<=RingReach(p,q))
+                        if (other.Ring && Battlefield.DistanceToLine((p+q)*.5f,a,b)<=RingReach((q-p).magnitude))
                             Mark(other,i/ChunkCuts);
                         else RefreshBank(other,i,a,b,CrestOuter);
                     }
@@ -215,13 +215,14 @@ namespace Siltline
             for (int i=0;i<knownHubs;i++) Connect(field.TrenchHubs[i],run,cut);
         }
 
-        static float RingReach(Vector2 a,Vector2 b) => Landscape.CutReach+LipHalf+(b-a).magnitude;
-
         void RefreshBank(Run run,int i,Vector2 a,Vector2 b,float width)
         {
+            var part=run.Chunks[i/ChunkCuts];
+            // A queued rebuild already replaces everything after the retained prefix.
+            if (part.Dirty && i>=run.Tail.cut) return;
             var (_,reach,first,end)=run.Cuts[i];
             if (first==end || Battlefield.DistanceToLine((run[i]+run[i+1])*.5f,a,b)>reach) return;
-            var edges=run.Chunks[i/ChunkCuts].Rims;
+            var edges=part.Rims;
             for (int j=first;j<end;j++)
             {
                 if (!Undercut(edges[j],a,b,width)) continue;
@@ -244,6 +245,8 @@ namespace Siltline
         void Opening(Run run, Vector2 at)
         {
             if (run.Openings.Contains(at)) return;
+            // A new opening can also remove bags and props away from the tested rim.
+            run.Tail=default;
             run.Openings.Add(at);
             foreach (var part in run.Chunks)
             {
@@ -265,7 +268,7 @@ namespace Siltline
         {
             // Outposts connect at floor level with a real continuation of the cut.
             if (hub.Plan.Type==Works.Outpost || !hub.HasLanding) return;
-            float reach=hub.Plan.Radius+4;
+            float reach=hub.LandingReach;
             if (cut>=0) { TryCut(cut); return; }
             foreach (var part in run.Chunks)
             {
@@ -277,11 +280,11 @@ namespace Siltline
             {
                 var a=run[i];
                 if ((hub.Center-a).sqrMagnitude>reach*reach) return;
+                var b=run[i+1];
                 for (int face=0;face<hub.Faces;face++)
                 {
-                    var port=hub.Port(face);
-                    if (Battlefield.DistanceToLine(port,a,run[i+1])>JoinRadius || !landings.Add((port,hub.Sill(face)))) continue;
-                    AddSteps(run,i/ChunkCuts,port,hub.Sill(face),hub.Entrance);
+                    if (hub.ClaimLanding(face,a,b,landings,out var port,out var sill))
+                        AddSteps(run,i/ChunkCuts,port,sill,hub.Entrance);
                 }
             }
         }
@@ -329,7 +332,7 @@ namespace Siltline
                 foreach (var run in runs) Connect(hub,run);
             }
             if (dirty.Count==0) return;
-            if (!camera)
+            if (dirty.Count==1 || !camera)
             {
                 foreach (var (run,chunk) in dirty) Build(run,chunk);
                 dirty.Clear();
@@ -398,8 +401,8 @@ namespace Siltline
             int from = part.First, to = part.End;
             Debug.Assert(from==chunk*ChunkCuts && to==Mathf.Min(cuts,from+ChunkCuts));
             var mesh = part.Mesh;
-            // Keep the prefix only while no returning cut has taken its bank.
-            bool open = !run.Closed && run.Openings.Count == 0;
+            // Opening and RefreshBank discard the prefix when a junction changes it.
+            bool open = !run.Closed;
             var tail = run.Tail;
             int kept = 0;
             if (open && tail.cut > from && tail.cut < to)
@@ -470,10 +473,10 @@ namespace Siltline
 
         Vector3 Surface(Vector2 p, float offset) => p.World(Landscape.RootHeight(field,p,offset));
 
-        void Surroundings(Run run,int cut,float radius)
+        void Surroundings(Run run,int cut,float reach)
         {
             nearby.Clear();
-            run.Reach=radius+CrestOuter;
+            run.Reach=reach;
             foreach (var other in runs)
             {
                 foreach (var part in other.Chunks)
@@ -521,7 +524,7 @@ namespace Siltline
             var start=entry.bank==default ? left : entry.bank;
             var end=exit.bank==default ? left : exit.bank;
             run.Mid = (a+b)*.5f;
-            Surroundings(run,i,length*.5f+(LipHalf+Spill)*Mathf.Max(start.magnitude,end.magnitude));
+            Surroundings(run,i,BankReach(length,start,end));
             if (entry.bank==default && (i>0 || run.Closed))
             {
                 var incoming = (a-run[i == 0 ? cuts-1 : i-1]).normalized;
@@ -625,19 +628,19 @@ namespace Siltline
                 {
                     // A board now and then has gone, and the rest sag a little.
                     const int rows = 4;
+                    int keyA=(int)Hash(a)*side, keyB=(int)Hash(b)*side;
                     for (int r = 0; r < rows; ++r)
                     {
                         if (Roll(seed,i*7+side,520+r) < .07f) continue;
                         float t = (r+.5f)/rows;
                         // Sag and setback belong to the joint, too.
-                        Vector3 Offset(Vector2 at, Vector3 inward)
+                        Vector3 Offset(int key, Vector3 inward)
                         {
-                            int key = (int)Hash(at)*side;
                             float sag = (Roll(seed,key,540+r)-.5f)*.05f;
                             return inward*(.02f+Roll(seed,key,500+r)*.012f)+Vector3.up*sag;
                         }
-                        var p = lowA+slopeA*t+Offset(a,inA);
-                        var q = lowB+slopeB*t+Offset(b,inB);
+                        var p = lowA+slopeA*t+Offset(keyA,inA);
+                        var q = lowB+slopeB*t+Offset(keyB,inB);
                         // A plank keeps its colour and grain between bends, even
                         // across mesh boundaries or a missing neighbouring board.
                         piece = side*(1+bay*rows+r);
@@ -729,6 +732,7 @@ namespace Siltline
         // and the bare back of the cut keep the ordinary earth height.
         internal float Support(Vector2 at,float floor)
         {
+            if (parapets.Count==0) return floor;
             float height=floor;
             var cellAt=Vector2Int.FloorToInt(at);
             for (int y=cellAt.y-1;y<=cellAt.y+1;y++)
@@ -739,8 +743,9 @@ namespace Siltline
                 {
                     var nearest=bag.Closest(at);
                     float d=(nearest-at).sqrMagnitude;
+                    if (d>.16f) continue;
                     float top=bag.Top+bag.Grade*Vector2.Dot(nearest-bag.At,bag.Along);
-                    if (d>.16f || top<=height) continue;
+                    if (top<=height) continue;
                     float t=Mathf.InverseLerp(.4f,bag.Radius,Mathf.Sqrt(d));
                     height=Mathf.Max(height,Mathf.SmoothStep(floor,top,t));
                 }
@@ -839,16 +844,19 @@ namespace Siltline
         // Let a line across a landing sample each horizontal tread without joining the risers.
         internal bool TreadCrossings(Vector2 a,Vector2 b,List<float> splits)
         {
+            if (treads.Count==0) return false;
             bool nearby=false;
             foreach (var pair in treads)
             {
                 var (step,tops)=pair.Value;
                 float length2=step.sqrMagnitude;
-                float u=Vector2.Dot(a-pair.Key.foot,step)/length2, v=Vector2.Dot(b-pair.Key.foot,step)/length2;
+                var from=a-pair.Key.foot;
+                var to=b-pair.Key.foot;
+                float u=Vector2.Dot(from,step)/length2, v=Vector2.Dot(to,step)/length2;
                 if (Mathf.Max(u,v)<0 || Mathf.Min(u,v)>tops.Length) continue;
                 var side=Vector2.Perpendicular(step);
-                float x=Vector2.Dot(a-pair.Key.foot,side), y=Vector2.Dot(b-pair.Key.foot,side);
-                float edge=LandingHalfWidth*step.magnitude;
+                float x=Vector2.Dot(from,side), y=Vector2.Dot(to,side);
+                float edge=LandingHalfWidth*Mathf.Sqrt(length2);
                 if (Mathf.Max(x,y)<-edge || Mathf.Min(x,y)>edge) continue;
                 nearby=true;
                 if (x!=y)
@@ -876,23 +884,31 @@ namespace Siltline
             int count=Mathf.CeilToInt(d.magnitude/.24f);
             var across=Vector2.Perpendicular(d).normalized.World(0)*LandingHalfWidth;
             var along=(d/(2*count)).World(0);
-            bool changed=!treads.TryGetValue((foot,sill),out var stairs) || stairs.tops.Length!=count || stairs.step!=d/count;
+            var step=d/count;
+            bool changed=!treads.TryGetValue((foot,sill),out var stairs) || stairs.tops.Length!=count || stairs.step!=step;
             if (changed)
-                treads[(foot,sill)]=stairs=(d/count,new float[count]);
+                treads[(foot,sill)]=stairs=(step,new float[count]);
             const float halfThickness=.047f;
             float floor=Landscape.DugHeight(field,foot);
             float last=floor+.08f;
             float deck=station ? StationBase(field,foot+d.normalized*Skirmish.PostRadius,d.normalized)+.13f : 0;
+            float gunFloor=gun!=null ? field.Natural(gun.Center)+gun.Floor : 0;
+            float gunRun=gun!=null ? Vector2.Distance(foot,gun.Doorway) : 0;
+            var ahead=along.Ground();
             for (int i=0;i<count;i++)
             {
                 var p=foot+d*((i+.5f)/count);
-                float y=Mathf.Max(Landscape.DugHeight(field,p),Landscape.DugHeight(field,p+along.Ground()))+.05f;
+                float y;
                 if (gun!=null)
                 {
-                    float t=Vector2.Distance(foot,p)/Vector2.Distance(foot,gun.Doorway);
-                    y=field.Natural(gun.Center)+gun.Floor+Mathf.Lerp(gun.DoorLift,0,t)-halfThickness;
+                    float t=Vector2.Distance(foot,p)/gunRun;
+                    y=gunFloor+Mathf.Lerp(gun.DoorLift,0,t)-halfThickness;
                 }
-                else if (station) y=Mathf.Max(y,Mathf.Lerp(floor+.08f,deck,(i+1f)/count));
+                else
+                {
+                    y=Mathf.Max(Landscape.DugHeight(field,p),Landscape.DugHeight(field,p+ahead))+.05f;
+                    if (station) y=Mathf.Max(y,Mathf.Lerp(floor+.08f,deck,(i+1f)/count));
+                }
                 if (Mathf.Abs(y-last)>.1f)
                     Block(p.World((last+y)*.5f)-along,across,Vector3.up*(Mathf.Abs(y-last)*.5f),
                         along*.2f,Tone(timber,y,floor),0);

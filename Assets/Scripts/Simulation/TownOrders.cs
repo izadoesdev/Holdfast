@@ -115,20 +115,19 @@ namespace Siltline
         // reports, including a rescuer but never the passenger.
         int OnPost(Group g,Town town,int tick)
         {
-            if (!g.Reports[g.LeaderSlot].CanReport) return -1;
+            var reports=g.Reports;
+            if (reports.Length<2 || !reports[g.LeaderSlot].CanReport) return -1;
             System.Span<int> count=stackalloc int[Town.BlockCount];
             count.Clear();
             bool marching=false;
-            foreach (ref readonly var p in g.Reports)
+            foreach (ref readonly var p in reports)
             {
                 if (!CanHoldFlag(p) || tick-p.At is <0 or >=CommandPost.Expiry) continue;
                 if (p.EnRoute && p.Duty is not (Duty.Carrying or Duty.Assisting)) marching=true;
                 int block=town.BlockAt(p.Position);
                 if (block>=0) ++count[block];
             }
-            int post=-1;
-            for (int b=0;b<count.Length;b++)
-                if (count[b]>=2 && (post<0 || count[b]>count[post])) post=b;
+            int post=Town.HeldBlock(count);
             // A straggler still heading for the door does not displace the
             // sentries already at the assigned windows across a block edge.
             if (post<0 || !g.EnRoute || g.Reply==OrderReply.HeldUp || !marching && OnDuty(g) ||
@@ -439,7 +438,7 @@ namespace Siltline
                 var at=own.Size.Clamp((wide ? origin : center)+Turn(back,angle)*(wide ? reach : 12));
                 if (map!=null && !Ground(at,start,out at) || failed.HasValue && SameGoal(at,failed.Value) ||
                     CrossesFire(from,at,out _,nearest:false) ||
-                    (wide ? ArmourCovers(at) : town.BlockAt(at)!=block || !OpenStation(town,at,null))) continue;
+                    (wide ? ArmourCovers(at) : town.BlockAt(at)!=block || !OpenStation(at,null))) continue;
                 // The dangerous stretch is between the gun's reach and the launcher's,
                 // even when the midpoint of a reinforcement march is far outside both.
                 var mid=vehicle==null ? Vector2.Lerp(from,at,.5f) :
@@ -481,11 +480,8 @@ namespace Siltline
             return true;
         }
 
-        bool OpenStation(Town town,Vector2 point,Vector2? failed)
-        {
-            if (!town.Contains(point) || failed.HasValue && SameGoal(point,failed.Value) || ArmourCovers(point)) return false;
-            return ClearOfBuildings(point,0);
-        }
+        bool OpenStation(Vector2 point,Vector2? failed) =>
+            (!failed.HasValue || !SameGoal(point,failed.Value)) && !ArmourCovers(point) && ClearOfBuildings(point,0);
 
         bool ClearOfBuildings(Vector2 point,float margin)
         {
@@ -510,7 +506,7 @@ namespace Siltline
             {
                 var point=center+Turn(step,i*45);
                 if (map!=null && !map.Routes.NearestReachable(Departure(g),point,Travel.Foot,out point,5)) continue;
-                if (town.BlockAt(point)==block && !AtOrHeadingTo(g,point) && OpenStation(town,point,failed)) return point;
+                if (town.BlockAt(point)==block && !AtOrHeadingTo(g,point) && OpenStation(point,failed)) return point;
             }
             return null;
         }
@@ -527,12 +523,13 @@ namespace Siltline
                 int block=OnPost(guard,town,tick);
                 if (block<0 || destination!=null && TownPost(town,destination,block)) continue;
                 var entering=ApproachingHouse(i);
+                bool low=guard.LowAmmo;
                 bool relieved=false;
                 foreach (var g in reports.Units)
                 {
                     // If both sections are short, send one back at a time.
                     if (g==guard || g==entering || !g.Stats.CanCapture || g.Pending || g.Entry.Active || StalledEntry(g) ||
-                        !CanRelieve(g,tick,guard.LowAmmo && g.Id<guard.Id)) continue;
+                        !CanRelieve(g,tick,low && g.Id<guard.Id)) continue;
                     if (!PlayerOrder(g) && OnPost(g,town,tick)==block &&
                         (!NeedsRest(g) || g.Id<guard.Id && NeedsRest(guard)))
                     {
@@ -550,8 +547,9 @@ namespace Siltline
         // A guard can be posted to any surviving window, regardless of the door.
         bool TownPost(Town town,Structure b,int block=-1)
         {
-            if (block<0) block=town.BlockAt(b.Center);
-            if (block<0 || town.BlockAt(b.Center)!=block || town.BlockAt(b.Door)!=block || b.Capacity<2 ||
+            int center=town.BlockAt(b.Center);
+            if (block<0) block=center;
+            if (block<0 || center!=block || town.BlockAt(b.Door)!=block || b.Capacity<2 ||
                 b.Service is { } site && (site.Side==own.Side ? site.Lost : site.SeenBy(own.Side))) return false;
             for (int i=0;i<b.Holders.Length;++i)
                 if (b.Available(i) && town.BlockAt(b.Post(i))!=block) return false;
@@ -690,7 +688,7 @@ namespace Siltline
             var door=buildings[g.Target].Door;
             int block=town.BlockAt(shelter<0 ? from : buildings[shelter].Door);
             var station=shelter<0 && (map==null || map.Routes.NearestReachable(Departure(g),from,Travel.Foot,out from,4)) &&
-                town.BlockAt(from)==block && OpenStation(town,from,door) ? from : RetryStation(g,town,door,block);
+                block>=0 && town.BlockAt(from)==block && OpenStation(from,door) ? from : RetryStation(g,town,door,block);
             // Waiting at the departure point keeps a preference, never a claim.
             QueueTask(g,new Direction(g.Id,station ?? Departure(g),"Break off entry"),now,
                 regroup:station.HasValue ? null : shelter);
@@ -806,7 +804,7 @@ namespace Siltline
                     town.BlockAt(at)!=block) continue;
                 float score=Vector2.Dot(offset,toward)+(map.AtEdge(at)?12:0)-
                     (map.OnRoad(at)?8:0)-Danger(at)*4;
-                if (score<=top || !OpenStation(town,at,blocked) || !Watches(index,at,g)) continue;
+                if (score<=top || !OpenStation(at,blocked) || !Watches(index,at,g)) continue;
                 top=score;
                 station=at;
             }
@@ -834,11 +832,16 @@ namespace Siltline
                 if (!g.Pending || !MarchOrder(g) || !CanRelieve(g,now) || NeedsRest(g)) continue;
                 int assigned=IncomingTown(g);
                 DivertFromFire(g,assigned);
+                if (g.Stats.CanCapture && assigned>=0 && g!=ApproachingHouse(assigned))
+                    Post(g,assigned,lastTask[g.Id].block);
+                bool capture=g.Stats.CanCapture && assigned<0;
+                if (!capture && !g.Stats.DirectArmor) continue;
                 for (int i=0;i<towns.Count;++i)
                 {
-                    if (g.Stats.CanCapture && (assigned>=0 ? assigned==i : towns[i].Contains(g.Destination)) &&
-                        g!=ApproachingHouse(i)) Post(g,i,assigned>=0 ? lastTask[g.Id].block : towns[i].BlockAt(g.Destination));
-                    if (g.Stats.DirectArmor && towns[i].Contains(g.Destination)) ++townSupport[i];
+                    int block=towns[i].BlockAt(g.Destination);
+                    if (block<0) continue;
+                    if (capture && g!=ApproachingHouse(i)) Post(g,i,block);
+                    if (g.Stats.DirectArmor) ++townSupport[i];
                 }
             }
             // A patrol resting partway through another town still has a destination.
@@ -864,7 +867,8 @@ namespace Siltline
                 Group guard=null,checking=null;
                 int guardBlock=-1;
                 var best=(int.MaxValue,int.MaxValue,int.MaxValue,int.MaxValue);
-                for (int j=0;j<available.Count;++j)
+                // A post needs two fresh reports, so an unseen town has no possible guard.
+                for (int j=0;streets[i].Seen!=0 && j<available.Count;++j)
                 {
                     var g=available[j];
                     bool respondingHere=house!=null && g.Target==house.Id && !StalledEntry(g) ||
@@ -910,7 +914,7 @@ namespace Siltline
                 // under way. A guard can investigate within its own block.
                 int guarded=guard==null ? 0 : 1<<guardBlock;
                 bool paired=guard!=null && PostsNeeded(i)==1;
-                for (int j=0;j<available.Count;j++)
+                for (int j=0;guard!=null && j<available.Count;j++)
                 {
                     var g=available[j];
                     int block=OnPost(g,town,now);
@@ -1024,9 +1028,10 @@ namespace Siltline
                 for (int i=0;i<towns.Count;i++)
                 {
                     var t=towns[i];
-                    if (assigned>=0 ? assigned!=i : !t.Contains(g.Destination)) continue;
-                    bool response=i==reported && !responding && LauncherReady(g);
+                    if (assigned>=0 && assigned!=i) continue;
                     int block=assigned>=0 ? destination : t.BlockAt(g.Destination);
+                    if (assigned<0 && block<0) continue;
+                    bool response=i==reported && !responding && LauncherReady(g);
                     if (!g.Posted && townGuards[i]!=null && t.SecureFor(own.Side) && !response &&
                         (townBlocks[i]&(1<<block))!=0 && !townReports[i].approach.HasValue) continue;
                     Post(g,i,block);

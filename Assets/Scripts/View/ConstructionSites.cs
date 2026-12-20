@@ -16,7 +16,8 @@ namespace Siltline
 
             internal static Masonry CommandSurvey(Faction faction)
             {
-                var kit=new ConstructionKit { surveyTiles=new(32) };
+                const int canopyPieces=32;
+                var kit=new ConstructionKit(canopyPieces) { surveyTiles=new(canopyPieces) };
                 kit.Cover(faction);
                 Faces(kit.indices,0,kit.points.Count);
                 // Use the same mirrored millimetres as baked shells. No scene or mesh readback.
@@ -30,13 +31,17 @@ namespace Siltline
                 }
                 // The roof finish varies by army. Its footings and timber have their own reactions.
                 var impact=new int[kit.indices.Count/3];
-                for (int i=0;i<impact.Length;i++)
-                    impact[i]=(int)(kit.surveyTiles[kit.indices[3*i]/Vertices] switch
+                Debug.Assert(impact.Length==kit.surveyTiles.Count*TrianglesPerPiece);
+                for (int i=0;i<kit.surveyTiles.Count;i++)
+                {
+                    var material=kit.surveyTiles[i] switch
                     {
                         Tile.Concrete => CoverMaterial.Stone,
                         Tile.Wood or Tile.Log => CoverMaterial.Timber,
                         _ => CoverMaterial.None
-                    });
+                    };
+                    System.Array.Fill(impact,(int)material,i*TrianglesPerPiece,TrianglesPerPiece);
+                }
                 return new Masonry { vertices=vertices,faces=kit.indices.ToArray(),impact=impact };
             }
 

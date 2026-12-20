@@ -16,7 +16,7 @@ namespace Siltline
             internal readonly int Online;
             internal int End;
             internal int Ready => End+JamCooldown;
-            internal bool Parked => CanTransmit(Carrier) && DoorStationary(Carrier);
+            internal bool Parked => CanSupportWork(Carrier) && DoorStationary(Carrier);
 
             internal Jammer(Section carrier,Vector2 center,int now)
             {
@@ -29,7 +29,9 @@ namespace Siltline
 
         internal readonly List<Jammer> Jammers=new();
 
-        static bool CanTransmit(Section carrier) => carrier.Leader.Mobile && !carrier.Wiped && !carrier.Isolated;
+        // Only cooldown is independent of a carrier's live movement and damage.
+        int coolingCount, coolingUntil;
+        bool AllCooling => Ticks<coolingUntil && Jammers.Count==coolingCount;
 
         internal Jammer JammerOf(Section carrier)
         {
@@ -42,7 +44,7 @@ namespace Siltline
         {
             if (!Orderable(unit) || unit.Role!=Of(unit.Side).LightTransport) return "Select a light transport";
             var carrier=Team(unit);
-            if (!CanTransmit(carrier)) return "Transport unavailable";
+            if (!CanSupportWork(carrier)) return "Transport unavailable";
             if (JammerOf(carrier) is Jammer jam)
                 return Ticks<jam.End ? "Jammer already deployed" : "Jammer cooling down";
             if (PickupStop(unit)) return "Park before deploying the jammer";
@@ -60,7 +62,7 @@ namespace Siltline
         // Interference is measured at a receiver, never at a possible contact.
         internal bool Jammed(int side,Vector2 at)
         {
-            if (Jammers.Count==0 || !Rules.HasSide(side)) return false;
+            if (Jammers.Count==0 || AllCooling || !Rules.HasSide(side)) return false;
             foreach (var jam in Jammers)
                 if (jam.Carrier.Side!=side && Ticks>=jam.Online && Ticks<jam.End &&
                     DistanceSquared(jam.Center,at)<=JamRadius*JamRadius && jam.Parked) return true;
@@ -69,12 +71,18 @@ namespace Siltline
 
         internal void StepEw()
         {
+            if (Jammers.Count==0 || AllCooling) return;
+            int next=int.MaxValue;
             for (int i=Jammers.Count-1;i>=0;i--)
             {
                 var jam=Jammers[i];
                 if (Ticks<jam.End && !jam.Parked) jam.End=Ticks;
                 if (Ticks>=jam.Ready) Jammers.RemoveAt(i);
+                else if (Ticks<jam.End) next=0;
+                else next=System.Math.Min(next,jam.Ready);
             }
+            coolingUntil=next;
+            coolingCount=Jammers.Count;
         }
 
         internal void HashEw(ref LanHash h)

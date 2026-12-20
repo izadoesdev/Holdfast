@@ -20,11 +20,25 @@ namespace Siltline
         internal CraterBed(int seat=0) => this.seat=seat;
         internal int Version => Holes.Count==0 ? 0 : (seat<<27)+Holes.Count;
         readonly Dictionary<int,byte[]> tiles=new();
+        int lastTile=-1;
+        byte[] lastBlock;
         const int Side=16;
         internal const float Precision=180;
 
         static int Tile(int x,int z) => (z/Side<<16) | x/Side;
         static int Index(int x,int z) => z%Side*Side+x%Side;
+
+        // Consecutive brush and ray samples usually share a tile. Each side
+        // caches its own misses and fills them on discovery.
+        byte[] Block(int tile)
+        {
+            if (tile!=lastTile)
+            {
+                tiles.TryGetValue(tile,out lastBlock);
+                lastTile=tile;
+            }
+            return lastBlock;
+        }
 
         internal bool Stamp(Hole hole)
         {
@@ -50,7 +64,12 @@ namespace Siltline
                     Mathf.Lerp(1.02f,.13f,(r-.62f)/.38f);
                 byte sample=(byte)Mathf.RoundToInt(weight*Precision);
                 int tile=Tile(x,z);
-                if (!tiles.TryGetValue(tile,out var block)) tiles[tile]=block=new byte[Side*Side];
+                var block=Block(tile);
+                if (block==null)
+                {
+                    lastBlock=block=new byte[Side*Side];
+                    tiles.Add(tile,block);
+                }
                 ref byte value=ref block[Index(x,z)];
                 if (sample<=value) continue;
                 value=sample;
@@ -90,15 +109,17 @@ namespace Siltline
             if (tiles.Count==0 || p.x<0 || p.y<0) return 0;
             float x=p.x*2,z=p.y*2;
             int i=(int)x,j=(int)z;
-            if (!tiles.TryGetValue(Tile(i,j),out var block) && i%Side!=Side-1 && j%Side!=Side-1) return 0;
-            float a=block==null ? 0 : block[Index(i,j)];
+            var block=Block(Tile(i,j));
+            bool interior=i%Side!=Side-1 && j%Side!=Side-1;
+            if (block==null && interior) return 0;
+            int k=Index(i,j);
+            float a=block==null ? 0 : block[k];
             if (x==i && z==j) return a/Precision;
-            if (block!=null && i%Side!=Side-1 && j%Side!=Side-1)
-            {
-                int k=Index(i,j);
+            if (interior)
                 return Mathf.Lerp(Mathf.Lerp(a,block[k+1],x-i),
                     Mathf.Lerp(block[k+Side],block[k+Side+1],x-i),z-j)/Precision;
-            }
+            if (z==j) return Mathf.Lerp(a,Sample(i+1,j),x-i)/Precision;
+            if (x==i) return Mathf.Lerp(a,Sample(i,j+1),z-j)/Precision;
             return Mathf.Lerp(Mathf.Lerp(a,Sample(i+1,j),x-i),
                 Mathf.Lerp(Sample(i,j+1),Sample(i+1,j+1),x-i),z-j)/Precision;
         }
@@ -123,6 +144,7 @@ namespace Siltline
 
         void ObserveCrater(CraterBed.Hole hole)
         {
+            if (hole.Seen==(1<<sides.Length)-1) return;
             var at=hole.At;
             float lip=Map.Natural(at)+.2f;
             foreach (var force in sides)
@@ -139,7 +161,7 @@ namespace Siltline
         {
             // Revisit unseen ground as patrols advance, with bounded sight work per tick.
             var holes=Map.Craters.Holes;
-            for (int i=0;i<Mathf.Min(8,holes.Count);i++)
+            for (int i=0,count=Mathf.Min(8,holes.Count);i<count;i++)
             {
                 ObserveCrater(holes[nextCrater++]);
                 if (nextCrater==holes.Count) nextCrater=0;

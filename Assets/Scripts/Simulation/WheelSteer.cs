@@ -7,6 +7,7 @@ namespace Siltline
     public readonly struct AxleLayout
     {
         public readonly float Rear, Wheelbase, HalfTrack, Radius, MaxRack;
+        internal readonly float LockSpeed, SweepRadius;
         internal static AxleLayout Truck => VehicleLibrary.Truck;
 
         internal AxleLayout(float front,float rear,float halfTrack)
@@ -18,6 +19,8 @@ namespace Siltline
             // axle line is one wheelbase. The rack angle is at the centre.
             Radius=Wheelbase+halfTrack;
             MaxRack=Mathf.Atan(Wheelbase/Radius)*Mathf.Rad2Deg;
+            LockSpeed=Mathf.Sqrt(VehicleLibrary.CornerAcceleration*Radius);
+            SweepRadius=Mathf.Sqrt(Radius*Radius+Rear*Rear);
         }
 
         internal static AxleLayout For(Profile model) => model.Human ? default :
@@ -233,18 +236,15 @@ namespace Siltline
             }
             bool approach=!Reversing || backingToGoal;
             float limit;
-            if (Reversing)
+            if (shift) limit=0;
+            else if (Reversing)
             {
                 // A straight pull-back down a clear lane has room to
                 // build speed. Keep tight manoeuvres at parking pace.
                 limit=(backingToGoal && (!final || yielding) ? Mathf.Lerp(2.4f,3.6f,Mathf.InverseLerp(radius*.5f,radius,distance)) : 2.4f)*pace;
                 if (backingToGoal) limit=Routes.StopSpeed(distance-.025f,brake,limit);
             }
-            else
-            {
-                float lockSpeed=Mathf.Sqrt(CornerAcceleration*radius);
-                limit=Mathf.Lerp(cruise,Mathf.Min(cruise,lockSpeed),Mathf.InverseLerp(6,38,abs));
-            }
+            else limit=Mathf.Lerp(cruise,Mathf.Min(cruise,axles.LockSpeed),Mathf.InverseLerp(6,38,abs));
             // Look one braking distance around a tight corner. Brake
             // along the bend before the next section of road goes blind.
             // A reverse correction at the destination can run out of
@@ -266,7 +266,6 @@ namespace Siltline
                     }
                 }
             }
-            if (shift) limit=0;
             float nextSpeed=RoadUser.ChangeSpeed(speed,limit,Thrust(driver),pace<.6f ? VehicleLibrary.EmergencyBrake : shift ? 2*brake : brake);
             speed=driver!=null ? driver.CheckSpeed(speed,nextSpeed,brake) : nextSpeed;
             // Brake in the old gear. Traffic can check the other end only
@@ -439,7 +438,7 @@ namespace Siltline
             {
                 float correction=Tangent(first-goal,Vector2.Perpendicular(facing)*side,radius);
                 if (correction<.15f || correction>1.2f) return false;
-                float lengthOut=correction*Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear);
+                float lengthOut=correction*axles.SweepRadius;
                 var stop=Arc(axles,start,facing,lengthOut,side/radius,out _,out _);
                 if (!nav.Cruise(at,stop,Travel.Wheel,true) || !nav.Cruise(stop,goal,Travel.Wheel,true)) return false;
                 legEnd=goal;
@@ -457,7 +456,7 @@ namespace Siltline
             var second=goal+axis*run-normal*radius;
             // Only count longitudinal separation if the entire return circle
             // stays ahead of the entry point, including the rear-axle offset.
-            float sweep=Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear);
+            float sweep=axles.SweepRadius;
             if (passedQueue && (Vector2.Dot(start-at,axis)>0 || Vector2.Dot(second-at,axis)+sweep>0)) return false;
             var tangent=Vector2.Perpendicular(second-first)*(side/(2*radius));
             float pull=side*Vector2.SignedAngle(facing,tangent);
@@ -503,22 +502,26 @@ namespace Siltline
                 if (Mathf.Abs(angle)>Mathf.PI*.75f)
                 {
                     float nearest=4*axles.Radius*axles.Radius;
-                    var across=Vector2.Perpendicular((goal-at).normalized);
+                    var delta=goal-at;
+                    var across=Vector2.Perpendicular(delta.normalized);
+                    float halfway=delta.sqrMagnitude*.5f;
                     float neighbour=0;
                     foreach (var other in nav.Traffic)
                     {
+                        if (other==driver) continue;
                         var offset=other.At-at;
+                        float distance2=offset.sqrMagnitude;
+                        if (distance2>=nearest) continue;
                         float side=Vector2.Dot(across,offset);
-                        if (other==driver || offset.sqrMagnitude>=nearest || Mathf.Abs(side)<RoadUser.HalfWidth ||
-                            Vector2.Dot(offset,goal-at)>(goal-at).sqrMagnitude*.5f) continue;
-                        nearest=offset.sqrMagnitude;
+                        if (Mathf.Abs(side)<RoadUser.HalfWidth || Vector2.Dot(offset,delta)>halfway) continue;
+                        nearest=distance2;
                         neighbour=side;
                     }
                     leadForward=neighbour!=0;
                     if (angle*neighbour>0) angle-=Mathf.Sign(angle)*2*Mathf.PI;
                 }
                 hand=Mathf.Sign(angle);
-                float radius=Mathf.Sqrt(axles.Radius*axles.Radius+axles.Rear*axles.Rear);
+                float radius=axles.SweepRadius;
                 if (Mathf.Abs(angle)<Mathf.Deg2Rad)
                 {
                     docking=Dock.In;
@@ -608,7 +611,7 @@ namespace Siltline
                 this=default;
                 return false;
             }
-            float radius=Mathf.Sqrt(axles.Radius*axles.Radius+axles.Rear*axles.Rear);
+            float radius=axles.SweepRadius;
             if (!parking)
             {
                 // Pair equal forward and reverse arcs so the cab finishes

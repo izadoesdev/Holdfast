@@ -122,7 +122,6 @@ namespace Siltline
         readonly LandingSurface impactSurface=new();
 
         readonly Landscape landscape;
-        readonly SnowSurface snow;
         readonly Vector3[] swiftOrbits;
 
         internal FieldEffects(Battlefield map,Transform parent,Landscape land)
@@ -133,7 +132,6 @@ namespace Siltline
             firstPath=new int[Columns*Rows];
             swiftOrbits=SwiftOrbits(map);
             landscape=land;
-            snow=land.Snow;
             Shader.SetGlobalTexture(WeatherMap,Texture2D.blackTexture);
             Shader.SetGlobalVector(WeatherUV,Vector4.zero);
             dust = new Material(Resources.Load<Shader>("Field/Orders"));
@@ -503,6 +501,7 @@ namespace Siltline
         // partway through a cloud never restarts its expansion or drift.
         void GroundSmoke(Camera camera,Skirmish game,float tick,float pixel,FieldView field)
         {
+            float aspect=camera.aspect;
             for (int index=0;index<map.Smoke.Count;index++)
             {
                 var cloud=map.Smoke[index];
@@ -511,8 +510,8 @@ namespace Siltline
                 var center=cloud.Center(tick);
                 // A close inspection can fill the screen with just the edge.
                 var v=camera.WorldToViewportPoint(center);
-                float margin=.77f*radius/camera.orthographicSize;
-                if (Mathf.Abs(v.y-.5f)>.5f+margin || Mathf.Abs(v.x-.5f)>.5f+margin/camera.aspect ||
+                float margin=.77f*radius/smokeView.Height;
+                if (Mathf.Abs(v.y-.5f)>.5f+margin || Mathf.Abs(v.x-.5f)>.5f+margin/aspect ||
                     !field.RevealEnemies && !game.VisibleSmoke(cloud,field.AirFeed)) continue;
 
                 var origin=cloud.Origin;
@@ -677,49 +676,31 @@ namespace Siltline
             return centers;
         }
 
-        // Low river groups and higher swifts circling the fields in loose pairs.
-        // All flight paths use the game clock, including the staggered wingbeats.
+        // Keep the original phase indices for the swifts' staggered wingbeats.
         void BirdFlight(in AirView air,float time,float opacity)
         {
-            float length=map.Height+80;
             const float orbitRadius=SwiftAcross+6; // include lateral drift and lift
-            for (int i=map.Layout.HasRiver ? 0 : 9;i<9+2*swiftOrbits.Length;i++)
+            for (int i=9;i<9+2*swiftOrbits.Length;i++)
             {
+                int pair=(i-9)/2;
+                var center=swiftOrbits[pair];
+                if ((i-9)%2==0 && !air.Contains(center,orbitRadius))
+                {
+                    ++i;
+                    continue;
+                }
                 float t=time-i%3*.42f;
                 float bend=t*.97f+i*1.7f;
-                Vector3 p,ahead;
-                float fade=opacity;
-                if (i<9)
-                {
-                    float z=Mathf.Repeat(t*6.4f+(i/3)*length/3,length)-40;
-                    if (z<0 || z>=map.Height) continue;
-                    int row=(int)z;
-                    var river=map.Layout.middle;
-                    float x=Mathf.Lerp(river[row],river[row+1],z-row)+3.4f*Mathf.Sin(bend);
-                    p=new Vector3(x,6.8f+1.6f*Mathf.Sin(t*.72f+i),z);
-                    ahead=new Vector3(river[row+1]-river[row]+.52f*Mathf.Cos(bend),0,1).normalized;
-                    fade*=Mathf.Clamp01(Mathf.Min(z,map.Height-z)*.08f);
-                }
-                else
-                {
-                    int pair=(i-9)/2;
-                    var center=swiftOrbits[pair];
-                    if ((i-9)%2==0 && !air.Contains(center,orbitRadius))
-                    {
-                        ++i;
-                        continue;
-                    }
-                    float orbit=time*(.19f+.022f*(pair%4))+pair*4.7f+(i%2)*.18f;
-                    float a=Mathf.Cos(orbit),b=Mathf.Sin(orbit);
-                    p=center+new Vector3(a*(i%2==0 ? 32 : SwiftAcross),3*Mathf.Sin(t*.53f+i),
-                        b*SwiftAlong+5*Mathf.Cos(bend*.27f));
-                    ahead=new Vector3(-b,0,a).normalized;
-                }
+                float orbit=time*(.19f+.022f*(pair%4))+pair*4.7f+(i%2)*.18f;
+                float a=Mathf.Cos(orbit),b=Mathf.Sin(orbit);
+                var p=center+new Vector3(a*(i%2==0 ? 32 : SwiftAcross),3*Mathf.Sin(t*.53f+i),
+                    b*SwiftAlong+5*Mathf.Cos(bend*.27f));
                 if (!air.Contains(p)) continue;
+                var ahead=new Vector3(-b,0,a).normalized;
                 var side=Vector3.Cross(Vector3.up,ahead);
                 float flap=.22f+.88f*Mathf.Sin(t*26+i)*Mathf.Clamp01(Mathf.Sin(t*2.4f+i)*2);
-                var back=new Color(.044f,.052f,.066f,.9f*fade);
-                var edge=new Color(.21f,.196f,.16f,.88f*fade);
+                var back=new Color(.044f,.052f,.066f,.9f*opacity);
+                var edge=new Color(.21f,.196f,.16f,.88f*opacity);
                 Quad(p-ahead*.23f,p-side*.06f,p+ahead*.15f,p+side*.06f,back,back);
                 for (int sign=-1;sign<=1;sign+=2)
                 {
@@ -2965,11 +2946,12 @@ namespace Siltline
             bool hard=map.Bridge(spot) || map.OnRoad(spot);
             var centre=GroundPoint(map,spot);
             const int sectors=CraterSectors;
-            var previous=Edge(0);
-            var pair=previous;
+            var first=Edge(0);
+            var previous=first;
+            var pair=first;
             for (int i=1;i<=sectors;i++)
             {
-                var next=Edge(i%sectors);
+                var next=i==sectors ? first : Edge(i);
                 // Two sectors share a centre vertex.
                 if ((i&1)==0)
                 {
@@ -2995,7 +2977,10 @@ namespace Siltline
             {
                 // The long fallout streaks start outside a compact bowl.
                 var ray=Turn(angle+i*(2*Mathf.PI/sectors));
-                float reach=SnowSurface.BlastReach(spot,axis,ray);
+                float along=Vector2.Dot(axis,ray);
+                var p=spot*.73f+ray*1.51f;
+                float lobe=Mathf.PerlinNoise(p.x,p.y)-.5f;
+                float reach=Mathf.Clamp(.83f+along*(.29f*along+.13f)+1.13f*lobe,.47f,1.5f);
                 float grit=Variation(angle,i);
                 float bowl=.27f+.2f*grit;
                 float edge=bowl+.13f+.18f*Variation(angle,i+17);
@@ -3549,8 +3534,11 @@ namespace Siltline
             }
             var grenades=view.GrenadePoses;
             for (int i=0;i<grenades.Count;i++)
-                if (GrenadePoint(grenades[i],tick,out var point) && (!view.AirFeed || game.AirSeesPoint(point)))
-                    Explosion(camera,grenades[i],point,game.Ticks,tick,right*scale,up*scale);
+            {
+                var round=grenades[i];
+                if (GrenadePoint(round,tick,out var point) && (!view.AirFeed || game.AirSeesPoint(point)))
+                    Explosion(camera,round,point,game.Ticks,tick,right*scale,up*scale);
+            }
             var shells=view.RevealEnemies ? game.AllShells : game.Shells;
             for (int i=0;i<shells.Count;++i)
             {
@@ -3687,7 +3675,14 @@ namespace Siltline
         internal static float BurstAge(int explosion,int now,float tick) =>
             now<explosion ? -1 : (tick-explosion)*Skirmish.Step;
 
-        void Explosion(Camera camera,Grenade round,Vector3 center,int now,float tick,Vector3 right,Vector3 up)
+        static (Vector3,Vector3) GrenadeAxes(float elapsed,Vector3 right,Vector3 up,float width,float height)
+        {
+            float spin=Mathf.Min(elapsed,Grenade.Flight)*.63f;
+            float cos=Mathf.Cos(spin),sin=Mathf.Sin(spin);
+            return ((right*cos+up*sin)*width,(up*cos-right*sin)*height);
+        }
+
+        void Explosion(Camera camera,in Grenade round,Vector3 center,int now,float tick,Vector3 right,Vector3 up)
         {
             float age=BurstAge(round.Explosion,now,tick);
             if (age>=FlashLife) return;
@@ -3695,14 +3690,12 @@ namespace Siltline
             {
                 // At command zoom keep the familiar gold marker. In close
                 // views show the tumbling object with a much shorter glint.
-                float marker=Mathf.InverseLerp(4,14,camera.orthographicSize);
+                float marker=Mathf.InverseLerp(4,14,smokeView.Height);
                 GrenadePoint(round,tick-Mathf.Lerp(.55f,2,marker),out var trail);
                 var rim=new Color(1.7f,.99f,.28f,.25f+.75f*marker);
                 Streak(trail,center,smokeForward,.014f+.034f*marker,Color.clear,rim);
                 if (marker>0) Quad(center-right*.16f,center+up*.16f,center+right*.16f,center-up*.16f,rim,rim);
-                float spin=Mathf.Min(tick-round.Tick,Grenade.Flight)*.63f;
-                var u=(right*Mathf.Cos(spin)+up*Mathf.Sin(spin))*(.051f+.026f*marker);
-                var v=(up*Mathf.Cos(spin)-right*Mathf.Sin(spin))*(.067f+.012f*marker);
+                var (u,v)=GrenadeAxes(tick-round.Tick,right,up,.051f+.026f*marker,.067f+.012f*marker);
                 Quad(center-u-v,center+u-v,center+u+v,center-u+v,new Color(.016f,.015f,.01f),new Color(.23f,.22f,.14f));
                 Quad(center-u+v*.7f,center+u+v*.7f,center+u+v,center-u+v,rim,rim);
                 return;

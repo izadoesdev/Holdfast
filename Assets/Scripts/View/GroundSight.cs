@@ -22,6 +22,7 @@ namespace Siltline
         {
             internal Eye Eye;
             internal long Version;
+            internal float? EyeZ;
             internal bool Smoky, Marked;
         }
         ObserverSlot[] observers=new ObserverSlot[InitialObservers];
@@ -139,8 +140,7 @@ namespace Siltline
         {
             foreach (var cloud in map.Smoke)
             {
-                var at=cloud.Center(now).Ground();
-                float radius=cloud.Radius(now);
+                var at=cloud.Center(now,out float radius).Ground();
                 for (int i=0;i<count;i++)
                 {
                     ref var slot=ref observers[i];
@@ -162,16 +162,20 @@ namespace Siltline
         void SurveyStreets(Skirmish game)
         {
             streets=0;
+            if (count==0) return;
             int towns=game.CaptureTowns;
             for (int t=0;t<towns;t++)
             {
                 var town=game.Towns[t];
-                int offset=town.Index*Town.BlockCount, seen=0;
+                int offset=town.Index*Town.BlockCount, seen=0, last=-1;
+                bool near=false;
                 for (int j=0;j<Town.BlockCount;j++)
                 {
                     int i=witnesses[offset+j]-1;
-                    if ((uint)i<(uint)count && Near(observers[i].Eye) && Watches(observers[i].Eye,j))
-                        seen|=1<<j;
+                    if ((uint)i>=(uint)count) continue;
+                    ref readonly var eye=ref observers[i].Eye;
+                    if (i!=last) { last=i; near=Near(eye); }
+                    if (near && Watches(eye,j)) seen|=1<<j;
                 }
                 for (int i=0;i<count && seen!=Town.AllBlocks;i++)
                 {
@@ -198,8 +202,9 @@ namespace Siltline
 
         void Refresh(Skirmish game)
         {
-            bool rebuild=hidden.Refresh(game.Armies,viewer) || revision!=map.SurveyRevision;
-            revision=map.SurveyRevision;
+            int current=map.SurveyRevision;
+            bool rebuild=hidden.Refresh(game.Armies,viewer) || revision!=current;
+            revision=current;
             var holes=game.ObservedCraters.Holes;
             int n=0;
             if (aerial)
@@ -238,7 +243,13 @@ namespace Siltline
                         slot.Marked=true;
                         break;
                     }
-                if (slot.Marked) slot.Version=++sequence;
+                if (slot.Marked)
+                {
+                    slot.Version=++sequence;
+                    slot.EyeZ=null;
+                }
+                else if (Verified>=0 && slot.EyeZ is float z && z!=map.SightBase(eye.At,null,hidden)+eye.EyeHeight)
+                    throw new InvalidOperationException($"Stale observer height at {eye.At}");
                 // Repaint a departing cloud without invalidating static terrain rays.
                 if (slot.Smoky) slot.Marked=true;
                 if (slot.Marked) Mark(Tiles(eye),moved && n<count ? Tiles(slot.Eye) : default);
@@ -254,7 +265,7 @@ namespace Siltline
             count=n;
             knownHoles=holes.Count;
             SurveyStreets(game);
-            if (!aerial && map.Smoke.Count!=0) MarkSmoke(game.Ticks);
+            if (!aerial && count!=0 && map.Smoke.Count!=0) MarkSmoke(game.Ticks);
 #if UNITY_EDITOR
             int queued=0;
             foreach (ulong row in dirty)
@@ -267,29 +278,34 @@ namespace Siltline
             tick=game.Ticks;
         }
 
-        bool Visible(int observer,in Eye eye,Vector2 at)
+        bool Visible(int observer,in Eye eye,Vector2 at,ref float? target)
         {
             // A port can change without the observer moving.
             if (eye.room!=null) return eye.Sees(map,at,hidden);
+            ref var slot=ref observers[observer];
             ref var entry=ref rays[(observer*197+active)&(rays.Length-1)];
-            if (entry.eye!=observers[observer].Version || entry.tile!=active)
-                entry=(observers[observer].Version,active,0,0);
+            if (entry.eye!=slot.Version || entry.tile!=active)
+                entry=(slot.Version,active,0,0);
             ulong bit=1UL<<cell;
             bool cached=(entry.tested & bit)!=0;
-            bool smoky=observers[observer].Smoky;
             bool seen=(entry.seen & bit)!=0;
-            if (!cached || smoky && seen)
+            if (!cached)
             {
-                float start=map.SightBase(eye.At,null,hidden)+eye.EyeHeight;
-                float end=map.SightBase(at,null,hidden)+Standing;
+                entry.tested|=bit;
+                if (!eye.InSurvey(at) || !map.Size.Inside(eye.At) || !map.Size.Inside(at)) return false;
+            }
+            if (!cached || slot.Smoky && seen)
+            {
+                // Only the observer end survives a scan slice. The next slice
+                // may have a new report about the ground under this cell.
+                float start=slot.EyeZ??=map.SightBase(eye.At,null,hidden)+eye.EyeHeight;
+                float end=target??=map.SightBase(at,null,hidden)+Standing;
                 if (!cached)
                 {
-                    seen=eye.InSurvey(at) && map.Size.Inside(eye.At) && map.Size.Inside(at) &&
-                        map.SurveyGeometry(eye.At,start,at,end,hidden);
+                    seen=map.SurveyGeometry(eye.At,start,at,end,hidden);
                     if (seen) entry.seen|=bit;
-                    entry.tested|=bit;
                 }
-                if (seen && smoky) seen=map.ClearSmoke(eye.At.World(start),at.World(end));
+                if (seen && slot.Smoky) seen=map.ClearSmoke(eye.At.World(start),at.World(end));
             }
             if (Verified>=0 && cached)
             {
@@ -310,10 +326,11 @@ namespace Siltline
             int reserve=Math.Max(InitialObservers,cached);
             while (visits>reserve && traces>0)
             {
+                if (active<0 && pending==0) break;
+                int tile=active<0 ? cursor : active;
+                int row=tile/columns, x=tile-row*columns;
                 if (active<0)
                 {
-                    if (pending==0) break;
-                    int row=cursor/columns, x=cursor%columns;
                     ulong remaining=dirty[row]>>x;
                     if ((remaining&1)==0)
                     {
@@ -331,7 +348,7 @@ namespace Siltline
                     --pending;
                     source=cell=0;
                 }
-                int left=active%columns*Span, bottom=active/columns*Span;
+                int left=x*Span, bottom=row*Span;
                 int n=0;
                 visits-=cached;
                 bool outside=count==cached && source==0;
@@ -360,6 +377,7 @@ namespace Siltline
                 {
                     --visits;
                     var at=new Vector2(left+cell%Tile*Cell+Cell/2,bottom+cell/Tile*Cell+Cell/2);
+                    float? target=null;
                     bool seen=false;
                     while (source<limit && traces>0 && visits>0)
                     {
@@ -369,7 +387,7 @@ namespace Siltline
                         ref readonly var eye=ref observers[observer].Eye;
                         if (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius)) continue;
                         if (!aerial) --traces;
-                        if (aerial || Visible(observer,in eye,at)) { seen=true; break; }
+                        if (aerial || Visible(observer,in eye,at,ref target)) { seen=true; break; }
                     }
                     if (!seen && source<limit) break;
                     ulong bit=1UL<<cell++;
@@ -389,7 +407,7 @@ namespace Siltline
         // softens the same metre-wide edges on the land, tree roots and paper.
         void Shade(int tile,ulong next)
         {
-            int x=tile%columns,z=tile/columns,stride=columns*Tile+2;
+            int z=tile/columns,x=tile-z*columns,stride=columns*Tile+2;
             int start=(z*Tile+1)*stride+x*Tile+1;
             ulong diff=coverage[tile]^next;
             // Only the outermost cells can spill light onto a neighbouring tile.
@@ -398,11 +416,12 @@ namespace Siltline
             int x1=x+1<columns && (diff&(left<<7))!=0 ? x+1 : x;
             int z0=z>0 && (diff&bottom)!=0 ? z-1 : z;
             int z1=z+1<dirty.Length && (diff&(bottom<<56))!=0 ? z+1 : z;
-            for (int k=0;diff!=0;k++,diff>>=1)
+            for (int first=0;diff!=0;first+=Tile,diff>>=Tile,start+=stride)
+            for (int bits=(int)(diff&bottom),col=0;bits!=0;bits>>=1,col++)
             {
-                if ((diff&1)==0) continue;
-                int delta=(next&(1UL<<k))!=0 ? 1 : -1;
-                int center=start+k/Tile*stride+k%Tile;
+                if ((bits&1)==0) continue;
+                int delta=(next&(1UL<<(first+col)))!=0 ? 1 : -1;
+                int center=start+col;
                 for (int row=-1;row<=1;row++)
                 {
                     int p=center+row*stride, amount=row==0 ? 2*delta : delta;
@@ -426,11 +445,11 @@ namespace Siltline
             {
                 if (repaint[i]==0) continue;
                 --repaint[i];
-                int left=i%columns*Tile, bottom=i/columns*Tile;
-                for (int z=bottom;z<bottom+Tile;z++)
+                int row=i/columns, left=(i-row*columns)*Tile, bottom=row*Tile;
+                int pixel=2*(bottom*width+left), sourceRow=(bottom+1)*(width+2)+left+1;
+                for (int z=0;z<Tile;z++,pixel+=2*width,sourceRow+=width+2)
                 {
-                    int p=2*(z*width+left), sourceRow=(z+1)*(width+2)+left+1;
-                    for (int x=0;x<Tile;x++,p+=2)
+                    for (int x=0,p=pixel;x<Tile;x++,p+=2)
                     {
                         pixels[p+1]=pixels[p];
                         pixels[p]=(byte)((light[sourceRow+x]*255+8)/16);

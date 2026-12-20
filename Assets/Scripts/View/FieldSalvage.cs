@@ -23,6 +23,7 @@ namespace Siltline
 
         Vector3? SalvagePoint(Figure excavator)
         {
+            if (game.Salvage.Count==0) return null;
             foreach (var job in game.Salvage)
                 if (!job.Paid && SalvageFigure(job.Hand)==excavator &&
                     SalvageFigure(job.Wreck) is { Placed:true, Vehicle: { } rig })

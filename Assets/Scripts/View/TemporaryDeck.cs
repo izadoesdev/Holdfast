@@ -63,14 +63,14 @@ namespace Siltline
             float tick=game.Ticks+tickFraction;
             float dt=(tick-lastDeckTick)*Skirmish.Step;
             lastDeckTick=tick;
-            var spans=game.Bridges;
+            var spans=game.Map.Bridges;
             for (int i=0;i<spans.Count;i++)
             {
                 var span=spans[i];
                 var job=span.Open ? null : game.TemporaryAt(span,game.Viewer);
                 if (span.Open ? !span.Temporary : job is not { Built:>0 })
                 {
-                    if (temporaryDecks.Remove(span,out var old))
+                    if (temporaryDecks.Count!=0 && temporaryDecks.Remove(span,out var old))
                     {
                         old.deck.Panels.enabled=false;
                         Object.Destroy(old.deck.Panels.gameObject);

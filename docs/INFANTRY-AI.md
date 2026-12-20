@@ -883,19 +883,23 @@ Test cited (`DecisionChecks.ObjectiveCosts`, `DecisionChecks.LocalObjectives`, `
 
 #### CMD-018 · Checkpoint Consolidation, Fortification & Advance (`HoldCheckpoint`)
 
-`checkpoint == true` and at least one assault group enters `CheckpointRadius` (`17 m`).
+The first assault group to settle within 17 m of the checkpoint starts the hold. The radius then widens to 22 m.
 
-Marks `arrived` when first group settles. Holds for at least `400` ticks (20 s), waiting for all assault groups to settle, no `ReportedApproach` or `Recent` contacts, and either `CheckpointReady()` (Outpost at stops 0/2, Bunker at stop 1, or `OpenCountry`) or `1200`-tick (60 s) cap. Meanwhile `Economy()` attempts to build `PostType` at `objective + side*7`. On success: `++secured`, immediately chains `StartLeg()`. Timeout at `3000` ticks (150 s) redirects without full retreat penalty if `guard != null`.
+At the first and third stops, `CheckpointReady()` looks for an operational Outpost. The middle stop needs a Bunker. The advancing army must have built it less than 25 m from the objective, and it must still stand. If the post is missing and no matching project is underway nearby, `Economy()` tries to build 7 m to the side once supplies, work capacity and the retry timer allow.
+
+After 20 s the guard can secure a fortified stop once the assault groups have settled, their contact reports have cleared and there is no reported approach or recent contact. After 60 s the guard can secure a quiet stop without the fortification. At that point a guard can also hold alone if a partner failed to reach both the stop and its alternate position.
+
+The commander regroups if a partner was blocked. Otherwise it starts the next leg if it can choose one. At 150 s an unsecured stop times out. A guard still in place shortens the delay before another attempt.
 
 **Judgment**
 
-Gives Conquest matches a genuine "push, fortify, push" tempo. Gap: If the AI has no excavator or is saving supplies for a Tank, `CheckpointReady()` always waits the full `1200` ticks (60 s) idly at every stop.
+A completed post lets the advance resume up to 40 s earlier. An unfinished project prevents duplicate orders but gives no credit toward securing the stop.
 
 **Recommendation**
 
-Skip waiting past `400` ticks if no excavator exists or `own.Supplies < PostType.Cost` with no incoming delivery within 15 s.
+When tuning the wait, compare quiet stops that lack supplies with contested stops. Enemy reports and the presence of a guard must still govern whether the advance can continue.
 
-Test cited (`DecisionChecks.CheckpointReports`, `DecisionChecks.ContestedCheckpoint`) · [Commander.cs:2639-2650](../Assets/Scripts/Simulation/Commander.cs#L2639-L2650), [Commander.cs:2804-2858](../Assets/Scripts/Simulation/Commander.cs#L2804-L2858)
+Tests cited (`DecisionChecks.CheckpointReports`, `DecisionChecks.LocalObjectives`, `DecisionChecks.ContestedCheckpoint`) · [Fortification](../Assets/Scripts/Simulation/Commander.cs#L979-L990), [Construction](../Assets/Scripts/Simulation/Commander.cs#L1339-L1362), [Hold and advance](../Assets/Scripts/Simulation/Commander.cs#L2976-L3053)
 
 #### CMD-019 · Home Defense & Base Overrun Override (`danger`)
 

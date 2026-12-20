@@ -28,16 +28,16 @@ namespace Siltline
 
         bool SalvageReady(Group unit)
         {
-            if (!Orderable(unit) || unit.Pending || unit.Busy || unit.Boarding!=null || unit.Staffing!=null) return false;
+            if (!FreeForFieldWork(unit)) return false;
             var team=Team(unit);
             return !team.Isolated && !team.Wiped && !team.InboundOrder && !team.AwaitingOrder(unit) &&
                 team.Work==null && team.Garrison==null && !team.Overwatch && Ticks>=team.TransferUntil;
         }
 
-        static bool SalvageHand(Person p,int tick) =>
+        bool SalvageHand(Person p) =>
             p.Mobile && p.HasTeamOrder && !p.TravelPending && p.Velocity.sqrMagnitude<.01f &&
             !p.Inside && p.Building==null && !p.TrenchDuty && !p.InCare && !p.Ducked &&
-            !p.Pinned && !p.UnderFire(tick) && tick>=p.DiveUntil && tick>=p.FireUntil && tick>=p.ThrowUntil;
+            !EngineeringContact(p);
 
         // Measure from the near face. A long truck can be reached from either end.
         static Vector2 WreckEdge(Person hull,Vector2 at)
@@ -55,8 +55,8 @@ namespace Siltline
             float reach=hand.Team.Role==Role.Mole ? ExcavatorReach : 2;
             var edge=WreckEdge(hull,hand.Position);
             return DistanceSquared(hand.Position,edge)<=reach*reach &&
-                new Look(hand,Ticks,true).Sees(Map,hull,retainWitness:false) &&
-                Map.Routes.OpenSegment(hand.Position,edge,Travel.Foot);
+                Map.Routes.OpenSegment(hand.Position,edge,Travel.Foot) &&
+                new Look(hand,Ticks,true).Sees(Map,hull,retainWitness:false);
         }
 
         bool SalvageHull(Person hull) => hull.Health==Condition.Dead && hull.DamageTick>=0 &&
@@ -67,8 +67,7 @@ namespace Siltline
             if (unit==null || !CanSalvage(unit.Role)) return "Select engineers or an excavator";
             if (!SalvageReady(unit)) return "Finish the current order first";
             if (!Map.Size.Inside(at)) return "Choose a point on the field";
-            foreach (var job in Salvage)
-                if (!job.Paid && job.Unit==unit) return "Already salvaging";
+            if (Salvaging(unit)) return "Already salvaging";
 
             var workers=Team(unit).People;
             Person wreck=null, hand=null;
@@ -81,9 +80,9 @@ namespace Siltline
                 float near=float.PositiveInfinity;
                 foreach (var p in workers)
                 {
-                    if (p.Duty!=Duty.Waiting || !SalvageHand(p,Ticks) || !CanReachWreck(p,hull)) continue;
+                    if (p.Duty!=Duty.Waiting) continue;
                     float d=DistanceSquared(p.Position,hull.Position);
-                    if (d>=near) continue;
+                    if (d>=near || !SalvageHand(p) || !CanReachWreck(p,hull)) continue;
                     (hand,wreck,near,best)=(p,hull,d,distance);
                 }
             }
@@ -114,7 +113,7 @@ namespace Siltline
                 var hand=job.Hand;
                 var unit=job.Unit;
                 if (present && job.Order==unit.Issued && SalvageReady(unit) && hand.Duty==Duty.Working &&
-                    SalvageHand(hand,Ticks) && CanReachWreck(hand,job.Wreck))
+                    SalvageHand(hand) && CanReachWreck(hand,job.Wreck))
                 {
                     if (unit.Stats.Human) hand.TurnOnFoot(job.Wreck.Position-hand.Position);
                     if (Ticks-job.Started<SalvageTicks) continue;

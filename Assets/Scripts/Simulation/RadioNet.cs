@@ -116,13 +116,16 @@ namespace Siltline
 
         void Add(in RadioCall call) => Sent?.Invoke(call);
 
+        static bool CanInterrupt(Track t,int now,byte urgency) =>
+            urgency>t.Worst || now-t.Spoke>=(urgency>=2 ? 30 : urgency==1 ? 80 : 120);
+
         bool Speak(Group g,Track t,int now,Say say,byte urgency,int cooldown,int count=0,Tasking task=Tasking.Move,
             Vector2 toward=default,float range=0,int contact=-1,bool answer=false)
         {
             if (now-t.Said[(int)say]<cooldown) return false;
             // A unit that has just spoken waits, unless this is worse news.
             // Answers to an order and arrivals always go out.
-            if (!answer && now-t.Spoke<(urgency>=2 ? 30 : urgency==1 ? 80 : 120) && urgency<=t.Worst) return false;
+            if (!answer && !CanInterrupt(t,now,urgency)) return false;
             t.Said[(int)say]=now;
             t.Spoke=now;
             t.Worst=urgency;
@@ -242,7 +245,8 @@ namespace Siltline
                 Speak(g,t,now,wounded>=2 ? Say.Wounded : Say.ManDown,
                     (byte)(wounded>=2 ? 2 : 1),wounded>=2 && t.Wounded>=2 ? 400 : 40,wounded)) return;
 
-            if (threats.Count>1 && fighting)
+            // All three encirclement calls have the same urgency.
+            if (threats.Count>1 && fighting && CanInterrupt(t,now,2))
             {
                 int close=0;
                 offsets.Clear();

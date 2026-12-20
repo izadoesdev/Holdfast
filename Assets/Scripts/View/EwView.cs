@@ -14,6 +14,7 @@ namespace Siltline
 
         void DrawEw()
         {
+            if (game.Jammers.Count==0) return;
             float now=game.Ticks+tickFraction;
             foreach (var jam in game.Jammers)
             {

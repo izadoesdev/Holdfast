@@ -12,9 +12,7 @@ namespace Siltline.Editor
 
         internal static void Run()
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var start=new Vector2(25.5f,157.5f);
             Gestures(flat,start);
             FieldWatch(flat);
@@ -101,9 +99,7 @@ namespace Siltline.Editor
 
         internal static string Encounters()
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var at=new Vector2(25.5f,213.5f);
             MarchingContact(flat,at);
             return PoseDraws(flat,at)+"; "+CloseResponses(flat,at)+"; "+CoverArrivals(flat,at);
@@ -1782,8 +1778,7 @@ namespace Siltline.Editor
 
         static void SlopedWorks()
         {
-            var slope=Vale.Load();
-            slope.props=Array.Empty<Vale.Prop>();
+            var slope=CheckTerrain.Open();
             for (int z=135;z<=145;z++)
             for (int x=20;x<=40;x++)
                 slope.levels[z*(FieldSize.Standard.Width+1)+x]=200+25*(z-140);

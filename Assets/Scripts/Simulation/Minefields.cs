@@ -9,6 +9,48 @@ namespace Siltline
     {
         // A driver's private obstacles must never enter the shared route grid.
         internal readonly List<Skirmish.Minefield> MarkedFields=new();
+        readonly Dictionary<Vector2Int,List<Skirmish.Minefield>> mineCells=new();
+
+        internal void MarkField(Skirmish.Minefield field)
+        {
+            MarkedFields.Add(field);
+            var cell=Skirmish.MineCell(field.Point);
+            if (!mineCells.TryGetValue(cell,out var fields)) mineCells.Add(cell,fields=new());
+            fields.Add(field);
+        }
+
+        internal void ForgetField(Skirmish.Minefield field) => ForgetField(MarkedFields.IndexOf(field));
+
+        internal void ForgetField(int index)
+        {
+            if (index<0) return;
+            var field=MarkedFields[index];
+            MarkedFields.RemoveAt(index);
+            var cell=Skirmish.MineCell(field.Point);
+            var fields=mineCells[cell];
+            bool removed=fields.Remove(field);
+            Debug.Assert(removed);
+            if (fields.Count==0) mineCells.Remove(cell);
+        }
+
+        // Only the stop decision is unordered. Tickets and reports keep discovery order.
+        internal bool ApproachingMine(Person p)
+        {
+            bool foot=p.Team.Stats.Human;
+            float margin=foot ? .65f : p.Driver?.HalfLength ?? 2;
+            var pad=Vector2.one*Mathf.Ceil(Skirmish.MineRadius+margin);
+            var low=Skirmish.MineCell(p.Position-pad);
+            var high=Skirmish.MineCell(p.Position+pad);
+            for (int y=low.y;y<=high.y;y++)
+            for (int x=low.x;x<=high.x;x++)
+            {
+                if (!mineCells.TryGetValue(new Vector2Int(x,y),out var fields)) continue;
+                foreach (var field in fields)
+                    if (field.Armed && field.Threatens(foot,p.Team.Side) && !p.AcceptsRisk(field) &&
+                        field.Approaching(p.Position,p.RoadTarget,margin)) return true;
+            }
+            return false;
+        }
     }
 
     internal sealed partial class Section
@@ -26,23 +68,19 @@ namespace Siltline
 
         bool WaitingAtField(int tick)
         {
-            if (Team.Company==null || Inside || pendingFoot) return false;
-            foreach (var field in Team.Company.MarkedFields)
-            {
-                if (!field.Armed || !field.Threatens(Team.Stats.Human,Team.Side) || AcceptsRisk(field) ||
-                    !field.Approaching(Position,RoadTarget,Team.Stats.Human ? .65f : Driver?.HalfLength ?? 2)) continue;
-                // Keep the patient's claim and the current route through a clearance stop.
-                if (patient!=null) aidProgressAt=tick;
-                Velocity=Vector2.zero;
-                return true;
-            }
-            return false;
+            if (Inside || pendingFoot || Team.Company is not Force force || force.MarkedFields.Count==0 ||
+                !force.ApproachingMine(this)) return false;
+            // Keep the patient's claim and the current route through a clearance stop.
+            if (patient!=null) aidProgressAt=tick;
+            Velocity=Vector2.zero;
+            return true;
         }
     }
 
     public sealed partial class Skirmish
     {
         internal const float MineReach=18, MineRadius=4;
+        internal static Vector2Int MineCell(Vector2 point) => Vector2Int.FloorToInt(point/Sector);
         internal const int MineFresh=10*Production.TicksPerSecond, MineMemory=60*Production.TicksPerSecond;
 
         internal sealed class Minefield
@@ -66,6 +104,8 @@ namespace Siltline
         }
 
         readonly List<Minefield> minefields=new();
+        // Order previews ask about the crew, including when most fields are already armed.
+        readonly HashSet<Group> mineCrews=new();
         internal IReadOnlyList<Minefield> Minefields => minefields;
         int nextField;
 
@@ -87,7 +127,14 @@ namespace Siltline
         }
 
         internal int MineTicket(Group unit,MineOrder order,Vector2 at) =>
-            unit==null ? 0 : order is MineOrder.Clear or MineOrder.Trigger ? KnownMine(unit.Side,at)?.Id ?? 0 : unit.Issued;
+            unit==null ? 0 : MineTicket(unit,order,at,out _);
+
+        int MineTicket(Group unit,MineOrder order,Vector2 at,out Minefield field)
+        {
+            bool targeted=order is MineOrder.Clear or MineOrder.Trigger;
+            field=targeted ? KnownMine(unit.Side,at) : null;
+            return targeted ? field?.Id ?? 0 : unit.Issued;
+        }
 
         internal bool MineDanger(Group unit,Vector2 at) =>
             unit!=null && KnownMine(unit.Side,at) is { Kind:MineOrder.IED } field &&
@@ -107,13 +154,7 @@ namespace Siltline
             return true;
         }
 
-        internal bool WorkingMine(Group g)
-        {
-            if (g==null) return false;
-            foreach (var field in minefields)
-                if (field.Worker==g) return true;
-            return false;
-        }
+        internal bool WorkingMine(Group g) => g!=null && mineCrews.Contains(g);
 
         bool CanWorkField(Group g,Vector2 at)
         {
@@ -129,10 +170,10 @@ namespace Siltline
         {
             if ((uint)order>(uint)MineOrder.Trigger || unit?.Role is not (Role.Engineer or Role.Line) ||
                 !Orderable(unit) || !Map.Size.Inside(at)) return "Select available infantry or engineers";
-            if (ticket.HasValue && ticket!=MineTicket(unit,order,at)) return "Field order expired";
+            int current=MineTicket(unit,order,at,out var field);
+            if (ticket.HasValue && ticket!=current) return "Field order expired";
             var team=Team(unit);
             var force=team.Company;
-            var field=KnownMine(unit.Side,at);
             if (order is MineOrder.Clear or MineOrder.Trigger)
             {
                 if (field==null || !field.Armed) return "Choose a marked field";
@@ -144,6 +185,7 @@ namespace Siltline
                     if (team.Isolated || !team.Leader.Mobile || !Supported(team)) return "Command link required";
                     if (!apply) return null;
                     field.Burst=Ticks+2*Production.TicksPerSecond;
+                    if (field.Worker!=null) mineCrews.Remove(field.Worker);
                     field.Worker=null;
                     foreach (var army in sides)
                         if (field.SeenBy(army.Side) || Near(at,army.Side,12))
@@ -174,10 +216,11 @@ namespace Siltline
                 force.Supplies-=cost;
                 field=new Minefield { Id=++nextField, Side=unit.Side, Point=at, Kind=order, Known=SideBit(unit.Side) };
                 minefields.Add(field);
-                force.MarkedFields.Add(field);
+                force.MarkField(field);
             }
             else if (field.Removed || field.Worker!=null) return "Cannot secure this field";
             field.Worker=unit;
+            mineCrews.Add(unit);
             field.Serial=unit.Issued;
             int seconds=!clear ? 4 : unit.Role==Role.Engineer ? 3 : 10;
             field.Finish=Ticks+seconds*Production.TicksPerSecond;
@@ -186,7 +229,7 @@ namespace Siltline
 
         void ReportMine(Minefield field,int side,string message)
         {
-            if (!field.SeenBy(side)) Of(side).MarkedFields.Add(field);
+            if (!field.SeenBy(side)) Of(side).MarkField(field);
             field.Known|=SideBit(side);
             field.Observed[MatchRules.IndexOf(side)]=Ticks;
             Desk(side).LogAt(Ticks,message,true,field.Point);
@@ -198,6 +241,7 @@ namespace Siltline
             var worker=field.Worker;
             bool stop=worker.Issued!=field.Serial || !CanWorkField(worker,field.Point);
             if (!stop && Ticks<field.Finish) return false;
+            mineCrews.Remove(worker);
             field.Worker=null;
             if (stop || !Map.Routes.OpenSegment(Team(worker).Position,field.Point,Travel.Foot))
             {
@@ -212,7 +256,7 @@ namespace Siltline
             Desk(worker.Side).LogAt(Ticks,field.Armed ? "Field cleared" : "Field ready",position:field.Point);
             if (field.Armed)
             {
-                Of(worker.Side).MarkedFields.Remove(field);
+                if (worker.Side!=field.Side) Of(worker.Side).ForgetField(field);
                 MarkPassage(worker.Side,field.Point,(field.Point-Team(worker).Position).normalized);
                 return true;
             }
@@ -227,8 +271,10 @@ namespace Siltline
                 var field=minefields[i];
                 if (field.Worker!=null && FinishField(field) || field.Armed && CheckField(field))
                 {
+                    // A contact can trigger the field before its clearance finishes.
+                    if (field.Worker!=null) mineCrews.Remove(field.Worker);
                     field.Removed=true;
-                    Of(field.Side).MarkedFields.Remove(field);
+                    Of(field.Side).ForgetField(field);
                     minefields.RemoveAt(i);
                 }
             }
@@ -237,14 +283,15 @@ namespace Siltline
             foreach (var force in sides)
             {
                 var marks=force.MarkedFields;
+                int observer=MatchRules.IndexOf(force.Side);
                 for (int i=marks.Count-1;i>=0;i--)
                 {
                     var field=marks[i];
                     if (field.Side==force.Side || field.Worker?.Side==force.Side) continue;
-                    int age=Ticks-field.Observed[MatchRules.IndexOf(force.Side)];
+                    int age=Ticks-field.Observed[observer];
                     if (age<MineMemory && !(field.Removed &&
                         (field.Burst!=0 || (Ticks+field.Id)%5==0 && Surveyed(field.Point,force.Side)))) continue;
-                    marks.RemoveAt(i);
+                    force.ForgetField(i);
                     field.Known&=~SideBit(force.Side);
                 }
             }
@@ -253,9 +300,10 @@ namespace Siltline
         bool Surveyed(Vector2 point,int side)
         {
             var (first,stop,width)=SectorRows(point,24);
+            int mask=SideBit(side);
             for (int row=first;row<stop;row+=Columns)
             for (int cell=row;cell<row+width;cell++)
-            for (var p=sectors[cell];p!=null;p=p.NextInSector)
+            for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
                 if (p.Team.Side==side && p.Mobile && !p.Inside && !p.Team.Isolated &&
                     CanSurvey(p,point,DistanceSquared(p.Position,point))) return true;
             return false;
@@ -283,10 +331,12 @@ namespace Siltline
                 var team=p.Team;
                 float d=DistanceSquared(p.Position,at);
                 if (d>24*24) continue;
+                bool survey=(Ticks+p.Key)%5==0;
+                if (!survey && d>MineRadius*MineRadius && (field.Burst==0 || d>12*12)) continue;
                 bool known=field.SeenBy(team.Side);
                 if (!known && field.Burst!=0 && d<=12*12)
                     ReportMine(field,team.Side,"IED warning / Move clear");
-                else if (team.Side!=field.Side && (Ticks+p.Key)%5==0 && CanSurvey(p,at,d))
+                else if (team.Side!=field.Side && survey && CanSurvey(p,at,d))
                 {
                     if (!known) ReportMine(field,team.Side,"Hazard spotted / Marked on map");
                     else field.Observed[MatchRules.IndexOf(team.Side)]=Ticks;
@@ -304,7 +354,7 @@ namespace Siltline
                 if (known && !p.AcceptsRisk(field))
                 {
                     // Use the local bypass without turning a private report into a global obstacle.
-                    if (p.Walking && d>MineRadius*MineRadius && (Ticks+p.Key)%5==0 &&
+                    if (p.Walking && d>MineRadius*MineRadius && survey &&
                         Battlefield.DistanceToLine(at,p.Position,p.RoadTarget)<=MineRadius)
                         p.PassVehicle(Map.Routes,at,p.Facing,Ticks,pedestrian:true);
                     continue;

@@ -22,13 +22,14 @@ namespace Siltline
             suppressionSurvey??=new Battlefield.SurveyMask(Map);
             suppressionSurvey.Refresh(sides,unit.Side);
             bool loaded=false,inRange=false,clear=false;
+            float height=Map.BoardLift(at)+.08f;
             foreach (var p in team.People)
             {
                 if (!p.WeaponAvailable || p.Ammo<=0 || p.Pinned) continue;
                 loaded=true;
                 if (DistanceSquared(at,p.Aperture)>p.RangeSquared) continue;
                 inRange=true;
-                if (!new Look(p,Ticks,true).Sees(Map,at,Map.BoardLift(at)+.08f,survey:suppressionSurvey)) continue;
+                if (!new Look(p,Ticks,true).Sees(Map,at,height,survey:suppressionSurvey)) continue;
                 clear=true;
                 if (!SafeSuppression(p,p.Aperture,at,at)) continue;
                 if (!apply) return null;
@@ -46,6 +47,11 @@ namespace Siltline
         bool SafeSuppression(Person shooter,Vector2 from,Vector2 at,Vector2 aim)
         {
             const float radius2=SuppressionRadius*SuppressionRadius;
+            // A hull can reach beyond the patch. Only foot traffic fits inside this envelope.
+            var pad=Vector2.one*(SuppressionRadius+.01f);
+            var low=Vector2.Min(from,Vector2.Min(at,aim))-pad;
+            var high=Vector2.Max(from,Vector2.Max(at,aim))+pad;
+            bool same=aim.Equals(at), spread=aim!=at;
             foreach (var squad in Teams(shooter.Team.Side))
             {
                 if (squad.Safe || squad.Isolated || squad.Riding!=null) continue;
@@ -53,11 +59,12 @@ namespace Siltline
                 {
                     if (mate.Health==Condition.Dead || mate.Recovered) continue;
                     var point=mate.Position;
-                    if (DistanceSquared(point,at)<=radius2 || DistanceSquared(point,aim)<=radius2) return false;
+                    if (squad.Stats.Human && (point.x<low.x || point.x>high.x || point.y<low.y || point.y>high.y)) continue;
+                    if (DistanceSquared(point,at)<=radius2 || !same && DistanceSquared(point,aim)<=radius2) return false;
                     if (mate==shooter) continue;
                     float gap=squad.Stats.Human && mate.Mobile && mate.Stance!=Stance.Prone ? BodyGap : mate.ShotReach;
                     if (Battlefield.DistanceToLine(point,from,at)<gap ||
-                        aim!=at && Battlefield.DistanceToLine(point,from,aim)<gap) return false;
+                        spread && Battlefield.DistanceToLine(point,from,aim)<gap) return false;
                 }
             }
             return true;
@@ -91,12 +98,13 @@ namespace Siltline
             }
             var start=DirectPoint(p);
             var muzzle=p.MountedNest!=null ? GunTip(p) : start;
-            if (!SafeSuppression(p,start.Ground(),order.at,aim) ||
-                !new Look(p,Ticks).Sees(Map,aim,Map.BoardLift(aim)+.08f) ||
+            if (!SafeSuppression(p,start.Ground(),order.at,aim)) return true;
+            var look=new Look(p,Ticks);
+            if (!look.Sees(Map,aim,Map.BoardLift(aim)+.08f) ||
                 muzzle!=start && !ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p).Passed) return true;
             var end=aim.World(Map.CollisionFloor(aim)+.08f);
             var path=ShotPath.Remaining(Map,muzzle,end,false,0,0,this,p);
-            if (path.Blocked || path.Outside || path.Contact?.Team.Side==team.Side || FriendlyInLane(p,muzzle,end) || !p.SpendRound()) return true;
+            if (path.Blocked || path.Outside || path.Contact?.Team.Side==team.Side || FriendlyInLane(look,muzzle,end) || !p.SpendRound()) return true;
 
             var mode=p.Cycle(Ticks,line.magnitude,Roll(),null,suppressing:true);
             p.SuppressiveBurst=true;

@@ -198,10 +198,7 @@ namespace Siltline
     {
         internal Vector2 At, Forward, Facing, Target;
         internal bool Moving;
-        internal Role Chassis => vehicle?.Team.Role switch
-        {
-            Role.Branik or Role.Katyusha or Role.Sokol or null=>Role.Hauler, Role.Badger=>Role.IFV, _=>vehicle.Team.Role
-        };
+        internal readonly Role Chassis;
         internal bool Wreck => vehicle!=null ? !vehicle.Mobile : truck.Wrecked;
         Battlefield map;
         internal float? TruckLoad => truck!=null ? truck.Payload :
@@ -219,6 +216,7 @@ namespace Siltline
         Vector2 shoulder, lane, turn;
         int retry, yieldUntil, passAfter, divergingSince, askedAt=-1000;
         internal bool Waiting;
+        internal bool WaitingForBank;
         internal Vector2? ReverseStop;
         bool streetYield;
         internal int Still;
@@ -263,6 +261,10 @@ namespace Siltline
             truck=run;
             Side=person?.Team.Side ?? 0;
             PersistentId=person?.Key ?? -1;
+            Chassis=person?.Team.Role switch
+            {
+                Role.Branik or Role.Katyusha or Role.Sokol or null=>Role.Hauler, Role.Badger=>Role.IFV, _=>person.Team.Role
+            };
             Half=Routes.WreckSize(Chassis);
         }
 
@@ -371,7 +373,7 @@ namespace Siltline
                 {
                     var delta=cab.Position-At;
                     if (!cab.Blocked || delta.sqrMagnitude>100 || Vector2.Dot(delta,Forward)<=0 ||
-                        Routes.Gap(Routes.WreckSize(Chassis),Facing,Routes.WreckSize(Role.Hauler),cab.Direction,delta)>.25f) continue;
+                        Routes.Gap(Half,Facing,Routes.WreckSize(Role.Hauler),cab.Direction,delta)>.25f) continue;
                     retry=tick+40;
                     if (vehicle!=null) vehicle.PassVehicle(roads,cab.Position,cab.Direction,tick,delivery:true);
                     else truck.PassVehicle(roads,cab.Position,cab.Direction);
@@ -410,6 +412,7 @@ namespace Siltline
         internal void Begin(Vector2 at,Vector2 facing,bool moving,Vector2 next,float pace,Battlefield battlefield=null)
         {
             map=battlefield;
+            if (WaitingForBank) moving=false;
             if (Wreck)
             {
                 moving=false;
@@ -511,7 +514,7 @@ namespace Siltline
             var half=Routes.Sweep(Chassis,Facing,to-from);
             var middle=(from+to)*.5f;
             foreach (var other in roads.Traffic)
-                if (other!=this && other!=behind && Routes.Gap(half,Facing,Routes.WreckSize(other.Chassis),other.Facing,
+                if (other!=this && other!=behind && Routes.Gap(half,Facing,other.Half,other.Facing,
                     middle-other.At)<=0) return false;
             foreach (var owner in roads.Streets)
                 if (owner!=this && owner.StreetBlocks(middle,Facing,half)) return false;
@@ -782,9 +785,11 @@ namespace Siltline
                 if (f.Inbound.Visible) deliveries.Add(f.Inbound);
             var wrecks=Map.Routes.Wrecks;
             wrecks.Clear();
+            bool displaced=false;
             foreach (var vehicle in vehicles)
             {
-                if (!vehicle.Mobile)
+                bool mobile=vehicle.Mobile;
+                if (!mobile)
                 {
                     if (!vehicle.HullPresent(Ticks)) continue;
                     // Retire a wreck claimed by new works before indexing it.
@@ -795,11 +800,18 @@ namespace Siltline
                     }
                 }
                 var driver=vehicle.Driver ??= new RoadUser(vehicle,null);
-                bool parking=vehicle.Aligning;
-                driver.Begin(vehicle.Position,vehicle.Facing,vehicle.Walking || parking,
-                    parking ? vehicle.Position+vehicle.Facing*(vehicle.Backing ? -driver.HalfLength : driver.HalfLength) : vehicle.RoadTarget,1,Map);
                 traffic.Add(driver);
-                if (driver.Wreck) wrecks.Add(driver);
+                if (terrainChanged || !mobile)
+                    driver.WaitingForBank=mobile && !vehicle.Inside && !vehicle.Recovered && Map.Routes.NeedsBank(vehicle.Position);
+                if (driver.WaitingForBank)
+                {
+                    // Recovery needs every other hull, including later arrivals in the list.
+                    driver.Facing=vehicle.Facing;
+                    displaced=true;
+                    continue;
+                }
+                BeginDriver(vehicle);
+                if (!mobile) wrecks.Add(driver);
             }
             foreach (var f in sides)
             {
@@ -807,12 +819,39 @@ namespace Siltline
                 foreach (var site in f.Sites)
                     if (site.Run is { } run && !site.Lost && (!run.Wrecked || Map.Routes.Free(run.Position,Travel.Wheel)))
                     {
+                        // SupplyRun retries displacement after movement. Release the lane until it succeeds.
+                        if (terrainChanged || run.Driver.WaitingForBank)
+                            run.Driver.WaitingForBank=Map.Routes.NeedsBank(run.Position);
                         run.Driver.Side=f.Side;
                         run.Driver.Begin(run.Position,run.Facing,run.Moving && supplied,run.RoadTarget,1,Map);
                         traffic.Add(run.Driver);
                         if (run.Wrecked) wrecks.Add(run.Driver);
                     }
             }
+            // Traffic can clear a ruined bank without changing the terrain revision.
+            // Publish the recovered pose before anyone chooses a lane or a detour.
+            if (displaced)
+                foreach (var vehicle in vehicles)
+                {
+                    if (!vehicle.Mobile || vehicle.Driver is not { WaitingForBank:true } driver) continue;
+                    if ((terrainChanged || (Ticks+vehicle.Key)%5==0) &&
+                        Map.Routes.Recover(vehicle.Position,Travel.Wheel,out var free,driver,vehicle.Facing,16))
+                    {
+                        vehicle.Position=free;
+                        driver.WaitingForBank=false;
+                    }
+                    vehicle.Velocity=Vector2.zero;
+                    BeginDriver(vehicle);
+                }
+
+            void BeginDriver(Person vehicle)
+            {
+                var driver=vehicle.Driver;
+                bool parking=vehicle.Aligning;
+                driver.Begin(vehicle.Position,vehicle.Facing,vehicle.Walking || parking,
+                    parking ? vehicle.Position+vehicle.Facing*(vehicle.Backing ? -driver.HalfLength : driver.HalfLength) : vehicle.RoadTarget,1,Map);
+            }
+
             // Stagger distant checks. Nearby traffic and physical clearance
             // are still checked on every step, including in reverse.
             if (wrecks.Count>0 || deliveries.Count>0)
@@ -825,7 +864,7 @@ namespace Siltline
                 // A new footprint can also catch a walker halfway along an
                 // existing path. Resolve penetration before interpolation.
                 if (terrainChanged && (a.Team.Stats.Human || a.Mobile) && !a.Inside && !a.Recovered && !a.Team.Safe &&
-                    !Map.Routes.Free(a.Position,a.Team.Stats.Travel) &&
+                    a.Driver is not { WaitingForBank:true } && !Map.Routes.Free(a.Position,a.Team.Stats.Travel) &&
                     Map.Routes.Recover(a.Position,a.Team.Stats.Travel,out var free,a.Driver,a.Facing,16))
                 {
                     a.Position=free;
@@ -1192,7 +1231,7 @@ namespace Siltline
         internal bool HeldUp => Stalled && !Walking && Mobile;
         internal bool CanStepAside(int tick) => Mobile && !TravelPending && Building==null &&
             (Duty is Duty.Waiting or Duty.Holding) && HasTeamOrder &&
-            !Team.Holding && !Team.InboundOrder && Team.Work==null && Team.Supply==null &&
+            !Team.Holding && !Team.InboundOrder && Team.Work==null && !Team.Bridging && Team.Supply==null &&
             tick>=Team.TransferUntil && !TrenchDuty && tick>=Team.PackUntil &&
             !(Team.LaidAt>=0 && Profile.Battery(Team.Role));
         int stall, tailCursor = -1, stalledAt, retries;
@@ -2100,7 +2139,7 @@ namespace Siltline
 
         void TravelStep(Battlefield map,int tick)
         {
-            if (tick<Team.PackUntil) { Velocity=Vector2.zero; return; }
+            if (tick<Team.PackUntil || Driver is { WaitingForBank:true }) { Velocity=Vector2.zero; return; }
             var nav = map.Routes;
             var mode = Team.Stats.Travel;
             if (!trenchRoute && Walking && (Duty==Duty.Moving && OwnPost ||
@@ -2778,7 +2817,7 @@ namespace Siltline
                 {
                     if (Driver.Target!=next) { Velocity=Vector2.zero; return; }
                     float remaining=Vector2.Dot(Position-next,Facing);
-                    float backPace=map.CrossingSpeed(Position,-Facing,Headway,true);
+                    float backPace=Headway==0 ? 0 : map.CrossingSpeed(Position,-Facing,Headway,true);
                     float limitBack=Routes.StopSpeed(remaining,braking,VehicleLibrary.TrackReverseSpeed*backPace);
                     float reverseSpeed=RoadUser.ChangeSpeed(current,limitBack,VehicleLibrary.TrackThrust,braking);
                     float reverse=Headway>0 ? Mathf.Min(remaining,reverseSpeed*Skirmish.Step) : 0;
@@ -2804,8 +2843,6 @@ namespace Siltline
             // A wheeled driver needs room for the turning circle. Look
             // through clear samples, never through an agreed pull-over.
             bool tracked=Tracked;
-            float pace=map.CrossingSpeed(Position,Backing ? -Facing : Facing,1,tracked);
-            speed*=pace;
             float lookAhead=tracked ? .75f : Axles.Radius;
             bool docking=Docking;
             while (!final && (!docking || cursor+2<steps.Count && !CorrectingBayTurn) && Driver?.YieldingTo==null && Driver?.ReverseStop!=next && distance<lookAhead &&
@@ -2830,6 +2867,8 @@ namespace Siltline
             }
             // Headway caps both kinds of driver at zero in a stopped queue.
             // They can still turn or change gear without checking every bend.
+            float pace=Headway==0 ? 1 : map.CrossingSpeed(Position,Backing ? -Facing : Facing,1,tracked);
+            speed*=pace;
             float limit=Headway<=0 ? 0 : nav.RoadSpeed(steps,cursor,Position,speed,braking,tracked?1.9f:2.7f,docking && cursor+2==steps.Count);
             if (!tracked)
             {

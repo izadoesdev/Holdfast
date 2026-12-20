@@ -20,7 +20,10 @@ namespace Siltline
         readonly List<((Vector2 center,float radius,float width,int gap,int steps) shape,int start,int end,bool cut)> rings=new(128);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start,int end)> lines=new(128);
         readonly List<float> splits=new(32);
-        int treadRevision, craterRevision;
+        int treadRevision;
+        CraterBed survey;
+        int holes,previousHoles;
+        bool excavated;
         readonly List<((Vector2,Vector2,Vector2,Vector2,int,int,bool) shape,int start,int end)> strips=new(128);
         readonly List<float> distances=new(128);
         readonly List<Vector2> banks=new(128);
@@ -100,10 +103,26 @@ namespace Siltline
         internal static float CutSurface(Battlefield map,Vector2 point) =>
             Mathf.Max(map.DugHeight(point,true),map.RootHeight(point,Battlefield.BoardLevel));
 
+        // CraterBed.Near tests whole 8 m tiles. Include the 3 m PlotBand probe
+        // because a newly occupied tile alone can change tessellation.
+        bool NewCraterNear(Vector2 center,float radius,int first)
+        {
+            Debug.Assert(first>=0 && first<=holes);
+            center=Vector2.Max(center,Vector2.zero);
+            for (int i=first;i<holes;i++)
+            {
+                var hole=survey.Holes[i];
+                var d=hole.At-center;
+                float reach=radius+hole.Radius+8+3;
+                if (Mathf.Abs(d.x)<=reach && Mathf.Abs(d.y)<=reach) return true;
+            }
+            return false;
+        }
+
         // Match the triangles the camera sees, including the half-metre cut grid.
         Vector3 Drape(Vector2 point,bool uncut=false)
         {
-            float y=!uncut && field.NearExcavation(point,1) ? CutSurface(field,point) : field.RootHeight(point);
+            float y=!uncut && excavated && field.NearExcavation(point,1) ? CutSurface(field,point) : field.RootHeight(point);
             return point.World(y+.065f);
         }
 
@@ -160,12 +179,13 @@ namespace Siltline
 
         // Survey the two edges independently. Orders end at the bank, while
         // selection and connection marks resume on boards beyond the wall.
-        void SurfaceBand(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color color,bool floor)
+        void SurfaceBand(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color color,bool floor,bool uniform=false)
         {
-            if (field.GroundVersion==0 || !field.NearExcavation((a+d)*.5f,
+            if (!excavated || !field.NearExcavation((a+d)*.5f,
                 Mathf.CeilToInt(((c-a).magnitude+(b-a).magnitude)*.5f)+1))
             {
-                Quad(Drape(a),Drape(b),Drape(d),Drape(c),color);
+                // On lines and rings the outer edge and fixed width bound all four corner probes.
+                Quad(Drape(a,uniform),Drape(b,uniform),Drape(d,uniform),Drape(c,uniform),color);
                 return;
             }
             splits.Clear();
@@ -176,24 +196,34 @@ namespace Siltline
             var stairs=play.View.Trenches;
             bool treads=floor && stairs.TreadCrossings(from,to,splits);
             if (splits.Count>1) splits.Sort();
-            float start=0;
+            float start=0, draped=-1;
+            Vector3 edgeA=default,edgeB=default;
             for (int i=0;i<=splits.Count;i++)
             {
                 float end=i==splits.Count ? 1 : splits[i];
                 if (end<=start) continue;
                 float mid=(start+end)*.5f;
-                float left=field.CutWeight(Vector2.Lerp(a,c,mid));
-                float right=field.CutWeight(Vector2.Lerp(b,d,mid));
                 if (treads && stairs.TryTread(Vector2.Lerp(from,to,mid),out float top))
                 {
                     float y=top+.025f;
                     Quad(Vector2.Lerp(a,c,start).World(y),Vector2.Lerp(b,d,start).World(y),
                         Vector2.Lerp(b,d,end).World(y),Vector2.Lerp(a,c,end).World(y),color);
                 }
-                else if (Mathf.Max(left,right)<=Battlefield.TrenchBank ||
-                    floor && Mathf.Min(left,right)>=Battlefield.TrenchFloor)
-                    Quad(Drape(Vector2.Lerp(a,c,start)),Drape(Vector2.Lerp(b,d,start)),
-                        Drape(Vector2.Lerp(b,d,end)),Drape(Vector2.Lerp(a,c,end)),color);
+                else
+                {
+                    float left=field.CutWeight(Vector2.Lerp(a,c,mid));
+                    float right=field.CutWeight(Vector2.Lerp(b,d,mid));
+                    if (Mathf.Max(left,right)<=Battlefield.TrenchBank ||
+                        floor && Mathf.Min(left,right)>=Battlefield.TrenchFloor)
+                    {
+                        var p=draped==start ? edgeA : Drape(Vector2.Lerp(a,c,start));
+                        var q=draped==start ? edgeB : Drape(Vector2.Lerp(b,d,start));
+                        edgeA=Drape(Vector2.Lerp(a,c,end));
+                        edgeB=Drape(Vector2.Lerp(b,d,end));
+                        draped=end;
+                        Quad(p,q,edgeB,edgeA,color);
+                    }
+                }
                 start=end;
             }
         }
@@ -219,6 +249,16 @@ namespace Siltline
             vertexCount+=count;
         }
 
+        // Height cannot move a point sideways in this orthographic view.
+        bool Outside(Vector2 a,Vector2 b,float margin)
+        {
+            float limit=sideLimit+margin;
+            float x=Vector2.Dot(a-play.Rig.Focus,fieldRight);
+            if (Mathf.Abs(x)<=limit) return false;
+            float y=Vector2.Dot(b-play.Rig.Focus,fieldRight);
+            return x>limit ? y>limit : y< -limit;
+        }
+
         void Dashes(Vector2 a, Vector2 b, float width, Color color)
         {
             int n=Mathf.CeilToInt((b-a).magnitude / Mathf.Max(.95f, play.Rig.Span*.042f));
@@ -228,14 +268,18 @@ namespace Siltline
         void Line(Vector2 a,Vector2 b,float width,Color color,int dashes=0,bool floor=true)
         {
             width=Mathf.Max(width,groundPixel*2);
-            Layer(Mathf.Max(width+groundPixel*2,width*1.85f),ink);
+            float halo=Mathf.Max(width+groundPixel*2,width*1.85f);
+            if (dashes>0 && Outside(a,b,halo*.5f)) return;
+            bool changed=lineCount<previousLines && previousHoles!=holes &&
+                NewCraterNear((a+b)*.5f,(Vector2.Distance(a,b)+halo)*.5f,previousHoles);
+            Layer(halo,ink);
             Layer(width,color);
 
             void Layer(float size,Color tint)
             {
-                var shape=(a,b,size,dashes,field.GroundVersion,floor);
+                var shape=(a,b,size,dashes,field.SurfaceRevision,floor);
                 int start=vertexCount;
-                if (lineCount<previousLines && lines[lineCount].shape.Equals(shape))
+                if (!changed && lineCount<previousLines && lines[lineCount].shape.Equals(shape))
                 {
                     var saved=lines[lineCount];
                     Replay(saved.start,saved.end,tint);
@@ -248,7 +292,7 @@ namespace Siltline
                     {
                         var from=dashes==0 ? a : a+delta*(i/(float)dashes);
                         var to=dashes==0 ? b : a+delta*((i+.63f)/dashes);
-                        SurfaceBand(from-edge,from+edge,to-edge,to+edge,tint,floor);
+                        SurfaceBand(from-edge,from+edge,to-edge,to+edge,tint,floor,uniform:true);
                     }
                 }
                 if (lineCount==lines.Count) lines.Add(default);
@@ -312,16 +356,18 @@ namespace Siltline
             Debug.Assert(radius>halo*.5f && radius+halo*.5f<=limit+.0001f);
             float outer=radius+halo*.5f;
             if (Mathf.Abs(Vector2.Dot(center-play.Rig.Focus,fieldRight))>sideLimit+outer) return;
-            // The wider layer owns the excavation query for both strokes.
+            var directions=radius>12 ? wideRing : SmallRing;
+            // Include the half-chord reach of each band's probe on a large ring.
+            bool changed=ringCount<previousRings && previousHoles!=holes &&
+                NewCraterNear(center,outer*(1+Mathf.PI/(directions.Length-1)),previousHoles);
             bool cut=false;
-            if (ringCuts>0 || field.CraterVersion!=0)
+            if (excavated)
             {
                 var prior=ringCount<previousRings ? rings[ringCount] : default;
-                cut=previousCuts==ringCuts && prior.shape.center.Equals(center) &&
+                cut=!changed && previousCuts==ringCuts && prior.shape.center.Equals(center) &&
                     prior.shape.radius==radius && prior.shape.width==halo ? prior.cut :
                     field.NearExcavation(center,Mathf.CeilToInt(outer)+1);
             }
-            var directions=radius>12 ? wideRing : SmallRing;
             // At district zoom a contact grows in metres but stays tiny on screen.
             // Keep the dash pattern and all bank crossings at their original resolution.
             if (radius>12 && gap==0 && !cut && outer<=48*pixel)
@@ -329,15 +375,15 @@ namespace Siltline
                 directions=outer<=20*pixel ? farRing : nearRing;
                 Debug.Assert(outer*(1-Mathf.Cos(Mathf.PI/(directions.Length-1)))<=pixel*.25f);
             }
-            RingLayer(center,radius,halo,ink,gap,directions,cut);
-            RingLayer(center,radius,width,color,gap,directions,cut);
+            RingLayer(center,radius,halo,ink,gap,directions,cut,changed);
+            RingLayer(center,radius,width,color,gap,directions,cut,changed);
         }
 
-        void RingLayer(Vector2 center,float radius,float width,Color color,int gap,Vector2[] directions,bool cut)
+        void RingLayer(Vector2 center,float radius,float width,Color color,int gap,Vector2[] directions,bool cut,bool changed)
         {
             var shape=(center,radius,width,gap,directions.Length);
             int start=vertexCount;
-            if (ringCount<previousRings && rings[ringCount].shape.Equals(shape) &&
+            if (!changed && ringCount<previousRings && rings[ringCount].shape.Equals(shape) &&
                 RingGroundUnchanged(field,previousCuts,center,radius,width))
             {
                 var saved=rings[ringCount];
@@ -360,7 +406,7 @@ namespace Siltline
                     bool draw=gap==0 || i%gap!=0;
                     if (cut)
                     {
-                        if (draw) SurfaceBand(a,b,c,d,color,true);
+                        if (draw) SurfaceBand(a,b,c,d,color,true,uniform:true);
                         a=c;
                         b=d;
                     }
@@ -381,6 +427,7 @@ namespace Siltline
         // A solid keyline stays readable across both the salt and dark courtyards.
         void Trace(Vector2 a,Vector2 b,Color color,float width,bool floor=true,float step=.7f)
         {
+            if (Outside(a,b,Mathf.Max(width,groundPixel*2))) return;
             int steps=Mathf.CeilToInt((b-a).magnitude/step);
             var last=a;
             for (int i=1;i<=steps;i++)
@@ -442,6 +489,7 @@ namespace Siltline
         readonly float[] rayReach=new float[FanSteps+1];
         readonly List<(Battlefield.Scenery shape,bool lost)> roofs=new(8);
         (Blueprint,Vector2,float,int,int,int,Structure) gunPlot;
+        int gunHoles;
         readonly List<Structure> gunObstacles=new();
         (int start,int end) fan,previousFan;
 
@@ -481,7 +529,7 @@ namespace Siltline
         {
             float width2=Mathf.Max((b-a).sqrMagnitude,(d-c).sqrMagnitude);
             var mid=(a+d)*.5f;
-            bool cut=width2<=4 && field.NearExcavation(mid,3);
+            bool cut=excavated && width2<=4 && field.NearExcavation(mid,3);
             if (width2>(cut ? .25f*.25f : 4))
             {
                 var ab=(a+b)*.5f;
@@ -538,8 +586,11 @@ namespace Siltline
             }
             var port=from.Ground();
             float range=Person.RangeAgainstInfantry(Role.Line,gunner:true);
-            var key=(plan,at,yaw,field.SurveyRevision,field.GroundVersion,field.Sandbags.Count,existing);
-            bool cached=SurveyRoofs(port,range) && gunPlot.Equals(key);
+            var key=(plan,at,yaw,field.SurveyRevision,field.SurfaceRevision,field.Sandbags.Count,existing);
+            // Rays outlive the drawn fan when the cursor leaves the field.
+            bool cached=SurveyRoofs(port,range) && gunPlot.Equals(key) &&
+                (gunHoles==holes || !NewCraterNear(port,range,gunHoles));
+            gunHoles=holes;
             if (!cached)
             {
                 gunPlot=key;
@@ -696,7 +747,9 @@ namespace Siltline
             wash.a=plan.Type==Works.Outpost ? .48f : .43f;
             var shape=(plan,play.BuildPoint,play.BuildYaw,field.Cuts.Count);
             int start=vertexCount;
-            if (sampledPlot.Equals(shape) && previousFootprint.end>previousFootprint.start)
+            if (sampledPlot.Equals(shape) && previousFootprint.end>previousFootprint.start &&
+                (previousHoles==holes || !NewCraterNear(play.BuildPoint,plan.Type==Works.Outpost ?
+                    Skirmish.PostRadius+Blueprint.Of(Works.Trench).Width/3 : plan.Radius,previousHoles)))
                 Replay(previousFootprint.start,previousFootprint.end,wash);
             else FillGround(plan,wash);
             sampledPlot=shape;
@@ -783,7 +836,9 @@ namespace Siltline
             var s=b+end*right;
             var shape=(p,q,r,s,across,field.Cuts.Count,trench);
             int offset=vertexCount;
-            if (stripCount<previousStrips && strips[stripCount].shape.Equals(shape))
+            if (stripCount<previousStrips && strips[stripCount].shape.Equals(shape) &&
+                (previousHoles==holes || !NewCraterNear((a+b)*.5f,Vector2.Distance(a,b)*.5f+
+                    2*Mathf.Max(start.magnitude,end.magnitude)*Mathf.Max(Mathf.Abs(left),Mathf.Abs(right)),previousHoles)))
             {
                 var saved=strips[stripCount];
                 Replay(saved.start,saved.end,tint);
@@ -855,6 +910,12 @@ namespace Siltline
                 {
                     // A gap narrower than the keylines shimmers at map scale.
                     Trace(a,b,tint,pen,floor:!trench);
+                    continue;
+                }
+                // The capped mitre and its outer ink rail fit within two half-widths.
+                if (Outside(a,b,2*half))
+                {
+                    advancing-=left;
                     continue;
                 }
                 var edge=banks[i];
@@ -1081,14 +1142,25 @@ namespace Siltline
             previousCuts=ringCuts;
             ringCuts=field.Cuts.Count;
             previousLines=lineCount;
-            if (treadRevision!=play.View.Trenches.TreadRevision || craterRevision!=field.CraterVersion)
+            previousStrips=stripCount;
+            previousHoles=holes;
+            holes=field.ViewedCraters?.Holes.Count ?? 0;
+            excavated=ringCuts!=0 || holes!=0;
+            // Only the viewer's survey can move marks. A different survey has no shared prefix.
+            bool reset=survey!=field.ViewedCraters || holes<previousHoles;
+            if (reset)
             {
-                craterRevision=field.CraterVersion;
+                survey=field.ViewedCraters;
+                previousHoles=gunHoles=holes;
+                gunPlot=default;
+                previousStrips=0;
+            }
+            if (reset || treadRevision!=play.View.Trenches.TreadRevision)
+            {
                 treadRevision=play.View.Trenches.TreadRevision;
                 previousLines=previousRings=0;
                 previousFan=previousFootprint=default;
             }
-            previousStrips=stripCount;
             ringCount=lineCount=stripCount=vertexCount=0;
             writing=recolored=false;
             play.Display.GroundControl();
@@ -1268,20 +1340,24 @@ namespace Siltline
             bool rebuild=previousCount!=vertexCount;
             if (writing) (points,previous)=(previous,points);
             Debug.Assert(vertexCount%4==0 && vertexCount<=previous.Length && vertexCount<=colors.Length);
-            if (rebuild) Clear();
+            // Retire the index suffix before shrinking the vertex stream. Only empty frames clear the mesh.
+            if (vertexCount<previousCount) mesh.SetTriangles(indices,0,vertexCount/4*6,0,false);
             const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
             if (writing || rebuild) mesh.SetVertices(previous,0,vertexCount,keep);
             if (recolored || rebuild) mesh.SetColors(colors,0,vertexCount,keep);
             // Every mark uses the same quad indices even as its points move.
-            if (rebuild)
+            if (vertexCount>previousCount)
             {
+                int count=vertexCount/4*6;
+                if (indices.Capacity<count) indices.Capacity=Mathf.NextPowerOfTwo(count);
                 for (int n=indices.Count/6*4;n<vertexCount;n+=4)
                 {
                     indices.Add(n); indices.Add(n+1); indices.Add(n+2);
                     indices.Add(n); indices.Add(n+2); indices.Add(n+3);
                 }
-                mesh.SetTriangles(indices,0,vertexCount/4*6,0,false);
+                mesh.SetTriangles(indices,0,count,0,false);
             }
+            if (rebuild) Debug.Assert(mesh.vertexCount==vertexCount && mesh.GetIndexCount(0)==vertexCount/4*6);
             // After a resize, implicit bounds can still point to the previous plot.
             if (writing || rebuild) mesh.RecalculateBounds();
         }

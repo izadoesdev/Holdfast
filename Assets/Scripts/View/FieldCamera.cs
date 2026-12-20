@@ -146,7 +146,7 @@ namespace Siltline
             pivot = GroundHeight(Focus);
         }
 
-        // Immediate: dragging the minimap, following a target, scripted checks.
+        // Immediate: dragging the minimap and scripted camera cuts.
         public void Center(Vector2 at,bool fieldZoom=false)
         {
             StopMotion();
@@ -165,7 +165,7 @@ namespace Siltline
             Center(at);
         }
 
-        // Smoothly keep a moving target in view until the player steers away.
+        // Follow the rendered marker. Steer eases focus and pivot together.
         public void Follow(Vector2 at)
         {
             overview = false;
@@ -232,15 +232,20 @@ namespace Siltline
 
         // The HUD covers the picture. Only the window can change its aspect.
         internal float Widest => Farthest(Bearing);
+        (float bearing,float aspect,float span) fitted;
 
         float Farthest(float bearing)
         {
+            float aspect=Aspect();
+            if (fitted.bearing==bearing && fitted.aspect==aspect) return fitted.span;
             float b = bearing*Mathf.Deg2Rad, c = Mathf.Abs(Mathf.Cos(b)), s = Mathf.Abs(Mathf.Sin(b));
             // Fit the surveyed border as well, including in a narrow window.
             float width=map.Width+2*Battlefield.Border, height=map.Height+2*Battlefield.Border;
             float across = width*c+height*s;
             float depth = width*s+height*c;
-            return Mathf.Max(across/Aspect(),depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            float span=Mathf.Max(across/aspect,depth*Mathf.Sin(71*Mathf.Deg2Rad))*1.2f;
+            fitted=(bearing,aspect,span);
+            return span;
         }
 
         float Aspect()
@@ -253,16 +258,18 @@ namespace Siltline
         Vector2 Bound(Vector2 p) => map.Size.Clamp(p,-FocusSlack);
         Vector2 BoundGoal(Vector2 p) => map.Size.Clamp(p,-Slack(spanGoal));
 
-        // Sample the same ground height at the edge and on the apron beyond it.
+        // A fixed glide goal or a stationary rider keeps the same five samples.
+        // The natural grade keeps craters and footfalls from jolting the pivot.
+        (Vector2 at,int revision,float height) groundSample=(default,-1,0);
         float GroundHeight(Vector2 p)
         {
-            float sum = 0;
-            for (int i = 0; i < 5; ++i)
-            {
-                var q = p + (i == 0 ? Vector2.zero : new Vector2(i == 1 ? 7 : i == 2 ? -7 : 0,i == 3 ? 7 : i == 4 ? -7 : 0));
-                sum += Mathf.Max(0,map.Natural(q));
-            }
-            return sum/5;
+            int revision=map.SurfaceRevision;
+            if (groundSample.at.Equals(p) && groundSample.revision==revision) return groundSample.height;
+            float Sample(float x,float y) => Mathf.Max(0,map.Natural(new Vector2(x,y)));
+            float height=(Sample(p.x,p.y)+Sample(p.x+7,p.y)+Sample(p.x-7,p.y)+
+                Sample(p.x,p.y+7)+Sample(p.x,p.y-7))/5;
+            groundSample=(p,revision,height);
+            return height;
         }
 
         void Apply()

@@ -15,15 +15,12 @@ namespace Siltline.Editor
         {
             var game=new Skirmish(layout,new MatchRules(BattleMode.TownControl),17);
             BehaviorChecks.ShotCandidates(game.Map);
-            Require(game.Map.Width==FieldSize.Standard.Width && game.Map.Height==FieldSize.Standard.Height && layout.Id==Siltline.District.RedSalt &&
-                !game.Company.OpenCountry && !game.Rival.OpenCountry,"wrong desert survey or opening services");
+            Require(layout.Id==Siltline.District.RedSalt && game.Map.Width==FieldSize.Standard.Width &&
+                game.Map.Height==FieldSize.Standard.Height,"wrong Red Salt survey");
             Opening(game);
             StreetReports(game);
             HomeGround(game);
-            Opening(new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3)));
-            Opening(new Skirmish(layout,new MatchRules(BattleMode.TownControl,teamCount:4)));
-            Opening(new Skirmish(layout,new MatchRules(BattleMode.Holdout,alderFaction:Faction.FreeTowns)));
-            Opening(new Skirmish(layout,new MatchRules(BattleMode.Breakthrough,alderFaction:Faction.Frontier)));
+            OtherOpenings(layout);
             var routes=Routes(game);
             // Planning alone never puts the vehicles at the far base in the walkers' grid.
             game.Tick();
@@ -91,11 +88,16 @@ namespace Siltline.Editor
             Require(game.Move(game.Groups[0],first.BlockCenter(3)),"no opening order");
             for (int i=0;i<120*Production.TicksPerSecond && first.Held(1)==0;i++) game.Tick();
             Require(first.Held(1)>0,"patrol failed to secure South Works");
-            Opening(new Skirmish(layout,new MatchRules(BattleMode.TownControl,teamCount:4)));
+            OtherOpenings(layout);
+            return $"{tall} slabs, {courts} courts, first block at {game.Ticks/20f:F1}s";
+        }
+
+        static void OtherOpenings(Vale layout)
+        {
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Conquest,teamCount:3)));
+            Opening(new Skirmish(layout,new MatchRules(BattleMode.TownControl,teamCount:4)));
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Holdout,alderFaction:Faction.FreeTowns)));
             Opening(new Skirmish(layout,new MatchRules(BattleMode.Breakthrough,alderFaction:Faction.Frontier)));
-            return $"{tall} slabs, {courts} courts, first block at {game.Ticks/20f:F1}s";
         }
 
         static void Opening(Skirmish game)
@@ -146,7 +148,6 @@ namespace Siltline.Editor
         static string Yards(Skirmish game)
         {
             string yards="";
-            var type=game.Map.Layout.OpenCountry ? Works.Clinic : Works.Bunkhouse;
             foreach (var force in new[]{game.Company,game.Rival})
             {
                 int sites=0;
@@ -154,7 +155,7 @@ namespace Siltline.Editor
                 for (int j=-4;j<=4;j++)
                 {
                     var at=force.Yard+new Vector2(i,j)*14;
-                    if (game.Placement(force,type,at,0,clearGrowth:false)==null) ++sites;
+                    if (game.Placement(force,Works.Bunkhouse,at,0,clearGrowth:false)==null) ++sites;
                 }
                 Require(sites>=24,game.Map.Layout.Name+" cramped yard on side "+force.Side);
                 yards+=$" {sites} plots";
@@ -167,8 +168,7 @@ namespace Siltline.Editor
             var map=game.Map;
             Require(game.Towns.Count==5,map.Layout.Name+" town count");
             var path=new List<Vector2>();
-            // Time to first claim depends on the second squad reaching a
-            // different block. No squad is sent to the junction any more.
+            // Compare the slower of the two routes to distinct blocks from each yard.
             string legs="";
             float Approach(IReadOnlyList<Group> squads,Town town)
             {
@@ -206,8 +206,7 @@ namespace Siltline.Editor
                         $"no second approach at {town.Name} {town.BlockName(i)}: {inner} / {outer}");
                 }
                 var buildings=map.Structures.FindAll(b=>town.Contains(b.Center));
-                Require(map.Layout.OpenCountry ? buildings.Count==0 : buildings.Count>=2 &&
-                    buildings.Exists(b=>Vector2.Distance(b.Center,town.Center)>20),
+                Require(buildings.Count>=2 && buildings.Exists(b=>Vector2.Distance(b.Center,town.Center)>20),
                     $"{town.Name} does not include its outer streets");
                 foreach (var other in game.Towns)
                     Require(other==town || other.Name!=town.Name && Vector2.Distance(other.Center,town.Center)>80,

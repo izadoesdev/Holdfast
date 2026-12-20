@@ -229,6 +229,15 @@ namespace Siltline
             p.Team.Stats.Human && p.Team.Stats!=Profile.Runner && p.Team.Side!=0 && !p.Team.Isolated && p.Team.Party<0 &&
             p.Duty!=Duty.Evacuated && !p.Recovered;
 
+        // Capture and the commander's delayed reports break ties in the same street order.
+        internal static int HeldBlock(ReadOnlySpan<int> counts)
+        {
+            int best=0;
+            for (int i=1;i<BlockCount;i++)
+                if (counts[i]>counts[best]) best=i;
+            return counts[best]>=2 ? best : -1;
+        }
+
         internal void Sample(List<Person> people)
         {
             foreach (var p in people)
@@ -250,10 +259,8 @@ namespace Siltline
             foreach (var entry in groups)
             {
                 var counts=entry.Value;
-                int best=0;
-                for (int i=1;i<BlockCount;i++)
-                    if (counts[i]>counts[best]) best=i;
-                if (counts[best]>=2) votes[best].Add(entry.Key.Side,control[best],entry.Key.Stats.CanCapture);
+                int best=HeldBlock(counts);
+                if (best>=0) votes[best].Add(entry.Key.Side,control[best],entry.Key.Stats.CanCapture);
                 Array.Clear(counts,0,counts.Length);
             }
             groups.Clear();

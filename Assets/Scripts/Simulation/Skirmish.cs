@@ -312,6 +312,7 @@ namespace Siltline
             // between glances, and Cover schedules a scan on rising.
             if (observer.Inside && (!observer.WatchingPost || observer.Ducked)) return;
             var look = new Look(observer,Ticks);
+            Vector3? firingPoint=null;
             bool available=!local && observer.AvailableForAid(Ticks);
             float bestTarget=float.MaxValue, nearestReport=float.MaxValue;
             float bestAid=float.PositiveInfinity;
@@ -331,7 +332,7 @@ namespace Siltline
                 else if (score<float.MaxValue) tested=current;
                 if (tested!=null && look.Spot(Map,current,out bool blocked,this))
                 {
-                    if (blocked || FriendlyBlocks(observer,current)) { other=current; nearestReport=d; }
+                    if (blocked || FriendlyBlocks(look,current,ref firingPoint)) { other=current; nearestReport=d; }
                     else
                     {
                         // Keep the window as a fallback, but don't let a target below the sill
@@ -381,7 +382,7 @@ namespace Siltline
                 float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
                 if (!look.Spot(Map,p,out bool blocked,this)) continue;
-                if (!blocked && score<bestTarget) blocked=FriendlyBlocks(observer,p);
+                if (!blocked && score<bestTarget) blocked=FriendlyBlocks(look,p,ref firingPoint);
                 if (nearerArmor)
                 {
                     armor=p;

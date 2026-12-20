@@ -370,13 +370,15 @@ namespace Siltline
         }
 
         // Stop at the first visible veto. Physical hits keep competing for nearest contact.
-        internal bool CheckInterceptor(Skirmish game,Person p,Vector3 from,Vector3 aim,Person lookout)
+        internal bool CheckInterceptor(Skirmish game,Person p,Vector3 from,Vector3 aim,in Look look)
         {
+            var lookout=look.Observer;
+            anyHit=lookout!=null;
             if (p.Team.Stats.Human) CheckBody(game.Map,p,from,aim,
                 p.Inside ? p.Stance : Skirmish.BodyStance(game.Map,p,game.Ticks),lookout);
             else CheckHull(game.Map,p,from,aim);
             if (lookout==null || Contact==null) return false;
-            if (new Look(lookout,game.Ticks).Sees(game.Map,p,retainWitness:false)) return true;
+            if (look.Sees(game.Map,p,retainWitness:false)) return true;
             // A hidden obstruction cannot mask another ally farther down the lane.
             Contact=null;
             Time=1;

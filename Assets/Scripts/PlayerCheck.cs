@@ -38,6 +38,27 @@ namespace Siltline
         }
 
         internal bool SurveySettled => sight.Settled;
+
+        // A staged truck can be filmed before its first display pass.
+        internal Vector2 FilmPosition(Person person)
+        {
+            int id=person.Team.Id;
+            if (person.Team.Side!=game.Viewer || (uint)id>=(uint)groups.Count) return person.Position;
+            var group=game.OwnGroups[id];
+            return group.ReportedAt>=0 ? Member(group,person.Slot).Ground() : person.Position;
+        }
+
+        internal Vector2 FilmPosition(SupplyRun run) =>
+            freight.TryGetValue(run,out var truck) && truck.Placed ? truck.Marker.Ground() : run.Position;
+
+        internal Vector2 FilmCenter(Group group)
+        {
+            int count=group.Reports.Length;
+            var sum=Vector2.zero;
+            for (int i=0;i<count;i++) sum+=Member(group,i).Ground();
+            return sum/count;
+        }
+
         internal Mesh[] CheckRematchGround(Mesh[] previous)
         {
             land.CheckGround();
@@ -3318,12 +3339,10 @@ namespace Siltline
                 if (film!=null) { field.Act(Action.Pause); film.StartSound(); }
                 while (game.Ticks<deadline && Along()<BridgeSpan.HalfLength+5)
                 {
-                    field.Rig.Frame(road.Center+road.Axis*(Along()*.4f),18);
-                    if (film!=null)
-                    {
-                        yield return null;
-                        yield return film.Record();
-                    }
+                    if (film!=null) yield return null;
+                    float along=film==null ? Along() : road.Along(field.View.FilmPosition(truck.Leader));
+                    field.Rig.Frame(road.Center+road.Axis*(along*.4f),18);
+                    if (film!=null) yield return film.Record();
                     else game.Tick();
                     if (deck || Along()<0) continue;
                     Require(Along()<1 && road.Contains(truck.Position,road.HalfWidth)
@@ -3367,12 +3386,10 @@ namespace Siltline
             if (film!=null) { field.Act(Action.Pause); film.StartSound(); }
             while (Along()<9 && game.Ticks<deadline)
             {
-                field.Rig.Frame(lane+axis*(Along()*.56f),12);
-                if (film!=null)
-                {
-                    yield return null;
-                    yield return film.Record();
-                }
+                if (film!=null) yield return null;
+                float along=film==null ? Along() : Vector2.Dot(field.View.FilmPosition(driver)-lane,axis);
+                field.Rig.Frame(lane+axis*(along*.56f),12);
+                if (film!=null) yield return film.Record();
                 else game.Tick();
                 var bed=driver.PhysicalBed(map);
                 drop=Mathf.Max(drop,map.Natural(driver.Position)-bed.Height);
@@ -6137,12 +6154,12 @@ namespace Siltline
                     arrived &= m.Speed<.15f && Vector2.Distance(m.Position,goal)<9;
                 }
                 mean/=start.Length;
+                field.Rig.Center(field.View.FilmCenter(group));
                 if (film!=null && (moving>=3 || rolling>0) && rolling<60*7)
                 {
                     yield return film.Record();
                     ++rolling;
                 }
-                field.Rig.Center(mean);
                 if (!captured && moving>=5 && Vector2.Dot(mean-center,axis)>=-2)
                 {
                     Shot("SquadMoving");
@@ -6278,24 +6295,28 @@ namespace Siltline
                 if (film!=null) yield return film.Record();
             }
             Require(team.Leader.Running && team.Leader.BreakingContact ? null : "Withdrawal never broke into a run");
-            // Show the sprint once the camera and stride have caught up with
-            // the order. The first running tick can still draw the idle pose.
+            // Ease off the smoke during the first second, before the sprint still.
             int accepted=game.Ticks;
+            var opening=field.Rig.Focus;
+            float elapsed=0;
             for (int i=0;i<180 && game.Ticks<accepted+Production.TicksPerSecond;i++)
             {
-                field.Rig.Frame(team.Position,16);
                 yield return null;
+                var leader=field.View.Member(group,team.Leader.Slot).Ground();
+                field.Rig.Frame(Vector2.Lerp(opening,leader,Mathf.SmoothStep(0,1,elapsed/.75f)),16);
+                if (i==0) Require(field.Rig.Focus==opening ? null : "Camera jumped when the withdrawal began");
+                elapsed+=Time.deltaTime;
                 if (film!=null) yield return film.Record();
             }
-            yield return posed;
+            if (film==null) yield return posed;
             Require(!group.Pending && field.Message!=FieldGame.WithdrawalSent &&
                 hud.TaskLine(group,500,out _)=="Breaking contact" ? null : "Withdrawal did not replace the sent notice with the reported task");
             Save(lens,target,"BreakContact");
             if (film!=null)
                 for (int i=0;i<120;i++)
                 {
-                    field.Rig.Frame(team.Position,16);
                     yield return null;
+                    field.Rig.Frame(field.View.Member(group,team.Leader.Slot).Ground(),16);
                     yield return film.Record();
                 }
             if (verify) field.View.VerifySurvey(false);
@@ -6532,13 +6553,20 @@ namespace Siltline
                     if (!field.View.ShowsRescue(patient,helper)) continue;
                     Save(lens,target,"FirefightRescueWide");
                 }
-                rig.Inspect(helper.Position,true);
+                rig.Inspect(field.View.FilmPosition(helper),true);
                 for (int i=0;i<25;i++) yield return null;
-                rig.Center(helper.Position);
+                rig.Center(field.View.FilmPosition(helper));
                 yield return posed;
                 Save(lens,target,"FirefightRescue");
                 rescue=true;
-                yield return DetailFilm.Observe(field,target,"Rescue",helper);
+                using var rescueFilm=DetailFilm.Open(lens,target,"Rescue");
+                if (rescueFilm!=null)
+                    for (int i=0;i<60*4;i++)
+                    {
+                        yield return null;
+                        rig.Center(field.View.FilmPosition(helper));
+                        yield return rescueFilm.Record();
+                    }
                 break;
             }
             Require(exchange && next==frames.Length && rescue ? null :
@@ -7549,7 +7577,7 @@ namespace Siltline
                 }
                 var delta=driver.Position-center;
                 // Tighten on the pass, keeping both trucks in frame on approach and exit.
-                focus=Vector2.Lerp(focus,center+delta*.5f,.16f);
+                focus=Vector2.Lerp(focus,(center+field.View.FilmPosition(driver))*.5f,.16f);
                 rig.Frame(focus,15+Mathf.Abs(Vector2.Dot(focus-center,axis))*.64f);
                 if (frame<30) return;
                 Require(!Routes.Overlap(Role.Hauler,driver.Position,driver.Facing,Role.Hauler,truck.Position,truck.Facing)
@@ -7768,8 +7796,9 @@ namespace Siltline
                     if (Footprint.Overlap(at,Yaw(truck),2.6f,8.4f,other.Position,Yaw(other),2.6f,8.4f,.05f))
                         throw new InvalidOperationException($"Trucks overlapped while docking at tick {game.Ticks}");
                 }
-                if (other!=null) field.Rig.Frame(Vector2.MoveTowards((at+other.Position)*.5f,goal,2.5f),22);
-                else field.Rig.Frame(Vector2.MoveTowards(at,goal,Mathf.Min(6,Vector2.Distance(at,goal)*.5f)),14);
+                var shown=truck!=null ? field.View.FilmPosition(truck.Leader) : field.View.FilmPosition(run);
+                if (other!=null) field.Rig.Frame(Vector2.MoveTowards((shown+field.View.FilmPosition(other.Leader))*.5f,goal,2.5f),22);
+                else field.Rig.Frame(Vector2.MoveTowards(shown,goal,Mathf.Min(6,Vector2.Distance(shown,goal)*.5f)),14);
                 film?.Write();
                 if (frame%100==0) log.Flush();
                 if (!arrived)
@@ -10487,7 +10516,7 @@ namespace Siltline
             if (group==null || group.Role!=Role.Line || !field.Game.Sections(1)[group.Id].Leader.Walking || group.People.Length!=6)
                 throw new Exception("Recruitment should bring a six-person squad onto the field");
             Time.captureFramerate=30;
-            field.Rig.Inspect(group.Position,false);
+            field.Rig.CancelNavigation();
             var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
             string folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../../.captures"));
             Directory.CreateDirectory(folder);
@@ -10496,11 +10525,9 @@ namespace Siltline
                 for (int n=0;n<450;++n)
                 {
                     if (n==30) field.Issue(new Vector2(122,109));
-                    var center=Vector2.zero;
-                    for (int i=0;i<group.People.Length;++i) center+=field.Game.FriendlyMotion(group,i,1).Position;
-                    var look=center/group.People.Length+new Vector2(1,1.5f);
-                    field.Rig.Center(Vector2.Lerp(field.Rig.Focus,look,.19f));
                     yield return null;
+                    var look=field.View.FilmCenter(group)+new Vector2(1,1.5f);
+                    field.Rig.Center(Vector2.Lerp(field.Rig.Focus,look,.19f));
                     Capture(field.Rig.Lens,target,pixels);
                     byte[] frame=pixels.EncodeToJPG(90);
                     film.Write(frame,0,frame.Length);

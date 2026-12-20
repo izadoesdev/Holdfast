@@ -250,6 +250,7 @@ namespace Siltline
             if (oldestWitness!=int.MaxValue && !Sighting.Recent(oldestWitness,-1,now)) RefreshContacts(now);
             for (int i=WhiteFlags.Count-1;i>=0;i--)
                 if (WhiteFlags[i].until<=now) WhiteFlags.RemoveAt(i);
+            if (Contacts.Count==0) return;
             expired.Clear();
             foreach (var pair in Contacts)
                 if (now - pair.Value.At >= Expiry) expired.Add(pair.Key);
@@ -262,7 +263,7 @@ namespace Siltline
             (prior is not Sighting old || old.Key!=c.Key || !IsContact(old,now) || old.Position!=c.Position) &&
             (!Contacts.TryGetValue(c.Key,out var marker) || marker.At<c.At);
 
-        internal void Receive(RollCall report, int now, bool fromRadio=false)
+        internal void Receive(in RollCall report, int now, bool fromRadio=false)
         {
             Group g = Units[report.Id];
             // A final arrival or loss can follow a routine packet from the same tick.
@@ -452,6 +453,7 @@ namespace Siltline
                 s.Work!=null && (s.Work.Stalled || s.Work.ResumeAt>tick);
             Response = Reply==OrderReply.HeldUp ? "Held up: no way through" : s.Response;
             People = buffer ?? new PersonReport[s.People.Length];
+            Debug.Assert(People.Length==s.People.Length && People!=s.LocalReports);
             GarrisonName = null;
             Wounded = Present = Held = Dead = 0;
             int posted=0,unassigned=0,watch=0;
@@ -509,6 +511,7 @@ namespace Siltline
             public int Due, Slot;
             public System.Action Callback;
             public uint CallbackHash;
+            public (Person recipient,int serial) Local;
             public Section Team;
             public PersonReport Status;
             public RollCall Packet;
@@ -523,7 +526,11 @@ namespace Siltline
                 var desk=radio.desk;
                 if (Callback != null)
                 {
-                    Callback();
+                    // A new order or the end of the trip can overtake a local instruction.
+                    var (p,serial)=Local;
+                    if (p==null || p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped && !p.Team.Safe)
+                        Callback();
+                    Local=default;
                     Callback = null;
                 }
                 else if (Contact!=null)
@@ -545,6 +552,11 @@ namespace Siltline
                 else
                 {
                     desk.Receive(Packet,radio.now,fromRadio:true);
+                    // Keep one local spare. Delayed batches can release more than one.
+                    var group=desk.Units[Packet.Id];
+                    var buffers=group.SpareReports;
+                    int keep=group.Safe || group.LostAt>=0 ? 0 : 1;
+                    if (buffers.Count>keep) radio.Recycle(buffers.Pop());
                     Packet = default;
                 }
             }
@@ -552,6 +564,7 @@ namespace Siltline
 
         readonly List<Message> messages = new(256);
         readonly Stack<Message> arrived = new(64), spare = new();
+        readonly Dictionary<int,Stack<PersonReport[]>> overflow=new();
         readonly CommandPost desk;
         readonly Skirmish game;
         readonly Vector2 camp;
@@ -577,12 +590,13 @@ namespace Siltline
         }
 
         // Freeze the callback's inputs before a new order or observation replaces them.
-        void Enqueue(int due,Section team,Skirmish.LanHash payload,System.Action deliver)
+        Message Enqueue(int due,Section team,Skirmish.LanHash payload,System.Action deliver)
         {
             payload.Add(team.Side); payload.Add(team.Id);
             var entry=Enqueue(due);
             entry.Callback=deliver;
             entry.CallbackHash=payload.Value;
+            return entry;
         }
 
         public void Advance(int tick)
@@ -672,6 +686,12 @@ namespace Siltline
             entry.Status=new PersonReport(passenger,now);
         }
 
+        void Recycle(PersonReport[] buffer)
+        {
+            if (!overflow.TryGetValue(buffer.Length,out var pool)) overflow.Add(buffer.Length,pool=new());
+            pool.Push(buffer);
+        }
+
         public void Report(Section s, bool supported)
         {
             var leader=s.Leader;
@@ -687,11 +707,13 @@ namespace Siltline
                 entry.Slot = i;
                 entry.Status = new PersonReport(person,now);
             }
-            var buffers=desk.Units[s.Id].SpareReports;
+            var group=desk.Units[s.Id];
+            var buffers=group.SpareReports;
+            if (buffers.Count==0 && overflow.TryGetValue(s.People.Length,out var pool)) buffers=pool;
             ++ReportsSent;
             if (buffers.Count==0) { ++FreshArrays; FreshSlots+=s.People.Length; }
             var packet = new RollCall(s,now,game!=null && game.FieldStation(s),buffers.Count>0 ? buffers.Pop() : null,
-                leader.Duty==Duty.Working && game!=null && game.WorkingEngineer(desk.Units[s.Id]));
+                leader.Duty==Duty.Working && game!=null && game.WorkingEngineer(group));
             // The leader reports directly. Preserve that sample locally so a
             // successor's first roll call cannot rewind the previous leader.
             s.LocalReports[packet.LeaderSlot]=packet.People[packet.LeaderSlot];
@@ -766,11 +788,7 @@ namespace Siltline
             var payload=new Skirmish.LanHash(RadioEvent.Local);
             payload.Add(p.Key); payload.Add(slot); payload.Add(serial);
             payload.Add(post?.Id ?? -1); payload.Point(point);
-            Enqueue(now+1+response/(p.Team.Radio+1),p.Team,payload,() =>
-            {
-                // The team can finish or abandon the trip before this member hears it.
-                if (p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped && !p.Team.Safe) order();
-            });
+            Enqueue(now+1+response/(p.Team.Radio+1),p.Team,payload,order).Local=(p,serial);
         }
     }
 }

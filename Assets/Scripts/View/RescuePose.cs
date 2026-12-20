@@ -22,6 +22,8 @@ namespace Siltline
 
         void MatchRescues()
         {
+            // Both rosters and their vehicles have now been sampled.
+            if (gestureBlend>0 && gesturing.Count>0) effects.StartleInfantry(this,game,tickFraction);
             for (int i=0;i<visible.Count;i++)
             {
                 var sample=visible[i];

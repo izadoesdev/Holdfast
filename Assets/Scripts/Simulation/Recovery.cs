@@ -46,9 +46,8 @@ namespace Siltline
 
         internal readonly List<Tow> Tows=new();
 
-        string TowError(Group g)
+        string TowError(Group g,Section s)
         {
-            var s=Team(g);
             if (!Orderable(g) || !s.Leader.Mobile || s.Wiped || s.Isolated) return "Vehicle unavailable";
             if (s.InboundOrder || s.Work!=null || s.Supply!=null || s.Mission!=null ||
                 s.LaidAt>=0 || Ticks<s.PackUntil || Unloading(g,s) || Evacuating(g))
@@ -80,7 +79,7 @@ namespace Siltline
             var winch=Team(unit);
             var vehicle=Team(load);
             if (winch.AwaitingOrder(unit) || vehicle.AwaitingOrder(load)) return "Wait for both orders to arrive";
-            if ((TowError(unit) ?? TowError(load)) is string error) return error;
+            if ((TowError(unit,winch) ?? TowError(load,vehicle)) is string error) return error;
             if (vehicle.Leader.Injuries==0) return "Vehicle already repaired";
             float distance=Vector2.Distance(winch.Position,vehicle.Position);
             if (distance>30) return "Park within 30 m of the damaged vehicle";
@@ -115,7 +114,7 @@ namespace Siltline
             var load=Team(tow.Load);
             // A new order releases immediately, even while it is on the radio.
             if (tow.Winch.Issued!=tow.WinchOrder || tow.Load.Issued!=tow.LoadOrder ||
-                TowError(tow.Winch)!=null || TowError(tow.Load)!=null ||
+                TowError(tow.Winch,winch)!=null || TowError(tow.Load,load)!=null ||
                 !winch.Position.Equals(tow.Anchor) || !load.Position.Equals(tow.Start<0 ? tow.Origin : tow.At(Ticks-1)))
                 return "Tow released";
             if (winch.AwaitingOrder(tow.Winch) || load.AwaitingOrder(tow.Load)) return null;
@@ -137,13 +136,13 @@ namespace Siltline
             const float margin=.15f;
             var roads=Map.Routes;
             var from=load.Position;
+            if (!roads.OpenSegment(from,winch.Position,Travel.Wheel) ||
+                !Map.AboveGround(from.World(Map.Natural(from)+.5f),winch.Position.World(Map.Natural(winch.Position)+.5f))) return false;
             var line=new Routes.Strip(from,winch.Position,margin);
             var center=(from+next)*.5f;
             var axis=load.Facing;
             var half=Routes.Sweep(load.Team.Role,axis,next-from)+Vector2.one*margin;
-            if (!roads.OpenSegment(from,winch.Position,Travel.Wheel) ||
-                !Map.AboveGround(from.World(Map.Natural(from)+.5f),winch.Position.World(Map.Natural(winch.Position)+.5f)) ||
-                roads.HitsLanding(center,axis,half) || roads.HitsLanding(line.Center,line.Axis,line.Half)) return false;
+            if (roads.HitsLanding(center,axis,half) || roads.HitsLanding(line.Center,line.Axis,line.Half)) return false;
             // Broadside pulls have a different leading edge from a normal drive.
             float radius=half.magnitude;
             var first=Vector2Int.FloorToInt(center-Vector2.one*radius);
@@ -164,10 +163,10 @@ namespace Siltline
                 var cable=new Routes.Strip(Team(other.Load).Position,other.Anchor,margin);
                 if (Blocks(cable.Center,cable.Axis,cable.Half)) return false;
             }
-            float reach=line.Half.x+10;
+            float reach=line.Half.x+10, reachSquared=reach*reach;
             foreach (var p in people)
             {
-                if (p==winch || p==load || DistanceSquared(p.Position,line.Center)>reach*reach ||
+                if (p==winch || p==load || DistanceSquared(p.Position,line.Center)>reachSquared ||
                     p.Team.Safe || p.Team.Isolated || p.Recovered || p.Aboard || p.Inside) continue;
                 if (p.Team.Stats.Human)
                 {

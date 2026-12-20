@@ -211,15 +211,14 @@ namespace Siltline.Editor
             var original=Vale.Load();
             double first=clock.Elapsed.TotalMilliseconds;
             clock.Restart();
-            var changed=Vale.Load(winter:true);
+            var changed=Vale.Load(District.RedSalt);
             changed.levels[0]++;
             changed.props[0].x+=1;
             var next=Vale.Load((District)(-1));
             double repeat=clock.Elapsed.TotalMilliseconds/2;
             foreach (var map in new[]{original,changed,next})
-                Require(map.Id==District.RedSalt && !map.Winter && !map.HasRiver && !map.OpenCountry &&
-                    map.Size.Width==1280 && map.Size.Height==1024 && Town.District(map).Length==5,
-                    "Legacy, invalid and default selections must load Red Salt");
+                Require(map.Id==District.RedSalt && map.Size.Width==1280 && map.Size.Height==1024 &&
+                    Town.District(map).Length==5,"Wrong Red Salt survey for default, explicit or invalid selection");
             foreach (District id in Enum.GetValues(typeof(District)))
                 if (id!=District.Foundry) Require(Vale.Normalize(id)==District.RedSalt && Vale.Title(id)==original.Name &&
                     new FieldSize(id).Center==original.Size.Center,"stale district selection: "+id);
@@ -942,7 +941,7 @@ namespace Siltline.Editor
             var overview=Resources.Load<GameObject>("Field/Models/DistantPerson").GetComponentsInChildren<MeshFilter>();
             Require(overview.Length==2 && Array.Exists(overview,m=>m.name.EndsWith("_Pack")),
                 "overview must be able to omit the rucksack");
-            foreach(var shader in new[]{"Current","AmberGround","Ink","Weather","Glazing"})
+            foreach(var shader in new[]{"AmberGround","Ink","Weather","Glazing"})
                 Require(!ShaderUtil.ShaderHasError(Resources.Load<Shader>("Field/"+shader)),shader+" errors");
             var meadow=Resources.Load<Material>("Field/Meadow");
             foreach (var (slot,name) in new[]{("_BaseMap","RedSaltGround"),("_Cover","RedSaltCover"),
@@ -3659,12 +3658,7 @@ namespace Siltline.Editor
             const int baseline=2*minute;
             int Total=minutes*minute;
             Require(Total>baseline,"soak needs a heap window after the first two minutes");
-            // The editor compiles generic code the first time any path runs it,
-            // which an IL2CPP player does ahead. Run first in a fresh editor, the
-            // soak's first commander decisions (site choice at tick 301) paid
-            // for it, though after other checks they cost nothing: play the
-            // first eight minutes once, through the first service response
-            // after the attack. Start the measured battle afresh at tick zero.
+            // Warm the editor's first-use compilation on a separate battle before measuring.
             if (!soakWarmed)
             {
                 soakWarmed=true;

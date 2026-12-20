@@ -37,13 +37,9 @@ namespace Siltline
             if (depth<=0) return null;
             if (!foundations.TryGetValue(plan,out var mesh))
                 foundations.Add(plan,mesh=kit.Foundation(plan));
-            var part=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
-            part.transform.SetParent(body,false);
-            part.transform.localScale=new Vector3(1,depth,1);
-            part.GetComponent<MeshFilter>().sharedMesh=mesh;
-            var renderer=part.GetComponent<MeshRenderer>();
+            var renderer=AttachMesh(body,mesh,preview ? faded : kit.Paint);
+            renderer.transform.localScale=new Vector3(1,depth,1);
             renderer.SetShaderUserValue(Scenery);
-            renderer.sharedMaterial=preview ? faded : kit.Paint;
             if (preview) renderer.shadowCastingMode=ShadowCastingMode.Off;
             return renderer;
         }
@@ -127,10 +123,7 @@ namespace Siltline
         {
             if (!commandRoofs.TryGetValue(faction,out var roof))
                 commandRoofs.Add(faction,roof=kit.CommandRoof(faction));
-            var part=new GameObject(roof.name,typeof(MeshFilter),typeof(MeshRenderer));
-            part.transform.SetParent(body,false);
-            part.GetComponent<MeshFilter>().sharedMesh=roof;
-            part.GetComponent<MeshRenderer>().sharedMaterial=kit.Paint;
+            AttachMesh(body,roof,kit.Paint);
         }
 
         // Trenches have their own terrain mesh. Conversion crews also repair damaged shells.
@@ -152,12 +145,16 @@ namespace Siltline
                     i+1>=work.Path.Count || work.Path[i]!=a || work.Path[i+1]!=b) continue;
                 if (pieces!=null)
                 {
-                    if (i==0) LayPath(work,project);
                     float length=(b-a).magnitude;
                     int count=length<.001f ? 0 : Battlefield.SegmentCount(type,length);
-                    if (project.Segments.Count<count) return false;
-                    for (int j=0;j<count;j++) pieces.Add(project.Segments[j]);
-                    project.Segments.RemoveRange(0,count);
+                    var segments=project.Segments;
+                    if (i==0) LayPath(work,project);
+                    if (segments.Count<count) return false;
+                    // Consume from the tail in path order, without shifting all later legs each time.
+                    if (i==0) segments.Reverse();
+                    int first=segments.Count-count;
+                    for (int j=segments.Count-1;j>=first;j--) pieces.Add(segments[j]);
+                    segments.RemoveRange(first,count);
                     ++project.HandedOver;
                 }
                 else if (++project.HandedOver==work.Path.Count-1)
@@ -189,13 +186,22 @@ namespace Siltline
 
             // One set of scratch buffers for the field, sized for the command
             // site. Each piece has six quads, a block or three double-sided cloth panels.
-            const int Pieces=240, Vertices=6*4;
-            readonly List<Vector3> points=new(Pieces*Vertices), normals=new(Pieces*Vertices);
-            readonly List<Vector4> tangents=new(Pieces*Vertices);
-            readonly List<Vector2> uv=new(Pieces*Vertices);
-            readonly List<(int on,int off)> courses=new(Pieces);
+            const int Pieces=240, Vertices=6*4, TrianglesPerPiece=Vertices/4*2;
+            readonly List<Vector3> points, normals;
+            readonly List<Vector4> tangents;
+            readonly List<Vector2> uv;
+            readonly List<(int on,int off)> courses;
             List<Tile> surveyTiles;
-            readonly List<int> indices=new(Pieces*36);
+            readonly List<int> indices;
+            public ConstructionKit() : this(Pieces) {}
+            ConstructionKit(int pieces)
+            {
+                int count=pieces*Vertices;
+                points=new(count); normals=new(count); tangents=new(count); uv=new(count);
+                courses=new(pieces);
+                indices=new(pieces*TrianglesPerPiece*3);
+            }
+
             Vector3[] moving;
             Material paint;
             internal Material Paint => paint ? paint : (paint=Resources.Load<Material>("Field/Materials/VehicleWorks"));
@@ -204,16 +210,18 @@ namespace Siltline
             {
                 internal readonly Mesh Mesh;
                 internal readonly Renderer Panels;
-                readonly List<(Renderer part,int on,int off)> original=new(4);
+                readonly List<(Renderer part,int on,int off)> original;
                 readonly (int on,int off)[] spans;
                 readonly List<int> indices;
                 readonly Vector3[] rest, scratch;
-                readonly List<(int piece,float age)> rising;
+                readonly List<(int piece,float age,float bottom,float travel)> rising;
                 int shown=-1, next;
 
                 internal Build(ConstructionKit kit,Transform body,Renderer[] parts,bool animate=false)
                 {
                     if (parts!=null)
+                    {
+                        original=new(parts.Length);
                         foreach (var part in parts)
                         {
                             if (!part.transform.IsChildOf(body)) continue;
@@ -222,6 +230,7 @@ namespace Siltline
                             else if (name.EndsWith("_Frame")) original.Add((part,Frame,Clad));
                             else original.Add((part,name.EndsWith("_Detail") ? 99 : Clad,101));
                         }
+                    }
 
                     spans=kit.courses.ToArray();
                     indices=kit.indices;
@@ -235,13 +244,9 @@ namespace Siltline
                     }
                     Mesh=kit.Part("Work in place",true,animate);
                     Mesh.RecalculateBounds();
-                    var obj=new GameObject(Mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
-                    obj.transform.SetParent(body,false);
-                    obj.GetComponent<MeshFilter>().sharedMesh=Mesh;
-                    var panels=obj.GetComponent<MeshRenderer>();
+                    var panels=AttachMesh(body,Mesh,kit.Paint);
                     panels.SetShaderUserValue(Scenery);
                     Panels=panels;
-                    Panels.sharedMaterial=kit.Paint;
                 }
 
                 bool Visible(int on,int off)
@@ -263,23 +268,36 @@ namespace Siltline
                     if (rising==null || step<previous) dt=-1;
                     shown=step;
                     next=101;
-                    foreach (var (part,on,off) in original)
-                    {
-                        bool active=Visible(on,off);
-                        Toggle(part,active);
-                        if (active && dt>0 && on>previous && (previous>=0 || progress==0))
-                            view?.SeatCourse(part.transform,on==0 ? .24f : .027f,dt);
-                    }
+                    if (original!=null)
+                        foreach (var (part,on,off) in original)
+                        {
+                            bool active=Visible(on,off);
+                            Toggle(part,active);
+                            if (active && dt>0 && on>previous && (previous>=0 || progress==0))
+                                view?.SeatCourse(part.transform,on==0 ? .24f : .027f,dt);
+                        }
                     indices.Clear();
                     for (int i=0;i<spans.Length;i++)
                     {
                         if (!Visible(spans[i].on,spans[i].off)) continue;
-                        if (dt>0 && previous>=0 && spans[i].on>previous) rising.Add((i,0));
+                        if (dt>0 && previous>=0 && spans[i].on>previous) Raise(i);
                         Faces(indices,i*Vertices,(i+1)*Vertices);
                     }
                     Mesh.SetTriangles(indices,0,false);
                     Toggle(Panels,indices.Count>0);
                     return Settle(dt);
+                }
+
+                void Raise(int piece)
+                {
+                    int start=piece*Vertices;
+                    float bottom=rest[start].y,top=bottom;
+                    for (int j=start+1;j<start+8;j++)
+                    {
+                        bottom=Mathf.Min(bottom,rest[j].y);
+                        top=Mathf.Max(top,rest[j].y);
+                    }
+                    rising.Add((piece,0,bottom,Mathf.Min(.74f,.38f/Mathf.Max(.01f,top-bottom))));
                 }
 
                 // Only moving pieces touch the position stream. Restoring the
@@ -290,7 +308,7 @@ namespace Siltline
                     const float duration=.16f;
                     Vector3? landed=null;
                     int first=rest.Length,end=0;
-                    foreach (var (piece,_) in rising)
+                    foreach (var (piece,_,_,_) in rising)
                     {
                         first=Mathf.Min(first,piece*Vertices);
                         end=Mathf.Max(end,(piece+1)*Vertices);
@@ -298,7 +316,7 @@ namespace Siltline
                     System.Array.Copy(rest,first,scratch,first,end-first);
                     for (int i=rising.Count-1;i>=0;i--)
                     {
-                        var (piece,age)=rising[i];
+                        var (piece,age,bottom,travel)=rising[i];
                         int start=piece*Vertices;
                         bool visible=spans[piece].on<=shown && shown<spans[piece].off;
                         age+=dt;
@@ -308,15 +326,9 @@ namespace Siltline
                             rising.RemoveAt(i);
                             continue;
                         }
-                        rising[i]=(piece,age);
-                        float bottom=rest[start].y,top=bottom;
-                        for (int j=start+1;j<start+8;j++)
-                        {
-                            bottom=Mathf.Min(bottom,rest[j].y);
-                            top=Mathf.Max(top,rest[j].y);
-                        }
+                        rising[i]=(piece,age,bottom,travel);
                         float left=1-age/duration;
-                        float tuck=Mathf.Min(.74f,.38f/Mathf.Max(.01f,top-bottom))*left*left*left;
+                        float tuck=travel*left*left*left;
                         for (int j=start;j<start+Vertices;j++)
                             scratch[j].y-=(rest[j].y-bottom)*tuck;
                     }

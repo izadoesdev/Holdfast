@@ -46,7 +46,6 @@ namespace Siltline
         {
             foreach (var mesh in districtMeshes.Values) Object.Destroy(mesh);
             districtMeshes.Clear();
-            windowSkies.Clear();
             floorPaint.Clear();
             if (roofFlight) Object.Destroy(roofFlight);
             if (gallery) Object.Destroy(gallery);
@@ -160,14 +159,14 @@ namespace Siltline
         }
 
         readonly Plane[] roomPlanes=new Plane[6];
-        readonly Dictionary<Structure,WindowSky> windowSkies=new();
         readonly MaterialPropertyBlock roomLight=new();
         readonly SphericalHarmonicsL2[] roomProbe=new SphericalHarmonicsL2[1];
         (Color sky,Color horizon,Color ground,Vector3 ray,Color sun,float night) daylight;
-        int lightVersion;
+        int lightVersion,roomSurvey;
 
         void RoomDaylight(Camera camera)
         {
+            roomSurvey=game.Map.SurveyRevision;
             GeometryUtility.CalculateFrustumPlanes(camera,roomPlanes);
             var sun=RenderSettings.sun;
             var current=(RenderSettings.ambientSkyColor.linear,RenderSettings.ambientEquatorColor.linear,
@@ -186,13 +185,16 @@ namespace Siltline
             if (b.Lowered) Cast(b.StandingLower);
             if (b.Inspecting || b.Cut>.02f) Cast(b.StandingUpper);
 
+            // Neighbour stages advance the survey. Shadow draws above still run every pass.
+            bool surveyChanged=b.Sky==null || b.LightSurvey!=roomSurvey;
+            if (!surveyChanged && b.LightVersion==lightVersion) return;
             if (!GeometryUtility.TestPlanesAABB(roomPlanes,b.RoomBounds)) return;
-            if (!windowSkies.TryGetValue(b.Data,out var street))
+            var street=b.Sky??=new WindowSky(buildings,b);
+            if (surveyChanged)
             {
-                street=new WindowSky(buildings,b);
-                windowSkies.Add(b.Data,street);
+                b.LightSurvey=roomSurvey;
+                if (!street.Refresh(game.Map,b.Data) && b.LightVersion==lightVersion) return;
             }
-            if (!street.Refresh(game.Map,b.Data) && b.LightVersion==lightVersion) return;
             b.LightVersion=lightVersion;
             roomProbe[0]=RoomProbe(b,false,street);
             Fill(b.Rooms);
@@ -554,8 +556,11 @@ namespace Siltline
                     return;
                 }
                 bool exterior=!Inspecting && Cut<.02f && (!Data.Tower || Open<.02f);
-                if (edges) edges.enabled=exterior;
-                if (seenHits==Data.FractureRevision && cutShell==Data.Damaged) return;
+                if (seenHits==Data.FractureRevision && cutShell==Data.Damaged)
+                {
+                    Toggle(edges,exterior);
+                    return;
+                }
                 district=field;
                 seenRepair=Data.Repaired;
                 int opened=0;

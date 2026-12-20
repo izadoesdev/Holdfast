@@ -37,6 +37,8 @@ namespace Siltline
             internal bool Deposit(Battlefield map,Vector2 at,float seconds,bool contact,
                 float metres,float pressure,bool digging,Color shower)
             {
+                bool transfer=contact && (metres!=0 || pressure!=0 || digging);
+                if (!transfer && shower.r==0 && Rain==0 && Damp==0 && Dust==0) return false;
                 int before=Grade;
                 // Rain reaches a stationary coat or a bridge deck without
                 // lifting any soil. The film drains separately from wet clay.
@@ -44,20 +46,19 @@ namespace Siltline
                 Rain=Add(Mathf.Max(0,Rain-.038f*(seconds-rinse)),.34f*rinse);
                 Damp=Mathf.Max(0,Damp-seconds*.019f);
                 Dust=Mathf.Max(0,Dust-seconds*.0008f)/(1+.09f*rinse);
-                if (contact && !map.Bridge(at))
+                if (transfer && !map.Bridge(at))
                 {
                     float cut=map.CutWeight(at);
                     // Duckboards keep feet clear of the soil, but not the
                     // person or bucket lifting spoil from the cut itself.
                     if (cut<=1.09f || digging)
                     {
-                        float bank=Mathf.Clamp01((2.08f-map.Shore(at))*.83f);
                         bool road=map.OnRoad(at) && cut<.13f;
                         // Wet gravel transfers less clay than open soil.
-                        float wet=Mathf.Max(bank,shower.g*(road ? .06f : .24f));
+                        float wet=Mathf.Max(0,shower.g)*(road ? .06f : .24f);
                         float rub=pressure*seconds;
                         float lift=digging ? seconds : 0;
-                        float water=wet*(.65f*metres+.74f*rub)+.072f*seconds*bank+.043f*lift;
+                        float water=wet*(.65f*metres+.74f*rub)+.043f*lift;
                         Damp=Add(Damp,water);
                         float loose=Mathf.Clamp01(cut*1.35f);
                         float earth=metres*(road ? .001f : .006f+.016f*loose)+.12f*rub+.21f*lift;
@@ -236,9 +237,8 @@ namespace Siltline
                 var joint=f.Renderers[i].transform;
                 int wheel=System.Array.IndexOf(rig.Wheels,joint);
                 if (wheel>=0) parts[i]=rig.Axles[wheel].x<0 ? WearPart.Left : WearPart.Right;
-                else if (rig.LeftRun!=null && (joint.name.Contains("_Roll") || joint.name.Contains("_Arm") ||
-                    joint.name.Contains("_Drive") || joint.name.Contains("_Idler") || joint.name.Contains("_Belt") ||
-                    joint.name.Contains("_Pad"))) parts[i]=joint.localPosition.x<0 ? WearPart.Left : WearPart.Right;
+                else if (rig.LeftRun!=null && TreadJoint(joint.name))
+                    parts[i]=joint.localPosition.x<0 ? WearPart.Left : WearPart.Right;
                 else if (System.Array.IndexOf(rig.Hubs,joint)>=0) parts[i]=WearPart.Axle;
                 else if (joint==rig.Bucket) parts[i]=WearPart.Bucket;
                 else if (joint==rig.Cargo) parts[i]=WearPart.Cargo;
@@ -246,6 +246,9 @@ namespace Siltline
             }
             panels.Add(model,parts);
             return parts;
+
+            static bool TreadJoint(string name) => name.Contains("_Roll") || name.Contains("_Arm") ||
+                name.Contains("_Drive") || name.Contains("_Idler") || name.Contains("_Belt") || name.Contains("_Pad");
         }
 
         static readonly int WearColor=Shader.PropertyToID("_BaseColor"), WearMap=Shader.PropertyToID("_BaseMap"),

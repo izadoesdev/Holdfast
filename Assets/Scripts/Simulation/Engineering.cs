@@ -7,6 +7,7 @@ namespace Siltline
     {
         internal const int CutWireCost=5, ClearSteelCost=15, ClearRubbleCost=25;
         internal const float EngineerReach=ExcavatorReach;
+        static readonly string beyondWorkReach=$"Move within {EngineerReach} m of the work";
 
         internal sealed class FieldWork
         {
@@ -21,6 +22,7 @@ namespace Siltline
 
         internal readonly List<FieldWork> Engineering=new();
         internal readonly List<(int side,Vector2 at,Vector2 along,Travel mode,int until)> Passages=new();
+        int passageRevision;
 
         internal bool WorkingEngineer(Group g)
         {
@@ -47,14 +49,13 @@ namespace Siltline
             if (crew.AwaitingOrder(unit) || crew.Garrison!=null || unit.Boarding!=null || crew.Supply!=null ||
                 crew.Work!=null || crew.InboundOrder || crew.Wiped || crew.Isolated || !crew.Leader.Mobile ||
                 crew.Leader.InCare || crew.Leader.Inside || !Parked(crew)) return "Stop in the open and finish other orders";
-            return EngineeringContact(crew) ? "Move the crew out of combat" : null;
+            return EngineeringContact(crew.Leader) ? "Move the crew out of combat" : null;
         }
 
-        bool EngineeringContact(Section crew)
-        {
-            var p=crew.Leader;
-            return p.Pinned || p.UnderFire(Ticks) || Ticks<p.FireUntil || Ticks<p.ThrowUntil || Ticks<p.DiveUntil;
-        }
+        bool EngineeringContact(Person p) =>
+            p.Pinned || p.UnderFire(Ticks) || Ticks<p.FireUntil || Ticks<p.ThrowUntil || Ticks<p.DiveUntil;
+
+        bool FieldRepairReady(Section vehicle) => RepairReady(vehicle) && !vehicle.Leader.TurningHull;
 
         string WorkReach(Section crew,Vector2 at,Structure building=null)
         {
@@ -64,7 +65,7 @@ namespace Siltline
                 var local=building.ToLocal(from);
                 at=building.ToWorld(Vector2.Max(-building.Half,Vector2.Min(building.Half,local)));
             }
-            if (DistanceSquared(from,at)>EngineerReach*EngineerReach) return $"Move within {EngineerReach} m of the work";
+            if (DistanceSquared(from,at)>EngineerReach*EngineerReach) return beyondWorkReach;
             float eye=Map.SightBase(from,null)+crew.Stats.Eye, end=Map.SightBase(at,building)+1.7f;
             return Map.ClearViewAt(from,eye,at,end,into:building) && Map.ClearSmoke(from.World(eye),at.World(end)) ?
                 null : "No clear view of the work";
@@ -86,9 +87,9 @@ namespace Siltline
             float best=Production.VehicleRadius*Production.VehicleRadius;
             foreach (var g in Desk(unit.Side).Units)
             {
-                if (g==unit || g.Stats.Human || !Orderable(g)) continue;
+                if (g==unit || g.Stats.Human) continue;
                 float d=DistanceSquared(g.Position,at);
-                if (d>best) continue;
+                if (d>best || !Orderable(g)) continue;
                 target=g;
                 best=d;
             }
@@ -96,7 +97,7 @@ namespace Siltline
             var vehicle=Team(target);
             if (vehicle.Leader.Injuries<=0) return "Hull undamaged";
             if (WorkingEngineer(target) || vehicle.AwaitingOrder(target) || vehicle.InboundOrder ||
-                !DoorStationary(vehicle) || !RepairReady(vehicle)) return "Park out of combat for four seconds after damage";
+                !FieldRepairReady(vehicle)) return "Park out of combat for four seconds after damage";
             if (WorkReach(Team(unit),vehicle.Position) is string reach) return reach;
             int price=vehicle.Stats.RepairCost;
             if (OrderCheck.Cost(Of(unit.Side),price).Error is string shortage) return shortage;
@@ -109,18 +110,21 @@ namespace Siltline
         {
             if (EngineerError(unit,at,true) is string error) return error;
             (Works type,Vector2 a,Vector2 b,int side) fence=default;
+            var nearest=at;
             float best=2.5f*2.5f;
             foreach (var line in Map.Defences)
             {
                 if (line.type is not (Works.Wire or Works.TankTraps)) continue;
-                float d=DistanceSquared(at,Battlefield.NearestOnLine(at,line.a,line.b));
+                var point=Battlefield.NearestOnLine(at,line.a,line.b);
+                float d=DistanceSquared(at,point);
                 if (d>=best) continue;
                 best=d;
+                nearest=point;
                 fence=line;
             }
             bool barrier=fence.type is Works.Wire or Works.TankTraps;
             var rubble=barrier ? null : Map.StructureAt(at,1);
-            if (barrier) at=Battlefield.NearestOnLine(at,fence.a,fence.b);
+            if (barrier) at=nearest;
             else if (rubble is { Rubble:true, Cleared:false }) at=rubble.Center;
             else
             {
@@ -150,9 +154,7 @@ namespace Siltline
             Engineering.Add(work);
         }
 
-        internal void MarkPassage(int side,Vector2 at,Vector2 along) => MarkPassage(side,at,along,Travel.Foot);
-
-        void MarkPassage(int side,Vector2 at,Vector2 along,Travel mode)
+        internal void MarkPassage(int side,Vector2 at,Vector2 along,Travel mode=Travel.Foot)
         {
             var axis=along==Vector2.zero ? Vector2.up : along.normalized;
             if (Map.Routes.OpenSegment(at-axis*3,at+axis*3,mode))
@@ -185,11 +187,19 @@ namespace Siltline
 
         internal void StepEngineering()
         {
-            for (int i=Passages.Count-1;i>=0;--i)
+            // Each lane was open when appended. Only a route change can close it before expiry.
+            int expired=0;
+            while (expired<Passages.Count && Ticks>=Passages[expired].until) ++expired;
+            if (expired>0) Passages.RemoveRange(0,expired);
+            if (Passages.Count>0 && passageRevision!=Map.Routes.Revision)
             {
-                var lane=Passages[i];
-                if (Ticks>=lane.until || !Map.Routes.OpenSegment(lane.at-lane.along*3,lane.at+lane.along*3,lane.mode))
-                    Passages.RemoveAt(i);
+                passageRevision=Map.Routes.Revision;
+                for (int i=Passages.Count-1;i>=0;--i)
+                {
+                    var lane=Passages[i];
+                    if (!Map.Routes.OpenSegment(lane.at-lane.along*3,lane.at+lane.along*3,lane.mode))
+                        Passages.RemoveAt(i);
+                }
             }
             for (int i=Engineering.Count-1;i>=0;--i)
             {
@@ -203,10 +213,10 @@ namespace Siltline
                 else if (crew.AwaitingOrder(work.Unit)) continue;
                 else if (crew.LastOrder!=work.Order || !lead.HasTeamOrder || crew.Work!=null || !Parked(crew) || lead.InCare || lead.Inside ||
                     lead.Duty is not (Duty.Waiting or Duty.Working) ||
-                    EngineeringContact(crew)) result="Field work interrupted";
+                    EngineeringContact(lead)) result="Field work interrupted";
                 else if (vehicle!=null && vehicle.Leader.Injuries==0) result="Hull repaired";
-                else if (vehicle!=null && (work.Vehicle.Issued!=work.VehicleOrder || !RepairReady(vehicle) ||
-                    !DoorStationary(vehicle))) result="Vehicle unavailable for repair";
+                else if (vehicle!=null && (work.Vehicle.Issued!=work.VehicleOrder || !FieldRepairReady(vehicle)))
+                    result="Vehicle unavailable for repair";
                 else result=OrderCheck.Cost(Of(crew.Side),work.Price).Error ??
                     WorkReach(crew,vehicle?.Position ?? work.At,work.Rubble);
 

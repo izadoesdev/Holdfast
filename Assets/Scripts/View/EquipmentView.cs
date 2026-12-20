@@ -15,6 +15,7 @@ namespace Siltline
 
         void DrawEquipment()
         {
+            if (game.Equipment.Count==0 && equipmentModels.Count==0) return;
             // Deployment appends in order. A gap means that project was cleared or destroyed.
             int i=0;
             foreach (var item in game.Equipment)

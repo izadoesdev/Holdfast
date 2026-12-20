@@ -56,6 +56,7 @@ namespace Siltline
         internal struct Manner
         {
             public Habit Current;
+            public bool Hurrying { get; private set; }
             Habit previous;
             uint sequence;
             bool holding, prone;
@@ -104,26 +105,40 @@ namespace Siltline
                 // Start it only after the landing or flinch has settled.
                 bool low=free && pose.Stance==Stance.Prone && pose.Speed<.22f && pose.FlinchAge>.76f;
                 bool hold=pose.Pose==Duty.Holding;
+                bool interrupted=!free || pose.Stance==Stance.Prone && !low || pose.Aiming || pose.Firing ||
+                    pose.Throwing || pose.Diving || pose.Transferring || pose.Indoors || pose.SmokeSeconds>0 ||
+                    pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working ||
+                    !low && pose.Pose is Duty.Resting or Duty.Recovering;
+                // SmokeSeconds belongs to a cigarette break. A withdrawal is
+                // visible as a dash or a move under threat, even through smoke.
+                bool hurry=!interrupted && !low && pose.Speed>.8f && !pose.QuietSteps &&
+                    pose.Health is Condition.Fit or Condition.Exhausted &&
+                    (pose.Pose is Duty.SeekingShelter or Duty.Returning || pose.Alert || pose.Ducked ||
+                     pose.FlinchAge is >=0 and <1 || pose.Speed>3.4f || pose.Effort>.72f);
                 bool changed=holding!=hold || low!=prone;
+                bool paceChanged=hurry!=Hurrying;
+                Hurrying=hurry;
                 prone=low;
                 holding=hold;
                 // An action can change on a paused sample. Drop the old
                 // gesture immediately, but never advance the idle clock.
-                if (changed || !free || pose.Stance==Stance.Prone && !prone ||
-                    !prone && (pose.Alert || pose.Pose is Duty.Resting or Duty.Recovering) ||
-                    pose.Ducked || pose.Aiming || pose.Throwing || pose.Diving ||
-                    pose.SmokeSeconds>0 || pose.Transferring || pose.Indoors ||
-                    pose.Pose is Duty.Carrying or Duty.Assisting or Duty.Working or Duty.SeekingShelter)
+                if (changed || interrupted || !hurry && (pose.Ducked || !prone && pose.Alert || pose.Pose==Duty.SeekingShelter))
                 {
                     Current=Habit.None;
                     moving=stopped=0;
                     wait=prone ? .16f+.91f*MotionPhase(person.Key) : Mathf.Max(wait,.68f+.31f*person.Bias);
                     return;
                 }
+                if (paceChanged)
+                {
+                    // Keep the distance already travelled for the halt gesture.
+                    Current=Habit.None;
+                    wait=hurry ? .24f+2.3f*MotionPhase(person.Key) : .68f+.31f*person.Bias;
+                }
                 if (dt<=0) return;
                 if (sequence==0)
                 {
-                    if (!prone) wait=style.Interval*(.16f+.72f*MotionPhase(person.Key));
+                    if (!prone && !hurry) wait=style.Interval*(.16f+.72f*MotionPhase(person.Key));
                     sequence=1;
                 }
 
@@ -145,8 +160,8 @@ namespace Siltline
                 // Draw only at a decision, never once per frame or per loop
                 // of the walk/idle clips. Keep the simulation RNG untouched.
                 uint bits=PersonalKit.MixKey(unchecked((uint)person.Key+sequence++*0x9e3779b9u));
-                Current=Choose(pose,style.Job,effort,(bits&255)/256f,halted);
-                if (!halted && Current==previous && Current!=Habit.Survey) Current=Habit.Survey;
+                Current=hurry ? Habit.CheckBack : Choose(pose,style.Job,effort,(bits&255)/256f,halted);
+                if (!hurry && !halted && Current==previous && Current!=Habit.Survey) Current=Habit.Survey;
                 previous=Current;
                 side=side!=0 && (bits&256)!=0 ? -side : (bits&512)==0 ? -1 : 1;
                 emphasis=.82f+((bits>>10)&63)*(.32f/63);
@@ -158,7 +173,12 @@ namespace Siltline
                 duration=Current==Habit.Signal ? 1.32f : seconds*(.87f+((bits>>16)&255)*(.29f/255)-.1f*style.Drive);
                 age=0;
                 wait=style.Interval*(.54f+(bits>>24)*(.88f/255))*(prone ? .47f : holding ? .68f : 1);
-                if (prone)
+                if (hurry)
+                {
+                    duration=.68f+.12f*person.Curiosity;
+                    wait=2.5f+(bits>>24)*(2.5f/255);
+                }
+                else if (prone)
                 {
                     // Sample focus once so a new alert can't redirect a look mid-turn.
                     focus=(relaxed ? 0 : .45f)+(bits&63)*(.55f/63);
@@ -184,7 +204,7 @@ namespace Siltline
                     return Vector3.zero;
                 }
                 float t=age/duration;
-                float weight=emphasis*(1-.74f*speed);
+                float weight=emphasis*(1-(Hurrying ? 1 : .74f)*speed);
                 float glance=weight*Stroke(t,0,.17f,.57f,1);
                 float follow=weight*Stroke(t,.09f,.34f,.6f,.98f);
                 switch (Current)
@@ -207,6 +227,12 @@ namespace Siltline
                         head.y+=side*style.Sweep*.49f*follow;
                         break;
                     case Habit.CheckBack:
+                        if (Hurrying)
+                        {
+                            head.y+=side*58*glance;
+                            head.x+=6*glance;
+                            return new Vector3(0,side*22,side*4)*follow;
+                        }
                         torso.y+=side*14*follow;
                         head.y+=side*(34+.45f*style.Sweep)*glance;
                         head.x-=(style.Job==Role.Medic ? 17 : 8)*glance+7*weight*Envelope(t-.27f,.14f,.43f);

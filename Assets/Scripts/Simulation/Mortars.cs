@@ -367,13 +367,13 @@ namespace Siltline
             // Without a picture, an AI crew can still observe the public surface.
             var surface=hull==null && !Map.CraterTileAt(at) ? landing : ShellLanding(at,out _,launch:true);
             var report=surface;
+            bool survey=hull==null && building==null && surface.y!=landing.y && landing.y==Map.CollisionFloor(at);
             foreach (var (side,picture) in pictures)
             {
                 // A blind mission still shows its burst. Its height must not
                 // disclose a hidden chassis or resurrect a roof lost in flight.
                 var point=landing;
-                if (hull==null && building==null && surface.y!=landing.y && landing.y==Map.CollisionFloor(at))
-                    point.y=Map.SurveyFloor(at,side);
+                if (survey) point.y=Map.SurveyFloor(at,side);
                 if (hull!=null && hull.Team.Side!=side && !Visible(hull,side,record:false) &&
                     !(round.Hellfire && round.Side==side && AirSees(Of(side),hull)))
                     point=surface;
@@ -422,11 +422,12 @@ namespace Siltline
         {
             var (aft,height,length,elevation)=BatteryMount(p.Team.Role);
             float angle=elevation*Mathf.Deg2Rad;
+            float cos=Mathf.Cos(angle), sin=Mathf.Sin(angle);
             // After spending a rocket the remaining count indexes the just-emptied rail.
             var rail=RailOffset(p.Team.Role,p.Ammo);
-            float reach=length*Mathf.Cos(angle)-rail.y*Mathf.Sin(angle);
+            float reach=length*cos-rail.y*sin;
             return (p.Position-p.Facing*aft+bearing*reach+Vector2.Perpendicular(bearing)*rail.x)
-                .World(map.Natural(p.Position)+.026f+height+length*Mathf.Sin(angle)+rail.y*Mathf.Cos(angle));
+                .World(map.Natural(p.Position)+.026f+height+length*sin+rail.y*cos);
         }
 
         void FindMission(Section s,ref bool reportsReady)
@@ -442,7 +443,7 @@ namespace Siltline
         {
             if (mission.Ordered) return true;
             float radius=WarningRadius(s.Role);
-            if (!Near(mission.Target,s.Side,radius) && !Near(aim,s.Side,radius) &&
+            if (!Near(mission.Target,s.Side,radius) && (aim.Equals(mission.Target) || !Near(aim,s.Side,radius)) &&
                 !Near(landing,s.Side,DangerClose)) return true;
             Radio(s,"Cancelled, friendlies nearby",false);
             s.Mission=null;
@@ -474,7 +475,8 @@ namespace Siltline
                 return;
             }
             var line=mission.Target-p.Position;
-            if (RangeError(s.Stats,line.magnitude) is string error)
+            float range=line.magnitude;
+            if (RangeError(s.Stats,range) is string error)
             {
                 Radio(s,error,false);
                 s.Mission=null;
@@ -518,12 +520,12 @@ namespace Siltline
                 float across=s.Role==Role.Branik ? (slot switch { 0=>-3,1=>1,2=>-1,_=>3 })*pattern.x/8 :
                     ((lane+.5f)/half-.5f)*pattern.x;
                 float along=(slot<half ? -1 : 1)*pattern.y/4;
-                float scatter=BatterySpread(1.5f,line.magnitude);
+                float scatter=BatterySpread(1.5f,range);
                 landing=aim+Vector2.Perpendicular(bearing)*(across+Gauss()*scatter)+bearing*(along+Gauss()*scatter);
             }
             else
             {
-                float spread=BatterySpread(mission.Adjusted>0 ? (s.Role==Role.Sokol ? 2.6f : 4) : 7,line.magnitude);
+                float spread=BatterySpread(mission.Adjusted>0 ? (s.Role==Role.Sokol ? 2.6f : 4) : 7,range);
                 landing=aim+bearing*(spread*Gauss())+Vector2.Perpendicular(bearing)*(.65f*spread*Gauss());
             }
             landing=Map.Size.Clamp(landing);
@@ -534,7 +536,7 @@ namespace Siltline
             foreach (var (side,picture) in pictures)
                 if (side==s.Side || Visible(p,side)) shown.Add(side);
             float angle=BatteryMount(s.Role).elevation*Mathf.Deg2Rad;
-            float seconds=Mathf.Max(6.2f,Mathf.Sqrt(2*line.magnitude*Mathf.Tan(angle)/Shell.Gravity));
+            float seconds=Mathf.Max(6.2f,Mathf.Sqrt(2*range*Mathf.Tan(angle)/Shell.Gravity));
             QueueShell(s,mission,BatteryMuzzle(p,Map,bearing),landing,Mathf.RoundToInt(seconds/Step),shown);
 
             // The chassis owns the firing cycle. Retargeting and resupply cannot reset it.
@@ -564,8 +566,9 @@ namespace Siltline
                 ++crew;
                 gunner??=p;
                 // Walking to the tube or an assigned ring post is not a march.
-                marching|=s.Garrison==null && p.Walking && p.Duty!=Duty.SeekingShelter &&
+                marching=s.Garrison==null && p.Walking && p.Duty!=Duty.SeekingShelter &&
                     (s.LaidAt<0 || (p.Destination-s.Baseplate).sqrMagnitude>StationRadiusSquared);
+                if (marching) break;
             }
             if (gunner==null) { s.Mission=null; s.LaidAt=-1; return; }
             if (marching || s.Garrison!=null && !InRing(s))
@@ -789,11 +792,12 @@ namespace Siltline
 
         bool Near(Vector2 at,int side,float radius)
         {
+            float radiusSquared=radius*radius;
             foreach (var team in Teams(side))
             {
                 if (team.Isolated || team.Safe) continue;
                 foreach (var p in team.People)
-                    if (p.Mobile && DistanceSquared(p.Position,at)<radius*radius) return true;
+                    if (p.Mobile && DistanceSquared(p.Position,at)<radiusSquared) return true;
             }
             return false;
         }
@@ -869,12 +873,16 @@ namespace Siltline
         {
             if (!reportsReady) IndexMortarReports(s.Side);
             point=default;
+            if (mortarReports.Count==0) return false;
+            float minimum=s.Stats.MinRange+5, maximum=s.Stats.MaxRange-20;
+            float threshold=Profile.Battery(s.Role) ? (s.Role==Role.Katyusha ? 2.5f : 1.5f) : 0;
+            float warning=WarningRadius(s.Role);
             float best=0;
             for (int i=0;i<mortarReports.Count;i++)
             {
                 var c=mortarReports[i];
                 float range=(c.position-s.Baseplate).magnitude;
-                if (range<s.Stats.MinRange+5 || range>s.Stats.MaxRange-20) continue;
+                if (range<minimum || range>maximum) continue;
                 float score=c.score;
                 // Even the oldest eligible report starts above zero. Add each neighbor in grid order.
                 if (score==0)
@@ -895,8 +903,7 @@ namespace Siltline
                     c.score=score;
                     mortarReports[i]=c;
                 }
-                if (score<=best || Profile.Battery(s.Role) && score<(s.Role==Role.Katyusha ? 2.5f : 1.5f) ||
-                    Near(c.position,s.Side,WarningRadius(s.Role))) continue;
+                if (score<=best || score<threshold || Near(c.position,s.Side,warning)) continue;
                 bool taken=false;
                 foreach (var team in Teams(s.Side))
                 {
@@ -919,13 +926,14 @@ namespace Siltline
         {
             var at=round.Landing.Ground();
             var area=Nearby(at,22);
+            bool warnSheltered=!react && Profile.Battery(round.Source);
             for (int y=area.yMin;y<area.yMax;y++)
             for (int x=area.xMin;x<area.xMax;x++)
             for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
             {
                 if (p.Team.Isolated || !p.Mobile) continue;
                 bool exposed=p.Team.Stats.Human && (!p.Inside || p.AtPost && p.Building.Model is "Outpost" or "MGNest");
-                if (!exposed && (react || !Profile.Battery(round.Source))) continue;
+                if (!exposed && !warnSheltered) continue;
                 float d=DistanceSquared(p.Position,at);
                 if (d>22*22) continue;
                 if (!react) Desk(p.Team.Side).Incoming(p.Team,Ticks);

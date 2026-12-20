@@ -11,6 +11,7 @@ namespace Siltline
     public sealed partial class Skirmish
     {
         internal const int PhonePrice=30, PhoneReach=150, PhoneAccess=5;
+        static readonly string beyondPhoneReach=$"Telephone line exceeds {PhoneReach} m";
 
         // A converted building keeps its address, including through an MG nest upgrade.
         internal readonly struct PhoneEnd
@@ -60,37 +61,39 @@ namespace Siltline
 
         internal static bool PhoneCrew(Group unit) => unit!=null && (unit.Stats.CanCapture || unit.Role==Role.Engineer);
 
-        PhoneEnd? PhoneAt(Force owner,Vector2 point,float margin)
+        (PhoneEnd? from,PhoneEnd? to) PhoneTerminals(Force owner,Vector2 origin,Vector2 target)
         {
-            float best=float.PositiveInfinity;
-            PhoneEnd? result=null;
+            float bestFrom=float.PositiveInfinity, bestTo=float.PositiveInfinity;
+            PhoneEnd? from=null,to=null;
             foreach (var site in owner.Sites)
                 if (site.Host==null) Consider(new PhoneEnd(site));
             foreach (var house in Map.Structures) Consider(new PhoneEnd(house));
-            return result;
+            return (from,to);
 
             void Consider(PhoneEnd end)
             {
-                if (!end.Near(point,margin) || !end.Live(owner.Side)) return;
-                float distance=DistanceSquared(end.At,point);
-                if (distance>=best) return;
-                best=distance;
-                result=end;
+                if (!end.Live(owner.Side)) return;
+                float a=DistanceSquared(end.At,origin), b=DistanceSquared(end.At,target);
+                if (a<bestFrom && end.Near(origin)) { bestFrom=a; from=end; }
+                if (b<bestTo && end.Near(target,2)) { bestTo=b; to=end; }
             }
         }
 
         internal string PhoneOrder(Group unit,Vector2 at,bool apply)
         {
-            if (!PhoneCrew(unit) || !Orderable(unit) || unit.Busy || unit.Pending || unit.Boarding!=null ||
-                !CanSupportWork(Team(unit)) || CurrentWork(unit)!=null) return "Select available infantry or engineers";
-            var owner=Of(unit.Side);
-            if (PhoneAt(owner,Team(unit).Position,PhoneAccess) is not PhoneEnd from)
+            const string unavailable="Select available infantry or engineers";
+            if (!PhoneCrew(unit) || !Orderable(unit) || unit.Busy || unit.Pending || unit.Boarding!=null) return unavailable;
+            var crew=Team(unit);
+            if (!CanSupportWork(crew) || crew.Work!=null) return unavailable;
+            var owner=crew.Company;
+            var (start,end)=PhoneTerminals(owner,crew.Position,at);
+            if (start is not PhoneEnd from)
                 return "Move beside a base, relay, outpost or held fortification";
             if (!Map.Size.Inside(at)) return "Outside district";
-            if (PhoneAt(owner,at,2) is not PhoneEnd to)
+            if (end is not PhoneEnd to)
                 return "Choose a friendly base, relay, outpost or held fortification";
             if (from.At==to.At) return "Choose another position";
-            if (DistanceSquared(from.At,to.At)>PhoneReach*PhoneReach) return $"Telephone line exceeds {PhoneReach} m";
+            if (DistanceSquared(from.At,to.At)>PhoneReach*PhoneReach) return beyondPhoneReach;
             foreach (var line in owner.Phones)
                 if (line.A.At==from.At && line.B.At==to.At || line.A.At==to.At && line.B.At==from.At)
                     return "Telephone already connected";
@@ -106,6 +109,7 @@ namespace Siltline
 
         internal bool Wired(int side,Vector2 at)
         {
+            // A shell or capture can disable a terminal before the next switchboard pass.
             foreach (var line in Of(side).Phones)
                 if ((line.A.Near(at) || line.B.Near(at)) && line.Live(side)) return true;
             return false;
@@ -116,15 +120,16 @@ namespace Siltline
 
         void CheckPhones(Vector3 impact,BlastCharge charge)
         {
+            var at=impact.Ground();
+            float reach=charge==null ? 0 : charge.Core*charge.Core;
             foreach (var owner in sides)
             for (int i=owner.Phones.Count-1;i>=0;i--)
             {
                 var line=owner.Phones[i];
                 if (charge!=null)
                 {
-                    var point=Battlefield.NearestOnLine(impact.Ground(),line.Start,line.End);
-                    float reach=charge.Core*charge.Core;
-                    if (DistanceSquared(point,impact.Ground())>reach ||
+                    var point=Battlefield.NearestOnLine(at,line.Start,line.End);
+                    if (DistanceSquared(point,at)>reach ||
                         (point.World(Map.CollisionFloor(point))-impact).sqrMagnitude>reach) continue;
                 }
                 else if (line.Live(owner.Side)) continue;

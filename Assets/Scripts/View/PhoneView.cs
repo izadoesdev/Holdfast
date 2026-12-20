@@ -37,6 +37,7 @@ namespace Siltline
 
         void DrawPhone()
         {
+            if (game.Own.Phones.Count==0 && phoneWires.Count==0) return;
             var map=game.Map;
             int i=0;
             foreach (var line in game.Own.Phones)
@@ -44,10 +45,10 @@ namespace Siltline
                 if (!line.Live(game.Viewer)) continue;
                 if (i==phoneWires.Count) phoneWires.Add(default);
                 var (old,mesh,body,cuts)=phoneWires[i];
+                if (line==old && cuts==map.Cuts.Count) { ++i; continue; }
                 var a=line.Start;
                 var b=line.End;
-                if (line!=old || cuts!=map.Cuts.Count &&
-                    !FieldMarks.RingGroundUnchanged(map,cuts,(a+b)*.5f,Vector2.Distance(a,b)*.5f,1))
+                if (line!=old || !FieldMarks.RingGroundUnchanged(map,cuts,(a+b)*.5f,Vector2.Distance(a,b)*.5f,1))
                 {
                     mesh=kit.Telephone(map,a,b,mesh);
                     if (!body)

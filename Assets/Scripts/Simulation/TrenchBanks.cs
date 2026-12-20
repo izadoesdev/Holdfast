@@ -12,6 +12,10 @@ namespace Siltline
         internal const float CutReach=3.25f;
         internal const int ChunkCuts=10;
 
+        internal static float BankReach(float length,Vector2 start,Vector2 end) =>
+            length*.5f+(LipHalf+Spill)*Mathf.Max(start.magnitude,end.magnitude)+CrestOuter;
+        internal static float RingReach(float length) => CutReach+LipHalf+length;
+
         internal class Line
         {
             readonly List<(Vector2 at,(Vector2 floor,Vector2 bank) joint)> points=new();
@@ -89,7 +93,8 @@ namespace Siltline
             internal int Index;
             internal Vector2 A => Run[Index];
             internal Vector2 B => Run[Index+1];
-            internal Vector2 Mid => (A+B)*.5f;
+            // Appending changes the mitre, never the two surveyed endpoints.
+            internal Vector2 Mid;
             internal float Reach;
             internal readonly List<Sack> Bags=new();
             internal bool Pending;
@@ -150,14 +155,15 @@ namespace Siltline
         void Connect(TrenchHub hub,Cut cut)
         {
             if (hub.Plan.Type==Works.Outpost || !hub.HasLanding) return;
-            float reach=hub.Plan.Radius+4;
-            if ((hub.Center-cut.A).sqrMagnitude>reach*reach) return;
+            float reach=hub.LandingReach;
+            var a=cut.A;
+            if ((hub.Center-a).sqrMagnitude>reach*reach) return;
+            var b=cut.B;
             for (int i=0;i<hub.Faces;i++)
             {
-                var p=hub.Port(i);
-                if (Battlefield.DistanceToLine(p,cut.A,cut.B)>JoinRadius || !landings.Add((p,hub.Sill(i)))) continue;
+                if (!hub.ClaimLanding(i,a,b,landings,out var p,out var sill)) continue;
                 if (!cut.Run.Openings.Contains(p)) cut.Run.Openings.Add(p);
-                steps.Add((p,hub.Sill(i),StepWidth));
+                steps.Add((p,sill,StepWidth));
             }
         }
 
@@ -166,9 +172,11 @@ namespace Siltline
             if (hub.Plan.Type==Works.Outpost) return;
             if (!hub.HasLanding) { Flush(); return; }
             int before=steps.Count;
-            var pad=Vector2.one*(hub.Plan.Radius+4);
+            var pad=Vector2.one*hub.LandingReach;
+            var low=hub.Center-pad;
+            var high=hub.Center+pad;
             foreach (var batch in Batches)
-                if (batch.Near(hub.Center-pad,hub.Center+pad))
+                if (batch.Near(low,high))
                     foreach (var cut in batch.Cuts) Connect(hub,cut);
             RefreshSteps(before);
             Flush();
@@ -207,7 +215,7 @@ namespace Siltline
                 }
             var low=Vector2.Min(a,b);
             var high=Vector2.Max(a,b);
-            var added=new Cut { Run=run,Index=index,Reach=(b-a).magnitude*.5f+JoinRadius };
+            var added=new Cut { Run=run,Index=index,Mid=(a+b)*.5f,Reach=(b-a).magnitude*.5f+JoinRadius };
             if (Batches.Count==0 || Batches[^1].Cuts.Count==ChunkCuts || Batches[^1].Cuts[^1].Run!=run)
                 Batches.Add(new Batch { Low=low,High=high });
             Batches[^1].Cuts.Add(added);
@@ -265,6 +273,7 @@ namespace Siltline
             int i=cut.Index;
             var a=cut.A;
             var b=cut.B;
+            Debug.Assert(cut.Mid.Equals((a+b)*.5f));
             float length=(b-a).magnitude;
             var dir=(b-a)/length;
             var left=Vector2.Perpendicular(dir);
@@ -273,14 +282,20 @@ namespace Siltline
             if (start==default) start=left;
             if (end==default) end=left;
             run.Mid=cut.Mid;
-            run.Reach=length*.5f+(LipHalf+Spill)*Mathf.Max(start.magnitude,end.magnitude)+CrestOuter;
+            run.Reach=BankReach(length,start,end);
             var pad=Vector2.one*run.Reach;
+            var low=run.Mid-pad;
+            var high=run.Mid+pad;
             nearby.Clear();
             foreach (var batch in Batches)
-                if (batch.Near(run.Mid-pad,run.Mid+pad))
+                if (batch.Near(low,high))
                     foreach (var other in batch.Cuts)
-                        if (other!=cut && Battlefield.DistanceToLine(run.Mid,other.A,other.B)<=run.Reach)
-                            nearby.Add((other.A,other.B,CrestOuter));
+                    {
+                        if (other==cut) continue;
+                        var from=other.A;
+                        var to=other.B;
+                        if (Battlefield.DistanceToLine(run.Mid,from,to)<=run.Reach) nearby.Add((from,to,CrestOuter));
+                    }
             foreach (var step in steps)
                 if (Battlefield.DistanceToLine(run.Mid,step.a,step.b)<=run.Reach) nearby.Add(step);
 
@@ -309,7 +324,7 @@ namespace Siltline
                     Parapet(next,crest,run,dir,left*side,span*(to-from),side==run.Front,i,side);
                 }
             }
-            cut.Reach=run.Ring ? Mathf.Max(run.Reach,CutReach+LipHalf+length) : run.Reach;
+            cut.Reach=run.Ring ? Mathf.Max(run.Reach,RingReach(length)) : run.Reach;
             map.SetBank(cut,next);
         }
 
@@ -373,13 +388,14 @@ namespace Siltline
         {
             exposed.Clear();
             ribs.Clear();
+            bool rounded=a==b;
             int count=Mathf.Max(1,Mathf.RoundToInt(span/.32f)), first=-1;
             for (int i=0;i<=count;i++)
             {
                 float t=(float)i/count;
                 var at=i==count ? b : Vector2.Lerp(a,b,t);
                 var edge=i==count ? end : Vector2.Lerp(start,end,t);
-                if (a==b && i!=0 && i!=count) edge.Normalize();
+                if (rounded && i!=0 && i!=count) edge.Normalize();
                 ribs.Add((at,edge));
                 bool clear=Uncut(at+edge*LipHalf,nearby,rims);
                 if (clear)
@@ -437,6 +453,8 @@ namespace Siltline
             }
 
             int count = front ? Mathf.RoundToInt(length/.52f) : 1;
+            float offset=half/length;
+            var across=outward.World(0);
             // Break the line into low and built-up stretches. Keep the upper
             // course supported by both bags below it, including at open ends.
             bool stacked = front && Roll(run.Seed,i,740) > .38f;
@@ -444,16 +462,17 @@ namespace Siltline
             for (int k = 0; k < count; ++k)
             {
                 float gap = Roll(run.Seed,i*5+side,700+k);
+                if (gap < (front ? .07f : .55f)) { previous=null; continue; }
                 float t = front ? (k+.5f)/count : Roll(run.Seed,i,710+side);
-                var spot = OnBank(t)+outward.World(0)*((Roll(run.Seed,i,720+k)-.5f)*.1f);
-                if (gap < (front ? .07f : .55f) || run.Open(spot.Ground(),1.4f))
+                var spot = OnBank(t)+across*((Roll(run.Seed,i,720+k)-.5f)*.1f);
+                if (run.Open(spot.Ground(),1.4f))
                 {
                     previous = null;
                     continue;
                 }
                 int piece = (int)Hash(spot.Ground());
                 float yaw = (Roll(run.Seed,i,730+k)-.5f)*.35f;
-                float tilt = (OnBank(t+half/length).y-OnBank(t-half/length).y)*.5f;
+                float tilt = (OnBank(t+offset).y-OnBank(t-offset).y)*.5f;
                 result.Add(new Sack(spot+Vector3.up*.06f,Rotate(dir,yaw),half,tilt,.065f,.15f,piece));
                 if (stacked && previous is Vector3 before)
                 {

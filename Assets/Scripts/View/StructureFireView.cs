@@ -9,19 +9,20 @@ namespace Siltline
             foreach (var b in map.Structures)
             {
                 if (b.Fire is not StructureFire fire) continue;
+                float fuel=Mathf.SmoothStep(0,1,fire.Fuel*Skirmish.Step/6);
                 bool heard=false;
                 foreach (var (post,start) in fire.Vents)
                 {
                     float age=(tick-start)*Skirmish.Step;
+                    if (age<=0) continue;
                     var outward=b.Facing(post).World(0);
                     var mouth=StructureFire.Mouth(b,post)+outward*.24f;
-                    if (age<=0 || !smokeView.Contains(mouth+Vector3.up*4,10)) continue;
+                    if (!smokeView.Contains(mouth+Vector3.up*4,10)) continue;
                     // The column may clear the roof while the opening itself
                     // stays hidden. Never light or sound an unwitnessed source.
                     bool seen=field.ShowsBlast(mouth);
                     if (!seen && (age<2 || !field.ShowsBlast(mouth+Vector3.up*5))) continue;
                     float seed=Variation(b.Id*.137f,post);
-                    float fuel=Mathf.SmoothStep(0,1,fire.Fuel*Skirmish.Step/6);
                     var across=Vector3.Cross(Vector3.up,outward);
                     float gust=Landscape.Gust(tick*Skirmish.Step,mouth.x,mouth.z);
                     var wind=Wind*(.8f+.45f*gust);
@@ -40,6 +41,7 @@ namespace Siltline
                     // The first hot parcels reach the next storey before the
                     // slower, cooler smoke starts drifting across the street.
                     const float life=4;
+                    float wallHeight=b.WallHeight;
                     int count=Particles+2;
                     float clock=age*count/life;
                     int newest=Mathf.FloorToInt(clock);
@@ -52,7 +54,7 @@ namespace Siltline
                         float y=t*(12.5f+1.8f*n-3*t);
                         if (!seen && y<5) continue;
                         float curl=Mathf.Sin(6*n+t*8);
-                        var drift=Vector3.Lerp(draft,wind,Mathf.Clamp01(mouth.y+y-b.Foundation-b.WallHeight));
+                        var drift=Vector3.Lerp(draft,wind,mouth.y+y-b.Foundation-wallHeight);
                         var at=mouth+Vector3.up*y+outward*Mathf.Min(1.12f,y*.95f)+
                             drift*(t*t*life)+across*(curl*t*(1.1f+.71f*t));
                         float radius=.54f+t*(2.4f+1.05f*n);
@@ -88,7 +90,7 @@ namespace Siltline
             // Hot gases jet out under the lintel, then turn upward along
             // the facade. The glowing room stays fixed behind that bend.
             float reach=heat*(1+.16f*Mathf.Sin(age*4+seed*9));
-            int detail=Detail(camera.orthographicSize);
+            int detail=Detail(smokeView.Height);
             int streams=2+detail/3;
             for (int j=0;j<streams;j++)
             {

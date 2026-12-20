@@ -6,17 +6,15 @@ namespace Siltline
     {
         void DrawSmokeThrows(Camera camera,Skirmish game,float tick,Vector3 right,Vector3 up,float pixel,FieldView field)
         {
+            float size=Mathf.Clamp(pixel*32,1,6);
             foreach (var (_,round) in game.SmokeThrows)
             {
                 if (game.Ticks<round.Release || !GrenadePoint(round,tick,out var point) || !InView(camera,point)) continue;
                 bool tracked=field.RevealEnemies || !field.AirFeed && round.Side==game.Viewer;
-                if (!tracked && (field.AirFeed ? !game.AirSeesPoint(point) : !game.SeenBlast(point,game.Viewer))) continue;
+                if (!tracked && !field.ShowsBlast(point)) continue;
 
                 // A white band distinguishes smoke from the gold frag marker at command zoom.
-                float size=Mathf.Clamp(pixel*32,1,6);
-                float spin=Mathf.Min(tick-round.Tick,Grenade.Flight)*.63f;
-                var u=(right*Mathf.Cos(spin)+up*Mathf.Sin(spin))*(.048f*size);
-                var v=(up*Mathf.Cos(spin)-right*Mathf.Sin(spin))*(.095f*size);
+                var (u,v)=GrenadeAxes(tick-round.Tick,right,up,.048f*size,.095f*size);
                 var band=new Color(.91f,.96f,1);
                 if (tracked && tick<round.Tick+Grenade.Flight)
                 {

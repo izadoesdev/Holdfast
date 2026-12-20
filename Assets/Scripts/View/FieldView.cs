@@ -204,7 +204,8 @@ namespace Siltline
             MeshFilter rubbleFilter;
             public MeshFilter RubbleFilter => rubbleFilter??=Rubble.GetComponent<MeshFilter>();
             public Bounds RoomBounds;
-            public int LightVersion=-1;
+            public WindowSky Sky;
+            public int LightVersion=-1, LightSurvey;
             public CutFloor LowerFloor, UpperFloor;
             public readonly List<(Renderer part, Material paint)> Storey = new List<(Renderer,Material)>();
             public Material Paint;
@@ -1393,7 +1394,8 @@ namespace Siltline
         // Roofs fade for the buildings the player is looking into.
         void Buildings(Camera camera,float dt,HashSet<int> open,bool survey,bool near)
         {
-            RoomDaylight(camera);
+            const int Cleared=int.MinValue;
+            bool daylightReady=false;
             long t = Timings.Now;
             while (buildings.Count < game.Structures.Count) buildings.Add(Raise(game.Structures[buildings.Count]));
             Timings.Lap(Timings.Part.Raising,t);
@@ -1403,6 +1405,8 @@ namespace Siltline
                 var s = b.Data;
                 if (s.Cleared)
                 {
+                    if (b.Shown==Cleared) continue;
+                    b.Shown=Cleared;
                     if (b.LitWindows) { b.LitWindows=false; lampsChanged=true; }
                     if (b.Body.gameObject.activeSelf) b.Body.gameObject.SetActive(false);
                     if (b.Ruin && b.Ruin.gameObject.activeSelf) b.Ruin.gameObject.SetActive(false);
@@ -1430,8 +1434,8 @@ namespace Siltline
                 b.Settle(near,kit,game.Map);
                 b.Fractures(this);
                 int state = s.Collapsed ? 99 : s.Stage*10 + s.Fortification;
-                bool changed=state!=b.Shown || near!=b.Near;
-                if (state != b.Shown)
+                bool changed=state!=b.Shown;
+                if (changed)
                 {
                     // Only a change in intact, unfortified glass changes the light
                     // map. The other fracture stages and camera cuts do not.
@@ -1467,7 +1471,6 @@ namespace Siltline
                 b.Upstairs=b.Downstairs=b.OnRoof=0;
                 if (changed || b.Inspecting!=inspecting || b.Open!=(lifted ? 1 : 0) || b.Cut!=goal)
                 {
-                    b.Near=near;
                     var roof=b.StandingRoof;
                     b.Open = Mathf.MoveTowards(b.Open,lifted ? 1 : 0,dt*5.5f);
                     b.Cut = Mathf.MoveTowards(b.Cut,goal,dt*5.5f);
@@ -1477,8 +1480,19 @@ namespace Siltline
                     Toggle(b.RoofDamaged,b.RoofDamaged == roof && b.Open < .98f);
                     if (roof) FadePart(roof,b.Paint,b.Open,s.Tower ? apartments[s.Id%apartments.Length] : null);
                 }
+                else if (near!=b.Near && !s.Collapsed && b.Open<=.01f)
+                {
+                    // A closed roof and its exterior don't change at the detail boundary.
+                    if (near && b.LightVersion<0) Storeys(b,true);
+                    else Interior(b,near,true);
+                }
+                b.Near=near;
                 b.Falling?.Draw(b,game.Ticks+tickFraction);
-                if (s.CanAdapt && !s.Collapsed && (near || b.Open>.01f)) LightRooms(b,camera);
+                if (s.CanAdapt && !s.Collapsed && (near || b.Open>.01f))
+                {
+                    if (!daylightReady) { RoomDaylight(camera); daylightReady=true; }
+                    LightRooms(b,camera);
+                }
             }
         }
 
@@ -1498,6 +1512,14 @@ namespace Siltline
             else if (tint!=null || part.HasPropertyBlock()) part.SetPropertyBlock(tint);
         }
 
+        static void Interior(Building b,bool inside,bool upper)
+        {
+            Toggle(b.Rooms,inside);
+            if (b.Storey.Count==0) return;
+            Toggle(b.Loft,upper && inside);
+            Toggle(b.RoofStairs,upper && inside);
+        }
+
         // The upper storey of a farmhouse or mill: shown with the roof lifted, cut away
         // (faded, then switched off) while the player looks at the ground floor: the
         // hovered window is downstairs, or, with nothing hovered, most of the garrison is.
@@ -1507,7 +1529,7 @@ namespace Siltline
             var s = b.Data;
             bool broken = s.Damaged && !s.Collapsed;
             bool upper = !s.Collapsed && b.Cut < .98f, inside = !s.Collapsed && (b.Open > .01f || near);
-            Toggle(b.Rooms,inside);
+            Interior(b,inside,upper);
             // Refresh the probes after the damage tint and any floor fade.
             b.LightVersion=-1;
             b.LowerFloor.Restore();
@@ -1532,8 +1554,6 @@ namespace Siltline
             Toggle(b.UpperSandbags,upper && !b.Inspecting && s.Fortification >= 1);
             Toggle(b.UpperBunker,upper && !b.Inspecting && s.Fortification >= 2);
             Toggle(b.UpperGlass,upper && !b.Inspecting && !broken && s.Fortification == 0);
-            Toggle(b.Loft,upper && inside);
-            Toggle(b.RoofStairs,upper && inside);
             foreach (var (part,paint) in b.Storey)
             {
                 if (!part.enabled || !split && !b.Faded && part!=b.Loft && part!=b.RoofStairs && part!=b.UpperDamaged) continue;
@@ -1594,23 +1614,29 @@ namespace Siltline
         {
             readonly Matrix4x4 eye;
             readonly float width,height;
+            readonly Vector3 infantry;
 
             public FigureFrame(Camera camera)
             {
                 eye=camera.worldToCameraMatrix;
                 height=camera.orthographicSize;
                 width=height*camera.aspect;
+                infantry=Limits(width,height,1.8f);
             }
+
+            // Heads, prone legs and booms can remain visible after the root leaves the close view.
+            static Vector3 Limits(float width,float height,float extent) => new(
+                width+Mathf.Max(.32f*width,extent),
+                -height-Mathf.Max(.8f*height,extent),
+                height+Mathf.Max(.5f*height,extent));
 
             public bool Contains(Vector3 at,Role role)
             {
                 var p=eye.MultiplyPoint3x4(at);
-                // Heads, prone legs and booms can remain visible after the root leaves the close view.
-                float extent=Profile.Roster[(int)role].Human ? 1.8f :
+                var limits=Profile.Roster[(int)role].Human ? infantry : Limits(width,height,
                     role==Role.Katyusha ? 8.6f : role==Role.Sokol ? 8 :
-                    role is Role.Mole or Role.Branik ? 7.4f : 5.5f;
-                return Mathf.Abs(p.x)<width+Mathf.Max(.32f*width,extent) &&
-                    p.y>-height-Mathf.Max(.8f*height,extent) && p.y<height+Mathf.Max(.5f*height,extent);
+                    role is Role.Mole or Role.Branik ? 7.4f : 5.5f);
+                return Mathf.Abs(p.x)<limits.x && p.y>limits.y && p.y<limits.z;
             }
         }
 
@@ -1681,7 +1707,9 @@ namespace Siltline
                     foreach (var member in team) Show(member,false);
                     continue;
                 }
-                bool overview=g.Stats.Human && levels.Overview(g.Id);
+                bool human=g.Stats.Human;
+                bool overview=human && levels.Overview(g.Id);
+                var reports=g.Reports;
                 for (int i=0; i<team.Length; ++i)
                 {
                     var f = team[i];
@@ -1694,9 +1722,9 @@ namespace Siltline
                         continue;
                     }
                     // A vacancy stays empty until the recruit's first report.
-                    ref readonly var report=ref g.Reports[i];
+                    ref readonly var report=ref reports[i];
                     if (pose.Recovered || report.Recovered) { Show(f,false); continue; }
-                    if (g.Stats.Human && f.Person.Key!=report.Key) Outfit(f,report.Key,pose.Kit);
+                    if (human && f.Person.Key!=report.Key) Outfit(f,report.Key,pose.Kit);
                     f.Wear.Observe(game.Map,report.Key,f.ModelRole,pose,game.Ticks,wearPass,f.Vehicle?.Track ?? 0,wearWeather);
                     Count(pose);
                     Vector3 coordinate=Sample(f,pose);
@@ -1719,7 +1747,7 @@ namespace Siltline
                         BindMember(f,g,i,1);
                         prepared=true;
                     }
-                    if (g.Stats.Human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
+                    if (human && (pose.InjuryTick>=0 || f.Wound.Active)) ObserveWound(f,pose,draw);
                     if (!draw)
                     {
                         if (inFrame)
@@ -1837,10 +1865,11 @@ namespace Siltline
         Vector3 Sample(Figure f,Vector2 point)
         {
             var map=game.Map;
-            if (f.SampleCuts!=map.GroundVersion || !f.SamplePoint.Equals(point))
+            int revision=map.GroundVersion;
+            if (f.SampleCuts!=revision || !f.SamplePoint.Equals(point))
             {
                 f.SamplePoint=point;
-                f.SampleCuts=map.GroundVersion;
+                f.SampleCuts=revision;
                 f.SampleWeight=map.CutWeight(point);
                 f.SampleNatural=map.Natural(point);
                 f.SampleHeight=map.GroundHeight(point,f.SampleWeight,f.SampleNatural);
@@ -2883,6 +2912,7 @@ namespace Siltline
             // the first overview's model setup across frames. Anyone actually
             // in view always gets their rig immediately.
             bool prepared=false;
+            int frameNumber=Time.frameCount;
             foreach (var enemy in visible)
             {
                 bool human=enemy.Stats.Human;
@@ -2949,7 +2979,7 @@ namespace Siltline
                 // A held contact keeps its last recoil only until sight returns.
                 if (f.Missing>0) f.Pulse=0;
                 f.Missing=0;
-                f.SeenAt=Time.frameCount;
+                f.SeenAt=frameNumber;
                 f.SeenPass=wearPass;
                 Animate(f,enemy.Motion,coordinate.y,phase,dt,false,enemy.Key);
             }
@@ -4994,6 +5024,7 @@ namespace Siltline
             {
                 b.Inspect(false);
                 b.Clear();
+                b.Sky=null;
                 if (b.Station!=null) Object.Destroy(b.Station.Mesh);
                 if (b.LowerPanes) Object.Destroy(b.LowerPanes);
                 if (b.UpperPanes) Object.Destroy(b.UpperPanes);

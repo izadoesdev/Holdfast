@@ -59,7 +59,7 @@ namespace Siltline
             checkPassage=new bool[Blocks];
             bridgeBlocks=new bool[Blocks];
             narrow=new ulong[Blocks];
-            narrowRevision=new int[Blocks];
+            narrowReady=new bool[Blocks];
             walls=new List<(Vector2,Vector2)>[Blocks];
             layers=new[] { new Pieces(this,GridMask(Travel.Foot)), new Pieces(this,(int)Travel.Wheel) };
         }
@@ -128,13 +128,13 @@ namespace Siltline
         // Wheel centres already have wall clearance baked in. Fewer than four
         // metres between centres leaves no space for two passing vehicles.
         readonly ulong[] narrow;
-        readonly int[] narrowRevision;
+        readonly bool[] narrowReady;
+        const int PinchReach=5;
         internal bool SingleTrack(Vector2 p)
         {
             if (!Size.Inside(p)) return false;
             int px=(int)p.x, py=(int)p.y, block=BlockOf(px,py);
-            int stamp=RevisionOf(Travel.Wheel)+1;
-            if (narrowRevision[block]!=stamp)
+            if (!narrowReady[block])
             {
                 int x0=px/Side*Side, y0=py/Side*Side;
                 ulong mask=0;
@@ -154,7 +154,7 @@ namespace Siltline
                     mask|=1UL<<(y*Side+x);
                 }
                 narrow[block]=mask;
-                narrowRevision[block]=stamp;
+                narrowReady[block]=true;
             }
             return (narrow[block] & (1UL<<(py%Side*Side+px%Side)))!=0;
         }
@@ -163,9 +163,9 @@ namespace Siltline
         {
             int width=1;
             for (int i=1;i<=coordinate && (blocked[cell-i*stride]&(int)Travel.Wheel)==0;i++)
-                if (++width>5) return width;
+                if (++width>PinchReach) return width;
             for (int i=1;i<length-coordinate && (blocked[cell+i*stride]&(int)Travel.Wheel)==0;i++)
-                if (++width>5) return width;
+                if (++width>PinchReach) return width;
             return width;
         }
 
@@ -544,6 +544,11 @@ namespace Siltline
                 crossings.TryGetValue(y*Width+x,out var span) ? span : null;
         }
 
+        BridgeSpan RuinedDeck(Vector2 at) =>
+            Crossing(at) is { Ruined:true } span && span.Contains(at,span.HalfWidth) ? span : null;
+
+        internal bool NeedsBank(Vector2 at) => RuinedDeck(at)!=null && !Free(at,Travel.Wheel);
+
         public void Block(Vector2 at, float radius, Travel modes,bool remove=false) => Mark(at,radius,modes,0,remove);
 
         internal void Scenery(Vector2 at,float radius,Travel mode,bool remove) =>
@@ -609,7 +614,16 @@ namespace Siltline
             }
             if (changed) ++Revision;
             if (foot) ++modeRevision[0];
-            if (wheel) ++modeRevision[1];
+            if (wheel)
+            {
+                ++modeRevision[1];
+                // SpanWidth can read five cells past a block edge. A deck change
+                // should leave every more distant driver's lane samples warm.
+                int left=Math.Max(0,x0-PinchReach)/Side, right=Math.Min(Width-1,x1+PinchReach)/Side;
+                int top=Math.Min(Height-1,y1+PinchReach)/Side;
+                for (int j=Math.Max(0,y0-PinchReach)/Side;j<=top;j++)
+                for (int i=left;i<=right;i++) narrowReady[j*Across+i]=false;
+            }
         }
 
         // In a narrow gate the closest centre can be on the wrong side.
@@ -754,17 +768,18 @@ namespace Siltline
         // Only displacement sees live traffic. A ground click must not disclose a hidden driver.
         internal bool Recover(Vector2 at,Travel mode,out Vector2 result,RoadUser driver,Vector2 facing,int radius=12)
         {
-            if (Crossing(at) is { Ruined:true } span && span.Contains(at,span.HalfWidth))
+            if (RuinedDeck(at) is { } span)
             {
                 float along=span.Along(at);
                 var outward=span.Axis*Mathf.Sign(along);
-                float inset=mode==Travel.Wheel ? WreckSize(driver.Chassis).x+.2f : .75f;
+                var side=Vector2.Perpendicular(outward);
+                float inset=mode==Travel.Wheel ? driver.HalfLength+.2f : .75f;
                 var bank=at+outward*(BridgeSpan.HalfLength+inset-Mathf.Abs(along));
                 // Keep the entire chassis on its own bank, trying either shoulder if occupied.
                 for (int back=0;back<=8;back+=2)
                 for (int i=0;i<=8;i++)
                 {
-                    result=bank+outward*back+Vector2.Perpendicular(outward)*(2*Production.Spread(i));
+                    result=bank+outward*back+side*(2*Production.Spread(i));
                     if (!Free(result,mode) || mode==Travel.Wheel && !Clear(result)) continue;
                     return true;
                 }
@@ -1058,7 +1073,7 @@ namespace Siltline
 
         internal bool WreckClear(RoadUser driver,Vector2 at,Vector2 facing)
         {
-            if (Landings.Count!=0 && HitsLanding(at,facing,WreckSize(driver.Chassis))) return false;
+            if (Landings.Count!=0 && HitsLanding(at,facing,driver.Half)) return false;
             foreach (var cab in Deliveries)
                 if (Overlap(driver.Chassis,at,facing,Role.Hauler,cab.Position,cab.Direction)) return false;
             foreach (var wreck in Wrecks)
@@ -1074,9 +1089,10 @@ namespace Siltline
         internal bool WreckStep(RoadUser driver,Vector2 from,Vector2 facing,Vector2 to,Vector2 heading,out bool delivery)
         {
             delivery=false;
-            if (driver==null) return true;
-            if (Landings.Count!=0 && (HitsLanding(to,heading,WreckSize(driver.Chassis)) ||
-                HitsLanding((from+to)*.5f,(facing+heading).normalized,WreckSize(driver.Chassis))))
+            if (driver==null || Landings.Count==0 && Deliveries.Count==0 && Streets.Count==0 && Wrecks.Count==0) return true;
+            var half=driver.Half;
+            if (Landings.Count!=0 && (HitsLanding(to,heading,half) ||
+                HitsLanding((from+to)*.5f,(facing+heading).normalized,half)))
             {
                 driver.Behind=null;
                 return false;
@@ -1084,7 +1100,6 @@ namespace Siltline
             foreach (var cab in Deliveries)
             {
                 if ((cab.Position-to).sqrMagnitude>100) continue;
-                var half=WreckSize(driver.Chassis);
                 var truck=WreckSize(Role.Hauler);
                 float start=Gap(half,facing,truck,cab.Direction,from-cab.Position);
                 float end=Gap(half,heading,truck,cab.Direction,to-cab.Position);
@@ -1100,33 +1115,32 @@ namespace Siltline
             foreach (var owner in Streets)
             {
                 if (owner==driver) continue;
-                var half=WreckSize(driver.Chassis);
                 if (owner.StreetBlocks(to,heading,half) && !owner.StreetBlocks(from,facing,half))
                 {
                     // A crossing driver can be the very reason the owner
                     // stopped. Let that driver clear the exit, keeping the
                     // hull and the reservation against oncoming traffic.
                     if (owner.Parked && owner.Behind==driver && Vector2.Dot(owner.Forward,driver.Forward)>-.5f &&
-                        Gap(half,heading,WreckSize(owner.Chassis),owner.Facing,to-owner.At)>.08f) continue;
+                        Gap(half,heading,owner.Half,owner.Facing,to-owner.At)>.08f) continue;
                     driver.Behind=owner;
                     return false;
                 }
             }
             foreach (var wreck in Wrecks)
             {
-                if (driver==wreck || (to-wreck.At).sqrMagnitude>100) continue;
-                var a=WreckSize(driver.Chassis);
-                var b=WreckSize(wreck.Chassis);
-                float start=Gap(a,facing,b,wreck.Facing,from-wreck.At);
-                float finish=Gap(a,heading,b,wreck.Facing,to-wreck.At);
+                var offset=to-wreck.At;
+                if (driver==wreck || offset.sqrMagnitude>HullRange*HullRange) continue;
+                var prior=from-wreck.At;
+                float start=Gap(half,facing,wreck.Half,wreck.Facing,prior);
+                float finish=Gap(half,heading,wreck.Half,wreck.Facing,offset);
                 // A straight slide past a long flank can leave the closest
                 // gap unchanged even after hull correction separates the two.
                 // Allow coordinate roundoff, but never slide back into contact.
                 if (start<=.08f && (finish>start ||
                     (start<0 && finish==start || (heading-facing).sqrMagnitude<1e-8f &&
                         finish>=start-.0002f && (start<0 || finish>0)) &&
-                    (to-wreck.At).sqrMagnitude>(from-wreck.At).sqrMagnitude)) continue;
-                if (finish>.08f && Gap(a,(facing+heading).normalized,b,wreck.Facing,
+                    offset.sqrMagnitude>prior.sqrMagnitude)) continue;
+                if (finish>.08f && Gap(half,(facing+heading).normalized,wreck.Half,wreck.Facing,
                     (from+to)*.5f-wreck.At)>.04f) continue;
                 driver.Behind=wreck;
                 return false;
@@ -1247,12 +1261,12 @@ namespace Siltline
                 // In a tight yard a smaller chassis needs its own swept
                 // corner clearance rather than a full truck's turning room.
                 if (mode==Travel.Wheel && driver is { Still:>=40 })
-                    margin=Mathf.Min(margin,WreckSize(driver.Chassis).magnitude+.25f);
+                    margin=Mathf.Min(margin,driver.Half.magnitude+.25f);
                 // On a straight approach the wheels can run alongside a
                 // hull. The full overhang is only needed at either end.
                 bool wreck=body is { Wreck:true };
                 float flank=wreck && mode==Travel.Wheel && driver!=null
-                    ? WreckSize(driver.Chassis).y+1 : margin;
+                    ? driver.Half.y+1 : margin;
                 var half=delivery ? WreckSize(Role.Hauler) : body?.Half ?? new Vector2(3,1.5f);
                 var away=start-at;
                 var side=Vector2.Perpendicular(axis);
@@ -1289,10 +1303,9 @@ namespace Siltline
                             // The square turn buffer can cover a stop beyond a
                             // parked corner. Require room for every arrival angle.
                             if (mode!=Travel.Wheel || driver==null || body==null || body.Moving || wreck) return false;
-                            var hull=WreckSize(body.Chassis);
-                            float xGap=Mathf.Max(0,Mathf.Abs(Vector2.Dot(stop,axis))-hull.x);
-                            float yGap=Mathf.Max(0,Mathf.Abs(Vector2.Dot(stop,side))-hull.y);
-                            if (xGap*xGap+yGap*yGap<=WreckSize(driver.Chassis).sqrMagnitude) return false;
+                            float xGap=Mathf.Max(0,Mathf.Abs(Vector2.Dot(stop,axis))-body.Half.x);
+                            float yGap=Mathf.Max(0,Mathf.Abs(Vector2.Dot(stop,side))-body.Half.y);
+                            if (xGap*xGap+yGap*yGap<=driver.Half.sqrMagnitude) return false;
                         }
                         avoidGoalCenter|=Covers(d);
                         continue;
@@ -1402,12 +1415,14 @@ namespace Siltline
                 }
             }
 
-            int tx = target % Width, ty = target / Width;
+            int ty=target/Width, tx=target-ty*Width;
+            int sy=first/Width, sx=first-sy*Width;
+            int direct=Octile(Mathf.Abs(tx-sx),Mathf.Abs(ty-sy));
             int mask = GridMask(mode);
             // Past a few blocks, steer by the way round obstacles to the target.
             // So does any detour round bodies: its two ends may be close, but the
             // way round a queue can be long, and unguided it floods the ground.
-            bool guided = temporary.Count != 0 || Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width)) > 240;
+            bool guided=temporary.Count!=0 || direct>240;
             if (!work.Paused)
             {
                 if (spent>=limit) return null;
@@ -1425,7 +1440,7 @@ namespace Siltline
             var cells=work.Cells;
             if (cells.Open==0)
             {
-                work.EstimateAtStart=guided ? work.Estimate(first,first%Width,first/Width,tx,ty) : Octile(Mathf.Abs(tx-first%Width),Mathf.Abs(ty-first/Width));
+                work.EstimateAtStart=guided ? work.Estimate(first,sx,sy,tx,ty) : direct;
                 cells.Push(first,-1,0,0);
             }
             lastEstimate=work.EstimateAtStart;
@@ -1450,11 +1465,13 @@ namespace Siltline
                     if (!finish.Equals(end)) path.Add(end);
                     path.Add(finish);
                     int lastDir = 0;
-                    for (int i = here; i != first; i = cells[i].Parent)
+                    for (int i=here;i!=first;)
                     {
-                        int dir = i - cells[i].Parent;
+                        int parent=cells[i].Parent;
+                        int dir=i-parent;
                         if (lastDir != 0 && dir != lastDir) path.Add(Center(i));
                         lastDir = dir;
+                        i=parent;
                     }
                     if (first!=target) path.Add(Center(first));
                     path.Reverse();
@@ -1478,8 +1495,9 @@ namespace Siltline
                 for (int dy = low; dy <= high; ++dy)
                 for (int dx = left; dx <= right; ++dx)
                 {
-                    if ((dx|dy)==0) continue;
                     int next = here + dx + dy * Width;
+                    // Both the current cell and its parent have already left the heap.
+                    if (next==here || next==current.Parent) continue;
                     bool diagonal = dx != 0 && dy != 0;
                     if (diagonal && (blocked[next]&mask)!=0) continue;
                     int g = current.Cost + (diagonal ? 14 : 10);

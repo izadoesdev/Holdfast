@@ -82,14 +82,17 @@ namespace Siltline
         {
             var path=ShotPath.Toss(Map,launch,open,ParachuteFlare.Bend,skipServices:true);
             if (!path.Passed) return false;
+            var from=launch.Ground();
+            var to=open.Ground();
+            var desk=Desk(force.Side);
             foreach (var owner in sides)
             for (int i=0;i<owner.Sites.Count;i++)
             {
                 var site=owner.Sites[i];
                 if (site.Host!=null || !site.SeenBy(force.Side)) continue;
-                bool lost=owner==force ? site.Lost : Desk(force.Side).SiteTaken(SiteKey(owner.Side,i));
+                bool lost=owner==force ? site.Lost : desk.SiteTaken(SiteKey(owner.Side,i));
                 var roof=Map.ReportedService(site,owner.Faction,lost);
-                if (Battlefield.DistanceToLine(site.Position,launch.Ground(),open.Ground())<=roof.Radius &&
+                if (Battlefield.DistanceToLine(site.Position,from,to)<=roof.Radius &&
                     path.Trace(roof,launch,open)) return false;
             }
             return true;
@@ -98,8 +101,8 @@ namespace Siltline
         internal void StepLight()
         {
             if (Flares.Count==0) return;
-            // Sample once per subject, before any side takes its next picture.
-            foreach (var p in people) p.FlareLight=0;
+            // Clear last tick's exposure on the first pass, even for people who moved out of range.
+            bool reset=true;
             for (int i=Flares.Count-1;i>=0;i--)
             {
                 var flare=Flares[i];
@@ -111,14 +114,18 @@ namespace Siltline
                 float height=star.y-Map.Elevation(center), light=ParachuteFlare.Strength(age);
                 foreach (var p in people)
                 {
-                    if (!p.Team.Stats.Human || p.Inside || p.Aboard || p.Team.Safe || p.Recovered) continue;
+                    if (reset) p.FlareLight=0;
                     float d=DistanceSquared(p.Position,center);
-                    if (d>=LightRadius*LightRadius) continue;
+                    if (d>=LightRadius*LightRadius || !p.Team.Stats.Human || p.Inside || p.Aboard ||
+                        p.Team.Safe || p.Recovered) continue;
                     float exposure=light*Mathf.SmoothStep(1,0,d/(LightRadius*LightRadius));
                     if (exposure>p.FlareLight && Map.ClearSight(center,height,p.Position,BodyHeight(Map,p,Ticks)))
                         p.FlareLight=exposure;
                 }
+                reset=false;
             }
+            // Only unopened or expired flares remained.
+            if (reset) foreach (var p in people) p.FlareLight=0;
         }
 
         internal void HashLight(ref LanHash h)

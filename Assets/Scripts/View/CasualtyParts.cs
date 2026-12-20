@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
+using Ring=System.ValueTuple<float,float,float,float>;
 
 namespace Siltline
 {
@@ -8,8 +10,7 @@ namespace Siltline
         // The skins have continuous, blended sleeves and trousers. Moving the
         // lower joint by itself would stretch those triangles across the field.
         // Fold them into the joint and draw a closed section of the same kit.
-        readonly Dictionary<int,Mesh> casualtyParts=new();
-        readonly MaterialPropertyBlock casualtyPaint=new();
+        readonly Dictionary<int,Mesh> casualtyParts=new(8);
 
         internal bool DetachedContact(int key,out Vector3 point)
         {
@@ -50,7 +51,7 @@ namespace Siltline
                 }
 
                 var material=f.Renderers[0];
-                var paint=view.casualtyPaint;
+                var paint=view.fade;
                 material.GetPropertyBlock(paint);
                 var draw=new RenderParams(material.sharedMaterial) {
                     matProps=paint, receiveShadows=true, shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.On
@@ -89,6 +90,7 @@ namespace Siltline
                 var end=Quaternion.FromToRotation(Vector3.up,at-joint.parent.position);
                 Graphics.RenderMesh(draw,cap,0,Matrix4x4.TRS(at,end,size));
                 if (!retrieved) Graphics.RenderMesh(draw,cap,0,Matrix4x4.TRS(a,rotation*Quaternion.Euler(180,0,0),size));
+                paint.Clear();
             }
         }
 
@@ -110,29 +112,34 @@ namespace Siltline
         Mesh SectionMesh(int key)
         {
             if (casualtyParts.TryGetValue(key,out var piece)) return piece;
-            var vertices=new List<Vector3>(240);
-            var uv=new List<Vector2>(240);
-            var faces=new List<int>(key==0 ? 360 : 864);
+            using var points=ListPool<Vector3>.Get(out var vertices);
+            using var coords=ListPool<Vector2>.Get(out var uv);
+            using var indices=ListPool<int>.Get(out var faces);
+            // The sleeve has 16 rings and 12 connecting strips.
+            const int n=12, maxVertices=16*(n+1);
+            vertices.Capacity=Mathf.Max(vertices.Capacity,maxVertices);
+            uv.Capacity=Mathf.Max(uv.Capacity,maxVertices);
+            faces.Capacity=Mathf.Max(faces.Capacity,12*n*6);
             if (key==0)
             {
                 // Radius-relative. A recessed centre and frayed outer rim
                 // hide the tapered garment even at a steep inspection angle.
-                Wrap(8,(-.78f,.42f,.42f,0),(-.43f,.99f,.98f,0),(.05f,1,.96f,0),(.36f,.8f,.84f,0),(.18f,.23f,.29f,0));
-                Wrap(43,(.18f,.23f,.29f,0),(.29f,.005f,.005f,0));
+                Wrap(8,stackalloc Ring[]{(-.78f,.42f,.42f,0),(-.43f,.99f,.98f,0),(.05f,1,.96f,0),(.36f,.8f,.84f,0),(.18f,.23f,.29f,0)});
+                Wrap(43,stackalloc Ring[]{(.18f,.23f,.29f,0),(.29f,.005f,.005f,0)});
             }
             else if (key<0)
             {
-                Wrap(-key-1,(0,.079f,.085f,0),(.09f,.077f,.08f,0),(.18f,.086f,.095f,0),(.27f,.073f,.078f,0),(.32f,.077f,.08f,0));
-                Wrap(5,(.286f,.08f,.085f,0),(.317f,.082f,.09f,0),(.337f,.071f,.079f,0));
-                Wrap(34,(.332f,.07f,.078f,0),(.406f,.069f,.089f,.009f),(.439f,.073f,.133f,.052f),(.493f,.07f,.14f,.054f));
-                Wrap(6,(.49f,.07f,.14f,.054f),(.519f,.071f,.14f,.054f),(.52f,.002f,.003f,.054f));
+                Wrap(-key-1,stackalloc Ring[]{(0,.079f,.085f,0),(.09f,.077f,.08f,0),(.18f,.086f,.095f,0),(.27f,.073f,.078f,0),(.32f,.077f,.08f,0)});
+                Wrap(5,stackalloc Ring[]{(.286f,.08f,.085f,0),(.317f,.082f,.09f,0),(.337f,.071f,.079f,0)});
+                Wrap(34,stackalloc Ring[]{(.332f,.07f,.078f,0),(.406f,.069f,.089f,.009f),(.439f,.073f,.133f,.052f),(.493f,.07f,.14f,.054f)});
+                Wrap(6,stackalloc Ring[]{(.49f,.07f,.14f,.054f),(.519f,.071f,.14f,.054f),(.52f,.002f,.003f,.054f)});
             }
             else
             {
-                Wrap(key-1,(0,.068f,.072f,0),(.08f,.076f,.078f,0),(.165f,.062f,.071f,0),(.234f,.057f,.058f,0),(.26f,.046f,.05f,0));
-                Wrap(36,(.233f,.061f,.063f,0),(.26f,.058f,.061f,0),(.278f,.04f,.046f,0));
-                Wrap(14,(.27f,.036f,.043f,0),(.325f,.029f,.052f,.006f),(.37f,.03f,.045f,.011f),(.4f,.017f,.04f,.034f),(.404f,.001f,.001f,.04f));
-                Wrap(14,(.29f,.01f,.019f,.036f),(.324f,.019f,.02f,.055f),(.36f,.002f,.005f,.066f));
+                Wrap(key-1,stackalloc Ring[]{(0,.068f,.072f,0),(.08f,.076f,.078f,0),(.165f,.062f,.071f,0),(.234f,.057f,.058f,0),(.26f,.046f,.05f,0)});
+                Wrap(36,stackalloc Ring[]{(.233f,.061f,.063f,0),(.26f,.058f,.061f,0),(.278f,.04f,.046f,0)});
+                Wrap(14,stackalloc Ring[]{(.27f,.036f,.043f,0),(.325f,.029f,.052f,.006f),(.37f,.03f,.045f,.011f),(.4f,.017f,.04f,.034f),(.404f,.001f,.001f,.04f)});
+                Wrap(14,stackalloc Ring[]{(.29f,.01f,.019f,.036f),(.324f,.019f,.02f,.055f),(.36f,.002f,.005f,.066f)});
             }
             piece=new Mesh { name=key==0 ? "Torn edge" : key<0 ? "Boot and gaiter" : "Sleeve and glove" };
             piece.SetVertices(vertices);
@@ -144,9 +151,8 @@ namespace Siltline
             casualtyParts.Add(key,piece);
             return piece;
 
-            void Wrap(int tile,params (float y,float x,float z,float offset)[] rings)
+            void Wrap(int tile,System.ReadOnlySpan<(float y,float x,float z,float offset)> rings)
             {
-                const int n=12;
                 for (int j=0;j<rings.Length;++j)
                 for (int i=0;i<=n;++i)
                 {

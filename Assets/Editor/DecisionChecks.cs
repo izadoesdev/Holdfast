@@ -279,6 +279,15 @@ namespace Siltline.Editor
             g.EnRoute=g.Position!=destination;
         }
 
+        static void CompleteOutpost(Force own,System.Collections.Generic.List<Structure> structures,Vector2 at,Routes routes)
+        {
+            var site=new Site { Type=Works.Outpost,Side=own.Side,Position=at };
+            site.Host=new Structure(structures.Count,site.Plan.Model,"Test",at,0,site.Plan.Radius,routes,own.Yard)
+                { BuiltBy=own.Side,Service=site };
+            structures.Add(site.Host);
+            own.Sites.Add(site);
+        }
+
         static void CheckpointReports(Vale vale,Battlefield field,bool interrupted)
         {
             var home=vale.home;
@@ -287,7 +296,9 @@ namespace Siltline.Editor
             var desk=new CommandPost();
             var teams=new Section[5];
             for (int i=0;i<teams.Length;i++) teams[i]=Register(desk,field,Role.Line,home,1);
-            var ai=new Commander(new Force(-1,home,"Test",0,openCountry:true),vale.relays,map:field);
+            var own=new Force(-1,home,"Test",0);
+            var structures=new System.Collections.Generic.List<Structure>();
+            var ai=new Commander(own,vale.relays,structures,map:field);
             desk.BaseReport(0,far,true,1);
             void Review(int tick)
             {
@@ -296,6 +307,8 @@ namespace Siltline.Editor
             }
             Review(1);
             var stop=ai.Operations[0].Objective;
+            // Secure the stop while keeping the northern contacts outside the post's defence radius.
+            CompleteOutpost(own,structures,stop+Vector2.down*20,new Routes());
             var pair=desk.Units.FindAll(g=>ai.Committed(g.Id));
             Require(pair.Count==2 && ai.Chosen==Approach.Stop,"Missing checkpoint pair");
             foreach (var g in pair) g.Position=stop;
@@ -3080,21 +3093,13 @@ namespace Siltline.Editor
             var far=FieldSize.Standard.Mirror(home);
             var reports=new CommandPost();
             var own=new Force(-1,home,"Test",0) { Supplies=400, Personnel=40 };
-            for (int i=0;i<5;++i)
-            {
-                var team=new Section(i,-1,Role.Line,"Team "+i,home,-1,field,100*i);
-                reports.Register(team);
-                reports.Receive(new RollCall(team,1),1);
-            }
+            for (int i=0;i<5;++i) Register(reports,field,Role.Line,home,1);
             reports.BaseReport(0,far,true,1);
             var structures=new System.Collections.Generic.List<Structure>();
             var ai=new Commander(own,vale.relays,structures);
             ai.Think(reports,1);
             var pair=ai.Orders.FindAll(d=>d.Reason=="Form up");
-            // The first checkpoint is 29% of the way to the base and the pair
-            // forms up just over halfway to it, 16% of the way (39 m on the
-            // old map, 70 m on today's). Heading for the base itself would
-            // form up past halfway. Measured against the map, not in metres.
+            // The pair should form up on the approach to the first checkpoint.
             float way=Vector2.Distance(home,far);
             Require(pair.Count==2 && pair.TrueForAll(d=>Vector2.Distance(d.Point,home)<.2f*way),
                 $"Known main base bypassed the first checkpoint: form-up {string.Join(", ",pair.ConvertAll(d=>Vector2.Distance(d.Point,home).ToString("F0")))} m from home, base {way:F0} m");
@@ -3125,14 +3130,12 @@ namespace Siltline.Editor
             ai.Placed(true);
             Refresh(1701);
             Require(ai.Secured==0,"Placement counted as finished construction");
-            var site=new Site { Type=Works.Outpost,Side=-1,Position=post.Point };
-            site.Host=new Structure(0,site.Plan.Model,"Test",post.Point,0,site.Plan.Radius,field.Routes,home){BuiltBy=-1,Service=site};
-            structures.Add(site.Host);
-            own.Sites.Add(site);
+            var roads=new Routes();
+            CompleteOutpost(own,structures,post.Point,roads);
             Refresh(1801);
             Require(ai.Secured==1 && ai.Attacks==2,"Completed stop did not release the next leg");
             var nearby=new Structure(1,"Bunker","Nearby",advance[0].Point+Vector2.right*20,
-                0,3,field.Routes,home){BuiltBy=1};
+                0,3,roads,home){BuiltBy=1};
             structures.Add(nearby);
             Refresh(2001);
             Require(ai.Orders.Exists(d=>d.Reason=="Contest nearby ground" && d.Point==nearby.Door),

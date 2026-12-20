@@ -381,6 +381,7 @@ namespace Siltline
                 // After the first usable route, optional searches share the tick's route budget.
                 if (!roads.YardRoute(from,turn,path,out float cost,optional:best<float.PositiveInfinity)) continue;
                 cost+=Vector2.Distance(turn,bay);
+                if (cost>=best) continue;
                 // A narrow lane can take a straight truck but leave no room to swing the cab into reverse.
                 var side=Vector2.Perpendicular((turn-bay).normalized)*RoadUser.HalfWidth;
                 if (!roads.ParkedClear(from,path[0],Travel.Wheel,driver) ||
@@ -692,7 +693,8 @@ namespace Siltline
                 to=route[++cursor];
                 final=cursor==route.Count-1;
             }
-            if (docking && cursor+2==route.Count && wheels.PullUp(nav,Driver,Position,Facing,speed,to,route[cursor+1],ServiceBrake))
+            float brake=ServiceBrake;
+            if (docking && cursor+2==route.Count && wheels.PullUp(nav,Driver,Position,Facing,speed,to,route[cursor+1],brake))
             {
                 to=route[++cursor];
                 final=true;
@@ -701,11 +703,11 @@ namespace Siltline
             {
                 var at=Position;
                 var facing=Facing;
-                float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,ServiceBrake,2.2f,docking && cursor+2==route.Count));
+                float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,brake,2.2f,docking && cursor+2==route.Count));
                 float pace=map.CrossingSpeed(at,Backing ? -facing : facing,1,false);
                 var following=Driver.Behind;
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
-                    AxleLayout.Truck,target*pace,Throttle*pace,ServiceBrake,out _,bayRoute:docking);
+                    AxleLayout.Truck,target*pace,Throttle*pace,brake,out _,bayRoute:docking);
                 if (result==WheelSteer.Result.Held && Driver.Behind is { Wreck:true } wreck)
                 {
                     // Follow handles the lane ahead. A turning corner can
@@ -869,12 +871,10 @@ namespace Siltline
 
         internal static bool Contested(CommandPost desk,Vector2 at,int tick)
         {
-            foreach (var pair in desk.Contacts)
-            {
-                var contact=pair.Value;
+            if (desk.Contacts.Count==0) return false;
+            foreach (var contact in desk.Contacts.Values)
                 if (tick-contact.At<ContactWindow && DistanceSquared(contact.Position,at)<ContestRadius*ContestRadius)
                     return true;
-            }
             return false;
         }
 
@@ -927,7 +927,7 @@ namespace Siltline
         internal bool Evacuating(Group truck) => Rules.Mode==BattleMode.Holdout &&
             truck is { Side:1, Role:Role.Hauler } && truck.Id==EvacuationTruck;
 
-        bool SupplyDriverReady(Group truck) => Orderable(truck) && truck.Role==Role.Hauler && !Evacuating(truck) &&
+        bool SupplyDriverReady(Group truck) => truck is { Role:Role.Hauler } && Orderable(truck) && !Evacuating(truck) &&
             truck.Stats.Cargo>0 && Team(truck) is { Wiped:false, Safe:false, Leader:{ Mobile:true } };
 
         bool AwaitingPassengers(Group truck) => transporting && SeatsReserved(truck)>0;
@@ -950,8 +950,12 @@ namespace Siltline
             return false;
         }
 
-        public bool CanSupplyGroup(Group target) => Orderable(target) && target.Role!=Role.Hauler &&
-            (Team(target).Capacity>0 || target.Stats.PersonalStores>0) && !Team(target).Wiped && !Team(target).Safe;
+        public bool CanSupplyGroup(Group target)
+        {
+            if (!Orderable(target) || target.Role==Role.Hauler) return false;
+            var team=Team(target);
+            return (team.Capacity>0 || target.Stats.PersonalStores>0) && !team.Wiped && !team.Safe;
+        }
 
         public bool CanSupplyFrom(Site site) => CanSupply(site,pickup:true);
 
@@ -1461,6 +1465,7 @@ namespace Siltline
             // A stationary truck can serve a moving group alongside it.
             // A building accepts a delivery only from an actual docking spot.
             const float tolerance=SupplyRun.DockReach;
+            bool baysReady=false;
             if (line.Apron is Vector2 apron && line.BayLeg==leg)
             {
                 if (s.Leader.Walking && s.Destination!=apron)
@@ -1502,6 +1507,7 @@ namespace Siltline
                 if (line.BayLeg!=leg || !line.Bay.HasValue)
                 {
                     Bays(s.Company,stop,dock);
+                    baysReady=true;
                     foreach (var point in dock)
                     {
                         if (DistanceSquared(s.Position,point)>tolerance*tolerance ||
@@ -1531,7 +1537,7 @@ namespace Siltline
             else if (line.Bay is Vector2 missed && Ticks-line.BayAt>=100) line.Balked=missed;
             if (stop!=null)
             {
-                Bays(s.Company,stop,dock);
+                if (!baysReady) Bays(s.Company,stop,dock);
                 for (int i=dock.Count-1;i>=0;--i)
                     if (!OpenBay(s,dock[i],at,reach)) dock.RemoveAt(i);
                 if (SupplyRun.BestBay(Map.Routes,s.Position,stop,dock,line,s.Leader.Driver,line.Balked,dockRoute,out bool busy) is Vector2 bay)

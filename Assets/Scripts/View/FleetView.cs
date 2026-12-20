@@ -712,10 +712,13 @@ namespace Siltline
             {
                 // Retain the exact final pose through visibility changes.
                 if (f.Wear.Dirty) Opacity(f,f.Opacity,true);
-                f.DisplayPoint=f.Body.position;
                 footing.Add(game.Map,rig,f.Opacity);
                 if (age<FieldEffects.SmokeSeconds)
-                    effects.Motor(role,f.DisplayPoint,f.Body.rotation,pose,f.Phase,age,0,rig);
+                {
+                    f.Body.GetPositionAndRotation(out f.DisplayPoint,out var turn);
+                    effects.Motor(role,f.DisplayPoint,turn,pose,f.Phase,age,0,rig);
+                }
+                else f.DisplayPoint=f.Body.position;
                 return;
             }
             // A contact can go missing briefly without losing its figure.
@@ -777,7 +780,8 @@ namespace Siltline
             // exact pose we submitted, before Unity normalizes the rotation.
             bool shifted=moved || height!=f.DisplayPoint.y || !rotation.Equals(rig.ChassisRotation);
             f.DisplayPoint=pose.Position.World(height);
-            if (shifted || rolling || rig.Sunk!=impact)
+            bool impactChanged=rig.Sunk!=impact;
+            if (shifted || rolling || impactChanged)
                 RunningGear(f,rotation,impact);
             if (shifted)
             {
@@ -788,21 +792,26 @@ namespace Siltline
                 rig.RockTracks(road,new Vector3(pitch,bank,height-f.GroundHeight),hit && !pose.Dead);
             footing.Add(game.Map,rig,f.Opacity);
             if (rig.Battery!=null) rig.Battery.Pose(gunner,game.Ticks+tickFraction,gunner?.Team.Side==game.Viewer,impact);
-            else if (rig.Turret && rig.Spec.Gun!=null) Traverse(f,mounted,pose,rotation,phase,dt,impact);
+            else if (rig.Turret && rig.Spec.Gun!=null && (!pose.Dead || newLoss || impactChanged))
+                Traverse(f,mounted,pose,rotation,phase,dt,impact);
             float cargo=rig.CargoBlend;
             if (role==Role.Mole) rig.SalvagePoint=pose.Pose==Duty.Working ? SalvagePoint(f) : null;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
-            if (pose.Dead)
+            if (pose.Dead && (newLoss || shifted || groundChanged || impactChanged))
             {
-                if (!rig.Debris.gameObject.activeSelf)
+                if (newLoss)
                 {
                     rig.Breach.gameObject.SetActive(true);
                     rig.Debris.gameObject.SetActive(true);
                 }
-                rig.Breach.localScale=Vector3.one*Mathf.Lerp(.18f,1,Mathf.Min(impact*2,1));
+                if (newLoss || impactChanged)
+                {
+                    rig.Breach.localScale=Vector3.one*Mathf.Lerp(.18f,1,Mathf.Min(impact*2,1));
+                    rig.Debris.localScale=new Vector3(.63f+.37f*impact,1+.48f*Mathf.Sin(impact*Mathf.PI),.68f+.32f*impact);
+                }
+                // Debris is parented to the chassis, which can rock after the impact finishes.
                 rig.Debris.SetPositionAndRotation(pose.Position.World(f.GroundHeight+rig.Bed.z-.014f),
                     road*Quaternion.Euler(rig.Bed.x,0,rig.Bed.y));
-                rig.Debris.localScale=new Vector3(.63f+.37f*impact,1+.48f*Mathf.Sin(impact*Mathf.PI),.68f+.32f*impact);
             }
             var tint=pose.Dead ? Color.Lerp(new Color(.69f,.6f,.49f),new Color(.31f,.31f,.33f),impact)
                 : Color.Lerp(Color.white,new Color(.54f,.47f,.39f),pose.Wear);

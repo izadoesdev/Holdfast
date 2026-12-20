@@ -133,7 +133,7 @@ namespace Siltline
             for (int i=vehicles.Count-1;i>=0;i--)
             {
                 var b=vehicles[i];
-                if (b.Team.Safe || b.Recovered || b.Team.Stats.Travel!=Travel.Wheel || b.WreckExpired(tick)) continue;
+                if (!b.HullPresent(tick)) continue;
                 if (dense) { links[used+1]=(i,used); ++used; }
                 else Insert(i,b.Position,Routes.HullRange+1); // Up to half a metre of correction per vehicle.
             }
@@ -185,23 +185,22 @@ namespace Siltline
         internal bool StreetBlocks(Vector2 at,Vector2 axis,Vector2 half)
         {
             // A finished trip occupies just the hull, not the unused bends and exit.
-            if (parkedInStreet) return Routes.Gap(Routes.WreckSize(Chassis),Facing,half,axis,At-at)<=0;
+            if (parkedInStreet) return Routes.Gap(Half,Facing,half,axis,At-at)<=0;
             foreach (var strip in street)
                 if (strip.Touches(at,axis,half)) return true;
             return false;
         }
 
         bool InStreet(RoadUser driver) =>
-            StreetBlocks(driver.At,driver.Facing,Routes.WreckSize(driver.Chassis));
+            StreetBlocks(driver.At,driver.Facing,driver.Half);
 
         // Protect the exit in the grant, but parking beyond the narrow
         // stretch must free it once the last corner leaves the pinch.
         bool InPinch()
         {
-            var half=Routes.WreckSize(Chassis);
             for (int i=0;i<pinchLeg;i++)
-                if (street[i].Touches(At,Facing,half)) return true;
-            return pinchEnd.Touches(At,Facing,half);
+                if (street[i].Touches(At,Facing,Half)) return true;
+            return pinchEnd.Touches(At,Facing,Half);
         }
 
         bool OverlapsStreet(RoadUser other)
@@ -214,7 +213,8 @@ namespace Siltline
         internal bool RequestStreet(Routes roads,int tick)
         {
             int revision=roads.RevisionOf(Travel.Wheel);
-            if (OwnsStreet && !Wreck && !(parkedInStreet && Moving))
+            bool disabled=Wreck || WaitingForBank;
+            if (OwnsStreet && !disabled && !(parkedInStreet && Moving))
             {
                 // Retain every bend until the trailing corner clears, even
                 // through a stop, gear change or an interrupted route.
@@ -227,7 +227,7 @@ namespace Siltline
                 if (!entered && Moving && revision==streetRevision && Vector2.Dot(mouth-At,Forward)>0 &&
                     Battlefield.DistanceToLine(mouth,At,Target)<2 && Still<40) return false;
             }
-            if (entered || Wreck || !Moving && Still==0) requested=-1;
+            if (entered || disabled || !Moving && Still==0) requested=-1;
             OwnsStreet=entered=parkedInStreet=false;
             street.Clear();
             if (!Moving || YieldingTo!=null || ReverseStop.HasValue || !TraceStreet(roads)) return false;
@@ -241,7 +241,7 @@ namespace Siltline
         bool TraceStreet(Routes roads)
         {
             float brake=vehicle!=null ? vehicle.ServiceBrake : truck.ServiceBrake;
-            float look=Routes.StoppingDistance(Speed,brake)+Routes.WreckSize(Chassis).x+ExitRoom+1;
+            float look=Routes.StoppingDistance(Speed,brake)+HalfLength+ExitRoom+1;
             var (path,index)=vehicle!=null ? vehicle.StreetPath : truck.StreetPath;
             var from=At;
             float distance=0, clear=0;
@@ -296,13 +296,12 @@ namespace Siltline
         internal void ReserveStreet(Routes roads,int tick)
         {
             RoadUser blocker=null;
-            var half=Routes.WreckSize(Chassis);
-            var approach=new Routes.Strip(At,mouth,half.y);
+            var approach=new Routes.Strip(At,mouth,Half.y);
             foreach (var other in roads.Traffic)
             {
                 if (other==this || blocker!=null && !other.Precedes(blocker)) continue;
                 if (other.OwnsStreet && OverlapsStreet(other) || InStreet(other) ||
-                    approach.Touches(other.At,other.Facing,Routes.WreckSize(other.Chassis)))
+                    approach.Touches(other.At,other.Facing,other.Half))
                     blocker=other;
             }
             if (blocker==null)
@@ -315,7 +314,7 @@ namespace Siltline
             Behind=blocker;
             // Leave room for the winner to pull right out. Opposing drivers
             // must clear its exit before a reservation can be awarded.
-            float room=entrance-half.x-ExitRoom-1;
+            float room=entrance-HalfLength-ExitRoom-1;
             Brake(room,0);
             if (Still>=100 && tick>=retry && Vector2.Dot(Forward,blocker.Forward)<-.5f &&
                 blocker.Moving && (blocker.OwnsStreet || blocker.Precedes(this)) &&
@@ -335,15 +334,15 @@ namespace Siltline
             if (Still>=200 && Still%100==0 && Vector2.Dot(Forward,Facing)>.8f &&
                 (vehicle!=null ? vehicle.Walking : truck.Moving))
             {
-                var back=At-Facing*half.x;
+                var back=At-Facing*HalfLength;
                 bool clear=CanReverse(roads,At,back);
                 if (!clear && blocker is { Moving:true, OwnsStreet:false, ReverseStop:null, YieldingTo:null } &&
                     blocker.Precedes(this) && blocker.InStreet(this))
                 {
                     // Clear a competing request before it is granted. A queued driver
                     // behind us can force a stop even when the hulls would fit.
-                    back=At-Facing*(half.x*.5f);
-                    clear=!blocker.StreetBlocks(back,Facing,half) && CanReverse(roads,At,back) && RearLaneFree(roads,back);
+                    back=At-Facing*(HalfLength*.5f);
+                    clear=!blocker.StreetBlocks(back,Facing,Half) && CanReverse(roads,At,back) && RearLaneFree(roads,back);
                 }
                 if (clear)
                 {
@@ -364,7 +363,7 @@ namespace Siltline
         {
             var lane=new Routes.Strip(At,back-Facing*ExitRoom,LaneWidth+HalfWidth);
             foreach (var other in roads.Traffic)
-                if (other!=this && lane.Touches(other.At,other.Facing,Routes.WreckSize(other.Chassis))) return false;
+                if (other!=this && lane.Touches(other.At,other.Facing,other.Half)) return false;
             return true;
         }
     }

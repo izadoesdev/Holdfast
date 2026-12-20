@@ -172,6 +172,7 @@ namespace Siltline
     internal readonly struct SmokeCloud
     {
         public const int Lifetime=280;
+        internal const float MaxRadius=4;
         public readonly Vector3 Origin;
         public readonly int Tick,Side;
         readonly Vector3 center;
@@ -182,17 +183,23 @@ namespace Siltline
             Origin=origin;
             Tick=tick;
             Side=side;
-            center=Center(now);
-            float r=Radius(now);
+            center=Center(now,out float r);
             radiusSquared=r*r;
             density=r>0 ? Opacity(now)/radiusSquared : 0;
         }
 
-        public float Radius(float tick) => Mathf.SmoothStep(0,4,(tick-Tick)/48);
+        public float Radius(float tick) => Mathf.SmoothStep(0,MaxRadius,(tick-Tick)/48);
         public float Opacity(float tick) => Mathf.SmoothStep(0,1,(tick-Tick)/22)*
             Mathf.SmoothStep(0,1,(Tick+Lifetime-tick)/100);
-        public Vector3 Center(float tick) => Origin+Vector3.up*(Radius(tick)*.41f)+
-            Battlefield.Breeze*(Mathf.Max(0,tick-Tick)*Skirmish.Step*.21f);
+        public Vector3 Center(float tick) => Center(tick,out _);
+        internal Vector3 Center(float tick,out float radius)
+        {
+            radius=Radius(tick);
+            return Origin+Vector3.up*(radius*.41f)+Battlefield.Breeze*(Mathf.Max(0,tick-Tick)*Skirmish.Step*.21f);
+        }
+
+        internal bool InBounds(Vector2 low,Vector2 high) => density!=0 &&
+            center.x>=low.x && center.x<=high.x && center.z>=low.y && center.z<=high.y;
 
         // Integrate a soft sphere (density falls with squared radius) only
         // along the part of the sight segment actually inside the cloud.
@@ -1123,8 +1130,13 @@ namespace Siltline
             IReadOnlyList<Force> armies;
             int viewer,sites,missing,walls,scan;
 
-            internal SurveyMask(Battlefield map) => this.map=map;
-            internal CraterBed Holes => map.KnownCraters(viewer);
+            internal SurveyMask(Battlefield map)
+            {
+                this.map=map;
+                Holes=map.Craters;
+            }
+            // Keep the side's live bed. Discovery can happen without another Refresh.
+            internal CraterBed Holes { get; private set; }
 
             internal bool Refresh(IReadOnlyList<Force> forces,int side)
             {
@@ -1145,6 +1157,7 @@ namespace Siltline
                 if (forces==armies && viewer==side && sites==total && missing==hidden) return changed;
                 armies=forces;
                 viewer=side;
+                Holes=map.KnownCraters(side);
                 sites=total;
                 missing=hidden;
                 return true;
@@ -1442,9 +1455,15 @@ namespace Siltline
         }
 
         // Room floors stay level across a slope. Callers supply the floor and storey.
-        internal float SightBase(Vector2 point,Structure room,SurveyMask survey=null) =>
-            room is { FixedDeck:true } ? Natural(room.Center) :
-            room?.Model=="Outpost" ? ImpactFloor(point) : BedHeight(point,survey?.Holes ?? Craters);
+        internal float SightBase(Vector2 point,Structure room,SurveyMask survey=null)
+        {
+            if (room!=null)
+            {
+                if (room.FixedDeck) return Natural(room.Center);
+                if (room.Model=="Outpost") return ImpactFloor(point);
+            }
+            return BedHeight(point,survey?.Holes ?? Craters);
+        }
 
         // Trace from the lower end so terrain and haze agree on the return view.
         static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
@@ -1472,15 +1491,25 @@ namespace Siltline
 
         internal bool ClearSmoke(Vector3 eye,Vector3 point)
         {
-            if (ReverseSight(eye.Ground(),eye.y,point.Ground(),point.y)) (eye,point)=(point,eye);
+            if (Smoke.Count==0) return true;
+            // Pad for rounding at a grazing endpoint. Only a nearby cloud needs a 3D ray.
+            var reach=Vector2.one*(SmokeCloud.MaxRadius+.01f);
+            var low=Vector2.Min(eye.Ground(),point.Ground())-reach;
+            var high=Vector2.Max(eye.Ground(),point.Ground())+reach;
             const float obscured=1.55f;
-            var line=point-eye;
-            float length=line.magnitude;
-            if (length<=obscured) return true;
-            var dir=line/length;
-            float depth=0;
+            Vector3 dir=default;
+            float length=0,depth=0;
             foreach (var cloud in Smoke)
             {
+                if (!cloud.InBounds(low,high)) continue;
+                if (length==0)
+                {
+                    if (ReverseSight(eye.Ground(),eye.y,point.Ground(),point.y)) (eye,point)=(point,eye);
+                    var line=point-eye;
+                    length=line.magnitude;
+                    if (length<=obscured) return true;
+                    dir=line/length;
+                }
                 depth+=cloud.Depth(eye,dir,length);
                 if (depth>=obscured) return false;
             }
@@ -1659,7 +1688,14 @@ namespace Siltline
                 float h=(float)Sample(start,end);
                 // Most samples clear the entire cell. Only construct a point for
                 // the slower building and terrain tests, at the same sample.
-                var cell=ReadSight((int)x,(int)y);
+                int ix=(int)x, iz=(int)y;
+                var cells=sight[Tile(ix,iz)];
+                if (cells==null)
+                {
+                    if (ceilings[iz*Width+ix]>h && PhysicalHeight(new Vector2((float)x,(float)y))>h) return false;
+                    continue;
+                }
+                ref readonly var cell=ref cells[LocalCell(ix,iz)];
                 if (cell.Top<=h) continue;
                 var p=new Vector2((float)x,(float)y);
                 if (cell.Walls!=null && cell.Blocks(this,h,a.World(start),b.World(end),from,into,ref tested)) return false;
@@ -1806,6 +1842,7 @@ namespace Siltline
                 if (layer!=SightLayer.Terrain && cell.Walls!=null &&
                     cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey,slot)) return false;
                 if (layer==SightLayer.Walls) return true;
+                if (!dug && top<=low) return cell.Ceiling<=low || ClearGround(enter,stop,false);
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);
                 bool cut=dug && cell.Ceiling>low;
@@ -1849,7 +1886,7 @@ namespace Siltline
                 if (Routes.Crossing(q) is { Open:true } span && span.Blocks(p,HeightAt(lo),r,HeightAt(hi))) return false;
                 // ClearCell split the ray at the half-metre grid. Over a
                 // crater the only remaining bend is the mesh diagonal.
-                if (cut && CraterTileAt(q) && holes?.Weight(q)>0 && CutWeight(q)==0)
+                if (cut && holes!=null && CraterTileAt(q) && holes.Weight(q)>0 && CutWeight(q)==0)
                 {
                     if (HeightAt(lo)<DugHeight(p,holes) || HeightAt(hi)<DugHeight(r,holes)) return false;
                     if (dx+dz==0) return true;
@@ -2049,8 +2086,11 @@ namespace Siltline
 
         float BedHeight(Vector2 p,CraterBed holes,bool boards=false)
         {
-            float cut=CutWeight(p);
-            if (cut==0 && holes!=null && CraterTileAt(p) && holes.Weight(p)>0) return DugHeight(p,holes);
+            if ((!hasExcavation && (holes==null || holes.Holes.Count==0)) || !Size.Inside(p)) return Natural(p);
+            byte flags=dugTiles[Tile((int)p.x,(int)p.y)];
+            if (flags==0) return Natural(p);
+            float cut=(flags&TrenchTile)!=0 ? BrushWeight(p) : 0;
+            if (cut==0 && (flags&CraterTile)!=0 && holes?.Weight(p)>0) return DugHeight(p,holes);
             return boards ? ImpactFloor(p,cut) : Natural(p)+Deformation(cut);
         }
 
@@ -2108,6 +2148,7 @@ namespace Siltline
             if (p.y<0) { p.y=0; z=0; }
             else if (z>=Height) { p.y=Height; z=Height-1; }
             int i=z*Stride+x;
+            if (p.x==x && p.y==z) return surface[i];
             float t = p.x-x;
             float a = surface[i] + t*(surface[i+1]-surface[i]);
             float b = surface[i+Stride] + t*(surface[i+Stride+1]-surface[i+Stride]);
@@ -2129,9 +2170,11 @@ namespace Siltline
 
         public float CutWeight(Vector2 p) => hasExcavation && Size.Inside(p) ? CutInside(p) : 0;
 
-        float CutInside(Vector2 p)
+        float CutInside(Vector2 p) =>
+            (dugTiles[Tile((int)p.x,(int)p.y)]&TrenchTile)!=0 ? BrushWeight(p) : 0;
+
+        float BrushWeight(Vector2 p)
         {
-            if ((dugTiles[Tile((int)p.x,(int)p.y)]&TrenchTile)==0) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
             var low=brush[j];

@@ -2,8 +2,75 @@ using UnityEngine;
 
 namespace Siltline
 {
+    public sealed partial class FieldEffects
+    {
+        // Read the same edge as Spawn and Wreck, before Render consumes it.
+        // Re-entering sight of smoke or a burning hull is not a fresh impact.
+        internal void StartleInfantry(FieldView view,Skirmish game,float fraction)
+        {
+            if (!started || game.Ticks<firedThrough) return;
+            float tick=game.Ticks+fraction;
+            if (game.Ticks>firedThrough)
+            {
+                var events=new FrameEvents(firedThrough,lastTick,game.Ticks,tick);
+                var shots=view.ShotPoses;
+                for (int i=0;i<shots.Count;i++)
+                {
+                    var shot=shots[i];
+                    if (!shot.DepartureOnly && HeavyRound(shot) && events.Impact(shot))
+                        view.Startle(shot.Impact,ShellSize(shot),(tick-shot.LandingTick)*Skirmish.Step);
+                }
+                var grenades=view.GrenadePoses;
+                for (int i=0;i<grenades.Count;i++)
+                {
+                    var grenade=grenades[i];
+                    if (events.Published(grenade.Explosion))
+                        view.Startle(grenade.Landing,BlastCharge.Grenade.Scale,(tick-grenade.Explosion)*Skirmish.Step);
+                }
+                var shells=view.RevealEnemies ? game.AllShells : game.Shells;
+                for (int i=0;i<shells.Count;i++)
+                {
+                    var shell=shells[i];
+                    if (!shell.Smoke && events.Burst(shell,view.RevealEnemies))
+                        view.Startle(shell.Landing,shell.Charge.Scale,(tick-shell.Explosion)*Skirmish.Step);
+                }
+            }
+            foreach (var v in fleet)
+            {
+                if (!v.Lost || v.Rig.DiscoveredWreck) continue;
+                float delay=.38f+v.Seed*.24f;
+                var (material,scale)=Breakup(v.Role);
+                bool first=v.PreviousAge<0 && v.Age<.25f;
+                bool second=material==Scrap.Plate && v.PreviousAge<delay &&
+                    (tick-v.Rig.WreckTick)*Skirmish.Step>=delay;
+                if ((first || second) && !InRiver(v.Point))
+                    view.Startle(v.Rig.Breach.position,first ? scale : scale*.65f,first ? v.Age : v.Age-delay);
+            }
+        }
+    }
+
     public sealed partial class FieldView
     {
+        internal void Startle(Vector3 at,float scale,float age)
+        {
+            if (age<0 || age>=.25f) return;
+            float reach=6+9*scale;
+            bool witnessed=false;
+            foreach (var f in gesturing)
+            {
+                if (!f.Shown || HeldContact(f) || !f.MotionDetail.Receptive || f.Opacity<=0) continue;
+                var away=f.DisplayPoint+Vector3.up-at;
+                if (away.sqrMagnitude>=reach*reach) continue;
+                // A visible launch alone never discloses a hidden landing.
+                if (!witnessed && !ShowsBlast(at)) return;
+                witnessed=true;
+                float force=Mathf.SmoothStep(1,0,Mathf.InverseLerp(.3f*reach,reach,away.magnitude));
+                var direction=away.Ground().normalized;
+                if (direction==Vector2.zero) direction=(f.Bearing*Vector3.forward).Ground();
+                f.MotionDetail.Recoil(direction*(force*(f.OnBank ? .65f : 1)),age);
+            }
+        }
+
         // Fixed-point sequences keep neighbouring recruits apart even at
         // replacement keys above a million. No dependency on spawn order in
         // the view, frame count, a camera, or the simulation's random stream.
@@ -769,6 +836,7 @@ namespace Siltline
             public Gather Stop;
             public Vector3? PausedPalm;
             public bool Continuous, Frozen;
+            bool plantThrow;
             float delta, remaining, redirect, strideWeight;
             Vector3 pivotShift;
             Vector2 leadTime, flare, soleLoad, recovery;
@@ -848,8 +916,12 @@ namespace Siltline
                 float error=TurnError(facing,desired,Rate,f.Phase);
                 float cap=pose.Pose==Duty.Carrying ? 207 : 318-44*load;
                 cap=Mathf.Lerp(cap,ProneTurnRate,f.Flat);
+                bool throwing=pose.Throwing && !pose.Indoors && !f.WindowBlend && !f.Hit.Active &&
+                    pose.Stance!=Stance.Prone && f.Flat==0;
+                plantThrow=throwing && Drive.Speed<=.12f;
                 if (pose.Diving) cap=540;
                 else if (LevelTake(f.ClipName)) cap=96-83*Envelope(f.Depth,.58f,1);
+                else if (throwing) cap=485-35*load;
                 else if (leaving) cap=Mathf.Lerp(468,ProneTurnRate,f.Flat);
                 else if (pose.Stance==Stance.Crouch) cap*=.76f;
                 bool still=Drive.Speed<=.12f && !pose.Diving && !pose.Throwing &&
@@ -869,11 +941,11 @@ namespace Siltline
                         // On a running bend the pelvis follows the path
                         // sooner so the legs do not have to step sideways.
                         float chase=Mathf.InverseLerp(1.6f,4.5f,Drive.Speed)*Mathf.InverseLerp(.7f,1,Vector3.Dot(Course,desired));
-                        delta=planted ? ProneTurn(error,ref Rate,dt) :
-                            Mathf.SmoothDamp(0,error,ref Rate,.168f+.034f*load+.066f*f.Flat-.074f*chase,cap,dt);
+                        float response=throwing ? .09f : .168f+.034f*load+.066f*f.Flat-.074f*chase;
+                        delta=planted ? ProneTurn(error,ref Rate,dt) : Mathf.SmoothDamp(0,error,ref Rate,response,cap,dt);
                         // Don't drag a loaded sole past the hip's twist limit
                         // while the other foot is still crossing the arc.
-                        if (still && !f.WindowBlend && RestFeet(f.ClipName))
+                        if (plantThrow || still && !f.WindowBlend && RestFeet(f.ClipName))
                             delta=Mathf.Clamp(delta,Mathf.Max(leftYaw,rightYaw)-55,Mathf.Min(leftYaw,rightYaw)+55);
                         f.Bearing=Quaternion.LookRotation(-(Quaternion.AngleAxis(delta,Vector3.up)*facing));
                     }
@@ -1021,7 +1093,8 @@ namespace Siltline
                     return;
                 }
                 bool kneeling=f.ClipName is "Crouch" or "KneelAim";
-                bool parked=!f.WindowBlend && RestFeet(f.ClipName);
+                bool throwing=plantThrow && f.ClipName=="Throw";
+                bool parked=!f.WindowBlend && (RestFeet(f.ClipName) || throwing);
                 var landing=Beat.None;
                 if (!parked || !Continuous) Stop=default;
                 else
@@ -1073,7 +1146,7 @@ namespace Siltline
                 }
                 if (f.Placed && parked && !Stop.Active)
                 {
-                    if (dt>0) landing|=Pivot(dt,kneeling);
+                    if (dt>0) landing|=Pivot(throwing ? dt*1.42f : dt,kneeling);
                     if (!kneeling && detail>0 && (freeFoot!=0 || Rate!=0))
                     {
                         int support=(int)(freeFoot*leftSide);
@@ -1341,16 +1414,46 @@ namespace Siltline
             public OperatorKit Operator;
             public float Effort, Attention, BreathPhase, Aid, Tow, Detail, AimYaw, AimBreath, AimRoll, Support;
             public Vector3 Torso, Look;
-            Vector3 shoulders;
-            float strideYaw;
+            Vector3 shoulders, impulse;
+            Vector2 shock, recoil;
+            float strideYaw, urgency, shockAge;
             StrideLoad strideLoad;
             Manner manner;
             TurnResponse turn;
             ShoulderLoad shoulderLoad;
             float wind, brace, settle, planted;
             bool following;
+            public bool Receptive { get; private set; }
             public bool Signalling => manner.Current==Habit.Signal;
             public Vector2 ArmSwing { get; private set; }
+
+            public void Recoil(Vector2 force,float age)
+            {
+                // Take the strongest simultaneous impact. A later cook-off
+                // can catch the soldier halfway back up.
+                if (shockAge<.25f && force.sqrMagnitude<=shock.sqrMagnitude) return;
+                shock=force;
+                shockAge=age;
+            }
+
+            void Throw(Figure f,ref Vector3 look)
+            {
+                // The hand lets go at 2/5 of the take. Transfer the load from
+                // the rear boot first, then let the chest pass the front hip.
+                float t=f.Clip.normalizedTime;
+                float weight=f.Clip.weight*(1-f.ReachWeight);
+                float windup=weight*Stroke(t,0,.2f,.245f,.4f);
+                float drive=weight*Stroke(t,.23f,.405f,.46f,.75f);
+                float follow=weight*Stroke(t,.4f,.56f,.63f,.98f);
+                float shift=drive+follow*.64f;
+                f.Feet.Shift+=f.Bearing*new Vector3(.064f*(shift-windup),-.102f*windup-.079f*follow,
+                    .075f*windup-.091f*shift)*(f.Stature*Detail);
+                impulse=new Vector3(6*windup-8*drive-13*follow,6*(windup-drive),6*(windup-shift));
+                shoulders=new Vector3(-5*drive,9*windup-16*drive,5*(windup-drive));
+                float turn=Mathf.Clamp(f.Feet.Rate/420,-1,1);
+                ArmSwing=new Vector2(-19*windup+11*drive+7*follow,(-13-18*turn)*windup+14*follow)*Detail;
+                look.y+=f.Feet.Lead-12*windup+15*drive;
+            }
 
             public void ResetLoad()
             {
@@ -1403,13 +1506,14 @@ namespace Siltline
                     ResetLoad();
                 }
                 ArmSwing=Vector2.zero;
+                impulse=Vector3.zero;
                 if (!keepPose || rewound) manner=default;
                 // The standing injury guard lasts throughout recovery, but
                 // ReactUpper gives it no weight once the torso is supported.
                 bool settled=!f.Hit.Active || propped && f.Hit.Contact==0 && f.Hit.Shock==0 && f.Hit.Nod==0;
                 bool available=settled && f.ReachWeight<=0 && !f.WindowBlend &&
                     (f.ClipName=="Prone" || f.Flat==0 && (f.ClipName is "Stand" or "Crouch" or "Walk" or
-                        "Run" or "Sprint" or "CrouchWalk" || f.ClipName=="Signal" && Signalling));
+                        "Run" or "Sprint" or "Scramble" or "CrouchWalk" || f.ClipName=="Signal" && Signalling));
                 float exertion=pose.Health==Condition.Exhausted ? 1 : Mathf.Max(pose.Effort,continuous ? Effort : 0);
                 manner.Advance(pose,f.Person,style,exertion,available && pose.WatchSeconds<=0,dt);
                 Detail=f.Hit.Fallen ? detail*(1-Mathf.SmoothStep(0,1,f.Hit.Progress*3)) : detail;
@@ -1424,10 +1528,11 @@ namespace Siltline
                     Aid=Tow=0;
                     Torso=Look=Vector3.zero;
                 }
-                if (hidden || f.Hit.Fallen) { following=false; return; }
+                if (hidden || f.Hit.Fallen) { following=Receptive=false; return; }
                 // The shoulders counter the same transfer as the hips.
                 following=true;
-                var change=Quaternion.Inverse(f.Bearing)*f.Feet.Drive.Push.World(0);
+                var inverse=Quaternion.Inverse(f.Bearing);
+                var change=inverse*f.Feet.Drive.Push.World(0);
                 float running=Mathf.InverseLerp(2.3f,5.2f,f.Speed);
                 bool carrying=f.ClipName is "Carry" or "Drag";
                 float demand=running*.78f+Mathf.Max(0,f.Contact.Grade)*1.35f+
@@ -1458,12 +1563,38 @@ namespace Siltline
                 bool busy=carrying || TaskPose(f.ClipName) || LevelTake(f.ClipName) ||
                     f.ClipName is "Throw" or "Signal" or "Vault" or "Dive";
                 bool loose=!busy && !f.WindowBlend && !f.Hit.Active && f.Flat==0 && pose.SmokeSeconds==0;
+                bool freeBody=!pose.Indoors && !f.WindowBlend && !f.Hit.Active && f.Flat==0 && pose.Stance!=Stance.Prone &&
+                    !f.Helping && f.Carry==null && !f.InTransfer && !pose.Transferring && !pose.Diving &&
+                    !pose.Firing && !pose.Aiming && !f.Releasing &&
+                    pose.Pose is not (Duty.Carrying or Duty.Assisting or Duty.Working) &&
+                    pose.Health is Condition.Fit or Condition.Exhausted;
+                bool mobile=freeBody && loose && available && pose.WatchSeconds<=0;
+                Receptive=continuous && mobile && f.RejoinOffset==Vector2.zero;
+                if (!Receptive) shock=recoil=default;
+                if (shock!=Vector2.zero)
+                {
+                    shockAge+=dt;
+                    float time=shockAge-.062f-.034f*person.Curiosity;
+                    float end=.79f-.13f*person.Drive;
+                    if (time>0)
+                    {
+                        float weight=Mathf.SmoothStep(1,0,(time-.225f)/(end-.225f));
+                        recoil=Vector2.MoveTowards(recoil,shock*weight,8*Mathf.Min(time,dt));
+                        if (weight<=0 && recoil==Vector2.zero) shock=default;
+                    }
+                    var local=inverse*recoil.World(0);
+                    impulse=new Vector3(13*local.z,-11*local.x,-17*local.x);
+                    brace=recoil.magnitude*Detail;
+                    f.Feet.Shift+=(recoil.World(0)*(.082f*Detail)-Vector3.up*(speed*.086f*brace))*f.Stature;
+                    // Both clavicles and the prop share this rotation.
+                    ArmSwing=new Vector2(52*brace,-14*local.x*Detail);
+                }
                 if (loose || planted>0 && settled)
                     turn.Advance(f.Feet.LookAhead,f.Feet.Lead,f.Feet.TurnStep,load,dt,Effort);
                 else turn.Advance(0,0,0,load,dt,Effort);
-                if (loose) ArmSwing=turn.Arms*(Detail*(1-f.ReachWeight));
+                if (loose) ArmSwing+=turn.Arms*(Detail*(1-f.ReachWeight));
                 if (!busy && settled)
-                    brace=Flinch(pose,person)*Detail*(.96f-.16f*style.Drive)*(1-.46f*speed);
+                    brace=Mathf.Max(brace,Flinch(pose,person)*Detail*(.96f-.16f*style.Drive)*(1-.46f*speed));
                 if (!busy && !f.Hit.Active && f.Flat==0)
                 {
                     // A held pose replaces the authored spine. Keep a small
@@ -1489,6 +1620,23 @@ namespace Siltline
                 // In the body frame negative Z roll leans onto it, and
                 // negative Y yaw brings the opposite shoulder forward.
                 float support=-f.Blend.WeightTransfer(f)*Mathf.Min(1,speed*2);
+                // Keep the feet on their distance clock. Vary compression and
+                // arm recovery on the two steps rather than sliding a sole.
+                float rush=mobile && manner.Hurrying ? speed*(.82f+.18f*person.Drive) : 0;
+                urgency=continuous ? Mathf.MoveTowards(urgency,rush,dt*(rush>urgency ? 6 : 3)) : rush;
+                var lateral=f.Feet.Drive.Bend.World(0);
+                float turnLoad=Vector3.Dot(f.Bearing*Vector3.right,lateral);
+                if (mobile && (urgency>0 || f.Feet.Drive.Push!=Vector2.zero))
+                {
+                    float low=f.ClipName is "Scramble" or "CrouchWalk" or "Crouch" ? .45f : 1;
+                    float sink=urgency*(1+support*person.Bias*.36f);
+                    float drive=Mathf.Clamp(change.z,-2,2);
+                    f.Feet.Shift+=(lateral*.027f-Vector3.up*(.058f*sink+.017f*Mathf.Abs(drive)))*
+                        (low*Detail*f.Stature);
+                    pitch+=(5*drive-10*sink)*low;
+                    roll-=5*low*turnLoad;
+                    ArmSwing+=new Vector2(12*sink-3*drive,-6*rotation-4*support*person.Bias*urgency)*(Detail*low);
+                }
                 // Some run tall and economical, others drive forward and
                 // swing harder. Don't change foot timing to obtain the effect.
                 yawBody+=support*(9-3*load+style.Drive*(1+2*running));
@@ -1516,7 +1664,7 @@ namespace Siltline
                 pitch-=Effort*(4+3*quiet)+style.Drive*(2.35f+running*3.5f);
                 float nod=0, check=0;
                 float pitchDrive=3.1f*change.z-21*f.Contact.Grade*speed;
-                float bank=-2.2f*change.x-4*Vector3.Dot(f.Bearing*Vector3.right,f.Feet.Drive.Bend.World(0));
+                float bank=-2.2f*change.x-4*turnLoad;
                 // Leave a little suspension in the shoulders even at full
                 // reach. The arm pair and prop bank together over each foot.
                 AimRoll=Detail*(1-f.Flat)*(support*(1.35f+.95f*load)+rotation*1.4f);
@@ -1589,10 +1737,13 @@ namespace Siltline
                     look=new Vector3(Mathf.Lerp(resting ? -12 : -6,4,focus),0,0);
                 }
                 float turning=Mathf.InverseLerp(9,32,Mathf.Abs(f.Feet.Lead));
-                if (available && !busy && pose.WatchSeconds>0)
+                bool throwing=freeBody && pose.Throwing && f.ClipName=="Throw";
+                if (mobile) look.y+=rotation*urgency*7;
+                if (throwing) Throw(f,ref look);
+                else if (available && !busy && pose.WatchSeconds>0)
                     Watch(pose,person,f.Feet.Lead,ref torso,ref look);
                 else if (available && !busy && manner.Current!=Habit.None)
-                    shoulders=manner.Express(style,Mathf.Max(speed,turning),Effort,ref torso,ref look);
+                    shoulders=manner.Express(style,manner.Hurrying ? turning : Mathf.Max(speed,turning),Effort,ref torso,ref look);
                 float follow=continuous ? 1-Mathf.Exp(-dt*(12-load*6)) : 1;
                 if (propped)
                 {
@@ -1603,7 +1754,7 @@ namespace Siltline
                 Torso=Vector3.Lerp(Torso,torso,follow);
                 // Releasing a sideways glance at full speed adds to a pivot
                 // in one direction and cancels the head lead in the other.
-                float lookRate=Mathf.Lerp(14,4,turning);
+                float lookRate=throwing ? 18 : Mathf.Lerp(14,4,turning);
                 Look=Vector3.Lerp(Look,look,continuous ? 1-Mathf.Exp(-dt*lookRate) : 1);
             }
 
@@ -1628,7 +1779,7 @@ namespace Siltline
                 // difference so shoulder motion doesn't steer the head twice.
                 float twist=turn.Twist*(weight+.5f*propped);
                 float bank=turn.Bank*weight;
-                var bend=Torso*weight+new Vector3(-Mathf.Abs(bank)*.65f,twist*.36f,bank*.4f);
+                var bend=(Torso+impulse)*weight+new Vector3(-Mathf.Abs(bank)*.65f,twist*.36f,bank*.4f);
                 bend.y+=(low-propped)*f.Feet.Lead*.29f;
                 var waist=strideLoad.Waist*weight;
                 var shift=Torso*propped;

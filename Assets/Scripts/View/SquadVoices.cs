@@ -61,6 +61,7 @@ namespace Siltline
         const int Rate = 22050;
         const float Longest = 14;
         static readonly string[] Phrases=System.Enum.GetNames(typeof(Say));
+        static readonly string[] DigitKeys={"Number0","Number1","Number2","Number3","Number4","Number5","Number6","Number7","Number8","Number9"};
         static readonly string[] Bearings = { "East","NorthEast","North","NorthWest","West","SouthWest","South","SouthEast" };
 
         readonly Skirmish game;
@@ -72,8 +73,9 @@ namespace Siltline
         float[] mix => buffer.Samples;
         internal bool Filtering => buffer.Busy;
         readonly RadioCatalog catalog;
-        readonly Dictionary<(int slot,string line,int variant),(AudioClip clip,int samples)> clips = new();
-        readonly List<Part> sequence = new();
+        readonly Dictionary<(int slot,string line,int variant),(AudioClip clip,int samples)> clips = new(64);
+        readonly Dictionary<string,((string key,int slot,string text) sign,string digits)> extendedSigns = new();
+        readonly List<Part> sequence = new(8);
         readonly Dictionary<string,int> lastVariant = new();
         readonly List<Exchange> queue = new();
         readonly (BattleBus.Sound sound,float[] samples)[] fight;
@@ -717,13 +719,21 @@ namespace Siltline
             digits = "";
             if (name == null) return default;
             if (catalog.Signs.TryGetValue(name,out var sign)) return sign;
+            if (extendedSigns.TryGetValue(name,out var cached))
+            {
+                digits=cached.digits;
+                return cached.sign;
+            }
             int space = name.LastIndexOf(' ');
-            if (space <= 0 || !int.TryParse(name.Substring(space+1),out int serial) || serial <= 0) return default;
+            if (space <= 0 || !int.TryParse(System.MemoryExtensions.AsSpan(name,space+1),out int serial) || serial <= 0) return default;
             string role = name.Substring(0,space);
-            if (catalog.Signs.TryGetValue($"{role} {serial:00}",out sign)) return sign;
-            string number = serial.ToString();
-            if (!catalog.Signs.TryGetValue($"{role} 0{number[0]}",out sign)) return default;
-            digits = number.Substring(1);
+            if (!catalog.Signs.TryGetValue($"{role} {serial:00}",out sign))
+            {
+                string number = serial.ToString();
+                if (!catalog.Signs.TryGetValue($"{role} 0{number[0]}",out sign)) return default;
+                digits = number.Substring(1);
+            }
+            extendedSigns.Add(name,(sign,digits));
             return sign;
         }
 
@@ -742,7 +752,7 @@ namespace Siltline
                 words.Append(sign.text);
                 foreach (char digit in digits)
                 {
-                    string key = "Number"+digit;
+                    string key = DigitKeys[digit-'0'];
                     sequence.Add(new Part { Line = key });
                     words.Append(' ').Append(catalog.Captions.TryGetValue(key,out var number) ? number[0] : digit.ToString());
                 }
@@ -868,16 +878,16 @@ namespace Siltline
             line.Speaker = line.Unit < 0 ? "Command" : game.OwnDesk.Units[line.Unit].Call;
             // Each slot tracks what it wrote, even if another speaker interrupted the take.
             buffer.Fight.Clear();
-            System.Array.Clear(mix,0,buffer.Used);
             int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
             string recipient = line.Unit < 0 && line.NamedUnit >= 0 ? game.OwnDesk.Units[line.NamedUnit].Call : null;
             int end = 0;
             if (performances != null)
             {
+                System.Array.Clear(mix,0,buffer.Used);
                 if (recipient != null) end = performances.Mix("Command@"+recipient,line,mix,start,words);
                 if (end == 0) end = performances.Mix(line.Speaker,line,mix,start,words,recipient);
+                buffer.Used = end;
             }
-            buffer.Used = end;
             if (end == 0)
             {
                 line.Recording = null;
@@ -964,8 +974,10 @@ namespace Siltline
                 {
                     // Unity decompresses on load. Allow one cold clip per frame.
                     if (loaded) return at;
-                    string folder = slot < 0 ? "Command" : "Field"+slot;
-                    var clip = Resources.Load<AudioClip>($"Field/Voices/{folder}/{part.Line}{part.Variant}");
+                    words.Clear().Append("Field/Voices/");
+                    if (slot<0) words.Append("Command");
+                    else words.Append("Field").Append(slot);
+                    var clip = Resources.Load<AudioClip>(words.Append('/').Append(part.Line).Append(part.Variant).ToString());
                     if (clip == null || clip.channels != 1) return 0;
                     take = (clip,clip.samples);
                     if (take.samples <= 0) return 0;
@@ -975,11 +987,14 @@ namespace Siltline
                 // The source takes already include a short fade at either
                 // end. Don't put a phrase break inside a long serial number.
                 bool digit = part.Line.StartsWith("Number",System.StringComparison.Ordinal);
+                int silence=prepared.NextPart==0 ? 0 : at;
                 if (!digit) at += prepared.Gap;
                 int n = take.samples;
                 if (n >= mix.Length-Rate-at) return 0;
-                // Include the attempted read in the next clear even if GetData fails.
-                buffer.Used = at+n;
+                // GetData overwrites the speech. Clear only pauses and the old tail,
+                // keeping the high water mark across failed reads and interruptions.
+                if (at>silence) System.Array.Clear(mix,silence,at-silence);
+                buffer.Used = Mathf.Max(buffer.Used,at+n);
                 if (!take.clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
                 at += n;
                 bool call = digit || part.Line.StartsWith("Call",System.StringComparison.Ordinal);
@@ -988,6 +1003,9 @@ namespace Siltline
                     part.Line==prepared.Line.Direction ? .025f : .065f;
                 prepared.Gap = (int)(Rate*pause);
             }
+            Debug.Assert(at<=buffer.Used && buffer.Used<=mix.Length);
+            if (buffer.Used>at) System.Array.Clear(mix,at,buffer.Used-at);
+            buffer.Used=at;
             return at + prepared.Gap;
         }
 
@@ -1085,9 +1103,12 @@ namespace Siltline
 
             public bool Process()
             {
-                foreach (var (take,offset,gain) in Fight)
-                    MixFight(take,new System.Span<float>(Samples,offset,Signal.End-offset),gain);
-                Fight.Clear();
+                if (Fight.Count>0)
+                {
+                    foreach (var (take,offset,gain) in Fight)
+                        MixFight(take,new System.Span<float>(Samples,offset,Signal.End-offset),gain);
+                    Fight.Clear();
+                }
                 return Signal.Filter(Samples);
             }
         }

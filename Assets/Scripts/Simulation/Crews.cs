@@ -97,10 +97,11 @@ namespace Siltline
         public string CrewStatus(Structure b)
         {
             if (!ActiveCrewWork(b) || !crews.TryGetValue(b,out var c)) return null;
-            return c.Watch==null ? c.Reason : WatchStatus(b.Service,c).reason;
+            return c.Watch==null ? c.Reason : WatchStatus(b.Service,c,display:true).reason;
         }
 
-        (Crewing state,string reason) WatchStatus(Site post,Crew c)
+        // Reviews only need the text for a new unmanned notice. The panel always asks for live details.
+        (Crewing state,string reason) WatchStatus(Site post,Crew c,bool display)
         {
             // A seat on the last roll call is not necessarily a working crew.
             bool down=false;
@@ -112,15 +113,15 @@ namespace Siltline
                 down=true;
             }
             if (IncomingCrew(post.Host) is { } team)
-                return (Crewing.OnTheWay,PostDelay(post,units[team.Id]) ?? c.Arrival(team,down));
+                return (Crewing.OnTheWay,display ? PostDelay(post,units[team.Id]) ?? c.Arrival(team,down) : null);
             // An order can be stuck behind another job at the same FOB.
-            if (PostPurchase(post) is { } order) return (Crewing.OnTheWay,PostStatus(post,order.Role));
+            if (PostPurchase(post) is { } order) return (Crewing.OnTheWay,display ? PostStatus(post,order.Role) : null);
             if (c.Watch.Count==0) return (Crewing.Off,down ? "Crew down · Request relief" : "Unmanned · Request a team");
             if (c.Auto)
                 foreach (var request in c.Watch)
                     if (request.Waiting!=null && Ticks>=request.Due)
-                        return (Crewing.Unmanned,PostStatus(post,request.Role));
-            return (Crewing.Off,PostStatus(post,c.Watch[0].Role));
+                        return (Crewing.Unmanned,display || c.State!=Crewing.Unmanned ? PostStatus(post,request.Role) : null);
+            return (Crewing.Off,display ? PostStatus(post,c.Watch[0].Role) : null);
         }
 
         // One crewed work looked at per tick, so the search is spread out.
@@ -141,7 +142,7 @@ namespace Siltline
         {
             if (c.Watch!=null)
             {
-                var (state,reason)=WatchStatus(b.Service,c);
+                var (state,reason)=WatchStatus(b.Service,c,display:false);
                 NotifyCrew(b,c,state,reason);
                 return;
             }

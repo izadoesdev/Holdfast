@@ -113,6 +113,7 @@ namespace Siltline
         readonly Preferences prefs;
         double nextDetent,nextTurn;
         readonly List<BattleBus.Channel> fires=new();
+        int activeFires;
         // One lookup per event, including both decoded layers and their shuffles.
         sealed class Takes
         {
@@ -126,7 +127,9 @@ namespace Siltline
         readonly Dictionary<int,Bed> machines=new();
         readonly Stack<Bed> parked=new();
         readonly List<VisibleEnemy> filtered = new(64);
-        bool[] fallen = new bool[64];
+        bool[] fallen;
+        readonly int surveyedBuildings;
+        int collapseRevision;
         uint dice = 0x9e3779b9;
         int heardTo, radioSerial, losses, bursts, finished;
         bool primed, radioPrimed, skipped;
@@ -227,6 +230,10 @@ namespace Siltline
         public FieldAudio(Skirmish game,Transform parent)
         {
             this.game = game;
+            var buildings=game.Map.Structures;
+            fallen=new bool[buildings.Count+16];
+            while (surveyedBuildings<buildings.Count && buildings[surveyedBuildings].SightMap==game.Map)
+                ++surveyedBuildings;
             districtDistance=game.Map.Size.Center.magnitude;
             view = parent.GetComponent<FieldPosePass>()?.View;
             var host = new GameObject("Field sounds");
@@ -322,7 +329,10 @@ namespace Siltline
         // The air feed can narrow the picture. Reveal must never widen the mix.
         static bool Visible(in Shot shot,FieldView view) => shot.Seen && (view==null || view.ShowsLaunch(shot));
 
-        internal static string Report(in Shot shot,Faction faction,FieldView view=null) => !Visible(shot,view) ? "Rifle" : shot.Weapon switch
+        internal static string Report(in Shot shot,Faction faction,FieldView view=null) =>
+            Report(shot,faction,Visible(shot,view));
+
+        static string Report(in Shot shot,Faction faction,bool visible) => !visible ? "Rifle" : shot.Weapon switch
         {
             Weapon.Rifle when faction==Faction.Frontier => "RifleAK",
             Weapon.Marksman when shot.Sniper => "Sniper",
@@ -412,7 +422,7 @@ namespace Siltline
             var end = shot.Impact.Ground();
             bool visible=Visible(shot,view);
             var weapon = visible ? shot.Weapon : Weapon.Rifle;
-            string report = Report(shot,game.Of(shot.Side).Faction,view);
+            string report=Report(shot,game.Of(shot.Side).Faction,visible);
             Vector2 closest = end;
             Vector2 path=default;
             float along=1, separation=1;
@@ -538,21 +548,23 @@ namespace Siltline
             var end=contact.Ground();
             if (shot.Travelling && !visible)
                 Hear(rig,end,"Snap",.46f*PassGain(rig,end,14),Pass,along:1,elevation:contact.y);
+            var cue=Locate(rig,end,heavy ? Heavy : Landing,contact.y);
             if (heavy)
             {
-                HeavyLanding(shot,Locate(rig,end,Heavy,contact.y),rig.SoundSpan,heard,view);
+                HeavyLanding(shot,cue,rig.SoundSpan,heard,view);
                 if (!wall) return;
+                // The chip shares the wall path. Only the heavy report sends a reflection.
+                cue.Lane=Landing;
+                cue.Delay+=.055f;
             }
 
             // Small details recede sooner than reports. A witnessed glancing hit
             // sweeps out along the reflection, never back toward a hidden gun.
             bool metal=armor || mounted && shot.Material==CoverMaterial.Metal;
             bool chip=wall || mounted && shot.Material is (CoverMaterial.Stone or CoverMaterial.Timber);
-            var cue=Locate(rig,end,Landing,contact.y);
             float detail=RangeGain(cue.Ground);
             cue.Sound=metal ? "Plate" : chip ? "Chip" : "Thud";
             cue.Gain=cue.ListenerGain*(detail*(metal ? .47f : chip ? .38f : .29f));
-            if (heavy) cue.Delay=TravelDelay(cue.Ground)+.055f;
             heard.Add(cue);
             if (!heavy && (metal || wall) && (!mounted || visible && FieldEffects.Glances(shot)))
             {
@@ -716,8 +728,9 @@ namespace Siltline
                     var p=next;
                     next=p.NextFade;
                     if (p.Path==null) continue;
-                    if (!p.Voice.Started) Fade(p);
-                    else FollowListener(p,time,dt,cut,false);
+                    var voice=p.Voice.Source;
+                    if (!voice.Started) Fade(p);
+                    else FollowListener(p,voice,time,dt,cut,volumeChanged:false,started:true);
                 }
                 Timings.Lap(Timings.Part.AudioFollow,following);
             }
@@ -757,7 +770,8 @@ namespace Siltline
                 warnings.Clear();
                 flying.Clear();
                 foreach (var bed in beds) if (bed.Key!=int.MinValue) Park(bed);
-                foreach (var fire in fires) StopLayer(fire);
+                for (int i=0;i<activeFires;i++) StopLayer(fires[i]);
+                activeFires=0;
                 mixer.ResetMix();
                 radio.Stop();
                 intensity=duckPass=0;
@@ -805,6 +819,8 @@ namespace Siltline
 
         static float Tone(float distance,float perspective,float pathCutoff)
         {
+            // A wall below the lowest air cutoff already determines the result.
+            if (pathCutoff>0 && pathCutoff<=DistantCutoff) return pathCutoff;
             float air=Mathf.Min(Muffle(distance),Mathf.Lerp(19500,5200,perspective));
             return pathCutoff>0 ? Mathf.Min(air,pathCutoff) : air;
         }
@@ -919,10 +935,13 @@ namespace Siltline
 
         void RetimeWarnings(float tick,float speed)
         {
-            foreach (var p in playing)
+            foreach (var entry in warnings)
             {
+                // A finished whistle's channel may already belong to another round.
+                var p=entry.Value.player;
+                if (p==null) continue;
                 ref readonly var cue=ref p.Cue;
-                if (cue.Lane!=Incoming || cue.Explosion<=game.Ticks) continue;
+                if (cue.Lane!=Incoming || cue.Round!=entry.Key || cue.Explosion<=game.Ticks || !p.Voice.Playing) continue;
                 float remaining=cue.Delay+(cue.Explosion-tick)*Skirmish.Step/speed;
                 if (remaining>0) mixer.Retime(p.Voice,remaining);
             }
@@ -1095,7 +1114,12 @@ namespace Siltline
         {
             var all = game.Map.Structures;
             if (fallen.Length < all.Count) System.Array.Resize(ref fallen,all.Count+16);
-            for (int i = 0; i < all.Count; ++i)
+            // Surveyed walls bump SightRevision on collapse and repair. Appended
+            // works can include outposts without a sight shell, so always poll them.
+            int first=primed && collapseRevision==game.Map.SightRevision ? surveyedBuildings : 0;
+            collapseRevision=game.Map.SightRevision;
+            Debug.Assert(first<=all.Count);
+            for (int i=first;i<all.Count;++i)
             {
                 bool down = all[i].Collapsed;
                 if (down == fallen[i]) continue;
@@ -1219,7 +1243,8 @@ namespace Siltline
         {
             int count=burning?.Count??0;
             while (fires.Count<count) fires.Add(mixer.Create());
-            for (int i=0;i<fires.Count;i++)
+            activeFires=Mathf.Max(activeFires,count);
+            for (int i=0;i<activeFires;i++)
             {
                 var voice=fires[i];
                 float target=0;
@@ -1236,6 +1261,8 @@ namespace Siltline
                 voice.Gain=cut || EffectsVolume<=0 ? target : Mathf.MoveTowards(voice.Gain,target,dt*.8f);
                 if (i>=count && voice.Playing && voice.Gain==0) mixer.StopVoice(voice);
             }
+            // Keep channels pooled, but leave only audible tails in the update loop.
+            while (activeFires>count && !fires[activeFires-1].Playing) --activeFires;
         }
 
         // Ignore old entries and coalesce a burst of calls into a single squelch.
@@ -1258,8 +1285,11 @@ namespace Siltline
             radio.Play();
         }
 
-        internal static float ListenerScale(float gain,float original,bool protectedCue) =>
-            Mathf.Clamp(gain/Mathf.Max(.001f,original),protectedCue ? .8f : 0,1);
+        internal static float ListenerScale(float gain,float original,bool protectedCue)
+        {
+            float reference=Mathf.Max(.001f,original);
+            return gain>=reference ? 1 : Mathf.Max(protectedCue ? .8f : 0,gain/reference);
+        }
 
         void Fade(Playing p)
         {
@@ -1293,23 +1323,22 @@ namespace Siltline
 
                 for (var p=path.First;p!=null;p=p.Next)
                 {
+                    var voice=p.Voice.Source;
                     if (retrace)
                     {
-                        p.Voice.Cutoff=cutoff;
+                        voice.Cutoff=cutoff;
                         p.Aim(gain,pan,path.Acoustic.Gain);
                     }
                     else if (turned) p.Pan=pan;
                     if ((retrace || turned) && p.Duration>0 && (p.Cue.Lane==Pass || p.Cue.Segment!=default))
                         p.Cue.Sweep(listenerRight,rig.SoundSpan,p.Pan);
-                    FollowListener(p,time,dt,cut,volumeChanged);
+                    FollowListener(p,voice,time,dt,cut,volumeChanged,voice.Started);
                 }
             }
         }
 
-        void FollowListener(Playing p,float time,float dt,bool cut,bool volumeChanged)
+        void FollowListener(Playing p,BattleBus.Voice voice,float time,float dt,bool cut,bool volumeChanged,bool started)
         {
-            var voice=p.Voice.Source;
-            bool started=voice.Started;
             bool snap=cut || !started;
             if (p.Level!=p.Target || volumeChanged)
             {
