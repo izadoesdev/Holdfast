@@ -158,7 +158,8 @@ namespace Siltline
         internal Role LightTransport => FreeTowns ? Role.Warden : Role.AFV;
         internal bool Offers(Role role) => (uint)role<Profile.Roster.Length && !Profile.Retired(role) &&
             (!Profile.Roster[(int)role].MountedGun || role==LightTransport) &&
-            (!Profile.Battery(role) || Profile.BatteryFaction(role)==Faction);
+            (!Profile.Battery(role) || Profile.BatteryFaction(role)==Faction ||
+             Faction==Faction.China && role is Role.Badger or Role.Sokol);
         internal bool Offers(Profile model) => model==Profile.FieldBus ? FreeTowns : model!=Profile.Runner && Offers(model.Family);
         internal string UnitName(Profile unit) => unit.OrderName(Faction);
         public readonly DeliverySchedule Inbound;

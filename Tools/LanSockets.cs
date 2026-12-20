@@ -763,7 +763,7 @@ namespace Siltline
             Host.CycleFaction(-2);
             Expect(4,1,-1,2,-2);
             Require(Host.Rules.FactionFor(-2)!=original,"fourth faction did not change");
-            for (int i=0;i<2 && Host.Rules.FactionFor(-2)!=target;i++) Host.CycleFaction(-2);
+            for (int i=0;i<MatchRules.FactionCount && Host.Rules.FactionFor(-2)!=target;i++) Host.CycleFaction(-2);
             Expect(4,1,-1,2,-2);
             Require(players.All(p=>p.Rules.FactionFor(2)==target && p.Rules.FactionFor(-2)==target),
                 "two teams sharing a faction");

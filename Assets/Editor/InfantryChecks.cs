@@ -42,7 +42,7 @@ namespace Siltline.Editor
         static void PropSockets()
         {
             foreach (var model in Profile.Roster)
-            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
             {
                 if (Profile.Retired(model.Family) || !model.Human) continue;
                 var body=UnityEngine.Object.Instantiate(Resources.Load<GameObject>("Field/Models/"+model.Model));

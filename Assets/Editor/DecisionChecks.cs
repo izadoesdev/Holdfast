@@ -139,7 +139,7 @@ namespace Siltline.Editor
             PurchasePriorities(vale,field,Faction.Union);
             PurchasePriorities(vale,field,Faction.Frontier);
             PurchasePriorities(vale,field,Faction.FreeTowns);
-            foreach (var faction in new[]{Faction.Frontier,Faction.Union,Faction.FreeTowns})
+            foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
             {
                 var house=new Structure(0,"Farm","Post",vale.home+Vector2.right*90,0,3.7f,new Routes(),vale.home);
                 var force=new Force(-1,vale.home,"Test",0,faction:faction){ Personnel=10 };
@@ -675,7 +675,7 @@ namespace Siltline.Editor
             var town=new Town(field,2);
             var house=new Structure(0,"Farm","North",town.Center+Vector2.up*11,0,3.7f,new Routes(),town.Center);
             var from=town.Center-Vector2.up*160;
-            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
             {
                 var desk=new CommandPost();
                 var ai=new Commander(new Force(-1,vale.home,"Test",0,faction:faction),vale.relays,new[]{house},towns:new[]{town});
@@ -1392,7 +1392,7 @@ namespace Siltline.Editor
             var square=town.Center+Vector2.right*12;
             var target=new Structure(0,"Farm","North",square+Vector2.up*16,0,3.7f,roads,town.Center);
             var cover=new Structure(1,"Farm","South",square-Vector2.up*11,180,3.7f,roads,town.Center);
-            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
             {
                 var force=new Force(-1,vale.home,"Test",0,faction:faction);
                 var ai=new Commander(force,vale.relays,new[]{target,cover},towns:new[]{town,far});

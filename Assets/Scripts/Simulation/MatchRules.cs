@@ -1,12 +1,20 @@
 namespace Siltline
 {
-    public enum Faction { Union, Frontier, FreeTowns }
+    // The first three ordinals are persisted in existing player preferences.
+    public enum Faction { Union, Frontier, FreeTowns, China }
     public enum BattleMode { Conquest, Holdout, Breakthrough, TownControl }
     public enum Difficulty { Easy, Regular, Veteran }
     public enum Ending { None, BasesLost, BasesTaken, AlderLost, ThornTaken, Held, Expired, TownsWon, TownsLost }
 
     public readonly struct MatchRules
     {
+        public const int FactionCount=(int)Faction.China+1;
+        public static string FactionName(Faction faction) => faction switch
+        {
+            Faction.Union => "U.S.", Faction.Frontier => "Russia",
+            Faction.FreeTowns => "Rebels", Faction.China => "China",
+            _ => throw new System.ArgumentOutOfRangeException(nameof(faction))
+        };
         public readonly BattleMode Mode;
         public readonly Difficulty Rival;
         public readonly bool Versus;
@@ -38,7 +46,7 @@ namespace Siltline
         internal MatchRules Armies(int count,int ai,int change=0)
         {
             var current=this;
-            Faction Next(int side) => side==change ? (Faction)(((int)current.FactionFor(side)+1)%3) : current.FactionFor(side);
+            Faction Next(int side) => side==change ? (Faction)(((int)current.FactionFor(side)+1)%FactionCount) : current.FactionFor(side);
             return new MatchRules(Mode,Minutes,Supplies,Rival,TownTarget,count>2 || ai!=2,
                 Next(1),count,ai,Next(-1),Next(2),Next(-2));
         }
@@ -72,7 +80,7 @@ namespace Siltline
         public MatchRules(BattleMode mode, int minutes = 15, int supplies = 100, Difficulty rival = Difficulty.Veteran,
             int townTarget = Town.Standard, bool versus = false, Faction alderFaction = Faction.Union,
             int teamCount=2, int aiMask=-1, Faction? thornFaction=null, Faction birchFaction=Faction.FreeTowns,
-            Faction flintFaction=Faction.Union)
+            Faction flintFaction=Faction.China)
         {
             TownTarget=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
             townObjective=$"Lead in blocks to score. First to {TownTarget} wins.";

@@ -321,7 +321,7 @@ namespace Siltline
                 Mathf.Clamp(SavedOptions.Read("BattleSupplies",100),100,MatchRules.MaxSupplies),
                 ValidDifficulty(rival) ? (Difficulty)rival : Difficulty.Veteran,
                 SavedOptions.Read("TownTarget",Town.Standard),
-                alderFaction:(uint)faction<=(uint)Faction.FreeTowns ? (Faction)faction : Faction.Union);
+                alderFaction:(uint)faction<MatchRules.FactionCount ? (Faction)faction : Faction.Union);
             hud = FieldHud.Create(this);
             lens=Camera.main;
             if (!lens)
@@ -2938,7 +2938,7 @@ namespace Siltline
                         Setup=Setup.With(rival:(Difficulty)id);
                     break;
                 case Action.ChooseFaction:
-                    if (Menu==Panel.Setup && (uint)id<=(uint)Faction.FreeTowns)
+                    if (Menu==Panel.Setup && (uint)id<MatchRules.FactionCount)
                         Setup=Setup.With(alderFaction:(Faction)id,thornFaction:Lan.Lobby ? Setup.FactionFor(-1) : null);
                     break;
                 case Action.District:

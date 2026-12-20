@@ -7,6 +7,20 @@ namespace Siltline
         // Throws on the first broken rule, like the other field checks.
         internal static string Run(Vale vale)
         {
+            var four=new MatchRules(BattleMode.TownControl,teamCount:4);
+            var match=new Skirmish(vale,four);
+            var army=match.Of(-2);
+            if (army.Faction!=Faction.China || !army.Offers(Role.Badger) || !army.Offers(Role.Sokol) ||
+                army.Offers(Role.Katyusha) || army.Offers(Profile.FieldBus))
+                throw new System.InvalidOperationException("China did not receive its combined battery roster");
+            for (int i=0;i<MatchRules.FactionCount;i++)
+            {
+                var changed=four.Armies(4,0,-2);
+                if (changed.FactionFor(-2)==four.FactionFor(-2) || changed.FactionFor(2)!=Faction.FreeTowns)
+                    throw new System.InvalidOperationException("Changing the fourth player disturbed another army");
+                four=changed;
+            }
+            if (four.FactionFor(-2)!=Faction.China) throw new System.InvalidOperationException("Incomplete faction cycle");
             (string union,string frontier)? opening=null;
             foreach (var alder in new[]{Faction.Union,Faction.Frontier})
             {

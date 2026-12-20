@@ -1253,7 +1253,7 @@ namespace Siltline
                 foreach (var battery in Profile.Batteries)
                 {
                     var role=battery.Family;
-                    if (Profile.BatteryFaction(role)!=own.Faction) continue;
+                    if (!own.Offers(role)) continue;
                     if (roster[(int)role]>0) return;
                     if (role!=Role.Katyusha || barrage) pick=role;
                 }

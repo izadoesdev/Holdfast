@@ -1047,7 +1047,7 @@ namespace Siltline
 
         Rect TeamArt(Role role)
         {
-            int cell=9*(int)Game.Own.Faction+InfantryIndex(role);
+            int cell=9*(Game.Own.Faction==Faction.China ? 0 : (int)Game.Own.Faction)+InfantryIndex(role);
             return new Rect(1032+cell%6*168,layout.iconTop+4+cell/6*104,160,96);
         }
 
@@ -2499,13 +2499,14 @@ namespace Siltline
                 string rate=Phrase("+{0}/s",rates[MatchRules.IndexOf(army.Side)]);
                 if (count>2)
                 {
-                    Text(name,cell.x,cy,14,tint,Type.Heavy,max:cell.width-76);
+                    ArmyFlag(army.Faction,cell.x,cy,18);
+                    Text(name,cell.x+23,cy,14,tint,Type.Heavy,max:cell.width-99);
                     Text(Number(Game.Score(army.Side)),cell.xMax-34,cy,16,white,Type.Heavy,Align.Right,max:40);
                     Text(rate,cell.xMax,cy,13,tint,Type.Heavy,Align.Right,max:30);
                 }
                 else
                 {
-                    Crest(army.Faction,cell.x,cy-9,18,tint);
+                    ArmyFlag(army.Faction,cell.x,cy,20);
                     Text(name,cell.x+24,cy-9,14,tint,Type.Heavy,max:cell.width-25);
                     Text(Number(Game.Score(army.Side)),cell.x+24,cy+9,19,white,Type.Heavy,max:cell.width-62);
                     Text(rate,cell.xMax,cy+9,15,tint,Type.Heavy,Align.Right,max:36);

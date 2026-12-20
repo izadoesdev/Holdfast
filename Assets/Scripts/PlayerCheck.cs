@@ -1000,6 +1000,13 @@ namespace Siltline
                 field.Act(Action.Setup);
                 yield return null;
                 Save(lens,target,"BattleSetup");
+                foreach (var faction in new[]{Faction.FreeTowns,Faction.China})
+                {
+                    yield return Click(mouse,hud.ControlCenter(Action.ChooseFaction,(int)faction));
+                    Require(field.Setup.AlderFaction==faction && field.Setup.FactionFor(-1)==Faction.Union ?
+                        null : "Faction selection lost the solo opponent");
+                }
+                Save(lens,target,"ChinaSetup");
                 yield return Click(mouse,hud.ControlCenter(Action.ChooseFaction,(int)Faction.Frontier));
                 field.Act(Action.Stock,field.Setup.Supplies);
                 Require(field.Setup.AlderFaction==Faction.Frontier ? null : "Stock change reset Frontier selection");
@@ -1447,7 +1454,7 @@ namespace Siltline
                     ? null : "Infantry kept a build card or lost its shortcuts");
                 Require(hud.ControlCenter(Action.Map)==chartCenter ? null : "Map moved on changing tabs");
                 foreach (var role in new[]{Role.Line,Role.Medic,Role.Guard,Role.AntiArmor,
-                    Role.Mortar,Role.Sniper,Role.Drone})
+                    Role.Mortar,Role.Sniper,Role.Drone,Role.Engineer,Role.Scout})
                 {
                     var hit=hud.Hit(hud.ControlCenter(Action.Buy,(int)role),out bool label);
                     Require(!label && hit==(Action.Buy,(int)role) ? null : "Covered infantry order "+role);
@@ -1473,6 +1480,17 @@ namespace Siltline
                 Require(f.Queue.Count==0 && f.Supplies==price && f.Personnel==60 ?
                     null : "Cancelling the drone failed to return the crew and supplies");
                 f.Supplies=1000;
+                foreach (var (role,key) in new[]{(Role.Engineer,Key.Digit8),(Role.Scout,Key.Digit9)})
+                {
+                    var before=(f.Supplies,f.Personnel,f.Reserved);
+                    yield return PressKey(key);
+                    Require(f.Queue.Count==1 && f.Queue[0].Role==role && f.Supplies==before.Supplies-f.UnitCost(role) &&
+                        f.Personnel==before.Personnel-Profile.Roster[(int)role].Personnel && f.Reserved==before.Reserved+1
+                        ? null : $"{key} failed to reserve {role} on the infantry tab");
+                    field.Act(Action.CancelProduction,f.Queue[0].Ticket);
+                    Require(f.Queue.Count==0 && (f.Supplies,f.Personnel,f.Reserved)==before ?
+                        null : $"Refund did not restore {role} supplies, personnel and slot");
+                }
                 var narrow=CaptureBuffer(844,390);
                 CaptureTarget(lens,narrow);
                 for (int i=0;i<5;i++) yield return null;
@@ -1640,6 +1658,15 @@ namespace Siltline
                 yield return Click(mouse,hud.ControlCenter(Action.Outpost,f.Sites.IndexOf(post)));
                 Require(hud.Outpost==post && hud.Inset==0 ? null : "Outpost label did not open orders in the field");
                 Require(!game.PostRequested(post,Role.Line) && f.Queue.Count==0 ? null : "Unrequested infantry order");
+                foreach (var role in new[]{Role.Engineer,Role.Scout})
+                {
+                    var before=(f.Supplies,f.Personnel,f.Reserved);
+                    yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
+                    Require(game.PostRequested(post,role) ? null : $"Could not request {role} at the outpost");
+                    yield return Click(mouse,hud.ControlCenter(Action.PostTeam,(int)role));
+                    Require(!game.PostRequested(post,role) && f.Queue.Count==0 && (f.Supplies,f.Personnel,f.Reserved)==before ?
+                        null : $"Cancelling the {role} watch left a request or reservation");
+                }
                 var infantryOrder=hud.ControlCenter(Action.PostTeam,(int)Role.Line);
                 Point(mouse,infantryOrder);
                 yield return null;
@@ -5960,9 +5987,64 @@ namespace Siltline
                 foreach (var p in team.People)
                     Require(Vector2.Distance(p.Position,group.Destination)<9 ? null : "Regroup left a member behind");
                 Debug.Log("Squad: located displaced leader and regrouped all six");
+                yield return FieldOrders(field,lens,target,team,group);
                 yield break;
             }
             throw new Exception($"Squad failed to settle at {goal}: {group.Activity}");
+        }
+
+        static IEnumerator FieldOrders(FieldGame field,Camera lens,RenderTexture target,Section team,Group group)
+        {
+            var game=field.Game;
+            var hud=field.Display;
+            var mouse=UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            if (!field.Paused) field.Act(Action.Pause);
+            field.Act(Action.Group,group.Id);
+            var marker=team.Position-field.Rig.Right*11;
+            var screen=team.Position-field.Rig.Right*6+field.Rig.North*3;
+            Vector2 Pixel(Vector2 p) => lens.WorldToScreenPoint(p.World(game.Map.Elevation(p)));
+            field.Rig.Frame((team.Position+marker)*.5f,16);
+            yield return null;
+            yield return null;
+            var carrier=team.People.Single(p=>p.Kit.Carried==Special.Smoke);
+            yield return Click(mouse,hud.ControlCenter(Action.FieldOrders));
+            Require(hud.OpenPanel==Action.FieldOrders && hud.HasPanelControl(Action.FieldPick,(int)FieldOp.Smoke) ?
+                null : "Selected infantry could not open field orders");
+            Save(lens,target,"FieldOrders");
+            yield return Click(mouse,hud.ControlCenter(Action.FieldPick,(int)FieldOp.Smoke));
+            Require(field.Mode==Tool.FieldPoint ? null : "Smoke did not start a ground pick");
+            yield return PressKey(Key.Escape);
+            Require(field.Mode==Tool.Select && field.First==group && !carrier.Kit.Spent && game.SmokeThrows.Count==0 ?
+                null : "Cancelling smoke lost the squad or spent its grenade");
+
+            yield return PressKey(Key.K);
+            yield return Click(mouse,hud.ControlCenter(Action.FieldPick,(int)FieldOp.AP));
+            var before=game.Own.Supplies;
+            yield return Click(mouse,Pixel(marker));
+            Require(field.Mode==Tool.Select && game.WorkingMine(group) &&
+                game.Own.Supplies==before-Skirmish.MineCost(game.Own.Faction,MineOrder.AP) ?
+                null : $"Defence placement failed at {marker} / {field.Message}");
+            for (int i=0;i<5*Production.TicksPerSecond && game.WorkingMine(group);i++) game.Tick();
+            Require(game.Minefields.Any(m=>m.Armed && m.Kind==MineOrder.AP && m.Side==group.Side &&
+                m.SeenBy(game.Viewer) && m.Contains(marker)) ? null : "Squad failed to mark the completed field");
+            Point(mouse,new Vector2(8,24));
+            yield return null;
+            yield return null;
+            Save(lens,target,"FieldDefence");
+
+            yield return PressKey(Key.K);
+            yield return Click(mouse,hud.ControlCenter(Action.FieldPick,(int)FieldOp.Smoke));
+            int release=game.Ticks;
+            yield return Click(mouse,Pixel(screen));
+            Require(game.SmokeThrows.Any(t=>t.carrier==carrier) && !carrier.Kit.Spent ?
+                null : $"Smoke did not start from the kit carrier / {field.Message}");
+            Point(mouse,new Vector2(8,24));
+            field.Act(Action.Pause);
+            for (int i=0;i<300 && game.Ticks<release+3*Production.TicksPerSecond;i++) yield return null;
+            Require(carrier.Kit.Spent && game.Map.Smoke.Any(c=>c.Side==team.Side && c.Tick>release &&
+                Vector2.Distance(c.Origin.Ground(),screen)<1 && c.Opacity(game.Ticks)>.5f) ?
+                null : $"No smoke over the ordered ground at {screen}");
+            Save(lens,target,"InfantrySmoke");
         }
 
         // Ease in log zoom so the close end of the move doesn't rush past.

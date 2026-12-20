@@ -788,7 +788,7 @@ namespace Siltline.Editor
                 "lost traverse or engine pickup on departure");
 
             var truck=Profile.Roster[(int)Role.Hauler];
-            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
             {
                 var drive=VehicleLibrary.For(truck,faction);
                 Check(drive.Model==truck.ModelFor(faction) && drive.Axles.Wheelbase>0,

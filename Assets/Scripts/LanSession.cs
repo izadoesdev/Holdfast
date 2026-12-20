@@ -543,7 +543,7 @@ namespace Siltline
             Faction ReadFaction()
             {
                 var faction=(Faction)r.ReadByte();
-                Check(faction is Faction.Union or Faction.Frontier or Faction.FreeTowns);
+                Check((uint)faction<MatchRules.FactionCount);
                 return faction;
             }
             var rules=new MatchRules(mode,minutes,supplies,difficulty,target,versus,ReadFaction(),

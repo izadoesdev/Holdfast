@@ -200,6 +200,7 @@ namespace Siltline
 
         bool CoveredByRadio(Vector2 point)
         {
+            if (Game.RadioOverride(Game.Viewer,point) is bool linked) return linked;
             foreach (var site in Game.Sites)
             {
                 int range=Game.Own.RadioReach(site);

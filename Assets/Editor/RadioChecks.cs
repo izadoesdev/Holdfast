@@ -74,6 +74,7 @@ namespace Siltline.Editor
 
         public static string Run(Vale vale)
         {
+            ReceiverInterference();
             LoadReports(vale);
             Arcs();
             Library();
@@ -96,6 +97,31 @@ namespace Siltline.Editor
                 return $"{recording}. Busy company: {full.summary} / {reduced.summary} / {urgent.summary}";
             }
             finally { SquadVoices.Chatter=previous; }
+        }
+
+        static void ReceiverInterference()
+        {
+            var game=Flat();
+            var home=game.Company.Yard;
+            var at=home+Vector2.right*90;
+            game.Complete(new Assignment { Type=Works.Relay,Side=1,Start=at,End=at });
+            var radio=game.RadioFor(1);
+            var crew=game.StageCheck(1,Role.Line,home+Vector2.right*7);
+            var enemy=game.StageCheck(-1,game.Of(-1).LightTransport,at+Vector2.up*25);
+            game.Jammers.Add(new Skirmish.Jammer(enemy,at,-Skirmish.JamDeploy));
+            Check(game.PhoneOrder(game.Groups[crew.Id],at,true)==null,"failed to wire relay");
+
+            // Both receivers are in relay range and under the same interference.
+            // Only the squad beside the terminal gets the faster order.
+            var wired=game.StageCheck(1,Role.Line,at+Vector2.right*5);
+            var away=game.StageCheck(1,Role.Line,at+Vector2.right*25);
+            game.Stop(game.Groups[wired.Id]);
+            game.Stop(game.Groups[away.Id]);
+            int fast=Radio.Delay(away,home,true);
+            radio.Advance(fast);
+            Check(wired.LastReceived>0 && away.LastReceived==0,"jam or wire affected the wrong receiver");
+            radio.Advance(Radio.Delay(away,home,false));
+            Check(away.LastReceived>0,"interference discarded a delayed order");
         }
 
         static void Listen(SquadVoices voices,int frames=400,float elapsed=Skirmish.Step)

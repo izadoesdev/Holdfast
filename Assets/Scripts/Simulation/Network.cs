@@ -506,6 +506,7 @@ namespace Siltline
 
         bool RadioUp(Force f,Site post)
         {
+            if (RadioOverride(f.Side,post.Position) is bool linked) return linked;
             if (Ticks<post.JamUntil) return false;
             foreach (var s in f.Sites)
                 if (s!=post && !s.Lost && s.Type is Works.ForwardBase or Works.Relay &&

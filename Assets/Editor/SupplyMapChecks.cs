@@ -97,7 +97,7 @@ namespace Siltline.Editor
                 RoadRecovery(game,hud,hold);
                 TruckReports(game,hud,post);
                 MovingDelivery(field,hud);
-                foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+                foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
                     TruckProduction(field,hud,faction);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }

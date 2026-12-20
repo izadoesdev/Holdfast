@@ -240,11 +240,17 @@ namespace Siltline
             return x*x+y*y;
         }
 
+        // A wired terminal bypasses interference. Elsewhere the normal mast
+        // and vehicle ranges apply unless the receiver itself is jammed.
+        internal bool? RadioOverride(int side,Vector2 at) =>
+            Wired(side,at) ? true : Jammed(side,at) ? false : null;
+
         // Radios work best near a side's own FOBs and the forward bases its trucks reach.
         bool Supported(Section s)
         {
             var f = Of(s.Side);
             var at=s.Position;
+            if (RadioOverride(s.Side,at) is bool linked) return linked;
             for (int i = 0; i < f.Sites.Count; ++i)
             {
                 var site = f.Sites[i];

@@ -115,7 +115,7 @@ namespace Siltline
         bool PreviewingBattle => play.AtTitle || play.Menu is Panel.Setup or Panel.Lan;
         int BriefingSide => PreviewingBattle ? play.Lan.LocalSide : Game.Viewer;
         Color32 BriefingTint(int side) => side==BriefingSide ? friendlyMark : OpponentTint(side,BriefingSide,accent);
-        string ArmyLabel(MatchRules rules,int side) => Join(MatchRules.TeamName(side),"  /  ",FactionName(rules.FactionFor(side)));
+        string ArmyLabel(MatchRules rules,int side) => Join(MatchRules.TeamName(side),"  /  ",MatchRules.FactionName(rules.FactionFor(side)));
         string YourArmy(MatchRules rules) => Join("You command ",ArmyLabel(rules,play.Lan.LocalSide));
         static readonly string[] armyInitials=new string[4];
 
@@ -151,7 +151,7 @@ namespace Siltline
                     var faction=rules.FactionFor(side);
                     float left=box.x+(multi?(i%2)*box.width*.5f:setup?6+i*215:i*207);
                     float top=box.yMax+(multi?5+21*(i/2):setup?13:10);
-                    Crest(faction,left,top,18,color);
+                    ArmyFlag(faction,left,top+9,20);
                     Text(multi?ArmyLabel(rules,side):Join("FOB ",ArmyLabel(rules,side)),
                         left+(setup?26:24),top+9,setup?18:17,paper,Type.Heavy,max:setup?176:169);
                 }
@@ -241,7 +241,8 @@ namespace Siltline
                 string goal=rules.Towns ? Phrase("{0} pts",rules.TownTarget) :
                     rules.Deadline>0 ? Phrase("{0} min",rules.Minutes) : "Last army standing";
                 Text(label,x+16,y+24,30,color,Type.Heavy);
-                Text(Join(FactionName(rules.AlderFaction),"  ·  ",difficulties[(int)rules.Rival]),x+95,y+25,20,color,Type.Heavy,max:235);
+                ArmyFlag(rules.AlderFaction,x+95,y+25,27);
+                Text(Join(MatchRules.FactionName(rules.AlderFaction),"  ·  ",difficulties[(int)rules.Rival]),x+131,y+25,20,color,Type.Heavy,max:195);
                 Text(Join(MatchRules.Title(rules.Mode),"  ·  ",goal,Phrase("  ·  {0} supplies",rules.Supplies)),
                     x+16,y+57,19,color,max:box.width-54);
                 if (focused) Code("ENTER",box.xMax-50,y+24,ink,14,Align.Right);
@@ -460,7 +461,7 @@ namespace Siltline
                 "Buy a truck at a forward base to keep it supplied.",
                 $"Runners use trenches and carry up to {Skirmish.RunnerLoad} supplies.",
                 $"Soldiers refill within {Skirmish.InfantryReach} m of a stocked supply site."),
-            ("Free Towns",30,Picture(Profile.FieldBus),"Lead the Free Towns",
+            ("Rebels",30,Picture(Profile.FieldBus),"Lead the Rebels",
                 "Play as the rebels in solo or LAN battles.",
                 "Under Support, press 3 for the command bus or Y for the Reaper Drone.",
                 "The bus carries squads. Park it to relay orders."),
@@ -855,9 +856,9 @@ namespace Siltline
                 Text(MatchRules.TeamName(side),x+568,row.center.y,19,mine?amber:white,Type.Heavy);
                 var choice=new Rect(x+642,row.y+5,229,41);
                 if (lan.Hosting) ControlFace(choice,Hitbox(choice,Action.LanFaction,id:side));
-                Crest(faction,choice.x+9,choice.center.y-9,18,BriefingTint(side));
-                string label=faction==Faction.FreeTowns?"Free Towns (Rebels)":FactionName(faction);
-                Text(label,choice.x+36,choice.center.y,18,paper,Type.Heavy,max:choice.width-62);
+                ArmyFlag(faction,choice.x+10,choice.center.y,32);
+                string label=MatchRules.FactionName(faction);
+                Text(label,choice.x+52,choice.center.y,18,paper,Type.Heavy,max:choice.width-62);
                 if (lan.Hosting) Text(">",choice.xMax-16,choice.center.y,18,paper,Type.Heavy,Align.Center);
                 string players="";
                 for (int j=0;j<lan.Seats.Count;j++)
@@ -997,34 +998,14 @@ namespace Siltline
             if (focused) Code("ENTER",box.xMax-46,box.center.y,ink,13,Align.Right);
         }
 
-        static string FactionName(Faction faction) => faction switch
+        void ArmyFlag(Faction faction,float x,float centerY,float width)
         {
-            Faction.Union => "Union", Faction.Frontier => "Frontier", _ => "Free Towns"
-        };
-
-        // Match the field markings on the gantry, flag and district vehicles.
-        void Crest(Faction faction,float x,float y,float size,Color32 tint)
-        {
-            float k=size/24;
-            if (faction==Faction.Union)
-            {
-                for (int i=0;i<2;i++)
-                    Block(x+(4+i*10)*k,y+2*k,6*k,15*k,tint);
-                Block(x+k,y+19*k,22*k,4*k,tint);
-            }
-            else if (faction==Faction.FreeTowns)
-            {
-                for (int i=0;i<3;i++) Block(x+k,y+(2+i*8)*k,22*k,4*k,tint);
-            }
-            else
-            {
-                for (int i=0;i<2;i++)
-                {
-                    float top=y+(1+i*9)*k;
-                    Quad(new(x,top+7*k),new(x+12*k,top),new(x+12*k,top+6*k),new(x,top+13*k),tint,default);
-                    Quad(new(x+12*k,top),new(x+24*k,top+7*k),new(x+24*k,top+13*k),new(x+12*k,top+6*k),tint,default);
-                }
-            }
+            int n=(int)faction;
+            var src=new Rect(1708+n%2*176,832+n/2*176,n==0?152:150,n==0?80:100);
+            float height=width*src.height/src.width;
+            var flag=new Rect(x,centerY-height*.5f,width,height);
+            Block(x-1,flag.y-1,width+2,height+2,ink);
+            Paint(flag,white,src);
         }
 
         void FactionChoice(Rect box,Faction faction)
@@ -1034,8 +1015,8 @@ namespace Siltline
             ControlFace(box,hot,selected);
             var title=selected?ground:white;
             var copy=selected?ground:paper;
-            Crest(faction,box.x+10,box.y+9,22,selected?ground:amber);
-            Text(FactionName(faction),box.x+39,box.y+20,21,title,Type.Heavy,max:box.width-69);
+            ArmyFlag(faction,box.x+10,box.y+20,30);
+            Text(MatchRules.FactionName(faction),box.x+47,box.y+20,19,title,Type.Heavy,max:box.width-67);
             if (selected)
             {
                 var p=new Vector2(box.xMax-16,box.y+20);
@@ -1044,13 +1025,14 @@ namespace Siltline
             }
             var (first,second,third)=faction switch
             {
-                Faction.Union => ("Stocked posts speed up","building. Each depot","adds a unit slot."),
-                Faction.Frontier => ("Park a loaded truck","off road for first aid","and radio coverage."),
-                _ => ("Carry squads in the","command bus. Park it","to relay orders.")
+                Faction.Union => ("Faster building","near supplies.","Larger depots."),
+                Faction.Frontier => ("Parked trucks","give first aid","and radio links."),
+                Faction.China => ("Field mortars","and howitzers","on vehicles."),
+                _ => ("Volunteers and","a command bus","for three squads.")
             };
-            Text(first,box.x+10,box.y+44,16,copy,max:box.width-20);
-            Text(second,box.x+10,box.y+63,16,copy,max:box.width-20);
-            Text(third,box.x+10,box.y+82,16,copy,max:box.width-20);
+            Text(first,box.x+10,box.y+44,15,copy,max:box.width-20);
+            Text(second,box.x+10,box.y+63,15,copy,max:box.width-20);
+            Text(third,box.x+10,box.y+82,15,copy,max:box.width-20);
         }
 
         static readonly string[] difficulties=System.Enum.GetNames(typeof(Difficulty));
@@ -1077,9 +1059,8 @@ namespace Siltline
             if (play.Lan.Hosting)
                 Text(BriefingSide==1 ? "Choose teams and other factions in the lobby." : YourArmy(rules),
                     x+546,y+80,17,quiet,align:Align.Right,max:345);
-            FactionChoice(new Rect(x,y+98,178,96),Faction.Union);
-            FactionChoice(new Rect(x+184,y+98,178,96),Faction.Frontier);
-            FactionChoice(new Rect(x+368,y+98,178,96),Faction.FreeTowns);
+            for (int i=0;i<MatchRules.FactionCount;i++)
+                FactionChoice(new Rect(x+i*138,y+98,132,96),(Faction)i);
             Text("Game mode",x,y+217,19,paper,Type.Heavy);
             var map=new Rect(w-x-424,y+54,424,339);
             Block(map.x,y+53,map.width,1,steel);

@@ -893,7 +893,7 @@ namespace Siltline.Editor
         static void MountedGuns()
         {
             var flat=CheckTerrain.Flat();
-            foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+            foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
             foreach (var role in new[]{Role.Warden,Role.AFV})
             {
                 var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,alderFaction:faction));
