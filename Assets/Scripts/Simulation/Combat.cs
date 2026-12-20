@@ -2411,6 +2411,7 @@ namespace Siltline
             var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,fixedGun ? null : enemy,
                 !fixedGun && checkTarget && span<=barrel+enemy.ShotReach,stance);
             bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
+            bool overshoot=false;
             if (hit && !enemy.Team.Stats.Human) impact=HullPoint(Map,enemy,muzzle,impact);
             if (!hit)
             {
@@ -2422,9 +2423,19 @@ namespace Siltline
                     spread*=.46f+.45f*motion+.035f*p.PersonalFeed.Fired;
                 }
                 var miss=end+new Vector2(Roll()-.5f,Roll()-.5f)*spread;
-                impact=miss.World(atWindow ? impact.y+Roll()-.5f : Map.ImpactFloor(miss)+.08f);
-                // A miss through an opening keeps going until the next solid.
-                if (atWindow) impact=muzzle+(impact-muzzle).normalized*p.Range;
+                if (atWindow)
+                {
+                    impact=miss.World(impact.y+Roll()-.5f);
+                    impact=muzzle+(impact-muzzle).normalized*p.Range;
+                }
+                else
+                {
+                    // Long small-arms misses pass above the sight line. Forcing
+                    // them all into the dirt clips the next rifleman's ankles.
+                    float depth=Vector2.Dot(miss-end,aim);
+                    overshoot=depth>0 && !heavy && !launcher && enemy.Team.Stats.Human;
+                    impact=miss.World(overshoot ? impact.y+depth : Map.ImpactFloor(miss)+.08f);
+                }
             }
             var intended=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
                 atWindow ? Strike.Pass : Strike.Ground;
@@ -2433,13 +2444,9 @@ namespace Siltline
             if (obstructed) muzzle=start;
             if (!fixedGun || !obstructed)
                 path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy,checkTarget,stance);
-            bool pass=path.Outside || (checkTarget || atWindow && !hit) && path.Passed;
+            bool pass=path.Outside || (overshoot || checkTarget || atWindow && !hit) && path.Passed;
             if (path.Blocked || pass) hit=false;
             var recipient=path.Contact ?? enemy;
-#if UNITY_EDITOR
-            if (Ticks<=100 && recipient!=enemy && recipient.Team.Stats.Human)
-                Debug.Log($"RANK {Ticks} gun {p.Position} to {enemy.Position} rolled {hit} dest {impact} caught {recipient.Position} at {path.Point}, friendly {p.Team.Side==recipient.Team.Side}");
-#endif
             if (recipient!=enemy) hit=!path.Hull || heavy || launcher || !Profile.Armored(recipient.Team.Role);
             var role=p.Team.Role;
             var weapon=mounted ? Weapon.MountedGun : heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
