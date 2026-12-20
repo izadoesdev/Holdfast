@@ -3764,8 +3764,8 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             yield return Shot("HouseUpper",Window(Find(true)));
             yield return Shot("HouseGround",Window(Find(false)));
-            var overflow=squads.First(s=>s.Present>s.Held);
-            field.Act(Action.Group,overflow.Id);
+            var outsideSquad=squads.First(s=>s.Present>s.Held);
+            field.Act(Action.Group,outsideSquad.Id);
             Point(mouse,Window(Find(false)));
             yield return null;
             field.Act(Action.Structure,house.Id);
@@ -3773,7 +3773,7 @@ namespace Siltline
             var room=field.Display.ReportedRoom(house);
             int available=Mathf.Max(0,house.Capacity-squads.Where(g=>g.Garrison==house.Id).Sum(g=>g.Held));
             Require(room.HasValue && room.Value.free==available &&
-                room.Value.outside==Mathf.Max(0,overflow.Present-overflow.Held-available) ?
+                room.Value.outside==Mathf.Max(0,outsideSquad.Present-outsideSquad.Held-available) ?
                 null : "Entry forecast disagreed with the garrison reports");
             Save(lens,target,"HouseCapacity");
             field.Act(Action.DismissHouse);
