@@ -366,7 +366,8 @@ namespace Siltline
         // Stop at the first visible veto. Physical hits keep competing for nearest contact.
         internal bool CheckInterceptor(Skirmish game,Person p,Vector3 from,Vector3 aim,Person lookout)
         {
-            if (p.Team.Stats.Human) CheckBody(game.Map,p,from,aim,p.Inside ? p.Stance : Skirmish.BodyStance(game.Map,p,game.Ticks));
+            if (p.Team.Stats.Human) CheckBody(game.Map,p,from,aim,
+                p.Inside ? p.Stance : Skirmish.BodyStance(game.Map,p,game.Ticks),lookout!=null);
             else CheckHull(game.Map,p,from,aim);
             if (lookout==null || Contact==null) return false;
             if (new Look(lookout,game.Ticks).Sees(game.Map,p,retainWitness:false)) return true;
@@ -376,7 +377,7 @@ namespace Siltline
             return false;
         }
 
-        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,Stance stance)
+        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,Stance stance,bool safety=false)
         {
             float ground=p.Inside ? map.SightBase(p.Position,p.Building)+p.FloorHeight :
                 p.SightGround(map,p.Position)+map.BoardLift(p.Position);
@@ -395,6 +396,15 @@ namespace Siltline
             }
             float chest=p.Ducked ? .62f : Skirmish.TorsoHeight(true,stance);
             float hips=chest-.46f;
+            // Before release, leave room for dispersion and a step across the lane.
+            // Keep the actual hit test, overhead clearance and prone profile exact.
+            if (safety && !p.Inside)
+            {
+                float margin=Mathf.Min(.75f,.05f*(p.Position-from.Ground()).magnitude);
+                float width=Skirmish.BodyGap*.5f+margin;
+                Part(p,travel,p.Facing,new(-width,.05f,-width),new(width,chest+.39f,width));
+                if (Contact!=null) return;
+            }
             Part(p,travel,p.Facing,new(-.16f,hips-.08f,-.22f),new(.19f,chest+.08f,.22f));
             Part(p,travel,p.Facing,new(-.09f,chest-.25f,-.31f),new(.21f,chest+.1f,.31f));
             Part(p,travel,p.Facing,new(-.09f,chest+.08f,-.14f),new(.21f,chest+.39f,.14f));

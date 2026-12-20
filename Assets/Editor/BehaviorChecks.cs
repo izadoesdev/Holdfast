@@ -389,6 +389,13 @@ namespace Siltline.Editor
             pair.DirectFire(0,new Sighting(near,0,gun.ReportName));
             game.Observe(gun);
             Check(gun.Seen?.Key==near.Key && gun.Target==null,"a fire order shot through an ally or erased the sighting");
+            mate.Position+=Vector2.up*.68f;
+            var origin=at.World(1.38f);
+            var center=near.Position.World(1.38f);
+            Check(game.FriendlyInLane(gun,origin,center) &&
+                ShotPath.Remaining(game.Map,origin,center,false,0,0,game,gun,near,true).Contact==near,
+                "the gunner ignored dispersion or a clear committed shot struck an enlarged body");
+            mate.Position-=Vector2.up*.68f;
             mate.Stance=Stance.Prone;
             game.Observe(gun);
             Check(gun.Target==near,"a prone ally blocked a clear shot overhead");
