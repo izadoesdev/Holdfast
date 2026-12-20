@@ -93,6 +93,12 @@ namespace Siltline
             if (!tiles.TryGetValue(Tile(i,j),out var block) && i%Side!=Side-1 && j%Side!=Side-1) return 0;
             float a=block==null ? 0 : block[Index(i,j)];
             if (x==i && z==j) return a/Precision;
+            if (block!=null && i%Side!=Side-1 && j%Side!=Side-1)
+            {
+                int k=Index(i,j);
+                return Mathf.Lerp(Mathf.Lerp(a,block[k+1],x-i),
+                    Mathf.Lerp(block[k+Side],block[k+Side+1],x-i),z-j)/Precision;
+            }
             return Mathf.Lerp(Mathf.Lerp(a,Sample(i+1,j),x-i),
                 Mathf.Lerp(Sample(i,j+1),Sample(i+1,j+1),x-i),z-j)/Precision;
         }
@@ -109,10 +115,10 @@ namespace Siltline
             var at=impact.Ground();
             float radius=Mathf.Min(4.5f,1.85f*charge.Scale);
             if (!Map.Size.Inside(at,radius+.5f) || Map.Bridge(at) || Map.Shore(at)<=0 ||
-                Mathf.Abs(impact.y-Map.ImpactFloor(at))>.08f || Map.CutWeight(at)>.13f ||
+                Mathf.Abs(impact.y-Map.CollisionFloor(at))>.08f || Map.CutWeight(at)>.13f ||
                 !Map.Routes.Free(at,Travel.Foot)) return;
             var hole=new CraterBed.Hole(at,radius);
-            if (Map.Craters.Stamp(hole)) ObserveCrater(hole);
+            if (Map.StampCrater(hole)) ObserveCrater(hole);
         }
 
         void ObserveCrater(CraterBed.Hole hole)

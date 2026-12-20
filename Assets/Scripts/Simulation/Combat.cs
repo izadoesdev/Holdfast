@@ -802,12 +802,13 @@ namespace Siltline
         // Ground elevations change only with excavation. Smoke and obstructions stay live per ray.
         internal float SightGround(Battlefield map,Vector2 point)
         {
-            if (sightMap!=map || sightCuts!=map.SurfaceRevision || !sightPoint.Equals(point))
+            if (!Team.Stats.Human && point.Equals(Position)) return PhysicalBed(map).Height;
+            if (sightMap!=map || sightCuts!=map.PhysicalRevision || !sightPoint.Equals(point))
             {
                 sightMap=map;
-                sightCuts=map.SurfaceRevision;
+                sightCuts=map.PhysicalRevision;
                 sightPoint=point;
-                sightGround=map.Elevation(point);
+                sightGround=map.PhysicalHeight(point);
             }
             return sightGround;
         }
@@ -1475,9 +1476,9 @@ namespace Siltline
             // InTrench clears during a march, and a second cut can hide a bank between samples.
             if (map.CutWeight(Position)>=Battlefield.TrenchFloor &&
                 !TrenchWalk.OnFloor(map,Position,front+dir*Battlefield.TrenchFloorRadius)) return false;
-            float height=map.Elevation(Position);
-            if (Mathf.Abs(map.Elevation(end)-height)>.45f ||
-                Mathf.Abs(map.Elevation((Position+end)*.5f)-height)>.45f ||
+            float height=map.PhysicalHeight(Position);
+            if (Mathf.Abs(map.PhysicalHeight(end)-height)>.45f ||
+                Mathf.Abs(map.PhysicalHeight((Position+end)*.5f)-height)>.45f ||
                 !ClearStep(Position,front,map.Routes) || map.CrossesRail(Position,front-Position)) return false;
             var path=new DivePath(this,front,tick);
             if (game!=null) return game.DiveClear(path);
@@ -2187,7 +2188,7 @@ namespace Siltline
                     var room=!building.Collapsed && building.Contains(aim.Ground()) ? building : null;
                     if (bend==default)
                     {
-                        float floor=room is { CanAdapt:true } ? Map.Natural(room.Center)+room.Floor : Map.ImpactFloor(from.Ground());
+                        float floor=room is { CanAdapt:true } ? Map.Natural(room.Center)+room.Floor : Map.CollisionFloor(from.Ground());
                         aim.y=Mathf.Min(from.y,floor+Grenade.Radius);
                     }
                     var tail=TraceGrenade(from,aim,bend,room,true,round.Side,round.Tick,round.ThrowerKey,out building);
@@ -2197,7 +2198,7 @@ namespace Siltline
                 {
                     if (!building.Collapsed) continue;
                     var at=round.Landing.Ground();
-                    var drop=ShotPath.Toss(Map,round.Landing,at.World(Map.ImpactFloor(at)),default);
+                    var drop=ShotPath.Toss(Map,round.Landing,at.World(Map.CollisionFloor(at)),default);
                     float stop=Mathf.Min(round.Landing.y,drop.Point.y+Grenade.Radius);
                     next=new Grenade(round,Ticks,stop);
                     building=null;
@@ -2293,7 +2294,9 @@ namespace Siltline
             var plates=p.Team.Vehicle.Plates;
             var pivot=p.Position+p.Facing*plates.Pivot.x+Vector2.Perpendicular(p.Facing)*plates.Pivot.y;
             var cradle=plates.Cradle;
-            return (pivot+aim*cradle.x+Vector2.Perpendicular(aim)*cradle.z).World(Map.Natural(p.Position)+cradle.y);
+            var at=pivot+aim*cradle.x+Vector2.Perpendicular(aim)*cradle.z;
+            var bed=p.PhysicalBed(Map);
+            return at.World(bed.Height+cradle.y+Vector2.Dot(bed.Slope,at-p.Position));
         }
 
         // Sample only on a confirmed sighting. The rig never follows a hidden target.
@@ -2377,8 +2380,9 @@ namespace Siltline
             if (plates==null) return HullPoint(enemy.Team.Role,enemy.Facing,from,center);
             // Keep a successful roll on the fixed body even when an empty bed
             // or a low deck leaves air at the usual aim height.
-            center.y=map.Natural(enemy.Position)+Mathf.Min(TorsoHeight(false,default),plates.Hull.max.y-.08f);
-            from.y=center.y;
+            var bed=enemy.PhysicalBed(map);
+            center.y=bed.Height+Mathf.Min(TorsoHeight(false,default),plates.Hull.max.y-.08f);
+            from.y=center.y+Vector2.Dot(bed.Slope,from.Ground()-enemy.Position);
             if (!ShotPath.Crosses(map,enemy,from,center,out float t)) return center;
             // Aim just inside the face so the launch trace also owns its exact normal.
             return Vector3.MoveTowards(Vector3.Lerp(from,center,t),center,.01f);
@@ -2510,7 +2514,7 @@ namespace Siltline
                     overshoot=depth>0 && !heavy && !launcher && enemy.Team.Stats.Human;
                     if (!overshoot && !heavy && !launcher && enemy.Team.Stats.Human)
                         miss-=aim*Mathf.Min(span*.2f,ProneRear);
-                    impact=miss.World(overshoot ? impact.y+depth : Map.ImpactFloor(miss)+.08f);
+                    impact=miss.World(overshoot ? impact.y+depth : Map.CollisionFloor(miss)+.08f);
                 }
             }
             var intended=hit ? (enemy.Team.Stats.Human ? Strike.Person : Strike.Armor) :
@@ -2831,7 +2835,7 @@ namespace Siltline
         {
             var from=DirectPoint(thrower);
             var room=enemy.Inside && enemy.Building.Contains(at) ? enemy.Building : null;
-            var aim=at.World((room==null ? Map.ImpactFloor(at) : Map.SightBase(at,room)+enemy.FloorHeight)+.12f);
+            var aim=at.World((room==null ? Map.CollisionFloor(at) : Map.SightBase(at,room)+enemy.FloorHeight)+.12f);
             return TraceGrenade(from,aim,Grenade.Arc,room,room is { CanAdapt:true } && enemy.Lift>0,
                 thrower.Team.Side,Ticks,thrower.Key,out building);
         }
@@ -2847,7 +2851,7 @@ namespace Siltline
             if (aboveFloor || path.Normal!=default && path.Normal.y<=0)
             {
                 var below=landing.Ground();
-                float floor=aboveFloor && room is { CanAdapt:true } ? Map.Natural(room.Center)+room.Floor : Map.ImpactFloor(below);
+                float floor=aboveFloor && room is { CanAdapt:true } ? Map.Natural(room.Center)+room.Floor : Map.CollisionFloor(below);
                 var ground=below.World(floor+Grenade.Radius);
                 if (ground.y<landing.y)
                 {
@@ -2979,7 +2983,7 @@ namespace Siltline
                 float d2=delta.sqrMagnitude;
                 if (d2>reach2) continue;
                 var room=p.Inside ? p.Building : null;
-                float floor=Map.SightBase(p.Position,room)+p.FloorHeight;
+                float floor=room==null ? p.SightGround(Map,p.Position) : Map.SightBase(p.Position,room)+p.FloorHeight;
                 bool human=p.Team.Stats.Human;
                 float body=BlastBody(p,floor);
                 float dy=impact.y-body;
@@ -3156,7 +3160,7 @@ namespace Siltline
             bool armored=Profile.Armored(p.Team.Role) && !openRoof;
             if (charge==BlastCharge.Autocannon && armored) return;
             // A low burst hits the MRAP's raised floor. Direct penetrations and blasts up at the cab bypass it.
-            if (p.Team.Role==Role.AFV && origin.y<Map.Natural(p.Position)+p.Team.Vehicle.Plates.Hull.min.y)
+            if (p.Team.Role==Role.AFV && origin.y<p.PhysicalBed(Map).Height+p.Team.Vehicle.Plates.Hull.min.y)
             {
                 var offset=origin.Ground()-p.Position;
                 var hull=p.Team.Vehicle.Plates.Hull;

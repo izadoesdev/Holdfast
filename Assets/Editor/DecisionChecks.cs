@@ -2355,7 +2355,8 @@ namespace Siltline.Editor
             // Defenders can now repel the attackers before they reach 48 m.
             if (!defended)
                 foreach (var team in game.Teams(1)) team.HoldFire=true;
-            int incoming=0,outgoing=0;
+            int incoming=0,outgoing=0,friendlyHits=0;
+            Shot lastFriendly=default;
             var thorn=game.Rival.Yard;
             // A local interruption must not stall the rest of the match.
             for (int i=0;i<270*20+warmup;++i) game.Tick();
@@ -2378,9 +2379,17 @@ namespace Siltline.Editor
                         responded|=order.Reason=="Defend the base";
                         resumed|=responded && order.Reason=="Form up";
                     }
-                if (defended && game.Resident.Secured==3)
+                if (game.Resident.Secured==3)
                     foreach (var shot in game.AllShots)
                     {
+                        // A silent yard can still cost the attackers a squad. Count
+                        // moving projectiles at impact, after any change of target.
+                        if (shot.Side==-1 && shot.StruckSide==shot.Side && shot.Hit && shot.Strike==Strike.Person &&
+                            (shot.Travelling ? shot.LandingTick : shot.Tick)==game.Ticks)
+                        {
+                            ++friendlyHits;
+                            lastFriendly=shot;
+                        }
                         if (shot.Tick!=game.Ticks || shot.Weapon!=Weapon.Rifle) continue;
                         if (shot.Side==-1 && (shot.Impact.Ground()-alder).sqrMagnitude<=yard*yard) ++incoming;
                         if (shot.Side==1 && (shot.Muzzle.Ground()-alder).sqrMagnitude<=yard*yard) ++outgoing;
@@ -2409,8 +2418,10 @@ namespace Siltline.Editor
                 return;
             }
             string trace="";
+            if (friendlyHits>0)
+                trace+=$" [{friendlyHits} direct hits on friendly infantry, last {lastFriendly.Weapon} from {lastFriendly.Muzzle} to {lastFriendly.Impact} fired at {lastFriendly.Tick}]";
             foreach (var op in game.Resident.Operations)
-                trace+=$" [{op.Start*Skirmish.Step:F0}–{op.End*Skirmish.Step:F0}s {op.Kind} at {op.Objective} {(op.Failed ? "failed" : "")}]";
+                trace+=$" [{op.Start*Skirmish.Step:F0}–{op.End*Skirmish.Step:F0}s {op.Kind} at {op.Objective} roster strength {op.Committed} to {op.Left} {(op.Failed ? "failed" : "")}]";
             foreach (var g in game.ResidentDesk.Units)
                 if (g.Ready && g.Stats.Human) trace+=$" [{g.Id} {g.Role} {g.Position} to {g.Destination} {g.Activity}]";
             Require(false,$"Expansion stalled after distraction (offset {warmup}, defended {defended}, shots {incoming}/{outgoing}): {game.Resident.Secured} stops, "+

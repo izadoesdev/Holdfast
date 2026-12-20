@@ -125,7 +125,7 @@ namespace Siltline
                     var point=Battlefield.NearestOnLine(impact.Ground(),line.Start,line.End);
                     float reach=charge.Core*charge.Core;
                     if (DistanceSquared(point,impact.Ground())>reach ||
-                        (point.World(Map.ImpactFloor(point))-impact).sqrMagnitude>reach) continue;
+                        (point.World(Map.CollisionFloor(point))-impact).sqrMagnitude>reach) continue;
                 }
                 else if (line.Live(owner.Side)) continue;
                 owner.Phones.RemoveAt(i);

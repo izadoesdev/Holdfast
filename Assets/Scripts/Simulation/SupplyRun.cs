@@ -702,6 +702,7 @@ namespace Siltline
                 var at=Position;
                 var facing=Facing;
                 float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,ServiceBrake,2.2f,docking && cursor+2==route.Count));
+                target=map.CrossingSpeed(at,facing,target,false);
                 var following=Driver.Behind;
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
                     AxleLayout.Truck,target,Throttle,ServiceBrake,out _,bayRoute:docking);

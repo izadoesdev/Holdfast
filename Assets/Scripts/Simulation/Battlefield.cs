@@ -289,6 +289,7 @@ namespace Siltline
         internal CraterBed ViewedCraters;
         internal int CraterVersion => ViewedCraters?.Version ?? 0;
         internal int GroundVersion => SurfaceRevision+CraterVersion;
+        internal int PhysicalRevision => SurfaceRevision+Craters.Holes.Count;
         internal readonly List<TrenchHub> TrenchHubs = new();
         internal TrenchBanks Banks { get; private set; }
         internal void AddHub(TrenchHub hub)
@@ -475,7 +476,8 @@ namespace Siltline
         // A sight line above this bound needs no exact height in the cell.
         const float Spoil = .23f;
         const int TileShift=2, TileSize=1<<TileShift;
-        readonly bool[] dugTiles;
+        const byte TrenchTile=1, CraterTile=2;
+        readonly byte[] dugTiles;
         readonly float[] tileTops,blockTops;
         readonly int tileColumns;
         int Tile(int x,int z) => (z>>TileShift)*tileColumns+(x>>TileShift);
@@ -537,7 +539,7 @@ namespace Siltline
             shotCells=new List<Structure>[growth.Length];
             cover=new bool[Height*2][];
             surface=source?.surface ?? new float[Stride*(Height+1)];
-            dugTiles=new bool[tileCount];
+            dugTiles=new byte[tileCount];
             tileTops=new float[tileCount];
             blockTops=new float[growth.Length];
             // Most half-metre rows never see a trench. Share an untouched row until the first cut.
@@ -1438,7 +1440,7 @@ namespace Siltline
         // Room floors stay level across a slope. Callers supply the floor and storey.
         internal float SightBase(Vector2 point,Structure room) =>
             room is { FixedDeck:true } ? Natural(room.Center) :
-            room?.Model=="Outpost" ? ImpactFloor(point) : Elevation(point);
+            room?.Model=="Outpost" ? ImpactFloor(point) : PhysicalHeight(point);
 
         // Trace from the lower end so terrain and haze agree on the return view.
         static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
@@ -1493,7 +1495,8 @@ namespace Siltline
             public int Revision;
             public SightHint Blocker;
             public Vector2 A, B;
-            public float HeightA, HeightB;
+            public float HeightA, HeightB, BaseA, BaseB;
+            public bool Sampled;
             public Structure From, Into;
             public bool Clear;
         }
@@ -1592,7 +1595,8 @@ namespace Siltline
             int hash=(first*397)^second;
             int bucket=(hash^(hash>>9))&(SightBuckets-1);
             bool Matches(in SightLine entry) => entry.A.Equals(a) && entry.B.Equals(b) &&
-                entry.HeightA==aHeight && entry.HeightB==bHeight && entry.From==from && entry.Into==into;
+                entry.HeightA==aHeight && entry.HeightB==bHeight && entry.From==from && entry.Into==into &&
+                entry.Sampled==sampled && (!sampled || entry.BaseA==aBase && entry.BaseB==bBase);
             int recent=bucket*2+recentSight[bucket];
             bool match=Matches(in sightLines[recent]);
             if (!match)
@@ -1613,7 +1617,7 @@ namespace Siltline
             {
                 ++SightTraces;
                 line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
-                    From=from, Into=into, Blocker=blocker };
+                    From=from, Into=into, Blocker=blocker, Sampled=sampled, BaseA=aBase, BaseB=bBase };
                 line.Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,recent);
             }
             blocker=line.Blocker;
@@ -1654,15 +1658,15 @@ namespace Siltline
                 var p=new Vector2((float)x,(float)y);
                 if (cell.Walls!=null && cell.Blocks(this,h,a.World(start),b.World(end),from,into,ref tested)) return false;
                 if (cell.Obstacle>h && !AtWindow(from,p) && !AtWindow(into,p)) return false;
-                if (cell.Ceiling > h && Elevation(p) > h) return false;
+                if (cell.Ceiling > h && PhysicalHeight(p) > h) return false;
             }
             return true;
         }
 
         enum SightLayer { All, Terrain, Walls }
 
-        internal bool AboveGround(Vector3 a,Vector3 b) =>
-            ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Terrain);
+        internal bool AboveGround(Vector3 a,Vector3 b,bool viewed=false) =>
+            ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Terrain,viewed:viewed);
 
         internal bool ClearWalls(Vector3 a,Vector3 b) =>
             ClearCells(a.Ground(),a.y,b.Ground(),b.y,null,null,SightLayer.Walls);
@@ -1676,13 +1680,14 @@ namespace Siltline
         }
 
         bool ClearCells(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,SightLayer layer=SightLayer.All,
-            int slot=-1, SurveyMask survey=null)
+            int slot=-1, SurveyMask survey=null,bool viewed=false)
         {
             if (ReverseSight(a,start,b,end))
             {
                 (a,b)=(b,a);
                 (start,end)=(end,start);
             }
+            var holes=viewed ? ViewedCraters : Craters;
             double dx=(double)b.x-a.x, dz=(double)b.y-a.y, rise=(double)end-start;
             double CrossX(double edge) => dx==0 ? double.PositiveInfinity : (edge-a.x)/dx;
             double CrossZ(double edge) => dz==0 ? double.PositiveInfinity : (edge-a.y)/dz;
@@ -1710,7 +1715,7 @@ namespace Siltline
                 if (cell.Top<=start) return false;
                 if (!ClipCell(a,dx,dz,x,z,out double enter,out double leave)) return false;
                 double low=HeightAt(enter);
-                return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave,hasExcavation && dugTiles[Tile(x,z)]);
+                return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave,dugTiles[Tile(x,z)]!=0);
             }
 
             bool Walk(int x,int z,int size,double enter,double stop,SightCell[] entries=null,bool dug=false)
@@ -1770,7 +1775,7 @@ namespace Siltline
                             // Rounding the entry point could miss a sliver at a corner.
                             if (top>low && (layer!=SightLayer.Walls || sight[tile]!=null) &&
                                 !Walk(Mathf.Clamp(cellX,x,x+size-1),Mathf.Clamp(cellZ,z,z+size-1),
-                                    1,enter,leave,sight[tile],hasExcavation && dugTiles[tile])) return false;
+                                    1,enter,leave,sight[tile],dugTiles[tile]!=0)) return false;
                         }
                         enter=leave;
                     }
@@ -1836,6 +1841,16 @@ namespace Siltline
                 var q=Point(mid);
                 var r=Point(hi);
                 if (Routes.Crossing(q) is { Open:true } span && span.Blocks(p,HeightAt(lo),r,HeightAt(hi))) return false;
+                // ClearCell split the ray at the half-metre grid. Over a
+                // crater the only remaining bend is the mesh diagonal.
+                if (cut && CraterTileAt(q) && holes?.Weight(q)>0 && CutWeight(q)==0)
+                {
+                    if (HeightAt(lo)<DugHeight(p,holes) || HeightAt(hi)<DugHeight(r,holes)) return false;
+                    if (dx+dz==0) return true;
+                    double edge=(Math.Floor(q.x*2)+Math.Floor(q.y*2)+1)*.5;
+                    double cross=(edge-a.x-a.y)/(dx+dz);
+                    return cross<=lo || cross>=hi || HeightAt(cross)>=DugHeight(Point(cross),holes);
+                }
                 double left=HeightAt(lo)-Bed(p);
                 double middle=HeightAt(mid)-Bed(q);
                 double right=HeightAt(hi)-Bed(r);
@@ -1969,18 +1984,64 @@ namespace Siltline
 
         // The ground mesh interpolates displaced heights. Applying the nonlinear
         // brush to an interpolated weight can bury a whole tread on the slope.
-        internal float DugHeight(Vector2 p,bool viewed=false)
+        internal float DugHeight(Vector2 p,bool viewed=false) => DugHeight(p,viewed ? ViewedCraters : null);
+
+        float DugHeight(Vector2 p,CraterBed holes)
         {
             var (a,b,c,w)=SurveyFace(p,2);
             return w.x*Height(a)+w.y*Height(b)+w.z*Height(c);
 
-            float Height(Vector2 at) => SurveyHeight(at)+ProfileOffset(at,Deformation(viewed ? GroundWeight(at) : CutWeight(at)));
+            float Height(Vector2 at) => SurveyHeight(at)+ProfileOffset(at,Deformation(GroundWeight(at,holes)));
         }
 
-        internal float GroundWeight(Vector2 p)
+        internal float GroundWeight(Vector2 p) => GroundWeight(p,ViewedCraters);
+
+        float GroundWeight(Vector2 p,CraterBed holes)
         {
             float cut=CutWeight(p);
-            return cut>0 || ViewedCraters==null ? cut : ViewedCraters.Weight(p);
+            return cut>0 || holes==null ? cut : holes.Weight(p);
+        }
+
+        // Ballistics and movement do not depend on a connected player's survey.
+        // Use the same displaced triangles as the ground mesh inside a shell hole.
+        internal bool CraterTileAt(Vector2 p) => Craters.Holes.Count!=0 && Size.Inside(p) &&
+            (dugTiles[Tile((int)p.x,(int)p.y)]&CraterTile)!=0;
+
+        internal float PhysicalHeight(Vector2 p) =>
+            CraterTileAt(p) && Craters.Weight(p)>0 && CutWeight(p)==0 ? DugHeight(p,Craters) : Elevation(p);
+
+        internal float CollisionFloor(Vector2 p) => PhysicalHeight(p)+BoardLift(p);
+        internal float SurveyFloor(Vector2 p,int side) => KnownCraters(side).Weight(p)>0 && CutWeight(p)==0 ?
+            DugHeight(p,KnownCraters(side)) : ImpactFloor(p);
+
+        // Keep a way through a bombed road. Tracks bridge the lip more
+        // easily than tyres, and braking remains with the normal driver.
+        internal float CrossingSpeed(Vector2 at,Vector2 forward,float limit,bool tracked)
+        {
+            if (Craters.Holes.Count==0) return limit;
+            var ahead=at+forward*1.6f;
+            if (!CraterTileAt(at) && !CraterTileAt(ahead)) return limit;
+            float depth=Mathf.Max(Craters.Weight(at),Craters.Weight(ahead));
+            if (depth<=.13f || Bridge(at) || CutWeight(at)>0) return limit;
+            return limit*Mathf.Lerp(1,tracked ? .7f : .42f,Mathf.InverseLerp(.13f,1.22f,depth));
+        }
+
+        internal bool StampCrater(CraterBed.Hole hole)
+        {
+            if (!Craters.Stamp(hole)) return false;
+            // Only rays touching the brush need a fresh trace. A rim sample
+            // on a tile edge also moves the adjacent half-metre triangle.
+            int revision=NextSightRevision();
+            var extent=Vector2.one*(hole.Radius+.5f);
+            var low=hole.At-extent;
+            var high=hole.At+extent;
+            for (int z=(int)low.y&~(TileSize-1);z<=high.y && z<Height;z+=TileSize)
+            for (int x=(int)low.x&~(TileSize-1);x<=high.x && x<Width;x+=TileSize)
+            {
+                dugTiles[Tile(x,z)]|=CraterTile;
+                sightEdits[SightBlock(x,z)]=revision;
+            }
+            return true;
         }
 
         internal float GroundHeight(Vector2 p) => GroundHeight(p,CutWeight(p),Natural(p));
@@ -2022,7 +2083,7 @@ namespace Siltline
             int right=Mathf.Min(Width-1,x+radius)>>2, top=Mathf.Min(Height-1,z+radius)>>2;
             for (int j=Mathf.Max(0,z-radius)>>2;j<=top;j++)
             for (int i=Mathf.Max(0,x-radius)>>2;i<=right;i++)
-                if (dugTiles[j*(Width/4)+i]) return true;
+                if ((dugTiles[j*(Width/4)+i]&TrenchTile)!=0) return true;
             return false;
         }
 
@@ -2030,7 +2091,7 @@ namespace Siltline
 
         float CutInside(Vector2 p)
         {
-            if (!dugTiles[Tile((int)p.x,(int)p.y)]) return 0;
+            if ((dugTiles[Tile((int)p.x,(int)p.y)]&TrenchTile)==0) return 0;
             float x = p.x*2, z = p.y*2;
             int i = (int)x, j = (int)z;
             var low=brush[j];
@@ -2258,7 +2319,7 @@ namespace Siltline
             for (int z=Mathf.Max(0,z0-1)>>3;z<=Mathf.Min(Height/4-1,z1>>3);z++)
             for (int x=Mathf.Max(0,x0-1)>>3;x<=Mathf.Min(Width/4-1,x1>>3);x++)
             {
-                dugTiles[z*(Width/4)+x]=true;
+                dugTiles[z*(Width/4)+x]|=TrenchTile;
                 sightEdits[SightBlock(x*TileSize,z*TileSize)]=sightRevision;
             }
             for (int z = z0; z <= z1; ++z)

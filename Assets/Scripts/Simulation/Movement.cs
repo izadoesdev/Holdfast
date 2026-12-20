@@ -2471,7 +2471,7 @@ namespace Siltline
             // A rear glance or a contact behind can mean a few back steps.
             var facing=Target!=null && Duty!=Duty.SeekingShelter ? LookFacing : Facing;
             if (Vector2.Dot(heading,facing)<0) speed=Mathf.Min(speed,2.35f);
-            float slope=Mathf.Abs(map.Elevation(Position+heading*.62f)-map.Elevation(Position));
+            float slope=Mathf.Abs(map.PhysicalHeight(Position+heading*.62f)-map.PhysicalHeight(Position));
             speed*=Mathf.Lerp(1,.46f,Mathf.InverseLerp(.12f,.82f,slope));
             Vector2 desired = heading*speed;
             if (Marching && marching &&
@@ -2802,6 +2802,7 @@ namespace Siltline
             // A wheeled driver needs room for the turning circle. Look
             // through clear samples, never through an agreed pull-over.
             bool tracked=Tracked;
+            speed=map.CrossingSpeed(Position,Backing ? -Facing : Facing,speed,tracked);
             float lookAhead=tracked ? .75f : Axles.Radius;
             bool docking=Docking;
             while (!final && (!docking || cursor+2<steps.Count && !CorrectingBayTurn) && Driver?.YieldingTo==null && Driver?.ReverseStop!=next && distance<lookAhead &&

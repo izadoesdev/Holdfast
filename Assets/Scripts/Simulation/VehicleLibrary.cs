@@ -73,6 +73,7 @@ namespace Siltline
         internal readonly float Barrel;
         internal readonly Bounds[] Fixed;
         internal readonly float Reach;
+        internal readonly WheelBed Support;
 
         internal VehiclePlates(VehicleSpec spec,Transform model)
         {
@@ -90,6 +91,18 @@ namespace Siltline
                 return new Bounds((a+b)*.5f,Vector3.Max(a,b)-Vector3.Min(a,b));
             }
 
+            // Use the same unposed wheel and roller centres as the suspension.
+            var axles=new List<Vector3>();
+            string joint=prefix+(spec.Tracked ? "Roll" : "Wheel");
+            for (int i=0;i<model.childCount;i++)
+            {
+                var child=model.GetChild(i);
+                if (!child.name.StartsWith(joint,StringComparison.Ordinal)) continue;
+                var p=Local(child);
+                axles.Add(new Vector3(p.z,p.y,-p.x));
+            }
+            float stroke=spec.Tracked ? -Local(Part("TrackSpec")).x : WheelBed.TyreStroke;
+            Support=new WheelBed(axles.ToArray(),spec.Ride.Tread,stroke);
             Hull=Plate("Hull");
             var parts=new List<Bounds>(10) { Hull,Plate("Engine") };
             var envelope=Hull;
@@ -134,6 +147,100 @@ namespace Siltline
             Reach=Radius(envelope);
 
             static float Radius(Bounds box) => Vector2.Max(-box.min.Ground(),box.max.Ground()).magnitude;
+        }
+    }
+
+    // Fit the rigid body to the ground under its running gear. A shot and the
+    // visible suspension use the same footprint, but only the latter uses reports.
+    internal readonly struct WheelBed
+    {
+        readonly Vector3[] axles;
+        readonly Vector2 centre;
+        readonly float lateral, skew, tread, stroke;
+        internal readonly float Longitudinal;
+        internal const float TyreStroke=.155f;
+
+        internal WheelBed(Vector3[] points,float tread=0,float stroke=TyreStroke)
+        {
+            this=default;
+            axles=points;
+            this.tread=tread;
+            this.stroke=stroke;
+            if (points.Length==0) return;
+            foreach (var p in axles) centre+=p.Ground();
+            centre/=axles.Length;
+            foreach (var p in axles)
+            {
+                var arm=p.Ground()-centre;
+                Longitudinal+=arm.y*arm.y;
+                lateral+=arm.x*arm.x;
+                skew+=arm.x*arm.y;
+            }
+        }
+
+        internal static float Surface(Battlefield map,Vector2 at,bool viewed,Vector2 halfTread=default)
+        {
+            if (map.Routes.Crossing(at) is { Open:true } span && span.Contains(at,span.HalfWidth))
+            {
+                // The middle of a tank track can miss the board even though
+                // its inner half runs on it. Project width across the span.
+                float width=Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(span.Axis),halfTread));
+                float offset=Mathf.Abs(span.Across(at));
+                bool board=Mathf.Abs(offset-BridgeSpan.TrackOffset)<=BridgeSpan.TrackWidth*.5f+width;
+                return span.Height(at)+(board ? BridgeSpan.TrackLift : 0);
+            }
+            return viewed ? map.GroundHeight(at) : map.PhysicalHeight(at);
+        }
+
+        internal (float Height,Vector2 Slope) Fit(Battlefield map,Vector2 at,Vector2 facing,bool viewed)
+        {
+            if (axles==null || axles.Length==0) return (Surface(map,at,viewed),Vector2.zero);
+            var across=Vector2.Perpendicular(facing);
+            var halfTread=across*tread;
+            Span<float> levels=stackalloc float[axles.Length];
+            float sum=0,fore=0,side=0;
+            for (int i=0;i<axles.Length;i++)
+            {
+                var p=axles[i];
+                levels[i]=Surface(map,at+across*p.x-facing*p.z,viewed,halfTread);
+                // Subtract a common reference to keep a flat apron exactly flat.
+                float rise=levels[i]-levels[0];
+                sum+=rise;
+                fore+=rise*(p.z-centre.y);
+                side+=rise*(p.x-centre.x);
+            }
+            // An off-centre sidecar needs the cross term. Two inline wheels
+            // have no lateral span and provide only a longitudinal grade.
+            float determinant=Longitudinal*lateral-skew*skew;
+            float bank=determinant>0 ? (Longitudinal*side-skew*fore)/determinant : 0;
+            float grade=Longitudinal>0 ? (fore-skew*bank)/Longitudinal : 0;
+            float height=levels[0]+sum/axles.Length-grade*centre.y-bank*centre.x;
+            // A deep hole can unload a wheel, but the opposite rim cannot
+            // compress its springs past their stops and pass through the hull.
+            for (int i=0;i<axles.Length;i++)
+                height=Mathf.Max(height,levels[i]-grade*axles[i].z-bank*axles[i].x-stroke);
+            return (height,across*bank-facing*grade);
+        }
+    }
+
+    internal sealed partial class Person
+    {
+        Battlefield bedMap;
+        Vector2 bedPoint,bedFacing;
+        int bedRevision;
+        (float Height,Vector2 Slope) physicalBed;
+
+        internal (float Height,Vector2 Slope) PhysicalBed(Battlefield map)
+        {
+            if (bedMap!=map || bedRevision!=map.PhysicalRevision || !bedPoint.Equals(Position) || !bedFacing.Equals(Facing))
+            {
+                bedMap=map;
+                bedRevision=map.PhysicalRevision;
+                bedPoint=Position;
+                bedFacing=Facing;
+                physicalBed=(Team.Vehicle.Plates?.Support ?? default).Fit(map,Position,Facing,false);
+            }
+            return physicalBed;
         }
     }
 

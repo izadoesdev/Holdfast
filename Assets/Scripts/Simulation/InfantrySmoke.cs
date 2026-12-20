@@ -86,7 +86,7 @@ namespace Siltline
                     // Trace from the moving hand at release. A preview must never probe unseen hulls.
                     var delta=Vector2.ClampMagnitude(round.Landing.Ground()-p.Position,SmokeRange);
                     var at=p.Position+delta;
-                    var aim=at.World(Map.ImpactFloor(at)+Grenade.Radius);
+                    var aim=at.World(Map.CollisionFloor(at)+Grenade.Radius);
                     var arc=Grenade.Arc*Mathf.Max(.18f,delta.magnitude/SmokeRange);
                     round=TraceGrenade(DirectPoint(p),aim,arc,null,false,round.Side,round.Tick,p.Key,out _);
                     SmokeThrows[i]=(p,round);

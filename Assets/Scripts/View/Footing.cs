@@ -11,7 +11,7 @@ namespace Siltline
         const int Columns = 5, Rows = 9, Vertices = Columns*Rows, Indices = (Columns-1)*(Rows-1)*6;
         const int Capacity = 64;
         const float Lift = .018f;
-        (Vector3 at, Vector3 across, Vector3 along, Vector2 core, float feather, int cuts, float strength)[] patches =
+        (Vector3 at, Vector3 across, Vector3 along, Vector2 core, float feather, int revision, float strength)[] patches =
             new (Vector3, Vector3, Vector3, Vector2, float, int, float)[Capacity];
         Vector3[] points = new Vector3[Capacity*Vertices];
         Color[] colors = new Color[Capacity*Vertices];
@@ -55,14 +55,8 @@ namespace Siltline
             Contrast = Mathf.Lerp(.72f,1,sun ? sun.shadowStrength : 0);
         }
 
-        // Both permanent and temporary wheel boards sit above the cross timbers.
-        internal static float BoardLift(Battlefield map, Vector2 p)
-        {
-            const float offset=BridgeSpan.TrackOffset, half=BridgeSpan.TrackWidth*.5f;
-            return map.Bridge(p,offset+half) && !map.Bridge(p,offset-half) ? BridgeSpan.TrackLift : 0;
-        }
-
-        internal static float Surface(Battlefield map, Vector2 at) => map.GroundHeight(at)+BoardLift(map,at);
+        internal static float Surface(Battlefield map, Vector2 at,Vector2 halfTread=default) =>
+            WheelBed.Surface(map,at,true,halfTread);
 
         // Visiting district vehicles have hull bounds but no field wheel rig.
         internal void Add(Battlefield map, Transform body, Vector2 half, float centre=0, float opacity=1)
@@ -109,13 +103,13 @@ namespace Siltline
         // On a crest the front and rear tyres touch different slopes. Fit
         // the tangent in the steered wheel's plane over the contact length.
         internal static Vector3 TyreContact(Battlefield map, Vector3 hub, Vector3 axle, Vector3 normal,
-            float radius, out Vector3 run)
+            float radius, out Vector3 run,Vector2 halfTread=default)
         {
             run = Vector3.Cross(axle,normal).normalized;
             var down = Vector3.Cross(axle,run);
             var at = (hub+down*radius).Ground();
             var reach = run.Ground()*(radius*.5f);
-            float rise = (Surface(map,at+reach)-Surface(map,at-reach))/radius;
+            float rise = (Surface(map,at+reach,halfTread)-Surface(map,at-reach,halfTread))/radius;
             // Bound the correction where a single probe leaves the bridge.
             run = (run-down*Mathf.Clamp(rise-run.y,-.35f,.35f)).normalized;
             return hub+Vector3.Cross(axle,run)*radius;
@@ -124,12 +118,13 @@ namespace Siltline
         // The hub travels along the suspension, not vertically. Keep the
         // actual contact point even when the wheel reaches its travel stop.
         internal static float SeatTyre(Battlefield map, Vector3 hub, Vector3 axle, Vector3 normal,
-            Vector3 up, float radius, out Vector3 contact, out Vector3 run)
+            Vector3 up, float radius, out Vector3 contact, out Vector3 run,float tread=0)
         {
-            contact = TyreContact(map,hub,axle,normal,radius,out run);
+            var halfTread=axle.Ground()*tread;
+            contact = TyreContact(map,hub,axle,normal,radius,out run,halfTread);
             var radial = Vector3.Cross(run,axle);
-            float gap = Surface(map,contact.Ground())-contact.y;
-            float stroke = Mathf.Clamp(gap*radial.y/Vector3.Dot(up,radial),-.155f,.155f);
+            float gap = Surface(map,contact.Ground(),halfTread)-contact.y;
+            float stroke = Mathf.Clamp(gap*radial.y/Vector3.Dot(up,radial),-WheelBed.TyreStroke,WheelBed.TyreStroke);
             contact += up*stroke;
             return stroke;
         }
@@ -146,9 +141,9 @@ namespace Siltline
             int start = count*Vertices;
             ref var last = ref patches[count++];
             bool project = !at.Equals(last.at) || !across.Equals(last.across) || !along.Equals(last.along) ||
-                !core.Equals(last.core) || feather != last.feather || map.Cuts.Count != last.cuts;
+                !core.Equals(last.core) || feather != last.feather || map.GroundVersion != last.revision;
             if (!project && strength == last.strength) return;
-            last = (at,across,along,core,feather,map.Cuts.Count,strength);
+            last = (at,across,along,core,feather,map.GroundVersion,strength);
             moved |= project;
 
             // Independent heights along each side keep the far end of a

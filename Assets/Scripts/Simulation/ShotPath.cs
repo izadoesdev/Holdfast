@@ -16,6 +16,7 @@ namespace Siltline
         internal const float BunkerBack=1.68f, BunkerFace=1.795f;
         internal Person Contact;
         internal bool Anchored, Ground, Outside, SkipServices;
+        bool viewedGround;
         internal bool Hull => Contact!=null && !Contact.Team.Stats.Human;
         internal bool Blocked => Wall!=null || Ground;
         internal bool Passed => !Blocked && Contact==null;
@@ -100,9 +101,9 @@ namespace Siltline
         }
 
         internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,
-            List<Structure> candidates=null,List<Person> hulls=null,bool skipServices=false)
+            List<Structure> candidates=null,List<Person> hulls=null,bool skipServices=false,bool viewed=false)
         {
-            var path=new ShotPath { Time=1, Point=to, Bend=bend, SkipServices=skipServices };
+            var path=new ShotPath { Time=1, Point=to, Bend=bend, SkipServices=skipServices, viewedGround=viewed };
             if (hulls!=null)
                 foreach (var vehicle in hulls) path.CheckHull(map,vehicle,from,to);
             path.Find(map,from,to,candidates ?? map.ShotCandidates(from.Ground(),to.Ground()),from,to);
@@ -114,7 +115,7 @@ namespace Siltline
 
         // The view tests services against the last report, even if the real site has fallen.
         internal static ShotPath Pick(Battlefield map,Vector3 from,Vector3 to) =>
-            Toss(map,from,to,default,skipServices:true);
+            Toss(map,from,to,default,skipServices:true,viewed:true);
 
         // Keep the launch curve. Only the part ahead of the round can hit a
         // rebuilt wall. A vacated aim point can be passed on that same curve.
@@ -348,7 +349,7 @@ namespace Siltline
         bool Surface(Battlefield map,Vector3 from,Vector3 to,float lo,float hi,Vector3 a,Vector3 b)
         {
             bool inside=map.Size.Inside(a.Ground()), exits=!map.Size.Inside(b.Ground());
-            if (inside && !exits && map.AboveGround(a,b)) return false;
+            if (inside && !exits && map.AboveGround(a,b,viewedGround)) return false;
             if (!inside && exits && (Mathf.Max(a.x,b.x)<0 || Mathf.Min(a.x,b.x)>=map.Width ||
                 Mathf.Max(a.z,b.z)<0 || Mathf.Min(a.z,b.z)>=map.Height)) return false;
             float mid=(lo+hi)*.5f;
@@ -367,7 +368,7 @@ namespace Siltline
         internal bool CheckInterceptor(Skirmish game,Person p,Vector3 from,Vector3 aim,Person lookout)
         {
             if (p.Team.Stats.Human) CheckBody(game.Map,p,from,aim,
-                p.Inside ? p.Stance : Skirmish.BodyStance(game.Map,p,game.Ticks),lookout!=null);
+                p.Inside ? p.Stance : Skirmish.BodyStance(game.Map,p,game.Ticks),lookout);
             else CheckHull(game.Map,p,from,aim);
             if (lookout==null || Contact==null) return false;
             if (new Look(lookout,game.Ticks).Sees(game.Map,p,retainWitness:false)) return true;
@@ -377,7 +378,7 @@ namespace Siltline
             return false;
         }
 
-        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,Stance stance,bool safety=false)
+        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,Stance stance,Person lookout=null)
         {
             float ground=p.Inside ? map.SightBase(p.Position,p.Building)+p.FloorHeight :
                 p.SightGround(map,p.Position)+map.BoardLift(p.Position);
@@ -385,7 +386,8 @@ namespace Siltline
             var travel=aim-from;
             // Art/rig.py plants the prone hips 23 cm behind the origin.
             // Art/people.py puts the sleeves outside the 44 cm chest.
-            float margin=safety && !p.Inside ? Mathf.Min(.75f,.05f*(p.Position-from.Ground()).magnitude) : 0;
+            bool safety=lookout!=null && !p.Inside;
+            float margin=safety ? Mathf.Min(.75f,.05f*(p.Position-from.Ground()).magnitude) : 0;
             if (stance==Stance.Prone)
             {
                 // A low muzzle can skim a sleeve. Leave room beside the upper body
@@ -409,10 +411,18 @@ namespace Siltline
             float hips=chest-.46f;
             // Before release, leave room for dispersion and a step across the lane.
             // Keep the actual hit test, overhead clearance and prone profile exact.
-            if (safety && !p.Inside)
+            if (safety)
             {
                 float width=Skirmish.BodyGap*.5f+margin;
-                Part(p,travel,p.Facing,new(-width,.05f,-width),new(width,chest+.39f,width));
+                float top=chest+.39f;
+                // A runner can rise while the burst is in flight. Reserve
+                // headroom for that step and the low side of the dispersion cone.
+                if (lookout.Team.Stats.MountedGun)
+                {
+                    if (p.Velocity.sqrMagnitude>1) top=Skirmish.TorsoHeight(true,Stance.Stand)+.39f;
+                    top+=Mathf.Min(.3f,margin*.36f);
+                }
+                Part(p,travel,p.Facing,new(-width,.05f,-width),new(width,top,width));
                 if (Contact!=null) return;
             }
             Part(p,travel,p.Facing,new(-.16f,hips-.08f,-.22f),new(.19f,chest+.08f,.22f));
@@ -433,10 +443,30 @@ namespace Siltline
 
         void CheckHull(Battlefield map,Person vehicle,Vector3 from,Vector3 aim)
         {
+            var bed=vehicle.PhysicalBed(map);
+            if (bed.Slope==Vector2.zero)
+            {
+                HullParts(vehicle,from,aim,bed.Height);
+                return;
+            }
+            // Flatten the entire trajectory into the chassis frame, including
+            // the curved part of rocket flight. Return the normal in world space.
+            var bend=Bend;
+            float before=Time;
+            from.y-=Vector2.Dot(bed.Slope,from.Ground()-vehicle.Position);
+            aim.y-=Vector2.Dot(bed.Slope,aim.Ground()-vehicle.Position);
+            Bend.y-=Vector2.Dot(bed.Slope,bend.Ground());
+            HullParts(vehicle,from,aim,bed.Height);
+            Bend=bend;
+            if (!anyHit && Time<before && Normal.y!=0)
+                Normal=(Normal-bed.Slope.World(0)*Normal.y).normalized;
+        }
+
+        void HullParts(Person vehicle,Vector3 from,Vector3 aim,float ground)
+        {
             var spec=vehicle.Team.Vehicle;
             var plates=spec.Plates;
             var axis=vehicle.Facing;
-            float ground=map.Natural(vehicle.Position);
             if (plates==null)
             {
                 var half=Routes.WreckSize(vehicle.Team.Role);

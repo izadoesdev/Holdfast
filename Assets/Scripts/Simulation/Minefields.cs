@@ -344,7 +344,7 @@ namespace Siltline
                     closest=d;
                 }
             }
-            var point=at.World(Map.ImpactFloor(at)+.1f);
+            var point=at.World(Map.CollisionFloor(at)+.1f);
             var burst=new Grenade(point,point,0,Ticks-Grenade.Fuse);
             AllGrenades.Add(burst);
             foreach (var (side,picture) in pictures)

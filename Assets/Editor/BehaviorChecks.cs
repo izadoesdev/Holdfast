@@ -413,6 +413,16 @@ namespace Siltline.Editor
             Check(game.FriendlyInLane(gun,from,aim) && !game.FriendlyInLane(gun,from,aim,true) &&
                 ShotPath.Remaining(game.Map,from,aim,false,.5f,0,game,gun,near,true).Contact==near,
                 "launcher arc or an already flown segment used a flat firing lane");
+            var mounted=new Section(99,1,Role.AFV,"Escort",at,-1,game.Map,900).Leader;
+            mounted.Position=at;
+            mounted.Facing=Vector2.right;
+            mate.Stance=Stance.Crouch;
+            mate.Velocity=Vector2.right*4;
+            Check(game.FriendlyInLane(mounted,at.World(1.89f),near.Position.World(1.89f)) &&
+                !game.FriendlyInLane(mounted,at.World(2.5f),near.Position.World(2.5f)),
+                "mounted gun ignored a rising runner or blocked a clear high lane");
+            mate.Stance=Stance.Stand;
+            mate.Velocity=Vector2.zero;
             game.Map.AddSmoke((at+Vector2.right*6).World(0),-60);
             game.Map.AdvanceSmoke(0);
             Check(!game.FriendlyInLane(gun,from,aim) &&

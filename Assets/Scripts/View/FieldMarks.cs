@@ -561,7 +561,7 @@ namespace Siltline
                     var to=target.World(field.ImpactFloor(field.Size.Clamp(target))+Profile.Roster[(int)Role.Line].Eye);
                     // Pick traces public terrain and shells without mobile hulls or live services.
                     var hit=existing==null ? ShotPath.Pick(field,from,to) :
-                        ShotPath.Toss(field,from,to,default,gunObstacles,skipServices:true);
+                        ShotPath.Toss(field,from,to,default,gunObstacles,skipServices:true,viewed:true);
                     foreach (var (roof,_) in roofs)
                     {
                         var d=roof.Center-port;

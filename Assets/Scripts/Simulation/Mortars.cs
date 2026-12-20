@@ -365,13 +365,15 @@ namespace Siltline
             var at=round.Landing.Ground();
             var landing=ShellLanding(at,out var building,out var hull);
             // Without a picture, an AI crew can still observe the public surface.
-            var surface=hull==null ? landing : ShellLanding(at,out _,launch:true);
+            var surface=hull==null && !Map.CraterTileAt(at) ? landing : ShellLanding(at,out _,launch:true);
             var report=surface;
             foreach (var (side,picture) in pictures)
             {
                 // A blind mission still shows its burst. Its height must not
                 // disclose a hidden chassis or resurrect a roof lost in flight.
                 var point=landing;
+                if (hull==null && building==null && surface.y!=landing.y && landing.y==Map.CollisionFloor(at))
+                    point.y=Map.SurveyFloor(at,side);
                 if (hull!=null && hull.Team.Side!=side && !Visible(hull,side,record:false) &&
                     !(round.Hellfire && round.Side==side && AirSees(Of(side),hull)))
                     point=surface;
@@ -804,7 +806,7 @@ namespace Siltline
             // Keep the chosen ground point. A surviving pitch can project beyond
             // the wall, or leave a hole over the room before the whole roof goes.
             var nearby=Map.ShotCandidates(at,at);
-            float ground=Map.ImpactFloor(at), top=Mathf.Max(ground,Map.WallTop(at));
+            float ground=launch ? Map.ImpactFloor(at) : Map.CollisionFloor(at), top=Mathf.Max(ground,Map.WallTop(at));
             building=null;
             hull=null;
             foreach (var b in nearby)

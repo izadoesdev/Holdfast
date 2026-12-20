@@ -94,7 +94,7 @@ namespace Siltline
             if (!SafeSuppression(p,start.Ground(),order.at,aim) ||
                 !new Look(p,Ticks).Sees(Map,aim,Map.BoardLift(aim)+.08f) ||
                 muzzle!=start && !ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p).Passed) return true;
-            var end=aim.World(Map.ImpactFloor(aim)+.08f);
+            var end=aim.World(Map.CollisionFloor(aim)+.08f);
             var path=ShotPath.Remaining(Map,muzzle,end,false,0,0,this,p);
             if (path.Blocked || path.Outside || path.Contact?.Team.Side==team.Side || FriendlyInLane(p,muzzle,end) || !p.SpendRound()) return true;
 

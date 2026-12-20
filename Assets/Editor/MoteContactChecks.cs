@@ -430,11 +430,11 @@ namespace Siltline.Editor
             // so a symmetric fit would pitch both bike wheels off the flat.
             var edge=new Vector2(33,144);
             Vector3[] bike={new(-.4f,0,-.7f),new(-.4f,0,.7f),new(.5f,0,.2f)};
-            float level=map.Natural(edge);
-            var bed=new FieldView.WheelBed(bike).Fit(map,edge,Quaternion.identity,level);
+            var bed=new WheelBed(bike).Fit(map,edge,Vector2.down,true);
+            var tilt=Quaternion.FromToRotation(Vector3.up,new Vector3(-bed.Slope.x,1,-bed.Slope.y).normalized);
             foreach (var wheel in bike)
             {
-                var patch=edge.World(level+bed.z)+Quaternion.Euler(bed.x,0,bed.y)*wheel;
+                var patch=edge.World(bed.Height)+tilt*wheel;
                 Check(Mathf.Abs(patch.y-map.Natural(patch.Ground()))<.003f,"sidecar lifted a wheel at the bank");
             }
 
@@ -452,6 +452,44 @@ namespace Siltline.Editor
             heel.y=toe.y=floor+.15f;
             Check(lift>0 && lift<1 && FieldView.SoleContact(ref heel,ref toe,floor,floor,1)==0,
                 "a lifting boot kept a full shadow or failed to release");
+        }
+
+        static void VehicleBed(Battlefield map)
+        {
+            // Dig under a parked truck. A shot follows the front axle immediately,
+            // but only observers who discover the shell hole see the truck dip.
+            var at=new Vector2(26,144);
+            var truck=new Section(99,1,Role.Hauler,"Truck",at,-1,map,900).Leader;
+            truck.Position=at;
+            truck.Facing=Vector2.down;
+            var spec=truck.Team.Vehicle;
+            spec.LoadPlates();
+            var axle=spec.Axles;
+            var front=at+truck.Facing*(axle.Wheelbase-axle.Rear);
+            var tyre=front+Vector2.right*axle.HalfTrack;
+            map.ViewedCraters=map.KnownCraters(1);
+            var before=truck.PhysicalBed(map);
+            float underside=Strike();
+            var hole=new CraterBed.Hole(front,4);
+            Check(map.StampCrater(hole),"truck crater did not change the apron");
+            var after=truck.PhysicalBed(map);
+            var support=spec.Plates.Support;
+            var blind=support.Fit(map,at,truck.Facing,true);
+            Check(after.Height<before.Height && Vector2.Dot(after.Slope,truck.Facing)<0 &&
+                Strike()<underside-.2f && blind==before,"vehicle missed a dip or revealed it under fog");
+            map.ViewedCraters.Stamp(hole);
+            var visible=support.Fit(map,at,truck.Facing,true);
+            Check(visible==after && truck.PhysicalBed(map)==after,"discovering the dip moved the hitbox or left the wheels behind");
+            truck.Facing=Vector2.up;
+            Check(Vector2.Dot(truck.PhysicalBed(map).Slope,truck.Facing)>0,"turning failed to refresh the wheelbase");
+            truck.Position+=Vector2.up*4;
+            Check(truck.PhysicalBed(map).Height>after.Height,"vehicle failed to climb off the lip");
+
+            float Strike()
+            {
+                Check(ShotPath.Crosses(map,truck,tyre.World(-1),tyre.World(5),out var t),"vertical ray missed the front tyre");
+                return -1+6*t;
+            }
         }
 
         static void VehicleContact()
@@ -478,6 +516,27 @@ namespace Siltline.Editor
             finally { UnityEngine.Object.DestroyImmediate(copy); }
         }
 
+        static void DeckSupport(Battlefield map)
+        {
+            var span=map.Bridges[0];
+            var model=VehicleLibrary.For(Profile.Roster[(int)Role.Hauler],Faction.Union);
+            var bed=model.Plates.Support.Fit(map,span.Center,span.Axis,false);
+            Check(Mathf.Abs(bed.Height-span.Height(span.Center)-BridgeSpan.TrackLift)<.001f &&
+                Mathf.Abs(bed.Height+Vector2.Dot(bed.Slope,span.B-span.Center)-span.Height(span.B)-BridgeSpan.TrackLift)<.001f,
+                "truck did not follow both wheel boards and their grade");
+
+            var tank=VehicleLibrary.For(Profile.Roster[(int)Role.Tank],Faction.Union);
+            tank.LoadPlates();
+            var across=Vector2.Perpendicular(span.Axis);
+            var edge=span.Center+across*tank.HalfTrack;
+            var shoe=across*tank.Ride.Tread;
+            var support=tank.Plates.Support.Fit(map,span.Center,span.Axis,false);
+            Check(Footing.Surface(map,edge)==span.Height(edge) &&
+                Footing.Surface(map,edge,shoe)==span.Height(edge)+BridgeSpan.TrackLift &&
+                Mathf.Abs(support.Height-span.Height(span.Center)-BridgeSpan.TrackLift)<.001f,
+                "a track wider than the bridge boards dropped through them");
+        }
+
         static void InterruptedFreight()
         {
             FieldView.FreightPose Return(float age) => new(1,false,false,age,retained:1);
@@ -489,6 +548,7 @@ namespace Siltline.Editor
             Check(!split.Coupled,"a stowed skid kept the truck attached to the lift");
 
             var game=new Skirmish(Vale.Load(District.RedSalt));
+            DeckSupport(game.Map);
             game.Sites[0].Ammo=720;
             var site=game.Prebuild(Works.ForwardBase);
             Check(site!=null,"no yard pickup for the paused road");
@@ -734,6 +794,7 @@ namespace Siltline.Editor
                 "a real wall after an empty segment should support a vault without making people duck");
             Check(dust.DustReaches(map,face-Vector3.right) && !dust.DustReaches(map,face+Vector3.right) &&
                 !dust.DustReaches(map,Vector3.left),"the ground wave crossed the bags, vanished on impact or left the map");
+            VehicleBed(map);
         }
     }
 }

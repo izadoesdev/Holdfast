@@ -26,7 +26,21 @@ namespace Siltline.Editor
             game.Crater(Vector3.zero,BlastCharge.Hellfire);
             Require(start==Fingerprint() && map.Craters.Holes.Count==0,"Small, raised or boundary hit dug the field");
 
+            var left=at-Vector2.right*3;
+            var right=at+Vector2.right*3;
+            Require(map.ClearSight(left,.08f,right,.08f),"Open approach blocked before impact");
             game.Detonate(at);
+            float bottom=map.PhysicalHeight(at);
+            var below=at.World(bottom+.12f);
+            var shot=ShotPath.First(map,below,right.World(bottom+.12f));
+            var pick=ShotPath.Pick(map,at.World(2),at.World(-2));
+            Require(bottom<-.4f && shot.Ground && shot.Point.x>at.x+.1f &&
+                Mathf.Abs(shot.Point.y-map.PhysicalHeight(shot.Point.Ground()))<.005f &&
+                Mathf.Abs(pick.Point.y-uncut)<.005f && game.ShellLanding(at,out _).y==bottom &&
+                game.ShellLanding(at,out _,launch:true).y==uncut,"Hidden bowl changed a preview or failed to intercept a shot");
+            Require(!map.ClearSight(left,.08f,right,.08f) && map.ClearSight(left,.35f,right,.35f) &&
+                map.CrossingSpeed(at,Vector2.right,10,false)<map.CrossingSpeed(at,Vector2.right,10,true) &&
+                map.CrossingSpeed(outer,Vector2.right,10,false)==10,"Rim ignored by sight or traffic");
             Require(map.Craters.Holes.Count==1 && Fingerprint()!=start && map.Cuts.Count==0 &&
                 !map.RefugeChanged(scout.Position,terrain,1,0),"Mortar burst missed the cover or alerted an absent side");
             Require(map.GroundHeight(at)==uncut && !Landscape.BareSoil(map,at) &&
@@ -81,7 +95,7 @@ namespace Siltline.Editor
             for (int tick=101;tick<=300;tick++) scout.Step(map,tick);
             Require(!scout.Sheltered && (scout.Position-leave).sqrMagnitude<.1f,"Cover followed the soldier out");
 
-            game.Crater(at.World(0),BlastCharge.Hellfire);
+            game.Crater(at.World(map.CollisionFloor(at)),BlastCharge.Hellfire);
             Require(map.GroundHeight(at)==floor,"A hidden second impact updated an old survey");
             game.Rival.Air=new Sortie { Station=at,End=Sortie.Duration };
             game.StepCraters();

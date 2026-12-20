@@ -241,7 +241,7 @@ namespace Siltline
             foreach (var cloud in map.Smoke)
                 if ((cloud.Center(tick).Ground()-Position).sqrMagnitude<36) return;
             Spend(tick);
-            map.AddSmoke(Position.World(map.Elevation(Position)),tick,Team.Side);
+            map.AddSmoke(Position.World(map.PhysicalHeight(Position)),tick,Team.Side);
         }
 
         public bool Accept(Battlefield map, Vector2 at, int number)

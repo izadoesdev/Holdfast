@@ -70,13 +70,14 @@ namespace Siltline
                 path[i+1].Hub=new Vector2(hub.z,hub.y);
             }
 
-            public void Seat(Battlefield map)
+            public void Seat(Battlefield map,float tread=0)
             {
                 var up=frame.up;
+                var halfTread=frame.right.Ground()*tread;
                 for (int i=0;i<wheels.Length;i++)
                 {
                     var patch=frame.TransformPoint(x,0,pins[i].z+spans[i]);
-                    Suspend(i,(Footing.Surface(map,patch.Ground())-patch.y)/up.y);
+                    Suspend(i,(Footing.Surface(map,patch.Ground(),halfTread)-patch.y)/up.y);
                 }
             }
 
