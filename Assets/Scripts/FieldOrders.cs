@@ -73,6 +73,27 @@ namespace Siltline
         internal bool CanFieldOrder => Selection.Count==1 && SelectedPerson<0 && Game.CanOrder(First) &&
             (First.Stats.Human || First.Role is Role.Hauler or Role.Mole || First.Role==Game.Own.LightTransport);
 
+        void InfantryOrder(bool withdraw)
+        {
+            bool enable=false;
+            if (!withdraw)
+                foreach (var unit in Selection)
+                    if (Game.CanOrder(unit) && unit.Stats.Human && !Game.Stealthy(unit)) { enable=true; break; }
+            int sent=0;
+            string error=null;
+            foreach (var unit in Selection)
+            {
+                if (!Game.CanOrder(unit) || !unit.Stats.Human) continue;
+                var receipt=Order(new(withdraw ? Request.Withdraw : Request.Stealth,unit,flag:enable));
+                if (receipt.Ok) sent++;
+                else error=receipt.Error;
+            }
+            if (sent==0) { Result(error ?? "Select infantry on foot",null); return; }
+            Cancel();
+            string label=withdraw ? "Breaking contact" : enable ? "Stealth on" : "Stealth off";
+            Result(null,error==null ? label : $"{label}  /  {sent} units  /  {error}");
+        }
+
         void PlaceFieldOrder(Vector2 point)
         {
             if (!CanFieldOrder || First!=fieldUnit) { Cancel(); return; }
@@ -156,13 +177,23 @@ namespace Siltline
                 if (last!=section) { last=section; sections++; count=0; }
                 if (count++%2==0) rows++;
             }
-            float pitch=Mathf.Min(54,(body.height-70-sections*28)/Mathf.Max(1,rows));
+            float quick=g.Stats.Human ? 40 : 0;
+            float pitch=Mathf.Min(54,(body.height-70-quick-sections*28)/Mathf.Max(1,rows));
             float width=(body.width-6)*.5f;
             Icon(Insignia(g),body.x,body.y+45,22,ice);
             Text(g.Call,body.x+28,body.y+56,16,ice,Type.Heavy,max:width);
             Text(Join(Number((int)Game.Supplies)," supplies"),body.xMax-4,body.y+56,14,focusGold,Type.Mono,Align.Right);
             int i=0;
             float top=body.y+68;
+            if (g.Stats.Human)
+            {
+                bool stealth=Game.Stealthy(g);
+                StationButton(new Rect(body.x,top,width,36),stealth ? "Leave stealth" : "Stealth",Action.Stealth,0,stealth ? calm : paper,
+                    "Shift+K   Move quietly and let enemies pass. Scouts and snipers hide best.");
+                StationButton(new Rect(body.x+width+6,top,width,36),"Fall back",Action.Withdraw,0,focusGold,
+                    "Shift+X   Run from recent contacts toward cover. With no report, head back to base.");
+                top+=quick;
+            }
             last=null;
             foreach (var card in fieldCards)
             {

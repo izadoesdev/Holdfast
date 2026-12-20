@@ -323,7 +323,7 @@ namespace Siltline.Editor
             if (!incoming && (silent!=0 || down!=0 || gap<50 && switched==0))
                 throw new InvalidOperationException($"No reliable control at {gap} m, switched {switched}, silent {silent}, down {down}");
             if (gap==50 && incoming && switched==0 || gap==90 && switched!=0)
-                throw new InvalidOperationException($"Unexpected response at {gap} m, incoming {incoming}, switched {switched}");
+                throw new InvalidOperationException($"Unexpected response at {gap} m, incoming {incoming}, switched {switched}, preferred {prefers}, stayed {stayed}, down {down}, silent {silent}, changes {changes}, {geometry}");
             string setting=continuing ? $"PRESSURE gap={gap} followups={followups} changes={changes}" :
                 $"RESPONSE gap={gap} incoming={incoming}";
             return (reverse ? "REVERSE " : "")+setting+

@@ -832,6 +832,16 @@ namespace Siltline
             (!Inside || WatchingPost && Duty==Duty.Holding) && Helper==null;
 
         int nextCover, alarmUntil, readyAt;
+        internal int KneelingUntil;
+        internal bool CanKneel(int tick) => Stance==Stance.Prone && !Walking && !Pinned && CanSetPosture &&
+            !Team.OrderedStance.HasValue && tick>=DiveUntil && tick>=ThrowUntil && !Sheltered && !Inside && !Launcher;
+
+        internal void KneelToFire(int tick)
+        {
+            Stance=Stance.Crouch;
+            readyAt=Mathf.Max(readyAt,tick+5);
+            KneelingUntil=tick+Production.TicksPerSecond;
+        }
         int steadyTicks, pauseUntil, moveUntil, fallBackAt;
         const int KneelTicks=12;
         internal float GuardFocus => Mathf.Lerp(.26f,.62f,(steadyTicks-6*BurstInterval)/50f);
@@ -1033,7 +1043,7 @@ namespace Siltline
         float lastAid;
         Vector2 danger;
         internal Vector2 DiveGoal { get; private set; }
-        bool Withdrawing(int tick) => Walking && (Duty==Duty.Returning || Duty==Duty.Carrying ||
+        bool Withdrawing(int tick) => Walking && (BreakingContact || Duty==Duty.Returning || Duty==Duty.Carrying ||
             (Duty==Duty.Moving && tick<alarmUntil && Vector2.Dot(Goal-Position,danger-Position)<0));
 
         internal static bool InThrowRange(float distanceSquared) => distanceSquared>=8*8 && distanceSquared<=24*24;
@@ -1389,6 +1399,7 @@ namespace Siltline
                 alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
             if (alert && !Sheltered && !Inside && !Walking && !Pinned && patient==null && Team.Work==null &&
                 Building==null && Team.Party<0 && tick>=DiveUntil) Stance=Stance.Prone;
+            if (tick<KneelingUntil && CanKneel(tick)) Stance=Stance.Crouch;
             return alert;
         }
 
@@ -2064,7 +2075,7 @@ namespace Siltline
                 if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
-                if (FriendlyBlocks(p,enemy)) continue;
+                if (FriendlyBlocks(p,enemy,commit:true)) continue;
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
                 Shoot(p,enemy,Mathf.Sqrt(d),suppressing);
             }
@@ -2260,13 +2271,22 @@ namespace Siltline
             return path.Contact!=null;
         }
 
-        bool FriendlyBlocks(Person p,Person target)
+        bool FriendlyBlocks(Person p,Person target,bool commit=false)
         {
             if (p.NeedsGrenade(target.Team.Stats)) return false;
             var start=DirectPoint(p);
             var end=DirectPoint(target);
             if (target.Team.Stats.Human && p.MountedNest==null && !p.Team.Stats.MountedGun)
-                return FriendlyInLane(p,start,end);
+            {
+                if (!FriendlyInLane(p,start,end)) return false;
+                // A prone rifle can take a knee over another prone soldier.
+                // Selection only tests the lane. The actual rise costs aim time.
+                if (!p.CanKneel(Ticks)) return true;
+                start.y+=TorsoHeight(true,Stance.Crouch)-TorsoHeight(true,Stance.Prone);
+                if (FriendlyInLane(p,start,end) || ShotPath.First(Map,start,end).Blocked) return true;
+                if (commit) p.KneelToFire(Ticks);
+                return commit;
+            }
             var muzzle=Muzzle(p,ref start,end,(end-start).Ground().normalized,out _);
             if (!target.Team.Stats.Human) end=HullPoint(Map,target,muzzle,end);
             return start!=muzzle && FriendlyInLane(p,start,muzzle) || FriendlyInLane(p,muzzle,end,p.Launcher);
@@ -2434,6 +2454,8 @@ namespace Siltline
                     // them all into the dirt clips the next rifleman's ankles.
                     float depth=Vector2.Dot(miss-end,aim);
                     overshoot=depth>0 && !heavy && !launcher && enemy.Team.Stats.Human;
+                    if (!overshoot && !heavy && !launcher && enemy.Team.Stats.Human)
+                        miss-=aim*Mathf.Min(span*.2f,ProneRear);
                     impact=miss.World(overshoot ? impact.y+depth : Map.ImpactFloor(miss)+.08f);
                 }
             }

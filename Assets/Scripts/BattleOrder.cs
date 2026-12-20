@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike,
-        ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol, DroneStrike, Field
+        ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol, DroneStrike, Field, Stealth, Withdraw
     }
 
     internal struct Receipt
@@ -117,6 +117,8 @@ namespace Siltline
                 case Request.Patrol: result.Error=Unit?.Issued==Ticket ? game.SetPatrol(Unit,Point,Flag) : Stale; break;
                 case Request.DroneStrike: result.Error=Unit?.DroneLaunch==Ticket ? game.OrderDive(Unit,Value) : Stale; break;
                 case Request.Field: result.Error=game.FieldOrder(Unit,(FieldOp)Value,Point,true,Ticket); break;
+                case Request.Stealth: result.Error=game.StealthOrder(Unit,Flag); break;
+                case Request.Withdraw: result.Error=game.Withdraw(Unit); break;
                 case Request.Move: accepted=game.DirectedMove(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.ForceTarget: case Request.HoldFire: case Request.FireAtWill:
@@ -326,6 +328,10 @@ namespace Siltline
                     !Flag && !Connect && MemberCount==0 && Heading==Vector2.zero && Yaw==0;
                 case Request.Patrol: return Unit?.Role==Role.Drone && Ticket>=0;
                 case Request.DroneStrike: return Unit?.Role==Role.Drone && Ticket>=0 && Value>=0;
+                case Request.Stealth: case Request.Withdraw:
+                    return Unit?.Stats.Human==true && MemberCount==0 && Value==0 && !Connect &&
+                        (Kind==Request.Stealth || !Flag) && Ticket==0 && Target==null && Site==null && Source==null &&
+                        House==null && Point==Vector2.zero && Heading==Vector2.zero && Yaw==0;
                 case Request.Move: case Request.Hold:
                 case Request.Detach: return Unit!=null;
                 case Request.ForceTarget: return MemberCount>0 && Value>=0;

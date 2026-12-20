@@ -133,7 +133,8 @@ namespace Siltline
         public int RestUntil, NextBroadcast, NextCheck, LastOrder;
         internal bool Aboard => Team.Riding!=null && Health!=Condition.Dead;
         public bool Mobile => Health != Condition.Unable && Health != Condition.Dead && !Team.Safe && Team.Riding==null;
-        internal bool CanSetPosture => Mobile && !Inside && !pinned && patient==null && Helper==null &&
+        internal bool BreakingContact => Team.Accepted.Purpose==MovePurpose.Withdraw && OrderedRun && Walking;
+        internal bool CanSetPosture => Mobile && !BreakingContact && !Inside && !pinned && patient==null && Helper==null &&
             Duty is Duty.Waiting or Duty.Moving or Duty.Returning or Duty.Holding;
         public bool Walking => cursor < steps.Count;
         internal bool OnBreak(int tick) => Team.Smoker==this && Mobile && Health==Condition.Fit &&
@@ -235,7 +236,7 @@ namespace Siltline
                 Team.Work!=null || Team.Garrison!=null || tick<DiveUntil || tick<ThrowUntil || tick<FireUntil) return;
             bool helping=Duty==Duty.Assisting && patient is { Health: Condition.Injured or Condition.Unable };
             bool travelling=Walking && Duty is Duty.Moving or Duty.Returning &&
-                (Health==Condition.Injured || Strain>=.6f);
+                (BreakingContact || Health==Condition.Injured || Strain>=.6f);
             if (!helping && !travelling) return;
             foreach (var cloud in map.Smoke)
                 if ((cloud.Center(tick).Ground()-Position).sqrMagnitude<36) return;

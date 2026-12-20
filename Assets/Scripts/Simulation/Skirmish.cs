@@ -816,6 +816,7 @@ namespace Siltline
             foreach (var team in Teams(side))
             {
                 team.OrderedStance=null;
+                team.Stealth=false;
                 if (team.HoldFire || team.ForcedTarget.HasValue || team.SuppressionOrdered || team.SuppressArea.HasValue)
                     team.DirectFire(Ticks);
             }
@@ -1074,6 +1075,8 @@ namespace Siltline
                     if (s.BreakingSince>=0) Mix(s.BreakingSince);
                     if (s.SuppressionOrdered) Mix(-3);
                     if (s.HoldFire) Mix(-4);
+                    if (s.Stealth) Mix(-9);
+                    if (s.Accepted.Purpose==MovePurpose.Withdraw) Mix(-10);
                     if (s.ForcedTarget is Sighting priority)
                     {
                         var hash=LanHash.Start;
@@ -1133,6 +1136,8 @@ namespace Siltline
                 Mix((int)p.Health); Mix((int)p.Duty); Real(p.Strain); Mix(p.Grenades); Mix(p.LastOrder);
                 Mix((int)p.Kit.Load); Mix((int)p.Kit.Issued); Mix(p.Kit.Spent ? 1 : 0);
                 Mix(p.Experience); Mix(p.NextFieldExperience);
+                if (p.RevealUntil!=0) Mix(p.RevealUntil);
+                if (p.KneelingUntil!=0) Mix(p.KneelingUntil);
                 Mix(p.Ammo); Mix(p.BlastAmmo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
                 var fire=LanHash.Start;
                 fire.FireControl(p);

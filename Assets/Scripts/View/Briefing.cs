@@ -1365,7 +1365,7 @@ namespace Siltline
             }),
             ("Give orders",new[] {
                 ("Right-click","Move, board, enter cover or target"),
-                ("K","Field orders for one unit"),
+                ("K / Shift+K","Field orders / toggle stealth"),
                 ("Shift+U","Stop and unload passengers"),
                 ("Right-drag","Set arrival direction"),
                 ("P then Click","Force target on a visible enemy"),
@@ -1375,7 +1375,7 @@ namespace Siltline
                 ("Cmd+Click","Order on Mac if enabled"),
                 ("Shift+Right-click","Run to a destination"),
                 ("Alt+Right-click","Fortify / fire · Shift for smoke"),
-                ("X","Hold position"),
+                ("X / Shift+X","Hold / fall back from contact"),
                 ("G","Set or clear a rally point"),
             }),
             ("Buildings and work",new[] {

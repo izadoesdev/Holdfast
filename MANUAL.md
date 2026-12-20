@@ -367,6 +367,23 @@ left-click its target. The panel lists what that unit can do. Check the
 pointer for range or a reason the order can't start. **Esc** or right-click
 cancels targeting. All four factions have access to these orders.
 
+### Slip past a patrol or break contact
+
+Select one or more squads on foot and press **Shift+K** to toggle stealth.
+For one squad, **K** also gives you **Stealth** and **Fall back**.
+Give a normal move or building order. The squad slows down, keeps low and
+avoids unnecessary shots. Scouts and snipers are especially hard to spot
+from the side or near cover. A doorway can help hide the approach, but
+nearby guards, flares, exposed windows and gunfire can give the squad away.
+Use **Hold fire** for complete silence.
+
+Press **Shift+X** to break contact. Each squad runs away from its nearest
+recent report, preferring a clear path to cover. With no fresh report it
+heads toward its base. The order travels by radio. When it arrives, stealth
+ends and fit soldiers can sprint. A squad under fire can spend its rescue
+smoke. Hold fire stays in effect and the chosen posture resumes after the
+run. A plain **X** still orders a halt.
+
 ### Defend a road
 
 Stop Infantry, Volunteers or Combat engineers within 18 m of open ground.
@@ -1579,7 +1596,9 @@ cards. **Num** means the numeric keypad.
 | Tab | Field | Select mobile units without posted or reserved duties. |
 | F / I | Selection | Return to the squad or follow the inspected soldier. Repeat I to cycle. |
 | J / C | Selection | Locate a separated member or regroup infantry. |
-| K | One unit selected | Open [field orders](#field-orders). Choose an action and click its target. |
+| K | One unit selected | Open [field orders](#field-orders). |
+| Shift+K | Infantry selected | Toggle stealth for the selected squads. |
+| Shift+X | Infantry selected | Break contact and run toward cover. |
 | X | Selection | Hold position. |
 | Right-click | Ground or house | Move or enter cover. |
 | Right-click | Visible enemy | Force selected units to target that soldier or vehicle. |

@@ -6106,6 +6106,13 @@ namespace Siltline
             Require(hud.OpenPanel==Action.FieldOrders && hud.HasPanelControl(Action.FieldPick,(int)FieldOp.Smoke) ?
                 null : "Selected infantry could not open field orders");
             Save(lens,target,"FieldOrders");
+            yield return Click(mouse,hud.ControlCenter(Action.Stealth));
+            Require(team.Stealth && field.First==group ? null : "Stealth lost the selection or failed to engage");
+            yield return PressKey(Key.K);
+            Save(lens,target,"StealthOrders");
+            yield return PressKey(Key.LeftShift,Key.K);
+            Require(!team.Stealth && field.Mode==Tool.Select ? null : "Stealth shortcut did not restore normal orders");
+            yield return PressKey(Key.K);
             yield return Click(mouse,hud.ControlCenter(Action.FieldPick,(int)FieldOp.Smoke));
             Require(field.Mode==Tool.FieldPoint ? null : "Smoke did not start a ground pick");
             yield return PressKey(Key.Escape);
@@ -6140,6 +6147,11 @@ namespace Siltline
                 Vector2.Distance(c.Origin.Ground(),screen)<1 && c.Opacity(game.Ticks)>.5f) ?
                 null : $"No smoke over the ordered ground at {screen}");
             Save(lens,target,"InfantrySmoke");
+            yield return PressKey(Key.LeftShift,Key.X);
+            Require(group.Purpose==MovePurpose.Withdraw ? null : $"Fall back missed the squad / {field.Message}");
+            for (int i=0;i<360 && !team.Leader.Running;i++) yield return null;
+            Require(team.Leader.Running && team.Leader.BreakingContact ? null : "Withdrawal never broke into a run");
+            Save(lens,target,"BreakContact");
         }
 
         // Ease in log zoom so the close end of the move doesn't rush past.

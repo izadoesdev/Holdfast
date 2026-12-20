@@ -97,6 +97,64 @@ namespace Siltline
             return true;
         }
 
+        // Choose from the last reports available to this squad. An unseen shooter
+        // must not give away a bearing just because the player orders a retreat.
+        internal string Withdraw(Group g)
+        {
+            if (!Orderable(g) || !g.Stats.Human) return "Select infantry on foot";
+            var team=Team(g);
+            if (g.Pending && g.Purpose==MovePurpose.Withdraw) return null;
+            var origin=g.Garrison>=0 ? Structures[g.Garrison].Door : g.Position;
+            var home=team.Company.Sites[0].Position;
+            Vector2 away=home-origin;
+            float nearest=float.PositiveInfinity;
+            foreach (var report in g.Reports)
+            {
+                Watch(report.Direct);
+                Watch(report.Shared);
+            }
+            void Watch(Sighting? contact)
+            {
+                if (contact is not Sighting seen || Ticks-seen.At>10*Production.TicksPerSecond) return;
+                var delta=origin-seen.Position;
+                if (delta.sqrMagnitude<.01f || delta.sqrMagnitude>=nearest) return;
+                nearest=delta.sqrMagnitude;
+                away=delta;
+            }
+            if (away.sqrMagnitude<.01f) return "Already at base";
+            away.Normalize();
+            var cross=Vector2.Perpendicular(away);
+            var goal=origin;
+            float best=float.NegativeInfinity;
+            // Prefer a clear run, then a screened landing or another reachable
+            // street. Keep private hazards out of the shared navigation grid.
+            for (int i=-2;i<=2;i++)
+            {
+                var bearing=(away+cross*(i*.65f)).normalized;
+                for (int length=32;length>=12;length-=10)
+                {
+                    var point=MoveGoal(origin+bearing*length);
+                    if (nearest==float.PositiveInfinity && (home-origin).sqrMagnitude<length*length)
+                        point=home;
+                    if (!Map.Routes.NearestReachable(origin,point,Travel.Foot,out var to,4) ||
+                        !Map.PassableGoal(to,Travel.Foot)) continue;
+                    float score=Vector2.Dot(to-origin,away);
+                    if (score<4) continue;
+                    bool marked=false;
+                    foreach (var field in team.Company.MarkedFields)
+                        if (field.Threatens(true,g.Side) && Battlefield.DistanceToLine(field.Point,origin,to)<=MineRadius+1 &&
+                            Vector2.Dot(field.Point-origin,to-origin)>0) { marked=true; break; }
+                    if (marked) continue;
+                    if (Map.Routes.OpenSegment(origin,to,Travel.Foot)) score+=24;
+                    if (Person.Screens(Map,to,origin,g.Side) || Map.CutWeight(to)>Battlefield.TrenchBank) score+=14;
+                    if (score>best) { best=score; goal=to; }
+                }
+            }
+            if (goal==origin) return "No clear retreat route";
+            Transmit(team,Intent.Move,goal,"Break contact",run:true,purpose:MovePurpose.Withdraw);
+            return null;
+        }
+
         internal bool CanControlFire(Group g) => Orderable(g) && (g.Stats.Human || g.Stats.DirectArmor || Profile.Battery(g.Role));
         internal bool CanDirectFire(Group g) => CanControlFire(g) && !Profile.Battery(g.Role);
 
@@ -298,6 +356,11 @@ namespace Siltline
                 {
                     if (work?.Sappers==s) work.Sappers=null;
                     return;
+                }
+                if (purpose==MovePurpose.Withdraw)
+                {
+                    s.Stealth=false;
+                    if (s.ForcedTarget.HasValue) s.DirectFire(Ticks);
                 }
                 s.Respond("Copy: "+text.ToLowerInvariant(),OrderReply.Acknowledged);
                 s.Work=work;

@@ -2444,7 +2444,7 @@ namespace Siltline
             if (play.CanFieldOrder)
             {
                 right-=106;
-                StationButton(new Rect(right,row.y+1,102,row.height-2),"Orders   K",Action.FieldOrders,0,focusGold,
+                StationButton(new Rect(right,row.y+1,102,row.height-2),Game.Stealthy(g) ? "Stealth   K" : "Orders   K",Action.FieldOrders,0,focusGold,
                     "Field orders for the selected unit   K");
             }
             var signal=new Rect(row.x,row.y,right-row.x,row.height);

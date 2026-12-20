@@ -336,7 +336,7 @@ namespace Siltline
             }
             public void FireControl(Person p)
             {
-                Add(p.NextRound); Add(p.Burst); Add(p.FireUntil); Add(p.LastSuppression); Add(p.SuppressiveBurst);
+                Add(p.NextRound); Add(p.Burst); Add(p.FireUntil); Add(p.RevealUntil); Add(p.KneelingUntil); Add(p.LastSuppression); Add(p.SuppressiveBurst);
                 Add(p.PersonalFeed); Add(p.PostBelt); Add(p.AimTicks);
             }
             public void Add(float v) => Add(Mathf.RoundToInt(v*1024));
@@ -522,7 +522,7 @@ namespace Siltline
                 else Add(false);
                 Add(s.LastOrder); Add(s.LastReceived); Add(s.NextReport); Add(s.FreeChannel); Add(s.Radio);
                 Add(s.Destination); Add(s.Heading); Add(s.ArrivalOrder); Add(s.MarchOrder); Add(s.RunOrder); Add(s.TrenchOrder);
-                Add(s.OrderedStance.HasValue ? (int)s.OrderedStance.Value : -1); Add(s.SuppressionOrdered);
+                Add(s.OrderedStance.HasValue ? (int)s.OrderedStance.Value : -1); Add(s.SuppressionOrdered); Add(s.Stealth);
                 Add(s.HoldFire); Contact(s.ForcedTarget);
                 Add(s.Overwatch); Add(s.Bound); Add(s.NextBound); Add(s.NextAreaEvent); Add(s.Spacing); Add(s.Garrison?.Id ?? -1);
                 Add(g.LeaderSlot); Add(s.ActingLeader?.Key ?? -1); Add(s.HandoverTicks);

@@ -525,7 +525,7 @@ namespace Siltline
 
     // Labels can change without changing dispatch, retry or acknowledgement.
     internal enum OrderReply : byte { Update, Acknowledged, Refused, Unreachable, Short, HeldUp }
-    internal enum MovePurpose : byte { Other, Direct, DefendBase, Attack, Board, Unload }
+    internal enum MovePurpose : byte { Other, Direct, DefendBase, Attack, Board, Unload, Withdraw }
 
     // The requested and accepted orders can differ while a message travels.
     // Copy their map details together so a refusal restores the entire assignment.
@@ -850,6 +850,7 @@ namespace Siltline
             }
             if (EnRoute)
             {
+                if (Purpose==MovePurpose.Withdraw) return "Breaking contact";
                 // A garrison can report its upgraded building while the last members are still on the way.
                 var goal=Garrison>=0 && Garrison==Target ? GarrisonName ?? Place : Place;
                 return goal==null ? "Moving" :

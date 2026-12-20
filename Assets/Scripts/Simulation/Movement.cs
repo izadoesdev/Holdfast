@@ -52,7 +52,7 @@ namespace Siltline
         public readonly bool Firing, Throwing, Diving, Dragging, Dead, Recovered, Indoors;
         public readonly int Building, Post;
         public readonly float Storey;
-        public readonly bool Ducked, Exposed;
+        public readonly bool Ducked, Exposed, QuietSteps;
         internal readonly Vigil Vigil;
         internal readonly bool CrossingDoor, Aboard;
 
@@ -67,6 +67,7 @@ namespace Siltline
                 Vector2.Lerp(actor.PreviousTurret,actor.TurretFacing,fraction).normalized;
             GunSlope=actor.GunSlope;
             Speed = Vector2.Distance(actor.Previous,actor.Position)/Skirmish.Step;
+            QuietSteps=Speed>0 && actor.Sneaking(tick);
             Effort = actor.Fatigue;
             Temper = actor.Temper;
             Kit=actor.Kit;

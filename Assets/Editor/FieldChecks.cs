@@ -241,6 +241,7 @@ namespace Siltline.Editor
         static void Ew(Vale vale) => EwChecks.Run(vale);
         static void Phone(Vale vale) => PhoneChecks.Run(vale);
         static void Recon(Vale vale) => ReconChecks.Run(vale);
+        static void Stealth(Vale vale) => StealthChecks.Run(vale);
         static void Fire(Vale vale) => FireChecks.Run(vale);
         static void Bridge(Vale vale) => BridgeChecks.Run(vale);
         static void Temporary(Vale vale) => TemporaryChecks.Run(vale);

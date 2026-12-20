@@ -448,6 +448,7 @@ namespace Siltline
             public bool Down;
             public int? Died;
             public float Phase, Speed, LastPrint;
+            public bool QuietSteps;
             public float Stature=1;
             public Leg Left, Right;
             public float VaultUntil, Peek;
@@ -4809,6 +4810,7 @@ namespace Siltline
             var duty=pose.Pose;
             var health=pose.Health;
             f.Speed=f.Hit.Fallen ? pose.Speed : f.Feet.Drive.Speed;
+            f.QuietSteps=pose.QuietSteps;
             float gaitSpeed=f.Feet.Drive.Gait;
             bool moving = f.Speed > .22f;
             bool trench = !pose.Indoors && f.SampleWeight>1.09f;

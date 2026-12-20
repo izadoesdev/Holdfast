@@ -94,6 +94,41 @@ namespace Siltline.Editor
             Require(auto.Apply(a).Ok && squad.ForcedTarget==null,"fire at will retained the vehicle priority");
         }
 
+        static void BreakContact()
+        {
+            var rules=new MatchRules(BattleMode.Conquest,versus:true);
+            var a=new Skirmish(CheckTerrain.Flat(),rules);
+            var b=new Skirmish(CheckTerrain.Flat(),rules) { Viewer=-1 };
+            var at=new Vector2(358,300);
+            foreach (var game in new[]{a,b})
+            {
+                var team=game.StageCheck(1,Role.Line,at);
+                var enemy=game.StageCheck(-1,Role.Line,at-Vector2.right*65);
+                team.HoldFire=enemy.HoldFire=true;
+                team.OrderedStance=Stance.Crouch;
+                team.Leader.See(new Sighting(enemy.Leader,game.Ticks,"Contact"));
+                game.Groups[team.Id].People[team.Leader.Slot]=new PersonReport(team.Leader,game.Ticks);
+            }
+            var unit=a.Groups[^1];
+            var squad=a.Sections(1)[unit.Id];
+            var quiet=new BattleOrder(Request.Stealth,unit,flag:true);
+            var retreat=new BattleOrder(Request.Withdraw,unit);
+            Require(quiet.Apply(a).Ok && a.LanFingerprint()!=b.LanFingerprint() &&
+                Transfer(a,b,quiet).Apply(b).Ok && a.LanFingerprint()==b.LanFingerprint(),"stealth order failed to replay");
+            Require(retreat.Apply(a).Ok && Transfer(a,b,retreat).Apply(b).Ok &&
+                unit.Destination.x>at.x+16 && squad.Stealth,"retreat ignored the last report or skipped the radio");
+            bool ran=false;
+            for (int i=0;i<400;i++)
+            {
+                a.Tick(); b.Tick();
+                ran|=squad.Leader.Running && squad.Leader.BreakingContact;
+            }
+            Require(ran && !squad.Stealth && squad.HoldFire && squad.Leader.Position.x>at.x+16 &&
+                squad.OrderedStance==Stance.Crouch && !squad.Leader.BreakingContact &&
+                a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash(),
+                $"withdrawal failed to run, recover or replay (ran {ran}, at {squad.Leader.Position}, {squad.Leader.Duty})");
+        }
+
         static void Minefields()
         {
             var flat=Vale.Load();
@@ -1363,6 +1398,7 @@ namespace Siltline.Editor
             Debug.Log($"LAN fingerprint: {sampling}");
             ForcedTarget();
             IndependentArmies(vale);
+            BreakContact();
             Minefields();
             Transport();
             string air=AirSupport();

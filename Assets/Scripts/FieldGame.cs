@@ -26,7 +26,7 @@ namespace Siltline
         AirCycle, AirTrack, AirScope,
         TrenchShape, Support, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, SendWorkers, CancelWork, ReportScroll, Delivery, RadioRange,
-        AddSupplyTruck, DroneStrike, MapInset, FieldOrders, FieldPick
+        AddSupplyTruck, DroneStrike, MapInset, FieldOrders, FieldPick, Stealth, Withdraw
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -1628,9 +1628,9 @@ namespace Siltline
                 if (plainTab) Act(Action.All);
                 plainTab=false;
             }
-            if (!hud.SupplyOpen && k.kKey.wasPressedThisFrame && CanFieldOrder)
+            if (!hud.SupplyOpen && k.kKey.wasPressedThisFrame && (CanFieldOrder || k.shiftKey.isPressed))
             {
-                Act(Action.FieldOrders);
+                Act(k.shiftKey.isPressed ? Action.Stealth : Action.FieldOrders);
                 return;
             }
             if (!hud.SupplyOpen && k.pKey.wasPressedThisFrame)
@@ -1654,7 +1654,7 @@ namespace Siltline
                         View.SwitchFloor(house);
                 }
             }
-            if (k.xKey.wasPressedThisFrame) Act(Action.Halt);
+            if (k.xKey.wasPressedThisFrame) Act(k.shiftKey.isPressed && !hud.SupplyOpen ? Action.Withdraw : Action.Halt);
             if (k.tKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Trench);
             if (k.bKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.ForwardBase);
             if (k.hKey.wasPressedThisFrame) Act(Action.Blueprint,(int)Works.Clinic);
@@ -2429,6 +2429,9 @@ namespace Siltline
                         SendAir(Request.RecallAir);
                     break;
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
+                case Action.Stealth: case Action.Withdraw:
+                    InfantryOrder(action==Action.Withdraw);
+                    break;
                 case Action.FieldPick:
                     if (hud.OpenPanel!=Action.FieldOrders || !CanFieldOrder || !Game.OffersField(First,(FieldOp)id)) break;
                     BeginTool(Tool.FieldPoint);

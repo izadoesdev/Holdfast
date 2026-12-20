@@ -254,6 +254,7 @@ namespace Siltline
                 "CrouchWalk"=>.41f, "Vault"=>1, _=>.51f+.4f*Mathf.InverseLerp(1.45f,5,f.Speed)
             };
             var at=foot.World(floor);
+            if (f.QuietSteps) load*=.45f;
             var (sound,scuff)=effects.Footfall(foot,tone,wearWeather.phase);
             Foley?.Offer(sound,at,load*f.Opacity,f.Phase+(right ? .39f : 0));
             float drag=scuff*(load-.63f);
