@@ -930,7 +930,10 @@ namespace Siltline
                     if (!b.Mobile) a.WreckContact=b;
                     // The second visit sees only the remaining overlap.
                     float share=b.Mobile && j>i ? .5f : 1;
-                    var next=a.Position+normal*Mathf.Min(.1f,-gap*share);
+                    // A wreck cannot yield on a second pass. Leave half a
+                    // millimetre so rounding a flush contact cannot trap a slide.
+                    float clearance=b.Mobile ? 0 : .0005f;
+                    var next=a.Position+normal*Mathf.Min(.1f,(clearance-gap)*share);
                     if (Map.Routes.OpenSegment(a.Position,next,Travel.Wheel) &&
                         (a.Position.Equals(a.Previous) || Map.Routes.OpenSegment(a.Previous,next,Travel.Wheel)) &&
                         Map.Routes.WreckStep(a.Driver,a.Position,a.Facing,next,a.Facing)) a.Position=next;

@@ -26,9 +26,14 @@ namespace Siltline.Editor
             var parked=new[] { game.StageCheck(1,Role.Hauler,Center-new Vector2(5,1)).Leader,
                                game.StageCheck(1,Role.Hauler,Center+new Vector2(5,1)).Leader };
             int revision=nav.Revision;
+            string history="";
             for (int tick=0;tick<700 && run.Deliveries==0;tick++)
             {
                 game.Tick();
+                if (tick%50==49)
+                    history+=$"\n{tick+1}: {run.Position} facing {run.Facing} speed {run.Speed:F2} reverse {run.Backing} "+
+                        $"to {run.RoadTarget} left {run.RouteLeft:F2} throttle {run.Throttle:F2} still {run.Driver.Still} "+
+                        $"behind {run.Driver.Behind?.Name} detour {run.Detour.center}";
                 if (!nav.OpenSegment(run.Previous,run.Position,Travel.Wheel))
                     throw new InvalidOperationException($"Queue bypass crossed terrain at {run.Position}");
                 foreach (var p in parked)
@@ -40,7 +45,7 @@ namespace Siltline.Editor
                 }
             }
             if (run.Deliveries==0 || nav.Revision!=revision || !nav.OpenSegment(Center-Vector2.right*10,Center+Vector2.right*10,Travel.Wheel))
-                throw new InvalidOperationException($"Queue bypass: {run.State} at {run.Position}, terrain revision {revision} -> {nav.Revision}");
+                throw new InvalidOperationException($"Queue bypass: {run.State} at {run.Position}, terrain revision {revision} -> {nav.Revision}{history}");
         }
 
         static void Bypass()

@@ -1873,8 +1873,9 @@ namespace Siltline
         void BridgeCuts(Battlefield source)
         {
             bool urban=Layout.Id==District.Foundry;
-            var center=urban ? new Vector2(615,281) : new Vector2(477,397);
-            var axis=new Vector2(urban ? 5 : 10,1).normalized;
+            // Span the two Salt Market side roads clear of the opening marches to the bazaar.
+            var center=urban ? new Vector2(615,281) : new Vector2(454,531);
+            var axis=(urban ? new Vector2(5,1) : new Vector2(11,5)).normalized;
             if (!OnRoad(center) || !OnRoad(Size.Mirror(center)) || Bed(center)<=0) return;
             Cut(center,axis);
             Cut(Size.Mirror(center),-axis);
@@ -1886,8 +1887,9 @@ namespace Siltline
                 var bypass=Add(at+across*16,false);
                 // The Foundry drain runs up to the retaining wall below the tower.
                 float start=urban ? -9 : -34, end=urban ? 37 : 44;
+                int reach=Mathf.CeilToInt(14+end*Mathf.Abs(across.x));
                 for (int z=(int)at.y-48;z<=(int)at.y+48;z++)
-                for (int x=(int)at.x-22;x<=(int)at.x+22;x++)
+                for (int x=(int)at.x-reach;x<=(int)at.x+reach;x++)
                 {
                     var p=new Vector2(x,z);
                     float u=Mathf.Abs(road.Along(p)), v=Vector2.Dot(p-at,across);

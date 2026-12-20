@@ -261,11 +261,13 @@ namespace Siltline
                 EndLine();
             }
             if (now < resumeAt) return;
-            // Until the first line airs the highest priority call wins, even
-            // by one place. Only a conversation already on air resists cut-ins.
+            // Always finish the sentence. On a busy net, another first-hand
+            // emergency takes the next slot ahead of an optional reply.
+            // Missing-unit exchanges need their follow-up to identify the loss.
             var waitingCall = Peek();
             if (next == 0 || next >= current.Lines.Count || Lost(current.Call) ||
-                waitingCall != null && discipline.CutsIn(waitingCall.Priority,current.Priority))
+                waitingCall != null && (discipline.CutsIn(waitingCall.Priority,current.Priority) ||
+                    waitingCall.Priority>=4 && current.Say!=Say.Silent && Chatter!=Chatter.Full))
             {
                 if (current != waitingCall) prepared = default;
                 current = waitingCall;

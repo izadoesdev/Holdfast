@@ -995,11 +995,16 @@ namespace Siltline.Editor
             void Automatic(int side,Role role)
             {
                 var match=new Skirmish(flat);
-                var team=match.StageCheck(side,role,at);
-                // Leave targets standing through recovery, outside close-range magazine dumps.
-                var contact=match.StageCheck(-side,Role.Line,at+Vector2.right*side*42);
-                foreach (var p in contact.People) p.NextRound=int.MaxValue;
-                team.Leader.Suppress(contact.Position,1,match.Ticks);
+                // Mirror both ends of the lane. Reversing the shot alone clamps the
+                // target to the map edge and puts some members inside grenade range.
+                var origin=side>0 ? at : flat.Size.Mirror(at);
+                var team=match.StageCheck(side,role,origin);
+                var contact=match.StageCheck(-side,Role.Line,origin+Vector2.right*side*42);
+                var pressured=team.Leader;
+                Check(Mathf.Approximately(Vector2.Distance(pressured.Position,contact.Position),42),
+                    $"{role} suppression lane moved from {origin} to {pressured.Position} against {contact.Position}");
+                contact.DirectFire(match.Ticks,hold:true);
+                pressured.Suppress(contact.Position,1,match.Ticks);
                 bool automatic=false, normal=false, resumed=false, reported=false;
                 for (int t=0;t<160;t++)
                 {
@@ -1018,13 +1023,15 @@ namespace Siltline.Editor
                         }
                         else if (p.FireUntil==match.Ticks+Person.FireGestureTicks)
                         {
-                            if (team.Leader.Strain>0) normal=true;
+                            if (pressured.Strain>0) normal=true;
                             else resumed=true;
                         }
                     }
                     Check(supporting<=1 && !team.SuppressionOrdered,"automatic response took over the squad");
                     // Let a burst already in progress finish as strain subsides.
-                    if (team.Leader.Strain==0) Check(supporting==0,"automatic suppression continued after recovery");
+                    Check(pressured.Mobile,$"{role} lost the pressured leader at tick {match.Ticks}");
+                    if (pressured.Strain==0) Check(supporting==0,
+                        $"{role} automatic suppression continued after recovery at tick {match.Ticks}");
                 }
                 if (side>0) Check(reported,"completed suppression missing from the delayed roll call");
                 Check(automatic && normal && resumed,$"{role} automatic {automatic}, ordinary fire {normal}, resumed {resumed}, enemies left {Array.FindAll(contact.People,p=>p.Mobile).Length}");

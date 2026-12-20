@@ -427,7 +427,8 @@ namespace Siltline.Editor
                     throw new InvalidOperationException("Pivot jumped or clipped the wreck");
                 if (cleared && !driver.Walking && (driver.Position-goal).sqrMagnitude<.25f) return;
             }
-            throw new InvalidOperationException($"Blocked {driver.Team.Role} pivot at {driver.Position}, cleared {cleared}");
+            throw new InvalidOperationException($"Blocked {driver.Team.Role} pivot at {driver.Position}, cleared {cleared}, "+
+                $"initial gap {initial:F5}, gap {Separation():F5}, facing {driver.Facing}: {driver.Trace(game.Map.Routes)}");
         }
 
         static void WreckPass(Role? role,int angle=0)

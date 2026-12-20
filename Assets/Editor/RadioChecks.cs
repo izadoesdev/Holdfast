@@ -288,6 +288,29 @@ namespace Siltline.Editor
                 SquadVoices.Chatter=Chatter.Reduced;
                 Listen(voices);
                 Check(aired.Count==before+1 && voices.Caption==null,"switching back replayed a held order");
+
+                // Two different squads call in multiple casualties a tick apart.
+                // Finish the first sentence and let both speak before the medic replies.
+                game.StageCheck(1,Role.Medic,start+Vector2.right*12,"Medic 01");
+                int Casualties(Section section,int at)
+                {
+                    for (int i=0;i<2;i++)
+                    {
+                        section.People[i].Health=Condition.Injured;
+                        section.LocalReports[i]=new PersonReport(section.People[i],at);
+                    }
+                    game.Headquarters.Receive(new RollCall(section,at),at);
+                    return net.Serial;
+                }
+                before=aired.Count;
+                int one=Casualties(game.StageCheck(1,Role.Line,start,"Squad 07"),700);
+                Listen(voices,30,0);
+                Check(voices.Speaker=="Squad 07" && voices.Transmission.call.Say==Say.Wounded,"missing casualty call");
+                int two=Casualties(game.StageCheck(1,Role.Line,start+Vector2.up*12,"Squad 08"),701);
+                voices.Update(false,Skirmish.Step);
+                Check(voices.Speaker=="Squad 07","second casualty cut off the first sentence");
+                Listen(voices);
+                Check(aired.Skip(before).SequenceEqual(new[]{one,two,two}),"casualty call waited behind a medic reply or lost its answer");
             }
             finally
             {
@@ -667,7 +690,7 @@ namespace Siltline.Editor
                     foreach (var call in urgent)
                         if (game.Groups[call.Unit].LostAt<0)
                             Check(aired.Exists(line=>Covers(line,call)),
-                                $"{mode} missed {game.Groups[call.Unit].Call} {call.Say}@{call.At}: "+Describe(aired));
+                                $"{mode} missed {game.Groups[call.Unit].Call} {call.Say}@{call.At}, sent {Describe(urgent)}, aired {Describe(aired)}");
                 int lines=voices.Spoken;
                 string summary=$"{mode} {calls.Count} calls, {lines} lines ({lines*60/game.Seconds:F1}/min), "+
                     $"{samples/22050f/game.Seconds:P1} airtime, {voices.Held} held, {voiced}/{urgent.Count} urgent voiced";
@@ -965,7 +988,7 @@ namespace Siltline.Editor
         }
 
         static string Describe(List<RadioCall> calls) =>
-            string.Join(", ",calls.ConvertAll(c => $"{c.Say}@{c.At}"));
+            string.Join(", ",calls.ConvertAll(c => $"{c.Unit}/{c.Say}@{c.At}"));
 
         static string Transcript(List<(string speaker,string caption)> lines) =>
             string.Join(" | ",lines.ConvertAll(l => l.speaker+": "+l.caption));

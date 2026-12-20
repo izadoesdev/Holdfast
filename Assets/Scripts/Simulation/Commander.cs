@@ -1265,9 +1265,8 @@ namespace Siltline
                 if (fieldShortages>0) Need(Role.Hauler);
                 if (fieldPatients>0 && medic>0) Need(Role.Ambulance);
             }
-            void InfantrySupport()
+            void Specialists()
             {
-                Need(Role.Mortar);
                 Need(Role.Scout);
                 Need(Role.Engineer);
             }
@@ -1312,10 +1311,11 @@ namespace Siltline
                     if (reportedContacts.Count>=3 && posts>=required && lateSupport)
                         NeedBattery();
                     Need(Role.IFV);
-                    InfantrySupport();
+                    Need(Role.Mortar);
                     Need(Role.Drone);
                     Need(Role.Sniper);
                     Need(Role.Tank);
+                    Specialists();
                 }
                 else if (hasArmour)
                 {
@@ -1324,7 +1324,11 @@ namespace Siltline
                     if (secured>0) Need(Role.Line,3);
                     if (!vehicle.HasValue && lateSupport && reportedContacts.Count>=3 && secured>0)
                         NeedBattery();
-                    if (!vehicle.HasValue) InfantrySupport();
+                    if (!vehicle.HasValue)
+                    {
+                        Need(Role.Mortar);
+                        Specialists();
+                    }
                     if (!vehicle.HasValue && lateSupport && secured>=1)
                     {
                         Need(Role.Hauler);

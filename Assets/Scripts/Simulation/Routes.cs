@@ -1114,11 +1114,12 @@ namespace Siltline
                 var b=WreckSize(wreck.Chassis);
                 float start=Gap(a,facing,b,wreck.Facing,from-wreck.At);
                 float finish=Gap(a,heading,b,wreck.Facing,to-wreck.At);
-                // With deep, parallel overlap the shortest way out can
-                // stay sideways for several forward steps. Allow separation
-                // along that plateau. A straight slide can round down by a fraction of a mm.
-                if (start<.08f && (finish>start || start<0 &&
-                    (finish==start || (heading-facing).sqrMagnitude<1e-8f && finish>=start-.0002f) &&
+                // A straight slide past a long flank can leave the closest
+                // gap unchanged even after hull correction separates the two.
+                // Allow coordinate roundoff, but never slide back into contact.
+                if (start<=.08f && (finish>start ||
+                    (start<0 && finish==start || (heading-facing).sqrMagnitude<1e-8f &&
+                        finish>=start-.0002f && (start<0 || finish>0)) &&
                     (to-wreck.At).sqrMagnitude>(from-wreck.At).sqrMagnitude)) continue;
                 if (finish>.08f && Gap(a,(facing+heading).normalized,b,wreck.Facing,
                     (from+to)*.5f-wreck.At)>.04f) continue;

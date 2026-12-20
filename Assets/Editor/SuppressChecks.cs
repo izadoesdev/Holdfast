@@ -64,12 +64,28 @@ namespace Siltline.Editor
             Advance(18);
             Check(gun.Ammo<58 && enemy.Leader.Strain>0 && gun.Target==null && team.ForcedTarget==null,
                 "clear lane did not resume pressure independently of contacts");
-            var first=game.Shots[^1].Impact;
-            enemy.Leader.Position=enemy.Leader.Previous=enemy.Leader.Goal=mark+Vector2.up*12;
-            Advance(5);
-            var last=game.Shots[^1].Impact;
-            Check(first!=last && (last.Ground()-mark).sqrMagnitude<9 && gun.Target==null,
-                "burst did not sweep the mark or followed a soldier");
+            // A body in the lane can intercept a round before the mark. Clear the
+            // whole squad and sample fresh rounds across the pause between bursts.
+            foreach (var p in enemy.People)
+                p.Position=p.Previous=p.Goal=mark+Vector2.up*(12+2*p.Slot);
+            Vector3? first=null;
+            bool swept=false;
+            for (int i=0;i<40 && !swept;i++)
+            {
+                game.Tick();
+                Check(gun.Target==null && team.SuppressArea?.at==mark,"point order followed a soldier");
+                if (gun.LastSuppression!=game.Ticks) continue;
+                foreach (var shot in game.Shots)
+                {
+                    if (shot.Tick!=game.Ticks || shot.Side!=unit.Side || shot.Shooter!=unit.Id ||
+                        shot.Weapon!=Weapon.Machinegun) continue;
+                    Check(shot.Strike==Strike.Ground && (shot.Impact.Ground()-mark).sqrMagnitude<9,
+                        $"round left the mark at {shot.Impact}, {shot.Strike} toward {mark}");
+                    first??=shot.Impact;
+                    swept|=first.Value!=shot.Impact;
+                }
+            }
+            Check(swept,$"no sweep after clearing the lane, first impact {first}, belt {gun.Ammo}");
             int remaining=gun.Ammo;
             Check(game.DirectFire(new(){unit},null,true,out _)==null && team.SuppressArea==null,"hold fire failed");
             Advance(10);
