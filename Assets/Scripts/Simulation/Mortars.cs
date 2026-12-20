@@ -109,7 +109,7 @@ namespace Siltline
 
         // The same authored local socket drives the tube, flight and flash.
         internal Quaternion Rotation => Quaternion.LookRotation(-Lay.World(0));
-        internal Vector3 Base(Battlefield map) => Position.World(map.Elevation(Position));
+        internal Vector3 Base(Battlefield map) => Position.World(map.PhysicalHeight(Position));
         internal Vector3 Muzzle(Battlefield map) => Base(map)+Rotation*new Vector3(0,.97831f,-.42262f);
 
         internal Emplacement(Section crew,int fired,bool laid)
@@ -823,7 +823,7 @@ namespace Siltline
             if (hulls is { Count:>0 }) top=Mathf.Max(top,ground+10);
             if (top>ground)
             {
-                var hit=ShotPath.Toss(Map,at.World(top),at.World(ground),default,nearby,hulls);
+                var hit=ShotPath.Toss(Map,at.World(top),at.World(ground),default,nearby,hulls,verticalToFloor:true);
                 // Laid sandbags report a ground contact above the terrain endpoint.
                 if (hit.Hull || hit.Wall!=null || hit.Ground && hit.Point.y>ground+.001f)
                 {
@@ -938,10 +938,10 @@ namespace Siltline
         }
 
         // A round bursting at a point with no tube behind it, for the checks.
-        internal Vector3 Detonate(Vector2 at)
+        internal Vector3 Detonate(Vector2 at,BlastCharge charge=null)
         {
             var landing=ShellLanding(at,out var building);
-            Burst(landing,building,BlastCharge.Mortar);
+            Burst(landing,building,charge ?? BlastCharge.Mortar);
             return landing;
         }
 

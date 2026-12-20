@@ -39,7 +39,7 @@ namespace Siltline
                 for (int i=0;i<count;i++) Mark(Tiles(observers[i].Eye));
         }
         int count, pending, cursor, source, cell, active=-1;
-        int viewer,seat,tick=-1,revision;
+        int viewer,seat,tick=-1,revision,knownHoles;
         bool aerial,changed,enabled;
         float blend;
         internal bool Settled => pending==0 && active<0 && !changed && blend==1;
@@ -195,8 +195,9 @@ namespace Siltline
 
         void Refresh(Skirmish game)
         {
-            bool rebuild=hidden.Refresh(game.Armies,viewer) || revision!=map.SightRevision;
-            revision=map.SightRevision;
+            bool rebuild=hidden.Refresh(game.Armies,viewer) || revision!=map.SurveyRevision;
+            revision=map.SurveyRevision;
+            var holes=game.ObservedCraters.Holes;
             int n=0;
             if (aerial)
             {
@@ -224,6 +225,16 @@ namespace Siltline
                 ref var slot=ref observers[n];
                 bool moved=n>=count || !eye.Same(slot.Eye);
                 slot.Marked=moved || rebuild || slot.Smoky;
+                // A patrol can discover an old crater long after the shot. Only
+                // rays within reach of that patch lose their cached result.
+                if (!slot.Marked && !aerial && eye.Radius>0)
+                    for (int j=knownHoles;j<holes.Count;j++)
+                    {
+                        var hole=holes[j];
+                        if (!Look.InReach((eye.At-hole.At).sqrMagnitude,eye.Radius+hole.Radius+1)) continue;
+                        slot.Marked=true;
+                        break;
+                    }
                 if (slot.Marked)
                 {
                     slot.Version=++sequence;
@@ -239,6 +250,7 @@ namespace Siltline
                 observers[i]=default;
             }
             count=n;
+            knownHoles=holes.Count;
             SurveyStreets(game);
             if (!aerial && map.Smoke.Count!=0) MarkSmoke(game.Ticks);
 #if UNITY_EDITOR
@@ -430,7 +442,7 @@ namespace Siltline
                 enabled=fog;
                 tick=-1;
                 active=-1;
-                pending=count=revision=0;
+                pending=count=revision=knownHoles=0;
                 changed=false;
                 blend=1;
                 Array.Clear(observers,0,observers.Length);
@@ -447,7 +459,7 @@ namespace Siltline
             bool upload=reset;
             if (enabled)
             {
-                if (tick!=game.Ticks || revision!=map.SightRevision) Refresh(game);
+                if (tick!=game.Ticks || revision!=map.SurveyRevision || knownHoles!=game.ObservedCraters.Holes.Count) Refresh(game);
                 else if (Settled) return;
                 else hidden.BeginScan();
                 Scan();

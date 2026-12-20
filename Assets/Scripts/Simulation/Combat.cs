@@ -542,8 +542,8 @@ namespace Siltline
             bool clear=planning>0 ? map.ClearView(start,eye,point,height,planning,OnMap(room),OnMap(into)) :
                 map.ClearSight(start,eye,point,height,room,into,survey);
             if (!clear) return false;
-            var a=start.World(map.SightBase(start,room)+eye);
-            var b=point.World(map.SightBase(point,into)+height);
+            var a=start.World(map.SightBase(start,room,survey)+eye);
+            var b=point.World(map.SightBase(point,into,survey)+height);
             bool Obstructed(Vector3 from) => ShotPath.Crosses(map,room,from,b) ||
                 opening && ShotPath.Crosses(map,into,from,b);
             if (Obstructed(a)) return false;

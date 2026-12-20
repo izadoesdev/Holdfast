@@ -101,12 +101,12 @@ namespace Siltline
         }
 
         internal static ShotPath Toss(Battlefield map,Vector3 from,Vector3 to,Vector3 bend,
-            List<Structure> candidates=null,List<Person> hulls=null,bool skipServices=false,bool viewed=false)
+            List<Structure> candidates=null,List<Person> hulls=null,bool skipServices=false,bool viewed=false,bool verticalToFloor=false)
         {
             var path=new ShotPath { Time=1, Point=to, Bend=bend, SkipServices=skipServices, viewedGround=viewed };
             if (hulls!=null)
                 foreach (var vehicle in hulls) path.CheckHull(map,vehicle,from,to);
-            path.Find(map,from,to,candidates ?? map.ShotCandidates(from.Ground(),to.Ground()),from,to);
+            path.Find(map,from,to,candidates ?? map.ShotCandidates(from.Ground(),to.Ground()),from,to,verticalToFloor);
             return path;
         }
 
@@ -151,7 +151,7 @@ namespace Siltline
             return path;
         }
 
-        void Find(Battlefield map,Vector3 from,Vector3 to,List<Structure> candidates,Vector3 begin,Vector3 end)
+        void Find(Battlefield map,Vector3 from,Vector3 to,List<Structure> candidates,Vector3 begin,Vector3 end,bool verticalToFloor=false)
         {
             var a=begin.Ground();
             var finish=end.Ground();
@@ -203,7 +203,9 @@ namespace Siltline
                 }
             map.TraceScenery(ref this,from,to,a,d,inverse);
             var last=At(from,to,Bend,Time);
-            if (Surface(map,from,to,after,Time,begin,last))
+            // A vertical descent to a sampled floor has already tested the terrain.
+            // Retracing it could replace a blind launch point with an unseen rim.
+            if (!verticalToFloor && Surface(map,from,to,after,Time,begin,last))
             {
                 last=At(from,to,Bend,Time);
                 Ground=!Outside;

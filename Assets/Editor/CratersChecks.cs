@@ -29,7 +29,12 @@ namespace Siltline.Editor
             var left=at-Vector2.right*3;
             var right=at+Vector2.right*3;
             Require(map.ClearSight(left,.08f,right,.08f),"Open approach blocked before impact");
+            var survey=new Battlefield.SurveyMask(map);
+            survey.Refresh(game.Armies,1);
+            int revision=map.SurveyRevision;
             game.Detonate(at);
+            Require(map.SurveyRevision==revision && map.ClearSight(left,.08f,right,.08f,survey:survey),
+                "A hidden crater invalidated the map or blocked a preview");
             float bottom=map.PhysicalHeight(at);
             var below=at.World(bottom+.12f);
             var shot=ShotPath.First(map,below,right.World(bottom+.12f));
@@ -52,6 +57,8 @@ namespace Siltline.Editor
 
             game.StageCheck(1,Role.Sniper,outer);
             game.StepCraters();
+            Require(!map.ClearSight(left,.08f,right,.08f,survey:survey),
+                "Discovering the rim did not update the same observer's survey");
             float floor=map.GroundHeight(at);
             surface.SampleImpact(map,at,0);
             Require(map.RefugeChanged(scout.Position,terrain,1,0) && !map.RefugeChanged(scout.Position,terrain,-1,0) &&

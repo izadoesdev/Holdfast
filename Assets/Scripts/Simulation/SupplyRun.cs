@@ -702,10 +702,10 @@ namespace Siltline
                 var at=Position;
                 var facing=Facing;
                 float target=Mathf.Min(CruiseSpeed*Throttle,nav.RoadSpeed(route,cursor,at,CruiseSpeed,ServiceBrake,2.2f,docking && cursor+2==route.Count));
-                target=map.CrossingSpeed(at,facing,target,false);
+                float pace=map.CrossingSpeed(at,Backing ? -facing : facing,1,false);
                 var following=Driver.Behind;
                 var result=wheels.Step(nav,Driver,ref at,ref facing,ref speed,to,final,Driver.YieldingTo!=null,
-                    AxleLayout.Truck,target,Throttle,ServiceBrake,out _,bayRoute:docking);
+                    AxleLayout.Truck,target*pace,Throttle*pace,ServiceBrake,out _,bayRoute:docking);
                 if (result==WheelSteer.Result.Held && Driver.Behind is { Wreck:true } wreck)
                 {
                     // Follow handles the lane ahead. A turning corner can

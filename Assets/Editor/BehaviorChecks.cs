@@ -3790,10 +3790,19 @@ namespace Siltline.Editor
                         "an incoming warning gave away the tube or intended impact");
                     game.Tick();
                     var reported=game.Shells[i];
-                    Check(reported.AudioId==round.AudioId && reported.Muzzle==default &&
-                        (i==0 ? !reported.Burst && reported.Landing==default && reported.HeardClose :
-                            reported.Burst && reported.Landing==round.Landing && !reported.HeardClose),
-                        "a nearby hidden burst disclosed its position or the clear follow-up stayed hidden");
+                    Check(reported.AudioId==round.AudioId && reported.Muzzle==default,
+                        "the mortar report exposed the tube or changed sound identity");
+                    if (i==0)
+                        Check(!reported.Burst && reported.Landing==default && reported.HeardClose,
+                            "a nearby hidden burst disclosed its position");
+                    else
+                    {
+                        // The patrol has walked into sight of the first shell hole.
+                        var bed=game.Map.SurveyFloor(impact,-side);
+                        Check(reported.Burst && reported.Landing.Ground()==impact && !reported.HeardClose &&
+                            Mathf.Abs(reported.Landing.y-bed)<.005f && bed<round.Landing.y,
+                            $"clear follow-up missed the surveyed floor on side {side}, burst {reported.Burst} at {reported.Landing}, floor {bed}, launch {round.Landing}");
+                    }
                 }
             }
         }

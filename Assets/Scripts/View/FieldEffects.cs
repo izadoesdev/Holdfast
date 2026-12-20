@@ -2106,7 +2106,7 @@ namespace Siltline
             }
             float gap=muzzle.y-ground.y;
             return gap>=0 && gap<=.65f && !map.Bridge(spot) && map.StructureAt(spot,0)==null &&
-                map.ClearWalls(muzzle,ground) && map.AboveGround(muzzle,ground);
+                map.ClearWalls(muzzle,ground) && map.AboveGround(muzzle,ground,viewed:true);
         }
 
         Color SurfaceDust(Vector2 foot,float born,Color tint)
@@ -2530,10 +2530,10 @@ namespace Siltline
                 // A burst on a face can lift soil on its own side of the wall.
                 var start=Vector3.MoveTowards(Center,foot,.01f);
                 if (!map.ClearWalls(start,foot)) return false;
-                if (map.Cuts.Count==0) return true;
+                if (map.GroundVersion==0) return true;
                 var half=(foot-start).Ground()*.5f;
                 return !map.NearExcavation(start.Ground()+half,Mathf.CeilToInt(half.magnitude)+1) ||
-                    map.AboveGround(start+Vector3.up*.05f,foot);
+                    map.AboveGround(start+Vector3.up*.05f,foot,viewed:true);
             }
 
             const float LiftRate=4.8f;
@@ -2636,8 +2636,7 @@ namespace Siltline
                 var p=wave.Center+dir*(radius*(.9f+.14f*n))+shear;
                 var spot=p.Ground();
                 if (!map.Size.Inside(spot) || map.Bridge(spot)) continue;
-                float cut=map.CutWeight(spot);
-                p.y=map.ImpactFloor(spot,cut);
+                p.y=map.ViewedFloor(spot);
                 bool water=InRiver(p);
                 p.y=(water ? 0 : p.y)+.05f;
                 if (!wave.DustReaches(map,p)) continue;
@@ -2869,7 +2868,7 @@ namespace Siltline
                 float width=r*(.8f+.25f*n*curl);
                 var tail=foot+new Vector3(fan.x,0,fan.z)*(size*rise*(1+curl))+shear*(.32f+.42f*n);
                 if (!map.Size.Inside(tail.Ground())) continue;
-                tail.y=map.ImpactFloor(tail.Ground())+.05f;
+                tail.y=map.ViewedFloor(tail.Ground())+.05f;
                 if (InRiver(tail) || !wave.DustReaches(map,tail)) continue;
                 tail.y+=width*(.24f+.31f*fan.y);
                 shade=Color.Lerp(dust,sand,curl*n*.55f);

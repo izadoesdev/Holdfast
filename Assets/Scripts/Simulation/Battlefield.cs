@@ -421,6 +421,9 @@ namespace Siltline
         readonly int[] sightEdits;
         int sightRevision=1,shellRevision=1;
         internal int SightRevision => sightRevision;
+        // Physical edits advance once per stamped hole. Each survey tracks
+        // discovery separately, so an unseen impact cannot flush every eye.
+        internal int SurveyRevision => sightRevision-Craters.Holes.Count;
         internal void ShellChanged() => shellRevision=NextSightRevision();
 
         int NextSightRevision()
@@ -1121,6 +1124,7 @@ namespace Siltline
             int viewer,sites,missing,walls,scan;
 
             internal SurveyMask(Battlefield map) => this.map=map;
+            internal CraterBed Holes => map.KnownCraters(viewer);
 
             internal bool Refresh(IReadOnlyList<Force> forces,int side)
             {
@@ -1438,9 +1442,9 @@ namespace Siltline
         }
 
         // Room floors stay level across a slope. Callers supply the floor and storey.
-        internal float SightBase(Vector2 point,Structure room) =>
+        internal float SightBase(Vector2 point,Structure room,SurveyMask survey=null) =>
             room is { FixedDeck:true } ? Natural(room.Center) :
-            room?.Model=="Outpost" ? ImpactFloor(point) : PhysicalHeight(point);
+            room?.Model=="Outpost" ? ImpactFloor(point) : BedHeight(point,survey?.Holes ?? Craters);
 
         // Trace from the lower end so terrain and haze agree on the return view.
         static bool ReverseSight(Vector2 a,float start,Vector2 b,float end) =>
@@ -1457,7 +1461,7 @@ namespace Siltline
                 return CachedView(a,aHeight,b,bHeight,from,into,false,0,0,ref blocker,Smoke.Count!=0);
             }
             if (!Size.Inside(a) || !Size.Inside(b)) return false;
-            float start=SightBase(a,from)+aHeight, end=SightBase(b,into)+bHeight;
+            float start=SightBase(a,from,survey)+aHeight, end=SightBase(b,into,survey)+bHeight;
             return ClearCells(a,start,b,end,from,into,survey:survey) &&
                 (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end)));
         }
@@ -1687,7 +1691,7 @@ namespace Siltline
                 (a,b)=(b,a);
                 (start,end)=(end,start);
             }
-            var holes=viewed ? ViewedCraters : Craters;
+            var holes=viewed ? ViewedCraters : survey?.Holes ?? Craters;
             double dx=(double)b.x-a.x, dz=(double)b.y-a.y, rise=(double)end-start;
             double CrossX(double edge) => dx==0 ? double.PositiveInfinity : (edge-a.x)/dx;
             double CrossZ(double edge) => dz==0 ? double.PositiveInfinity : (edge-a.y)/dz;
@@ -2007,12 +2011,17 @@ namespace Siltline
         internal bool CraterTileAt(Vector2 p) => Craters.Holes.Count!=0 && Size.Inside(p) &&
             (dugTiles[Tile((int)p.x,(int)p.y)]&CraterTile)!=0;
 
-        internal float PhysicalHeight(Vector2 p) =>
-            CraterTileAt(p) && Craters.Weight(p)>0 && CutWeight(p)==0 ? DugHeight(p,Craters) : Elevation(p);
+        internal float PhysicalHeight(Vector2 p) => BedHeight(p,Craters);
+        internal float CollisionFloor(Vector2 p) => BedHeight(p,Craters,true);
+        internal float SurveyFloor(Vector2 p,int side) => BedHeight(p,KnownCraters(side),true);
+        internal float ViewedFloor(Vector2 p) => BedHeight(p,ViewedCraters,true);
 
-        internal float CollisionFloor(Vector2 p) => PhysicalHeight(p)+BoardLift(p);
-        internal float SurveyFloor(Vector2 p,int side) => KnownCraters(side).Weight(p)>0 && CutWeight(p)==0 ?
-            DugHeight(p,KnownCraters(side)) : ImpactFloor(p);
+        float BedHeight(Vector2 p,CraterBed holes,bool boards=false)
+        {
+            float cut=CutWeight(p);
+            if (cut==0 && holes!=null && CraterTileAt(p) && holes.Weight(p)>0) return DugHeight(p,holes);
+            return boards ? ImpactFloor(p,cut) : Natural(p)+Deformation(cut);
+        }
 
         // Keep a way through a bombed road. Tracks bridge the lip more
         // easily than tyres, and braking remains with the normal driver.

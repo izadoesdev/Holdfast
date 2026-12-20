@@ -531,8 +531,10 @@ namespace Siltline.Editor
             var edge=span.Center+across*tank.HalfTrack;
             var shoe=across*tank.Ride.Tread;
             var support=tank.Plates.Support.Fit(map,span.Center,span.Axis,false);
-            Check(Footing.Surface(map,edge)==span.Height(edge) &&
-                Footing.Surface(map,edge,shoe)==span.Height(edge)+BridgeSpan.TrackLift &&
+            float bare=Footing.Surface(map,edge);
+            float lift=Footing.Surface(map,edge,shoe)-bare;
+            Check(Mathf.Abs(bare-span.Height(edge))<.00001f &&
+                Mathf.Abs(lift-BridgeSpan.TrackLift)<.00001f &&
                 Mathf.Abs(support.Height-span.Height(span.Center)-BridgeSpan.TrackLift)<.001f,
                 "a track wider than the bridge boards dropped through them");
         }

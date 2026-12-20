@@ -284,7 +284,7 @@ namespace Siltline
 
         bool DroneSeesPoint(Vector2 eye,Vector2 at,float height) =>
             DistanceSquared(eye,at)<=DroneRadius*DroneRadius &&
-            Map.ClearSight(eye,DroneHeight,at,height-Map.Elevation(at));
+            Map.ClearSight(eye,DroneHeight,at,height-Map.SightBase(at,null));
 
         bool AirObserves(int side,Vector2 at,float height)
         {

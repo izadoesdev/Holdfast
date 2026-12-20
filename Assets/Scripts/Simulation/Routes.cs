@@ -768,6 +768,10 @@ namespace Siltline
                     if (!Free(result,mode) || mode==Travel.Wheel && !Clear(result)) continue;
                     return true;
                 }
+                // Wait for a space on this bank instead of dropping the driver
+                // onto live traffic or across an impassable cut.
+                result=at;
+                return false;
             }
             return Nearest(at,mode,out result,radius) && (mode==Travel.Foot || WreckClear(driver,result,facing));
 

@@ -316,7 +316,8 @@ namespace Siltline
         internal float EyeAt(Battlefield map)
         {
             if (float.IsNaN(eyeAt))
-                eyeAt=map.Elevation(At)+(vehicle?.Team.Stats.Eye ?? Profile.Roster[(int)Role.Hauler].Eye);
+                eyeAt=vehicle!=null ? vehicle.SightGround(map,At)+vehicle.Team.Stats.Eye :
+                    map.PhysicalHeight(At)+Profile.Roster[(int)Role.Hauler].Eye;
             return eyeAt;
         }
 
@@ -1647,7 +1648,7 @@ namespace Siltline
                 if (!relevant && !update) continue;
                 if (!contact)
                 {
-                    if (float.IsNaN(eyeAt)) eyeAt=map.Elevation(Position)+Team.Stats.Eye;
+                    if (float.IsNaN(eyeAt)) eyeAt=SightGround(map,Position)+Team.Stats.Eye;
                     if (!map.ClearViewAt(Position,eyeAt,driver.At,driver.EyeAt(map))) continue;
                 }
                 if (update)
@@ -1764,7 +1765,7 @@ namespace Siltline
                 if (other==driver || !other.Parked ||
                     (Position-other.At).sqrMagnitude>=RoadGrid.ParkedRange*RoadGrid.ParkedRange ||
                     (!other.BlocksStep(Position,entry,.35f) && !other.BlocksStep(entry,exit,.35f))) continue;
-                if (float.IsNaN(eyeAt)) eyeAt=map.Elevation(Position)+Team.Stats.Eye;
+                if (float.IsNaN(eyeAt)) eyeAt=SightGround(map,Position)+Team.Stats.Eye;
                 if (map.ClearViewAt(Position,eyeAt,other.At,other.EyeAt(map))) return true;
             }
             return false;
@@ -2235,7 +2236,7 @@ namespace Siltline
                 var axis=hull.TravelAxis;
                 float along=Vector2.Dot(offset,axis), side=Vector2.Dot(offset,Vector2.Perpendicular(axis));
                 if (along>0 && Mathf.Abs(side)<(queued ? Mathf.Max(2.1f,hull.BrakingWidth) : hull.BrakingWidth) &&
-                    map.ClearViewAt(Position,map.Elevation(Position)+Team.Stats.Eye,hull.At,hull.EyeAt(map)) &&
+                    map.ClearViewAt(Position,SightGround(map,Position)+Team.Stats.Eye,hull.At,hull.EyeAt(map)) &&
                     ChooseShoulder(map,hull,along,side,false,Mathf.Sign(side),float.NaN))
                 {
                     Shuffle(map,Velocity,shoulder*(shoulderError*2.3f));
@@ -2777,7 +2778,8 @@ namespace Siltline
                 {
                     if (Driver.Target!=next) { Velocity=Vector2.zero; return; }
                     float remaining=Vector2.Dot(Position-next,Facing);
-                    float limitBack=Routes.StopSpeed(remaining,braking,VehicleLibrary.TrackReverseSpeed*Headway);
+                    float backPace=map.CrossingSpeed(Position,-Facing,Headway,true);
+                    float limitBack=Routes.StopSpeed(remaining,braking,VehicleLibrary.TrackReverseSpeed*backPace);
                     float reverseSpeed=RoadUser.ChangeSpeed(current,limitBack,VehicleLibrary.TrackThrust,braking);
                     float reverse=Headway>0 ? Mathf.Min(remaining,reverseSpeed*Skirmish.Step) : 0;
                     var back=Position-Facing*reverse;
@@ -2802,7 +2804,8 @@ namespace Siltline
             // A wheeled driver needs room for the turning circle. Look
             // through clear samples, never through an agreed pull-over.
             bool tracked=Tracked;
-            speed=map.CrossingSpeed(Position,Backing ? -Facing : Facing,speed,tracked);
+            float pace=map.CrossingSpeed(Position,Backing ? -Facing : Facing,1,tracked);
+            speed*=pace;
             float lookAhead=tracked ? .75f : Axles.Radius;
             bool docking=Docking;
             while (!final && (!docking || cursor+2<steps.Count && !CorrectingBayTurn) && Driver?.YieldingTo==null && Driver?.ReverseStop!=next && distance<lookAhead &&
@@ -2833,7 +2836,7 @@ namespace Siltline
                 var from=Position;
                 float rateScale=Mathf.Lerp(56,26,current/8);
                 var result=wheels.Step(nav,Driver,ref Position,ref Facing,ref current,next,final,Driver?.YieldingTo!=null,
-                    Axles,Mathf.Min(limit,speed*Headway),Headway,braking,out float yaw,bayRoute:docking);
+                    Axles,Mathf.Min(limit,speed*Headway),Headway*pace,braking,out float yaw,bayRoute:docking);
                 // Rolling through a three-point turn moves away from the bay
                 // on purpose. A stationary truck still uses the stall timer.
                 if (wheels.LiningUp && current>0)

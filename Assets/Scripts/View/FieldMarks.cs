@@ -518,7 +518,7 @@ namespace Siltline
             bool nest=hub.Plan.Type==Works.MGNest;
             var port=hub.Center-hub.Normal(0)*((nest ? 1.85f : 1.84f)*hub.Plan.Scale);
             origin=port.World(map.Natural(hub.Center)+(nest ? 1.295f : .78f));
-            return origin.y>map.ImpactFloor(port) && origin.y>map.DugHeight(port);
+            return origin.y>map.ViewedFloor(port) && origin.y>map.DugHeight(port,true);
         }
 
         void GunPreview(Blueprint plan,Vector2 at,float yaw,Structure existing=null)
@@ -538,7 +538,7 @@ namespace Siltline
             }
             var port=from.Ground();
             float range=Person.RangeAgainstInfantry(Role.Line,gunner:true);
-            var key=(plan,at,yaw,field.SightRevision,field.Cuts.Count,field.Sandbags.Count,existing);
+            var key=(plan,at,yaw,field.SurveyRevision,field.GroundVersion,field.Sandbags.Count,existing);
             bool cached=SurveyRoofs(port,range) && gunPlot.Equals(key);
             if (!cached)
             {
@@ -558,7 +558,7 @@ namespace Siltline
                     var ray=Footprint.ToWorld(Vector2.up,Vector2.zero,yaw+half*(2f*i/FanSteps-1));
                     rays[i]=ray;
                     var target=port+ray*range;
-                    var to=target.World(field.ImpactFloor(field.Size.Clamp(target))+Profile.Roster[(int)Role.Line].Eye);
+                    var to=target.World(field.ViewedFloor(field.Size.Clamp(target))+Profile.Roster[(int)Role.Line].Eye);
                     // Pick traces public terrain and shells without mobile hulls or live services.
                     var hit=existing==null ? ShotPath.Pick(field,from,to) :
                         ShotPath.Toss(field,from,to,default,gunObstacles,skipServices:true,viewed:true);

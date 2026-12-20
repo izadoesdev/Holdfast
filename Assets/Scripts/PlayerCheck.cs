@@ -437,7 +437,8 @@ namespace Siltline
                 {
                     yield return FoundryStreets(field,lens,target);
                     yield return FoundryAftermath(field,lens,target);
-                    Passed("Headless check passed: Foundry setup, restart, demolition, structural fire and crossing");
+                    yield return CraterCrossing(field,lens,target);
+                    Passed("Headless check passed: Foundry setup, restart, demolition, structural fire, bridge and crater crossings");
                     Application.Quit();
                     yield break;
                 }
@@ -3319,6 +3320,58 @@ namespace Siltline
             Debug.Log($"FOUNDRY {house.Model} fire at {mouth}, {vents} burning windows, truck crossed {road.Center}");
         }
 
+        // Cross off-centre so the axles climb the lip at different times.
+        static IEnumerator CraterCrossing(FieldGame field,Camera lens,RenderTexture target)
+        {
+            var game=field.Game;
+            var map=game.Map;
+            var axis=field.Rig.Right;
+            var side=Vector2.Perpendicular(axis);
+            var lane=game.OpenField(axis,p=>map.Routes.Cruise(p-axis*16,p+axis*16,avoidTrench:true) &&
+                !map.Bridge(p) && !map.NearExcavation(p,12),district:true);
+            var hit=lane-side*.8f;
+            game.Detonate(hit,BlastCharge.Howitzer);
+            var truck=game.StageCheck(game.Viewer,Role.Hauler,lane-axis*15);
+            var driver=truck.Leader;
+            driver.Facing=axis;
+            float Along() => Vector2.Dot(driver.Position-lane,axis);
+            for (int i=0;i<Production.TicksPerSecond*2;i++) game.Tick();
+            Require(game.ObservedCraters.Shelters(hit) && game.Move(game.Groups[truck.Id],lane+axis*15)
+                ? null : $"No surveyed shell hole or approach at {hit}");
+            int deadline=game.Ticks+20*Production.TicksPerSecond;
+            while (Along()<-9 && game.Ticks<deadline) game.Tick();
+            field.Rig.Frame(lane-axis*5,12);
+            yield return SettleSurvey(field);
+            float drop=0,bank=0,inlet=driver.Velocity.magnitude,slow=inlet,exit=0;
+            bool inside=false;
+            using var film=DetailFilm.Open(lens,target,"CraterCrossing");
+            if (film!=null) { field.Act(Action.Pause); film.StartSound(); }
+            while (Along()<9 && game.Ticks<deadline)
+            {
+                field.Rig.Frame(lane+axis*(Along()*.56f),12);
+                if (film!=null)
+                {
+                    yield return null;
+                    yield return film.Record();
+                }
+                else game.Tick();
+                var bed=driver.PhysicalBed(map);
+                drop=Mathf.Max(drop,map.Natural(driver.Position)-bed.Height);
+                bank=Mathf.Max(bank,Mathf.Abs(Vector2.Dot(side,bed.Slope)));
+                if (Mathf.Abs(Along())<3) slow=Mathf.Min(slow,driver.Velocity.magnitude);
+                if (Along()>5) exit=Mathf.Max(exit,driver.Velocity.magnitude);
+                if (inside || Along()<0) continue;
+                inside=true;
+                pendingStill=()=>Save(lens,target,"CraterAxles");
+                yield return posed;
+            }
+            if (film!=null) field.Act(Action.Pause);
+            string result=$"crater {hit}, dip {drop:F3} m, bank {Mathf.Atan(bank)*Mathf.Rad2Deg:F2} deg, speed {inlet:F2}/{slow:F2}/{exit:F2} m/s";
+            Require(inside && Along()>=9 && driver.Mobile && drop>.025f && bank>.01f && slow<inlet && exit>slow
+                ? null : $"Truck failed crossing at {driver.Position}, {result}");
+            Debug.Log("FOUNDRY truck crossed "+result);
+        }
+
         static IEnumerator SettleSurvey(FieldGame field)
         {
             // The survey fades in unscaled time. A headless capture can run hundreds of
@@ -4809,7 +4862,8 @@ namespace Siltline
                 if (frame==11) Save(lens,target,"WreckFlash");
             }
             // Resume takes effect next Update. Let the paused listener finish before advancing the loss tick.
-            yield return Recording("Wreck",90,0,lens,target,Observe,afterPose:true);
+            using var film=DetailFilm.Open(lens,target,"Wreck");
+            yield return Recording("Wreck",90,0,lens,target,Observe,film,afterPose:true);
             Save(lens,target,"WreckAfter");
             float alpha=field.View.DisplayedAlpha(truck.Key,out _);
             Debug.Log($"Witnessed wreck: hull {alpha}, fire {fire}, boom {boom}, metal {metal}");
