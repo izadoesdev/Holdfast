@@ -485,6 +485,8 @@ namespace Siltline
             Battlefield.SurveyMask survey=null) =>
             InView(point,into,share,tracking,post) && TracePoint(map,point,height,into,post,null,out _,survey);
 
+        internal bool InSurvey(Vector2 point) => InView(point,null,1,false,-1);
+
         bool InView(Vector2 point,Structure into,float share,bool tracking,int post)
         {
             if (window!=null && !observer.WatchingPost) return false;
@@ -1735,7 +1737,7 @@ namespace Siltline
             }
         }
 
-        void IndexPeople()
+        internal void IndexPeople()
         {
             System.Array.Clear(sectors,0,sectors.Length);
             System.Array.Clear(occupants,0,occupants.Length);

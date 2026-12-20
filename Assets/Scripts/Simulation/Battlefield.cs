@@ -1462,9 +1462,13 @@ namespace Siltline
             }
             if (!Size.Inside(a) || !Size.Inside(b)) return false;
             float start=SightBase(a,from,survey)+aHeight, end=SightBase(b,into,survey)+bHeight;
-            return ClearCells(a,start,b,end,from,into,survey:survey) &&
+            return SurveyGeometry(a,start,b,end,survey,from,into) &&
                 (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end)));
         }
+
+        internal bool SurveyGeometry(Vector2 a,float start,Vector2 b,float end,SurveyMask survey,
+            Structure from=null,Structure into=null) =>
+            ClearCells(a,start,b,end,from,into,survey:survey);
 
         internal bool ClearSmoke(Vector3 eye,Vector3 point)
         {
@@ -1610,22 +1614,20 @@ namespace Siltline
                 match=Matches(in sightLines[recent]);
             }
             ref var line=ref sightLines[recent];
-            bool current=match && SightCurrent(ref line);
-            // Smoke is live. Reuse the endpoint samples on a miss and skip them on a blocked hit.
-            if (!sampled && (!current || smoke && line.Clear))
+            if (!match || !SightCurrent(ref line))
             {
-                aBase=SightBase(a,from);
-                bBase=SightBase(b,into);
-            }
-            if (!current)
-            {
+                if (!sampled)
+                {
+                    aBase=SightBase(a,from);
+                    bBase=SightBase(b,into);
+                }
                 ++SightTraces;
                 line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
                     From=from, Into=into, Blocker=blocker, Sampled=sampled, BaseA=aBase, BaseB=bBase };
                 line.Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,recent);
             }
             blocker=line.Blocker;
-            return line.Clear && (!smoke || ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight)));
+            return line.Clear && (!smoke || ClearSmoke(a.World(line.BaseA+aHeight),b.World(line.BaseB+bHeight)));
         }
 
         // Live sight follows the grid. Route and post planning keep their sparse samples.
@@ -1993,9 +1995,26 @@ namespace Siltline
         float DugHeight(Vector2 p,CraterBed holes)
         {
             var (a,b,c,w)=SurveyFace(p,2);
-            return w.x*Height(a)+w.y*Height(b)+w.z*Height(c);
+            return w.x*DugVertex(a,holes)+w.y*DugVertex(b,holes)+w.z*DugVertex(c,holes);
+        }
 
-            float Height(Vector2 at) => SurveyHeight(at)+ProfileOffset(at,Deformation(GroundWeight(at,holes)));
+        float DugVertex(Vector2 at,CraterBed holes) =>
+            SurveyHeight(at)+ProfileOffset(at,Deformation(GroundWeight(at,holes)));
+
+        internal Vector3 GroundNormal(Vector2 p,bool viewed)
+        {
+            var holes=viewed ? ViewedCraters : Craters;
+            if (CraterTileAt(p) && holes?.Weight(p)>0 && CutWeight(p)==0)
+            {
+                // The two triangles have opposite steps along both axes.
+                var (a,b,c,_)=SurveyFace(p,2);
+                float h=DugVertex(a,holes), inv=1/(b.x-a.x);
+                return new Vector3((h-DugVertex(b,holes))*inv,1,(h-DugVertex(c,holes))*inv).normalized;
+            }
+            const float step=.05f;
+            var dx=Vector2.right*step;
+            var dz=Vector2.up*step;
+            return new Vector3(Elevation(p-dx)-Elevation(p+dx),2*step,Elevation(p-dz)-Elevation(p+dz)).normalized;
         }
 
         internal float GroundWeight(Vector2 p) => GroundWeight(p,ViewedCraters);

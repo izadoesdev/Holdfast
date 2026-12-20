@@ -6196,14 +6196,26 @@ namespace Siltline
                 null : $"Smoke did not start from the kit carrier / {field.Message}");
             Point(mouse,new Vector2(8,24));
             field.Act(Action.Pause);
-            for (int i=0;i<300 && game.Ticks<release+3*Production.TicksPerSecond;i++) yield return null;
+            using var film=DetailFilm.Open(lens,target,"SmokeRetreat");
+            film?.StartSound();
+            bool verify=!field.View.RevealEnemies;
+            if (verify) field.View.VerifySurvey(true);
+            for (int i=0;i<300 && game.Ticks<release+3*Production.TicksPerSecond;i++)
+            {
+                yield return null;
+                if (film!=null) yield return film.Record();
+            }
             Require(carrier.Kit.Spent && game.Map.Smoke.Any(c=>c.Side==team.Side && c.Tick>release &&
                 Vector2.Distance(c.Origin.Ground(),screen)<1 && c.Opacity(game.Ticks)>.5f) ?
                 null : $"No smoke over the ordered ground at {screen}");
             Save(lens,target,"InfantrySmoke");
             yield return PressKey(Key.LeftShift,Key.X);
             Require(group.Purpose==MovePurpose.Withdraw ? null : $"Fall back missed the squad / {field.Message}");
-            for (int i=0;i<360 && !team.Leader.Running;i++) yield return null;
+            for (int i=0;i<360 && !team.Leader.Running;i++)
+            {
+                yield return null;
+                if (film!=null) yield return film.Record();
+            }
             Require(team.Leader.Running && team.Leader.BreakingContact ? null : "Withdrawal never broke into a run");
             // Show the sprint once the camera and stride have caught up with
             // the order. The first running tick can still draw the idle pose.
@@ -6212,9 +6224,18 @@ namespace Siltline
             {
                 field.Rig.Frame(team.Position,16);
                 yield return null;
+                if (film!=null) yield return film.Record();
             }
             yield return posed;
             Save(lens,target,"BreakContact");
+            if (film!=null)
+                for (int i=0;i<120;i++)
+                {
+                    field.Rig.Frame(team.Position,16);
+                    yield return null;
+                    yield return film.Record();
+                }
+            if (verify) field.View.VerifySurvey(false);
         }
 
         // Ease in log zoom so the close end of the move doesn't rush past.

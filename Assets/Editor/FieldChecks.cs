@@ -4547,43 +4547,43 @@ namespace Siltline.Editor
             Limit(new Vector2(820.5f,540.5f),70,-20);
             Limit(new Vector2(80.5f,50.5f),750,40);
 
-            // Two dozen people 12 m from repeated bursts: half standing, half flat.
+            // A second shell at the same point bursts below the rim. Measure open
+            // ground on a fresh plot each time, keeping both postures at 12 m.
             var range=new Skirmish(flat);
-            // Open ground: clear of buildings and walls in every direction for 15 m.
-            var point=Vector2.zero;
-            for (int y=40;y<FieldSize.Standard.Height-40 && point==Vector2.zero;y+=6)
-            for (int x=40;x<FieldSize.Standard.Width-40 && point==Vector2.zero;x+=6)
+            const int trials=150;
+            var subjects=new List<Person>();
+            int standHits=0, proneHits=0, tested=0;
+            for (int y=40;y<FieldSize.Standard.Height-40 && tested<trials;y+=32)
+            for (int x=40;x<FieldSize.Standard.Width-40 && tested<trials;x+=32)
             {
-                var spot=new Vector2(x+.5f,y+.5f);
-                bool open=!range.Map.Sheltered(spot);
-                for (int k=0;k<16 && open;k++)
+                var point=new Vector2(x+.5f,y+.5f);
+                if (!range.Map.ClearPlot(point,15) || range.Map.Bridge(point)) continue;
+                if (subjects.Count==0)
+                    for (int i=0;i<4;i++) subjects.AddRange(range.StageCheck(-1,Role.Line,point).People);
+                for (int k=0;k<subjects.Count;k++)
                 {
-                    float a=k*Mathf.PI/8;
-                    var ring=spot+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*12;
-                    open=range.Map.Routes.Free(ring,Travel.Foot) && !range.Map.Sheltered(ring) &&
-                        range.Map.ClearView(spot,.6f,ring,.8f);
+                    var p=subjects[k];
+                    float angle=k*2*Mathf.PI/subjects.Count;
+                    p.Position=point+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*12;
+                    p.Health=Condition.Fit;
+                    p.Injuries=0;
+                    p.Sheltered=false;
+                    p.Stance=k%2==0 ? Stance.Stand : Stance.Prone;
                 }
-                if (open) point=spot;
+                range.IndexPeople();
+                var surface=range.Detonate(point);
+                if (tested==0)
+                    Require(range.ShellLanding(point,out _).y<surface.y-.1f,"follow-up round missed the new crater floor");
+                for (int k=0;k<subjects.Count;k+=2)
+                {
+                    if (subjects[k].Injuries>0) ++standHits;
+                    if (subjects[k+1].Injuries>0) ++proneHits;
+                }
+                ++tested;
             }
-            Require(point!=Vector2.zero,"no open ground for the fragment test");
-            var standing=new List<Person>();
-            var prone=new List<Person>();
-            for (int i=0;i<4;i++)
-            {
-                float angle=i*Mathf.PI*.5f;
-                var squad=range.StageCheck(-1,Role.Line,point+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*12);
-                (i%2==0 ? standing : prone).AddRange(squad.People);
-            }
-            int standHits=0, proneHits=0;
-            for (int trial=0;trial<150;trial++)
-            {
-                foreach (var p in standing) { p.Health=Condition.Fit; p.Injuries=0; p.Stance=Stance.Stand; p.Sheltered=false; p.Position=point+(p.Position-point).normalized*12; }
-                foreach (var p in prone) { p.Health=Condition.Fit; p.Injuries=0; p.Stance=Stance.Prone; p.Sheltered=false; p.Position=point+(p.Position-point).normalized*12; }
-                range.Detonate(point);
-                foreach (var p in standing) if (p.Injuries>0) ++standHits;
-                foreach (var p in prone) if (p.Injuries>0) ++proneHits;
-            }
-            float standRate=standHits/(150f*standing.Count), proneRate=proneHits/(150f*prone.Count);
+            Require(tested==trials,"insufficient clear ground for independent fragment tests");
+            float samples=trials*subjects.Count*.5f;
+            float standRate=standHits/samples, proneRate=proneHits/samples;
             Require(standRate>.33f && standRate<.53f,$"{standRate:P0} of people standing 12 m away were hit");
             Require(proneRate*2.2f<standRate,$"lying flat: {proneRate:P0} hit against {standRate:P0} standing");
             return $"observed: {seen.adjusting} adjusting, mean/worst miss {seen.mean:F1}/{seen.worst:F1} m; "+

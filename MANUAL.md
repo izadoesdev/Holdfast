@@ -1270,7 +1270,10 @@ with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,
 flashes and glows where it was struck. Its own damage smoke and a burning
 wreck follow. Heavy rounds into a building blow out brick and plaster.
 On open ground, heavy impacts can dig shell holes. Move infantry into
-a crater for cover, or let them seek shelter there under fire.
+a crater for cover, or let them seek shelter there under fire. The rim can
+stop a low shot. A shell landing inside the same hole can still reach them.
+Wheeled vehicles slow more than tracks when crossing the broken ground.
+Your map and gun previews show only the holes your side has seen.
 
 Where a round lands it kicks up soil, clods and drifting dust, chips plaster off walls, sparks off armour, and
 sometimes glances off as a ricochet. It leaves a pock in the ground or a hole

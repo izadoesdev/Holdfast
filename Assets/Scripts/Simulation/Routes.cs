@@ -1230,11 +1230,7 @@ namespace Siltline
             {
                 if (!found) result.Clear();
                 // A failed reservation never changed the connectivity layer.
-                foreach (int cell in temporary)
-                {
-                    blocked[cell]&=(byte)~mask;
-                    if (touched) layer.Touch(cell);
-                }
+                foreach (int cell in temporary) blocked[cell]&=(byte)~mask;
                 // Charge the blocks edited and restored, not the whole district for each parked cab.
                 if (touched)
                 {
@@ -1396,7 +1392,7 @@ namespace Siltline
                 // just this pair without overwriting the permanent labels.
                 bool flood=false;
                 if (temporary.Count==0) layer.Refresh();
-                else flood=!layer.Rebuild(checkAreas:true);
+                else flood=!layer.Rebuild(checkAreas:true,keepForUndo:true);
                 var connection=Connect(start,end,mode,layer,out first,out target,path,flood);
                 if (connection==Connection.Local) return FinishLocal();
                 if (connection==Connection.Closed)
@@ -1775,7 +1771,7 @@ namespace Siltline
                 Timings.Lap(Timings.Part.RouteLabel,start);
             }
 
-            internal bool Rebuild(bool checkAreas)
+            internal bool Rebuild(bool checkAreas,bool keepForUndo=false)
             {
                 if (dirty.Count == 0) return true;
                 // Only compare labels if the graph still has the same nodes.
@@ -1803,7 +1799,11 @@ namespace Siltline
                         cornersReady[j*grid.Across+i]=false;
                     marked[b] = false;
                 }
-                dirty.Clear();
+                // Undo touches exactly these blocks, including neighbouring
+                // wheel clearance. Don't rediscover them one cell at a time.
+                if (keepForUndo)
+                    foreach (int b in dirty) marked[b]=true;
+                else dirty.Clear();
                 return keepLabels;
             }
 

@@ -26,6 +26,11 @@ namespace Siltline.Editor
             b.Facing=Vector2.left;
             const int start=120;
             bool Seen(int tick) => new Look(a,tick).Sees(map,b);
+            var survey=new Battlefield.SurveyMask(map);
+            survey.Refresh(game.Armies,1);
+            bool StaticLane() => map.SurveyGeometry(left,1.6f,right,1.6f,survey);
+            bool VisibleLane() => map.ClearSight(left,1.6f,right,1.6f,survey:survey);
+            Check(StaticLane() && VisibleLane(),"clear lane hidden before deployment");
             var origin=at.World(map.Elevation(at));
             map.AddSmoke(origin,start,1);
             Check(Seen(start),"new cloud obscured before it expanded");
@@ -36,6 +41,7 @@ namespace Siltline.Editor
                 "cloud failed to rise or drift with the field");
             Check(!Seen(start+70) && !new Look(b,start+70,true).Sees(map,a) &&
                 map.ClearView(left,1.6f,right,1.6f),"asymmetric visibility or a solid obstruction");
+            Check(StaticLane() && !VisibleLane(),"smoke changed solid cover or exposed a screened lane");
             var c=center.Ground();
             Check(map.ClearSight(left,8,right,8) && map.ClearSight(c,1.6f,c+Vector2.right,1.6f) &&
                 map.ClearSight(left,1.6f,left+Vector2.right*3,1.6f) && !map.ClearSight(c,1.6f,right,1.6f),
@@ -46,7 +52,7 @@ namespace Siltline.Editor
             Check(Seen(start+250),"thin smoke stayed opaque");
             int next=start+SmokeCloud.Lifetime;
             map.AdvanceSmoke(next);
-            Check(map.Smoke.Count==0 && Seen(next),"expired cloud lingered");
+            Check(map.Smoke.Count==0 && Seen(next) && VisibleLane(),"expired cloud lingered");
 
             // Faint overlapping clouds still add up. Expire only the older one.
             map.AddSmoke(origin,next,1);

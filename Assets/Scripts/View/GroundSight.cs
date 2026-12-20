@@ -90,6 +90,9 @@ namespace Siltline
                 room==other.room && stage==other.stage && post==other.post && height==other.height &&
                 look.Recon.Equals(other.look.Recon);
 
+            internal float EyeHeight => height==0 ? VehicleLibrary.DroneHeight : height;
+            internal bool InSurvey(Vector2 point) => height==0 || look.InSurvey(point);
+
             internal bool Sees(Battlefield map,Vector2 point,Battlefield.SurveyMask hidden) => height==0
                 ? map.ClearSight(At,VehicleLibrary.DroneHeight,point,Standing,survey:hidden)
                 : look.Sees(map,point,Standing,survey:hidden);
@@ -224,7 +227,7 @@ namespace Siltline
                 if (n==observers.Length) Array.Resize(ref observers,2*n);
                 ref var slot=ref observers[n];
                 bool moved=n>=count || !eye.Same(slot.Eye);
-                slot.Marked=moved || rebuild || slot.Smoky;
+                slot.Marked=moved || rebuild;
                 // A patrol can discover an old crater long after the shot. Only
                 // rays within reach of that patch lose their cached result.
                 if (!slot.Marked && !aerial && eye.Radius>0)
@@ -235,11 +238,10 @@ namespace Siltline
                         slot.Marked=true;
                         break;
                     }
-                if (slot.Marked)
-                {
-                    slot.Version=++sequence;
-                    Mark(Tiles(eye),moved && n<count ? Tiles(slot.Eye) : default);
-                }
+                if (slot.Marked) slot.Version=++sequence;
+                // Repaint a departing cloud without invalidating static terrain rays.
+                if (slot.Smoky) slot.Marked=true;
+                if (slot.Marked) Mark(Tiles(eye),moved && n<count ? Tiles(slot.Eye) : default);
                 slot.Smoky=false;
                 slot.Eye=eye;
                 ++n;
@@ -267,25 +269,35 @@ namespace Siltline
 
         bool Visible(int observer,in Eye eye,Vector2 at)
         {
-            // A port can change without the observer moving. Smoke changes
-            // continuously, and marks the eye again as the cloud leaves.
-            if (eye.room!=null || observers[observer].Smoky) return eye.Sees(map,at,hidden);
+            // A port can change without the observer moving.
+            if (eye.room!=null) return eye.Sees(map,at,hidden);
             ref var entry=ref rays[(observer*197+active)&(rays.Length-1)];
             if (entry.eye!=observers[observer].Version || entry.tile!=active)
                 entry=(observers[observer].Version,active,0,0);
             ulong bit=1UL<<cell;
-            if ((entry.tested & bit)==0)
+            bool cached=(entry.tested & bit)!=0;
+            bool smoky=observers[observer].Smoky;
+            bool seen=(entry.seen & bit)!=0;
+            if (!cached || smoky && seen)
             {
-                if (eye.Sees(map,at,hidden)) entry.seen|=bit;
-                entry.tested|=bit;
+                float start=map.SightBase(eye.At,null,hidden)+eye.EyeHeight;
+                float end=map.SightBase(at,null,hidden)+Standing;
+                if (!cached)
+                {
+                    seen=eye.InSurvey(at) && map.Size.Inside(eye.At) && map.Size.Inside(at) &&
+                        map.SurveyGeometry(eye.At,start,at,end,hidden);
+                    if (seen) entry.seen|=bit;
+                    entry.tested|=bit;
+                }
+                if (seen && smoky) seen=map.ClearSmoke(eye.At.World(start),at.World(end));
             }
-            else if (Verified>=0)
+            if (Verified>=0 && cached)
             {
-                if (((entry.seen & bit)!=0)!=eye.Sees(map,at,hidden))
+                if (seen!=eye.Sees(map,at,hidden))
                     throw new InvalidOperationException($"Stale ground observation at {at} from {eye.At}");
                 ++Verified;
             }
-            return (entry.seen & bit)!=0;
+            return seen;
         }
 
         // Resolve each cell before advancing. Only a cursor over unsuccessful

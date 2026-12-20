@@ -212,7 +212,7 @@ namespace Siltline
                 Material=default;
                 Wall=null;
                 Contact=null;
-                Normal=Outside ? default : Vector3.up;
+                Normal=Outside ? default : map.GroundNormal(last.Ground(),viewedGround);
             }
             if (Blocked || Outside || Time!=1)
             {

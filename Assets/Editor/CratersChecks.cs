@@ -39,6 +39,8 @@ namespace Siltline.Editor
             var below=at.World(bottom+.12f);
             var shot=ShotPath.First(map,below,right.World(bottom+.12f));
             var pick=ShotPath.Pick(map,at.World(2),at.World(-2));
+            Require(shot.Normal.x<-.1f && shot.Normal.y>0 && Mathf.Abs(shot.Normal.sqrMagnitude-1)<.001f &&
+                pick.Normal==Vector3.up,"Impact normal ignored the inner slope or disclosed it to a blind observer");
             Require(bottom<-.4f && shot.Ground && shot.Point.x>at.x+.1f &&
                 Mathf.Abs(shot.Point.y-map.PhysicalHeight(shot.Point.Ground()))<.005f &&
                 Mathf.Abs(pick.Point.y-uncut)<.005f && game.ShellLanding(at,out _).y==bottom &&
