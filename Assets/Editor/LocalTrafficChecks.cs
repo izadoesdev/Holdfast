@@ -45,6 +45,7 @@ namespace Siltline.Editor
             BlockedParking();
             BayTraffic();
             ChangingGround();
+            RouteRebuild();
             TrenchArrival();
             Yard(false);
             Yard(true);
@@ -1210,6 +1211,61 @@ namespace Siltline.Editor
             if (!roads.NearestReachable(end,Center-Vector2.right*.4f,Travel.Foot,out goal) ||
                 goal!=Center-Vector2.right*2)
                 throw new InvalidOperationException("Partial walk missed the nearest reachable station");
+        }
+
+        static void RouteRebuild()
+        {
+            var roads=new Routes();
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            roads.Prepare();
+            double first=timer.Elapsed.TotalMilliseconds;
+            var goal=Center+Vector2.right*72;
+            var parked=Center+Vector2.right*31;
+            var path=new List<Vector2>();
+            bool Bypass()
+            {
+                roads.NewTick();
+                return roads.Around(Center,goal,parked,Vector2.right,Travel.Wheel,path) &&
+                    path.Count>1 && path[^1].Equals(goal);
+            }
+            if (!Bypass()) throw new InvalidOperationException("No room around a parked vehicle on open ground");
+            var expected=path.ToArray();
+            long before=roads.Expanded;
+            timer.Restart();
+            const int repeats=32;
+            for (int i=0;i<repeats;i++)
+            {
+                if (!Bypass() || path.Count!=expected.Length)
+                    throw new InvalidOperationException("Temporary reservation changed the next detour");
+                for (int j=0;j<path.Count;j++)
+                    if (!path[j].Equals(expected[j]))
+                        throw new InvalidOperationException("Detour drifted on unchanged ground");
+            }
+            timer.Stop();
+            Debug.Log($"Route rebuild: open field {first:F3} ms, {repeats} wheel detours {timer.Elapsed.TotalMilliseconds:F3} ms, {roads.Expanded-before} cells");
+            if (roads.Revision!=0 || !roads.Plan(Center,goal,Travel.Wheel,path) || path.Count!=1)
+                throw new InvalidOperationException("Temporary traffic left a permanent road closure");
+
+            // Each square of a checkerboard is isolated from its diagonal
+            // neighbours. Only edge squares join the surrounding road.
+            var block=new Vector2(256.5f,256.5f);
+            void Checkerboard(bool remove)
+            {
+                for (int y=0;y<8;y++)
+                for (int x=0;x<8;x++)
+                    if (((x+y)&1)!=0) roads.Block(block+new Vector2(x,y),0,Travel.Foot,remove);
+            }
+            Checkerboard(false);
+            var exit=block+new Vector2(7,7);
+            var inside=block+new Vector2(6,6);
+            var outside=exit+Vector2.right;
+            if (!roads.Reachable(exit,outside,Travel.Foot) || roads.Reachable(inside,outside,Travel.Foot) ||
+                roads.Plan(inside,outside,Travel.Foot,path) || path.Count!=0 || !roads.Reachable(inside,outside,Travel.Wheel))
+                throw new InvalidOperationException("Fragmented ground joined isolated pockets or cut the wrong lane");
+            Checkerboard(true);
+            if (!roads.Reachable(inside,outside,Travel.Foot) || !roads.Plan(inside,outside,Travel.Foot,path) ||
+                path.Count!=1 || !path[0].Equals(outside))
+                throw new InvalidOperationException("Reopening the lane left a stale detour");
         }
 
         // The order ends off-centre in a trench cell. Backing the last metre
