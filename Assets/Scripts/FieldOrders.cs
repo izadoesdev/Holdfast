@@ -193,8 +193,8 @@ namespace Siltline
                 "Shift+K   Move quietly and let enemies pass. Scouts and snipers hide best.",ice,stealth);
             Button(57,"Fall back",Action.Withdraw,
                 "Shift+X   Run from recent contacts toward cover. With no report, head back to base.",focusGold,
-                g.Purpose==MovePurpose.Withdraw && g.ActiveOrder);
-            Button(58,"Orders   K",Action.FieldOrders,"All field orders for this unit   K",paper,OpenPanel==Action.FieldOrders);
+                g.Purpose==MovePurpose.Withdraw && !g.Pending && g.EnRoute);
+            Button(58,"Orders   K",Action.FieldOrders,"Field orders and supply costs   K",paper,OpenPanel==Action.FieldOrders);
 
             void Button(int icon,string name,Action action,string help,Color32 tint,bool active,int id=0)
             {
@@ -211,11 +211,17 @@ namespace Siltline
         void FieldDrawer(Rect body)
         {
             var g=play.First;
+            // Keep K useful for specialists whose only point order is smoke.
+            bool more=false;
+            foreach (var card in fieldCards)
+                if (!QuickOrder(card.op) && Game.OffersField(g,card.op)) { more=true; break; }
+            bool Show(FieldOp op) => (!more || !QuickOrder(op)) && Game.OffersField(g,op);
+
             int count=0,rows=0,sections=0;
             string last=null;
             foreach (var card in fieldCards)
             {
-                if (!Game.OffersField(g,card.op)) continue;
+                if (!Show(card.op)) continue;
                 string section=FieldSection(card.op);
                 if (last!=section) { last=section; sections++; count=0; }
                 if (count++%2==0) rows++;
@@ -237,7 +243,7 @@ namespace Siltline
             last=null;
             foreach (var card in fieldCards)
             {
-                if (!Game.OffersField(g,card.op)) continue;
+                if (!Show(card.op)) continue;
                 string section=FieldSection(card.op);
                 if (last!=section)
                 {

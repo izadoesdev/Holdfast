@@ -159,12 +159,13 @@ namespace Siltline
             return false;
         }
 
-        internal Vector2 ControlCenter(Action action,int id=0)
+        internal Vector2 ControlCenter(Action action,int id=0,int skip=0)
         {
             Vector2? first=null;
             foreach (var hit in hits)
             {
                 if (hit.action!=action || hit.id!=id) continue;
+                if (skip>0) { skip--; continue; }
                 var center=new Vector2(hit.rect.center.x,h-hit.rect.center.y)*Scale;
                 if (Hit(center,out _)==(action,id)) return center;
                 first??=center;

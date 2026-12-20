@@ -6201,8 +6201,9 @@ namespace Siltline
             Require(hud.ControlCenter(Action.Map)==map && hud.OverChart(map) && hud.ControlCenter(Action.Person,0)==portrait &&
                 hud.Hit(portrait,out _)==(Action.Person,0) && hud.ControlCenter(Action.Withdraw)==fallback ?
                 null : "Opening orders displaced the map, the portraits or Fall back");
-            Require(hud.OpenPanel==Action.FieldOrders && hud.HasPanelControl(Action.FieldPick,(int)FieldOp.Smoke) ?
-                null : "Selected infantry could not open field orders");
+            Require(hud.OpenPanel==Action.FieldOrders && hud.HasPanelControl(Action.FieldPick,(int)FieldOp.Illuminate) &&
+                hud.ControlCenter(Action.FieldPick,(int)FieldOp.Smoke)==smoke ?
+                null : "Opening field orders hid the flare or moved the smoke control");
             Save(lens,target,"FieldOrders");
             yield return CompactStation(lens,"FieldOrdersSmall",Action.FieldPick,(int)FieldOp.Trigger,1024,590);
             yield return Click(mouse,hud.ControlCenter(Action.Stealth));
@@ -6263,7 +6264,7 @@ namespace Siltline
                 null : $"No smoke over the ordered ground at {screen}");
             Save(lens,target,"InfantrySmoke");
             yield return PressKey(Key.LeftShift,Key.X);
-            Require(group.Purpose==MovePurpose.Withdraw && field.Message==FieldGame.WithdrawalSent ?
+            Require(group.Purpose==MovePurpose.Withdraw && (field.Message==FieldGame.WithdrawalSent)==group.Pending ?
                 null : $"Fall back missed the squad or claimed an early reply / {field.Message}");
             if (group.Pending)
             {
@@ -6287,6 +6288,8 @@ namespace Siltline
                 if (film!=null) yield return film.Record();
             }
             yield return posed;
+            Require(!group.Pending && field.Message!=FieldGame.WithdrawalSent &&
+                hud.TaskLine(group,500,out _)=="Breaking contact" ? null : "Withdrawal did not replace the sent notice with the reported task");
             Save(lens,target,"BreakContact");
             if (film!=null)
                 for (int i=0;i<120;i++)
@@ -10719,7 +10722,7 @@ namespace Siltline
                 Require(hud.OpenPanel==Action.ToggleRoster && game.OwnGroups.All(g=>g.Archived(game.Ticks)) &&
                     !hud.HasPanelControl(Action.RosterPage,-1) ? null : "Empty roster kept a page of lost units");
                 Save(lens,small,"CompactRosterEmpty");
-                yield return Click(pointer,hud.ControlCenter(Action.Tab,2));
+                yield return Click(pointer,hud.ControlCenter(Action.Tab,2,skip:1));
                 CheckButton(Action.Buy,(int)Role.Line);
             }
             finally

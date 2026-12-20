@@ -1300,7 +1300,8 @@ namespace Siltline
             if (rosterUnits.Count==0)
             {
                 Text("No units in the field",x+4,y+20,18,paper,Type.Heavy);
-                Text("Open Infantry to order a squad.",x+4,y+44,16,quiet);
+                StationButton(new Rect(x+4,y+44,width-8,42),"Open Infantry   [R]",Action.Tab,2,ice,
+                    "See available squads, supplies and personnel costs.");
                 return;
             }
             if (rosterUnits.Count>rosterRows)

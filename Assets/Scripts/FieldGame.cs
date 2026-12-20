@@ -1202,6 +1202,8 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             Lan.Publish();
+            if (Message==WithdrawalSent && !Selection.Exists(g=>g.Pending && g.Purpose==MovePurpose.Withdraw))
+                Message=null;
             if (Message!=null && shortage.resource!=MissingResource.None && Balance(shortage.resource)!=shortage.balance)
                 Message=null;
             if (InAir) SyncAir();
