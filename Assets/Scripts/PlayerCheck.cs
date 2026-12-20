@@ -8721,6 +8721,7 @@ namespace Siltline
                 // A lifted counter can cross a neighbour while the pointer is hovering.
                 Vector2 PressPoint()
                 {
+                    Canvas.ForceUpdateCanvases();
                     var point=At(g);
                     var hit=hud.Hit(point,out bool fieldLabel);
                     Require(fieldLabel && hit==(Action.Unit,g.Id) ? null : $"Counter {g.Call} at {point} hits {hit}");
@@ -8913,16 +8914,23 @@ namespace Siltline
             Require(hud.Hit(pointer,out label).action==Action.Ground && !label ? null : "Tool kept a unit hit under the pointer");
             field.Act(Action.OccupyTrench);
             Require(hud.Hit(pointer,out label)==(Action.Unit,hovered.Id) && label ? null : "Counter did not recover on tool exit");
-            Point(mouse,pointer);
-            for (int i=0;i<20;i++) yield return null;
+            // Follow the medic as neighbouring counters regroup. Save updates the
+            // canvas, so check the hit and the caption from that same redraw.
+            for (int i=0;i<20;i++)
+            {
+                Canvas.ForceUpdateCanvases();
+                Point(mouse,At(hovered));
+                yield return null;
+            }
+            Save(lens,target,"ZoomWide");
             // From afar the counters and enemy reports carry no words, picked
             // or not; the name and activity are on the unit under the pointer.
             Require(hud.Counted>=field.Selection.Count && hud.CounterGlyphs==0 ? null :
                 $"{hud.CounterGlyphs} letters on {hud.Counted} distant counters");
-            Require(hud.CounterHint!=null && hud.CounterHint.StartsWith(hovered.Call) ? null :
+            Require(hud.Hit(field.Pointer,out label)==(Action.Unit,hovered.Id) && label &&
+                hud.CounterHint!=null && hud.CounterHint.StartsWith(hovered.Call) ? null :
                 $"hovering {hovered.Call} at {field.Pointer} gave '{hud.CounterHint}', hit {hud.Hit(field.Pointer,out _)}, counter now at {At(hovered)}");
-            Debug.Log($"ZOOM counters: {hud.Counted} icon counters without words, hover reads '{hud.CounterHint}'");
-            Save(lens,target,"ZoomWide");
+            Debug.Log($"ZOOM counters: {hud.Counted} icon counters without words, hover reads '{hud.CounterHint}' at {field.Pointer}, original point now hits {hud.Hit(pointer,out _)}");
             Point(mouse,rest);
             field.Rig.Overview();
             for (int i=0;i<90;i++) yield return null;
