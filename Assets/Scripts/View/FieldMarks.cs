@@ -1107,6 +1107,22 @@ namespace Siltline
             groundPixel=pixel/Mathf.Max(.5f,Mathf.Abs(lens.transform.forward.y));
             pen=Mathf.Max(.095f,Mathf.Max(stroke*1.65f,pixel*1.8f));
             routeSelection.Clear();
+            foreach (var lane in play.Game.Passages)
+            {
+                if (lane.side!=play.Game.Viewer) continue;
+                var edge=Vector2.Perpendicular(lane.along)*(lane.mode==Travel.Foot ? .8f : 1.7f);
+                var span=lane.along*3;
+                Line(lane.at+edge-span,lane.at+edge+span,pen,clear,3);
+                Line(lane.at-edge-span,lane.at-edge+span,pen,clear,3);
+            }
+            foreach (var work in play.Game.Engineering)
+            {
+                if (work.Unit.Side!=play.Game.Viewer) continue;
+                float remaining=work.Progress*6;
+                var at=work.At-play.Rig.North*3;
+                WorkEdge(at-fieldRight*3,at+fieldRight*3,work.Unit.Pending ? amber : clear,ref remaining);
+                Ring(work.At,2.4f,pen,planned,4);
+            }
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
             // Ground routes fade out as the HUD's screen routes fade in.
             fade = 1-play.Rig.Wideness;

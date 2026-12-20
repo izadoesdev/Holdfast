@@ -101,7 +101,8 @@ namespace Siltline
         internal readonly List<(int leg,Vector2 point)> LineObstructions=new(64);
         Mesh postPreview;
         int activePieces;
-        int fences;
+        readonly List<List<Transform>> fences=new();
+        int removedFences;
 
         // Levels of detail by zoom. Close-up meshes (<Model>_Detail, and the fine
         // soldier skin) sit on their own layers and the lens draws a layer only
@@ -165,7 +166,7 @@ namespace Siltline
             public int HandedOver, PostArcs, LastPass;
             public float Shown = -1;
 
-            static void Remove(Transform item)
+            internal static void Remove(Transform item)
             {
                 if (!item) return;
                 item.gameObject.SetActive(false);
@@ -1399,6 +1400,13 @@ namespace Siltline
             {
                 var b=buildings[i];
                 var s = b.Data;
+                if (s.Cleared)
+                {
+                    if (b.LitWindows) { b.LitWindows=false; lampsChanged=true; }
+                    if (b.Body.gameObject.activeSelf) b.Body.gameObject.SetActive(false);
+                    if (b.Ruin && b.Ruin.gameObject.activeSelf) b.Ruin.gameObject.SetActive(false);
+                    continue;
+                }
                 if (b.OpenNest && s.Model=="Bunker")
                 {
                     b.Clear();
@@ -2976,13 +2984,21 @@ namespace Siltline
                     Deliveries(owner,ref rivalDeliveries[i],camera,phase,dt,fraction);
                 Bases(owner,siteBodies[i]??=new List<Transform>());
             }
-            while (fences < game.Map.Defences.Count)
+            while (removedFences<game.Map.RemovedDefences.Count)
             {
-                var line = game.Map.Defences[fences++];
-                if (KeepLeg(line.type,line.a,line.b,line.side) || line.a==line.b) continue;
-                // Lay counts from the start of this leg, not the previous fence.
+                int index=game.Map.RemovedDefences[removedFences++];
+                if (index>=fences.Count) continue;
+                foreach (var piece in fences[index]) Project.Remove(piece);
+                fences.RemoveAt(index);
+            }
+            while (fences.Count<game.Map.Defences.Count)
+            {
+                var line=game.Map.Defences[fences.Count];
+                var pieces=line.type==Works.Sandbags ? null : new List<Transform>();
+                fences.Add(pieces);
+                if (KeepLeg(line.type,line.a,line.b,line.side,pieces) || line.a==line.b) continue;
                 lines.Clear();
-                Lay(line.type,line.a,line.b,1,lines,PaintSide(line.side));
+                Lay(line.type,line.a,line.b,1,pieces ?? lines,PaintSide(line.side));
             }
             // Work pauses with the field, but a fast match still gives each course time to land.
             float step=dt>0 ? Time.unscaledDeltaTime : 0;
@@ -3287,7 +3303,7 @@ namespace Siltline
                 var delta=path[i]-a;
                 float leg=delta.magnitude;
                 if (leg<.001f) continue;
-                int count=Mathf.Max(1,Mathf.RoundToInt(leg/unit));
+                int count=Battlefield.SegmentCount(work.Type,leg);
                 float span=leg/count;
                 var along=delta/leg;
                 for (int k=Mathf.Max(0,into.Count-1-index); k<count; ++k)
@@ -3311,7 +3327,7 @@ namespace Siltline
         {
             var plan = Blueprint.Of(type);
             float length = (b-a).magnitude;
-            int count = Mathf.Max(1,Mathf.RoundToInt(length/Battlefield.SegmentLength(type)));
+            int count = Battlefield.SegmentCount(type,length);
             int shown = Mathf.FloorToInt(count*share+.001f);
             if (length<.001f) return;
             var along = (b-a)/length;
@@ -3469,7 +3485,7 @@ namespace Siltline
                     var b = path[i];
                     float leg = (b-a).magnitude;
                     if (leg < .001f) continue;
-                    int count = Mathf.Max(1,Mathf.RoundToInt(leg/unit));
+                    int count = Battlefield.SegmentCount(plan.Type,leg);
                     var along = (b-a)/leg;
                     bool allowed=LegValid(i,valid);
                     for (int k = 0; k < count; ++k, ++index)

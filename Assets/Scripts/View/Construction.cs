@@ -141,7 +141,7 @@ namespace Siltline
         // Complete publishes the path's legs in order before releasing the job.
         // Fill the last gap once, then leave the existing sections under the
         // field root. Partial walls are rebuilt to the cancelled length instead.
-        bool KeepLeg(Works type,Vector2 a,Vector2 b,int side)
+        bool KeepLeg(Works type,Vector2 a,Vector2 b,int side,List<Transform> pieces)
         {
             foreach (var pair in construction)
             {
@@ -150,7 +150,17 @@ namespace Siltline
                 int i=project.HandedOver;
                 if (work.Side!=side || project.Segments==null || work.Type!=type || work.Progress<1 ||
                     i+1>=work.Path.Count || work.Path[i]!=a || work.Path[i+1]!=b) continue;
-                if (++project.HandedOver==work.Path.Count-1)
+                if (pieces!=null)
+                {
+                    if (i==0) LayPath(work,project);
+                    float length=(b-a).magnitude;
+                    int count=length<.001f ? 0 : Battlefield.SegmentCount(type,length);
+                    if (project.Segments.Count<count) return false;
+                    for (int j=0;j<count;j++) pieces.Add(project.Segments[j]);
+                    project.Segments.RemoveRange(0,count);
+                    ++project.HandedOver;
+                }
+                else if (++project.HandedOver==work.Path.Count-1)
                 {
                     LayPath(work,project);
                     project.Segments.Clear();

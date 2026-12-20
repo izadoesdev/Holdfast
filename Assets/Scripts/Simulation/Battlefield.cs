@@ -297,6 +297,7 @@ namespace Siltline
             Banks?.Connect(hub);
         }
         public readonly List<Structure> Structures = new List<Structure>();
+        readonly int districtStructures;
         internal readonly List<Section> Residents = new List<Section>();
         // Finished sandbag walls, wire and tank traps, for the view and the chart.
         public readonly List<(Works type, Vector2 a, Vector2 b, int side)> Defences = new List<(Works, Vector2, Vector2, int)>();
@@ -386,11 +387,12 @@ namespace Siltline
                 }
                 Top=Mathf.Max(Top,wall[0].top);
             }
-            internal void RefreshWall(TrenchBanks.Cut cut,bool keep,int prop=0)
+            internal void RefreshWall(TrenchBanks.Cut cut,bool keep,int prop=0,Structure building=null)
             {
+                if (Walls==null) return;
                 for (int i=0;i<Walls.Length;i++)
                 {
-                    if (Walls[i].bank!=cut || cut==null && (Walls[i].building!=null || Walls[i].bag!=prop)) continue;
+                    if (Walls[i].bank!=cut || cut==null && (Walls[i].building!=building || Walls[i].bag!=prop)) continue;
                     // Preserve swap-remove then append order without resizing a retained overlap.
                     Walls[i]=Walls[^1];
                     if (keep) Walls[^1]=cut.Wall[0];
@@ -632,6 +634,7 @@ namespace Siltline
                     prop.Point,prop.yaw,prop.radius,Routes));
             }
             // Label connected ground once, after every rotated footprint is solid.
+            districtStructures=Structures.Count;
             // On a clear plateau the nearest free cells around the FOB tie.
             // Give each route the same inward-facing start on its own apron.
             aprons=new Vector2[layout.Armies];
@@ -845,12 +848,17 @@ namespace Siltline
         {
             var mesh=Architecture.Cover(prop);
             if (mesh==null) { felled.Add(prop); return; }
-            var ids=propCells[SightBlock((int)prop.x,(int)prop.z)];
+            RemoveCover(mesh,prop.Point);
+        }
+
+        void RemoveCover(CoverMesh mesh,Vector2 at)
+        {
+            var ids=propCells[SightBlock((int)at.x,(int)at.y)];
             if (ids==null) return;
             for (int i=ids.Count-1;i>=0;i--)
             {
                 var shape=scenery[ids[i]];
-                if (shape.Mesh!=mesh || shape.Center!=prop.Point) continue;
+                if (shape.Mesh!=mesh || shape.Center!=at) continue;
                 CoverCells(shape,ids[i],false);
                 ids.RemoveAt(i);
                 return;
@@ -1058,10 +1066,37 @@ namespace Siltline
 
         public void Rubble(Structure b) => Silhouette(b);
 
+        internal void ReleaseFootprint(Structure b)
+        {
+            b.BlockFootprint(Routes,true);
+            if (b.Id<districtStructures && b.Radius>0) SiteRoutes(b.Center,b.Radius,true);
+            else if (b.BuiltBy!=0 && b.Model is "Bunker" or "MGNest")
+            {
+                var plan=Blueprint.Of(b.Model=="Bunker" ? Works.Bunker : Works.MGNest);
+                BlockRect(b.Center,b.Yaw,plan.Width-.5f,plan.Depth-.5f,footprint:true,remove:true);
+            }
+        }
+
+        internal void ClearRubble(Structure b)
+        {
+            // Keep the id for old orders, reports and the district roster.
+            ReleaseFootprint(b);
+            if (b.Model!="Outpost")
+                foreach (var p in b.FootprintCells(ShotPath.ShellMargin(b)))
+                    if (Size.Inside(p)) EditSight((int)p.y*Width+(int)p.x).RefreshWall(null,false,-1,b);
+            b.Cleared=true;
+            ShellChanged();
+        }
+
+        void SiteRoutes(Vector2 center,float radius,bool remove)
+        {
+            Routes.Block(center,radius+.55f,Travel.Foot,remove);
+            Routes.Block(center,radius+1.68f,Travel.Wheel,remove);
+        }
+
         public void BlockSite(Vector2 center, float radius, float high = 3.3f, bool footprint=false)
         {
-            Routes.Block(center, radius + .55f, Travel.Foot);
-            Routes.Block(center, radius + 1.68f, Travel.Wheel);
+            SiteRoutes(center,radius,false);
             if (footprint) return;
             float top = Natural(center) + high;
             int r = Mathf.CeilToInt(radius);
@@ -1154,7 +1189,7 @@ namespace Siltline
         }
 
         // Built works reserve a rectangular yard for traffic and use their own mesh for cover.
-        public void BlockRect(Vector2 center,float yaw,float width,float depth,float high=3.3f,bool footprint=false)
+        public void BlockRect(Vector2 center,float yaw,float width,float depth,float high=3.3f,bool footprint=false,bool remove=false)
         {
             float top = Natural(center)+high;
             for (float z = -depth*.5f; z <= depth*.5f+.01f; z += .7f)
@@ -1163,8 +1198,8 @@ namespace Siltline
                 var p = Footprint.ToWorld(new Vector2(x,z),center,yaw);
                 if (!Size.Inside(p)) continue;
                 int index=(int)p.y*Width+(int)p.x;
-                Routes.Block(p,.75f,Travel.Foot);
-                Routes.Block(p,1.9f,Travel.Wheel);
+                Routes.Block(p,.75f,Travel.Foot,remove);
+                Routes.Block(p,1.9f,Travel.Wheel,remove);
                 if (footprint) continue;
                 ref var cell=ref EditSight(index);
                 cell.Silhouette=Mathf.Max(cell.Silhouette,top);
@@ -2046,6 +2081,7 @@ namespace Siltline
         }
 
         internal static float SegmentLength(Works type) => type == Works.Sandbags ? 2 : 4;
+        internal static int SegmentCount(Works type,float length) => Mathf.Max(1,Mathf.RoundToInt(length/SegmentLength(type)));
 
         // Fit each model between the same two ground contacts in the ghost,
         // the growing wall and its permanent replacement.
@@ -2066,25 +2102,45 @@ namespace Siltline
             BlockLine(type,a,b);
         }
 
-        void BlockStrip(Vector2 a,Vector2 b,float clearance,Travel mode)
+        // Views can be several ticks behind, or be created after the breach.
+        internal readonly List<int> RemovedDefences=new();
+
+        internal void ClearDefence(int index,Vector2 point)
+        {
+            var (type,a,b,side)=Defences[index];
+            BlockLine(type,a,b,remove:true);
+            RemovedDefences.Add(index);
+            Defences.RemoveAt(index);
+            // Cut at model joints so the surviving steel keeps its exact spacing.
+            float length=(b-a).magnitude;
+            if (length<.001f) return;
+            int count=SegmentCount(type,length);
+            float along=(point-a).magnitude, margin=type==Works.Wire ? 1.5f : 2.5f;
+            int first=Mathf.FloorToInt((along-margin)*count/length);
+            int last=Mathf.CeilToInt((along+margin)*count/length);
+            if (first>0) Fence(type,a,Vector2.Lerp(a,b,(float)first/count),side);
+            if (last<count) Fence(type,Vector2.Lerp(a,b,(float)last/count),b,side);
+        }
+
+        void BlockStrip(Vector2 a,Vector2 b,float clearance,Travel mode,bool remove=false)
         {
             int steps = Mathf.Max(1, Mathf.CeilToInt((b-a).magnitude*4));
             for (int i = 0; i <= steps; ++i)
             {
                 var p = Vector2.Lerp(a, b, i/(float)steps);
                 if (!Size.Inside(p, .5f)) continue;
-                Routes.Block(p,clearance,mode);
+                Routes.Block(p,clearance,mode,remove);
             }
         }
 
-        internal void BlockLine(Works type,Vector2 a,Vector2 b)
+        internal void BlockLine(Works type,Vector2 a,Vector2 b,bool remove=false)
         {
-            if (type==Works.Wire) BlockStrip(a,b,.8f,Travel.Foot);
-            else BlockStrip(a,b,type==Works.TankTraps ? 1.5f : 1.9f,Travel.Wheel);
+            if (type==Works.Wire) BlockStrip(a,b,.8f,Travel.Foot,remove);
+            else BlockStrip(a,b,type==Works.TankTraps ? 1.5f : 1.9f,Travel.Wheel,remove);
             if (type is not (Works.Sandbags or Works.TankTraps)) return;
             var span=b-a;
             float unit=SegmentLength(type);
-            int count=Mathf.Max(1,Mathf.RoundToInt(span.magnitude/unit));
+            int count=SegmentCount(type,span.magnitude);
             float half=span.magnitude/(2*count);
             var axis=span.normalized;
             if (type==Works.TankTraps)
@@ -2096,7 +2152,8 @@ namespace Siltline
                     var center=a+axis*((i+.5f)*2*half);
                     if (!Size.Inside(center)) continue;
                     var pose=SegmentPose(center,axis,2*half,unit);
-                    AddCover(new Scenery(steel,pose.at,pose.turn,new Vector3(1,1,pose.stretch),CoverMaterial.Metal));
+                    if (remove) RemoveCover(steel,pose.at.Ground());
+                    else AddCover(new Scenery(steel,pose.at,pose.turn,new Vector3(1,1,pose.stretch),CoverMaterial.Metal));
                 }
                 return;
             }
@@ -2233,7 +2290,7 @@ namespace Siltline
         internal string DemolishOrder(Group unit,Vector2 at,bool apply)
         {
             if (!Orderable(unit) || unit.Role is not (Role.Line or Role.Engineer) || unit.Pending || unit.Busy ||
-                unit.Boarding!=null || Team(unit).Work!=null) return "Select available infantry or engineers";
+                unit.Boarding!=null || Team(unit).Work!=null || Team(unit).Bridging) return "Select available infantry or engineers";
             var span=Map.Routes.Crossing(at);
             if (span==null || !span.Open || !span.Contains(at,span.HalfWidth+1)) return "Choose a standing bridge";
             foreach (var p in Team(unit).People)

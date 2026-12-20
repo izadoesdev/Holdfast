@@ -126,7 +126,7 @@ namespace Siltline
         internal int LastStage;
         internal int[] PostLostAt;
         public int Stage => Collapsed ? 4 : Integrity<.25f ? 3 : Integrity<.5f ? 2 : Integrity<.75f ? 1 : 0;
-        internal bool Rubble;
+        internal bool Rubble, Cleared;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
         internal bool AcceptsWork(Works type) => !Collapsed && (type switch
@@ -491,6 +491,7 @@ namespace Siltline
             var plan=Blueprint.Of(Works.Bunker);
             var old=Holders;
             var linked=LinkedEntrance;
+            map.ReleaseFootprint(this);
             Model=plan.Model;
             Name=plan.Name+" "+map.Size.Grid(Center);
             Radius=plan.Radius;
@@ -560,10 +561,15 @@ namespace Siltline
                 way[via.Length+1] = new Vector3(posts[i].x,i < rooms.Count ? rooms[i].storey*Upstairs : 0,posts[i].y);
                 covers[i] = i < rooms.Count ? ToWorld(rooms[i].cover) : posts[i];
             }
-            if (model=="Outpost") routes.Block(Center,half.x,Travel.Wheel);
-            else foreach (var cell in FootprintCells()) routes.Block(cell,0,Travel.Foot|Travel.Wheel);
+            BlockFootprint(routes,false);
             Floor=FloorFor(model);
             Fortification = model is "Bunker" or "Outpost" ? Fortified : model == "MGNest" ? 1 : 0;
+        }
+
+        internal void BlockFootprint(Routes routes,bool remove)
+        {
+            if (Model=="Outpost") routes.Block(Center,half.x,Travel.Wheel,remove);
+            else foreach (var cell in FootprintCells()) routes.Block(cell,0,Travel.Foot|Travel.Wheel,remove);
         }
 
         string Kind() => (Model,Variant) switch
@@ -632,6 +638,7 @@ namespace Siltline
 
         public bool Contains(Vector2 world, float margin = 0)
         {
+            if (Cleared) return false;
             var p = ToLocal(world);
             return Mathf.Abs(p.x) <= half.x+margin && Mathf.Abs(p.y) <= half.y+margin;
         }
@@ -1363,9 +1370,9 @@ namespace Siltline
             !b.Collapsed && (b.Side==0 || b.Side==f.Side) && (b.BuiltBy==0 || b.BuiltBy==f.Side) &&
             (b.Service==null || b.Service.Side==f.Side && !b.Service.Lost);
 
-        string StructureError(Force f,Structure b)
+        string StructureError(Force f,Structure b,bool byHand=false)
         {
-            if (!HasExcavator(f)) return NoExcavator;
+            if (!byHand && !HasExcavator(f)) return NoExcavator;
             if (!Present(f,b.Center)) return OutsideArea;
             if (!CanWorkOn(f,b)) return "Building unavailable";
             if (NearestThreat(f,b.Center,DefenceStandoff,out _,nearest:false)) return NearEnemy;
@@ -1376,19 +1383,20 @@ namespace Siltline
 
         public string FortifyError(Structure b) => FortifyError(Own,b);
 
-        string FortifyError(Force f,Structure b)
+        string FortifyError(Force f,Structure b,bool byHand=false)
         {
             if (Winner!=0) return "Battle over";
             if (b==null || !b.AcceptsWork(Works.Fortify) || !Map.Structures.Contains(b)) return "Nothing left to fortify";
             if (b.Model=="MGNest" && b.Integrity>=1) return "Choose Upgrade to bunker";
             if (b.Fortification>=Structure.Fortified && b.Integrity>=1) return b.Name+" is fully fortified";
-            return StructureError(f,b) ?? OrderCheck.Cost(f,Structure.Price).Error;
+            return StructureError(f,b,byHand) ?? OrderCheck.Cost(f,Structure.Price).Error;
         }
 
         public string Fortify(Structure b,Group selected=null,IList<Group> helpers=null,int side=1)
         {
             var f=Of(side);
-            if (FortifyError(f,b) is string error) return error;
+            bool byHand=selected?.Role==Role.Engineer && selected.Side==side && Orderable(selected) && helpers==null;
+            if (FortifyError(f,b,byHand) is string error) return error;
             Book(f,new Assignment { Type=Works.Fortify, Side=side, Start=b.Center, End=b.Center, Building=b },
                 helpers ?? (selected==null ? null : new[]{selected}));
             return null;

@@ -459,6 +459,8 @@ namespace Siltline
             foreach(var line in Game.Map.Defences)
                 ChartStroke(MapPoint(line.a),MapPoint(line.b),ExpandedMap?3:1.4f,line.type==Works.Wire?Fade(paper,.8f):line.type==Works.TankTraps?quiet:amber);
             HudPhone();
+            foreach (var lane in Game.Passages)
+                if (lane.side==Game.Viewer) ChartStroke(MapPoint(lane.at-lane.along*3),MapPoint(lane.at+lane.along*3),ExpandedMap?4:2,calm);
             foreach(var b in Buildings)
             {
                 // The survey already shows the district's roofs. Mark new
@@ -730,6 +732,7 @@ namespace Siltline
             if (Game.Own.SupplyRoot==null) return run.Wrecked ? "Truck lost / No active FOB" : "No active FOB";
             if (run.Wrecked) return run.ReplacementRemaining>0 ?
                 Phrase("Lost / replace in {0}s",(run.ReplacementRemaining+19)/20) : "Awaiting clear bay";
+            if (run.WaitingForClearance) return "Waiting for mine clearance";
             if (run.Idle) return run.Reason ?? "Waiting for work";
             if (run.TurnedBack && run.State!=Freight.Blocked)
                 return run.Fighting && run.Reason!=null ? run.Reason : "Road blocked / returning";

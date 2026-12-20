@@ -518,6 +518,7 @@ namespace Siltline
 
         void Trace(Battlefield map,Structure b,Vector3 from,Vector3 to)
         {
+            if (b.Cleared) return;
             var shell=b.Shell;
             if (shell==null && b.Model=="Outpost") return; // Open trench ring.
             float ground=b.SightMap==map ? b.Foundation : map.Natural(b.Center);

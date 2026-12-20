@@ -62,7 +62,7 @@ namespace Siltline
                 foreach (var site in f.Sites)
                     if ((site.Position-at).sqrMagnitude < 9*9 && KnownSiteName(site,side) is string name) return name;
             foreach (var b in Map.Structures)
-                if ((b.Door-at).sqrMagnitude<2.5f || b.Contains(at)) return b.Name;
+                if (!b.Cleared && ((b.Door-at).sqrMagnitude<2.5f || b.Contains(at))) return b.Name;
             foreach (var town in towns)
             {
                 int block=town.BlockAt(at);
@@ -1153,8 +1153,9 @@ namespace Siltline
                 Transmit(job.Sappers,Intent.Work,job.Start,"Extend trench",work:job);
                 return;
             }
-            // A squad joins only on an explicit help order. Placing a blueprint preserves its current orders.
-            if (selection is { Count:1 } && selection[0].Role==Role.Mole) Help(job,selection,queue);
+            // A fortification can be led by engineers. Other squads join only on an explicit help order.
+            if (selection is { Count:1 } && (selection[0].Role==Role.Mole ||
+                job.Type==Works.Fortify && selection[0].Role==Role.Engineer)) Help(job,selection,queue);
             DispatchExcavator(job);
         }
 
@@ -1335,7 +1336,8 @@ namespace Siltline
         internal Group AssignedExcavator(Assignment job)
         {
             foreach (var g in Desk(job.Side).Units)
-                if (g.Role==Role.Mole && g.Ready && (g.PendingWork==job || Team(g).Work==job)) return g;
+                if ((g.Role==Role.Mole || job.Type==Works.Fortify && g.Role==Role.Engineer) &&
+                    g.Ready && (g.PendingWork==job || Team(g).Work==job)) return g;
             return null;
         }
 
@@ -1344,7 +1346,9 @@ namespace Siltline
             if (job.Sappers!=null) return job.Excavating ? "Digging by hand" : "Moving to trench face";
             if (job.Excavating) return "Working";
             if (job.RetryAt>Ticks) return "Approach blocked";
-            if (AssignedExcavator(job) is Group g) return g.WorkBlocked ? "Excavator blocked" : "Excavator en route";
+            if (AssignedExcavator(job) is Group g) return g.Role==Role.Engineer ?
+                g.WorkBlocked ? "Engineers blocked" : "Engineers en route" :
+                g.WorkBlocked ? "Excavator blocked" : "Excavator en route";
             return HasExcavator(Of(job.Side)) ? "Awaiting excavator" : "Recruit excavator";
         }
 
@@ -1474,7 +1478,7 @@ namespace Siltline
 
         bool DispatchExcavator(Assignment job,Section selected=null)
         {
-            if (selected==null && job.Sappers!=null) return false;
+            if (selected==null && (job.Sappers!=null || job.Type==Works.Fortify && AssignedExcavator(job)!=null)) return false;
             var best=selected;
             float distance=float.MaxValue;
             var units=Desk(job.Side).Units;
@@ -1483,7 +1487,7 @@ namespace Siltline
                 if (team.Role!=Role.Mole || !CanSupportWork(team) || selected==null && team.Bridging) continue;
                 var g=units[team.Id];
                 if (g.PendingWork==job || team.Work==job) return false;
-                if (selected!=null || team.Work!=null || team.Leader.Duty==Duty.Working || team.InboundOrder || !g.AllowsDispatch ||
+                if (selected!=null || team.Work!=null || team.Leader.Duty==Duty.Working || team.InboundOrder || !g.AllowsDispatch || WorkingEngineer(g) ||
                     team.Leader.TravelPending || g.PendingWork!=null) continue;
                 float d=DistanceSquared(team.Position,job.Start);
                 if (d<distance) { best=team; distance=d; }
@@ -1634,6 +1638,7 @@ namespace Siltline
 
         void Assist(Section team,Assignment w)
         {
+            bool engineer=team.Role==Role.Engineer && w.Type==Works.Fortify;
             float reach=w.Line ? w.Plan.Width*.5f+2.2f : 3+(w.Hardening ? 0 : w.Building?.Radius ?? 0);
             bool InReach(Vector2 at,out Vector2 look)
             {
@@ -1647,13 +1652,14 @@ namespace Siltline
             }
             foreach (var p in team.People)
             {
-                if (!w.Excavating || !ReadyForWork(p) || !InReach(p.Position,out var look))
+                if ((!w.Excavating && !engineer) || w.Stalled || !ReadyForWork(p) || !InReach(p.Position,out var look))
                 {
                     if (p.Duty==Duty.Working) p.Duty=Duty.Waiting;
                     continue;
                 }
                 p.Duty=Duty.Working;
                 if ((look-p.Position).sqrMagnitude>.01f) p.TurnOnFoot(look-p.Position);
+                if (engineer) w.Excavating=true;
                 ++w.Helpers;
             }
         }

@@ -20,6 +20,12 @@ namespace Siltline
         // until the hull expires so another seat cannot collect the same parts.
         internal readonly List<SalvageJob> Salvage=new();
 
+        bool Salvaging(Group unit)
+        {
+            foreach (var job in Salvage) if (job.Unit==unit && !job.Paid) return true;
+            return false;
+        }
+
         bool SalvageReady(Group unit)
         {
             if (!Orderable(unit) || unit.Pending || unit.Busy || unit.Boarding!=null || unit.Staffing!=null) return false;

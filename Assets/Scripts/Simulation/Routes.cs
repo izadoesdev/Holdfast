@@ -15,6 +15,8 @@ namespace Siltline
         // Trees and fence samples can overlap each other and permanent objects.
         // Keep the hot path on the combined byte mask, even after clearing.
         readonly byte[] fixedMask;
+        // Only store extra claims. A cleared footprint must leave overlapping obstacles intact.
+        readonly Dictionary<int,int> overlaps=new();
         // Paths use cell centres. Actual bodies can stand closer to the wall
         // than a whole cell, especially when it lies exactly on a grid line.
         const byte NearWall=4, WallCenter=8;
@@ -541,12 +543,29 @@ namespace Siltline
                 crossings.TryGetValue(y*Width+x,out var span) ? span : null;
         }
 
-        public void Block(Vector2 at, float radius, Travel modes) => Mark(at,radius,modes,0);
+        public void Block(Vector2 at, float radius, Travel modes,bool remove=false) => Mark(at,radius,modes,0,remove);
 
         internal void Scenery(Vector2 at,float radius,Travel mode,bool remove) =>
             Mark(at,radius,mode,remove ? -1 : 1);
 
-        void Mark(Vector2 at,float radius,Travel modes,int change)
+        void Claim(int cell,Travel mode,bool remove)
+        {
+            int key=cell*2+(mode==Travel.Foot ? 0 : 1);
+            if (remove)
+            {
+                if (!overlaps.TryGetValue(key,out int extra)) fixedMask[cell]&=(byte)~mode;
+                else if (extra==1) overlaps.Remove(key);
+                else overlaps[key]=extra-1;
+            }
+            else if ((fixedMask[cell]&(byte)mode)==0) fixedMask[cell]|=(byte)mode;
+            else
+            {
+                overlaps.TryGetValue(key,out int extra);
+                overlaps[key]=extra+1;
+            }
+        }
+
+        void Mark(Vector2 at,float radius,Travel modes,int change,bool remove=false)
         {
             int x0 = Mathf.Max(0, Mathf.FloorToInt(at.x - radius));
             int x1 = Mathf.Min(Width - 1, Mathf.CeilToInt(at.x + radius));
@@ -561,16 +580,20 @@ namespace Siltline
                 var old = blocked[i];
                 if (change==0)
                 {
-                    fixedMask[i]|=(byte)modes;
-                    blocked[i]|=(byte)modes;
+                    if ((modes&Travel.Foot)!=0) Claim(i,Travel.Foot,remove);
+                    if ((modes&Travel.Wheel)!=0) Claim(i,Travel.Wheel,remove);
+                    if (!remove) blocked[i]|=(byte)modes;
                 }
-                else
+                if (change!=0 || remove)
                 {
                     scenery.TryGetValue(i,out var count);
-                    if (modes==Travel.Foot) count.foot=checked((ushort)(count.foot+change));
-                    else count.wheel=checked((ushort)(count.wheel+change));
-                    if (count==(0,0)) scenery.Remove(i);
-                    else scenery[i]=count;
+                    if (change!=0)
+                    {
+                        if (modes==Travel.Foot) count.foot=checked((ushort)(count.foot+change));
+                        else count.wheel=checked((ushort)(count.wheel+change));
+                        if (count==(0,0)) scenery.Remove(i);
+                        else scenery[i]=count;
+                    }
                     blocked[i]=(byte)((old&TightWheel) | fixedMask[i] | (count.foot>0 ? (int)Travel.Foot : 0) |
                         (count.wheel>0 ? (int)Travel.Wheel : 0));
                 }

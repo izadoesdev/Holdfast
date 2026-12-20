@@ -51,7 +51,7 @@ namespace Siltline
             int Columns, Rows;
             int[] first;
             readonly List<(int next,int prop,float threshold,ContactShape shape)> pieces=new(2048);
-            int cleared,finished;
+            int cleared,finished,removed;
 
             int Cell(Vector2 p) => (int)p.x/Size+Columns*((int)p.y/Size);
 
@@ -66,6 +66,8 @@ namespace Siltline
 
             public void Sync(Battlefield map)
             {
+                while (removed<map.RemovedDefences.Count)
+                    if (map.RemovedDefences[removed++]<finished) --finished;
                 if (first!=null && cleared==map.Cleared.Count && finished==map.Defences.Count) return;
                 var props=map.Layout.props;
                 if (first==null)
@@ -100,7 +102,7 @@ namespace Siltline
                     // Match Lay's stretched segments, each on its own pad.
                     var span=line.b-line.a;
                     float length=span.magnitude;
-                    int count=Mathf.Max(1,Mathf.RoundToInt(length/Battlefield.SegmentLength(line.type)));
+                    int count=Battlefield.SegmentCount(line.type,length);
                     var along=span.normalized;
                     float half=length/(2*count);
                     for (int i=0;i<count;i++)

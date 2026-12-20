@@ -37,7 +37,7 @@ namespace Siltline
         {
             if (!Orderable(g) || !Map.Size.Inside(at) || !OffersField(g,op) ||
                 apply && ticket!=FieldTicket(g,op,at)) return BattleOrder.Stale;
-            if (op!=FieldOp.Trigger && (WorkingMine(g) || WorkingEngineer(g) || WorkingEquipment(g)))
+            if (op!=FieldOp.Trigger && (WorkingMine(g) || WorkingEngineer(g) || WorkingEquipment(g) || Team(g).Bridging || Salvaging(g)))
                 return "Already at work. Halt to interrupt.";
             if ((uint)op<=(uint)FieldOp.Trigger) return MineOrderAt(g,(MineOrder)op,at,apply,apply ? ticket : null);
             return op switch

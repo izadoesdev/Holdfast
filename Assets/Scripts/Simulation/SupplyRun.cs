@@ -63,6 +63,7 @@ namespace Siltline
         // Parked at a pad with no job, and why: shown on the truck's label.
         public bool Idle { get; internal set; }
         public string Reason { get; internal set; }
+        internal bool WaitingForClearance { get; private set; }
         public Vector2 Home => home;
         // Trucks dispatched during a yard loss start at the surviving FOB.
         internal Site Origin { get; private set; }
@@ -514,6 +515,23 @@ namespace Siltline
             if (OnPad && roads.OpenSegment(Position,home,Travel.Wheel)) Arrive();
         }
 
+        bool HoldForMines(Routes roads)
+        {
+            if (game==null || !Moving || Driver.Side==0) return false;
+            foreach (var field in game.Of(Driver.Side).MarkedFields)
+            {
+                if (field.Kind!=MineOrder.AT || !field.Approaching(Position,RoadTarget,20)) continue;
+                if (MayPlan && (game.Ticks+Driver.PersistentId)%Production.TicksPerSecond==0 && roads.DetourSpare)
+                {
+                    // Around's round obstacle covers the whole ring and leaves the final bay intact.
+                    PassVehicle(roads,field.Point,Facing,pedestrian:true);
+                    Planned=true;
+                }
+                if (field.Approaching(Position,RoadTarget,Driver.HalfLength)) return true;
+            }
+            return false;
+        }
+
         public int Tick(Battlefield map)
         {
             if (Wrecked) { Replace(map.Routes); return 0; }
@@ -537,6 +555,15 @@ namespace Siltline
             }
             Previous = Position;
             PreviousFacing=Facing;
+            WaitingForClearance=HoldForMines(map.Routes);
+            if (WaitingForClearance)
+            {
+                // Clearance can take longer than the traffic turn-back timer.
+                if (Bay is Vector2 bay) map.Routes.HoldBay(this,bay);
+                speed=0;
+                Driver.Still=delayed=0;
+                return 0;
+            }
             bool exhausted=false;
             if (apron is Vector2 waiting) map.Routes.HoldBay(this,waiting);
             if (Bay is Vector2 claimed)

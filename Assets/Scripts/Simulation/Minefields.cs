@@ -5,6 +5,12 @@ namespace Siltline
 {
     internal enum MineOrder { AP, AT, IED, Alarm, Decoy, Clear, Trigger }
 
+    public sealed partial class Force
+    {
+        // A driver's private obstacles must never enter the shared route grid.
+        internal readonly List<Skirmish.Minefield> MarkedFields=new();
+    }
+
     internal sealed partial class Section
     {
         internal int RiskOrder, RiskField;
@@ -13,6 +19,25 @@ namespace Siltline
     internal sealed partial class Person
     {
         internal int SlowedUntil;
+
+        internal bool AcceptsRisk(Skirmish.Minefield field) =>
+            Team.RiskField==field.Id && Team.RiskOrder==LastOrder && HasTeamOrder &&
+            Duty==Duty.Moving && patient==null;
+
+        bool WaitingAtField(int tick)
+        {
+            if (Team.Company==null || Inside || pendingFoot) return false;
+            foreach (var field in Team.Company.MarkedFields)
+            {
+                if (!field.Threatens(Team.Stats.Human,Team.Side) || AcceptsRisk(field) ||
+                    !field.Approaching(Position,RoadTarget,Team.Stats.Human ? .65f : Driver?.HalfLength ?? 2)) continue;
+                // Keep the patient's claim and the current route through a clearance stop.
+                if (patient!=null) aidProgressAt=tick;
+                Velocity=Vector2.zero;
+                return true;
+            }
+            return false;
+        }
     }
 
     public sealed partial class Skirmish
@@ -28,6 +53,11 @@ namespace Siltline
             internal bool Armed;
             internal bool SeenBy(int side) => (Known&SideBit(side))!=0;
             internal bool Contains(Vector2 at) => DistanceSquared(at,Point)<=MineRadius*MineRadius;
+            internal bool Approaching(Vector2 from,Vector2 to,float margin) =>
+                DistanceSquared(from,Point)<=(MineRadius+margin)*(MineRadius+margin) &&
+                Vector2.Dot(Point-from,to-from)>0 && DistanceToPath(from,to)<=MineRadius*MineRadius;
+            float DistanceToPath(Vector2 from,Vector2 to) =>
+                DistanceSquared(Point,Battlefield.NearestOnLine(Point,from,to));
             internal bool Threatens(bool foot,int side) => foot ?
                 Kind==MineOrder.AP || Kind==MineOrder.Decoy && side!=Side : Kind==MineOrder.AT;
         }
@@ -150,6 +180,7 @@ namespace Siltline
 
         void ReportMine(Minefield field,int side,string message)
         {
+            if (!field.SeenBy(side)) Of(side).MarkedFields.Add(field);
             field.Known|=SideBit(side);
             Desk(side).LogAt(Ticks,message,true,field.Point);
         }
@@ -178,6 +209,7 @@ namespace Siltline
                 return true;
             }
             field.Armed=true;
+            Of(field.Side).MarkedFields.Add(field);
             return false;
         }
 
@@ -187,7 +219,10 @@ namespace Siltline
             {
                 var field=minefields[i];
                 if (field.Worker!=null && FinishField(field) || field.Armed && CheckField(field))
+                {
+                    foreach (var force in sides) force.MarkedFields.Remove(field);
                     minefields.RemoveAt(i);
+                }
             }
         }
 
@@ -227,7 +262,7 @@ namespace Siltline
                     return true;
                 }
                 if (!field.Threatens(team.Stats.Human,team.Side)) continue;
-                if (known && (team.RiskField!=field.Id || team.RiskOrder!=team.LastOrder))
+                if (known && !p.AcceptsRisk(field))
                 {
                     // Use the local bypass without turning a private report into a global obstacle.
                     if (p.Walking && d>MineRadius*MineRadius && (Ticks+p.Key)%5==0 &&
@@ -239,13 +274,26 @@ namespace Siltline
                 if (field.Kind!=MineOrder.Decoy) MineBurst(p.Position,p);
                 return true;
             }
+            // Freight belongs to sites, not to the person sectors.
+            if (field.Kind==MineOrder.AT)
+            foreach (var force in sides)
+            {
+                if (field.SeenBy(force.Side)) continue;
+                foreach (var site in force.Sites)
+                {
+                    if (site.Lost || site.Run is not { Wrecked:false } run ||
+                        !field.Contains(run.Position) || field.Contains(run.Previous)) continue;
+                    MineBurst(run.Position,null,freight:true);
+                    return true;
+                }
+            }
             return false;
         }
 
-        void MineBurst(Vector2 at,Person contact)
+        void MineBurst(Vector2 at,Person contact,bool freight=false)
         {
             var vehicle=contact?.Team.Stats.Human==false ? contact : null;
-            if (contact==null)
+            if (contact==null && !freight)
             {
                 float closest=MineRadius*MineRadius;
                 foreach (var candidate in vehicles)

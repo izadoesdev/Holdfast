@@ -129,14 +129,20 @@ namespace Siltline
             return true;
         }
 
-        // The half-second service pass uses the same synchronized progress
-        // as first aid. A vehicle never enters the infantry patient list.
+        bool RepairReady(Section unit)
+        {
+            var hull=unit.Leader;
+            return hull.Mobile && !unit.Wiped && !unit.Isolated && Parked(unit) && unit.Work==null &&
+                hull.Target==null && !hull.UnderFire(Ticks) && hull.PendingArmorDamage<=0 &&
+                Ticks>=hull.FireUntil && (hull.DamageTick<0 || Ticks-hull.DamageTick>=4*Production.TicksPerSecond);
+        }
+
+        // One half-second service pass, even when a field crew and a depot overlap.
         void RepairHull(Force f,Section unit)
         {
             var hull=unit.Leader;
-            if (!hull.Mobile || unit.Wiped || unit.Isolated || !Parked(unit) || unit.Work!=null ||
-                hull.Target!=null || hull.UnderFire(Ticks) || hull.PendingArmorDamage>0 ||
-                Ticks<hull.FireUntil || hull.DamageTick>=0 && Ticks-hull.DamageTick<4*Production.TicksPerSecond ||
+            bool field=FieldRepair(unit);
+            if (!RepairReady(unit) || !field &&
                 ServiceSite(f,hull.Position,repair:true)==null && ServiceTruck(f,hull.Position,repair:true)==null)
             {
                 hull.Aid=0;
@@ -144,7 +150,7 @@ namespace Siltline
             }
             int price=unit.Stats.RepairCost;
             if (f.Supplies<price) return;
-            hull.Aid+=.125f; // Four seconds per point.
+            hull.Aid+=field && f.Faction==Faction.Frontier ? 1f/6 : .125f; // Three or four seconds per point.
             if (hull.Aid<1) return;
             hull.Aid=0;
             f.Supplies-=price;
