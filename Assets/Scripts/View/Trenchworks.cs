@@ -76,7 +76,7 @@ namespace Siltline
             public readonly List<Chunk> Chunks = new();
             // Where the last cut begins in its mesh, before the end cap and steps.
             public (int cut,int vertices,int indices,int bags) Tail;
-            public readonly List<(int chunk,Vector2 foot,Vector2 sill,Structure gun)> Steps = new();
+            public readonly List<(int chunk,Vector2 foot,Vector2 sill,int gunHub)> Steps = new();
             public int Order;
         }
 
@@ -85,7 +85,7 @@ namespace Siltline
         readonly Material material;
         readonly List<Run> runs = new List<Run>();
         readonly HashSet<(Vector2 foot,Vector2 sill)> landings = new();
-        int knownHubs;
+        int knownHubs,landingRevision;
         readonly List<Vector3> positions = new List<Vector3>(8192);
         readonly List<Vector3> normals = new List<Vector3>(8192);
         readonly List<Color32> colors = new List<Color32>(8192);
@@ -119,6 +119,7 @@ namespace Siltline
         public void Add(Vector2 a, Vector2 b,int front)
         {
             if ((b-a).sqrMagnitude < 1e-6f) return;
+            RefitLandings();
             var run=Line.Continuation(runs,a);
             if (run == null)
             {
@@ -212,7 +213,7 @@ namespace Siltline
                 Join(other,other[0],run,a,b);
                 Join(other,other[^1],run,a,b);
             }
-            for (int i=0;i<knownHubs;i++) Connect(field.TrenchHubs[i],run,cut);
+            for (int i=0;i<knownHubs;i++) Connect(i,run,cut);
         }
 
         void RefreshBank(Run run,int i,Vector2 a,Vector2 b,float width)
@@ -264,8 +265,9 @@ namespace Siltline
 
         // Only a real cut touching a finished foundation gets steps. Either job
         // may finish first; a cancelled plan never opens a hole in a wall.
-        void Connect(TrenchHub hub,Run run,int cut=-1)
+        void Connect(int index,Run run,int cut=-1)
         {
+            var hub=field.TrenchHubs[index];
             // Outposts connect at floor level with a real continuation of the cut.
             if (hub.Plan.Type==Works.Outpost || !hub.HasLanding) return;
             float reach=hub.LandingReach;
@@ -284,15 +286,15 @@ namespace Siltline
                 for (int face=0;face<hub.Faces;face++)
                 {
                     if (hub.ClaimLanding(face,a,b,landings,out var port,out var sill))
-                        AddSteps(run,i/ChunkCuts,port,sill,hub.Entrance);
+                        AddSteps(run,i/ChunkCuts,port,sill,hub.Entrance==null ? -1 : index);
                 }
             }
         }
 
-        void AddSteps(Run run,int chunk,Vector2 foot,Vector2 sill,Structure gun=null)
+        void AddSteps(Run run,int chunk,Vector2 foot,Vector2 sill,int gunHub=-1)
         {
             Opening(run,foot);
-            run.Steps.Add((chunk,foot,sill,gun));
+            run.Steps.Add((chunk,foot,sill,gunHub));
             Mark(run,chunk);
             var low=Vector2.Min(foot,sill);
             var high=Vector2.Max(foot,sill);
@@ -301,6 +303,35 @@ namespace Siltline
             {
                 if (!part.Overlaps(low,high,part.Reach)) continue;
                 for (int i=part.First;i<part.End;i++) RefreshBank(other,i,foot,sill,LandingHalfWidth);
+            }
+        }
+
+        void RefitLandings()
+        {
+            int revision=field.Banks?.LandingRevision ?? 0;
+            if (landingRevision==revision) return;
+            landingRevision=revision;
+            foreach (var run in runs)
+            for (int i=0;i<run.Steps.Count;i++)
+            {
+                var step=run.Steps[i];
+                if (step.gunHub<0) continue;
+                var sill=field.TrenchHubs[step.gunHub].Sill(0);
+                if (step.sill.Equals(sill)) continue;
+                landings.Remove((step.foot,step.sill));
+                treads.Remove((step.foot,step.sill));
+                landings.Add((step.foot,sill));
+                run.Steps[i]=(step.chunk,step.foot,sill,step.gunHub);
+                // A shorter stair can expose a previously hidden bag, even on a neighbouring run.
+                var low=Vector2.Min(step.foot,step.sill);
+                var high=Vector2.Max(step.foot,step.sill);
+                foreach (var other in runs)
+                foreach (var part in other.Chunks)
+                    if (part.Overlaps(low,high,part.Reach))
+                    {
+                        other.Tail=default;
+                        Mark(other,part.First/ChunkCuts);
+                    }
             }
         }
 
@@ -326,10 +357,11 @@ namespace Siltline
         // and bags follow a frame or two later shows nothing missing.
         public void Update(Camera camera = null)
         {
+            RefitLandings();
             while (knownHubs<field.TrenchHubs.Count)
             {
-                var hub=field.TrenchHubs[knownHubs++];
-                foreach (var run in runs) Connect(hub,run);
+                foreach (var run in runs) Connect(knownHubs,run);
+                knownHubs++;
             }
             if (dirty.Count==0) return;
             if (dirty.Count==1 || !camera)
@@ -456,7 +488,7 @@ namespace Siltline
             }
             Debug.Assert(part.Covers(run));
             foreach (var step in run.Steps)
-                if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring,step.gun);
+                if (step.chunk==chunk) Landing(step.foot,step.sill,run.Ring,step.gunHub<0 ? null : field.TrenchHubs[step.gunHub].Entrance);
             Upload(mesh);
             buffered=mesh;
         }

@@ -254,10 +254,22 @@ namespace Siltline.Editor
             Advance(4*second+6);
             Require(a.Minefields[0].SeenBy(-1),"replacement alarm was not sighted");
             foreach (var game in new[]{a,b})
-                Require(game.Move(game.ResidentDesk.Units[^1],point),"opposing advance refused");
+            {
+                var crossing=game.ResidentDesk.Units[^1];
+                var crew=game.StageCheck(-1,Role.Line,point+Vector2.down*10);
+                crew.HoldFire=true;
+                game.ResidentDesk.Units[crew.Id].Busy=false;
+                Require(game.Move(crossing,point,true),"opposing advance refused");
+            }
+            var clearing=a.ResidentDesk.Units[^1];
+            Order(clearing,MineOrder.Clear);
+            int finish=a.Minefields[0].Finish;
             for (int i=0;i<20*second && a.Minefields.Count!=0;i++) { a.Tick(); b.Tick(); }
-            Require(Sync() && a.Minefields.Count==0 && a.AllGrenades.Count==0 &&
+            Require(Sync() && a.Ticks<finish && a.Minefields.Count==0 && a.AllGrenades.Count==0 &&
                 a.Headquarters.Log.Any(d=>d.Urgent && d.Position==point),"alarm failed to report without harm");
+            Advance(5);
+            Require(!a.WorkingMine(clearing) && a.Rival.MarkedFields.Count==0 &&
+                a.MineTicket(clearing,MineOrder.Clear,point)==0,"spent alarm retained the crew or blocked a fresh survey");
         }
 
         static void Transport()

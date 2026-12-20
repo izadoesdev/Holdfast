@@ -676,7 +676,10 @@ namespace Siltline
                     for (int i=0;i<Map.TrenchHubs.Count;i++)
                         if (Map.TrenchHubs[i].Entrance==pit)
                         {
-                            Map.TrenchHubs[i]=new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:pit);
+                            var nest=Map.TrenchHubs[i];
+                            var bunker=new TrenchHub(plan,w.Start,w.Yaw,f.Side,host:pit);
+                            Map.TrenchHubs[i]=bunker;
+                            if (pit.LinkedEntrance) Map.Banks.Refit(nest,bunker);
                             break;
                         }
                     StepOff(w);

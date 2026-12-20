@@ -167,6 +167,22 @@ namespace Siltline
             }
         }
 
+        internal int LandingRevision { get; private set; }
+
+        // Hardening keeps the doorway but moves the sill out into the stairway.
+        internal void Refit(TrenchHub nest,TrenchHub bunker)
+        {
+            var foot=nest.Port(0);
+            var sill=nest.Sill(0);
+            if (landings.Remove((foot,sill)))
+            {
+                steps.Remove((foot,sill,StepWidth));
+                Refresh(foot,sill);
+            }
+            Connect(bunker);
+            LandingRevision++;
+        }
+
         internal void Connect(TrenchHub hub)
         {
             if (hub.Plan.Type==Works.Outpost) return;

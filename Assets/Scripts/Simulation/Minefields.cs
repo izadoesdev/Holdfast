@@ -185,8 +185,7 @@ namespace Siltline
                     if (team.Isolated || !team.Leader.Mobile || !Supported(team)) return "Command link required";
                     if (!apply) return null;
                     field.Burst=Ticks+2*Production.TicksPerSecond;
-                    if (field.Worker!=null) mineCrews.Remove(field.Worker);
-                    field.Worker=null;
+                    ReleaseCrew(field);
                     foreach (var army in sides)
                         if (field.SeenBy(army.Side) || Near(at,army.Side,12))
                             ReportMine(field,army.Side,"IED warning / Move clear");
@@ -235,14 +234,20 @@ namespace Siltline
             Desk(side).LogAt(Ticks,message,true,field.Point);
         }
 
+        void ReleaseCrew(Minefield field)
+        {
+            if (field.Worker==null) return;
+            mineCrews.Remove(field.Worker);
+            field.Worker=null;
+        }
+
         // Work is local. Moving away or losing the team cancels it without consuming supplies.
         bool FinishField(Minefield field)
         {
             var worker=field.Worker;
             bool stop=worker.Issued!=field.Serial || !CanWorkField(worker,field.Point);
             if (!stop && Ticks<field.Finish) return false;
-            mineCrews.Remove(worker);
-            field.Worker=null;
+            ReleaseCrew(field);
             if (stop || !Map.Routes.OpenSegment(Team(worker).Position,field.Point,Travel.Foot))
             {
                 if (!field.Armed)
@@ -272,7 +277,7 @@ namespace Siltline
                 if (field.Worker!=null && FinishField(field) || field.Armed && CheckField(field))
                 {
                     // A contact can trigger the field before its clearance finishes.
-                    if (field.Worker!=null) mineCrews.Remove(field.Worker);
+                    ReleaseCrew(field);
                     field.Removed=true;
                     Of(field.Side).ForgetField(field);
                     minefields.RemoveAt(i);

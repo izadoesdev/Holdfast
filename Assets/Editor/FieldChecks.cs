@@ -3104,7 +3104,19 @@ namespace Siltline.Editor
                 }
                 Require(high>0 && high<.2f,$"T at {fork} has {high*100:F1} cm above the through floor");
             }
-            return "sloped runners, outer bend, extended tips, late outpost spur and both T digging orders";
+            game.Company.Supplies=Skirmish.Price(Works.Bunker);
+            var nest=Blueprint.Of(Works.MGNest);
+            var center=ClearSite(game,Works.MGNest,game.Company.Yard,
+                also:p=>game.PortOpen(new TrenchHub(nest,p,0,game.Company.Side),0));
+            Compare("hardening a linked nest",()=>
+            {
+                game.Complete(new Assignment { Type=Works.MGNest,Side=game.Company.Side,Start=center,End=center });
+                var rear=map.TrenchHubs[^1].Port(0);
+                map.Excavate(rear+Vector2.down,rear);
+                Require(game.Structures[^1].LinkedEntrance,"gun passage did not reach its landing");
+            },()=>game.Complete(new Assignment { Type=Works.Bunker,Side=game.Company.Side,
+                Start=center,End=center,Building=game.Structures[^1] }));
+            return "sloped runners, outer bend, extended tips, late outpost spur, both T digging orders and bunker stairs";
         }
 
         static string TrenchLinks(Vale vale)
