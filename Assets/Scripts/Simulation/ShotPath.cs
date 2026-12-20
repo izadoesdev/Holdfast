@@ -385,8 +385,17 @@ namespace Siltline
             var travel=aim-from;
             // Art/rig.py plants the prone hips 23 cm behind the origin.
             // Art/people.py puts the sleeves outside the 44 cm chest.
+            float margin=safety && !p.Inside ? Mathf.Min(.75f,.05f*(p.Position-from.Ground()).magnitude) : 0;
             if (stance==Stance.Prone)
             {
+                // A low muzzle can skim a sleeve. Leave room beside the upper body
+                // without denying a standing rifle a clean shot over it.
+                if (margin>0)
+                {
+                    Part(p,travel,p.Facing,new(-.34f-margin,.02f,-.31f-margin),
+                        new(Skirmish.ProneFront+margin,.55f,.31f+margin));
+                    if (Contact!=null) return;
+                }
                 Part(p,travel,p.Facing,new(-.34f,.08f,-.21f),new(.25f,.41f,.21f));
                 Part(p,travel,p.Facing,new(.04f,.02f,-.31f),new(.28f,.36f,.31f));
                 Part(p,travel,p.Facing,new(.24f,.27f,-.14f),new(Skirmish.ProneFront,.55f,.14f));
@@ -400,7 +409,6 @@ namespace Siltline
             // Keep the actual hit test, overhead clearance and prone profile exact.
             if (safety && !p.Inside)
             {
-                float margin=Mathf.Min(.75f,.05f*(p.Position-from.Ground()).magnitude);
                 float width=Skirmish.BodyGap*.5f+margin;
                 Part(p,travel,p.Facing,new(-width,.05f,-width),new(width,chest+.39f,width));
                 if (Contact!=null) return;

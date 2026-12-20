@@ -1690,9 +1690,10 @@ namespace Siltline
             for (int cell=y*Columns+x0;cell<=y*Columns+x1;cell++)
             for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
             {
+                float reach=friendlyOnly && p.Team.Stats.Human ? ProneRear+BodyGap : p.ShotReach;
                 if (p==shooter || p==target || friendlyOnly && p.Team.Side!=side ||
                     !p.Team.Stats.Human || !p.Mobile || p.Team.Isolated ||
-                    (p.Position-Battlefield.NearestOnLine(p.Position,a,b)).sqrMagnitude>p.ShotReach*p.ShotReach) continue;
+                    (p.Position-Battlefield.NearestOnLine(p.Position,a,b)).sqrMagnitude>reach*reach) continue;
                 if (path.CheckInterceptor(this,p,from,aim,lookout)) return;
             }
         }
@@ -2435,6 +2436,10 @@ namespace Siltline
             bool pass=path.Outside || (checkTarget || atWindow && !hit) && path.Passed;
             if (path.Blocked || pass) hit=false;
             var recipient=path.Contact ?? enemy;
+#if UNITY_EDITOR
+            if (Ticks<=100 && recipient!=enemy && recipient.Team.Stats.Human)
+                Debug.Log($"RANK {Ticks} gun {p.Position} to {enemy.Position} rolled {hit} dest {impact} caught {recipient.Position} at {path.Point}, friendly {p.Team.Side==recipient.Team.Side}");
+#endif
             if (recipient!=enemy) hit=!path.Hull || heavy || launcher || !Profile.Armored(recipient.Team.Role);
             var role=p.Team.Role;
             var weapon=mounted ? Weapon.MountedGun : heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :

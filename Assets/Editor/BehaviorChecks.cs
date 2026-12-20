@@ -399,6 +399,14 @@ namespace Siltline.Editor
             mate.Stance=Stance.Prone;
             game.Observe(gun);
             Check(gun.Target==near,"a prone ally blocked a clear shot overhead");
+            mate.Facing=Vector2.right;
+            mate.Position+=Vector2.up*.45f;
+            var low=at.World(.37f);
+            var lowAim=near.Position.World(.37f);
+            Check(game.FriendlyInLane(gun,low,lowAim) &&
+                ShotPath.Remaining(game.Map,low,lowAim,false,0,0,game,gun,near).Contact==null,
+                "a low rifle ignored a prone ally beside the lane or hit an enlarged body");
+            mate.Position-=Vector2.up*.45f;
             var from=at.World(1.38f);
             var aim=near.Position.World(1.38f);
             mate.Stance=Stance.Stand;

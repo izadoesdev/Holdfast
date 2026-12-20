@@ -122,7 +122,7 @@ namespace Siltline
             public readonly List<Part> Parts = new();
             public string Caption, Speaker, Direction, Range, Recording;
             public byte Urgency;
-            public bool Fight;
+            public bool Fight, Brief;
             public float Before;        // silence on the net before it, seconds
 
             public void SetCaption(StringBuilder words,string unspokenRecipient) =>
@@ -274,6 +274,15 @@ namespace Siltline
                 next = 0;
                 if (current == null) return;
             }
+            // An exchange can become crowded while another speaker is on air.
+            // Shorten only unprepared lines, never the recording in progress.
+            if (Chatter!=Chatter.Full && current.Priority>=4 && prepared.Line!=current.Lines[next])
+                foreach (var other in queue)
+                    if (other!=current && other.Priority>=4)
+                    {
+                        BriefReport();
+                        break;
+                    }
             var line = current.Lines[next];
             // The answer's pause replaces the channel gap. Recheck priority
             // every frame, including during a long wait for a missing unit.
@@ -341,6 +350,23 @@ namespace Siltline
         }
 
         // ---- choosing what to say ----
+
+        void BriefReport()
+        {
+            var lines=current.Lines;
+            if (current.Say==Say.Silent && next<lines.Count-1)
+            {
+                // A witness saying "they're gone" doesn't name the missing unit.
+                // Have Command name it and report the loss in a single turn.
+                lines.RemoveRange(next,lines.Count-next-1);
+                lines[next].NamedUnit=current.Unit;
+                lines[next].Urgency=1;
+                lines[next].Before=.18f;
+            }
+            var line=lines[next];
+            line.Brief=true;
+            if (line.Parts.Count>1 && line.Parts[^1].Line=="NeedHelp") line.Parts.RemoveAt(line.Parts.Count-1);
+        }
 
         Exchange RefreshContact(Exchange x,bool started)
         {
@@ -731,6 +757,10 @@ namespace Siltline
                     int last = lastVariant.TryGetValue(part.Line,out int was) ? was : -1;
                     part.Variant = Pick(last<0 ? variants.Count : variants.Count-1);
                     if (last>=0 && part.Variant>=last) ++part.Variant;
+                    // Prefer a concise complete take, without reusing the last one.
+                    if (line.Brief)
+                        for (int v=0;v<variants.Count;v++)
+                            if (v!=last && variants[v].Length<variants[part.Variant].Length) part.Variant=v;
                     line.Parts[i] = part;
                 }
                 sequence.Add(part);

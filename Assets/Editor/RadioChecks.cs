@@ -311,6 +311,26 @@ namespace Siltline.Editor
                 Check(voices.Speaker=="Squad 07","second casualty cut off the first sentence");
                 Listen(voices);
                 Check(aired.Skip(before).SequenceEqual(new[]{one,two,two}),"casualty call waited behind a medic reply or lost its answer");
+
+                // A loss and a burst of casualty reports compete for one channel.
+                // Name the missing unit, then hear every squad within the original expiry.
+                before=aired.Count;
+                var machine=game.StageCheck(1,Role.Mole,start+Vector2.up*9,"Excavator 01");
+                machine.Leader.Wound(false,800);
+                game.Headquarters.Receive(new RollCall(machine,800),800);
+                var expected=new List<int>{net.Serial};
+                for (int i=3;i<=6;i++)
+                    expected.Add(Casualties(game.StageCheck(1,Role.Line,start+Vector2.right*(i*5),$"Squad {i:00}"),800));
+                Listen(voices,30,0);
+                Check(voices.Speaker=="Command" && voices.Transmission.call.Say==Say.Silent &&
+                    (voices.Caption.StartsWith("Excavator One.") || voices.Caption.StartsWith("[Excavator 01]")),
+                    "busy loss report did not identify the missing unit: "+voices.Caption);
+                Listen(voices,12*60,1f/60);
+                Check(aired.Skip(before).Take(expected.Count).SequenceEqual(expected),
+                    "a lost-unit exchange displaced an urgent casualty call");
+                Listen(voices);
+                expected.Add(expected[^1]);
+                Check(aired.Skip(before).SequenceEqual(expected),"busy channel repeated a casualty or lost the closing reply");
             }
             finally
             {
