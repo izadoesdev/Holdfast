@@ -167,7 +167,7 @@ namespace Siltline.Editor
                 string preview=a.FieldOrder(g,(FieldOp)kind,point,false);
                 if (stale.HasValue) preview=BattleOrder.Stale;
                 Require(Sync(),"field preview changed the world");
-                var order=new BattleOrder(Request.Field,g,(int)kind){Point=point,Ticket=ticket};
+                var order=new BattleOrder(Request.Field,g,(int)kind){Side=g.Side,Point=point,Ticket=ticket};
                 var received=Transfer(a,b,order);
                 string result=order.Apply(a).Error;
                 Require((result==null)==ok && result==preview &&
