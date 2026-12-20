@@ -134,7 +134,7 @@ def watch_frames(path):
 
 
 def infantry_watch(folder, selected):
-    factions = ("Union", "Frontier", "FreeTowns")
+    factions = {"Union": "U.S.", "Frontier": "Russia", "FreeTowns": "Rebels", "China": "China"}
     chapters = ("open", "cover", "rooms", "works", "care", "roles", "surrender")
     if selected != "all" and selected not in chapters:
         raise ValueError(f"Expected all or one of {', '.join(chapters)}")
@@ -157,8 +157,8 @@ def infantry_watch(folder, selected):
                         sequence.append(marks[0])
                         rows.append((marks[0][1], images))
                         for faction, detail in zip(factions, details, strict=True):
-                            matrix.append((chapter, *marks[0], faction, view, *detail, output.name))
-                    sheet(folder, output, f"{take} / {view}", 768, ["Union", "Frontier", "Free Towns"], rows,
+                            matrix.append((chapter, *marks[0], factions[faction], view, *detail, output.name))
+                    sheet(folder, output, f"{take} / {view}", 768, list(factions.values()), rows,
                           overview=view == "Overview")
                 if view == "Close":
                     close = sequence
@@ -513,8 +513,8 @@ if __name__ == "__main__":
     mode.add_argument("--sheet", choices=("infantry", "fleet", "both"), help="build only the selected still sheets")
     mode.add_argument("--watch", metavar="CHAPTER", help="compare all factions from poses -- -capture-detail -infantry-watch CHAPTER (or all)")
     parser.add_argument("--rival-units", "-rival-units", action="store_true",
-                        help="use Frontier infantry and field care (combine both flags for all Frontier models)")
-    parser.add_argument("--rival-fleet", "-rival-fleet", action="store_true", help="use Frontier vehicles")
+                        help="use Russian infantry and field care (combine both flags for all Russian models)")
+    parser.add_argument("--rival-fleet", "-rival-fleet", action="store_true", help="use Russian vehicles")
     args = parser.parse_args()
     if args.watch:
         if args.rival_units or args.rival_fleet:

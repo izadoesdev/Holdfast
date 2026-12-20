@@ -386,10 +386,12 @@ Units try to avoid known hazards. **Ordering a move directly onto a mine
 marker can trigger it**, even if your own team laid it. Keep the exit clear
 before sending another squad through.
 
-Engineers can spot a field within 24 m. Ordinary infantry need to stop or
-lower their stance within 12 m. Both need a clear view. Once someone spots
-a field, the whole army sees its marker. Choose clearance and click that
-marker. Engineers take three seconds and ordinary infantry ten.
+Engineers and recon teams can spot a field within 24 m. Ordinary infantry
+need to stop or lower their stance within 12 m. All need a clear view.
+The army shares sightings. Enemy markers turn amber after ten seconds
+without confirmation and expire after a minute. A distant clearance stays
+unknown until someone checks the ground again. Choose **Clear field** on
+a confirmed marker. Engineers take three seconds and infantry ten.
 
 The same teams can deploy equipment within 8 m. A **roadblock** stops
 vehicles but lets troops through. Leave a fit soldier resting within 4 m of
@@ -846,8 +848,9 @@ runner can carry the report while the radio is down.
 **Repair a vehicle.** Park within 20 m of a friendly FOB or depot, or
 within 15 m of a loaded supply truck parked without a delivery assignment.
 Finish any work and stay out of combat. Repairs can start four seconds
-after the last hit. Each point of hull strength takes four seconds and
-costs company supplies. Wrecks cannot be repaired.
+after the last hit. Each point of hull strength costs supplies, treats one
+wounded crew member and takes four seconds. Russian field repair teams
+finish each point in three seconds. Wrecks cannot be repaired.
 
 Open **Map → Supply**. Right-clicks here issue no field orders. Click a
 depot label to inspect it without changing deliveries.

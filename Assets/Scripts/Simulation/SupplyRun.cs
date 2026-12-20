@@ -520,7 +520,7 @@ namespace Siltline
             if (game==null || !Moving || Driver.Side==0) return false;
             foreach (var field in game.Of(Driver.Side).MarkedFields)
             {
-                if (field.Kind!=MineOrder.AT || !field.Approaching(Position,RoadTarget,20)) continue;
+                if (!field.Armed || field.Kind!=MineOrder.AT || !field.Approaching(Position,RoadTarget,20)) continue;
                 if (MayPlan && (game.Ticks+Driver.PersistentId)%Production.TicksPerSecond==0 && roads.DetourSpare)
                 {
                     // Around's round obstacle covers the whole ring and leaves the final bay intact.

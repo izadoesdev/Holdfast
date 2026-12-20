@@ -1781,12 +1781,13 @@ namespace Siltline
         // Each laid mortar where its crew set it down, pointed along its lay:
         // the company's always, the enemy's while their crew is in sight. The
         // tube settles a few centimetres into the ground as each round leaves.
-        readonly List<Transform>[] tubes={ new(), new() };
+        readonly List<Transform>[] tubes={ new(), new(), new(), new() };
+        readonly int[] usedTubes=new int[4];
         readonly HashSet<int> deployedCarriers=new();
         void Mortars(float fraction)
         {
             deployedCarriers.Clear();
-            int ours=0, theirs=0;
+            System.Array.Clear(usedTubes,0,usedTubes.Length);
             var emplacements=RevealEnemies ? game.AllEmplacements : game.Emplacements;
             for (int i=0;i<emplacements.Count;i++)
             {
@@ -1794,17 +1795,19 @@ namespace Siltline
                 if (!e.Laid || AirFeed && e.Side!=game.Viewer) continue;
                 deployedCarriers.Add(e.TubeCarrier);
                 deployedCarriers.Add(e.PlateCarrier);
-                var pool=tubes[e.Side==game.Viewer ? 0 : 1];
-                int index=e.Side==game.Viewer ? ours++ : theirs++;
-                if (index==pool.Count) pool.Add(Make("MortarTube",game.Relative(e.Side)));
+                int army=MatchRules.IndexOf(e.Side);
+                var pool=tubes[army];
+                int index=usedTubes[army]++;
+                if (index==pool.Count) pool.Add(Make("MortarTube",PaintSide(e.Side)));
                 var tube=pool[index];
                 if (!tube.gameObject.activeSelf) tube.gameObject.SetActive(true);
                 float since=game.Ticks+fraction-(e.Fired-Person.FireGestureTicks);
                 float kick=since>=0 && since<3 ? .035f*Mathf.Sin(since*Mathf.PI/3) : 0;
                 tube.SetPositionAndRotation(e.Base(game.Map)-Vector3.up*kick,e.Rotation);
             }
-            for (int i=ours;i<tubes[0].Count;i++) if (tubes[0][i].gameObject.activeSelf) tubes[0][i].gameObject.SetActive(false);
-            for (int i=theirs;i<tubes[1].Count;i++) if (tubes[1][i].gameObject.activeSelf) tubes[1][i].gameObject.SetActive(false);
+            for (int army=0;army<tubes.Length;army++)
+                for (int i=usedTubes[army];i<tubes[army].Count;i++)
+                    if (tubes[army][i].gameObject.activeSelf) tubes[army][i].gameObject.SetActive(false);
         }
 
         // Hide without deactivating: re-enabling a skinned, animated body costs

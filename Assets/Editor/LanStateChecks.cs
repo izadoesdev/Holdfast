@@ -193,6 +193,25 @@ namespace Siltline.Editor
             }
             Advance(6);
             Require(a.Minefields[0].SeenBy(-1),"engineers failed to mark an exposed alarm");
+            void SurveyFrom(float distance)
+            {
+                foreach (var game in new[]{a,b})
+                    foreach (var p in game.Sections(-1)[game.ResidentDesk.Units[^1].Id].People)
+                        p.Position=p.Previous=p.Goal=point+Vector2.left*distance+Vector2.up*p.Slot;
+            }
+            SurveyFrom(40);
+            Advance(Skirmish.MineFresh+6);
+            Require(a.Rival.MarkedFields.Single().Uncertain(-1,a.Ticks),"unobserved field stayed confirmed");
+            Order(engineer,MineOrder.Clear);
+            Advance(3*second+6);
+            Require(a.Minefields.Count==0 && a.Rival.MarkedFields.Count==1 &&
+                a.MineTicket(a.ResidentDesk.Units[^1],MineOrder.Clear,point)!=0,"distant clearance leaked through fog");
+            SurveyFrom(16);
+            Advance(6);
+            Require(a.Rival.MarkedFields.Count==0,"returning observers failed to retire a stale field");
+            Order(engineer,MineOrder.Alarm);
+            Advance(4*second+6);
+            Require(a.Minefields[0].SeenBy(-1),"replacement alarm was not sighted");
             foreach (var game in new[]{a,b})
                 Require(game.Move(game.ResidentDesk.Units[^1],point),"opposing advance refused");
             for (int i=0;i<20*second && a.Minefields.Count!=0;i++) { a.Tick(); b.Tick(); }

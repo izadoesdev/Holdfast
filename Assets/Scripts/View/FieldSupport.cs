@@ -457,14 +457,13 @@ namespace Siltline
         {
             bool mini=map && !ExpandedMap;
             bool hover=play.Mode==Tool.Select && (map ? chart.Contains(mouse) : !play.OverHud);
-            for (int i=0;i<Game.Minefields.Count;i++)
+            foreach (var field in Game.Own.MarkedFields)
             {
-                var field=Game.Minefields[i];
-                if (!field.SeenBy(Game.Viewer)) continue;
                 var spot=SupportScreen(field.Point,map);
                 if (!bounds.Contains(spot) || !map && !OnField(spot)) continue;
                 bool own=field.Side==Game.Viewer, warning=field.Burst!=0;
-                var tint=warning || !own ? accent : field.Armed ? amber : ice;
+                bool uncertain=field.Uncertain(Game.Viewer,Game.Ticks);
+                var tint=warning ? accent : uncertain ? amber : own ? ice : accent;
                 bool danger=false;
                 if (hover && field.Contains(play.Aiming ? play.AimPoint : play.MissionPoint))
                     foreach (var unit in play.Selection)
@@ -476,12 +475,13 @@ namespace Siltline
                     if (danger) hint="Danger / Moving onto this marker can trigger mines";
                     if (mini || !warning) continue;
                 }
-                else SupportRing(bounds,map,field.Point,Skirmish.MineRadius,tint,!field.Armed);
+                else SupportRing(bounds,map,field.Point,Skirmish.MineRadius,tint,uncertain || !field.Armed);
                 string label=field.Kind switch
                 {
                     MineOrder.AT=>"AT", MineOrder.IED=>"IED", MineOrder.Alarm=>"Alarm",
                     MineOrder.Decoy when own=>"Decoy", _=>"AP"
                 };
+                if (uncertain) label=Join("Last seen  ",label);
                 if (field.Worker?.Side==Game.Viewer)
                     label=Join(field.Armed ? "Clearing " : "Setting ",label);
                 int due=warning ? field.Burst : field.Worker?.Side==Game.Viewer ? field.Finish : 0;
@@ -502,7 +502,7 @@ namespace Siltline
             HudRecon(map);
             if (map==ExpandedMap) HudEw();
             var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
-            if (Game.Minefields.Count!=0) MineMarkers(map,bounds);
+            if (Game.Own.MarkedFields.Count!=0) MineMarkers(map,bounds);
             var g=play.First;
             if (g==null || !ShowSupport(g) || !play.PickingPoint && play.Mode is not (Tool.Select or Tool.ForceTarget)) return;
             var team=Game.Sections(Game.Viewer)[g.Id];

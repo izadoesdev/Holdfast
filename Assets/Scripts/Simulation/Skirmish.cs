@@ -1282,7 +1282,7 @@ namespace Siltline
             StepCraters();
             StepVeterans();
             t = Timings.Lap(Timings.Part.Bodies,t);
-            if (minefields.Count!=0) AdvanceMinefields();
+            if (nextField!=0) AdvanceMinefields();
             CombatStep();
             StepDanger();
             StepCrew();

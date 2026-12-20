@@ -3255,7 +3255,7 @@ namespace Siltline
             pendingStill=()=>Save(lens,target,"WindowFire");
             yield return posed;
 
-            var wide=focus+field.Rig.Right*2;
+            var wide=focus+north*1.5f;
             using (var film=DetailFilm.Open(lens,target,"FoundryFire"))
             {
                 if (film!=null)
@@ -3265,7 +3265,7 @@ namespace Siltline
                     for (int i=0;i<8*60;i++)
                     {
                         float t=Mathf.SmoothStep(0,1,i/(8*60-1f));
-                        field.Rig.Frame(Vector2.Lerp(focus,wide,t),Mathf.Lerp(14,23,t));
+                        field.Rig.Frame(Vector2.Lerp(focus,wide,t),Mathf.Lerp(12,16,t));
                         yield return null;
                         yield return film.Record();
                     }
@@ -3276,20 +3276,47 @@ namespace Siltline
             Require(!house.Collapsed && house.Integrity<1 && house.Fire?.Vents.Count>1 &&
                 game.Map.Smoke.Any(c=>c.Side==0 && c.Tick>impact && (c.Origin-mouth).sqrMagnitude<1 && game.VisibleSmoke(c)) ?
                 null : $"No visible smoke or spread in standing {house.Model} at {house.Center}");
-            field.Rig.Frame(wide,23);
+            field.Rig.Frame(wide,16);
             yield return null;
             pendingStill=()=>Save(lens,target,"FireSpread");
             yield return posed;
 
             var road=game.Bridges.First(b=>b.Open && !b.Temporary);
-            var truck=game.StageCheck(game.Viewer,Role.Hauler,road.A+road.Axis*4);
+            int vents=house.Fire.Vents.Count;
+            var truck=game.StageCheck(game.Viewer,Role.Hauler,road.A-road.Axis*6);
             truck.Leader.Facing=road.Axis;
-            field.Rig.Frame(road.Center,18);
-            for (int i=0;i<Production.TicksPerSecond;i++) game.Tick();
+            float Along() => road.Along(truck.Position);
+            Require(Along()<-BridgeSpan.HalfLength && game.Move(game.Groups[truck.Id],road.B+road.Axis*12)
+                ? null : "Truck could not start the Foundry crossing");
+            int deadline=game.Ticks+30*Production.TicksPerSecond;
+            while (Along()<-BridgeSpan.HalfLength-4 && game.Ticks<deadline) game.Tick();
+            field.Rig.Frame(road.Center-road.Axis*5,20);
             yield return SettleSurvey(field);
-            pendingStill=()=>Save(lens,target,"FoundryBridge");
-            yield return posed;
-            Debug.Log($"FOUNDRY {house.Model} fire at {mouth}, {house.Fire.Vents.Count} burning windows, bridge at {road.Center}");
+            bool deck=false;
+            using (var film=DetailFilm.Open(lens,target,"FoundryBridge"))
+            {
+                if (film!=null) { field.Act(Action.Pause); film.StartSound(); }
+                while (game.Ticks<deadline && Along()<BridgeSpan.HalfLength+5)
+                {
+                    field.Rig.Frame(road.Center+road.Axis*(Along()*.4f),18);
+                    if (film!=null)
+                    {
+                        yield return null;
+                        yield return film.Record();
+                    }
+                    else game.Tick();
+                    if (deck || Along()<0) continue;
+                    Require(Along()<1 && road.Contains(truck.Position,road.HalfWidth)
+                        ? null : $"Truck missed the deck at {truck.Position}");
+                    deck=true;
+                    pendingStill=()=>Save(lens,target,"FoundryBridge");
+                    yield return posed;
+                }
+                if (film!=null) field.Act(Action.Pause);
+            }
+            Require(deck && Along()>=BridgeSpan.HalfLength+5 && truck.Leader.Mobile && road.Open
+                ? null : $"Truck stopped at {truck.Position}, bridge {road.Center}");
+            Debug.Log($"FOUNDRY {house.Model} fire at {mouth}, {vents} burning windows, truck crossed {road.Center}");
         }
 
         static IEnumerator SettleSurvey(FieldGame field)
@@ -6196,7 +6223,7 @@ namespace Siltline
             if (Flag("-mounted-guns"))
             {
                 foreach (var role in new[]{Role.AFV,Role.Warden})
-                foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+                foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
                     if (role==Role.Warden || faction!=Faction.FreeTowns)
                         yield return MountedGuns(field,lens,target,role,faction);
                 yield break;

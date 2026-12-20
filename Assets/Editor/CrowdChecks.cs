@@ -26,26 +26,22 @@ namespace Siltline.Editor
             var parked=new[] { game.StageCheck(1,Role.Hauler,Center-new Vector2(5,1)).Leader,
                                game.StageCheck(1,Role.Hauler,Center+new Vector2(5,1)).Leader };
             int revision=nav.Revision;
-            string history="";
             for (int tick=0;tick<700 && run.Deliveries==0;tick++)
             {
                 game.Tick();
-                if (tick%50==49)
-                    history+=$"\n{tick+1}: {run.Position} facing {run.Facing} speed {run.Speed:F2} reverse {run.Backing} "+
-                        $"to {run.RoadTarget} left {run.RouteLeft:F2} throttle {run.Throttle:F2} still {run.Driver.Still} "+
-                        $"behind {run.Driver.Behind?.Name} detour {run.Detour.center}";
                 if (!nav.OpenSegment(run.Previous,run.Position,Travel.Wheel))
                     throw new InvalidOperationException($"Queue bypass crossed terrain at {run.Position}");
                 foreach (var p in parked)
                 {
                     float Yaw(Vector2 axis) => Mathf.Atan2(axis.x,axis.y)*Mathf.Rad2Deg;
-                    if (Footprint.Overlap(run.Position,Yaw(run.Facing),2.6f,8.4f,
-                        p.Position,Yaw(p.Facing),2.6f,8.4f,.05f))
+                    if (Footprint.Overlap(run.Position,Yaw(run.Facing),2.98f,8.54f,
+                        p.Position,Yaw(p.Facing),2.98f,8.54f,.05f))
                         throw new InvalidOperationException($"Queue bypass overlapped a parked vehicle at tick {tick}");
                 }
             }
             if (run.Deliveries==0 || nav.Revision!=revision || !nav.OpenSegment(Center-Vector2.right*10,Center+Vector2.right*10,Travel.Wheel))
-                throw new InvalidOperationException($"Queue bypass: {run.State} at {run.Position}, terrain revision {revision} -> {nav.Revision}{history}");
+                throw new InvalidOperationException($"Queue bypass: {run.State} at {run.Position}, terrain revision {revision} -> {nav.Revision}, "+
+                    $"facing {run.Facing}, reverse {run.Backing}, {run.RouteLeft:F2} m left at {run.Speed:F2} m/s");
         }
 
         static void Bypass()

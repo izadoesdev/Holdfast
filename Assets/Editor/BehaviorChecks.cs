@@ -1805,11 +1805,19 @@ namespace Siltline.Editor
             // A chassis can still enter between the last observation and discharge.
             truck.Position=corner;
             var blocked=game.StageShot(flank,visitor);
-            var aimed=game.StageShot(flank,truck);
             var flash=tip;
-            Check(blocked.Muzzle==side && blocked.Strike==Strike.Armor && !blocked.Hit &&
-                Mathf.Abs(nest.ToLocal(blocked.Impact.Ground()).y-1)<.001f && aimed.Muzzle==side &&
-                aimed.Impact==blocked.Impact && FieldView.Departure(blocked,tip,ref flash)==side && flash==side &&
+            Check(blocked.Muzzle==side && blocked.Strike==Strike.Armor && blocked.Hit &&
+                blocked.StruckSide==truck.Team.Side && truck.Health==Condition.Dead && visitor.Injuries==0 &&
+                Mathf.Abs(nest.ToLocal(blocked.Impact.Ground()).y-1)<.001f &&
+                FieldView.Departure(blocked,tip,ref flash)==side && flash==side,
+                "the committed round missed the unarmoured truck or carried through to the visitor");
+            // Retarget a live truck in the same pose. The intercepted round destroyed the first one.
+            truck.Scrapped=true;
+            var replacement=game.StageCheck(-1,Role.Hauler,nest.Door).Leader;
+            replacement.Facing=truck.Facing;
+            replacement.Position=corner;
+            var aimed=game.StageShot(flank,replacement);
+            Check(aimed.Muzzle==side && aimed.Strike==Strike.Armor && aimed.Impact==blocked.Impact &&
                 game.StageShot(crew[0],visitor).Muzzle==tip,
                 "the corner moved or blocked another seat when the gunner changed targets");
             var tank=game.StageCheck(-1,Role.Tank,nest.ToWorld(new Vector2(4,14))).Leader;
@@ -1818,7 +1826,7 @@ namespace Siltline.Editor
             Check(rocket.Weapon==Weapon.Launcher && rocket.Muzzle==Eye(nest,2) && rocket.Bend!=default &&
                 FieldView.Departure(rocket,tip,ref flash)==rocket.Muzzle && flash==rocket.Muzzle,
                 "the side launcher or its flash moved to the shared gun");
-            truck.Position=corner+truck.Facing;
+            replacement.Position=corner+replacement.Facing;
             Check(game.StageShot(flank,visitor).Muzzle==tip,"a departing plate still blocked the shared barrel");
 
             var at=bunker.ToWorld(Vector2.up);

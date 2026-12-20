@@ -782,7 +782,7 @@ namespace Siltline
                 foreach (string chapter in chapters)
                 {
                     if (selection!="all" && selection!=chapter) continue;
-                    foreach (var faction in new[]{Faction.Union,Faction.Frontier,Faction.FreeTowns})
+                    foreach (Faction faction in System.Enum.GetValues(typeof(Faction)))
                     foreach (bool overview in new[]{false,true})
                     {
                         field.Restart(new MatchRules(BattleMode.Conquest,versus:chapter!="surrender",alderFaction:faction));

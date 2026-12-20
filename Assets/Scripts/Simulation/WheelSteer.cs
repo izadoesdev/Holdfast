@@ -386,8 +386,27 @@ namespace Siltline
             float away=0;
             foreach (var other in nav.Traffic)
             {
-                if (other==driver || (other.At-at).sqrMagnitude>=14*14) continue;
-                if (facingOut || other.Side!=driver.Side || !other.Moving || Vector2.Dot(other.TravelAxis,axis)>-.5f ||
+                var delta=other.At-at;
+                if (other==driver || delta.sqrMagnitude>=14*14) continue;
+                if (facingOut || other.Side!=driver.Side) return false;
+                if (!other.Moving)
+                {
+                    // A queue already passed need not force a three-point turn.
+                    // On this hand the cab swings away and the reverse arc ends
+                    // tangent to the bay. Reserve the full turning half-diagonal
+                    // beyond the nearer edge of those two parallel lanes.
+                    float sign=Mathf.Sign(Vector2.SignedAngle(facing,axis));
+                    if (alignment>=0 || Vector2.Dot(delta,axis)<=0 || away*sign<0 ||
+                        Rack*sign < -RackRate*Skirmish.Step) return false;
+                    var outside=across*sign;
+                    float reach=other.Half.x*Mathf.Abs(Vector2.Dot(other.Facing,outside))+
+                        other.Half.y*Mathf.Abs(Vector2.Dot(other.Facing,axis));
+                    float clearance=Mathf.Min(Vector2.Dot(delta,outside),Vector2.Dot(other.At-goal,outside));
+                    if (clearance<=reach+driver.Half.magnitude+.5f) return false;
+                    away=sign;
+                    continue;
+                }
+                if (Vector2.Dot(other.TravelAxis,axis)>-.5f ||
                     other.DeliveryBay is not Vector2 adjacent || Vector2.Dot(adjacent-goal,axis)>1) return false;
                 float lateral=Vector2.Dot(adjacent-goal,across);
                 if (Mathf.Abs(lateral)<6 || away*lateral<0 || lateral*Vector2.Dot(other.At-at,across)<=0 ||
