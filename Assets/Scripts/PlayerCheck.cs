@@ -10711,6 +10711,9 @@ namespace Siltline
                 CheckButton(Action.RosterPage,-1);
 
                 // Losing the last unit must leave a direct route back to recruitment.
+                yield return PressKey(Key.LeftCtrl,Key.Digit8);
+                var binding=field.Message;
+                Require(binding!=null && binding.Contains(game.Groups[last].Call) ? null : "No group confirmation for the selected unit");
                 field.Selection.Clear();
                 foreach (var unit in game.Sections(game.Viewer))
                     foreach (var p in unit.People)
@@ -10721,6 +10724,7 @@ namespace Siltline
                 Canvas.ForceUpdateCanvases();
                 Require(hud.OpenPanel==Action.ToggleRoster && game.OwnGroups.All(g=>g.Archived(game.Ticks)) &&
                     !hud.HasPanelControl(Action.RosterPage,-1) ? null : "Empty roster kept a page of lost units");
+                Require(field.Message!=binding ? null : "Empty roster still advertised the lost control group");
                 Save(lens,small,"CompactRosterEmpty");
                 yield return Click(pointer,hud.ControlCenter(Action.Tab,2,skip:1));
                 CheckButton(Action.Buy,(int)Role.Line);

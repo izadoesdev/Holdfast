@@ -201,6 +201,7 @@ namespace Siltline
         AudioClip select, confirm, fail;
         float remainder, toastTime;
         (MissingResource resource,int balance) shortage;
+        (int slot,int count) groupNotice;
         bool draggingMap, panningMap, frameMap, following, focusTransition, steering;
         Preference draggedMixer;
         bool plainTab, hadFocus = true;
@@ -1202,6 +1203,10 @@ namespace Siltline
                 ++StepsThisFrame;
             }
             Lan.Publish();
+            // Recall prunes a binding, but losses can reach us before the next recall.
+            if (Message!=null && groupNotice.count>0 && (controlGroups[groupNotice.slot] is not { } bound ||
+                bound.Count!=groupNotice.count || bound.Exists(static g=>LeftField(g))))
+                Message=null;
             if (Message==WithdrawalSent && !Selection.Exists(g=>g.Pending && g.Purpose==MovePurpose.Withdraw))
                 Message=null;
             if (Message!=null && shortage.resource!=MissingResource.None && Balance(shortage.resource)!=shortage.balance)
@@ -1364,6 +1369,7 @@ namespace Siltline
         void Notify(string text,bool priority)
         {
             shortage=default;
+            groupNotice=default;
             Message=sentRequest && !priority ? "Order sent to host" : text;
             PriorityMessage=priority;
             toastTime = Prefs.Notices.Value;
@@ -3240,6 +3246,7 @@ namespace Siltline
             else
             {
                 Notify(members.Count==1 ? $"{label} · {members[0].Call}" : $"{label} · {members.Count} units");
+                if (!sentRequest) groupNotice=(slot,members.Count);
                 SelectSound();
             }
         }
