@@ -26,7 +26,7 @@ namespace Siltline
         AirCycle, AirTrack, AirScope,
         TrenchShape, Support, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, SendWorkers, CancelWork, ReportScroll, Delivery, RadioRange,
-        AddSupplyTruck, DroneStrike, MapInset, FieldOrders, FieldPick, Stealth, Withdraw
+        AddSupplyTruck, DroneStrike, MapInset, FieldOrders, FieldPick, Stealth, Withdraw, GuideTopic
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -1116,7 +1116,7 @@ namespace Siltline
             if (selecting && HoveredStructure != null && HoveredWork?.Building != HoveredStructure)
                 HoveredWork=HouseWork(HoveredStructure);
             var display=(InAir,Minimal);
-            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,corners.Count,House,First);
+            var controls=(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,hud.GuideTopic,Mode,corners.Count,House,First);
             int drawnSelection=selectionRevision;
             var inspection=(SelectedPerson,Following);
             bool pauseRequested=false;
@@ -1139,7 +1139,7 @@ namespace Siltline
                 mouse!=null && mouse.leftButton.wasPressedThisFrame && !mouse.rightButton.wasPressedThisFrame;
             bool sameControls=!interrupt && (!overPanel || drawnSelection==selectionRevision) &&
                 (!unitCard || inspection==(SelectedPerson,Following)) &&
-                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,Mode,corners.Count,House,First);
+                controls==(hud.OpenPanel,hud.Tab,hud.UnitDetails,Prefs.Page,GuidePage,hud.GuideTopic,Mode,corners.Count,House,First);
             if (acceptInput && currentLayout && mouse!=null && Menu==before && Modal==wasModal &&
                 display==(InAir,Minimal) && (sameControls || fixedPress))
             {
@@ -1501,6 +1501,8 @@ namespace Siltline
                     if (k.leftArrowKey.wasPressedThisFrame) Act(Action.GuidePage,(GuidePage+2)%3);
                     else if (k.rightArrowKey.wasPressedThisFrame || k.tabKey.wasPressedThisFrame)
                         Act(Action.GuidePage,(GuidePage+1)%3);
+                    else if (GuidePage==1 && k.upArrowKey.wasPressedThisFrame) hud.MoveGuideTopic(-1);
+                    else if (GuidePage==1 && k.downArrowKey.wasPressedThisFrame) hud.MoveGuideTopic(1);
                 }
                 else if (Menu==Panel.Lan)
                 {
@@ -1784,7 +1786,8 @@ namespace Siltline
             // A sidebar destination replaces the popup on the first click.
             if (House!=null && click && hit.action is Action.Menu or Action.Back or Action.ToggleRoster or Action.ToggleScore or Action.ToggleUnit or Action.Chart or Action.MapLayer or
                 Action.Traffic or Action.Build or Action.Recruit or Action.Support or Action.Tab or Action.Town or Action.TownLabel or Action.LocateBase or Action.Delivery or
-                Action.Group or Action.Unit or Action.Person or Action.Inspect or Action.Care or Action.Outpost or Action.Base or Action.Structure)
+                Action.Group or Action.Unit or Action.Person or Action.Inspect or Action.Care or Action.Outpost or Action.Base or Action.Structure or
+                Action.FieldPick or Action.FieldOrders or Action.Withdraw or Action.Stealth)
                 House=null;
             if (House!=null && click && hit.action is not (Action.Pause or Action.Speed))
             {
@@ -2433,8 +2436,11 @@ namespace Siltline
                     InfantryOrder(action==Action.Withdraw);
                     break;
                 case Action.FieldPick:
-                    if (hud.OpenPanel!=Action.FieldOrders || !CanFieldOrder || !Game.OffersField(First,(FieldOp)id)) break;
-                    BeginTool(Tool.FieldPoint);
+                    if (!CanFieldOrder || !Game.OffersField(First,(FieldOp)id)) break;
+                    if (hud.OpenPanel!=Action.FieldOrders && !FieldHud.QuickOrder((FieldOp)id)) break;
+                    if (Mode==Tool.FieldPoint && FieldChoice==(FieldOp)id) { Cancel(); break; }
+                    Cancel();
+                    Mode=Tool.FieldPoint;
                     FieldChoice=(FieldOp)id;
                     fieldUnit=First;
                     break;
@@ -2847,7 +2853,11 @@ namespace Siltline
                     break;
                 case Action.Guide:
                     if (ControlSettings) GuidePage=1;
+                    hud.ResetGuideTopic();
                     Push(Panel.Guide);
+                    break;
+                case Action.GuideTopic:
+                    if (Menu==Panel.Guide && GuidePage==1) hud.SelectGuideTopic(id);
                     break;
                 case Action.GuidePage: if ((uint)id<3) GuidePage=id; break;
                 case Action.Menu: Push(Panel.Pause); break;

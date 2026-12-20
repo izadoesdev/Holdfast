@@ -9,6 +9,9 @@ namespace Siltline
             !Inside && Building==null && !Serving && !(Team.Flight>0 && Team.Leader==this) &&
             !Team.Isolated && !Team.Wiped && Team.Work==null && Team.Garrison==null;
 
+        internal bool SmokeReady(int tick) => Kit.Carried==Special.Smoke && CanHandleSmoke &&
+            tick>=DiveUntil && tick>=ThrowUntil && tick>=FireUntil;
+
         // ThrowUntil keeps the automatic rescue from spending the same grenade during windup.
         internal bool WindUpSmoke(int tick,int release)
         {
@@ -50,7 +53,7 @@ namespace Siltline
             {
                 if (p.Kit.Carried!=Special.Smoke) continue;
                 issued=true;
-                if (!p.CanHandleSmoke || Ticks<p.DiveUntil || Ticks<p.ThrowUntil || Ticks<p.FireUntil) continue;
+                if (!p.SmokeReady(Ticks)) continue;
                 float distance=DistanceSquared(p.Position,at);
                 if (distance>=nearest) continue;
                 nearest=distance;

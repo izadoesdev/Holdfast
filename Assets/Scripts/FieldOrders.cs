@@ -73,6 +73,8 @@ namespace Siltline
         internal bool CanFieldOrder => Selection.Count==1 && SelectedPerson<0 && Game.CanOrder(First) &&
             (First.Stats.Human || First.Role is Role.Hauler or Role.Mole || First.Role==Game.Own.LightTransport);
 
+        internal const string WithdrawalSent="Fall back order sent";
+
         void InfantryOrder(bool withdraw)
         {
             bool enable=false;
@@ -90,7 +92,7 @@ namespace Siltline
             }
             if (sent==0) { Result(error ?? "Select infantry on foot",null); return; }
             Cancel();
-            string label=withdraw ? "Breaking contact" : enable ? "Stealth on" : "Stealth off";
+            string label=withdraw ? WithdrawalSent : enable ? "Stealth on" : "Stealth off";
             Result(null,error==null ? label : $"{label}  /  {sent} units  /  {error}");
         }
 
@@ -164,9 +166,50 @@ namespace Siltline
             _ => "Defences"
         };
 
+        const int QuickHeight=44;
+        bool QuickOrders => play.CanFieldOrder && play.First.Stats.Human;
+        internal static bool QuickOrder(FieldOp op) => op is FieldOp.Smoke or FieldOp.SuppressArea;
+
+        void SquadActions(Rect row,Group g)
+        {
+            bool suppress=Game.OffersField(g,FieldOp.SuppressArea);
+            int smoke=0;
+            foreach (ref readonly var p in g.Reports)
+                if (p.Kit.Carried==Special.Smoke && p.CanReport) smoke++;
+            bool stealth=Game.Stealthy(g);
+            float width=row.width/(suppress ? 5 : 4);
+            Paint(row,commandBand);
+            var cell=new Rect(row.x,row.y,width,row.height);
+            foreach (var card in fieldCards)
+            {
+                if (!QuickOrder(card.op) || !Game.OffersField(g,card.op)) continue;
+                bool grenade=card.op==FieldOp.Smoke;
+                Button(grenade ? 54 : 55,grenade ? Phrase("Smoke · {0}",smoke) : card.name,Action.FieldPick,
+                    grenade ? "Smoke grenades on last report. Throw within 24 m of the carrier." : card.help,
+                    grenade && smoke==0 ? quiet : ice,
+                    play.Mode==Tool.FieldPoint && play.FieldChoice==card.op,(int)card.op);
+            }
+            Button(56,stealth ? "Leave stealth" : "Stealth",Action.Stealth,
+                "Shift+K   Move quietly and let enemies pass. Scouts and snipers hide best.",ice,stealth);
+            Button(57,"Fall back",Action.Withdraw,
+                "Shift+X   Run from recent contacts toward cover. With no report, head back to base.",focusGold,
+                g.Purpose==MovePurpose.Withdraw && g.ActiveOrder);
+            Button(58,"Orders   K",Action.FieldOrders,"All field orders for this unit   K",paper,OpenPanel==Action.FieldOrders);
+
+            void Button(int icon,string name,Action action,string help,Color32 tint,bool active,int id=0)
+            {
+                bool hot=Hitbox(cell,action,help,id);
+                if (cell.x>row.x) Block(cell.x,cell.y+10,Hairline,cell.height-20,fieldRule);
+                if (active || hot) Paint(Grow(cell,-2),active ? ice : fieldHover);
+                float x=cell.center.x-(26+Mathf.Min(Length(name,16,Type.Mono),cell.width-36))*.5f;
+                Icon(icon,x,cell.center.y-10,20,active ? ink : tint);
+                Text(name,x+26,cell.center.y,16,active ? ink : hot ? white : tint,Type.Mono,max:cell.width-36);
+                cell.x+=width;
+            }
+        }
+
         void FieldDrawer(Rect body)
         {
-            DrawerHeading(new Rect(body.x,body.y,body.width,44),"Field orders");
             var g=play.First;
             int count=0,rows=0,sections=0;
             string last=null;
@@ -177,23 +220,20 @@ namespace Siltline
                 if (last!=section) { last=section; sections++; count=0; }
                 if (count++%2==0) rows++;
             }
-            float quick=g.Stats.Human ? 40 : 0;
-            float pitch=Mathf.Min(54,(body.height-70-quick-sections*28)/Mathf.Max(1,rows));
-            float width=(body.width-6)*.5f;
-            Icon(Insignia(g),body.x,body.y+45,22,ice);
-            Text(g.Call,body.x+28,body.y+56,16,ice,Type.Heavy,max:width);
-            Text(Join(Number((int)Game.Supplies)," supplies"),body.xMax-4,body.y+56,14,focusGold,Type.Mono,Align.Right);
+            // Keep the map fixed. Short lists give the field back its unused rows.
+            bool compact=body.height<440;
+            float heading=compact ? 34 : 44, subtitle=compact ? 20 : 28;
+            float pitch=Mathf.Min(42,(body.height-heading-8-sections*subtitle)/Mathf.Max(1,rows));
+            body.height=heading+sections*subtitle+rows*pitch+8;
+            PanelPlate(body,fieldTint);
+            Block(body.x,body.y,body.width,heading,commandBand);
+            Icon(Insignia(g),body.x+10,body.y+heading*.5f-11,22,ice);
+            Text(g.Call,body.x+40,body.y+heading*.5f,18,white,Type.Heavy,max:136);
+            Text("Field orders",body.xMax-49,body.y+heading*.5f,15,ice,Type.Mono,Align.Right);
+            ToolIcon(new Rect(body.xMax-42,body.y,42,heading),15,Action.Back,"Return to the field   Esc");
+            float width=(body.width-24)*.5f;
             int i=0;
-            float top=body.y+68;
-            if (g.Stats.Human)
-            {
-                bool stealth=Game.Stealthy(g);
-                StationButton(new Rect(body.x,top,width,36),stealth ? "Leave stealth" : "Stealth",Action.Stealth,0,stealth ? calm : paper,
-                    "Shift+K   Move quietly and let enemies pass. Scouts and snipers hide best.");
-                StationButton(new Rect(body.x+width+6,top,width,36),"Fall back",Action.Withdraw,0,focusGold,
-                    "Shift+X   Run from recent contacts toward cover. With no report, head back to base.");
-                top+=quick;
-            }
+            float top=body.y+heading;
             last=null;
             foreach (var card in fieldCards)
             {
@@ -204,16 +244,22 @@ namespace Siltline
                     top+=(i+1)/2*pitch;
                     i=0;
                     last=section;
-                    Text(section,body.x+2,top+14,14,quiet,Type.Heavy);
-                    Block(body.x+84,top+14,body.width-84,Hairline,fieldRule);
-                    top+=28;
+                    float y=top+subtitle*.55f;
+                    int icon=section=="Support" ? 27 : section=="Field work" ? 46 : 42;
+                    Icon(icon,body.x+10,y-8,16,calm);
+                    Text(section,body.x+32,y,14,calm,Type.Mono);
+                    Block(body.x+103,y,body.width-114,Hairline,fieldRule);
+                    top+=subtitle;
                 }
-                var r=new Rect(body.x+i%2*(width+6),top+i/2*pitch,width,pitch-4);
+                int col=i%2;
+                var r=new Rect(body.x+8+col*(width+8),top+i/2*pitch,width,pitch);
                 int cost=FieldPrice(card.op,Game.Own.Faction);
                 bool hot=Hitbox(r,Action.FieldPick,card.help,(int)card.op);
-                ControlFace(r,hot);
-                Text(card.name,r.x+8,r.center.y,14,hot?white:paper,Type.Heavy,max:r.width-(cost==0?16:44));
-                if (cost!=0) Text(cost<0 ? Join("+",Number(-cost)) : Number(cost),r.xMax-7,r.center.y,13,
+                if (hot) Paint(r,fieldHover);
+                if (col==1) Block(r.x-4,r.y+4,Hairline,r.height-8,fieldRule);
+                if (i>=2) Block(r.x+4,r.y,r.width-8,Hairline,Fade(fieldRule,.6f));
+                Text(card.name,r.x+6,r.center.y,compact?15:16,hot?white:paper,Type.Mono,max:r.width-(cost==0?12:40));
+                if (cost!=0) Text(cost<0 ? Join("+",Number(-cost)) : Number(cost),r.xMax-6,r.center.y,14,
                     cost<0?calm:cost>Game.Own.Supplies?accent:focusGold,Type.Mono,Align.Right);
                 i++;
             }

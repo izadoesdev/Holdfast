@@ -417,9 +417,10 @@ namespace Siltline
             if (Clinic!=null && (Clinic.Lost || Clinic.Host?.Collapsed==true)) Clinic=null;
         }
 
-        static readonly Color32 fieldTint=new(22,24,26,253);
-        static readonly Color32 fieldHover=new(52,55,56,255);
-        static readonly Color32 fieldRule=new(65,67,67,255);
+        static readonly Color32 fieldTint=new(17,29,31,254);
+        static readonly Color32 fieldHover=new(49,71,72,255);
+        static readonly Color32 fieldRule=new(63,82,81,255);
+        static readonly Color32 commandBand=new(29,47,49,255);
         float Hairline => 1/Scale;
 
         void TopPlate(Rect r,bool hot=false)
@@ -590,6 +591,13 @@ namespace Siltline
         {
             var panel=Drawer;
             float x=panel.x;
+            if (OpenPanel==Action.FieldOrders)
+            {
+                chart=FieldInset;
+                InsetControls();
+                FieldDrawer(Rect.MinMaxRect(InsetFrame.x,InsetFrame.yMax+6,InsetFrame.xMax,panel.yMax-8));
+                return;
+            }
             if (!PlanningWatch && OpenPanel is Action.Build or Action.Recruit or Action.Support)
             {
                 OrderDrawer(panel);
@@ -604,7 +612,6 @@ namespace Siltline
                 LayerPanel(body);
                 return;
             }
-            if (page==Action.FieldOrders) { FieldDrawer(body); return; }
             if (page==Action.ToggleRoster)
             {
                 DrawerHeading(new Rect(body.x,body.y,body.width,46),"Units");
@@ -818,7 +825,7 @@ namespace Siltline
             {
                 int rows=(count+Columns-1)/Columns;
                 float height=flight ? Mathf.Clamp(area.height*.25f,64,100) : 0;
-                pitch=Mathf.Min((area.height-(flight?height+4:0))/rows,flight?96:84);
+                pitch=Mathf.Min((area.height-(flight?height+4:0))/rows,104);
                 this.area=area;
                 this.count=count;
                 float end=area.y+rows*pitch;
@@ -993,7 +1000,7 @@ namespace Siltline
             Card(c,art,role==Role.Engineer?"Engineers":name,Number(price),staff,check.Missing,over,last!=null,index,blocked);
             // These two cards share the infantry silhouette.
             if (role is Role.Engineer or Role.Scout)
-                Icon(Insignia(role),c.x+5,c.y+5,18,blocked?quiet:focusGold);
+                Icon(Insignia(role),c.xMax-23,c.y+5,18,blocked?quiet:focusGold);
         }
 
         WrappedLine orderDescription;
@@ -1022,11 +1029,10 @@ namespace Siltline
             TopPlate(c,over);
             if (index%OrderGrid.Columns!=0) Block(c.x,c.y+6,Hairline,c.height-12,fieldRule);
             if (active || over) Block(c.x+5,c.y,c.width-10,2,amber);
-            // OrderHelp identifies the silhouette on hover. Keep labels for lessons and hints-off play.
+            // The unit and price must be identifiable before hovering, even with shared portraits.
             bool wide=c.width>200;
-            bool caption=!play.Prefs.Hints.Enabled || play.Training.Active;
             var art=wide ? new Rect(c.x+24,c.y+6,90,c.height-12) :
-                new Rect(c.x+7,c.y+4,c.width-14,c.height-(caption?42:26));
+                new Rect(c.x+12,c.y+5,c.width-24,c.height-44);
             float prior=opacity;
             if (blocked) opacity*=.62f;
             if (ring) RingPortrait(art.center,Mathf.Min(art.width,art.height*1.25f));
@@ -1040,15 +1046,10 @@ namespace Siltline
                 OrderPrice(left,c.center.y+10,cost,staff,missing,left+78);
                 return;
             }
-            if (caption) Text(name,c.center.x,c.yMax-29,15,over||active?focusGold:blocked?quiet:white,
-                Type.Mono,Align.Center,max:c.width-10);
-            float baseline=c.yMax-12;
-            if (Keys && index<9)
-            {
-                Code(Number(index+1),c.x+11,baseline,over||active?focusGold:quiet,13,Align.Center);
-                Block(c.x+20,baseline-6,Hairline,12,fieldRule);
-            }
-            OrderPrice(c.x+26,baseline,cost,staff,missing,c.xMax-7);
+            if (Keys && index<9) Code(Number(index+1),c.x+11,c.y+13,over||active?focusGold:ice,14,Align.Center);
+            Text(name,c.center.x,c.yMax-30,16,over||active?focusGold:blocked?quiet:white,
+                Type.Mono,Align.Center,max:c.width-8);
+            OrderPrice(c.x+10,c.yMax-12,cost,staff,missing,c.xMax-10);
         }
 
         Rect TeamArt(Role role)
@@ -1173,13 +1174,13 @@ namespace Siltline
             objectiveBounds=new Rect(ObjectiveCenter-ScoreWidth*.5f,0,ScoreWidth,objectiveHeight);
             quickRoster=default;
             if (play.Prefs.Roster.Enabled && count>0 && play.Mode==Tool.Select && play.House==null &&
-                !UnitDetails && OpenPanel is (Action.Ground or Action.Recruit or Action.Build or Action.Support) &&
+                !UnitDetails && OpenPanel is (Action.Ground or Action.Recruit or Action.Build or Action.Support or Action.FieldOrders) &&
                 !play.Training.Active && !play.Training.Finished)
             {
                 // Leave one report visible even when the roster overflows.
                 float bottom=card.width>0 ? card.y : h-48;
                 int available=Mathf.FloorToInt((bottom-BarHeight-10-52)/UnitHeight);
-                int lines=Mathf.Min(available,(count+UnitColumns-1)/UnitColumns);
+                int lines=Mathf.Min(Mathf.Min(available,2),(count+UnitColumns-1)/UnitColumns);
                 if (lines>0) quickRoster=new Rect(8,BarHeight+6,Mathf.Min(count,UnitColumns)*UnitWidth,lines*UnitHeight);
             }
             MeasureMessages();
@@ -1269,7 +1270,7 @@ namespace Siltline
                 if (i%UnitColumns==0)
                 {
                     float width=Mathf.Min(UnitColumns,rosterUnits.Count-i)*UnitWidth;
-                    Block(cell.x,cell.y,width,cell.height,ink);
+                    Block(cell.x,cell.y,width,cell.height,fieldTint);
                     Block(cell.x,cell.y,width,Hairline,fieldRule);
                 }
                 else Block(cell.x,cell.y+7,Hairline,cell.height-14,fieldRule);
@@ -1350,6 +1351,9 @@ namespace Siltline
         string ReportLabel(int at) => at<0 ? "NO REPORT" :
             ReportAge(at)==0 ? "REPORT <1s" : Phrase("REPORT {0}s AGO",ReportAge(at));
 
+        static bool OrderProblem(Group g) => !g.Pending && g.Ready && !g.Safe && g.Issued>0 && g.Feedback!=null &&
+            g.Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short or OrderReply.HeldUp;
+
         // The selected unit's task as the player reads it everywhere: an order
         // still on the radio, or one the unit could not carry out, needs attention.
         // The reply note is dropped rather than shrinking the line where it does not fit.
@@ -1367,8 +1371,8 @@ namespace Siltline
                 string line=Join(task,"  /  Awaiting reply");
                 return Length(line,size)<=width ? line : task;
             }
-            if (g.Ready && !g.Safe && g.Issued>0 && g.Feedback!=null && g.Reply is OrderReply.Refused or OrderReply.Unreachable or OrderReply.Short)
-                return g.Feedback;
+            if (OrderProblem(g))
+                return g.Reply==OrderReply.HeldUp && g.Trench.posted>0 ? Activity(g) : g.Feedback;
             waiting=false;
             return Activity(g);
         }
@@ -1380,7 +1384,7 @@ namespace Siltline
             string task=TaskLine(g,width,out bool waiting,size);
             bool passenger=g.Riding!=null || g.Boarding!=null;
             string alert=waiting || passenger || g.Wounded>0 ? null : StockAlert(g);
-            var tint=waiting || alert!=null ? focusGold : g.ActiveOrder || g.Wounded>0 || g.Damaged ? UnitTint(g) : quiet;
+            var tint=OrderProblem(g) ? accent : waiting || alert!=null ? focusGold : g.ActiveOrder || g.Wounded>0 || g.Damaged ? UnitTint(g) : quiet;
             Text(waiting || passenger ? task : alert??rounds??task,x,y,size,tint,align:align,max:width);
         }
 
@@ -1564,6 +1568,7 @@ namespace Siltline
                 height=18+(play.Selection.Count>6 ? 166 : singleSquad ? 160 : 138);
             }
             if (squadControls) height+=OrderHeight;
+            if (QuickOrders) height+=QuickHeight;
             if (ShowMembers) height+=MemberHeight;
             if (support) height+=SupportHeight;
             if (seats>0) height+=OrderHeight;
@@ -1604,6 +1609,11 @@ namespace Siltline
                 var row=new Rect(r.x,r.y,r.width,OrderHeight);
                 SquadOrders(row);
                 r.yMin+=OrderHeight;
+            }
+            if (QuickOrders)
+            {
+                SquadActions(new Rect(r.x,r.y,r.width,QuickHeight),g);
+                r.yMin+=QuickHeight;
             }
             if (ShortCard) { SelectionSummary(r,g); return; }
             Block(r.x,r.y,r.width,Hairline,fieldRule);
@@ -2401,6 +2411,12 @@ namespace Siltline
         string MessageTime(Group g)
         {
             if (!g.Pending && g.ReportedAt<0) return "Awaiting first report";
+            if (OrderProblem(g)) return g.Reply switch
+            {
+                OrderReply.HeldUp=>"Held up", OrderReply.Short=>"Stopped short",
+                OrderReply.Unreachable=>"Unreachable", _=>"Refused"
+            };
+            if (!g.Pending && g.Issued>0 && g.Reply==OrderReply.Acknowledged) return "Acknowledged";
             int ticks=g.Pending?Game.Ticks-g.OrderedAt:g.ReceivedAt-g.ReportedAt;
             int tenths=Mathf.Max(0,(ticks*10+Production.TicksPerSecond/2)/Production.TicksPerSecond);
             return Join(g.Pending?"Waiting ":"Delay ",Number(tenths/10),".",Phrase("{0}s",tenths%10));
@@ -2441,10 +2457,10 @@ namespace Siltline
                 else StationButton(care,"Build medbay   H",Action.Blueprint,(int)Works.Clinic,focusGold,
                     "No available medbay. Choose a site for construction.");
             }
-            if (play.CanFieldOrder)
+            if (play.CanFieldOrder && !QuickOrders)
             {
                 right-=106;
-                StationButton(new Rect(right,row.y+1,102,row.height-2),Game.Stealthy(g) ? "Stealth   K" : "Orders   K",Action.FieldOrders,0,focusGold,
+                StationButton(new Rect(right,row.y+1,102,row.height-2),"Orders   K",Action.FieldOrders,0,focusGold,
                     "Field orders for the selected unit   K");
             }
             var signal=new Rect(row.x,row.y,right-row.x,row.height);
@@ -2464,7 +2480,8 @@ namespace Siltline
             }
             NetworkLabel(g.Radio,row.x+10,row.center.y,radioBlue);
             bool showAge=signal.width>=330;
-            if (signal.width>145) Text(MessageTime(g),row.x+117,row.center.y,14,g.Pending?focusGold:paper,Type.Mono,max:signal.width-(showAge?209:124));
+            var reply=OrderProblem(g) ? accent : g.Pending ? focusGold : g.Reply==OrderReply.Acknowledged ? calm : paper;
+            if (signal.width>145) Text(MessageTime(g),row.x+117,row.center.y,14,reply,Type.Mono,max:signal.width-(showAge?209:124));
             if (showAge) Text(ReportLabel(g.ReportedAt),right-6,row.center.y,12,quiet,Type.Mono,Align.Right,max:84);
         }
 
@@ -2513,7 +2530,11 @@ namespace Siltline
                 if (!g.Stats.Human && g.Ready && g.Reports[0].Crew.Wounds!=0)
                     health=Join(health,"   Crew ",Pair(g.Stats.Personnel-g.Reports[0].Crew.Wounded,g.Stats.Personnel));
                 float healthWidth=Length(health,14,Type.Heavy);
-                Text(g.Call,r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-60-healthWidth);
+                float span=name.width-60-healthWidth;
+                Text(g.Call,r.x+48,r.y+15,19,white,Type.Heavy,max:span);
+                float callWidth=Length(g.Call,19,Type.Heavy)+10;
+                if (g.Stats.Human && RoleLabel(g) is string role && Length(role,14)<=span-callWidth)
+                    Text(role,r.x+48+callWidth,r.y+16,14,ice);
                 Text(health,name.xMax-4,r.y+15,14,g.Damaged || g.Wounded>0 || g.Dead>0?accent:quiet,Type.Heavy,Align.Right);
                 string rounds=!support && g.Wounded==0?AmmoReadout(g):null;
                 if (over && rounds!=null) hint=Join(help,"  /  ",g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g));

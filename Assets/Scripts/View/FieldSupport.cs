@@ -504,6 +504,14 @@ namespace Siltline
             var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
             if (Game.Own.MarkedFields.Count!=0) MineMarkers(map,bounds);
             var g=play.First;
+            if (g!=null && play.Mode==Tool.FieldPoint && play.FieldChoice==FieldOp.Smoke)
+            {
+                if (map==ExpandedMap)
+                    foreach (var carrier in Game.Sections(Game.Viewer)[g.Id].People)
+                        if (carrier.SmokeReady(Game.Ticks))
+                            SupportRing(bounds,map,carrier.Position,Skirmish.SmokeRange,ice,true);
+                return;
+            }
             if (g==null || !ShowSupport(g) || !play.PickingPoint && play.Mode is not (Tool.Select or Tool.ForceTarget)) return;
             var team=Game.Sections(Game.Viewer)[g.Id];
             bool mission=Profile.Indirect(g.Role);

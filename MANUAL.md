@@ -86,6 +86,9 @@ medical patch and Survey crews carry a controller.
 
 The upper-right strip shows the unit roster, build tools, recruiting, support,
 map and radio from left to right. Hover over an icon for its name and shortcut.
+The quick roster below the clock uses up to two rows. Click **+** and the
+remaining count to reach every unit. On small screens, open **F1**, go to
+Controls, then click a topic or use the up and down arrows.
 
 **Learn to play** starts Town Control on Easy. You have two six-person squads,
 a loaded supply truck and an excavator. The Rebels call their squads **Volunteers**.
@@ -362,15 +365,17 @@ try to get out under suppression.
 
 ## Field orders
 
-Select **one unit**, press **K** or click **Orders**, choose an action and
-left-click its target. The panel lists what that unit can do. Check the
+Select one squad to use **Smoke**, **Stealth** or **Fall back** on its card.
+Infantry and Gunners also have **Suppress area**. Press **K** or click
+**Orders** to see the unit’s other tools and their costs below the minimap.
+For orders that need a target, left-click the field or map. Check the
 pointer for range or a reason the order can't start. **Esc** or right-click
 cancels targeting. All four factions have access to these orders.
 
 ### Slip past a patrol or break contact
 
 Select one or more squads on foot and press **Shift+K** to toggle stealth.
-For one squad, **K** also gives you **Stealth** and **Fall back**.
+For one squad you can also click **Stealth** or **Leave stealth**.
 Give a normal move or building order. The squad slows down, keeps low and
 avoids unnecessary shots. Scouts and snipers are especially hard to spot
 from the side or near cover. A doorway can help hide the approach, but
@@ -524,8 +529,10 @@ Hold **V** to bypass snapping. **Backspace** removes the last corner.
 makes that shortcut a fire order. Choose **Adapt** to fit an eligible building
 with a medbay, depot, radio station or bunkhouse for one staff member and
 half the supply cost, rounded up. The same job repairs damage as long as
-the building is still standing. **Send inside** or right-click with infantry
-to occupy it. For an empty gun, request a team from its panel.
+the building is still standing. Choose **Hold building** or right-click with
+infantry to occupy it. If friendly squads have reported in, the panel shows
+open posts and how many of the selected soldiers would stay outside.
+An unreported building may still have defenders. For an empty gun, request a team from its panel.
 
 Trenches cost only digging time. Wire, sandbags and tank traps cost 2, 4
 and 6 supplies per metre respectively, with lengths rounded up. An MG nest
@@ -730,7 +737,9 @@ that faster service to earn back its supply price.
 
 The minimap stays under the navigation buttons while the field is open.
 **Units** and **Map** show the latest reports. A gold order is waiting
-for a reply. At wide zoom, nearby reports share a marker. Hover over it
+for a reply. **Fall back order sent** means the message is on its way.
+**Breaking contact** means the squad has reported movement. A refused or
+blocked order shows the reason on the squad card. At wide zoom, nearby reports share a marker. Hover over it
 to see how many are still in sight.
 
 Press **N** to visit the next urgent report. **Shift+N** returns to your
@@ -1358,7 +1367,7 @@ gain experience from useful contact reports and field work. Nearby
 squadmates can share the credit for a report. Look for rank chevrons
 on the unit and hover for details.
 
-Each new foot unit has one smoke grenade. Use **K → Smoke** to throw it
+Each new foot unit has one smoke grenade. Use **Smoke** on the squad card to throw it
 within 24 m of its carrier, or save it for an automatic withdrawal or rescue.
 A throw interrupted before release leaves the grenade with the soldier.
 Smoke drifts for 14 seconds and obscures both sides' view as it thickens.

@@ -125,6 +125,7 @@ namespace Siltline
             ReadNetwork();
         }
 
+        internal int UnitShortcuts => hits.Count(hit=>hit.action==Action.Group && quickRoster.Contains(hit.rect.center));
         internal int ChartQuads => vertexCount/4;
         internal string ChartHint => hint;
         internal Vector2 InsetSize => mapInset.size*Scale;
@@ -818,7 +819,22 @@ namespace Siltline
                 yield return PressKey(UnityEngine.InputSystem.Key.RightArrow);
                 Require(field.GuidePage==1 ? null : "Guide did not advance to controls");
                 Save(lens,target,"FieldGuideControls");
-                yield return CompactStation(lens,"FieldGuideControlsSmall",Action.GuidePage,2,585,338);
+                yield return CompactStation(lens,"FieldGuideControlsSmall",Action.GuidePage,2,585,338,GuideTopics());
+
+                IEnumerator GuideTopics()
+                {
+                    yield return Click(mouse,hud.ControlCenter(Action.GuideTopic,4));
+                    Require(hud.GuideTopic==4 ? null : "Compact guide missed the orders topic");
+                    Save(lens,lens.targetTexture,"FieldGuideOrdersSmall");
+                    yield return PressKey(Key.DownArrow);
+                    Require(hud.GuideTopic==5 ? null : "Down did not move to the next control topic");
+                    yield return Click(mouse,hud.ControlCenter(Action.GuideTopic,8));
+                    yield return PressKey(Key.DownArrow);
+                    Require(hud.GuideTopic==0 ? null : "Last control topic did not wrap");
+                    yield return PressKey(Key.UpArrow);
+                    Require(hud.GuideTopic==8 ? null : "First control topic did not wrap");
+                }
+
                 yield return Click(mouse,hud.ControlCenter(Action.GuidePage,2));
                 Canvas.ForceUpdateCanvases();
                 Require(field.GuidePage==2 && hud.HasPanelControl(Action.Training,0) ? null : "Missing training in guide");
@@ -904,6 +920,8 @@ namespace Siltline
                     yield return Click(mouse,hud.ControlCenter(Action.SettingsPage,page));
                     Require(prefs.Page==page && field.Menu==Panel.Options?null:"Cannot reach "+prefs.Pages[page].name);
                     Save(lens,target,"Settings"+prefs.Pages[page].name);
+                    if (prefs.Pages[page].name is "Graphics" or "Interface")
+                        yield return CompactStation(lens,"Settings"+prefs.Pages[page].name+"Small",Action.SettingsPage,page,585,338);
                     if (prefs.Rows.Contains(prefs.Modifier))
                     {
                         yield return Click(mouse,hud.ControlCenter(Action.Guide));
@@ -1009,6 +1027,7 @@ namespace Siltline
                         null : "Faction selection lost the solo opponent");
                 }
                 Save(lens,target,"ChinaSetup");
+                yield return CompactStation(lens,"ChinaSetupSmall",Action.ChooseFaction,(int)Faction.China,585,338);
                 yield return Click(mouse,hud.ControlCenter(Action.ChooseFaction,(int)Faction.Frontier));
                 field.Act(Action.Stock,field.Setup.Supplies);
                 Require(field.Setup.AlderFaction==Faction.Frontier ? null : "Stock change reset Frontier selection");
@@ -3745,6 +3764,20 @@ namespace Siltline
             for (int i=0;i<60;i++) yield return null;
             yield return Shot("HouseUpper",Window(Find(true)));
             yield return Shot("HouseGround",Window(Find(false)));
+            var overflow=squads.First(s=>s.Present>s.Held);
+            field.Act(Action.Group,overflow.Id);
+            Point(mouse,Window(Find(false)));
+            yield return null;
+            field.Act(Action.Structure,house.Id);
+            yield return null;
+            var room=field.Display.ReportedRoom(house);
+            int available=Mathf.Max(0,house.Capacity-squads.Where(g=>g.Garrison==house.Id).Sum(g=>g.Held));
+            Require(room.HasValue && room.Value.free==available &&
+                room.Value.outside==Mathf.Max(0,overflow.Present-overflow.Held-available) ?
+                null : "Entry forecast disagreed with the garrison reports");
+            Save(lens,target,"HouseCapacity");
+            field.Act(Action.DismissHouse);
+            field.Act(Action.Group,squads[0].Id);
             // Close up, the camera looks at the upper floor, then the ground floor.
             var up=field.Rig.North*6.5f;
             field.Rig.Inspect(house.Center+up,true);
@@ -6156,19 +6189,40 @@ namespace Siltline
             yield return null;
             yield return null;
             var carrier=team.People.Single(p=>p.Kit.Carried==Special.Smoke);
+            var map=hud.ControlCenter(Action.Map);
+            var portrait=hud.ControlCenter(Action.Person,0);
+            var smoke=hud.ControlCenter(Action.FieldPick,(int)FieldOp.Smoke);
+            var fallback=hud.ControlCenter(Action.Withdraw);
+            Require(hud.Hit(fallback,out _).action==Action.Withdraw && hud.Hit(smoke,out _)==(Action.FieldPick,(int)FieldOp.Smoke)
+                && hud.HasPanelControl(Action.Stealth,0) && hud.HasPanelControl(Action.FieldPick,(int)FieldOp.SuppressArea) ?
+                null : "Selected infantry lost its immediate orders");
+            Save(lens,target,"SquadActions");
             yield return Click(mouse,hud.ControlCenter(Action.FieldOrders));
+            Require(hud.ControlCenter(Action.Map)==map && hud.OverChart(map) && hud.ControlCenter(Action.Person,0)==portrait &&
+                hud.Hit(portrait,out _)==(Action.Person,0) && hud.ControlCenter(Action.Withdraw)==fallback ?
+                null : "Opening orders displaced the map, the portraits or Fall back");
             Require(hud.OpenPanel==Action.FieldOrders && hud.HasPanelControl(Action.FieldPick,(int)FieldOp.Smoke) ?
                 null : "Selected infantry could not open field orders");
             Save(lens,target,"FieldOrders");
+            yield return CompactStation(lens,"FieldOrdersSmall",Action.FieldPick,(int)FieldOp.Trigger,1024,590);
             yield return Click(mouse,hud.ControlCenter(Action.Stealth));
             Require(team.Stealth && field.First==group ? null : "Stealth lost the selection or failed to engage");
             yield return PressKey(Key.K);
             Save(lens,target,"StealthOrders");
             yield return PressKey(Key.LeftShift,Key.K);
             Require(!team.Stealth && field.Mode==Tool.Select ? null : "Stealth shortcut did not restore normal orders");
-            yield return PressKey(Key.K);
-            yield return Click(mouse,hud.ControlCenter(Action.FieldPick,(int)FieldOp.Smoke));
-            Require(field.Mode==Tool.FieldPoint ? null : "Smoke did not start a ground pick");
+            yield return Click(mouse,smoke);
+            Require(field.Mode==Tool.FieldPoint && field.FieldChoice==FieldOp.Smoke ? null : "Smoke did not start a ground pick");
+            yield return Click(mouse,hud.ControlCenter(Action.FieldPick,(int)FieldOp.SuppressArea));
+            Require(field.Mode==Tool.FieldPoint && field.FieldChoice==FieldOp.SuppressArea ? null : "Failed to change point orders");
+            yield return Click(mouse,smoke);
+            var far=map+Vector2.right*(hud.ToMap(map).x>team.Position.x ? 60 : -60);
+            Require(hud.OverChart(far) && Vector2.Distance(hud.ToMap(far),team.Position)>60 ? null : "Expected distant map target");
+            yield return Click(mouse,far);
+            Require(field.Mode==Tool.FieldPoint && field.Message==game.SmokeOrder(group,hud.ToMap(far),false) &&
+                field.Message!=null && !carrier.Kit.Spent && game.SmokeThrows.Count==0 ?
+                null : "Out-of-range smoke accepted or prevented retargeting");
+            Save(lens,target,"SmokeRejected");
             yield return PressKey(Key.Escape);
             Require(field.Mode==Tool.Select && field.First==group && !carrier.Kit.Spent && game.SmokeThrows.Count==0 ?
                 null : "Cancelling smoke lost the squad or spent its grenade");
@@ -6188,7 +6242,6 @@ namespace Siltline
             yield return null;
             Save(lens,target,"FieldDefence");
 
-            yield return PressKey(Key.K);
             yield return Click(mouse,hud.ControlCenter(Action.FieldPick,(int)FieldOp.Smoke));
             int release=game.Ticks;
             yield return Click(mouse,Pixel(screen));
@@ -6210,7 +6263,14 @@ namespace Siltline
                 null : $"No smoke over the ordered ground at {screen}");
             Save(lens,target,"InfantrySmoke");
             yield return PressKey(Key.LeftShift,Key.X);
-            Require(group.Purpose==MovePurpose.Withdraw ? null : $"Fall back missed the squad / {field.Message}");
+            Require(group.Purpose==MovePurpose.Withdraw && field.Message==FieldGame.WithdrawalSent ?
+                null : $"Fall back missed the squad or claimed an early reply / {field.Message}");
+            if (group.Pending)
+            {
+                Require(hud.TaskLine(group,500,out bool waiting)!="Breaking contact" && waiting ?
+                    null : "A pending withdrawal was presented as a sprint");
+                Save(lens,target,"WithdrawalSent");
+            }
             for (int i=0;i<360 && !team.Leader.Running;i++)
             {
                 yield return null;
@@ -10307,7 +10367,7 @@ namespace Siltline
             Require(hud.HasPanelControl(control,id) ? null : "Survey control did not recover after redraw");
         }
 
-        static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390)
+        static IEnumerator CompactStation(Camera lens,string name,Action action,int id,int width=844,int height=390,IEnumerator exercise=null)
         {
             var original=lens.targetTexture;
             var compact=CaptureBuffer(width,height);
@@ -10318,6 +10378,7 @@ namespace Siltline
             var point=panel.ControlCenter(action,id);
             Require(panel.Hit(point,out _)==(action,id)?null:"Compact control unavailable / "+name);
             Save(lens,compact,name);
+            if (exercise!=null) yield return exercise;
             CaptureTarget(lens,original);
             compact.Release();
             Destroy(compact);
@@ -10491,6 +10552,8 @@ namespace Siltline
                 CheckButton(Action.Posture,-1);
                 CheckButton(Action.Group,0);
                 CheckButton(Action.Group,6);
+                Require(hud.UnitShortcuts==11 ?
+                    null : "Compact roster did not reserve its last cell for overflow");
                 Require(hud.Inset==0 && !hud.HasPanelControl(Action.RosterPage,1) && hud.HasPanelControl(Action.Map,0)
                     ? null : "Quick roster covered the field or opened the full roster");
                 Save(lens,small,"CompactField");

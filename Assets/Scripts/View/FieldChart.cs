@@ -1502,7 +1502,11 @@ namespace Siltline
                     var p=track.Label;
                     if(!track.LabelVisible || !OnField(p)) continue;
                     var color=selected && !g.Pending && g.Wounded==0?white:UnitTint(g);
-                    string detail=g.Pending || g.Wounded>0 || g.ActiveOrder && play.Hovered==g ? Activity(g):null;
+                    bool inspect=selected || play.Hovered==g;
+                    bool problem=inspect && OrderProblem(g);
+                    if (problem) color=accent;
+                    string detail=g.Pending || problem || g.Wounded>0 || g.ActiveOrder && inspect ?
+                        TaskLine(g,150,out _) : null;
                     if (FieldLayer==MapLayer.Supply && g.Reports is { Length:>0 } && StockLimit(g)>0)
                     {
                         color=StoreTint(g);
@@ -1838,10 +1842,35 @@ namespace Siltline
             if (b.Damaged) Block(r.x+2,r.yMax-1,(r.width-2)*b.Integrity,1,accent);
         }
 
+        // Only count places reported by our own squads. An unseen building can be occupied.
+        internal (int free,int outside)? ReportedRoom(Structure b)
+        {
+            var known=Known(b);
+            if (known.entry.Active || known.side<=0) return null;
+            int incoming=0;
+            foreach (var g in play.Selection)
+                if (g.Stats.Human && Game.CanOrder(g))
+                    incoming+=Mathf.Max(0,g.Present-(g.Garrison==b.Id ? g.Held : 0));
+            int free=Mathf.Max(0,b.Capacity-known.held);
+            return (free,Mathf.Max(0,incoming-free));
+        }
+
+        string EntryPreview(Structure b)
+        {
+            if (ReportedRoom(b) is not { } room)
+            {
+                var known=Known(b);
+                if (known.entry.Active) return EntryLine(known.entry);
+                return known.side<0 ? "Enemy reported · entry may be contested" : "Occupancy unknown · approach the door";
+            }
+            string places=room.free switch { 0=>"Full", 1=>"1 open post", _=>Phrase("{0} open posts",room.free) };
+            return room.outside>0 ? Join(places,Phrase(" · {0} take cover outside",room.outside)) : places;
+        }
+
         string StructureHint(Structure b)
         {
             string act=play.First==null ? "Click for building orders" :
-                play.HasInfantry ? "Right-click to enter / Click for orders" : "Right-click to move to door / Click for orders";
+                play.HasInfantry ? Join(EntryPreview(b)," / Right-click to hold / Click for orders") : "Right-click to move to door / Click for orders";
             if (play.HoveredWork?.Building==b)
                 act=Join(WorkLabel(play.HoveredWork)," / Del cancels");
             else if (b.Fortification<Structure.Fortified || b.Damaged)
@@ -1905,7 +1934,7 @@ namespace Siltline
         void HouseOrders(Structure b,Assignment job,bool convert)
         {
             var box=houseBox;
-            PanelPlate(box,glass);
+            PanelPlate(box,fieldTint);
             float x=box.x+12,y=box.y;
             Text(b.Name,x,y+19,18,white,Type.Heavy,max:226);
             ToolIcon(new Rect(box.xMax-36,y+5,28,26),15,Action.DismissHouse,"Close   Esc");
@@ -1916,12 +1945,15 @@ namespace Siltline
             {
                 var rect=new Rect(x,top,266,47);
                 bool hot=Hitbox(rect,enabled?action:Action.Block,id:id);
-                Paint(rect,hot && enabled?raised:slate);
-                Text(title,x+10,top+14,16,enabled?paper:quiet,Type.Heavy,max:246);
-                Text(note,x+10,top+33,13,enabled?ice:quiet,max:246);
+                bool entry=action==Action.Reinforce && enabled;
+                if (hot && enabled || entry) Paint(rect,hot ? fieldHover : commandBand);
+                if (entry) Block(rect.x,rect.y,3,rect.height,calm);
+                else Block(rect.x,rect.y,rect.width,Hairline,fieldRule);
+                Text(title,x+10,top+14,16,entry?calm:enabled?paper:quiet,Type.Mono,max:246);
+                Text(note,x+10,top+33,14,enabled?ice:quiet,max:246);
             }
             bool infantry=play.HasInfantry;
-            Row(y+54,"Send inside",infantry?"Send selected infantry inside":"Select infantry first",Action.Reinforce,infantry);
+            Row(y+54,"Hold building",infantry?EntryPreview(b):"Select infantry first",Action.Reinforce,infantry);
             if (job!=null)
             {
                 Row(y+107,job.Label,Join(WorkLabel(job),"  /  Manage"),Action.WorkSite,true,job.Ticket);
@@ -1958,8 +1990,9 @@ namespace Siltline
                 var r=new Rect(x,y+164+i*pitch,266,pitch-3);
                 string problem=Game.AdaptError(b,type);
                 bool hot=Hitbox(r,problem==null?Action.Adapt:Action.Block,problem??plan.Description,(int)type);
-                Paint(r,hot?raised:slate);
-                Text(Join("Adapt · ",plan.Service),x+9,r.y+13,15,paper,Type.Heavy,max:143);
+                if (hot) Paint(r,fieldHover);
+                Block(r.x,r.y,r.width,Hairline,fieldRule);
+                Text(Join("Adapt · ",plan.Service),x+9,r.y+13,15,paper,Type.Mono,max:143);
                 Text(Phrase("{0} supplies + 1",plan.ConversionCost),r.xMax-25,r.y+13,13,problem==null?amber:accent,align:Align.Right);
                 Icon(12,r.xMax-22,r.y+5,15,ice);
                 string use=type switch

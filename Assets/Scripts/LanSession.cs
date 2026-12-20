@@ -1380,7 +1380,7 @@ namespace Siltline
                     if (seat==LocalSeat && Active)
                     {
                         Resolve(awaitingTick.Dequeue(),result.Error==null ? LanOrderState.Applied : LanOrderState.Failed,
-                            result.Error ?? "Order confirmed"+result.Detail);
+                            result.Error ?? (order.Kind==Request.Withdraw ? FieldGame.WithdrawalSent : "Order confirmed"+result.Detail));
                     }
                     return;
                 case Packet.Clock:

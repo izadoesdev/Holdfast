@@ -4,12 +4,16 @@ namespace Siltline
 {
     public sealed partial class FieldHud
     {
+        bool CompactMenu => Scale<.9f;
+        float MenuTextSize => CompactMenu?25:20;
+
         void Button(Rect box,string text,Action action,bool emphasis = false,int id = 0)
         {
             bool hot=Hitbox(box,action,id:id);
             if (emphasis) ActionBand(box,hot);
             else ControlFace(box,hot);
-            Text(text,box.center.x-(emphasis?9:0),box.center.y,20,emphasis?ink:paper,Type.Heavy,Align.Center,
+            float size=play.Menu is Panel.Setup or Panel.Guide or Panel.Options ? MenuTextSize : 20;
+            Text(text,box.center.x-(emphasis?9:0),box.center.y,size,emphasis?ink:paper,Type.Heavy,Align.Center,
                 max:box.width-(emphasis?50:13));
         }
 
@@ -59,12 +63,12 @@ namespace Siltline
                 Button(new Rect(w/2+10,h/2+33,170,44),leave?"Leave battle":"Restart",leave?Action.Main:Action.Confirm,true);
                 return;
             }
-            const float width=1056;
-            var r=new Rect((w-width)/2,(h-572)/2,width,572);
-            PanelPlate(new Rect(r.x-30,r.y-26,r.width+60,r.height+52),ink);
             bool settings=play.Menu==Panel.Options;
+            float width=CompactMenu?1104:1056, height=CompactMenu?610:572;
+            var r=new Rect((w-width)/2,(h-height)/2,width,height);
+            PanelPlate(Grow(r,CompactMenu?18:26),ink);
             string help=play.ControlSettings?"Shortcuts   F1":"Field guide   F1";
-            Button(new Rect(r.xMax-166,r.y,166,46),settings?help:"Back    [Esc]",settings?Action.Guide:Action.Back,!settings);
+            Button(new Rect(r.xMax-166,r.y,166,46),settings?help:"Back    [Esc]",settings?Action.Guide:Action.Back);
             Block(r.x,r.y+61,r.width,1,steel);
             if (settings) Settings(r);
             else Guide(r);
@@ -143,17 +147,21 @@ namespace Siltline
                     Dot(center,36+pulse*46,Fade(white,.9f*(1-pulse)),true);
                     Dot(center,34,white,true);
                 }
-                Dot(center,22,color);
-                if (multi) Text(armyInitials[i]??=MatchRules.TeamName(side).Substring(0,1),center.x,center.y,16,ink,Type.Heavy,Align.Center);
-                else Icon(10,center.x-7,center.y-7,14,ink);
+                Dot(center,setup?28:22,color);
+                if (multi) Text(armyInitials[i]??=MatchRules.TeamName(side).Substring(0,1),center.x,center.y,setup?21:16,ink,Type.Heavy,Align.Center);
+                else
+                {
+                    float radius=setup?9:7;
+                    Icon(10,center.x-radius,center.y-radius,2*radius,ink);
+                }
                 if (setup || play.Menu==Panel.Guide)
                 {
                     var faction=rules.FactionFor(side);
-                    float left=box.x+(multi?(i%2)*box.width*.5f:setup?6+i*215:i*207);
-                    float top=box.yMax+(multi?5+21*(i/2):setup?13:10);
-                    ArmyFlag(faction,left,top+9,20);
+                    float left=box.x+(i%2)*box.width*.5f;
+                    float top=box.yMax+(setup?21:multi?14:19)+(i/2)*(setup?29:21);
+                    ArmyFlag(faction,left,top,setup?26:20);
                     Text(multi?ArmyLabel(rules,side):Join("FOB ",ArmyLabel(rules,side)),
-                        left+(setup?26:24),top+9,setup?18:17,paper,Type.Heavy,max:setup?176:169);
+                        left+(setup?34:24),top,setup?MenuTextSize-1:17,paper,Type.Heavy,max:box.width*.5f-(setup?38:28));
                 }
             }
             var district=Town.District(layout);
@@ -167,8 +175,9 @@ namespace Siltline
                     var from=Pin(district[i+rules.FirstTown].point);
                     var direction=(goal-from).normalized;
                     var end=goal-direction*16;
-                    Trace(from,end,Fade(amber,.75f),2);
-                    ArrowHead(end,direction,amber,7);
+                    var route=setup?ice:amber;
+                    Trace(from,end,Fade(route,.75f),2);
+                    ArrowHead(end,direction,route,7);
                 }
             }
             for (int i=0;i<count;++i)
@@ -179,8 +188,16 @@ namespace Siltline
                 if (goal) Dot(center,30,white,true);
                 Dot(center,16,ink);
                 int owner=PreviewingBattle ? 0 : Game.Towns[i].Owner;
-                Dot(center,10,setup || goal ? amber : OwnerTint(owner),ring:!setup && owner==0);
-                if (setup || rules.Deadline>0) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
+                Dot(center,10,setup ? ice : goal ? amber : OwnerTint(owner),ring:!setup && owner==0);
+                if (setup)
+                {
+                    int size=CompactMenu?22:17;
+                    var bounds=box;
+                    // The first town's caption shares a row with Alder on both surveys.
+                    if (i+rules.FirstTown==0) bounds.xMin=Pin(layout.home).x+16;
+                    Tag(place.name,center+Vector2.up*(size+(goal?15:9)),paper,size,bounds:bounds);
+                }
+                else if (rules.Deadline>0) Tag(place.name,center+Vector2.up*19,paper,14,bounds:box);
             }
         }
 
@@ -1008,31 +1025,21 @@ namespace Siltline
             Paint(flag,white,src);
         }
 
-        void FactionChoice(Rect box,Faction faction)
+        bool FactionChoice(Rect box,Faction faction)
         {
             bool selected=play.Setup.AlderFaction==faction;
-            bool hot=Hitbox(box,Action.ChooseFaction,id:(int)faction);
-            ControlFace(box,hot,selected);
-            var title=selected?ground:white;
-            var copy=selected?ground:paper;
-            ArmyFlag(faction,box.x+10,box.y+20,30);
-            Text(MatchRules.FactionName(faction),box.x+47,box.y+20,19,title,Type.Heavy,max:box.width-67);
+            bool hot=ChoiceFace(box,Action.ChooseFaction,(int)faction,selected);
+            float cy=box.center.y;
+            ArmyFlag(faction,box.x+10,cy,30);
+            Text(MatchRules.FactionName(faction),box.x+47,cy,CompactMenu?25:21,selected?calm:paper,
+                selected?Type.Heavy:Type.Book,max:box.width-69);
             if (selected)
             {
-                var p=new Vector2(box.xMax-16,box.y+20);
-                Stroke(p+new Vector2(-7,0),p+new Vector2(-2,5),3,ground);
-                Stroke(p+new Vector2(-3,5),p+new Vector2(7,-6),3,ground);
+                var p=new Vector2(box.xMax-13,cy);
+                Stroke(p+new Vector2(-7,0),p+new Vector2(-2,5),3,calm);
+                Stroke(p+new Vector2(-3,5),p+new Vector2(7,-6),3,calm);
             }
-            var (first,second,third)=faction switch
-            {
-                Faction.Union => ("Faster building","near supplies.","Larger depots."),
-                Faction.Frontier => ("Parked trucks","give first aid","and radio links."),
-                Faction.China => ("Field mortars","and howitzers","on vehicles."),
-                _ => ("Volunteers and","a command bus","for three squads.")
-            };
-            Text(first,box.x+10,box.y+44,15,copy,max:box.width-20);
-            Text(second,box.x+10,box.y+63,15,copy,max:box.width-20);
-            Text(third,box.x+10,box.y+82,15,copy,max:box.width-20);
+            return hot;
         }
 
         static readonly string[] difficulties=System.Enum.GetNames(typeof(Difficulty));
@@ -1045,103 +1052,129 @@ namespace Siltline
 
         void BattleSetup()
         {
-            float x=w*.5f-517,y=h*.5f-300;
+            const float span=588, mapWidth=468, gap=48;
+            float x=w*.5f-(span+gap+mapWidth)/2,y=h*.5f-306;
             var rules=play.Setup;
             var layout=play.SelectedLayout;
             bool multi=rules.TeamCount>2;
-            PanelPlate(new Rect(x-28,y-16,1090,632),ink);
-            Block(x+575,y+20,1,560,steel);
-            HoldfastMark(x,y+27,46);
-            Text(play.Lan.Lobby?"Game settings":play.Lan.Hosting?"Host game":"New battle",x+58,y+27,42,white,Type.Heavy);
-            Code(Season,x+545,y+29,amber,15,Align.Right);
-            Block(x,y+59,546,1,steel);
-            Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+80,19,paper,Type.Heavy);
+            float label=MenuTextSize, body=CompactMenu?23:18;
+            PanelPlate(Grow(new Rect(x,y,span+gap+mapWidth,612),18),ink);
+            Block(x+span+gap/2,y,1,612,steel);
+            HoldfastMark(x,y+26,44);
+            Text(play.Lan.Lobby?"Game settings":play.Lan.Hosting?"Host game":"New battle",x+56,y+26,40,white,Type.Heavy);
+            Text(play.Lan.Hosting?"Faction at FOB Alder":"Your faction",x,y+79,label,ice,Type.Heavy);
             if (play.Lan.Hosting)
-                Text(BriefingSide==1 ? "Choose teams and other factions in the lobby." : YourArmy(rules),
-                    x+546,y+80,17,quiet,align:Align.Right,max:345);
+                Text(BriefingSide==1 ? "Set teams and factions in the lobby." : YourArmy(rules),
+                    x+span,y+79,body,quiet,align:Align.Right,max:span-244);
+            var previewFaction=rules.AlderFaction;
+            float factionPitch=(span+6)/MatchRules.FactionCount;
             for (int i=0;i<MatchRules.FactionCount;i++)
-                FactionChoice(new Rect(x+i*138,y+98,132,96),(Faction)i);
-            Text("Game mode",x,y+217,19,paper,Type.Heavy);
-            var map=new Rect(w-x-424,y+54,424,339);
-            Block(map.x,y+53,map.width,1,steel);
-            var preview=multi ? new Rect(map.x+15,map.y,394,315) : map;
+                if (FactionChoice(new Rect(x+i*factionPitch,y+98,factionPitch-6,50),(Faction)i)) previewFaction=(Faction)i;
+            string benefit=previewFaction switch
+            {
+                Faction.Union => "Faster building near supplies. Converted depots add a slot.",
+                Faction.Frontier => "Park loaded trucks off road for first aid and radio links.",
+                Faction.China => "Mobile mortars and howitzers support advancing squads.",
+                _ => "Volunteers and a command bus that carries three squads."
+            };
+            Text(benefit,x,y+169,body,paper,max:span);
+            Text("Game mode",x,y+209,label,ice,Type.Heavy);
+            var map=new Rect(x+span+gap,y+64,mapWidth,mapWidth*.8f);
+            var preview=multi ? new Rect(map.x+16,map.y,map.width-32,(map.width-32)*.8f) : map;
             DistrictChart(preview,layout,rules);
             Border(preview,steel);
-            Option(new Rect(map.x,y+4,209,42),Vale.Title(District.RedSalt),Action.District,layout.Id==District.RedSalt,(int)District.RedSalt);
-            Option(new Rect(map.x+215,y+4,209,42),Vale.Title(District.Foundry),Action.District,layout.Id==District.Foundry,(int)District.Foundry);
-            Block(map.x,y+447,map.width,1,steel);
-            Text("First orders",map.x,y+474,21,white,Type.Heavy);
-            Text(FirstOrder(rules,layout),map.x,y+505,18,paper,max:map.width);
-            Text(ModeTip(rules),map.x,y+532,18,paper,max:map.width);
+            float mapTab=(map.width-6)/2;
+            Option(new Rect(map.x,y,mapTab,52),Vale.Title(District.RedSalt),Action.District,layout.Id==District.RedSalt,(int)District.RedSalt);
+            Option(new Rect(map.xMax-mapTab,y,mapTab,52),Vale.Title(District.Foundry),Action.District,layout.Id==District.Foundry,(int)District.Foundry);
+            Block(map.x,y+484,map.width,1,steel);
+            Text("First orders",map.x,y+510,label,ice,Type.Heavy);
+            Text(FirstOrder(rules,layout),map.x,y+540,body,paper,max:map.width);
+            Text(ModeTip(rules),map.x,y+568,body,paper,max:map.width);
             Text(layout.Id==District.Foundry ? "Apartment courts, parkland and freight yards" :
-                "Desert ridges, open roads and market streets",map.x,y+567,17,quiet,max:map.width);
+                "Desert ridges, open roads and market streets",map.x,y+600,body,quiet,max:map.width);
+            float modePitch=(span+6)/setupModes.Length;
             for (int i=0;i<setupModes.Length;i++)
             {
                 var mode=setupModes[i];
                 if (!MatchRules.Supports(mode,rules.TeamCount)) continue;
-                Option(new Rect(x+137*i,y+235,133,44),setupTitles[i],Action.ChangeMode,rules.Mode==mode,(int)mode);
+                Option(new Rect(x+modePitch*i,y+228,modePitch-6,48),setupTitles[i],Action.ChangeMode,rules.Mode==mode,(int)mode);
             }
-            if (multi) Text("Timed modes need two armies.",x+290,y+257,18,quiet,max:256);
-            Text(Objective(rules,layout),x,y+302,21,white,Type.Heavy,max:546);
-            Text(ObjectiveDetail(rules,layout),x,y+328,18,quiet,max:546);
-            Block(x,y+350,546,1,steel);
+            if (multi) Text("Timed modes need two armies.",x+2*modePitch+8,y+252,body,quiet,max:span-2*modePitch-8);
+            Text(Objective(rules,layout),x,y+298,label,white,Type.Heavy,max:span);
+            Text(ObjectiveDetail(rules,layout),x,y+326,body,paper,max:span);
+            Block(x,y+349,span,1,steel);
             if (rules.Deadline>0)
-                Choices(x,y+361,"Minutes",Action.Duration,rules.Minutes,durationOptions);
+                Choices(y+361,"Minutes",Action.Duration,rules.Minutes,durationOptions);
             else if (rules.Towns)
-                Choices(x,y+361,"Point goal",Action.TownGoal,rules.TownTarget,goalOptions);
+                Choices(y+361,"Point goal",Action.TownGoal,rules.TownTarget,goalOptions);
             else
             {
-                Text("Time limit",x,y+382,20,paper,Type.Heavy);
-                Text("Unlimited",x+546,y+382,20,quiet,align:Align.Right);
+                Text("Time limit",x,y+383,label,paper);
+                Text("Unlimited",x+span,y+383,label,quiet,align:Align.Right);
             }
-            Choices(x,y+412,"Supplies per side",Action.Stock,rules.Supplies,stockOptions);
-            Text("Difficulty",x,y+484,20,paper,Type.Heavy);
-            for (int i=0;i<difficulties.Length;i++)
-                Option(new Rect(x+186+i*121,y+463,116,42),difficulties[i],Action.Rival,(int)rules.Rival==i,i);
+            Choices(y+414,"Supplies per side",Action.Stock,rules.Supplies,stockOptions);
+            Choices(y+467,"Difficulty",Action.Rival,(int)rules.Rival);
             Text(play.Lan.Hosting ? "Difficulty applies to all AI armies, including after a disconnect." :
                 (rivalHelp[(int)rules.Rival]??=$"Rival reviews plans every {rules.ReviewInterval/20f:0.#}s and responds after {rules.StaffDelay/20}s."),
-                x,y+524,17,quiet,max:546);
-            Button(new Rect(x,y+544,144,54),"Back   [Esc]",Action.Back);
-            Button(new Rect(x+165,y+544,381,54),play.Lan.Lobby?"Apply settings    [Enter]":
+                x,y+532,body,quiet,max:span);
+            Button(new Rect(x,y+556,162,56),"Back   [Esc]",Action.Back);
+            Button(new Rect(x+174,y+556,span-174,56),play.Lan.Lobby?"Apply settings    [Enter]":
                 play.Lan.Hosting?"Host game    [Enter]":"Deploy    [Enter]",Action.Deploy,true);
+
+            void Choices(float top,string title,Action action,int value,int[] options=null)
+            {
+                Text(title,x,top+22,label,paper);
+                int count=options?.Length ?? difficulties.Length;
+                const float indent=192;
+                float pitch=(span-indent+6)/count;
+                for (int i=0;i<count;i++)
+                {
+                    int id=options==null?i:options[i];
+                    Option(new Rect(x+indent+i*pitch,top,pitch-6,44),options==null?difficulties[i]:Number(id),action,value==id,id);
+                }
+            }
+        }
+
+        bool ChoiceFace(Rect box,Action action,int id,bool selected)
+        {
+            bool hot=Hitbox(box,action,id:id);
+            Paint(box,hot?raised:selected?Fade(calm,.14f):slate);
+            if (selected) Block(box.x,box.yMax-4,box.width,4,calm);
+            return hot;
         }
 
         void Option(Rect box,string text,Action action,bool selected,int id)
         {
-            bool hot=Hitbox(box,action,id:id);
-            ControlFace(box,hot,selected);
-            Text(text,box.center.x,box.center.y,20,selected?ground:hot?white:paper,Type.Heavy,Align.Center,max:box.width-10);
+            bool hot=ChoiceFace(box,action,id,selected);
+            Text(text,box.center.x,box.center.y,MenuTextSize,hot?white:selected?calm:paper,
+                selected?Type.Heavy:Type.Book,Align.Center,max:box.width-8);
         }
 
-        void Choices(float x,float y,string label,Action action,int value,int[] options)
+        void MenuTopic(Rect item,string text,Action action,int id,bool active)
         {
-            const float span=546;
-            Text(label,x,y+21,20,paper,Type.Heavy);
-            float indent=span*.34f,width=(span-indent+5)/options.Length;
-            for (int i=0;i<options.Length;i++)
-                Option(new Rect(x+indent+i*width,y,width-5,44),Number(options[i]),action,value==options[i],options[i]);
+            bool hot=ChoiceFace(item,action,id,active);
+            Text(text,item.x+14,item.center.y,MenuTextSize,hot?white:active?calm:paper,
+                active?Type.Heavy:Type.Book,max:item.width-28);
         }
 
         void Settings(Rect r)
         {
             var prefs=play.Prefs;
             float y=r.y;
-            const float rail=190, label=232, rowsHeight=384, gap=4;
+            const float label=232, gap=4;
+            float rail=CompactMenu?228:190,rowsHeight=r.height-188,body=CompactMenu?23:18;
             float x=r.x+rail+34, controls=x+label, span=r.xMax-controls;
             float top=y+70,railPitch=rowsHeight/prefs.Pages.Length;
             string category=prefs.Pages[prefs.Page].name;
             HoldfastMark(r.x,y+23,40);
             Text("Settings",r.x+50,y+23,40,white,Type.Heavy,max:rail-50);
             Text(category,x,y+23,30,white,Type.Heavy);
-            Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax-rail,y+25,quiet,14,Align.Right);
+            Code(prefs.Page==0?$"{Screen.width} x {Screen.height}   /   {Screen.currentResolution.refreshRateRatio.value:0.##} Hz":"SAVED AUTOMATICALLY",r.xMax-190,y+25,quiet,CompactMenu?20:14,Align.Right);
             Block(x-17,top,1,rowsHeight-gap,steel);
             for (int i=0;i<prefs.Pages.Length;i++)
             {
                 var item=new Rect(r.x,top+i*railPitch,rail,railPitch-gap);
-                bool active=prefs.Page==i;
-                bool hot=Hitbox(item,Action.SettingsPage,id:i);
-                ControlFace(item,hot,active);
-                Text(prefs.Pages[i].name,item.x+16,item.center.y,21,active?ground:hot?white:paper,Type.Heavy,max:rail-28);
+                MenuTopic(item,prefs.Pages[i].name,Action.SettingsPage,i,prefs.Page==i);
             }
 
             bool graphics=prefs.Rows==prefs.Graphics;
@@ -1153,7 +1186,7 @@ namespace Siltline
             if (graphics)
             {
                 int active=prefs.CurrentPreset;
-                Text(active<0?"Preset   /   Custom":"Preset",x,top+height/2,21,amber,Type.Heavy);
+                Text(active<0?"Preset   /   Custom":"Preset",x,top+height/2,MenuTextSize,ice,Type.Heavy,max:label-12);
                 float slot=(span+6)/Preferences.PresetNames.Length;
                 for (int i=0;i<Preferences.PresetNames.Length;i++)
                     Option(new Rect(controls+i*slot,top,slot-6,height),Preferences.PresetNames[i],Action.Preset,active==i,i);
@@ -1166,19 +1199,19 @@ namespace Siltline
                 bool over=new Rect(x,at,r.xMax-x,pitch).Contains(mouse);
                 bool savedFog=item==prefs.FogOfWar && Game.Rules.Versus;
                 if (over) help=savedFog ? "Fog stays on in versus. This setting applies to solo and co-op games." : item.Help;
-                Text(savedFog ? "Solo and co-op fog" : item.Name,x,cy,21,over?amber:paper,Type.Heavy,max:label-12);
+                Text(savedFog ? "Solo and co-op fog" : item.Name,x,cy,MenuTextSize,over?calm:paper,max:label-12);
                 if (prefs.MixerSlider(item))
                 {
                     float left=controls+64,track=span-164;
                     Block(left,cy-2,track,4,steel);
-                    Block(left,cy-2,track*item.Factor,4,amber);
+                    Block(left,cy-2,track*item.Factor,4,calm);
                     for (int i=0;i<5;i++)
                     {
                         float cx=left+track*i/4;
                         bool hot=Hitbox(new Rect(cx-track/8,at,track/4,height),Action.SetPreference,id:row*10+i);
-                        Dot(new Vector2(cx,cy),i==item.Selected?15:7,hot?white:i<=item.Selected?amber:steel);
+                        Dot(new Vector2(cx,cy),i==item.Selected?18:8,hot?white:i<=item.Selected?calm:steel);
                     }
-                    Text(item.Labels[item.Selected],r.xMax,cy,20,paper,align:Align.Right);
+                    Text(item.Labels[item.Selected],r.xMax,cy,MenuTextSize,paper,align:Align.Right);
                     continue;
                 }
                 string inactive=null;
@@ -1194,7 +1227,7 @@ namespace Siltline
                     inactive=Join("Saved   ",item.Labels[item.Selected],"   /   Post-processing off");
                 if (inactive!=null)
                 {
-                    Text(inactive,controls+span/2,cy,20,quiet,Type.Heavy,Align.Center,max:span);
+                    Text(inactive,controls+span/2,cy,MenuTextSize,quiet,align:Align.Center,max:span);
                     continue;
                 }
                 if (item==prefs.Size || item==prefs.Refresh)
@@ -1202,7 +1235,7 @@ namespace Siltline
                     Action cycle=item==prefs.Size?Action.CycleResolution:Action.CycleRefresh;
                     Button(new Rect(controls,at,64,height),"<",cycle,id:-1);
                     Button(new Rect(r.xMax-64,at,64,height),">",cycle,id:1);
-                    Text(item.Labels[item.Selected],controls+span/2,cy,21,amber,Type.Heavy,Align.Center);
+                    Text(item.Labels[item.Selected],controls+span/2,cy,MenuTextSize,calm,Type.Heavy,Align.Center);
                     continue;
                 }
                 float width=(span+6)/item.Labels.Length;
@@ -1210,20 +1243,21 @@ namespace Siltline
                 for (int i=0;i<item.Labels.Length;i++)
                     Option(new Rect(controls+i*width,at,width-6,height),item.Labels[i],Action.SetPreference,selected==i,row*10+i);
             }
+            float footer=r.yMax-92;
             if (prefs.Page==prefs.DiagnosticsPage)
             {
-                Text("Local keeps logs here for 14 days. Off stops recording.",x,y+374,18,paper,max:r.xMax-x);
+                Text("Local keeps logs here for 14 days. Off stops recording.",x,footer-106,body,paper,max:r.xMax-x);
                 Text(!MatchSharing.Allowed ? "Your browser privacy settings block Databuddy." :
-                    "Share sends results and performance totals to Databuddy. No names, IDs or logs.",x,y+400,18,paper,max:r.xMax-x);
-                Text("Reset Gameplay keeps your diagnostics choice.",x,y+426,18,quiet,max:r.xMax-x);
+                    "Share sends results and performance totals to Databuddy. No names, IDs or logs.",x,footer-80,body,paper,max:r.xMax-x);
+                Text("Reset Gameplay keeps your diagnostics choice.",x,footer-54,body,quiet,max:r.xMax-x);
             }
             if (System.Array.IndexOf(prefs.Rows,prefs.Mute)>=0 && (prefs.Mute.Enabled || !prefs.Volume.Enabled))
-                Text(prefs.Mute.Enabled?"All sounds muted":"Master volume at 0%",r.x+rail/2,y+480,18,amber,Type.Heavy,Align.Center,max:rail);
-            Shade(new Rect(x,y+460,r.xMax-x,40),slate,ink);
-            Text(help,x+12,y+480,18,paper,max:r.xMax-x-24);
-            Block(r.x,y+505,r.width,1,steel);
-            Button(new Rect(r.x,y+516,rail,48),"Back    [Esc]",Action.Back,true);
-            Button(new Rect(r.xMax-210,y+516,210,48),Join("Reset ",category),Action.Defaults);
+                Text(prefs.Mute.Enabled?"All sounds muted":"Master volume at 0%",r.x+rail/2,footer,body,ice,Type.Heavy,Align.Center,max:rail);
+            Shade(new Rect(x,footer-20,r.xMax-x,40),slate,ink);
+            Text(help,x+12,footer,body,paper,max:r.xMax-x-24);
+            Block(r.x,footer+25,r.width,1,steel);
+            Button(new Rect(r.x,footer+36,rail,48),"Back    [Esc]",Action.Back);
+            Button(new Rect(r.xMax-274,footer+36,274,48),Join("Reset ",category),Action.Defaults);
         }
 
         void AfterAction()
@@ -1321,7 +1355,7 @@ namespace Siltline
             Button(new Rect(r.center.x+99,r.yMax-76,238,46),"Rematch    [Enter]",Action.Confirm,true);
         }
 
-        // Three columns, read top to bottom. Keep each input beside the context in which it works.
+        // The desktop index and compact topic pages share the same group order.
         static readonly (string group,(string keys,string action)[] rows)[] controls =
         {
             ("Camera",new[] {
@@ -1414,10 +1448,43 @@ namespace Siltline
             }),
         };
 
+        internal int GuideTopic { get; private set; }
+
+        internal void ResetGuideTopic()
+        {
+            if (play.AtTitle || play.ControlSettings) GuideTopic=0;
+            else if (play.InAir || ExpandedMap || Dispatches) GuideTopic=1;
+            else if (play.Mode==Tool.Build) GuideTopic=7;
+            else if (play.House!=null) GuideTopic=5;
+            else if (OpenPanel is Action.Build or Action.Recruit or Action.Support) GuideTopic=6;
+            else GuideTopic=play.First==null?3:4;
+        }
+
+        internal void SelectGuideTopic(int index)
+        {
+            if (CompactMenu && play.Menu==Panel.Guide && play.GuidePage==1 && (uint)index<controls.Length)
+                GuideTopic=index;
+        }
+
+        internal void MoveGuideTopic(int step) => SelectGuideTopic((GuideTopic+step+controls.Length)%controls.Length);
+
         void GuideControls(Rect box)
         {
+            if (CompactMenu)
+            {
+                const float rail=332;
+                float pitch=box.height/controls.Length;
+                for (int i=0;i<controls.Length;i++)
+                {
+                    var item=new Rect(box.x,box.y+i*pitch,rail,pitch-4);
+                    MenuTopic(item,controls[i].group,Action.GuideTopic,i,i==GuideTopic);
+                }
+                float row=Mathf.Min(56,box.height/controls[GuideTopic].rows.Length);
+                GuideKeys(GuideTopic,box.x+rail+28,box.y,box.width-rail-28,row,26,28);
+                return;
+            }
             const int columns=3,groups=3;
-            const float gap=28,keySize=13,heading=28,sectionGap=10;
+            const float gap=28,heading=28,sectionGap=10;
             float width=(box.width-(columns-1)*gap)/columns;
             for (int col=0;col<columns;col++)
             {
@@ -1431,19 +1498,27 @@ namespace Siltline
                     var (group,rows)=controls[i];
                     Text(group,x,top+11,20,ice,Type.Heavy,max:width);
                     top+=heading;
-                    float keyWidth=72;
-                    foreach (var row in rows)
-                        keyWidth=Mathf.Max(keyWidth,Length(row.keys,keySize,Type.Mono,.22f)+12);
-                    foreach (var (keys,action) in rows)
-                    {
-                        float cy=top+pitch/2;
-                        Block(x,top+1,keyWidth,pitch-2,slate);
-                        Code(keys,x+6,cy,amber,keySize);
-                        Text(action,x+keyWidth+10,cy,17,paper,max:width-keyWidth-10);
-                        top+=pitch;
-                    }
-                    top+=sectionGap;
+                    GuideKeys(i,x,top,width,pitch,14,17);
+                    top+=rows.Length*pitch+sectionGap;
                 }
+            }
+        }
+
+        void GuideKeys(int topic,float x,float top,float width,float pitch,float keySize,float textSize)
+        {
+            var rows=controls[topic].rows;
+            float inset=CompactMenu?14:6;
+            float keyWidth=CompactMenu?244:72;
+            foreach (var row in rows)
+                keyWidth=Mathf.Max(keyWidth,Length(row.keys,keySize,Type.Mono,.22f)+2*inset);
+            float left=x+keyWidth+inset+4;
+            foreach (var (keys,action) in rows)
+            {
+                float cy=top+pitch/2;
+                Block(x,top+1,keyWidth,pitch-2,slate);
+                Code(keys,x+inset,cy,calm,keySize);
+                Text(action,left,cy,textSize,paper,max:x+width-left);
+                top+=pitch;
             }
         }
 
@@ -1500,7 +1575,9 @@ namespace Siltline
             Option(new Rect(x+210,y,158,46),"Essentials",Action.GuidePage,page==0,0);
             Option(new Rect(x+374,y,158,46),"Controls",Action.GuidePage,page==1,1);
             Option(new Rect(x+538,y,158,46),"Training",Action.GuidePage,page==2,2);
-            Code("Left / Right or Tab",x+792,y+23,quiet,14,Align.Center);
+            bool topics=CompactMenu && page==1;
+            float middle=(x+696+r.xMax-166)/2;
+            Code(topics?"Up / Down for topics":"Left / Right or Tab",middle,y+23,quiet,CompactMenu?22:14,Align.Center);
             var box=new Rect(x,y+77,r.width,r.height-77);
             if (page==2) TrainingPage(box);
             else if (page==1) GuideControls(box);
