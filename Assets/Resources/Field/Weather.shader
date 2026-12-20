@@ -228,7 +228,7 @@ Shader "Siltline/Wind"
                 half edge=saturate((1-side)*9)*saturate((1-y)*6)*saturate(y*9);
                 half a=i.tint.a*edge*smoothstep(-.13h,.17h,flame);
                 if (a<=0) return 0;
-                half heat=saturate(i.tint.r-.24h*y+.44h*curl.r+.24h*curl.g-.25h*(1-saturate(2*flame)));
+                half heat=saturate(i.tint.r-.36h*y+.66h*curl.r+.32h*curl.g-.28h*(1-saturate(2*flame)));
                 return half4(Blackbody(heat),a*ContactFade(i,i.tint.g));
             }
 
@@ -247,12 +247,15 @@ Shader "Siltline/Wind"
                 half4 fold=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,at,0)-.5h;
                 float3 skin=at*2.83+fold.gba*.26;
                 skin.y+=.28*age;
-                half fleck=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,skin,0).r-.5h;
-                half depth=.78h-r2+.71h*fold.r+.34h*fleck-.09h*age;
-                half a=i.tint.a*smoothstep(-.04h,.12h,depth)*saturate((1-r2)*9);
+                half4 fleck=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,skin,0)-.5h;
+                half depth=.76h-r2+.91h*fold.r+.46h*fleck.r-.09h*age;
+                half a=i.tint.a*smoothstep(-.09h,.21h,depth)*saturate((1-r2)*9);
                 if (a<=0) return 0;
-                half hot=saturate(i.tint.r*(1.1h+.98h*fold.r+.76h*fleck)-.23h*r2-.17h*age);
-                hot*=smoothstep(.05h,.36h,depth);
+                // Cooler folds separate the pockets of burning gas. Let the
+                // lit underside of each fold show through the thinning skin.
+                half ridge=dot(fleck.gba,half3(.6h,-1.15h,.35h));
+                half hot=saturate(i.tint.r*(.92h+.94h*fold.r+.73h*fleck.r+ridge)-.21h*r2-.13h*age);
+                hot*=smoothstep(-.04h,.45h,depth);
                 half sun=saturate(.5h+.5h*dot(dome+fold.gba*3,_MainLightPosition.xyz));
                 half soot=.28h+sun*sun*saturate(_MainLightColor.r*.43h)*1.78h;
                 return half4(Blackbody(hot)*lerp(soot,1,saturate(hot*3)),a*ContactFade(i,i.tint.b));
