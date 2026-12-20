@@ -24,6 +24,7 @@ namespace Siltline
         float trackTime,nextWeather,trackLight;
         bool wrappersChanged,hasPaths;
         readonly ScarBlock[] scarBlocks=new ScarBlock[ScarCount/ScarBlock.Size];
+        readonly ScarBlock[] printBlocks=new ScarBlock[Count/ScarBlock.Size];
 
         internal struct ScarBlock
         {
@@ -278,20 +279,40 @@ namespace Siltline
 
         // A new trench can pass under just the outer edge of an old impact.
         // Retire only the pieces whose backing actually moved.
-        internal static bool Displaced(Battlefield field,Vector3[] points,int start,bool reset=false)
+        internal static bool Displaced(Battlefield field,Vector3[] points,int start,bool reset=false,bool print=false)
         {
             for (int i=start;i<start+4;i++)
             {
                 var p=points[i];
                 var at=p.Ground();
                 float cut=field.CutWeight(at);
-                if ((reset || cut>.13f || field.ViewedCraters?.Weight(at)>0) && Mathf.Abs(p.y-GroundPoint(field,at,cut).y)>.01f) return true;
+                if (!reset && cut<=.13f && !(field.ViewedCraters?.Weight(at)>0)) continue;
+                // Treads and soles sit 9–16 mm above the surface, including the rim.
+                if (print)
+                {
+                    float lift=p.y-field.GroundHeight(at,cut,field.Natural(at));
+                    if (lift<0 || lift>.026f) return true;
+                }
+                else if (Mathf.Abs(p.y-GroundPoint(field,at,cut).y)>.01f) return true;
             }
             return false;
         }
 
         void ExcavateScars(bool reset)
         {
+            for (int block=0;block<printBlocks.Length;block++)
+            {
+                if (!reset && !printBlocks[block].Near(map,trackCuts,trackHoles)) continue;
+                int start=block*ScarBlock.Size*4;
+                bool changed=false;
+                for (int n=start;n<start+ScarBlock.Size*4;n+=4)
+                {
+                    if (imprints[n]==default || !Displaced(map,imprints,n,reset,print:true)) continue;
+                    System.Array.Clear(imprints,n,4);
+                    changed=true;
+                }
+                if (changed) tracks.SetVertexBufferData(imprints,start,start,ScarBlock.Size*4,0,MeshUpdateFlags.DontRecalculateBounds);
+            }
             for (int block=0;block<scarBlocks.Length;block++)
             {
                 if (!reset && !scarBlocks[block].Near(map,trackCuts,trackHoles)) continue;

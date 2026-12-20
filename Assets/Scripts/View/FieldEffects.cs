@@ -219,38 +219,41 @@ namespace Siltline
             finally { ArrayPool<int>.Shared.Return(triangles); }
         }
 
-        public void Print(Vector2 point,Quaternion direction,bool truck,float track=1.176f,float halfWidth=.225f,
-            Vector2 travel=default)
+        // Neighbouring strips share both corners, even through a turn. Put
+        // the darker pair of vertices on the inside shoulder of each tyre.
+        internal void WheelPrint(Vector2 from,Vector2 across,Vector2 to,Vector2 next,float track,float width)
         {
-            var forward=(direction*Vector3.back).Ground().normalized;
-            if (!truck)
+            for (int sign=-1;sign<=1;sign+=2)
             {
-                Bootprint(point,forward,1,null,travel);
-                return;
+                var a=from+across*(sign*track);
+                var b=to+next*(sign*track);
+                var step=b-a;
+                if (step.sqrMagnitude<.0001f) continue;
+                var edge=across*(sign*width);
+                var end=next*(sign*width);
+                Mark((a+b)*.5f,step,true,step,null,a-edge,b-end,b+end,a+edge);
             }
-            var side=Vector2.Perpendicular(forward);
-            Mark(point-side*track,forward*.361f,side*halfWidth,1,null,true,travel);
-            Mark(point+side*track,forward*.361f,side*halfWidth,1,null,true,travel);
         }
 
         internal void Bootprint(Vector2 point,Vector2 forward,float scale,LandingSurface surface,Vector2 travel)
         {
-            // The actor owns both the handedness and yaw of this tread.
-            // The global decal cursor has no relationship to a person's gait.
-            Mark(point,forward*(.143f*scale),Vector2.Perpendicular(forward)*(.069f*scale),.71f,surface,false,travel);
+            var along=forward*(.143f*scale);
+            var side=Vector2.Perpendicular(forward)*(.069f*scale);
+            Mark(point,along,false,travel,surface,point+along+side,point+along-side,
+                point-along-side*.71f,point-along+side*.71f);
         }
 
-        void Mark(Vector2 p,Vector2 along,Vector2 side,float heel,LandingSurface surface,bool wheel,Vector2 travel)
+        void Mark(Vector2 p,Vector2 along,bool wheel,Vector2 travel,LandingSurface surface,
+            Vector2 a,Vector2 b,Vector2 c,Vector2 d)
         {
             if (map.Sheltered(p) || map.Bridge(p)) return;
-            // Reversing or sidestepping bends grass along the path while the
-            // sole or tread still prints in the direction it faces.
             Traffic(p,along,wheel,travel);
-            var n=cursor*4;
-            imprints[n]=Corner(p+along+side);
-            imprints[n+1]=Corner(p+along-side);
-            imprints[n+2]=Corner(p-along-side*heel);
-            imprints[n+3]=Corner(p-along+side*heel);
+            int n=cursor*4;
+            imprints[n]=Corner(a);
+            imprints[n+1]=Corner(b);
+            imprints[n+2]=Corner(c);
+            imprints[n+3]=Corner(d);
+            printBlocks[cursor/ScarBlock.Size].Write(imprints,n,true);
             cursor=(cursor+1)%Count;
             if (pending<Count) ++pending;
 

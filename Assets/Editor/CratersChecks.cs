@@ -35,6 +35,9 @@ namespace Siltline.Editor
             game.Detonate(at);
             Require(map.SurveyRevision==revision && map.ClearSight(left,.08f,right,.08f,survey:survey),
                 "A hidden crater invalidated the map or blocked a preview");
+            var tread=new Vector3[4];
+            for (int i=0;i<4;i++) tread[i]=(at+new Vector2(i%2,i/2)*.3f).World(uncut+.016f);
+            Require(!FieldEffects.Displaced(map,tread,0,print:true),"A hidden impact erased a visible track");
             float bottom=map.PhysicalHeight(at);
             var below=at.World(bottom+.12f);
             var shot=ShotPath.First(map,below,right.World(bottom+.12f));
@@ -62,6 +65,9 @@ namespace Siltline.Editor
             Require(!map.ClearSight(left,.08f,right,.08f,survey:survey),
                 "Discovering the rim did not update the same observer's survey");
             float floor=map.GroundHeight(at);
+            Require(FieldEffects.Displaced(map,tread,0,print:true),"A tyre track floated over the new hole");
+            for (int i=0;i<4;i++) tread[i].y=map.GroundHeight(tread[i].Ground())+.016f;
+            Require(!FieldEffects.Displaced(map,tread,0,print:true),"Fresh tyre marks lost their crater surface");
             surface.SampleImpact(map,at,0);
             Require(map.RefugeChanged(scout.Position,terrain,1,0) && !map.RefugeChanged(scout.Position,terrain,-1,0) &&
                 floor<uncut-.4f && floor>Battlefield.BoardLevel && Landscape.BareSoil(map,at) &&

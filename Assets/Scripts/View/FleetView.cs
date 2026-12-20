@@ -202,7 +202,7 @@ namespace Siltline
             public Vector3 RideVelocity, Bed;
             public readonly FieldEffects.TyrePuff[] Dust;
             public float DustUntil, SampleStep;
-            public Vector2 TravelStep, FacingStep;
+            public Vector2 TravelStep, FacingStep, PrintAt, PrintAcross;
             public bool Rolling => TravelStep.sqrMagnitude>0 || FacingStep.sqrMagnitude>0;
             public Vector2 PatchStep(float x,float z) => TravelStep+Vector2.Perpendicular(FacingStep)*x-FacingStep*z;
             public readonly FieldEffects.ExhaustPath Exhaust=new();
@@ -899,6 +899,7 @@ namespace Siltline
                 v.Backing=false;
                 v.Load=load;
                 v.Steering=v.Brake=v.Pitching=v.Sway=v.YawRate=f.LastPrint=0;
+                v.PrintAcross=default;
                 v.RideVelocity=v.Bed=Vector3.zero;
                 if (v.DustUntil>0)
                 {
@@ -932,11 +933,20 @@ namespace Siltline
                 {
                     int count=Mathf.Min(3,(int)(f.LastPrint/spacing));
                     f.LastPrint=Mathf.Repeat(f.LastPrint,spacing);
-                    for (int i=0;i<count;i++)
+                    if (v.PrintAcross==default || distance>3*spacing)
+                    {
+                        v.PrintAt=rear-trail;
+                        v.PrintAcross=Vector2.Perpendicular(before.Ground());
+                    }
+                    for (int i=count-1;i>=0;i--)
                     {
                         float back=(f.LastPrint+spacing*i)/distance;
                         var at=rear-trail*back;
-                        effects.Print(at,Quaternion.Slerp(heading,previous,back),true,v.Track,v.PrintWidth,trail);
+                        var across=Vector2.Perpendicular((forward.Ground()-v.FacingStep*back).normalized);
+                        if ((at-v.PrintAt).sqrMagnitude<=spacing*spacing*1.1f)
+                            effects.WheelPrint(v.PrintAt,v.PrintAcross,at,across,v.Track,v.PrintWidth);
+                        v.PrintAt=at;
+                        v.PrintAcross=across;
                     }
                 }
             }
