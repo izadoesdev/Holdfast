@@ -100,7 +100,8 @@ namespace Siltline
                 new(Works.Trench),new(Works.Sandbags),new(Works.Wire),new(Works.TankTraps),new(Works.MGNest),new(Works.Bunker) }),
             ("Infantry",Insignia(Role.Line),"Infantry and support teams   /   R cycles orders",new Choice[] {
                 new(Role.Line),new(Role.Medic),new(Role.Guard),
-                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),new(Role.Drone) }),
+                new(Role.AntiArmor),new(Role.Mortar),new(Role.Sniper),
+                new(Role.Drone),new(Role.Engineer),new(Role.Scout) }),
             ("Vehicles",Insignia(Role.Tank),"Ground vehicles   /   R cycles orders",new Choice[] {
                 new(Role.Tank),new(Role.IFV),new(Role.AFV),new(Role.Warden),new(Role.Mole),
                 new(Role.Badger),new(Role.Sokol),new(Role.Branik),new(Role.Katyusha) }),
@@ -152,20 +153,21 @@ namespace Siltline
         static int Insignia(Role role) => role switch
         {
             // Role strip in Art/marks.py order.
-            Role.Line=>80, Role.Guard=>82, Role.Warden=>83, Role.Ambulance=>84,
+            Role.Line=>80, Role.Engineer=>81, Role.Guard=>82, Role.Warden=>83, Role.Ambulance=>84,
             Role.AntiArmor=>86, Role.Tank=>87, Role.IFV=>88, Role.AFV=>89, Role.Sniper=>90, Role.Specialist=>91,
             _ when Profile.Indirect(role)=>92, Role.Drone=>93, Role.Medic=>94, Role.Mole=>95, Role.Hauler=>96, _=>(int)role
         };
         static int Insignia(Group group) => group.Stats==Profile.FieldBus ? Glyph(Works.Relay) : Insignia(group.Role);
         static int InfantryIndex(Role role) => role switch
         {
-            Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Drone=>(int)Role.Scout, Role.Mortar=>8, _=>(int)role
+            Role.AntiArmor=>5, Role.Sniper=>6, Role.Specialist=>7, Role.Drone=>(int)Role.Scout, Role.Mortar=>8,
+            _=>(int)Profile.Rig(role)
         };
         const int BatteryPortrait=44; // Art/hud.py BATTERIES follows the four mounted roles.
         static int Picture(Role role) => role switch
         {
             Role.Drone=>42, Role.Mortar=>40,
-            _ when Profile.Battery(role)=>BatteryPortrait+(role-Role.Badger), _=>(int)role
+            _ when Profile.Battery(role)=>BatteryPortrait+(role-Role.Badger), _=>(int)Profile.Rig(role)
         };
         internal static int Picture(Profile unit) => unit.Human ? Bust(unit.Family) :
             unit==Profile.FieldBus ? 29 : Picture(unit.Family);
@@ -988,7 +990,10 @@ namespace Siltline
             // The card quotes the next click. Existing work keeps its own clock,
             // price and refund ticket in the base row, even after a muster change.
             var art=unit.Human ? TeamArt(role) : OrderArt(Picture(unit));
-            Card(c,art,name,Number(price),staff,check.Missing,over,last!=null,index,blocked);
+            Card(c,art,role==Role.Engineer?"Engineers":name,Number(price),staff,check.Missing,over,last!=null,index,blocked);
+            // These two cards share the infantry silhouette.
+            if (role is Role.Engineer or Role.Scout)
+                Icon(Insignia(role),c.x+5,c.y+5,18,blocked?quiet:focusGold);
         }
 
         WrappedLine orderDescription;
@@ -1414,6 +1419,7 @@ namespace Siltline
             {
                 Role.Line => free ? "Volunteer" : "Rifleman",
                 Role.Scout => free ? "Ranger" : "Scout",
+                Role.Engineer => "Engineer",
                 Role.Medic => free ? "Rescue medic" : "Medic",
                 Role.Guard => free ? "Town guard" : "Gunner",
                 Role.Sniper => "Marksman",
@@ -2157,12 +2163,14 @@ namespace Siltline
             // Art/bake.py packs the heads in people.LIVERY order. Use the
             // reported identity, just like the name and rank on this card.
             var member=g.Stats.Member(index);
-            // The Free Towns face sheet has no separate marksman or mortar row.
+            // Free Towns marksmen use the original scout faces, mortars the guards.
             var role=member.Family;
-            if (Game.Own.FreeTowns && !Profile.HasDistrictModel(role))
-                role=role==Role.Sniper ? Role.Scout : Role.Guard;
             int row=InfantryIndex(role);
-            if (Game.Own.FreeTowns) row=layout.freeHeads[row];
+            if (Game.Own.FreeTowns)
+            {
+                if (!Profile.HasDistrictModel(role)) row=role==Role.Sniper ? (int)Role.Scout : (int)Role.Guard;
+                row=layout.freeHeads[row];
+            }
             int slot=row*12+FieldView.Individual.Head(p.Key);
             Paint(frame,Color.white,new Rect(4+slot%16*128,layout.musterTop+4+slot/16*128,120,120));
             if (Veteran(p)) Chevrons(frame);

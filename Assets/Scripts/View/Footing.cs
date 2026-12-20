@@ -63,7 +63,7 @@ namespace Siltline
             return map.Bridge(p,offset+half) && !map.Bridge(p,offset-half) ? .0845f : 0;
         }
 
-        internal static float Surface(Battlefield map, Vector2 at) => map.Elevation(at)+BoardLift(map,at);
+        internal static float Surface(Battlefield map, Vector2 at) => map.GroundHeight(at)+BoardLift(map,at);
 
         // Visiting district vehicles have hull bounds but no field wheel rig.
         internal void Add(Battlefield map, Transform body, Vector2 half, float centre=0, float opacity=1)

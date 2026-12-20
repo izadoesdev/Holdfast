@@ -1265,6 +1265,12 @@ namespace Siltline
                 if (fieldShortages>0) Need(Role.Hauler);
                 if (fieldPatients>0 && medic>0) Need(Role.Ambulance);
             }
+            void InfantrySupport()
+            {
+                Need(Role.Mortar);
+                Need(Role.Scout);
+                Need(Role.Engineer);
+            }
             bool townMatch=towns.Count>0;
             int posts=line+guard+atTeams+roster[(int)Role.Sniper];
             int required=0;
@@ -1306,7 +1312,7 @@ namespace Siltline
                     if (reportedContacts.Count>=3 && posts>=required && lateSupport)
                         NeedBattery();
                     Need(Role.IFV);
-                    Need(Role.Mortar);
+                    InfantrySupport();
                     Need(Role.Drone);
                     Need(Role.Sniper);
                     Need(Role.Tank);
@@ -1318,7 +1324,7 @@ namespace Siltline
                     if (secured>0) Need(Role.Line,3);
                     if (!vehicle.HasValue && lateSupport && reportedContacts.Count>=3 && secured>0)
                         NeedBattery();
-                    if (!vehicle.HasValue) Need(Role.Mortar);
+                    if (!vehicle.HasValue) InfantrySupport();
                     if (!vehicle.HasValue && lateSupport && secured>=1)
                     {
                         Need(Role.Hauler);
@@ -2325,7 +2331,9 @@ namespace Siltline
         {
             // Keep stationary support off the flag rotation. Entering a
             // building or marching to the next flag cancels their work.
-            if (g.Role!=Role.Drone && !Profile.Indirect(g.Role) &&
+            bool fieldTeam=g.Role is Role.Engineer or Role.Scout;
+            if (fieldTeam && g.Posted) return true;
+            if (!fieldTeam && g.Role!=Role.Drone && !Profile.Indirect(g.Role) &&
                 (towns.Count>0 || g.Role!=Role.Sniper && !LauncherReady(g))) return false;
             // Taking stations at the tube also reads as travel. Leave the
             // crew's orders alone while its delivery is on the way.
@@ -2333,7 +2341,9 @@ namespace Siltline
             bool first=posted.Add(g.Role);
             if (coverage.TryGetValue(g.Id,out var post) && now<post.until) return true;
             var anchor=first && secured>0 ? Frontier : own.Depot.Position;
-            if (towns.Count>0)
+            if (g.Role==Role.Engineer && own.Works.Count>0)
+                anchor=own.Works[0].Focus;
+            else if (towns.Count>0)
                 anchor=towns[TownChoice(g,true)].Center;
             if (first && g.Role==Role.AntiArmor)
             {
@@ -2363,6 +2373,8 @@ namespace Siltline
                     : secured>0 ? Frontier+back*30+side*6 : home+side*6,
                 _ when Profile.Battery(g.Role)=>anchor+back*((g.Stats.MinRange+g.Stats.MaxRange)*.5f),
                 Role.Drone=>anchor+back*16,
+                Role.Scout=>anchor-back*16+side*9,
+                Role.Engineer=>anchor+back*6,
                 Role.Sniper=>anchor+side*9,
                 _=>anchor-side*13
             };
@@ -2371,7 +2383,7 @@ namespace Siltline
             point=own.Size.Clamp(point);
             if (map!=null && map.Routes.NearestReachable(g.Position,point,g.Stats.Travel,out var open,12)) point=open;
             coverage[g.Id]=(point,now+600);
-            Task(g,new Direction(g.Id,Around(g,point),g.Role is Role.Sniper or Role.Drone?"Observe post":Profile.Indirect(g.Role)?"Fire position":"Cover services"),now,200);
+            Task(g,new Direction(g.Id,Around(g,point),g.Role is Role.Sniper or Role.Drone or Role.Scout?"Observe post":Profile.Indirect(g.Role)?"Fire position":"Cover services"),now,200);
             return true;
         }
 

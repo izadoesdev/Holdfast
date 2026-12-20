@@ -14,7 +14,7 @@ namespace Siltline
         Battlefield field;
         Vector2 start,centre;
         float density,deck;
-        int cuts=-1, cells;
+        int cuts=-1, cells, holes;
         bool indoors;
         Structure enclosure;
         float doorway;
@@ -35,7 +35,7 @@ namespace Siltline
             bool fine=!inside && (weight>0 || map.NearExcavation(point,3));
             int size=walking && !fine ? 7 : Side;
             float resolution=fine ? 2 : 1;
-            bool same=field==map && cells==size && inside==indoors && (inside || density==resolution);
+            bool same=field==map && holes==map.CraterVersion && cells==size && inside==indoors && (inside || density==resolution);
             if (same && (inside ?
                 deck==at.y && room==enclosure && entry==(doorway>0) :
                 (centre-point).sqrMagnitude<.36f && (weight>1.09f)==(Wall!=Vector3.zero)))
@@ -54,6 +54,7 @@ namespace Siltline
             field=map;
             centre=point;
             cuts=map.Cuts.Count;
+            holes=map.CraterVersion;
             cells=size;
             indoors=inside;
             enclosure=room;
@@ -87,12 +88,13 @@ namespace Siltline
         {
             const int size=4;
             float resolution=weight>0 || map.NearExcavation(point,1) ? 2 : 1;
-            bool reuse=field==map && cells==size && cuts==map.Cuts.Count && density==resolution;
+            bool reuse=field==map && cells==size && cuts+holes==map.GroundVersion && density==resolution;
             if (reuse && (point.x-start.x)*density is >=1 and <2 &&
                 (point.y-start.y)*density is >=1 and <2) return;
             field=map;
             cells=size;
             cuts=map.Cuts.Count;
+            holes=map.CraterVersion;
             indoors=false;
             Wall=Vector3.zero;
             Fill(map,point,resolution,1,reuse);
@@ -128,7 +130,7 @@ namespace Siltline
                 for (int x=first;x<end;x++)
                 {
                     var p=start+new Vector2(x,z)/density;
-                    float drop=resolution==1 ? 0 : Battlefield.Deformation(map.CutWeight(p));
+                    float drop=resolution==1 ? 0 : Battlefield.Deformation(map.GroundWeight(p));
                     heights[x+z*Side]=drop<Boards ? map.Natural(p)+Boards : Landscape.RootHeight(map,p,drop);
                 }
             }
@@ -375,6 +377,7 @@ namespace Siltline
                 // before the centre of the pack touches (Art/people.py).
                 // The two clothing cuts in each crew slot have the same contact
                 // profile. Only the tall pack needs both ends fitted to a slope.
+                role=Profile.Rig(role);
                 int crewPack=role==Role.Mortar ? f.Person.Pack%PersonalKit.CrewPackGroups : -1;
                 longPack=crewPack==0 && f.Person.Load!=FieldLoad.NoPack;
                 kitWidth=KitRadius(role);
@@ -384,7 +387,6 @@ namespace Siltline
                     Role.Mortar when crewPack==1=>(.405f,new Vector3(.14f,.132f,.375f)),
                     Role.Mortar when crewPack==2=>(.355f,new Vector3(.122f,.168f,.341f)),
                     Role.Mortar=>(.483f,new Vector3(.19f,.639f,.458f)),
-                    Role.Scout=>(.299f,new Vector3(.095f,.134f,.288f)),
                     Role.Medic=>(.445f,new Vector3(.127f,.253f,.438f)),
                     Role.Guard=>(.422f,new Vector3(.139f,.238f,.408f)),
                     Role.AntiArmor=>(.412f,new Vector3(.293f,.276f,.399f)),
@@ -398,7 +400,7 @@ namespace Siltline
                     pack=.172f;
                     packRim=new Vector3(.153f,.142f,.155f);
                 }
-                else if (role is Role.Line or Role.Scout or Role.Medic)
+                else if (role is Role.Line or Role.Medic)
                 {
                     // The soft pack morph scales vertically about the webbing
                     // 15.4 cm below Chest, not about the centre of the bag.

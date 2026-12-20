@@ -521,7 +521,7 @@ namespace Siltline
         public bool RadioCut(Site post) => post.Type==Works.Outpost && !RadioUp(Of(post.Side),post);
 
         public static readonly Role[] WatchRoles =
-            { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor };
+            { Role.Line, Role.Guard, Role.Mortar, Role.Medic, Role.Sniper, Role.AntiArmor, Role.Engineer, Role.Scout };
 
         internal static bool IsWatchRole(Role role) => System.Array.IndexOf(WatchRoles,role)>=0;
 

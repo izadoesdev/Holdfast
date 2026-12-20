@@ -76,7 +76,7 @@ namespace Siltline.Editor
                 "Rest did not help an exhausted recruit in a trench");
         }
 
-        static void FieldRelief()
+        static void FieldRelief(Role role)
         {
             var layout=Vale.Load();
             Array.Clear(layout.levels,0,layout.levels.Length);
@@ -84,7 +84,7 @@ namespace Siltline.Editor
             var game=new Skirmish(layout);
             game.StageEncounter(0);
             var house=game.Map.Structures.Find(b=>b.Model=="PostOffice");
-            var team=game.StageCheck(1,Role.Sniper,house.Door);
+            var team=game.StageCheck(1,role,house.Door);
             var group=game.Groups[team.Id];
             var lost=team.People[1];
             lost.Health=Condition.Dead;
@@ -92,7 +92,7 @@ namespace Siltline.Editor
             var survivor=team.Leader;
             survivor.Position=survivor.Previous=house.Door;
             Require(game.Garrison(group,house),"Garrison refused the survivor");
-            for (int i=0;i<400 && (!survivor.AtPost || group.Dead==0);i++) game.Tick();
+            for (int i=0;i<400 && (!survivor.AtPost || team.MembersInTransit || group.Dead==0);i++) game.Tick();
             Require(survivor.AtPost && group.Dead==1 && !lost.Recovered,"Missing unrecovered casualty");
             var carrier=game.StageCheck(1,Role.IFV,house.Door+(house.Door-house.Center).normalized*6);
             carrier.Reserve=0;
@@ -107,6 +107,7 @@ namespace Siltline.Editor
             game.Stop(group);
             Advance(game,due-game.Ticks);
             var recruit=team.People[1];
+            Require(recruit.MemberRole==lost.MemberRole && recruit.Ammo>0,"Replacement lost the rifle kit for "+role);
             Require(team.LastOrder>order && recruit!=lost && !recruit.Inside && recruit.Building==house &&
                 recruit.Post>=0 && survivor.AtPost,"Hold restarted the muster or bypassed the door");
             for (int i=0;i<400 && !recruit.AtPost;i++) game.Tick();
@@ -302,7 +303,9 @@ namespace Siltline.Editor
             Require(team.Wiped && blocked.Groups[0].Dead==6 && blocked.Headquarters.Fatalities==6 &&
                 team.People[0]==casualty,"Wiped section revived");
             Relief();
-            FieldRelief();
+            FieldRelief(Role.Sniper);
+            FieldRelief(Role.Engineer);
+            FieldRelief(Role.Scout);
             CommandHandover();
             TwoVacancies();
             LastReturn();

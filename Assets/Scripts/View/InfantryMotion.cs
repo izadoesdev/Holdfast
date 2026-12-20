@@ -23,7 +23,7 @@ namespace Siltline
         // InfantryChecks compares these sockets against posed mesh vertices.
         internal static Vector3 PropTip(Role model,Transform prop)
         {
-            var socket=model switch
+            var socket=Profile.Rig(model) switch
             {
                 Role.Line       => new Vector3(0,.074f,-.658f),
                 Role.Guard      => new Vector3(0,.074f,-.734f),

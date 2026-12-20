@@ -993,10 +993,10 @@ namespace Siltline
             v.Load=Mathf.MoveTowards(v.Load,load,dt*1.8f);
 
             // The same chassis and tyres remain visible through every zoom.
-            if (!pose.Dead && (!f.Placed || turn!=0 || !pose.Position.Equals(f.Point) || v.BedCuts!=game.Map.Cuts.Count))
+            if (!pose.Dead && (!f.Placed || turn!=0 || !pose.Position.Equals(f.Point) || v.BedCuts!=game.Map.GroundVersion))
             {
                 v.Bed=v.Support.Fit(game.Map,pose.Position,f.GroundTilt*heading,f.GroundHeight);
-                v.BedCuts=game.Map.Cuts.Count;
+                v.BedCuts=game.Map.GroundVersion;
                 changing=true;
             }
 

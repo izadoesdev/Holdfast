@@ -105,11 +105,11 @@ namespace Siltline
                 var g=Game.PostGroup(Outpost,role);
                 return Game.CanSap(g) && g.Garrison==Outpost.Host.Id ? g : null;
             }
-            var squad=Available(Role.Line) ?? Available(Role.Guard);
+            var squad=Available(Role.Engineer) ?? Available(Role.Line) ?? Available(Role.Guard);
             bool ready=!StationPending && squad!=null;
             Link(Insignia(Role.Line),"By hand",ready?Action.SapPost:Action.Block,
                 squad?.Id ?? -1,StationPending ? WaitingForHost : squad==null ?
-                "Post a rifle or guard squad to dig from cover." : Join("Extend the trench with ",squad.Call,". Return to watch when finished."));
+                "Post engineers, infantry or gunners to dig from cover." : Join("Extend the trench with ",squad.Call,". Return to watch when finished."));
         }
 
         void StationPanel()
@@ -330,7 +330,8 @@ namespace Siltline
                 Icon(icon,left,row.center.y-13,26,!ready?quiet:hot?white:focusGold);
                 left+=34;
             }
-            float y=row.center.y-9;
+            float offset=Mathf.Min(9,row.height*.23f);
+            float y=row.center.y-offset;
             float end=right;
             if (refund!=null)
             {
@@ -351,7 +352,7 @@ namespace Siltline
                 end=right-110;
             }
             Text(name,left,y,16,hot?white:paper,Type.Heavy,max:end-left);
-            y=row.center.y+9;
+            y=row.center.y+offset;
             float room=right-left;
             float commandWidth=Mathf.Min(Length(command,15,Type.Heavy),room*.47f);
             Text(status,left,y,15,ready?paper:amber,max:room-commandWidth-8);

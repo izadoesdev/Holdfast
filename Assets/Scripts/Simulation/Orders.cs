@@ -1539,7 +1539,7 @@ namespace Siltline
 
         internal bool CanSap(Group g)
         {
-            if (g==null || g.Role is not (Role.Line or Role.Guard) || !Orderable(g) || g.Pending || g.Busy)
+            if (g==null || g.Role is not (Role.Line or Role.Guard or Role.Engineer) || !Orderable(g) || g.Pending || g.Busy)
                 return false;
             foreach (var member in g.Reports)
                 if (member.CanReport && Map.CutWeight(member.Position)>=Battlefield.TrenchFloor) return true;

@@ -1941,14 +1941,14 @@ namespace Siltline
             return Vector2.Dot(aim,forward)>1 ? aim.normalized : forward;
         }
 
-        static float GroundScore(Battlefield map,Vector2 p,MarchGround ground,out bool onFloor)
+        float GroundScore(Battlefield map,Vector2 p,MarchGround ground,out bool onFloor)
         {
             if (ground==MarchGround.Road)
             {
                 onFloor=false;
                 return map.OnRoad(p) ? 1 : 0;
             }
-            if (map.Sheltered(p,out onFloor)) return 1.35f;
+            if (map.Sheltered(p,out onFloor,Team.Side)) return 1.35f;
             return map.NearBarrier(p) ? 1 : 0;
         }
 

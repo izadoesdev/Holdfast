@@ -221,7 +221,8 @@ namespace Siltline
             field.Rig.Center(center);
             var cameraHome=lens.transform.position;
             bool packless=false;
-            var models=Profile.SharedOrders.Where(unit=>unit.Human!=fleet && !Profile.Retired(unit.Family)).ToArray();
+            var models=Profile.SharedOrders.Where(unit=>unit.Human!=fleet && !Profile.Retired(unit.Family) &&
+                Profile.Rig(unit.Family)==unit.Family).ToArray();
             Require(models.Length>0 ? null : "No active models for the replay");
             Require(fleet || models.Any(m=>m.Family==Role.Medic)
                 ? null : "Missing active medic for the carry replay");

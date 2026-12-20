@@ -2481,6 +2481,23 @@ namespace Siltline.Editor
             Require(ai.Orders.Exists(d=>d.Kind==Directive.Recruit) &&
                 !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && Profile.Retired(d.Role)),
                 "The construction backlog displaced normal recruitment");
+
+            AddVehicles(own,field,desk,tick,new[]{Role.IFV,Role.Tank});
+            Register(desk,field,Role.Mortar,vale.home,tick);
+            foreach (var role in new[]{Role.Scout,Role.Engineer})
+            {
+                own.Count=desk.Units.Count;
+                ai.Think(desk,tick,reviewField:false);
+                Require(ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==role),"Missing support purchase: "+role);
+                Register(desk,field,role,vale.home+Vector2.up*60,tick);
+            }
+            own.Count=desk.Units.Count;
+            ai.Think(desk,tick);
+            foreach (var g in desk.Units)
+                if (g.Role is Role.Scout or Role.Engineer)
+                    Require(ai.Orders.Exists(d=>d.Kind==Directive.Move && d.Group==g.Id) &&
+                        !ai.Orders.Exists(d=>d.Kind==Directive.Recruit && d.Role==g.Role),
+                        "Deployed support ignored or purchased twice: "+g.Role);
         }
 
         static void PurchasePriorities(Vale vale,Battlefield field,Faction faction)

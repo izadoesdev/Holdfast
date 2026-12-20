@@ -1539,7 +1539,7 @@ namespace Siltline
                 var point=Map.Routes.WallSlot(new Vector2((int)post.x+x+.5f,(int)post.y+y+.5f),post);
                 float gap=(post-point).sqrMagnitude;
                 if (gap<Battlefield.SlotGapSquared || gap>=distance ||
-                    !Map.RefugeGround(point,out _,out bool floor) || floor ||
+                    !Map.RefugeGround(point,out _,out bool floor,member.Team.Side) || floor ||
                     !member.CoveredHere(Map,point,Ticks) || !Map.Routes.OpenSegment(post,point,Travel.Foot) ||
                     !Map.RoomFor(member,point,reserved:true)) continue;
                 best=point;

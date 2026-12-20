@@ -962,7 +962,7 @@ namespace Siltline
                         return true;
                     }
                 }
-                if (pickup && (!map.RefugeGround(patient.Position,out _,out bool onFloor) ||
+                if (pickup && (!map.RefugeGround(patient.Position,out _,out bool onFloor,Team.Side) ||
                     !CoveredHere(map,patient.Position,tick,onFloor)))
                 {
                     var refuge=map.Refuge(this,tick,out var path);
@@ -1041,6 +1041,7 @@ namespace Siltline
         }
 
         (int routes,int cuts,int cleared)? missedRefuge;
+        int surveyedHoles;
 
         bool SeekRefuge(Battlefield map,int tick)
         {
@@ -1049,6 +1050,7 @@ namespace Siltline
             if (refuge==Position || !Route(map,refuge,Duty.SeekingShelter,refugePath:detour))
             {
                 missedRefuge=map.RefugeTerrain;
+                surveyedHoles=map.KnownCraters(Team.Side).Holes.Count;
                 nextCover=tick+(tick<pressureUntil ? 20+Key%9 : 50+Key%17);
                 return false;
             }
@@ -1167,7 +1169,7 @@ namespace Siltline
             if (Duty==Duty.SeekingShelter)
             {
                 bool valid=review && ready
-                    ? map.RefugeGround(destination,out _,out bool onFloor) && CoveredHere(map,destination,tick,onFloor)
+                    ? map.RefugeGround(destination,out _,out bool onFloor,Team.Side) && CoveredHere(map,destination,tick,onFloor)
                     : map.Routes.Free(destination,Travel.Foot);
                 if (!valid || review && Walking && !map.RoomFor(this,destination,reserved:true))
                 {
@@ -1182,7 +1184,7 @@ namespace Siltline
             // A changed landscape can end a failed search's cooldown, never
             // the commitment to a resumed order.
             bool CanSearch() => ready || review && tick>=committedUntil && alert && !Sheltered &&
-                missedRefuge is { } miss && map.RefugeChanged(Position,miss);
+                missedRefuge is { } miss && map.RefugeChanged(Position,miss,Team.Side,surveyedHoles);
             // Stagger sight-only reactions, including a change of direction
             // after settling. Direct pressure still gets an immediate response.
             bool MoveNow() => tick<pressureUntil || exposedSince<0 || tick-exposedSince>=3+Key%6 || ArmorAlert(tick);

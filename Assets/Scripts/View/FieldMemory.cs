@@ -19,7 +19,8 @@ namespace Siltline
         readonly int[] firstPath;
         int pastureCount;
         readonly Vector2[] wraps=new Vector2[Wrappers];
-        int wrapNext,trackCuts,trackRevision;
+        int wrapNext,trackCuts,trackHoles,trackRevision;
+        CraterBed trackBed;
         float trackTime,nextWeather,trackLight;
         bool wrappersChanged,hasPaths;
         readonly ScarBlock[] scarBlocks=new ScarBlock[ScarCount/ScarBlock.Size];
@@ -50,21 +51,29 @@ namespace Siltline
                 writing=false;
             }
 
-            internal readonly bool Near(Battlefield field,int first)
+            internal readonly bool Near(Battlefield field,int first,int firstHole=0)
             {
                 if (!occupied && !writing) return false;
-                var pad=Vector2.one*Landscape.CutReach;
+                var holes=field.ViewedCraters?.Holes;
                 for (int i=first;i<field.Cuts.Count;i++)
                 {
                     var (a,b,_)=field.Cuts[i];
-                    var min=Vector2.Min(a,b)-pad;
-                    var max=Vector2.Max(a,b)+pad;
-                    if (occupied && Overlap(low,high) || writing && Overlap(nextLow,nextHigh)) return true;
-
-                    bool Overlap(Vector2 lo,Vector2 hi) =>
-                        lo.x<=max.x && lo.y<=max.y && hi.x>=min.x && hi.y>=min.y;
+                    if (Touches(a,b,Landscape.CutReach)) return true;
                 }
+                if (holes!=null)
+                    for (int i=firstHole;i<holes.Count;i++)
+                        if (Touches(holes[i].At,holes[i].At,holes[i].Radius+1)) return true;
                 return false;
+            }
+
+            readonly bool Touches(Vector2 a,Vector2 b,float reach)
+            {
+                var min=Vector2.Min(a,b)-Vector2.one*reach;
+                var max=Vector2.Max(a,b)+Vector2.one*reach;
+                return occupied && Overlap(low,high) || writing && Overlap(nextLow,nextHigh);
+
+                bool Overlap(Vector2 lo,Vector2 hi) =>
+                    lo.x<=max.x && lo.y<=max.y && hi.x>=min.x && hi.y>=min.y;
             }
         }
 
@@ -252,7 +261,7 @@ namespace Siltline
             return bend;
         }
 
-        bool Uncut(Vector2 p) => map.CutWeight(p)<.08f;
+        bool Uncut(Vector2 p) => map.GroundWeight(p)<.08f;
         bool Intact(Vector2 p) => map.Routes.Free(p,Travel.Foot) && !map.Sheltered(p) && Uncut(p);
 
         // An excavation running parallel to a lane can take just one shoulder.
@@ -260,7 +269,7 @@ namespace Siltline
         bool SupportsLane(Vector2 p,Vector2 along,Vector2 side)
         {
             if (!Intact(p) || !Intact(p+along) || !Intact(p-along)) return false;
-            if (map.Cuts.Count==0) return true;
+            if (map.GroundVersion==0) return true;
             if (!Uncut(p+side) || !Uncut(p-side)) return false;
             side*=Taper;
             return Uncut(p+along+side) && Uncut(p+along-side) &&
@@ -276,7 +285,7 @@ namespace Siltline
                 var p=points[i];
                 var at=p.Ground();
                 float cut=field.CutWeight(at);
-                if ((reset || cut>.13f) && Mathf.Abs(p.y-GroundPoint(field,at,cut).y)>.01f) return true;
+                if ((reset || cut>.13f || field.ViewedCraters?.Weight(at)>0) && Mathf.Abs(p.y-GroundPoint(field,at,cut).y)>.01f) return true;
             }
             return false;
         }
@@ -285,7 +294,7 @@ namespace Siltline
         {
             for (int block=0;block<scarBlocks.Length;block++)
             {
-                if (!reset && !scarBlocks[block].Near(map,trackCuts)) continue;
+                if (!reset && !scarBlocks[block].Near(map,trackCuts,trackHoles)) continue;
                 int start=block*ScarBlock.Size;
                 for (int i=start;i<start+ScarBlock.Size;i++)
                 {
@@ -297,22 +306,27 @@ namespace Siltline
             }
         }
 
+        bool GroundChanged => trackCuts!=map.Cuts.Count || trackBed!=map.ViewedCraters ||
+            trackHoles!=(trackBed?.Holes.Count ?? 0);
+
         void WeatherTracks(float time)
         {
             bool due=time>=nextWeather || time<trackTime || time==trackTime && trackLight!=Landscape.DaylightFactor;
-            bool rebuilt=trackCuts!=map.Cuts.Count || trackRevision!=map.Routes.Revision;
+            bool rebuilt=GroundChanged || trackRevision!=map.Routes.Revision;
             if (due || rebuilt)
             {
                 nextWeather=time+.24f;
                 trackLight=Landscape.DaylightFactor;
                 if (hasPaths) WeatherPaths(time,rebuilt);
             }
-            bool reset=time<trackTime || trackCuts>map.Cuts.Count;
-            if (reset || trackCuts!=map.Cuts.Count) ExcavateScars(reset);
+            bool reset=time<trackTime || trackCuts>map.Cuts.Count || trackBed!=map.ViewedCraters;
+            if (reset || GroundChanged) ExcavateScars(reset);
             trackTime=time;
             if (rebuilt)
             {
                 trackCuts=map.Cuts.Count;
+                trackBed=map.ViewedCraters;
+                trackHoles=trackBed?.Holes.Count ?? 0;
                 trackRevision=map.Routes.Revision;
                 for (int i=0;i<wraps.Length;i++)
                     if (wraps[i]!=Vector2.zero && !Intact(wraps[i]))

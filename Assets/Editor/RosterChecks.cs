@@ -62,6 +62,47 @@ namespace Siltline.Editor
                     p.Goal.y>p.Position.y,"Wrong entry: "+role);
         }
 
+        static void FieldTeams(Vale map)
+        {
+            var line=Profile.Roster[(int)Role.Line];
+            var radio=new RadioCatalog(Resources.Load<TextAsset>("Field/Voices/Lines").text);
+            foreach (Faction faction in Enum.GetValues(typeof(Faction)))
+            {
+                var game=new Skirmish(map,new MatchRules(BattleMode.Conquest,versus:true,alderFaction:faction));
+                var f=game.Company;
+                var truck=game.Groups[2];
+                var watch=PostRoster.Empty;
+                string previous=null;
+                foreach (var (role,cost,range) in new[]{(Role.Engineer,160,Person.RifleRange),(Role.Scout,135,40f)})
+                {
+                    f.Personnel=3;
+                    f.Supplies=cost-1;
+                    Require(game.Enqueue(role)!=null && f.Queue.Count==0 && f.Supplies==cost-1 && f.Personnel==3,
+                        $"{faction} accepted or charged an unfunded {role}");
+                    ++f.Supplies;
+                    Require(game.Deploy(f,role,out var team)==null && f.Personnel==0 && f.Supplies==0 &&
+                        team.People.Length==3 && team.Role==role,$"{faction} failed to muster {role}");
+                    Require(team.Call!=previous && radio.Signs.ContainsKey(team.Call) &&
+                        team.Stats.SkinFor(faction)==line.SkinFor(faction) && FieldHud.Picture(team.Stats)==FieldHud.Picture(line),
+                        $"{faction} missing or conflicting call sign, portrait or uniform for {role}");
+                    previous=team.Call;
+                    foreach (var p in team.People)
+                    {
+                        Require(p.MemberRole==role && p.Range==range && p.Ammo>0,"Wrong rifle kit for "+role);
+                        p.Ammo=0;
+                    }
+                    team.Reserve=0;
+                    f.Sites[0].Ammo=Skirmish.Load;
+                    game.Distribute(f);
+                    Require(Array.TrueForAll(team.People,p=>p.Ammo>0) && game.Board(game.Groups[team.Id],truck)==null,
+                        $"{faction} could not resupply and board {role}");
+                    watch=watch.With(role,true);
+                }
+                Require(game.SeatsReserved(truck)==6 && game.WatchError(watch)==null && watch.Seats==6,
+                    $"{faction} lost a team in transport or outpost reservations");
+            }
+        }
+
         // Both forces use their own edge. Confirm that the order moves the
         // new section through the field without manual orders or teleporting.
         static void CheckArrival(Vale map,Role role)
@@ -1154,6 +1195,9 @@ namespace Siltline.Editor
             CheckInfantry(Role.Mortar);
             CheckInfantry(Role.Drone);
             var survey=Vale.Load();
+            FieldTeams(survey);
+            CheckArrival(survey,Role.Engineer);
+            CheckArrival(survey,Role.Scout);
             CheckArrival(survey,Role.Line);
             CheckArrival(survey,Role.AFV);
             CheckDrone();

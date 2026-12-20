@@ -256,7 +256,7 @@ namespace Siltline
 
             Vector3 Corner(Vector2 at)
             {
-                float floor=surface!=null ? surface.Floor(at.World(0)) : map.Elevation(at);
+                float floor=surface!=null ? surface.Floor(at.World(0)) : map.GroundHeight(at);
                 return at.World(floor+(surface!=null ? .009f : .016f));
             }
         }
@@ -269,7 +269,7 @@ namespace Siltline
             // WeatherTracks records this frame's phase. Publish pending marks
             // even when the field clock has stopped or been set back.
             if (time<=trackTime) lastUpload=float.NegativeInfinity;
-            bool dug=trackCuts!=map.Cuts.Count;
+            bool dug=GroundChanged;
             WeatherTracks(time);
             RefreshWalls(field,field.WallCount);
             bool hadClouds=vertices.Count!=0, hadSparks=sparks.Count!=0;
@@ -2817,7 +2817,8 @@ namespace Siltline
             bool water=InRiver(center);
             var spot=center.Ground();
             float floor=water ? 0 : map.ImpactFloor(spot);
-            if (!water && face==Vector3.zero && center.y<floor+.6f) Scorch(spot,1.45f*size);
+            if (!water && face==Vector3.zero && center.y<floor+.6f && map.ViewedCraters?.Shelters(spot)!=true)
+                Scorch(spot,1.45f*size);
             if (!InView(camera,center)) return;
             bool hellfire=shell==BlastCharge.Hellfire;
             var medium=water ? BurstMedium.Wake : face!=Vector3.zero || !LiftsDust(map,center,floor,hellfire) ? BurstMedium.Elevated :
@@ -2934,7 +2935,8 @@ namespace Siltline
         }
 
         internal static Vector3 GroundPoint(Battlefield map,Vector2 at) => GroundPoint(map,at,map.CutWeight(at));
-        static Vector3 GroundPoint(Battlefield map,Vector2 at,float cut) => at.World(map.ImpactFloor(at,cut)+.05f);
+        static Vector3 GroundPoint(Battlefield map,Vector2 at,float cut) =>
+            at.World((cut==0 ? map.GroundHeight(at,cut,map.Natural(at)) : map.ImpactFloor(at,cut))+.05f);
 
         // Use the same broken outline in the air and on the ground.
         internal readonly struct ClodRim

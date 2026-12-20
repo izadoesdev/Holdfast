@@ -432,7 +432,7 @@ namespace Siltline
             public string ClipName;
             public int ActiveIndex=-1, SampleCuts=-1;
             public Vector2 SamplePoint;
-            public float SampleWeight, SampleNatural;
+            public float SampleWeight, SampleNatural, SampleHeight;
             public bool OnBank => Contact.Detail>0 && LastRoom<0 && SampleWeight>.13f;
             public Quaternion GroundTilt;
             public float GroundHeight;
@@ -485,6 +485,7 @@ namespace Siltline
             distantPaint=Team(far.GetComponentInChildren<MeshRenderer>().sharedMaterial,1);
             var district = new GameObject("Amber Vale").transform;
             district.SetParent(parent,false);
+            game.Map.ViewedCraters=game.ObservedCraters;
             land = new Landscape(game.Map,district,friendly);
             sight = new GroundSight(game.Map);
             effects = new FieldEffects(game.Map,root,land);
@@ -1819,19 +1820,20 @@ namespace Siltline
             return f.Bearing;
         }
 
-        // Terrain changes only when cuts are appended. Keep this separate from
+        // Terrain changes as cuts and surveyed shell holes arrive. Keep this separate from
         // DisplayPoint, which may be smoothed or offset inside a room.
         Vector3 Sample(Figure f,Vector2 point)
         {
             var map=game.Map;
-            if (f.SampleCuts!=map.SurfaceRevision || !f.SamplePoint.Equals(point))
+            if (f.SampleCuts!=map.GroundVersion || !f.SamplePoint.Equals(point))
             {
                 f.SamplePoint=point;
-                f.SampleCuts=map.SurfaceRevision;
+                f.SampleCuts=map.GroundVersion;
                 f.SampleWeight=map.CutWeight(point);
                 f.SampleNatural=map.Natural(point);
+                f.SampleHeight=map.GroundHeight(point,f.SampleWeight,f.SampleNatural);
             }
-            return point.World(f.SampleNatural+Battlefield.Deformation(f.SampleWeight));
+            return point.World(f.SampleHeight);
         }
 
         static void ResetPlacement(Figure f)
@@ -1865,7 +1867,7 @@ namespace Siltline
             var point=pose.Position+offset;
             if (pose.Building>=0)
                 return point.World(game.Map.SightBase(point,game.Structures[pose.Building])+pose.Lift+pose.Storey);
-            return f==null ? point.World(game.Map.Elevation(point)) : Sample(f,point);
+            return f==null ? point.World(game.Map.GroundHeight(point)) : Sample(f,point);
         }
 
         static bool PlaceAtPost(Figure f,in Motion pose,Structure building,bool fallen,bool continuous,

@@ -221,6 +221,13 @@ namespace Siltline
         internal readonly (string model,Vector2 at,float yaw,int side)[] FixedWorks;
         public readonly Routes Routes;
         public readonly List<(Vector2 a, Vector2 b,int front)> Cuts = new();
+        internal readonly CraterBed Craters=new();
+        readonly CraterBed[] craterReports={new(0),new(1),new(2),new(3)};
+        internal CraterBed KnownCraters(int side) => side==0 ? Craters : craterReports[MatchRules.IndexOf(side)];
+        // Presentation only. A blind fire mission must not expose a change in the ground.
+        internal CraterBed ViewedCraters;
+        internal int CraterVersion => ViewedCraters?.Version ?? 0;
+        internal int GroundVersion => SurfaceRevision+CraterVersion;
         internal readonly List<TrenchHub> TrenchHubs = new();
         internal TrenchBanks Banks { get; private set; }
         internal void AddHub(TrenchHub hub)
@@ -1174,14 +1181,14 @@ namespace Siltline
         // collisions in this rolling 32 m square.
         const int RefugeSide=32, RefugeReach=12;
         readonly int[] rejectedRefuges=new int[RefugeSide*RefugeSide];
-        (int routes,int cuts,int cleared) refugeRevision;
+        ((int,int,int),int) refugeRevision;
 
-        // Only foot obstacles, newly dug floor and cleared rails change the
+        // Only foot obstacles, excavations and cleared rails change the
         // terrain test. A new tick or a moving neighbour doesn't change it.
         internal (int routes,int cuts,int cleared) RefugeTerrain =>
             (Routes.RevisionOf(Travel.Foot),Cuts.Count,Cleared.Count);
 
-        internal bool RefugeChanged(Vector2 at,(int routes,int cuts,int cleared) since)
+        internal bool RefugeChanged(Vector2 at,(int routes,int cuts,int cleared) since,int side,int surveyed)
         {
             var now=RefugeTerrain;
             if (since.routes!=now.routes || since.cleared!=now.cleared) return true;
@@ -1192,20 +1199,23 @@ namespace Siltline
                 var (a,b,_)=Cuts[i];
                 if (DistanceToLine(at,a,b)<=RefugeReach+TrenchFloorRadius) return true;
             }
+            var holes=KnownCraters(side).Holes;
+            for (int i=surveyed;i<holes.Count;i++)
+                if (Vector2.Distance(at,holes[i].At)<=RefugeReach+holes[i].Radius) return true;
             return false;
         }
 
-        internal bool RefugeGround(Vector2 p,out bool shelter,out bool floor)
+        internal bool RefugeGround(Vector2 p,out bool shelter,out bool floor,int side=0)
         {
             shelter=floor=false;
             if (!Routes.Free(p,Travel.Foot) || RailInside(p)) return false;
-            shelter=ShelteredInside(p,out floor,out float cut);
+            shelter=ShelteredInside(p,out floor,out float cut,KnownCraters(side));
             return shelter ? floor || cut<=TrenchBank : NearBarrier(p);
         }
 
         internal Vector2 Refuge(Person walker,int tick,out List<Vector2> detour)
         {
-            var revision=RefugeTerrain;
+            var revision=(RefugeTerrain,Craters.Holes.Count);
             if (revision!=refugeRevision)
             {
                 Array.Clear(rejectedRefuges,0,rejectedRefuges.Length);
@@ -1263,10 +1273,10 @@ namespace Siltline
                 // The midpoint may be closer than this centre.
                 bool inReach=InReach(d);
                 if (!inReach && CutWeight(p)<TrenchFloor) continue;
-                if (!RefugeGround(p,out bool shelter,out bool floor))
+                if (!RefugeGround(p,out bool shelter,out bool floor,walker.Team.Side))
                 {
-                    // A sample on the wall projects to the walker's side.
-                    if (!Routes.ByWall(center)) rejected=cell;
+                    // Wall slots depend on the walker, crater surveys on the side.
+                    if (!Routes.ByWall(center) && !Craters.Shelters(p)) rejected=cell;
                     continue;
                 }
                 float cost=d+(shelter ? 0 : 4);
@@ -1792,13 +1802,23 @@ namespace Siltline
 
         // The ground mesh interpolates displaced heights. Applying the nonlinear
         // brush to an interpolated weight can bury a whole tread on the slope.
-        internal float DugHeight(Vector2 p)
+        internal float DugHeight(Vector2 p,bool viewed=false)
         {
             var (a,b,c,w)=SurveyFace(p,2);
             return w.x*Height(a)+w.y*Height(b)+w.z*Height(c);
 
-            float Height(Vector2 at) => SurveyHeight(at)+ProfileOffset(at,Deformation(CutWeight(at)));
+            float Height(Vector2 at) => SurveyHeight(at)+ProfileOffset(at,Deformation(viewed ? GroundWeight(at) : CutWeight(at)));
         }
+
+        internal float GroundWeight(Vector2 p)
+        {
+            float cut=CutWeight(p);
+            return cut>0 || ViewedCraters==null ? cut : ViewedCraters.Weight(p);
+        }
+
+        internal float GroundHeight(Vector2 p) => GroundHeight(p,CutWeight(p),Natural(p));
+        internal float GroundHeight(Vector2 p,float cut,float natural) =>
+            cut==0 && ViewedCraters?.Weight(p)>0 ? DugHeight(p,true) : natural+Deformation(cut);
 
         internal float ProfileOffset(Vector2 p,float depth)
         {
@@ -1828,6 +1848,7 @@ namespace Siltline
         // A contact patch can cross a bank even when its centre is on untouched ground.
         internal bool NearExcavation(Vector2 p,int radius)
         {
+            if (ViewedCraters!=null && ViewedCraters.Near(p,radius)) return true;
             if (!hasExcavation) return false;
             int x=Mathf.FloorToInt(p.x), z=Mathf.FloorToInt(p.y);
             int right=Mathf.Min(Width-1,x+radius)>>2, top=Mathf.Min(Height-1,z+radius)>>2;
@@ -1869,19 +1890,21 @@ namespace Siltline
             w <= .13f ? 0f :
             .225f * (Smooth(.13f, SpoilCrest, w) - Smooth(SpoilCrest, 1.15f, w)) - 1.23f*Smooth(.945f, TrenchFloor, w);
         public float Elevation(Vector2 p) => Natural(p) + Deformation(CutWeight(p));
-        public bool Sheltered(Vector2 p) => Sheltered(p,out _);
+        // Strategic surveys and old field marks must not disclose unseen shell holes.
+        public bool Sheltered(Vector2 p) => Size.Inside(p) && ShelteredInside(p,out _,out _,null);
 
-        internal bool Sheltered(Vector2 p,out bool onFloor)
+        internal bool Sheltered(Vector2 p,out bool onFloor,int side=0)
         {
             onFloor=false;
-            return Size.Inside(p) && ShelteredInside(p,out onFloor,out _);
+            return Size.Inside(p) && ShelteredInside(p,out onFloor,out _,KnownCraters(side));
         }
 
-        bool ShelteredInside(Vector2 p,out bool onFloor,out float cut)
+        bool ShelteredInside(Vector2 p,out bool onFloor,out float cut,CraterBed holes)
         {
             cut=hasExcavation ? CutInside(p) : 0;
             onFloor=cut>=TrenchFloor;
-            return cut>TrenchBank || cover[(int)(p.y*2)]?[(int)(p.x*2)]==true;
+            return cut>TrenchBank || cover[(int)(p.y*2)]?[(int)(p.x*2)]==true ||
+                cut==0 && holes?.Shelters(p)==true;
         }
 
         public static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)

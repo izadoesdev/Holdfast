@@ -124,7 +124,8 @@ namespace Siltline.Editor
         {
             var flat=Flat(vale);
             var log=new StringBuilder("Infantry contact, 5 seconds per case, first shot in ticks, zero means silent");
-            foreach (var role in new[]{Role.Line,Role.Guard,Role.AntiArmor,Role.Sniper,Role.Medic,Role.Drone,Role.Mortar})
+            foreach (var role in new[]{Role.Line,Role.Guard,Role.AntiArmor,Role.Sniper,Role.Medic,Role.Drone,Role.Mortar,
+                Role.Engineer,Role.Scout})
             foreach (int gap in new[]{5,30,65,120,145,185})
             foreach (var mode in new[]{"front","rear","exchange","hold"})
             {
@@ -153,7 +154,8 @@ namespace Siltline.Editor
                     }
                 }
                 if (mode=="hold" && rounds!=0 || other.HoldFire && returnFire!=0 ||
-                    mode=="front" && role==Role.Line && gap<=30 && rounds==0)
+                    mode=="front" && role is Role.Line or Role.Engineer or Role.Scout && gap<=30 && rounds==0 ||
+                    mode=="front" && role==Role.Scout && gap>=65 && rounds>0)
                     throw new InvalidOperationException($"Fire control in {role} {gap} {mode}, sent {rounds}, received {returnFire}");
                 int mobile=Array.FindAll(team.People,p=>p.Mobile).Length;
                 log.AppendLine().Append($"CONTACT {role} {gap} {mode} first={first} slots={shooters} rounds={rounds} opposing={returnFire} pinned={pinned} mobile={mobile}");

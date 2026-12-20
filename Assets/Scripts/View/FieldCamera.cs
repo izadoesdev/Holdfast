@@ -436,8 +436,8 @@ namespace Siltline
 
         Vector3 Sample(Ray ray, ref Probe probe)
         {
-            if (probe.Cuts != map.Cuts.Count || !probe.Origin.Equals(ray.origin) || !probe.Direction.Equals(ray.direction))
-                probe = new Probe { Origin = ray.origin, Direction = ray.direction, Cuts = map.Cuts.Count, Point = GroundPoint(ray) };
+            if (probe.Cuts != map.GroundVersion || !probe.Origin.Equals(ray.origin) || !probe.Direction.Equals(ray.direction))
+                probe = new Probe { Origin = ray.origin, Direction = ray.direction, Cuts = map.GroundVersion, Point = GroundPoint(ray) };
             return probe.Point;
         }
 
@@ -477,7 +477,7 @@ namespace Siltline
             float near = Mathf.Max(0,(groundTop-ray.origin.y)/dir.y);
             float far = Mathf.Min((groundBottom-ray.origin.y)/dir.y,Lens.farClipPlane-Lens.nearClipPlane);
             if (near>=far) return ray.GetPoint(far);
-            float cell = map.Cuts.Count==0 ? 1 : .5f;
+            float cell = map.GroundVersion==0 ? 1 : .5f;
             (float next,float step) Edge(float at,float speed)
             {
                 if (speed==0) return (float.PositiveInfinity,float.PositiveInfinity);
@@ -526,7 +526,7 @@ namespace Siltline
         float Clearance(Ray ray, float t)
         {
             var p = ray.GetPoint(t);
-            return p.y-map.Elevation(p.Ground());
+            return p.y-map.GroundHeight(p.Ground());
         }
 
         // Focus moved to another window and back: drop any momentum, drag or

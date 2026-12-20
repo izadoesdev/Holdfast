@@ -20,7 +20,7 @@ namespace Siltline
         readonly List<((Vector2 center,float radius,float width,int gap,int steps) shape,int start,int end,bool cut)> rings=new(128);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start,int end)> lines=new(128);
         readonly List<float> splits=new(32);
-        int treadRevision;
+        int treadRevision, craterRevision;
         readonly List<((Vector2,Vector2,Vector2,Vector2,int,int,bool) shape,int start,int end)> strips=new(128);
         readonly List<float> distances=new(128);
         readonly List<Vector2> banks=new(128);
@@ -98,7 +98,7 @@ namespace Siltline
 
         // A boundary triangle can already be higher than the duckboards.
         internal static float CutSurface(Battlefield map,Vector2 point) =>
-            Mathf.Max(map.DugHeight(point),map.RootHeight(point,Battlefield.BoardLevel));
+            Mathf.Max(map.DugHeight(point,true),map.RootHeight(point,Battlefield.BoardLevel));
 
         // Match the triangles the camera sees, including the half-metre cut grid.
         Vector3 Drape(Vector2 point,bool uncut=false)
@@ -115,12 +115,12 @@ namespace Siltline
                 ((delta>0 ? Mathf.Floor(at)+1 : Mathf.Ceil(at)-1)-at)/delta;
             var span=(b-a)*2;
             float x=Boundary(a.x*2,span.x), y=Boundary(a.y*2,span.y);
-            float start=0, low=field.CutWeight(a);
+            float start=0, low=field.GroundWeight(a);
             while (true)
             {
                 float end=Mathf.Min(1,Mathf.Min(x,y));
-                float high=field.CutWeight(Vector2.Lerp(a,b,end));
-                float mid=field.CutWeight(Vector2.Lerp(a,b,(start+end)*.5f));
+                float high=field.GroundWeight(Vector2.Lerp(a,b,end));
+                float mid=field.GroundWeight(Vector2.Lerp(a,b,(start+end)*.5f));
                 float curve=2*(low+high-2*mid), slope=high-low-curve;
                 if (low>0 || mid>0 || high>0)
                 {
@@ -162,7 +162,7 @@ namespace Siltline
         // selection and connection marks resume on boards beyond the wall.
         void SurfaceBand(Vector2 a,Vector2 b,Vector2 c,Vector2 d,Color color,bool floor)
         {
-            if (field.Cuts.Count==0 || !field.NearExcavation((a+d)*.5f,
+            if (field.GroundVersion==0 || !field.NearExcavation((a+d)*.5f,
                 Mathf.CeilToInt(((c-a).magnitude+(b-a).magnitude)*.5f)+1))
             {
                 Quad(Drape(a),Drape(b),Drape(d),Drape(c),color);
@@ -233,7 +233,7 @@ namespace Siltline
 
             void Layer(float size,Color tint)
             {
-                var shape=(a,b,size,dashes,field.Cuts.Count,floor);
+                var shape=(a,b,size,dashes,field.GroundVersion,floor);
                 int start=vertexCount;
                 if (lineCount<previousLines && lines[lineCount].shape.Equals(shape))
                 {
@@ -314,7 +314,7 @@ namespace Siltline
             if (Mathf.Abs(Vector2.Dot(center-play.Rig.Focus,fieldRight))>sideLimit+outer) return;
             // The wider layer owns the excavation query for both strokes.
             bool cut=false;
-            if (ringCuts>0)
+            if (ringCuts>0 || field.CraterVersion!=0)
             {
                 var prior=ringCount<previousRings ? rings[ringCount] : default;
                 cut=previousCuts==ringCuts && prior.shape.center.Equals(center) &&
@@ -1081,8 +1081,9 @@ namespace Siltline
             previousCuts=ringCuts;
             ringCuts=field.Cuts.Count;
             previousLines=lineCount;
-            if (treadRevision!=play.View.Trenches.TreadRevision)
+            if (treadRevision!=play.View.Trenches.TreadRevision || craterRevision!=field.CraterVersion)
             {
+                craterRevision=field.CraterVersion;
                 treadRevision=play.View.Trenches.TreadRevision;
                 previousLines=previousRings=0;
                 previousFan=previousFootprint=default;

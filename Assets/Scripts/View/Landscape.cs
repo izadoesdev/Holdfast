@@ -122,7 +122,7 @@ namespace Siltline
         static readonly int FieldTime = Shader.PropertyToID("_FieldTime");
         static readonly Vector4 cutBlend=new(.045f,.46f,0,0);
 
-        int renderedCuts, renderedClearings;
+        int renderedCuts, renderedClearings, renderedHoles;
         Texture2D clearedCrowns;
         bool crownsChanged;
         static readonly int SceneryShadow=Shader.PropertyToID("_SceneryShadow");
@@ -605,7 +605,7 @@ namespace Siltline
                     int i=z*(edges+1)+x;
                     var p=start+new Vector2(x,z)*.5f;
                     var edge=new Vector2(x%2,-(z%2))*.5f;
-                    float weight=field.CutWeight(p);
+                    float weight=field.GroundWeight(p);
                     float depth=Battlefield.Deformation(weight);
                     float y=field.SurveyHeight(p)+depth;
                     if (depth<0) y=Mathf.Lerp(y,field.Bed(p)+depth,depth/Battlefield.FloorDrop);
@@ -625,8 +625,8 @@ namespace Siltline
                         x==edges && !tiles[patch.Key+Vector2Int.right].Fine ||
                         z==edges && !tiles[patch.Key+Vector2Int.up].Fine))
                         throw new System.InvalidOperationException($"Only one side of the ground was dug at {p}");
-                    if (field.CutWeight(p-Vector2.right*.5f)==0 && field.CutWeight(p+Vector2.right*.5f)==0 &&
-                        field.CutWeight(p-Vector2.up*.5f)==0 && field.CutWeight(p+Vector2.up*.5f)==0 &&
+                    if (field.GroundWeight(p-Vector2.right*.5f)==0 && field.GroundWeight(p+Vector2.right*.5f)==0 &&
+                        field.GroundWeight(p-Vector2.up*.5f)==0 && field.GroundWeight(p+Vector2.up*.5f)==0 &&
                         normals[i]!=(BedNormal(field,p-edge).normalized+BedNormal(field,p+edge).normalized)*.5f)
                         throw new System.InvalidOperationException($"Refinement changed the survey normal at {p}");
                 }
@@ -727,11 +727,11 @@ namespace Siltline
         internal static bool BareSoil(Battlefield field,Vector2 p)
         {
             var (a,b,c,w)=Battlefield.SurveyFace(p,2);
-            return w.x*SoilMask(field.CutWeight(a))+w.y*SoilMask(field.CutWeight(b))+
-                w.z*SoilMask(field.CutWeight(c))>=cutBlend.y*255;
+            return w.x*SoilMask(field.GroundWeight(a))+w.y*SoilMask(field.GroundWeight(b))+
+                w.z*SoilMask(field.GroundWeight(c))>=cutBlend.y*255;
         }
 
-        internal static float DugHeight(Battlefield field,Vector2 p) => field.DugHeight(p);
+        internal static float DugHeight(Battlefield field,Vector2 p) => field.DugHeight(p,true);
 
         void Excavate(Vector2 start,int x0,int z0,int x1,int z1)
         {
@@ -741,12 +741,13 @@ namespace Siltline
             for (int x=x0-1;x<=x1+1;x++)
             {
                 var p=start+new Vector2(x,z)*.5f;
-                float weight=field.CutWeight(p);
+                float weight=field.GroundWeight(p);
                 float depth=field.ProfileOffset(p,Battlefield.Deformation(weight));
                 heights[(z-z0+1)*span+x-x0+1]=depth;
                 if (weight==0 || x<x0 || x>x1 || z<z0 || z>z1) continue;
                 ref var vertex=ref vertices[z*side+x];
                 vertex.Mask.r=SoilMask(weight);
+                if (field.CutWeight(p)==0) vertex.Mask.g=(byte)Mathf.RoundToInt(weight*CraterBed.Precision);
                 vertex.Position.y+=depth;
             }
             // Add the half-metre change in grade to the original triangle's slope.
@@ -788,10 +789,10 @@ namespace Siltline
         internal const float CutReach = TrenchBanks.CutReach;
 
         // Use the same footprint for the survey and the actual cut, including its normal halo.
-        void Mark(Vector2 a,Vector2 b,bool survey=false)
+        void Mark(Vector2 a,Vector2 b,bool survey=false,float reach=CutReach)
         {
-            var low=Vector2.Min(a,b)-Vector2.one*CutReach;
-            var high=Vector2.Max(a,b)+Vector2.one*CutReach;
+            var low=Vector2.Min(a,b)-Vector2.one*reach;
+            var high=Vector2.Max(a,b)+Vector2.one*reach;
             var first = Chunk(low);
             var last = Chunk(high);
             for (int z = first.y; z <= last.y; ++z)
@@ -893,6 +894,12 @@ namespace Siltline
 
         void FitCuts()
         {
+            if (field.ViewedCraters is { } bed)
+                while (renderedHoles<bed.Holes.Count)
+                {
+                    var hole=bed.Holes[renderedHoles++];
+                    Mark(hole.At,hole.At,reach:hole.Radius+1);
+                }
             while (renderedCuts < field.Cuts.Count)
             {
                 var (a,b,front) = field.Cuts[renderedCuts++];
@@ -1061,6 +1068,13 @@ namespace Siltline
             while (renderedClearings<field.Cleared.Count)
                 RemoveScenery(renderedClearings++,tick,game.Viewer);
             ApplyCrownChanges();
+            if (field.ViewedCraters!=game.ObservedCraters)
+            {
+                if (field.ViewedCraters is { } old)
+                    foreach (var hole in old.Holes) Mark(hole.At,hole.At,reach:hole.Radius+1);
+                field.ViewedCraters=game.ObservedCraters;
+                renderedHoles=0;
+            }
             FitCuts();
             Rebuild(camera,game);
             rebuilt=Timings.Lap(Timings.Part.Earthworks,rebuilt);
@@ -1133,6 +1147,9 @@ namespace Siltline
                     if (Foliage<1 && Mathf.Repeat(rootPose.m03*7+rootPose.m23*13,1)>=Foliage) continue;
                     if (kind.Grass && (Mathf.Abs(ProjectRoot(horizontal,rootPose))>right ||
                         Mathf.Abs(ProjectRoot(vertical,rootPose))>top)) continue;
+                    // Keep the roots in the survey so a different seat cannot inherit this view.
+                    if (renderedHoles>0 && i<kind.Count &&
+                        field.ViewedCraters.Weight(new Vector2(rootPose.m03,rootPose.m23))>.13f) continue;
                     var pose=rootPose;
                     if (kind.Grass)
                     {

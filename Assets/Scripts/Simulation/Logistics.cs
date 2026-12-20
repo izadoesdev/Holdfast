@@ -447,6 +447,12 @@ namespace Siltline
 
         string NextCall(Force f,Role role,Profile model=null)
         {
+            // Both teams use the recorded Crew calls. Keep each speaker unique.
+            if (role is Role.Engineer or Role.Scout)
+            {
+                ++f.Serials[(int)role];
+                return "Crew "+(f.Serials[(int)Role.Engineer]+f.Serials[(int)Role.Scout]).ToString("00");
+            }
             bool union=f.Faction==Faction.Union;
             var profile=model ?? Profile.Roster[(int)role];
             string name=f.FreeTowns || !profile.Human ? f.UnitName(profile) : role switch
@@ -1034,7 +1040,8 @@ namespace Siltline
             foreach (var g in reports.Units)
             {
                 if (g.Party>=0 || !g.Ready || g.ReportedAt<0 || tick-g.ReportedAt>=CommandPost.Expiry ||
-                    g.Riding!=null || g.Boarding!=null || !g.Stats.CanCapture && !g.Stats.DirectArmor) continue;
+                    g.Riding!=null || g.Boarding!=null ||
+                    !g.Stats.CanCapture && !g.Stats.DirectArmor && g.Role is not (Role.Engineer or Role.Scout)) continue;
                 if (g.Stats.Human && (g.Position-wells.Center).sqrMagnitude<140*140) escortNear=true;
                 if (g.Busy || g.Reserved || PlayerOrder(g)) continue;
                 assault.Add(g.Id);

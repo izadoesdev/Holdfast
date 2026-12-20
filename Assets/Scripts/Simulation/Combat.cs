@@ -664,7 +664,7 @@ namespace Siltline
         float SingleShotRange => RifleRange*(Temper==Disposition.Careful ? .4f : .5f);
 
         internal bool SettlingOnMarch(float distanceSquared) =>
-            steadyTicks<ContactInterval && MemberRole==Role.Line && !Gunner && !Pinned && ActiveBurst==0 &&
+            steadyTicks<ContactInterval && MemberRole is Role.Line or Role.Engineer && !Gunner && !Pinned && ActiveBurst==0 &&
             distanceSquared>SingleShotRange*SingleShotRange && Walking && Duty==Duty.Moving && OnMarch;
 
         FireMode SelectFire(Person enemy,int tick,float distance,bool gun,bool suppressing)
@@ -811,10 +811,10 @@ namespace Siltline
             if (gunner && member!=Role.AntiArmor) return FixedGunRange;
             return member switch
             {
-                Role.Line => RifleRange, Role.Guard => GunRange,
+                Role.Line or Role.Engineer => RifleRange, Role.Guard => GunRange,
                 Role.Sniper => SniperRange,
                 // Support crews carry rifles to defend themselves close in.
-                Role.Medic or Role.Mortar or Role.Drone => 40, _ => 0
+                Role.Medic or Role.Mortar or Role.Drone or Role.Scout => 40, _ => 0
             };
         }
         internal float RangeSquared
@@ -1395,14 +1395,16 @@ namespace Siltline
         // The same test when choosing, travelling to and occupying a refuge.
         // Strain alone (e.g. exhaustion) supplies no direction.
         internal bool CoveredHere(Battlefield map,Vector2 at,int tick,bool? onFloor=null) =>
-            tick>=alarmUntil || (onFloor ?? map.CutWeight(at)>=Battlefield.TrenchFloor) || Screens(map,at,danger);
+            tick>=alarmUntil || (onFloor ?? map.CutWeight(at)>=Battlefield.TrenchFloor) ||
+            Screens(map,at,danger,at==Position ? 0 : Team.Side);
 
-        internal static bool Screens(Battlefield map,Vector2 at,Vector2 threat)
+        internal static bool Screens(Battlefield map,Vector2 at,Vector2 threat,int side=0)
         {
             var delta=threat-at;
             if (delta.sqrMagnitude<.0001f) return false;
             var ahead=Vector2.ClampMagnitude(delta,1.55f);
-            return map.CrossesRail(at,ahead) || !map.Routes.OpenSegment(at,at+ahead,Travel.Foot) ||
+            return map.KnownCraters(side).Screens(at,delta) || map.CrossesRail(at,ahead) ||
+                !map.Routes.OpenSegment(at,at+ahead,Travel.Foot) ||
                 !map.Routes.Free(at+ahead*.75f+Vector2.Perpendicular(ahead)*.55f,Travel.Foot) ||
                 !map.Routes.Free(at+ahead*.75f-Vector2.Perpendicular(ahead)*.55f,Travel.Foot);
         }

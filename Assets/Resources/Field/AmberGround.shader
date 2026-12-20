@@ -54,7 +54,7 @@ Shader "Siltline/Amber ground"
                 float4 clip : SV_POSITION;
                 float3 world : TEXCOORD0;
                 half3 normal : TEXCOORD1;
-                half2 dirtFog : TEXCOORD2;
+                half3 dirtFog : TEXCOORD2;
             };
 
             // Smooth value noise, about one feature per `p` unit.
@@ -103,7 +103,7 @@ Shader "Siltline/Amber ground"
                 o.clip = TransformWorldToHClip(o.world);
                 // Refined edges carry the original triangle's interpolated normal.
                 o.normal = TransformObjectToWorldNormal(normal,false);
-                o.dirtFog = half2(mask.r, ComputeFogFactor(o.clip.z));
+                o.dirtFog = half3(mask.r, ComputeFogFactor(o.clip.z), mask.g);
                 return o;
             }
 
@@ -187,6 +187,11 @@ Shader "Siltline/Amber ground"
                 }
                 if (distant>0)
                     albedo = lerp(albedo,lerp(ground.rgb,half3(.09,.059,.039),dug),distant);
+                // Scoured mineral rim around the carbon-dark bowl, including at command zoom.
+                half scorch=i.dirtFog.z;
+                half bowl=smoothstep(.65h,.93h,scorch);
+                half rim=smoothstep(.2h,.55h,scorch)*(1-smoothstep(.55h,.76h,scorch));
+                albedo*=1+rim*half3(.53,.44,.34)-bowl*half3(.79,.75,.69);
                 // Surface water loses its reflections at distance, but the soil stays damp.
                 half damp=weather.g*lerp(.34h,1,earth);
                 albedo*=1-half3(.38,.32,.26)*damp;

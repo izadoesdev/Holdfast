@@ -15,7 +15,8 @@ namespace Siltline.Editor
         public static void Run()
         {
             Excavation();
-            Sapping();
+            Sapping(Role.Line,Role.Guard);
+            Sapping(Role.Engineer,Role.Engineer);
             GunEntrances();
             DefenceDrafts();
             var area=new Rect(0,0,312,228);
@@ -175,7 +176,7 @@ namespace Siltline.Editor
             }
         }
 
-        static void Sapping()
+        static void Sapping(Role diggers,Role garrison)
         {
             var layout=Vale.Load();
             layout.props=Array.Empty<Vale.Prop>();
@@ -183,7 +184,7 @@ namespace Siltline.Editor
             var game=new Skirmish(layout,new MatchRules(BattleMode.Conquest,versus:true,supplies:300));
             var start=game.Company.Yard+new Vector2(18,20);
             var end=start+Vector2.right*9;
-            var team=game.StageCheck(1,Role.Line,start);
+            var team=game.StageCheck(1,diggers,start);
             var group=game.Groups[team.Id];
             var order=new BattleOrder(Request.Commission,value:(int)Works.Trench)
                 { Flag=true, Teams=new(){group}, Point=start, Path=new(){start,end} };
@@ -217,7 +218,7 @@ namespace Siltline.Editor
             var center=game.Company.Yard+new Vector2(18,38);
             game.Complete(new Assignment { Type=Works.Outpost,Side=1,Start=center,End=center });
             var ring=game.Structures[^1];
-            var watch=game.StageCheck(1,Role.Guard,ring.Door);
+            var watch=game.StageCheck(1,garrison,ring.Door);
             var report=game.Groups[watch.Id];
             Require(game.Garrison(report,ring),"could not assign a ring watch");
             for (int i=0;i<1200 && (!game.CanSap(report) || !watch.Leader.AtPost);i++) game.Tick();
