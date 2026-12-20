@@ -47,6 +47,12 @@ namespace Siltline.Editor
             Check(!rifle.Kit.Spent && game.SmokeThrows.Count==1 && medic.Kit.Spent &&
                 casualty.Helper==medic && medic.Duty==Duty.Assisting,"interruption, spend or rescue assignment");
             var round=game.SmokeThrows[0].round;
+            var hand=round.From+new Vector3(.32f,.39f,.12f);
+            Check(FieldEffects.SmokePoint(round,release-1,hand)==hand &&
+                FieldEffects.SmokePoint(round,release,hand)==hand &&
+                FieldEffects.SmokePoint(round,release,null)==round.From &&
+                FieldEffects.SmokePoint(round,release+4,hand)==FieldEffects.SmokePoint(round,release+4,null),
+                "visible smoke throw missed the glove or drifted from its simulated flight");
             Check(!FieldEffects.GrenadePoint(round,release-1,out _) &&
                 FieldEffects.GrenadePoint(round,(release+Grenade.Flight)*.5f,out var apex) && apex.y>round.From.y,
                 "canister missing its release or arc");

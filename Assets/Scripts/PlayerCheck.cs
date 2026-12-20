@@ -3321,6 +3321,10 @@ namespace Siltline
             yield return null;
             pendingStill=()=>Save(lens,target,"FireSpread");
             yield return posed;
+            field.Rig.Frame(wide,44);
+            yield return SettleSurvey(field);
+            pendingStill=()=>Save(lens,target,"FireSpreadField");
+            yield return posed;
 
             var road=game.Bridges.First(b=>b.Open && !b.Temporary);
             int vents=house.Fire.Vents.Count;
