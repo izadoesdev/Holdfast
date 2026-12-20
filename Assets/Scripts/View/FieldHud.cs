@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 namespace Siltline
@@ -28,21 +29,22 @@ namespace Siltline
         readonly Vector3[] positions = new Vector3[MaxVertices];
         readonly Color32[] tints = new Color32[MaxVertices];
         readonly Vector2[] coordinates = new Vector2[MaxVertices];
-        static readonly int[] triangles = QuadIndices();
+        static readonly ushort[] triangles=QuadIndices(), emptyIndices=new ushort[triangles.Length];
         int vertexCount;
 
-        static int[] QuadIndices()
+        static ushort[] QuadIndices()
         {
-            var indices = new int[MaxVertices/4*6];
+            var indices = new ushort[MaxVertices/4*6];
             for (int k=0,i=0;k<MaxVertices;k+=4)
             {
-                indices[i++]=k; indices[i++]=k+1; indices[i++]=k+2;
-                indices[i++]=k+2; indices[i++]=k+3; indices[i++]=k;
+                indices[i++]=(ushort)k; indices[i++]=(ushort)(k+1); indices[i++]=(ushort)(k+2);
+                indices[i++]=(ushort)(k+2); indices[i++]=(ushort)(k+3); indices[i++]=(ushort)k;
             }
             return indices;
         }
         Mesh sheetMesh;
-        int indexedVertices;
+        int indexCount,indexCapacity;
+        Vector2 meshSize;
         Texture2D sheet;
         Material printMaterial;
         Metrics layout;
@@ -363,9 +365,12 @@ namespace Siltline
             return i<0 ? '?'-' ' : 95+i;
         }
 
-        float Length(string text,float size,Type type = Type.Book,float spacing = 0)
+        float Length(string text,float size,Type type = Type.Book,float spacing = 0) =>
+            SpanLength(text,size,type,spacing);
+
+        float SpanLength(System.ReadOnlySpan<char> text,float size,Type type = Type.Book,float spacing = 0)
         {
-            if (string.IsNullOrEmpty(text)) return 0;
+            if (text.IsEmpty) return 0;
             float n = 0;
             var face = widths[(int)type];
             for (int j=0; j<text.Length; j++) n += face[Index(text[j])];
@@ -373,12 +378,16 @@ namespace Siltline
         }
 
         void Text(string text,float x,float cy,float size,Color32 tint,Type type = Type.Book,
-                  Align align = Align.Left,float spacing = 0,float max = float.PositiveInfinity)
+                  Align align = Align.Left,float spacing = 0,float max = float.PositiveInfinity) =>
+            TextSpan(text,x,cy,size,tint,type,align,spacing,max);
+
+        void TextSpan(System.ReadOnlySpan<char> text,float x,float cy,float size,Color32 tint,
+                      Type type,Align align,float spacing,float max)
         {
-            if (string.IsNullOrEmpty(text) || max<=0) return;
+            if (text.IsEmpty || max<=0) return;
             if (max < float.PositiveInfinity || align != Align.Left)
             {
-                float length = Length(text,size,type,spacing);
+                float length = SpanLength(text,size,type,spacing);
                 if (length > max)
                 {
                     size *= max/length;
@@ -420,9 +429,10 @@ namespace Siltline
             return showSeconds ? Join(time,second<10?":0":":",Number(second)) : time;
         }
 
+        const int CacheLimit=512;
         static void Store<TKey,TValue>(Dictionary<TKey,TValue> cache,TKey key,TValue value)
         {
-            if (cache.Count>=512) cache.Clear();
+            if (cache.Count>=CacheLimit) cache.Clear();
             cache.Add(key,value);
         }
 
@@ -489,30 +499,57 @@ namespace Siltline
             long started = Timings.Cpu;
             vertexCount=0;
             Populate();
-            if (!sheetMesh)
-            {
-                // The canvas reads 16-bit indices only.
-                sheetMesh = new Mesh { name = "Field notes" };
-                sheetMesh.MarkDynamic();
-                indexedVertices=-1;
-            }
-            // Quad indices only change with the count. Moving labels still change bounds.
-            bool resize=indexedVertices!=vertexCount;
-            if (resize) sheetMesh.Clear();
-            sheetMesh.SetVertices(positions,0,vertexCount);
-            sheetMesh.SetColors(tints,0,vertexCount);
-            sheetMesh.SetUVs(0,coordinates,0,vertexCount);
-            if (resize)
-            {
-                sheetMesh.SetTriangles(triangles,0,vertexCount/4*6,0);
-                indexedVertices=vertexCount;
-            }
-            else if (vertexCount>0) sheetMesh.RecalculateBounds();
+            UploadSheet();
             canvasRenderer.SetMesh(sheetMesh);
             drawnPause=PauseKey;
             BuildMs = FieldGame.Elapsed(ref started);
             Timings.Add(Timings.Part.Hud,BuildMs);
             Timings.Add(Timings.Part.View,BuildMs);
+        }
+
+        void UploadSheet()
+        {
+            if (!sheetMesh)
+            {
+                sheetMesh = new Mesh { name = "Field notes" };
+                sheetMesh.MarkDynamic();
+                indexCount=indexCapacity=0;
+            }
+            if (vertexCount==0)
+            {
+                if (indexCount!=0) sheetMesh.Clear();
+                indexCount=indexCapacity=0;
+                return;
+            }
+            const MeshUpdateFlags flags=MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontNotifyMeshUsers;
+            int count=vertexCount/4*6;
+            Debug.Assert(vertexCount%4==0 && count<=triangles.Length && triangles[count-2]==vertexCount-1);
+            // Retire references before removing vertices. Capture reads exactly the live colour stream.
+            if (count<indexCount)
+                sheetMesh.SetIndexBufferData(emptyIndices,0,count,indexCount-count,flags);
+            sheetMesh.SetVertices(positions,0,vertexCount,flags);
+            sheetMesh.SetColors(tints,0,vertexCount,flags);
+            sheetMesh.SetUVs(0,coordinates,0,vertexCount,flags);
+            if (count==indexCount && meshSize.Equals(drawnAt.size)) return;
+
+            if (count>indexCapacity)
+            {
+                sheetMesh.SetIndexBufferParams(count,IndexFormat.UInt16);
+                sheetMesh.subMeshCount=1;
+                indexCapacity=count;
+                indexCount=0;
+            }
+            if (count>indexCount)
+                sheetMesh.SetIndexBufferData(triangles,indexCount,indexCount,count-indexCount,flags);
+            indexCount=count;
+            meshSize=drawnAt.size;
+            // The overlay fills the canvas from its top-left pivot, even while labels glide.
+            var bounds=new Bounds(new Vector3(meshSize.x*.5f,-meshSize.y*.5f),meshSize);
+            sheetMesh.SetSubMesh(0,new SubMeshDescriptor(0,count) {
+                firstVertex=0,vertexCount=vertexCount,bounds=bounds
+            },flags);
+            sheetMesh.bounds=bounds;
+            Debug.Assert(sheetMesh.vertexCount==vertexCount && sheetMesh.GetIndexCount(0)==count);
         }
 
         float? BattleScale => play.Modal ? null : play.Prefs.HudScale.Factor;

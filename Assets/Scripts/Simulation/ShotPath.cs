@@ -29,8 +29,10 @@ namespace Siltline
 
         const float Acceleration=.36f;
 
-        internal static Vector3 Arc(Vector3 travel) =>
-            Vector3.up*(4*Mathf.Min(1.65f,travel.magnitude*.06f))-Acceleration*travel;
+        internal static Vector3 Arc(Vector3 travel) => Arc(travel,travel.magnitude);
+
+        static Vector3 Arc(Vector3 travel,float length) =>
+            Vector3.up*(4*Mathf.Min(1.65f,length*.06f))-Acceleration*travel;
 
         internal static Vector3 At(Vector3 from,Vector3 to,Vector3 bend,float t) =>
             Vector3.LerpUnclamped(from,to,t)+bend*(t*(1-t));
@@ -115,14 +117,24 @@ namespace Siltline
         // Keep the launch curve. Only the part ahead of the round can hit a
         // rebuilt wall. A vacated aim point can be passed on that same curve.
         internal static ShotPath Remaining(Battlefield map,Vector3 from,Vector3 aim,bool rocket,
-            float after,float range,Skirmish game=null,Person shooter=null,Person target=null,bool checkTarget=false)
+            float after,float range,Skirmish game=null,Person shooter=null,Person target=null,bool checkTarget=false,
+            Stance? launchStance=null)
         {
-            float end=range>0 ? Mathf.Max(1,range/Mathf.Max(.01f,(aim-from).magnitude)) : 1;
-            var path=new ShotPath { after=after, Time=rocket ? Clock(end) : end,
-                Point=aim, Bend=rocket ? Arc(aim-from) : default };
+            var path=new ShotPath { after=after, Time=1, Point=aim };
+            if (rocket || range>0)
+            {
+                var travel=aim-from;
+                float length=travel.magnitude;
+                float end=range>0 ? Mathf.Max(1,range/Mathf.Max(.01f,length)) : 1;
+                path.Time=rocket ? Clock(end) : end;
+                if (rocket) path.Bend=Arc(travel,length);
+            }
             if (checkTarget)
             {
-                if (target.Team.Stats.Human) path.CheckBody(map,target,from,aim,game?.Ticks ?? -1);
+                // Only the two launch traces share the aim pose. In flight the target can duck.
+                Debug.Assert(!launchStance.HasValue || after==0 && !target.Inside);
+                if (target.Team.Stats.Human)
+                    path.CheckBody(map,target,from,aim,launchStance ?? Skirmish.BodyStance(map,target,game?.Ticks ?? -1));
                 else path.CheckHull(map,target,from,aim);
             }
             var a=At(from,aim,path.Bend,after);
@@ -141,7 +153,8 @@ namespace Siltline
         void Find(Battlefield map,Vector3 from,Vector3 to,List<Structure> candidates,Vector3 begin,Vector3 end)
         {
             var a=begin.Ground();
-            var d=end.Ground()-a;
+            var finish=end.Ground();
+            var d=finish-a;
             float inverse=1/Mathf.Max(d.sqrMagnitude,.000001f);
             foreach (var b in candidates)
             {
@@ -154,8 +167,8 @@ namespace Siltline
                 if (distance2>(b.Half+Vector2.one*reach).sqrMagnitude) continue;
                 Trace(map,b,from,to);
             }
-            var low=Vector2.Min(a,end.Ground());
-            var high=Vector2.Max(a,end.Ground());
+            var low=Vector2.Min(a,finish);
+            var high=Vector2.Max(a,finish);
             foreach (var run in map.BagRuns)
             {
                 if (run.low.x>high.x || run.low.y>high.y || run.high.x<low.x || run.high.y<low.y) continue;
@@ -350,10 +363,9 @@ namespace Siltline
             return Surface(map,from,to,lo,mid,a,m) || Surface(map,from,to,mid,hi,m,b);
         }
 
-        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,int tick)
+        void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,Stance stance)
         {
-            var stance=Skirmish.BodyStance(map,p,tick);
-            LocalRay(from,aim,p.Position,p.Facing,map.Elevation(p.Position)+map.BoardLift(p.Position));
+            LocalRay(from,aim,p.Position,p.Facing,p.SightGround(map,p.Position)+map.BoardLift(p.Position));
             var travel=aim-from;
             // Art/rig.py plants the prone hips 23 cm behind the origin.
             // Art/people.py puts the sleeves outside the 44 cm chest.
@@ -466,6 +478,7 @@ namespace Siltline
         {
             internal static readonly (Vector2 at,Vector2 axis,float half)[] Rim=NestRim();
             internal static readonly Vector3[] Timber=Rafter();
+            internal static readonly Vector2[] Arch=BarrelProfile();
         }
 
         // Art/works.py nest: four courses along eight chords. Join only the
@@ -746,14 +759,26 @@ namespace Siltline
             return false;
         }
 
+        static Vector2[] BarrelProfile()
+        {
+            const int segments=16;
+            var points=new Vector2[segments];
+            for (int i=0;i<points.Length;i++)
+            {
+                float angle=(i-7)*(Mathf.PI/segments);
+                points[i]=new Vector2(Mathf.Sin(angle),Mathf.Cos(angle));
+            }
+            return points;
+        }
+
         void Barrel(Structure b,float eaves)
         {
             float width=b.Half.x+.15f, end=b.Half.y+.135f;
             float x=-width,y=eaves+.054f;
-            for (int i=0;i<16;i++)
+            var arch=Fixtures.Arch;
+            for (int i=0;i<arch.Length;i++)
             {
-                float angle=(i-7)*(Mathf.PI/16);
-                float x1=width*Mathf.Sin(angle), y1=eaves+1.99f*Mathf.Cos(angle)+.054f;
+                float x1=width*arch[i].x, y1=eaves+1.99f*arch[i].y+.054f;
                 float front=b.Damaged && i>=9 ? -2.73f+i%3*.66f : -end;
                 if (Panel(b,new(x,y,front),new(x1,y1,front),new(x1,y1,end),new(x,y,end))) return;
                 for (int side=-1;side<=1;side+=2)

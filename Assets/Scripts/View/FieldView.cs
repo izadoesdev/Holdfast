@@ -199,6 +199,9 @@ namespace Siltline
             public readonly List<Renderer> Shells = new List<Renderer>();
             public Renderer Shell, ShellDamaged, Roof, RoofDamaged, Sandbags, Bunker, Rubble, Glass, Rooms;
             public Renderer Whole, Ground, UpperShell, UpperDamaged, UpperSandbags, UpperBunker, UpperGlass, UpperDetail, Loft;
+            public MeshFilter GlassFilter, UpperGlassFilter;
+            MeshFilter rubbleFilter;
+            public MeshFilter RubbleFilter => rubbleFilter??=Rubble.GetComponent<MeshFilter>();
             public Bounds RoomBounds;
             public int LightVersion=-1;
             public CutFloor LowerFloor, UpperFloor;
@@ -207,7 +210,7 @@ namespace Siltline
             public float Open, Cut;
             public bool Inspecting, Lowered, LitWindows;
             public int ViewLevel, FloorLock=-1;
-            public readonly List<(MeshFilter filter,Mesh original,Mesh low,bool upper)> Sections=new();
+            public readonly List<(Renderer part,MeshFilter filter,Mesh original,Mesh low,bool upper)> Sections=new();
             public readonly List<Renderer> Trim=new();
             public bool Faded, Near;
             public int Shown = -1, Upstairs, Downstairs, OnRoof;
@@ -239,7 +242,7 @@ namespace Siltline
                 if (active==Inspecting && Lowered==lower) return;
                 Inspecting=active;
                 Lowered=lower;
-                foreach (var (filter,original,low,upper) in Sections)
+                foreach (var (_,filter,original,low,upper) in Sections)
                     filter.sharedMesh=(upper ? active : lower) ? low :
                         Broken.TryGetValue(filter,out var part) ? part.copy : original;
             }
@@ -251,14 +254,14 @@ namespace Siltline
             {
                 if (post<0 || (Opened & (1<<post))!=0 || Data.IsRoof(post)) return;
                 bool upstairs=Data.Level(post)==1;
-                var glass=upstairs?UpperGlass:Glass;
-                if (!glass) return;
-                var filter=glass.GetComponent<MeshFilter>();
-                if (!filter || !filter.sharedMesh.isReadable) return;
+                var filter=upstairs ? UpperGlassFilter : GlassFilter;
+                if (!filter) return;
+                var source=filter.sharedMesh;
+                if (!source || !source.isReadable) return;
                 var mesh=upstairs?UpperPanes:LowerPanes;
                 if (!mesh)
                 {
-                    mesh=Object.Instantiate(filter.sharedMesh);
+                    mesh=Object.Instantiate(source);
                     if (upstairs) UpperPanes=mesh;
                     else LowerPanes=mesh;
                     filter.sharedMesh=mesh;
@@ -307,7 +310,7 @@ namespace Siltline
                     var hit=BreakAtWall(Data,out var outward);
                     if (damageStage!=Data.Stage && Rubble)
                     {
-                        var filter=Rubble.GetComponent<MeshFilter>();
+                        var filter=RubbleFilter;
                         if (!Broken.TryGetValue(filter,out var spill))
                         {
                             spill=(filter.sharedMesh,new Mesh { name="Fallen masonry" },null,null);
@@ -1047,10 +1050,10 @@ namespace Siltline
                 }
             }
             b.Paint = b.Shell ? b.Shell.sharedMaterial : friendly;
+            b.GlassFilter=PrepareGlass(b.Glass);
+            b.UpperGlassFilter=PrepareGlass(b.UpperGlass);
             if (data.CanAdapt)
             {
-                PrepareGlass(b.Glass);
-                PrepareGlass(b.UpperGlass);
                 DressDistrict(b);
                 b.Entry=FitDoor(b);
                 // The two-storey combined shell is only used with the roof on.
@@ -1068,17 +1071,18 @@ namespace Siltline
 
         readonly List<int> paneIndices=new();
 
-        void PrepareGlass(Renderer glass)
+        MeshFilter PrepareGlass(Renderer glass)
         {
-            if (!glass || !glass.TryGetComponent<MeshFilter>(out var filter)) return;
+            if (!glass || !glass.TryGetComponent<MeshFilter>(out var filter)) return null;
             var mesh=filter.sharedMesh;
-            if (!mesh || !mesh.isReadable) return;
+            if (!mesh || !mesh.isReadable) return filter;
             if (wallVertices.Capacity<mesh.vertexCount) wallVertices.Capacity=mesh.vertexCount;
             for (int i=0;i<mesh.subMeshCount;i++)
             {
                 int count=(int)mesh.GetIndexCount(i);
                 if (paneIndices.Capacity<count) paneIndices.Capacity=count;
             }
+            return filter;
         }
 
         // Test the segment against its own building, then require support from the
@@ -1132,9 +1136,9 @@ namespace Siltline
             var ground=b.StandingLower;
             var upper=b.StandingUpper;
             var right=Vector3.Cross(Vector3.up,normal);
-            foreach (var (filter,original,_,upstairs) in b.Sections)
+            foreach (var (renderer,filter,original,_,upstairs) in b.Sections)
             {
-                if ((!ground || filter.transform!=ground.transform) && (!upper || filter.transform!=upper.transform)) continue;
+                if (renderer!=ground && renderer!=upper) continue;
                 var mesh=b.Broken.TryGetValue(filter,out var part) ? part.copy : original;
                 var cache=upstairs ? (b.UpperWall??=new()) : (b.LowerWall??=new());
                 var points=cache.Points(mesh,filter.transform.localToWorldMatrix,b.WallRevision);
@@ -1219,7 +1223,7 @@ namespace Siltline
                 low.UploadMeshData(true);
                 lowWalls.Add(mesh,low);
             }
-            b.Sections.Add((filter,mesh,low,upper));
+            b.Sections.Add((renderer,filter,mesh,low,upper));
         }
 
         const float CutSill=.58f;
@@ -1337,7 +1341,7 @@ namespace Siltline
             }
 
             // The hall's rubble renderer already follows its footing. Share one settled mesh per shell.
-            var filter=b.Rubble.GetComponent<MeshFilter>();
+            var filter=b.RubbleFilter;
             var key=(filter.sharedMesh,0);
             if (!districtMeshes.TryGetValue(key,out var mesh))
             {
@@ -2097,12 +2101,12 @@ namespace Siltline
         {
             if (f.Gesturing)
             {
-                BindUpper(f);
+                if (f.Upper is not { Referenced:true }) BindUpper(f);
                 if (f.Upper.Valid) gesturing.Add(f);
             }
             bool plant=f.Plant && (groundBlend>0 || f.Feet.Turning);
-            bool changingLevel=f.Contact.Detail>0 && f.Contact.Low || groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1);
-            if (plant || changingLevel || f.Hit.Fallen || f.Hit.Contact>0)
+            if (plant || f.Hit.Fallen || f.Hit.Contact>0 ||
+                f.Contact.Detail>0 && f.Contact.Low || groundBlend>0 && (LevelTake(f.ClipName) || f.Flat>0 && f.Flat<1))
             {
                 if (f.Left==null) BindJoints(f);
                 if (f.Left.Valid && f.Right.Valid) grounded.Add(f);
@@ -2123,8 +2127,8 @@ namespace Siltline
         internal int GlassIndices(Structure house,bool upper)
         {
             var b=buildings[house.Id];
-            var glass=upper?b.UpperGlass:b.Glass;
-            return glass ? (int)glass.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0) : -1;
+            var filter=upper ? b.UpperGlassFilter : b.GlassFilter;
+            return filter ? (int)filter.sharedMesh.GetIndexCount(0) : -1;
         }
 
         // Presentation only. A lost contact leaves a frozen copy at the last
@@ -3037,13 +3041,13 @@ namespace Siltline
                 }
                 if (bodies[i] == null)
                 {
-                    SiteChanged(site);
                     if (site.Host!=null)
                     {
                         var at=Footprint.ToWorld(new Vector2(0,-.72f),site.Host.Doorway,site.Yaw);
                         bodies[i]=Finished(site.Plan.Model+"Sign",at,site.Yaw,PaintSide(f.Side));
                     }
                     else bodies[i] = Finished(site.Plan.Model,site.Position,site.Yaw,PaintSide(f.Side));
+                    if (!lost) SiteChanged(site,bodies[i]);
                 }
                 if (!lost || bodies[i] == null || ruined.Contains(site)) continue;
                 ruined.Add(site);
@@ -3061,6 +3065,7 @@ namespace Siltline
         // Cache light spill and stove mouths from the displayed buildings.
         // An unseen construction must not give away its position.
         internal readonly List<Vector3> Stoves=new();
+        readonly Dictionary<(Site site,int index),Transform> stoveMouths=new();
         internal static Transform Flue(Transform body,int index) => body.Find($"{body.name}_Flue{index}");
         bool lampsChanged=true, stovesChanged;
         readonly Texture2D lamps;
@@ -3076,8 +3081,18 @@ namespace Siltline
 
         static bool HasLamp(Site site) => site.Type==Works.ForwardBase && site.Host==null;
 
-        void SiteChanged(Site site)
+        void SiteChanged(Site site,Transform body=null)
         {
+            // Bind only the newly displayed model. A hidden or ruined site loses its flues.
+            if (body)
+            {
+                for (int i=0;Flue(body,i) is Transform mouth;i++) stoveMouths.Add((site,i),mouth);
+            }
+            else
+            {
+                int i=0;
+                while (stoveMouths.Remove((site,i))) ++i;
+            }
             stovesChanged=true;
             if (HasLamp(site)) lampsChanged=true;
         }
@@ -3130,7 +3145,13 @@ namespace Siltline
                     var body=bodies[i];
                     if (!body || ruined.Contains(site)) continue;
                     if (stovesChanged)
-                        for (int j=0;Flue(body,j) is Transform mouth;j++) Stoves.Add(mouth.position);
+                    {
+                        for (int j=0;stoveMouths.TryGetValue((site,j),out var mouth);j++)
+                        {
+                            Debug.Assert(mouth && mouth.parent==body);
+                            Stoves.Add(mouth.position);
+                        }
+                    }
                     if (lampsChanged && HasLamp(site))
                         nextLamps.Add(LampAt((group,i,0),body.TransformPoint(.6f,0,-3.4f).Ground(),-body.forward.Ground(),5,1));
                 }
@@ -3828,6 +3849,7 @@ namespace Siltline
             readonly Quaternion[] before=new Quaternion[Names.Length];
             public readonly bool Valid;
             public readonly Transform Spade, Mallet, Passenger;
+            readonly Transform hips;
             public Reach Tall,Flat;
             public bool Referenced;
             public (Vector3 Pivot,float Weight) ArmRest;
@@ -3863,6 +3885,7 @@ namespace Siltline
                     figure.Right=new Leg(legR,shinR,footR,true);
                 }
                 foreach (var bone in Bones) if (!bone) return;
+                hips=Bones[0].parent;
                 Valid=true;
             }
 
@@ -3886,7 +3909,6 @@ namespace Siltline
                 shifted=move || f.Hit.Fallen || f.Hit.Contact>0 || f.Contact.Low;
                 if (shifted)
                 {
-                    var hips=Bones[0].parent;
                     hips.GetLocalPositionAndRotation(out pelvis,out pelvisTurn);
                     if (move) hips.position+=f.Feet.Shift;
                 }
@@ -3904,7 +3926,7 @@ namespace Siltline
                     for (int i=0;i<Bones.Length;i++)
                     {
                         var target=Quaternion.Slerp(Tall.Rotations[i],Flat.Rotations[i],f.Flat);
-                        if (i==0) target=Quaternion.Inverse(Bones[i].parent.rotation)*direction*target;
+                        if (i==0) target=Quaternion.Inverse(hips.rotation)*direction*target;
                         var turn=Quaternion.Slerp(before[i],target,w);
                         if (i==Bones.Length-1)
                             prop.SetLocalPositionAndRotation(Vector3.Lerp(position,Vector3.Lerp(Tall.Prop,Flat.Prop,f.Flat),w),turn);
@@ -4062,7 +4084,7 @@ namespace Siltline
             public void Restore()
             {
                 if (saved==0 || !Bones[0]) return;
-                if (shifted) Bones[0].parent.SetLocalPositionAndRotation(pelvis,pelvisTurn);
+                if (shifted) hips.SetLocalPositionAndRotation(pelvis,pelvisTurn);
                 for (int i=0,end=Mathf.Min(saved,Bones.Length-1);i<end;i++)
                 {
                     if (swinging && (i==4 || i==8))
@@ -4120,25 +4142,7 @@ namespace Siltline
                     continue;
                 }
                 if (f.Contact.Detail>0 && f.Upper.Valid) f.Contact.Fit(f,this);
-                var origin=f.Body.position;
-                if (f.Flat>0 || LevelTake(f.ClipName) && !f.Feet.Steering && !f.Feet.Pivoting)
-                {
-                    var up=f.Body.up;
-                    float floor=Vector3.Dot(origin,up);
-                    f.Left.Support(f,groundBlend,up,floor);
-                    f.Right.Support(f,groundBlend,up,floor);
-                }
-                else
-                {
-                    bool terrain=f.LastRoom<0 && f.SampleWeight<.1f;
-                    f.Left.Fit(f,game.Map,terrain,groundBlend,held,origin,frame);
-                    if (f.Contact.Knee>.5f && !f.Feet.Steering)
-                    {
-                        var up=f.Body.up;
-                        f.Right.Support(f,groundBlend,up,Vector3.Dot(origin,up));
-                    }
-                    else f.Right.Fit(f,game.Map,terrain,groundBlend,held,origin,frame);
-                }
+                Leg.FitPair(f,game.Map,groundBlend,held,frame);
                 if (f.Contact.Detail>0)
                 {
                     if (f.Fall.Surface.Enclosed)
@@ -4173,6 +4177,7 @@ namespace Siltline
         sealed class Leg
         {
             public readonly Transform hip,knee,boot,toe;
+            readonly Transform pelvis;
             readonly bool right;
             Quaternion thighPose,shinPose,bootPose,toePose;
             Vector2 plant;
@@ -4185,8 +4190,9 @@ namespace Siltline
             public Leg(Transform thigh,Transform shin,Transform foot,bool right)
             {
                 this.right=right;
-                if (!foot || !shin || foot.parent!=shin || shin.parent!=thigh) return;
+                if (!thigh || !foot || !shin || foot.parent!=shin || shin.parent!=thigh) return;
                 hip=thigh;
+                pelvis=thigh.parent;
                 knee=shin;
                 boot=foot;
                 if (boot.childCount>0) toe=boot.GetChild(0);
@@ -4220,7 +4226,7 @@ namespace Siltline
             {
                 if (corrected) return;
                 plantedAt=-2;
-                var ankle=boot.position;
+                boot.GetPositionAndRotation(out var ankle,out var bootTurn);
                 float scale=f.Stature;
                 float roll=toe ? Mathf.Clamp01((Vector3.Dot(ankle-toe.position,up)/scale-.059f)/.067f) : 0;
                 float lift=floor+(.095f+.108f*roll)*scale-Vector3.Dot(ankle,up);
@@ -4236,7 +4242,7 @@ namespace Siltline
                     var normal=ground.Normal(pos,.13f);
                     var goal=ground.Inside(ankle,.098f*scale);
                     var turn=Quaternion.FromToRotation(up,ground.Normal(goal,.14f));
-                    var rotation=Quaternion.RotateTowards(Quaternion.identity,turn,14*weight)*boot.rotation;
+                    var rotation=Quaternion.RotateTowards(Quaternion.identity,turn,14*weight)*bootTurn;
                     float air=Mathf.Max(0,-lift-.004f);
                     goal.y=ground.Sole(toe,rotation,goal,scale)+air;
                     goal=ankle+Vector3.ClampMagnitude(goal-ankle,.16f);
@@ -4251,7 +4257,7 @@ namespace Siltline
                     return;
                 }
                 if (lift<=0 && Vector3.Dot(knee.position,up)>=pad) return;
-                Solve(ankle,ankle+up*(Mathf.Max(0,lift)*detail),boot.rotation,up,pad,detail);
+                Solve(ankle,ankle+up*(Mathf.Max(0,lift)*detail),bootTurn,up,pad,detail);
             }
 
             // Keep the actual post and planted sole. A forward knee can
@@ -4264,7 +4270,8 @@ namespace Siltline
                 var goal=room.Inside(ankle,.105f*scale);
                 if (toe)
                 {
-                    var cap=goal+(toe.position-ankle)+toe.up*(.08f*scale);
+                    toe.GetPositionAndRotation(out var tip,out var turn);
+                    var cap=goal+(tip-ankle)+(turn*Vector3.up)*(.08f*scale);
                     goal+=room.Inside(cap,.064f*scale)-cap;
                 }
                 if (goal!=ankle)
@@ -4280,8 +4287,8 @@ namespace Siltline
                 // The bend plane is ambiguous when looking square at the wall.
                 var side=Vector3.Cross(inward,Vector3.up);
                 var thigh=hip.position;
-                var pole=joint-thigh+side*(.012f*Mathf.Sign(Vector3.Dot(thigh-hip.parent.position,side)));
-                ankle=boot.position;
+                var pole=joint-thigh+side*(.012f*Mathf.Sign(Vector3.Dot(thigh-pelvis.position,side)));
+                if (goal!=ankle) ankle=boot.position;
                 if (FitChain(hip,knee,ankle,ankle,inward,Vector3.Dot(inward,pad),1,pole,leg:true))
                     boot.rotation=rotation;
             }
@@ -4319,18 +4326,59 @@ namespace Siltline
                     -.084f*Mathf.Sin(tip)+.036f*(Mathf.Cos(tip)-1);
             }
 
-            void Roll(Figure f,Vector3 ankle,Quaternion bootTurn,ref Vector3 goal,ref Quaternion rotation)
+            // Sample after the contact pass has shifted the hips. Solving one
+            // leg rotates only its own joints, leaving this frame valid for both.
+            readonly struct StrideSample
             {
-                float factor=f.Feet.SoleRoll(f);
-                float push=0;
-                if (f.ClipName is "Walk" or "CrouchWalk")
+                public readonly Vector3 Origin, Hips, Across;
+                public readonly bool Terrain, Free, Timed;
+                public readonly float Time, Weight, Forward, Roll;
+
+                public StrideSample(Figure f,Vector3 origin)
                 {
-                    float phase=Mathf.Repeat(f.Clip.normalizedTime+(right ? .5f : 0),1)/StanceTime(f.ClipName,right);
-                    float forward=Vector3.Dot(f.Feet.Course,f.Bearing*Vector3.back);
-                    push=.094f*Stroke(phase,.61f,.95f,1,1.25f)*Mathf.InverseLerp(.78f,1,forward)*
-                        f.Clip.weight*f.Contact.Detail;
+                    Origin=origin;
+                    Hips=f.Left.pelvis.position;
+                    Across=f.Bearing*Vector3.right;
+                    Terrain=f.LastRoom<0 && f.SampleWeight<.1f;
+                    Free=FreeStride(f.ClipName);
+                    bool walk=f.ClipName is "Walk" or "CrouchWalk";
+                    Forward=walk ? Mathf.InverseLerp(.78f,1,Vector3.Dot(f.Feet.Course,f.Bearing*Vector3.back)) : 0;
+                    Roll=walk || f.Feet.Steering ? f.Feet.SoleRoll(f) : 1;
+                    Timed=Forward>0 || Free && !f.Feet.Steering;
+                    Time=Timed ? f.Clip.normalizedTime : 0;
+                    Weight=Timed ? f.Clip.weight : 0;
                 }
-                if (factor>.99f && push==0) return;
+            }
+
+            public static void FitPair(Figure f,Battlefield map,float blend,bool held,int frame)
+            {
+                // Stairs and vaults can already own both legs.
+                if (f.Left.corrected && f.Right.corrected) return;
+                bool support=f.Flat>0 || LevelTake(f.ClipName) && !f.Feet.Steering && !f.Feet.Pivoting;
+                bool brace=support || f.Contact.Knee>.5f && !f.Feet.Steering;
+                Vector3 origin,up=default;
+                if (brace)
+                {
+                    f.Body.GetPositionAndRotation(out origin,out var turn);
+                    up=turn*Vector3.up;
+                }
+                else origin=f.Body.position;
+                if (!support)
+                {
+                    var sample=new StrideSample(f,origin);
+                    f.Left.Fit(f,map,sample,blend,held,frame);
+                    if (!brace) f.Right.Fit(f,map,sample,blend,held,frame);
+                }
+                if (brace)
+                {
+                    float floor=Vector3.Dot(origin,up);
+                    if (support) f.Left.Support(f,blend,up,floor);
+                    f.Right.Support(f,blend,up,floor);
+                }
+            }
+
+            void Roll(Figure f,Vector3 ankle,Quaternion bootTurn,float factor,float push,ref Vector3 goal,ref Quaternion rotation)
+            {
                 var span=toe.position-ankle;
                 var across=Vector3.Cross(span,Vector3.up);
                 float angle=Mathf.Atan2(span.y,across.magnitude)+Mathf.Atan2(.059f,.112f);
@@ -4352,18 +4400,25 @@ namespace Siltline
             Vector3 landing;
             bool tread;
 
-            public void Fit(Figure f,Battlefield map,bool terrain,float blend,bool held,Vector3 origin,int frame)
+            void Fit(Figure f,Battlefield map,in StrideSample stride,float blend,bool held,int frame)
             {
                 if (corrected) return;
                 boot.GetPositionAndRotation(out var ankle,out var bootTurn);
+                var origin=stride.Origin;
                 var goal=ankle;
                 var rotation=bootTurn;
                 // Measure handedness in the imported rig; clip phase stays
                 // tied to the named boot even if the model axes are mirrored.
                 var thigh=hip.position;
-                float side=Mathf.Sign(Vector3.Dot(thigh-hip.parent.position,f.Bearing*Vector3.right));
+                var center=ReferenceEquals(pelvis,f.Left.pelvis) ? stride.Hips : pelvis.position;
+                float side=Mathf.Sign(Vector3.Dot(thigh-center,stride.Across));
                 bool stepping=f.Feet.Place(f,right,side,ref goal,ref rotation,origin);
-                if (toe && (f.Feet.Steering || f.ClipName is "Walk" or "CrouchWalk")) Roll(f,ankle,bootTurn,ref goal,ref rotation);
+                float t=stride.Timed ? Mathf.Repeat(stride.Time+(right ? .5f : 0),1) : 0;
+                float stance=stride.Timed ? StanceTime(f.ClipName,right) : 0;
+                float push=stride.Forward>0 ?
+                    .094f*Stroke(t/stance,.61f,.95f,1,1.25f)*stride.Forward*stride.Weight*f.Contact.Detail : 0;
+                if ((stride.Roll<=.99f || push!=0) && toe)
+                    Roll(f,ankle,bootTurn,stride.Roll,push,ref goal,ref rotation);
                 // Remember the outgoing boot in world space, before slope
                 // correction. The next pass fits the slope exactly once.
                 bool gather=f.Feet.Stop.Active && (sampledAt==frame-1 || f.Feet.Frozen && sampledAt>=0);
@@ -4383,12 +4438,10 @@ namespace Siltline
                     load=f.Feet.SolePin(right);
                     recovery=f.Feet.RecoveryHeight(right);
                 }
-                else if (FreeStride(f.ClipName))
+                else if (stride.Free)
                 {
-                    float t=Mathf.Repeat(f.Clip.normalizedTime+(right ? .5f : 0),1);
-                    float stance=StanceTime(f.ClipName,right);
                     load=SoleLoad(t,stance);
-                    recovery=Recovery(t,stance)*f.Clip.weight;
+                    recovery=Recovery(t,stance)*stride.Weight;
                 }
                 if (recovery>0 && clearance<recovery*f.Stature)
                 {
@@ -4418,7 +4471,7 @@ namespace Siltline
                     load=Mathf.Max(load,(1-Mathf.SmoothStep(0,1,f.Feet.Drive.Speed/1.6f))*
                         (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.015f,.052f,air))));
                 float pin=load*(1-Mathf.SmoothStep(0,1,(clearance-.011f)/.052f));
-                float reach=FreeStride(f.ClipName) ? .116f*f.Stature : .065f;
+                float reach=stride.Free ? .116f*f.Stature : .065f;
                 if (f.Feet.Steering)
                 {
                     // In a fast reversal the turning hip sweeps a wider arc
@@ -4438,7 +4491,7 @@ namespace Siltline
                     var slip=Vector2.ClampMagnitude(plant-at,reach);
                     if (stepping)
                     {
-                        var outside=(f.Bearing*Vector3.right).Ground()*side;
+                        var outside=stride.Across.Ground()*side;
                         // A runner can pass directly over the loaded foot
                         // on a curve. Keep a wider lane for side steps.
                         // Let the hip cross the planted foot while sprinting.
@@ -4467,7 +4520,7 @@ namespace Siltline
                     strideEnd=sample.World(goal.y);
                     strideTurn=rotation;
                 }
-                float floor=terrain ? map.Natural(sample) : origin.y;
+                float floor=stride.Terrain ? map.Natural(sample) : origin.y;
                 var target=sample.World(floor+sole+Mathf.Max(0,clearance));
                 if (f.Contact.Detail>0)
                 {
@@ -4496,7 +4549,7 @@ namespace Siltline
                     var slope=tread ? Quaternion.identity : Quaternion.FromToRotation(Vector3.up,ground.Normal(target,.14f));
                     rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
                 }
-                else if (terrain)
+                else if (stride.Terrain)
                 {
                     float dx=floor-map.Natural(sample+Vector2.right*.18f);
                     float dz=floor-map.Natural(sample+Vector2.up*.18f);

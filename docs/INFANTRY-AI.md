@@ -1799,9 +1799,9 @@ Test cited (`CohesionChecks.RunnerTrip`, `SupplyChecks`) · [Network.cs:500-511,
 
 #### SEC-032 · Troop Transport Boarding (`Board` / `ApproachTransport`)
 
-Human orders infantry squad to board a parked, idle, non-supply friendly transport with enough free seats (`Warden`/`AFV`: 6, `IFV`: 8, `Hauler`: 12, `Ambulance`: 4, `FieldBus`: 18).
+Right-clicking a friendly transport reserves seats for each whole squad that fits (`Warden`/`AFV` 6, `IFV` 8, `Hauler` 12, `Ambulance` 4, `FieldBus` 18). Squads share one halt order and wait in cover while the driver stops moving or turning. Pickup cannot interrupt a supply run in motion, evacuation or unloading. A parked supply truck keeps its route.
 
-Rejects if squad has `Unable` members or active care. Walks squad to `TransportDoor`. Requires leader within `1.6 m`, all members within `8 m` with clear segments, drone grounded (`Flight == 0`), and vehicle still parked within `6 m`. Cancels if vehicle moves, gets a supply order, or casualty care interrupts. On board: `StandDown`, clears `InTrench`/`Sheltered`, sets `squad.Riding = vehicle`, suppresses `StepSection` while riding.
+Squads with `Unable` members or active casualty care cannot board. Once the driver stops, the squad approaches `TransportDoor`. The leader must be within `1.6 m`, all members within `8 m` with clear paths, the drone grounded (`Flight == 0`), and the vehicle stationary within `6 m` of the approach point. A new departure order or a casualty needing care cancels pickup. Boarding calls `StandDown`, clears `InTrench` and `Sheltered`, sets `squad.Riding = vehicle` and suspends `StepSection` while riding.
 
 **Judgment**
 

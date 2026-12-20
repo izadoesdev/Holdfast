@@ -274,6 +274,16 @@ namespace Siltline
             DistanceSquared(eye,at)<=DroneRadius*DroneRadius &&
             Map.ClearSight(eye,DroneHeight,at,height-Map.Elevation(at));
 
+        bool AirObserves(int side,Vector2 at,float height)
+        {
+            if (Of(side).Air.Covers(Ticks,at)) return true;
+            // A single-player opponent has a roster but no presentation picture.
+            foreach (var drone in Picture(side)?.Drones ?? Teams(side))
+                if (drone.Role==Role.Drone && Desk(side).Units[drone.Id].Scouting &&
+                    drone.CanScout(Ticks) && DroneSeesPoint(drone.DronePoint,at,height)) return true;
+            return false;
+        }
+
         internal bool DronePose(Group g,float fraction,out Vector3 point)
         {
             var s=Team(g);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 
 namespace Siltline.Editor
@@ -178,6 +179,92 @@ namespace Siltline.Editor
                 game.Sections(1)[id].Leader.Wound(false,game.Ticks,damage:Profile.Durability(Role.Hauler));
             Until(()=>first.Riding==null,"escape wreck");
             Require(a.CanOrder(first) && teams[id+1].Leader.Strain>0,"wreck stranded passengers or caused no pressure");
+
+            // A new driver order can overtake both pickup messages on the same radio tick.
+            var road=park+new Vector2(50,72);
+            int start=teams.Count;
+            foreach (var game in new[]{a,b})
+            {
+                game.StageCheck(1,Role.Hauler,road);
+                game.StageCheck(1,Role.Line,road+Vector2.up*18);
+                game.StageCheck(1,Role.Line,road-Vector2.up*18);
+                game.StageCheck(1,Role.IFV,road+Vector2.left*32);
+                game.StageCheck(1,Role.Medic,road+Vector2.left*20);
+            }
+            truck=a.Groups[start];
+            first=a.Groups[start+1];
+            second=a.Groups[start+2];
+            driver=teams[start].Leader;
+            Order(new(Request.Move,truck){Point=road+Vector2.right*60});
+            Until(()=>driver.Velocity.sqrMagnitude>1,"rolling pickup");
+            int issued=truck.Issued;
+            var pickup=new BattleOrder(Request.Board,first){Target=truck};
+            Order(pickup);
+            Order(new(Request.Board,second){Target=truck});
+            Require(truck.Order==Intent.Hold && truck.Issued==issued+1 && a.SeatsReserved(truck)==12 &&
+                first.Order==Intent.Hold && second.Order==Intent.Hold &&
+                first.Purpose==MovePurpose.Board && second.Purpose==MovePurpose.Board,
+                "moving pickup recalled the driver twice or sent passengers into the road");
+            Order(new(Request.Move,truck){Point=road+Vector2.right*45});
+            Until(()=>first.Boarding==null && second.Boarding==null,"superseded pickup");
+            Require(truck.Order==Intent.Move && truck.Issued==issued+2 &&
+                a.SeatsReserved(truck)==0 && a.SeatsUsed(truck)==0,"departure left reservations or lost its order");
+            Order(new(Request.Deliver,truck){Target=first});
+            var route=truck.Supply;
+            issued=truck.Issued;
+            Order(pickup,false);
+            Require(route!=null && truck.Supply==route && truck.Issued==issued && first.Boarding==null,
+                "pickup interrupted an active supply run");
+            Order(new(Request.Detach,truck));
+            Order(new(Request.Move,truck){Point=road+Vector2.right*30});
+            var cover=teams[first.Id].Position;
+            Order(pickup);
+            Until(()=>
+            {
+                if (driver.TravelPending || driver.Velocity.sqrMagnitude>=.01f)
+                    Require(teams[first.Id].Position==cover && first.Order==Intent.Hold,
+                        "passengers left cover before the truck stopped");
+                return first.Riding==truck;
+            },"moving pickup after release from supply");
+            Order(new(Request.Unload,truck));
+            Order(new(Request.Board,second){Target=truck},false);
+            Until(()=>teams[first.Id].Riding==null,"protected dismount");
+            // Delay the passengers' roll call until the driver has acknowledged the stop.
+            foreach (var game in new[]{a,b}) game.Sections(1)[first.Id].NextReport=int.MaxValue;
+            Until(()=>!truck.Pending,"driver unload acknowledgement");
+            Require(first.Riding==truck && a.SeatsUsed(truck)>0,"missing stale passenger report");
+            issued=truck.Issued;
+            Order(new(Request.Unload,truck),false);
+            Require(truck.Issued==issued,"an empty truck accepted another unload");
+            foreach (var game in new[]{a,b}) game.Sections(1)[first.Id].NextReport=game.Ticks+1;
+            Until(()=>first.Riding==null,"dismount report");
+            Order(pickup);
+            Until(()=>first.Riding==truck,"pickup after stale unload");
+
+            // A tracked vehicle can have zero road speed while its door is still swinging.
+            var carrier=a.Groups[start+3];
+            var hull=teams[carrier.Id].Leader;
+            uint parked=hull.ReactionFingerprint(a.Ticks);
+            Order(new(Request.Move,carrier){Point=hull.Position,Heading=Vector2.up});
+            Until(()=>!hull.TravelPending && hull.Velocity.sqrMagnitude<.01f && hull.Facing.y>0 &&
+                hull.Facing.x>0,"turning in place");
+            Require(hull.ReactionFingerprint(a.Ticks)!=parked,"a pivot looked parked in the fingerprint");
+            var aid=a.Groups[start+4];
+            Order(new(Request.Board,aid){Target=carrier});
+            Require(carrier.Order==Intent.Hold && aid.Order==Intent.Hold && aid.Boarding==carrier,
+                "medics approached a pivoting hull");
+            foreach (var game in new[]{a,b})
+            {
+                var medics=game.Sections(1)[aid.Id];
+                var patient=medics.People[1];
+                patient.Health=Condition.Injured;
+                patient.Position=medics.Leader.Position+Vector2.up;
+                medics.Leader.Assist(game.Map,patient,tick:game.Ticks);
+                Require(patient.Helper==medics.Leader,"medic did not start treatment during pickup");
+            }
+            Until(()=>aid.Boarding==null && teams[aid.Id].LastReceived==aid.Issued,"pickup interrupted by treatment");
+            Require(teams[aid.Id].People[1].Helper==teams[aid.Id].Leader && a.SeatsReserved(carrier)==0,
+                "a late boarding order released a patient or kept the seats");
         }
 
         static string AirSupport()
@@ -199,9 +286,9 @@ namespace Siltline.Editor
                 Require(receipt.Ok==success && replay.Error==receipt.Error && Synced(),
                     $"Air order {order.Kind} at {a.Ticks} / {receipt.Error} / {replay.Error}");
             }
-            void Advance(int ticks)
+            void Advance(int ticks,Func<bool> until=null)
             {
-                for (int i=0;i<ticks;i++)
+                for (int i=0;i<ticks && (until==null || !until());i++)
                 {
                     // Sample only one view. A replay never opens a camera.
                     a.AirContacts(.5f,visible);
@@ -493,12 +580,65 @@ namespace Siltline.Editor
             Advance(240);
             Require(Mathf.Abs(Vector2.Distance(perch,pilots.DronePoint)-VehicleLibrary.DroneOrbit)<.1f,
                 "remote orbit missed its assigned centre");
-            Send(new BattleOrder(Request.Move,unit){Side=-1,Point=crewStart+Vector2.up*18});
-            Send(task,false);
-            Advance(1);
-            Require(!unit.Scouting && pilots.DroneTask==Patrol.Returning,"remote drone kept scouting on recall");
-            Advance(360);
-            Require(pilots.DroneTask==Patrol.Local && pilots.Position!=crewStart,"remote drone stranded its crew");
+
+            // Both aircraft can see the impact beyond the obstacle. Neither can see the other gun.
+            var impact=perch-Vector2.right*45;
+            a.Company.Supplies=b.Company.Supplies=Sortie.Price;
+            Send(new(Request.CallAir){Point=perch});
+            Advance(Sortie.Travel);
+            foreach (var game in new[]{a,b})
+            {
+                game.Map.BlockSite(station+Vector2.right*30,10,5);
+                Require(!game.Map.ClearSight(crewStart,2,impact,2),"missing ground obstruction under the patrol");
+                game.StageCheck(-1,Role.Sokol,impact+Vector2.up*320).HoldFire=true;
+                game.StageCheck(1,Role.Mortar,impact+Vector2.right*320).HoldFire=true;
+            }
+
+            void Observe(Group crew,bool withdraw=false)
+            {
+                var shooter=crew.Side==a.Viewer ? a : b;
+                var other=shooter==a ? b : a;
+                var gun=shooter.Sections(crew.Side)[crew.Id];
+                Send(new(Request.Mission,crew){Side=crew.Side,Point=impact});
+                bool Fired() => gun.Mission?.Serial==crew.Issued && shooter.Shells.Count>0 &&
+                    shooter.Shells[^1].Tick==shooter.Ticks && shooter.Shells[^1].Side==crew.Side;
+                Advance(a.Company.Air.Remaining(a.Ticks),Fired);
+                Require(Fired(),"no launch during the Reaper patrol");
+                var round=shooter.Shells[^1];
+                var mission=gun.Mission;
+                var unseen=other.Shells[^1];
+                Require(round.Source==crew.Role && round.Launch && !unseen.Launch &&
+                    unseen.Muzzle==default && unseen.Landing==default,
+                    "aircraft disclosed a hidden trajectory before impact");
+                if (withdraw)
+                {
+                    Send(new(Request.RecallAir){Ticket=a.Company.Air.Ticket});
+                    Send(new BattleOrder(Request.Move,unit){Side=-1,Point=crewStart+Vector2.left*18});
+                    Send(task,false);
+                    Advance(1);
+                    Require(!unit.Scouting && pilots.DroneTask==Patrol.Returning,"remote drone kept scouting on recall");
+                }
+                Advance(round.Explosion-a.Ticks);
+                var incoming=other.Shells.First(s=>s.AudioId==round.AudioId);
+                var burst=round.Landing.Ground().World(2);
+                Require(!a.SeenBlast(burst,1) && !a.SeenBlast(burst,-1),"a ground observer could correct the shot");
+                Require(!incoming.Launch && incoming.Muzzle==default && incoming.Burst==!withdraw &&
+                    (withdraw ? incoming.Landing==default : incoming.Landing.Ground()==round.Landing.Ground()),
+                    "aerial observation disclosed the gun or kept sight after recall");
+                Require(gun.Mission==mission && (round.Adjusting || mission.Rounds>0) &&
+                    mission.Adjusted==(withdraw ? 0 : 1),
+                    "the crew missed a correction or adjusted without an observer");
+                if (withdraw)
+                {
+                    // The return clock started on recall, while the round was in flight.
+                    Advance(360-(round.Flight-1));
+                    Require(pilots.DroneTask==Patrol.Local && pilots.Position!=crewStart,"remote drone stranded its crew");
+                }
+            }
+            // At this range the first Sokol shell lands before the last gun cycle.
+            Observe(a.OwnGroups[^1]);
+            Observe(a.Groups[^1]);
+            Observe(a.Groups[^1],withdraw:true);
 
             a=new Skirmish(flat,rules,17) { Viewer=-1 };
             b=new Skirmish(flat,rules,17);

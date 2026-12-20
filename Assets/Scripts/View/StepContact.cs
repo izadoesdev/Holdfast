@@ -30,7 +30,13 @@ namespace Siltline
                 return !room.CanAdapt || storey>0 || ReachedFirstStep(DoorDistance(room,room.ToLocal(foot).y));
             }
 
+            public StepRun(Battlefield map,Structure room,Vector2 at,float storey)
+                : this(room,at,storey,0,0,map) { }
+
             public StepRun(Structure room,Vector2 at,float storey,float datum,float yard)
+                : this(room,at,storey,datum,yard,null) { }
+
+            StepRun(Structure room,Vector2 at,float storey,float datum,float yard,Battlefield map)
             {
                 this=default;
                 var local=room.ToLocal(at);
@@ -47,8 +53,6 @@ namespace Siltline
                     first=Run*.5f;
                     // At the indoor pace a crouched step spans two boards.
                     stride=2*Run;
-                    bottom=datum+room.Floor+baseRise;
-                    deck=bottom+Structure.Upstairs;
                     Weight=Stroke(up,-.36f,.04f,2.82f,3.34f)*
                         Mathf.SmoothStep(0,1,(Width-Mathf.Abs(Offset))/.2f);
                 }
@@ -64,11 +68,13 @@ namespace Siltline
                     Distance=into;
                     stride=porch ? .4f : .48f;
                     first=stride*.5f;
-                    bottom=yard;
-                    deck=datum+room.Floor;
                     Weight=Stroke(into,-.77f,-.2f,end-.55f,end)*
                         Mathf.SmoothStep(0,1,(Width+.2f-Mathf.Abs(Offset))/.22f);
                 }
+                // A level room needs no terrain probes. Only the doorway meets the yard.
+                if (map!=null) datum=map.Natural(room.Center);
+                bottom=flight ? datum+room.Floor+baseRise : map!=null ? map.Elevation(at) : yard;
+                deck=flight ? bottom+Structure.Upstairs : datum+room.Floor;
                 phase=(Distance-first)/stride;
                 int i=Mathf.FloorToInt(phase);
                 float ramp=Mathf.Lerp(Landing(i),Landing(i+1),phase-i);
@@ -147,7 +153,7 @@ namespace Siltline
                 stepWeight=0;
                 if (room==null || !room.CanAdapt || f.LastPost>=0 || Low || f.WindowBlend) return;
                 var at=f.DisplayPoint.Ground();
-                steps=new StepRun(room,at,f.LastFloor,map.Natural(room.Center),map.Elevation(at));
+                steps=new StepRun(map,room,at,f.LastFloor);
                 if (steps.Along==Vector2.zero) return;
                 // Indoor motion starts out in the yard. Don't climb the full
                 // deck at the navigation point several metres before the door.
@@ -179,8 +185,10 @@ namespace Siltline
             void Climb(Figure f)
             {
                 var axis=steps.Along.World(0);
-                Step(f,f.Left,false,axis);
-                Step(f,f.Right,true,axis);
+                var origin=f.Body.position;
+                var pelvis=f.Left.hip.parent.position;
+                Step(f,f.Left,false,axis,origin,pelvis);
+                Step(f,f.Right,true,axis,origin,pelvis);
                 // Both gloves are occupied on CrouchWalk. Fold just the
                 // protruding elbow against the rail or jamb, about the grip.
                 var across=Vector3.Cross(axis,Vector3.up);
@@ -188,13 +196,13 @@ namespace Siltline
                 Tuck(f,9,across);
             }
 
-            void Step(Figure f,Leg leg,bool right,Vector3 axis)
+            void Step(Figure f,Leg leg,bool right,Vector3 axis,Vector3 origin,Vector3 pelvis)
             {
                 leg.boot.GetPositionAndRotation(out var ankle,out var angle);
                 var goal=ankle;
                 var hip=leg.hip.position;
-                float side=Mathf.Sign(Vector3.Dot(hip-leg.hip.parent.position,f.Bearing*Vector3.right));
-                f.Feet.Place(f,right,side,ref goal,ref angle);
+                float side=Mathf.Sign(Vector3.Dot(hip-pelvis,f.Bearing*Vector3.right));
+                f.Feet.Place(f,right,side,ref goal,ref angle,origin);
                 var mark=steps.Foot(right ^ (f.Person.Bias>0));
                 // Keep the gait's yaw and lane. Centre the sole, not the
                 // ankle, on each narrow board with a small downhill overhang.

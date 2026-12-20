@@ -335,12 +335,13 @@ namespace Siltline
                     if (remaining==12) Incoming(round,true);
                 }
                 if (Ticks<round.Explosion) continue;
-                ResolveBurst(index);
-                if (crew.Mission==mission)
+                bool adjust=crew.Mission==mission && !round.Smoke &&
+                    (round.Adjusting || round.Source is Role.Sokol or Role.Badger);
+                bool aerial=ResolveBurst(index,adjust);
+                if (adjust && crew.Mission==mission)
                 {
-                    if (round.Adjusting) Spot(crew,mission,round);
-                    else if (!round.Smoke && round.Source is Role.Sokol or Role.Badger &&
-                        Observed(crew,round.Landing.Ground()))
+                    if (round.Adjusting) Spot(crew,mission,round,aerial);
+                    else if (Observed(crew,round.Landing.Ground(),aerial))
                     {
                         mission.Offset*=.35f;
                         ++mission.Adjusted;
@@ -358,11 +359,14 @@ namespace Siltline
             }
         }
 
-        void ResolveBurst(int index)
+        bool ResolveBurst(int index,bool adjust=false)
         {
             var round=shells[index];
             var at=round.Landing.Ground();
             var landing=ShellLanding(at,out var building,out var hull);
+            // Without a picture, an AI crew can still observe the public surface.
+            var surface=hull==null ? landing : ShellLanding(at,out _,launch:true);
+            var report=surface;
             foreach (var (side,picture) in pictures)
             {
                 // A blind mission still shows its burst. Its height must not
@@ -370,20 +374,25 @@ namespace Siltline
                 var point=landing;
                 if (hull!=null && hull.Team.Side!=side && !Visible(hull,side,record:false) &&
                     !(round.Hellfire && round.Side==side && AirSees(Of(side),hull)))
-                    point=ShellLanding(at,out _,launch:true);
-                bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side);
+                    point=surface;
+                if (round.Side==side) report=point;
+                bool spotted=round.Side==side || SeenBlast(point+Vector3.up,side) ||
+                    AirObserves(side,at,point.y+1);
                 picture.Shells[index]=picture.Shells[index].Seen(spotted,point,!spotted && Near(at,side,MortarHearing));
             }
             if (round.Smoke)
             {
                 Map.AddSmoke(landing,Ticks,round.Side);
-                return;
+                return false;
             }
+            // Use the firing side's reported height before the burst changes cover or crew.
+            bool aerial=adjust && AirObserves(round.Side,at,report.y+1);
             // Only the hull actually struck takes the penetrating hit. The wreck
             // can still shield nearby troops from the blast.
             if (round.Flight==0 && hull!=null)
                 hull.Wound(false,Ticks,round.Hellfire ? Profile.Durability(hull.Team.Role) : 7);
             Burst(landing,building,round.Charge,round.Source==Role.Drone ? hull : null);
+            return aerial;
         }
 
         void ShiftInbound(int removed)
@@ -706,12 +715,12 @@ namespace Siltline
         void Reload(Section s) => s.NextMortar=Ticks+EffectInterval+(int)(Roll()*12);
 
         // A spotted round inside the target area starts fire for effect.
-        void Spot(Section s,FireMission mission,in Shell round)
+        void Spot(Section s,FireMission mission,in Shell round,bool aerial)
         {
             mission.Spotting=-1;
             var at=round.Landing.Ground();
             Reload(s);
-            if (!Observed(s,at))
+            if (!Observed(s,at,aerial))
             {
                 // A second blind ranging shot gives no new information about
                 // a player-picked point. Automatic reports still need confirmation.
@@ -760,8 +769,10 @@ namespace Siltline
             Radio(s,text,true);
         }
 
-        bool Observed(Section s,Vector2 at)
+        bool Observed(Section s,Vector2 at,bool? aerial=null)
         {
+            // A target without a burst uses the same two-metre mark as the ground observers.
+            if (aerial ?? AirObserves(s.Side,at,Map.Elevation(at)+2)) return true;
             foreach (var team in Teams(s.Side))
             {
                 if (team.Isolated || team.Safe) continue;

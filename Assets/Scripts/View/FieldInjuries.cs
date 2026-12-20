@@ -61,14 +61,6 @@ namespace Siltline
             effects.Stain(at,delta.normalized,pose.BeingDragged ? .21f : .092f,.73f);
         }
 
-        void DragSnow(Figure f,Vector3 forearm,Vector3 chest)
-        {
-            var axis=(forearm-chest).Ground().normalized;
-            land.Snow.Stamp(SnowMark.Body,forearm.Ground(),axis,.16f,.32f,.54f);
-            if (chest.y-f.Fall.Surface.Floor(chest)<.37f*f.Stature)
-                land.Snow.Stamp(SnowMark.Body,chest.Ground(),axis,.48f,.74f,.68f);
-        }
-
         // After the pose solver. The hips can come to rest on either side
         // of the logical map point, particularly on a slope or during a drag.
         void BodyContact(Figure f)

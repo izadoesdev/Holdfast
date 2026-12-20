@@ -1601,6 +1601,7 @@ namespace Siltline
         // Observation sectors can predate motion. Snapshot only the chassis,
         // after ResolveHulls, and recheck live wreck status on every query.
         Person[] hullCells;
+        readonly List<int> occupiedHullCells=new(32);
         int hullTick=-1, hullCount;
         float hullReach;
         readonly List<Person> shotHulls=new();
@@ -1610,28 +1611,32 @@ namespace Siltline
             if (hullTick!=Ticks || hullCount!=vehicles.Count)
             {
                 hullCells??=new Person[sectors.Length];
-                System.Array.Clear(hullCells,0,hullCells.Length);
+                foreach (int cell in occupiedHullCells) hullCells[cell]=null;
+                occupiedHullCells.Clear();
                 foreach (var p in vehicles)
                 {
                     if (!p.HullPresent(Ticks)) continue;
                     int cell=SectorAt(p.Position);
                     p.NextHull=hullCells[cell];
+                    if (p.NextHull==null) occupiedHullCells.Add(cell);
                     hullCells[cell]=p;
                     hullReach=Mathf.Max(hullReach,p.ShotReach);
                 }
                 hullTick=Ticks;
                 hullCount=vehicles.Count;
             }
-            var low=Vector2.Min(a,b)-Vector2.one*(hullReach+.01f);
-            var high=Vector2.Max(a,b)+Vector2.one*(hullReach+.01f);
+            shotHulls.Clear();
+            if (occupiedHullCells.Count==0) return shotHulls;
+            var margin=Vector2.one*(hullReach+.01f);
+            var low=Vector2.Min(a,b)-margin;
+            var high=Vector2.Max(a,b)+margin;
             int x0=Mathf.Max(0,(int)low.x/Sector), x1=Mathf.Min(Columns-1,(int)high.x/Sector);
             int y0=Mathf.Max(0,(int)low.y/Sector), y1=Mathf.Min(Rows-1,(int)high.y/Sector);
-            shotHulls.Clear();
             for (int y=y0;y<=y1;y++)
             for (int x=x0;x<=x1;x++)
             for (var p=hullCells[y*Columns+x];p!=null;p=p.NextHull)
-                if (p.HullPresent(Ticks) && p.Position.x>=low.x && p.Position.x<=high.x &&
-                    p.Position.y>=low.y && p.Position.y<=high.y) shotHulls.Add(p);
+                if (p.Position.x>=low.x && p.Position.x<=high.x &&
+                    p.Position.y>=low.y && p.Position.y<=high.y && p.HullPresent(Ticks)) shotHulls.Add(p);
             return shotHulls;
         }
 
@@ -1874,10 +1879,12 @@ namespace Siltline
             // Only a simulation sample can refresh an order. Camera previews and
             // hidden movement must never change where a squad is looking.
             if (!record) return;
+            Person seen=null;
             foreach (var team in Teams(side))
             {
                 if (team.ForcedTarget is not Sighting target) continue;
-                var seen=ContactByKey(picture.Contacts,target.Key);
+                // A group order can direct several teams at the same contact in this sample.
+                if (seen==null || seen.Key!=target.Key) seen=ContactByKey(picture.Contacts,target.Key);
                 if (seen!=null && seen.Mobile)
                     team.ForcedTarget=new Sighting(seen,Ticks,target.Source);
                 else if (seen!=null || !Sighting.Recent(target.At,-1,Ticks))
@@ -2018,18 +2025,21 @@ namespace Siltline
         internal static bool Peeking(in Motion pose,bool trench,bool moving) =>
             trench && (pose.Exposed || pose.Aiming) && pose.Stance!=Stance.Prone && !moving && !pose.Low;
 
-        internal static float BodyHeight(Battlefield map,Person p,int tick=-1)
+        internal static float BodyHeight(Battlefield map,Person p,int tick=-1) => BodyHeight(map,p,tick,out _);
+
+        static float BodyHeight(Battlefield map,Person p,int tick,out Stance stance)
         {
             bool human=p.Team.Stats.Human;
-            if (p.Inside) return p.FloorHeight+(human && p.Ducked ? .62f : TorsoHeight(human,p.Stance));
-            return BodyHeight(map,p.Aperture,human,BodyStance(map,p,tick));
+            stance=p.Inside ? p.Stance : BodyStance(map,p,tick);
+            if (p.Inside) return p.FloorHeight+(human && p.Ducked ? .62f : TorsoHeight(human,stance));
+            return BodyHeight(map,p.Position,human,stance);
         }
 
         internal static Stance BodyStance(Battlefield map,Person p,int tick)
         {
             var stance=p.Stance;
             if (p.Team.Stats.Human && tick>=0 && stance==Stance.Crouch && map!=null &&
-                (tick<p.FireUntil || tick<p.LookUntil || p.Vigil>=Vigil.Watching) && map.CutWeight(p.Position)>1.09f)
+                (tick<p.FireUntil || tick<p.LookUntil || p.Vigil>=Vigil.Watching) && map.CutWeight(p.Position)>Battlefield.TrenchBank)
             {
                 var pose=new Motion(p,0,tick);
                 if (Peeking(pose,true,pose.Speed>.22f)) stance=Stance.Stand;
@@ -2117,12 +2127,6 @@ namespace Siltline
             }
         }
 
-        Vector3 Point(Person p)
-        {
-            var at=p.Aperture;
-            return at.World(Map.SightBase(at,p.Inside ? p.Building : null)+BodyHeight(Map,p,Ticks));
-        }
-
         // Single shots have a higher chance than each round in a burst.
         // Target size and distance are accounted for before shared cover and evasion.
         internal float VehicleEngagementChance(Person p,Person enemy,float distance)
@@ -2141,9 +2145,16 @@ namespace Siltline
             return Mathf.Min(.95f,accuracy*size*skill*motion*pressure/(1+.9f*range*range/(size*size)));
         }
 
-        Vector3 DirectPoint(Person p)
+        Vector3 DirectPoint(Person p) => DirectPoint(p,out _);
+
+        Vector3 DirectPoint(Person p,out Stance stance)
         {
-            if (!p.AtPost) return Point(p);
+            if (!p.AtPost)
+            {
+                float ground=p.Inside ? Map.SightBase(p.Position,p.Building) : p.SightGround(Map,p.Position);
+                return p.Position.World(ground+BodyHeight(Map,p,Ticks,out stance));
+            }
+            stance=p.Stance;
             var b=p.Building;
             var at=b.PortOrigin(p.Post);
             float height=p.Ducked ? .62f : b.PortHeight(p.Post);
@@ -2287,12 +2298,13 @@ namespace Siltline
             }
             bool hit=Roll()<Mathf.Min(.95f,chance*(suppressing ? .2f : 1));
             var start=DirectPoint(p);
-            var impact=DirectPoint(enemy);
+            var impact=DirectPoint(enemy,out var stance);
             var origin=start.Ground();
             var end=impact.Ground();
-            var aim=(end-origin).normalized;
+            var offset=end-origin;
+            var aim=offset.normalized;
             p.ShotFacing=aim;
-            float span=(end-origin).magnitude;
+            float span=offset.magnitude;
             // A fixed gun has one barrel for the entire crew. The guarded
             // aperture still owns incoming shots and the clearance to the tip.
             bool fixedGun=p.MountedNest!=null;
@@ -2307,7 +2319,7 @@ namespace Siltline
             // A truck across the gun rest still blocks the barrel when the crew aims at that truck.
             bool checkTarget=hit && !enemy.Inside;
             var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,fixedGun ? null : enemy,
-                !fixedGun && checkTarget && span<=barrel+enemy.ShotReach);
+                !fixedGun && checkTarget && span<=barrel+enemy.ShotReach,stance);
             bool head=hit && enemy.DirectHitCue(Ticks,ref impact);
             if (hit && !enemy.Team.Stats.Human) impact=HullPoint(Map,enemy,muzzle,impact);
             if (!hit)
@@ -2330,7 +2342,7 @@ namespace Siltline
             bool obstructed=path.Blocked || path.Contact!=null || path.Outside;
             if (obstructed) muzzle=start;
             if (!fixedGun || !obstructed)
-                path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy,checkTarget);
+                path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy,checkTarget,stance);
             bool pass=path.Outside || (checkTarget || atWindow && !hit) && path.Passed;
             impact=path.Point;
             if (path.Blocked || pass) hit=false;

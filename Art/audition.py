@@ -206,12 +206,12 @@ def montage(bank):
 def roster():
     """Call sign and a reply in each team's assigned voice, before radio filtering."""
     replies = {
-        "Squad": "AckMove0", "Scout": "ContactMen1", "Crew": "AckWork0",
+        "Squad": "AckMove0", "Crew": "AckWork0",
         "Excavator": "AckTrench0", "Medic": "MedicHere1", "Carrier": "AckRun1",
         "Gunners": "AckHold0", "AT": "ContactArmour0", "Tank": "Hit1",
         "IFV": "InPosition1", "AFV": "AckMove3", "Sniper": "SeeThem2",
-        "Specialists": "AckBuilding1", "Mortar": "AckFire0", "Drone": "Quiet0",
-        "Freight": "Back1", "Ambulance": "Near1", "Workshop": "Home0",
+        "Mortar": "AckFire0", "Drone": "Quiet0",
+        "Freight": "Back1", "Ambulance": "Near1",
     }
     rate = 22050
     parts = [np.zeros(rate//4)]

@@ -4,11 +4,16 @@ namespace Siltline
 {
     internal sealed partial class Person
     {
+        // Tracked hulls can pivot in place. The final waypoint can clear
+        // one tick before the driver picks up the requested arrival bearing.
+        internal bool TurningHull => face!=Vector2.zero || Duty==Duty.Moving && LastOrder==Team.ArrivalOrder;
+
         internal void TravelWith(Vector2 point,Vector2 forward)
         {
             Previous=Position=Goal=destination=point;
             PreviousFacing=Facing=forward;
-            Velocity=Vector2.zero;
+            // A turn left over from the approach must not turn a dismount back into the hull.
+            Velocity=face=Vector2.zero;
         }
     }
 
@@ -27,18 +32,19 @@ namespace Siltline
             return count;
         }
 
-        internal string BoardError(Group squad,Group vehicle)
+        internal string BoardError(Group squad,Group vehicle,int? free=null)
         {
             if (!Orderable(squad) || !squad.Stats.Human) return "Select an infantry squad";
             if (!Orderable(vehicle) || squad.Side!=vehicle.Side || vehicle.Stats.Seats==0)
                 return "Choose a friendly transport";
             if (squad.Boarding==vehicle) return "Already boarding";
-            if (Evacuating(vehicle)) return "Return the evacuees to FOB Alder first";
-            if (vehicle.ActiveOrder) return "Stop the vehicle to board";
+            var carrier=Team(vehicle);
+            if (PickupBlocked(vehicle,carrier) is string blocked) return blocked;
+            if (carrier.Supply!=null && PickupStop(vehicle)) return "Truck on a supply run";
             foreach (ref readonly var member in squad.Reports)
                 if (member.Condition==Condition.Unable || member.Duty is Duty.Assisting or Duty.Carrying)
                     return "Finish casualty care before boarding";
-            if (squad.Present+SeatsUsed(vehicle)+SeatsReserved(vehicle)>vehicle.Stats.Seats)
+            if (squad.Present>(free ?? vehicle.Stats.Seats-SeatsUsed(vehicle)-SeatsReserved(vehicle)))
                 return "Not enough seats for the whole squad";
             return null;
         }
@@ -46,28 +52,77 @@ namespace Siltline
         static bool Parked(Section vehicle) =>
             !vehicle.Leader.TravelPending && vehicle.Leader.Velocity.sqrMagnitude<.01f;
 
+        string PickupBlocked(Group vehicle,Section carrier)
+        {
+            if (Evacuating(vehicle)) return "Return the evacuees to FOB Alder first";
+            if (!carrier.Leader.Mobile || carrier.Wiped) return "Transport no longer available";
+            if (Unloading(vehicle,carrier) || carrier.Supply?.Stage==SupplyStage.Unloading) return "Vehicle is unloading";
+            return null;
+        }
+
+        // The last roll call can still say "moving" after arrival. Conversely a
+        // move sent this tick can be on the air while the wheels are at rest.
+        static bool DeparturePending(Group vehicle,Section carrier) =>
+            carrier.AwaitingOrder(vehicle) && vehicle.Order is not (Intent.Hold or Intent.SupplyWait);
+
+        static bool DoorStationary(Section carrier) => Parked(carrier) && !carrier.Leader.TurningHull;
+
+        internal bool PickupStop(Group vehicle)
+        {
+            var carrier=Team(vehicle);
+            return !DoorStationary(carrier) || carrier.InboundOrder || DeparturePending(vehicle,carrier);
+        }
+
         bool transporting;
 
         internal string Board(Group squad,Group vehicle)
         {
             if (BoardError(squad,vehicle) is string error) return error;
             var team=Team(squad);
-            var carrier=Team(vehicle);
-            if (!carrier.Leader.Mobile || !Parked(carrier)) return "Vehicle is no longer parked";
-            if (!TransportDoor(carrier,team.Leader.Building?.Door ?? team.Position,out var door))
-                return "No clear approach. Move the vehicle into open ground";
-            Transmit(team,Intent.Move,door,"Board "+vehicle.Call,purpose:MovePurpose.Board);
+            if (PickupStop(vehicle))
+            {
+                // One driver halt serves every squad. Wait in cover while it
+                // travels over the radio and the driver brakes on the real road.
+                if (vehicle.Order is not (Intent.Hold or Intent.SupplyWait)) Stop(vehicle);
+                // Keep occupied posts. In the field a late halt must not recall a rescuer.
+                Transmit(team,Intent.Hold,team.Position,"Wait for "+vehicle.Call,
+                    purpose:MovePurpose.Board,finishCare:team.Garrison==null);
+            }
+            else if (!BoardAtDoor(team,vehicle)) return BlockedDoor;
             squad.Boarding=vehicle;
             transporting=true;
             return null;
+        }
+
+        const string BlockedDoor="No clear approach. Move the vehicle into open ground";
+
+        bool BoardAtDoor(Section squad,Group target)
+        {
+            if (!TransportDoor(Team(target),squad.Leader.Building?.Door ?? squad.Position,out var door)) return false;
+            Transmit(squad,Intent.Move,door,"Board "+target.Call,purpose:MovePurpose.Board);
+            return true;
+        }
+
+        static bool Unloading(Group vehicle,Section carrier) =>
+            vehicle.Pending && vehicle.Purpose==MovePurpose.Unload || carrier.Accepted.Purpose==MovePurpose.Unload;
+
+        bool HasRiders(Section carrier)
+        {
+            foreach (var squad in Teams(carrier.Side))
+                if (squad.Riding==carrier && squad.Leader.Aboard) return true;
+            return false;
         }
 
         internal string Unload(Group vehicle)
         {
             if (!Orderable(vehicle) || vehicle.Stats.Seats==0 || SeatsUsed(vehicle)==0)
                 return "Select a vehicle carrying troops";
-            if (vehicle.Pending && vehicle.Purpose==MovePurpose.Unload) return "Already unloading";
-            Transmit(Team(vehicle),Intent.Hold,vehicle.Position,"Unload",purpose:MovePurpose.Unload);
+            var carrier=Team(vehicle);
+            // The last squad can be on foot before its roll call reaches headquarters.
+            if (!HasRiders(carrier)) return "No troops aboard";
+            if (Unloading(vehicle,carrier)) return "Already unloading";
+            Transmit(carrier,Intent.Hold,vehicle.Position,"Unload",purpose:MovePurpose.Unload);
+            transporting=true;
             return null;
         }
 
@@ -83,6 +138,12 @@ namespace Siltline
                 var group=Desk(squad.Side).Units[squad.Id];
                 if (squad.Riding is Section carrier)
                 {
+                    if (!squad.Leader.Aboard)
+                    {
+                        squad.Riding=null;
+                        group.Boarding=null;
+                        continue;
+                    }
                     if (carrier.Wiped || !carrier.Leader.Mobile)
                     {
                         if (Dismount(squad,carrier,true)) continue;
@@ -98,19 +159,33 @@ namespace Siltline
                 else if (group.Boarding is Group target)
                 {
                     if (squad.Safe || squad.Wiped) group.Boarding=null;
-                    else if (!squad.AwaitingOrder(group)) ApproachTransport(squad,group,target);
+                    else ApproachTransport(squad,group,target);
                 }
                 transporting|=squad.Riding!=null || group.Boarding!=null;
             }
             foreach (var driver in vehicles)
             {
                 var carrier=driver.Team;
-                if (carrier.Accepted.Purpose!=MovePurpose.Unload || !driver.Mobile || !Parked(carrier) ||
-                    carrier.AwaitingOrder(Desk(carrier.Side).Units[carrier.Id])) continue;
+                if (carrier.Stats.Seats==0) continue;
+                var vehicle=Desk(carrier.Side).Units[carrier.Id];
+                // A radio order can outlive the last passenger, including a wreck bailout.
+                if (carrier.AwaitingOrder(vehicle))
+                {
+                    transporting|=Unloading(vehicle,carrier);
+                    continue;
+                }
+                if (carrier.Accepted.Purpose!=MovePurpose.Unload) continue;
+                if (driver.Mobile && !DoorStationary(carrier))
+                {
+                    transporting=true;
+                    continue;
+                }
                 carrier.Accepted.Purpose=MovePurpose.Other;
+                if (!driver.Mobile) continue;
                 bool blocked=false;
                 foreach (var squad in Teams(carrier.Side))
                     if (squad.Riding==carrier && !Dismount(squad,carrier,false)) blocked=true;
+                Debug.Assert(blocked || !HasRiders(carrier));
                 if (blocked)
                 {
                     carrier.Respond("No room to unload. Move to open ground",OrderReply.Unreachable);
@@ -121,25 +196,42 @@ namespace Siltline
 
         void ApproachTransport(Section squad,Group group,Group target)
         {
-            if (squad.LastOrder!=group.Issued || squad.Accepted.Purpose!=MovePurpose.Board ||
-                squad.Reply==OrderReply.Unreachable)
+            var vehicle=Team(target);
+            bool leaving=PickupBlocked(target,vehicle)!=null || DeparturePending(target,vehicle);
+            bool pending=squad.AwaitingOrder(group);
+            if (!pending && (squad.LastOrder!=group.Issued || squad.Accepted.Purpose!=MovePurpose.Board ||
+                squad.Reply==OrderReply.Unreachable))
             {
                 group.Boarding=null;
                 return;
             }
-            var vehicle=Team(target);
+            bool waiting=pending || squad.Accepted.Kind==Intent.Hold;
             void Cancel(string reason)
             {
+                // Aid starts during the section step. Supersede either leg
+                // before the next radio delivery can release a new patient.
+                if (pending)
+                {
+                    Transmit(squad,Intent.Hold,squad.Position,reason,finishCare:squad.Garrison==null);
+                    return;
+                }
                 group.Boarding=null;
-                EndApproach(squad);
-                squad.Accepted=default;
+                if (waiting)
+                {
+                    // The squad may still hold a building. Only cancel the pickup.
+                    squad.Accepted.Purpose=MovePurpose.Other;
+                    squad.Accepted.Task="Hold";
+                }
+                else
+                {
+                    EndApproach(squad);
+                    squad.Accepted=default;
+                }
                 squad.Respond(reason,OrderReply.Unreachable);
                 squad.NextReport=Ticks+1;
             }
 
-            if (!vehicle.Leader.Mobile || !Parked(vehicle) ||
-                target.Pending && (target.Order!=Intent.Hold || target.Purpose==MovePurpose.Unload) ||
-                (vehicle.Position-squad.Destination).sqrMagnitude>36)
+            if (leaving || !waiting && (!DoorStationary(vehicle) || (vehicle.Position-squad.Destination).sqrMagnitude>36))
             {
                 Cancel("Transport no longer available");
                 return;
@@ -157,6 +249,7 @@ namespace Siltline
                     Cancel("Boarding stopped for casualty care");
                     return;
                 }
+                if (waiting) continue;
                 if (!p.HasTeamOrder || p.Inside || p.Building!=null) { ready=false; continue; }
                 float reach=p==squad.Leader ? doorReach : 8;
                 if ((p.Position-squad.Destination).sqrMagnitude>reach*reach ||
@@ -169,6 +262,13 @@ namespace Siltline
                     }
                     ready=false;
                 }
+            }
+            if (waiting)
+            {
+                if (pending || !DoorStationary(vehicle) || vehicle.AwaitingOrder(target)) return;
+                if (!BoardAtDoor(squad,target)) Cancel(BlockedDoor);
+                else group.Boarding=target; // Transmit releases the previous reservation.
+                return;
             }
             if (!ready || count==0) return;
             // Recheck the door after radio and walking delays. The driver may
@@ -187,6 +287,7 @@ namespace Siltline
                     return;
                 }
 
+            Debug.Assert(DoorStationary(vehicle) && group.Boarding==target && squad.Riding==null);
             squad.MarchOrder=squad.RunOrder=squad.TrenchOrder=squad.ArrivalOrder=-1;
             squad.Overwatch=false;
             squad.Accepted=default;

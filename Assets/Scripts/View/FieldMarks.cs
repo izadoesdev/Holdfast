@@ -14,8 +14,8 @@ namespace Siltline
     {
         readonly FieldGame play;
         readonly Battlefield field;
-        List<Vector3> points=new(6000), previous=new(6000);
-        readonly List<Color> colors = new List<Color>(6000);
+        Vector3[] points=new Vector3[6000], previous=new Vector3[6000];
+        Color[] colors=new Color[6000];
         readonly List<int> indices = new List<int>(9000);
         readonly List<((Vector2 center,float radius,float width,int gap,int steps) shape,int start,int end,bool cut)> rings=new(128);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start,int end)> lines=new(128);
@@ -29,9 +29,8 @@ namespace Siltline
         int ringCount, previousRings, ringCuts, previousCuts;
         int lineCount, previousLines;
         int stripCount, previousStrips;
-        int retained;
-        bool recolored;
-        int VertexCount => retained+points.Count;
+        int vertexCount,previousCount;
+        bool writing,recolored;
         readonly Mesh mesh;
         readonly Material material;
         // The Orders shader takes linear vertex colours. Convert the HUD's
@@ -49,6 +48,8 @@ namespace Siltline
         static readonly Color sage=GroundTint(new(181,203,144,255)), quiet=GroundTint(new(159,153,140,255));
         readonly List<(Vector3 at,float alpha)> contacts = new List<(Vector3,float)>(64);
         float stroke, pixel, groundPixel, pen, fade = 1;
+        Vector2 fieldRight;
+        float sideLimit;
 
         // Only player commands use the shared mark shader above the weather.
         internal static Material CommandMaterial() => new Material(Resources.Load<Shader>("Field/Orders"))
@@ -69,19 +70,30 @@ namespace Siltline
         }
 
         // Keep a matching prefix in the old buffer until a mark actually changes.
-        void BeginWriting()
+        void Reserve(int end)
         {
-            for (int i=0;i<retained;i++) points.Add(previous[i]);
-            colors.RemoveRange(retained,colors.Count-retained);
-            retained=0;
+            if (end>points.Length)
+            {
+                int size=Mathf.Max(end,points.Length*2);
+                System.Array.Resize(ref points,size);
+                if (size>colors.Length) System.Array.Resize(ref colors,size);
+            }
+            if (writing) return;
+            if (vertexCount!=0) System.Array.Copy(previous,points,vertexCount);
+            writing=true;
         }
 
         void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
         {
-            if (points.Count==0) BeginWriting();
-            color.a *= fade;
-            points.Add(a); points.Add(b); points.Add(c); points.Add(d);
-            for (int i=0;i<4;i++) colors.Add(color);
+            int i=vertexCount;
+            if (!writing || i+4>points.Length) Reserve(i+4);
+            points[i]=a; points[i+1]=b; points[i+2]=c; points[i+3]=d;
+            vertexCount=i+4;
+            color.a*=fade;
+            // All four corners always share a tint, even when the mark moves.
+            if (!recolored && colors[i].Equals(color)) return;
+            colors[i]=colors[i+1]=colors[i+2]=colors[i+3]=color;
+            recolored=true;
         }
 
         // A boundary triangle can already be higher than the duckboards.
@@ -190,22 +202,21 @@ namespace Siltline
         // between excavations. Colour and contact fade are always current.
         void Replay(int start,int end,Color color)
         {
-            var tint=color;
-            tint.a*=fade;
-            if (points.Count==0 && start==retained && end>start)
+            int count=end-start;
+            if (count==0) return;
+            Debug.Assert(start>=0 && end<=previousCount && count%4==0);
+            if (writing || start!=vertexCount)
             {
-                // A fade or a new verdict can change only the tint of a stationary mark.
-                if (!colors[start+1].Equals(tint))
-                {
-                    for (int i=start;i<end;i++) colors[i]=tint;
-                    Debug.Assert(colors[end-1].Equals(tint));
-                    recolored=true;
-                }
-                retained=end;
-                return;
+                Reserve(vertexCount+count);
+                System.Array.Copy(previous,start,points,vertexCount,count);
             }
-            for (int i=start;i<end;i+=4)
-                Quad(previous[i],previous[i+1],previous[i+2],previous[i+3],color);
+            color.a*=fade;
+            if (start!=vertexCount || !colors[start].Equals(color))
+            {
+                System.Array.Fill(colors,color,vertexCount,count);
+                recolored=true;
+            }
+            vertexCount+=count;
         }
 
         void Dashes(Vector2 a, Vector2 b, float width, Color color)
@@ -223,7 +234,7 @@ namespace Siltline
             void Layer(float size,Color tint)
             {
                 var shape=(a,b,size,dashes,field.Cuts.Count,floor);
-                int start=VertexCount;
+                int start=vertexCount;
                 if (lineCount<previousLines && lines[lineCount].shape.Equals(shape))
                 {
                     var saved=lines[lineCount];
@@ -241,7 +252,7 @@ namespace Siltline
                     }
                 }
                 if (lineCount==lines.Count) lines.Add(default);
-                lines[lineCount++]=(shape,start,VertexCount);
+                lines[lineCount++]=(shape,start,vertexCount);
             }
         }
 
@@ -300,6 +311,7 @@ namespace Siltline
             radius=Mathf.Min(radius,limit-halo*.5f);
             Debug.Assert(radius>halo*.5f && radius+halo*.5f<=limit+.0001f);
             float outer=radius+halo*.5f;
+            if (Mathf.Abs(Vector2.Dot(center-play.Rig.Focus,fieldRight))>sideLimit+outer) return;
             // The wider layer owns the excavation query for both strokes.
             bool cut=false;
             if (ringCuts>0)
@@ -324,7 +336,7 @@ namespace Siltline
         void RingLayer(Vector2 center,float radius,float width,Color color,int gap,Vector2[] directions,bool cut)
         {
             var shape=(center,radius,width,gap,directions.Length);
-            int start=VertexCount;
+            int start=vertexCount;
             if (ringCount<previousRings && rings[ringCount].shape.Equals(shape) &&
                 RingGroundUnchanged(field,previousCuts,center,radius,width))
             {
@@ -338,7 +350,10 @@ namespace Siltline
                 var b=center+directions[0]*inner;
                 var left=cut ? default : Drape(a,uncut:true);
                 var right=cut ? default : Drape(b,uncut:true);
-                for (int i=1;i<directions.Length;i++)
+                int last=directions.Length-1;
+                // Nothing consumes the final pair of heights if the ring ends in a gap.
+                if (gap>0 && last%gap==0) --last;
+                for (int i=1;i<=last;i++)
                 {
                     var c=center+directions[i]*outer;
                     var d=center+directions[i]*inner;
@@ -360,7 +375,7 @@ namespace Siltline
                 }
             }
             if (ringCount==rings.Count) rings.Add(default);
-            rings[ringCount++]=(shape,start,VertexCount,cut);
+            rings[ringCount++]=(shape,start,vertexCount,cut);
         }
 
         // A solid keyline stays readable across both the salt and dark courtyards.
@@ -558,7 +573,7 @@ namespace Siltline
                 }
             }
 
-            int start=VertexCount;
+            int start=vertexCount;
             if (cached && previousFan.end>previousFan.start)
                 Replay(previousFan.start,previousFan.end,GunWash);
             else
@@ -581,7 +596,7 @@ namespace Siltline
                     }
                 }
             }
-            fan=(start,VertexCount);
+            fan=(start,vertexCount);
             for (int i=1;i<=FanSteps;i++)
             {
                 float limit=Mathf.Min(rayReach[i-1],rayReach[i]);
@@ -680,12 +695,12 @@ namespace Siltline
             var wash=play.Invalid==null ? clear : risk;
             wash.a=plan.Type==Works.Outpost ? .48f : .43f;
             var shape=(plan,play.BuildPoint,play.BuildYaw,field.Cuts.Count);
-            int start=VertexCount;
+            int start=vertexCount;
             if (sampledPlot.Equals(shape) && previousFootprint.end>previousFootprint.start)
                 Replay(previousFootprint.start,previousFootprint.end,wash);
             else FillGround(plan,wash);
             sampledPlot=shape;
-            footprint=(start,VertexCount);
+            footprint=(start,vertexCount);
         }
 
         void FillGround(Blueprint plan,Color wash)
@@ -767,7 +782,7 @@ namespace Siltline
             var r=b+end*left;
             var s=b+end*right;
             var shape=(p,q,r,s,across,field.Cuts.Count,trench);
-            int offset=VertexCount;
+            int offset=vertexCount;
             if (stripCount<previousStrips && strips[stripCount].shape.Equals(shape))
             {
                 var saved=strips[stripCount];
@@ -807,7 +822,7 @@ namespace Siltline
                 }
             }
             if (stripCount==strips.Count) strips.Add(default);
-            strips[stripCount++]=(shape,offset,VertexCount);
+            strips[stripCount++]=(shape,offset,vertexCount);
         }
 
         Color PreviewColor(int leg) => play.View.LegValid(leg,play.Invalid==null) ? clear : risk;
@@ -1056,7 +1071,7 @@ namespace Siltline
 
         public void Render()
         {
-            (points,previous)=(previous,points);
+            previousCount=vertexCount;
             previousFan=fan;
             fan=default;
             previousFootprint=footprint;
@@ -1073,9 +1088,8 @@ namespace Siltline
                 previousFan=previousFootprint=default;
             }
             previousStrips=stripCount;
-            ringCount=lineCount=stripCount=retained=0;
-            recolored=false;
-            points.Clear();
+            ringCount=lineCount=stripCount=vertexCount=0;
+            writing=recolored=false;
             play.Display.GroundControl();
             if (play.Minimal || play.InAir) { Clear(); return; }
             // The expanded map reads off-screen orders and the supply drawer reads truck courses.
@@ -1083,9 +1097,13 @@ namespace Siltline
             foreach (var g in units) play.Game.UpdateCourse(g);
             if (play.Display.SupplyOpen || play.Rig.Covered) { Clear(); return; }
             stroke = Mathf.Clamp(play.Rig.Span*.0023f,.022f,.27f);
-            pixel=play.Rig.Span/Mathf.Max(1,play.Rig.Lens.pixelHeight);
+            var lens=play.Rig.Lens;
+            pixel=play.Rig.Span/Mathf.Max(1,lens.pixelHeight);
+            // The orthographic field has no roll. Only cull sideways, with room for late camera shake.
+            fieldRight=play.Rig.Right;
+            sideLimit=play.AtTitle ? float.PositiveInfinity : play.Rig.Span*(lens.aspect*.5f+.02f)+2*pixel;
             // A ground-space pixel along the view direction is foreshortened by the camera pitch.
-            groundPixel=pixel/Mathf.Max(.5f,Mathf.Abs(play.Rig.Lens.transform.forward.y));
+            groundPixel=pixel/Mathf.Max(.5f,Mathf.Abs(lens.transform.forward.y));
             pen=Mathf.Max(.095f,Mathf.Max(stroke*1.65f,pixel*1.8f));
             routeSelection.Clear();
             if (play.Display.FieldLayer==MapLayer.Supply) SupplyGround();
@@ -1229,37 +1247,31 @@ namespace Siltline
                     if (play.Fitted && !play.Dragging) Ring(p,.36f,stroke,amber);
                 }
             }
-            if (retained>0 && retained==previous.Count)
-            {
-                Debug.Assert(points.Count==0 && colors.Count==retained && mesh.vertexCount==retained);
-                if (recolored) mesh.SetColors(colors);
-                (points,previous)=(previous,points);
-                return;
-            }
-            if (retained>0) BeginWriting();
-            Debug.Assert(points.Count==0 || colors.Count==points.Count);
-            // Every mark uses the same quad indices even as its points move.
-            bool rebuild=previous.Count!=points.Count;
-            if (points.Count==0) { Clear(); return; }
+            if (vertexCount==0) { Clear(); return; }
+            bool rebuild=previousCount!=vertexCount;
+            if (writing) (points,previous)=(previous,points);
+            Debug.Assert(vertexCount%4==0 && vertexCount<=previous.Length && vertexCount<=colors.Length);
             if (rebuild) Clear();
-            mesh.SetVertices(points,0,points.Count,MeshUpdateFlags.DontRecalculateBounds);
-            mesh.SetColors(colors);
+            const MeshUpdateFlags keep=MeshUpdateFlags.DontRecalculateBounds;
+            if (writing || rebuild) mesh.SetVertices(previous,0,vertexCount,keep);
+            if (recolored || rebuild) mesh.SetColors(colors,0,vertexCount,keep);
+            // Every mark uses the same quad indices even as its points move.
             if (rebuild)
             {
-                for (int n=indices.Count/6*4;n<points.Count;n+=4)
+                for (int n=indices.Count/6*4;n<vertexCount;n+=4)
                 {
                     indices.Add(n); indices.Add(n+1); indices.Add(n+2);
                     indices.Add(n); indices.Add(n+2); indices.Add(n+3);
                 }
-                mesh.SetTriangles(indices,0,points.Count/4*6,0,false);
+                mesh.SetTriangles(indices,0,vertexCount/4*6,0,false);
             }
             // After a resize, implicit bounds can still point to the previous plot.
-            mesh.RecalculateBounds();
+            if (writing || rebuild) mesh.RecalculateBounds();
         }
 
         void Clear()
         {
-            if (previous.Count!=0) mesh.Clear();
+            if (previousCount!=0) mesh.Clear();
         }
 
         public void Dispose()

@@ -889,11 +889,17 @@ namespace Siltline.Editor
         static void FirstView(Vale flat,Vector2 center)
         {
             var game=new Skirmish(flat);
-            var root=new GameObject("First view").transform;
             var sun=RenderSettings.sun;
-            var lamps=Shader.GetGlobalTexture("_LampSpill");
-            var vale=Shader.GetGlobalVector("_Vale");
-            var drift=Shader.GetGlobalVector("_SiltlineGlassDrift");
+            var textures=Array.ConvertAll(new[]{"_LampSpill","_SightMap","_FieldWeather"},name=>
+            {
+                var texture=Shader.GetGlobalTexture(name);
+                return (name,texture ? texture : null);
+            });
+            var vectors=Array.ConvertAll(new[]{"_Vale","_SiltlineGlassDrift","_SightState","_FieldWeatherUV","_RainRetention"},
+                name=>(name,Shader.GetGlobalVector(name)));
+            int flashId=Shader.PropertyToID("_FieldFlashes");
+            var flashes=Shader.GetGlobalVectorArray(flashId);
+            var root=new GameObject("First view").transform;
             try
             {
                 RenderSettings.sun=null;
@@ -2345,13 +2351,27 @@ namespace Siltline.Editor
             }
             finally
             {
-                RenderSettings.sun=sun;
-                Shader.SetGlobalTexture("_LampSpill",lamps);
-                Shader.SetGlobalVector("_Vale",vale);
-                Shader.SetGlobalVector("_SiltlineGlassDrift",drift);
-                UnityEngine.Object.DestroyImmediate(root.gameObject);
-                // FieldView.Dispose uses delayed destruction, unavailable in edit mode.
-                UnityEditor.EditorUtility.UnloadUnusedAssetsImmediate(true);
+                try
+                {
+                    RenderSettings.sun=sun;
+                    foreach (var (name,texture) in textures) Shader.SetGlobalTexture(name,texture ? texture : null);
+                    foreach (var (name,value) in vectors) Shader.SetGlobalVector(name,value);
+                    if (flashes is {Length:>0}) Shader.SetGlobalVectorArray(flashId,flashes);
+                    // Unity cannot unset an array first published by this view. Zero every light it added.
+                    else if (Shader.GetGlobalVectorArray(flashId) is {Length:>0} lights)
+                        Shader.SetGlobalVectorArray(flashId,new Vector4[lights.Length]);
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(root.gameObject);
+                    // FieldView.Dispose uses delayed destruction, unavailable in edit mode.
+                    UnityEditor.EditorUtility.UnloadUnusedAssetsImmediate(true);
+                }
+            }
+            foreach (var (name,texture) in textures)
+            {
+                var restored=Shader.GetGlobalTexture(name);
+                Check(texture is null ? restored is null : restored && restored==texture,"stale view texture "+name);
             }
         }
 

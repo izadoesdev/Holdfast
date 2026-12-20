@@ -21,7 +21,7 @@ namespace Siltline
         // A trench never closes the ground to wheels. Crossing one costs a
         // vehicle about twenty-five metres of road, so it goes round an end
         // that is near and straight over a cut that is long.
-        const byte Ditch=16, Slope=32, Crater=64;
+        const byte Ditch=16, Slope=32, Crater=64, TightWheel=128;
         const int DitchCost=50;
         const float Clearance=.64f, WallReach=Clearance+.708f;
         const int PassageReach=3;
@@ -126,11 +126,11 @@ namespace Siltline
         internal bool SingleTrack(Vector2 p)
         {
             if (!Size.Inside(p)) return false;
-            int cell=Cell(p), block=BlockOf(cell);
+            int px=(int)p.x, py=(int)p.y, block=BlockOf(px,py);
             int stamp=RevisionOf(Travel.Wheel)+1;
             if (narrowRevision[block]!=stamp)
             {
-                int x0=block%Across*Side, y0=block/Across*Side;
+                int x0=px/Side*Side, y0=py/Side*Side;
                 ulong mask=0;
                 for (int y=0;y<Side;y++)
                 for (int x=0;x<Side;x++)
@@ -139,14 +139,18 @@ namespace Siltline
                     if ((blocked[at]&(int)Travel.Wheel)!=0) continue;
                     // In a diagonal cut five cells on each grid axis leave
                     // only 3.54 m across the lane.
-                    int east=SpanWidth(at,1,x+x0,Width), north=SpanWidth(at,Width,y+y0,Height);
-                    if (east<=4 || north<=4 || east==5 && north==5)
-                        mask|=1UL<<(y*Side+x);
+                    int east=SpanWidth(at,1,x+x0,Width);
+                    if (east>4)
+                    {
+                        int north=SpanWidth(at,Width,y+y0,Height);
+                        if (north>4 && (east!=5 || north!=5)) continue;
+                    }
+                    mask|=1UL<<(y*Side+x);
                 }
                 narrow[block]=mask;
                 narrowRevision[block]=stamp;
             }
-            return (narrow[block] & (1UL<<((int)p.y%Side*Side+(int)p.x%Side)))!=0;
+            return (narrow[block] & (1UL<<(py%Side*Side+px%Side)))!=0;
         }
 
         int SpanWidth(int cell,int stride,int coordinate,int length)
@@ -417,11 +421,11 @@ namespace Siltline
         // Callers probing several points can check the whole footprint once.
         internal bool FreeInside(Vector2 p,Travel mode)
         {
-            int cell=(int)p.y*Width+(int)p.x;
-            int mask=blocked[cell];
+            int x=(int)p.x, y=(int)p.y;
+            int mask=blocked[y*Width+x];
             if ((mask&(int)mode)!=0) return false;
             if (mode==Travel.Foot && (mask&NearWall)!=0)
-                foreach (var wall in walls[BlockOf(cell)])
+                foreach (var wall in walls[BlockOf(x,y)])
                     if (Distance2(p,wall.a,wall.b)<Clearance*Clearance) return false;
             return true;
         }
@@ -459,6 +463,16 @@ namespace Siltline
             if (((blocked[cell]|blocked[end])&mask)!=0 ||
                 (blocked[cell]&near)!=0 && !ClearWalls(cell,a,b,ref last)) return false;
             if (x == ex && y == ey) return true;
+            // Both ends are clear. A wheel ray within one row or column
+            // needs only the intervening cells, with no crossing arithmetic.
+            if (mode==Travel.Wheel && (x==ex || y==ey))
+            {
+                int step=x==ex ? Width : 1;
+                int stop=Math.Max(cell,end);
+                for (int i=Math.Min(cell,end)+step;i<stop;i+=step)
+                    if ((blocked[i]&mask)!=0) return false;
+                return true;
+            }
             if (mode==Travel.Foot && UnmarkedPassage(x,y,ex,ey)) return true;
             int stepX = b.x >= a.x ? 1 : -1, stepY = b.y >= a.y ? 1 : -1;
             // Rounding each crossing to a float can split an exact corner
@@ -523,7 +537,7 @@ namespace Siltline
                     else count.wheel=checked((ushort)(count.wheel+change));
                     if (count==(0,0)) scenery.Remove(i);
                     else scenery[i]=count;
-                    blocked[i]=(byte)(fixedMask[i] | (count.foot>0 ? (int)Travel.Foot : 0) |
+                    blocked[i]=(byte)((old&TightWheel) | fixedMask[i] | (count.foot>0 ? (int)Travel.Foot : 0) |
                         (count.wheel>0 ? (int)Travel.Wheel : 0));
                 }
                 changed |= old != blocked[i];
@@ -544,7 +558,7 @@ namespace Siltline
         // Keep all visible neighbours, trying the closest one first.
         int Anchors(Vector2 at,Travel mode,Span<int> cells)
         {
-            int cell=Cell(at);
+            int cx=(int)at.x, cy=(int)at.y, cell=cy*Width+cx;
             if (mode!=Travel.Foot || (blocked[cell]&NearWall)==0)
             {
                 cells[0]=cell;
@@ -553,12 +567,13 @@ namespace Siltline
             int mask=GridMask(mode);
             int count=0, nearest=0;
             float best=float.MaxValue;
-            for (int y=Mathf.Max(0,cell/Width-1);y<=Mathf.Min(Height-1,cell/Width+1);y++)
-            for (int x=Mathf.Max(0,cell%Width-1);x<=Mathf.Min(Width-1,cell%Width+1);x++)
+            int right=Mathf.Min(Width-1,cx+1), top=Mathf.Min(Height-1,cy+1);
+            for (int y=Mathf.Max(0,cy-1);y<=top;y++)
+            for (int x=Mathf.Max(0,cx-1);x<=right;x++)
             {
                 int i=y*Width+x;
                 if ((blocked[i]&mask)!=0) continue;
-                var point=Center(i);
+                var point=new Vector2(x+.5f,y+.5f);
                 float d=(point-at).sqrMagnitude;
                 if (!OpenSegment(at,point,mode)) continue;
                 if (d<best || d==best && i==cell)
@@ -642,10 +657,23 @@ namespace Siltline
 
         Connection Connect(Vector2 a,Vector2 b,Travel mode,Pieces layer,out int first,out int last,List<Vector2> path=null,bool flood=false)
         {
-            Span<int> starts=stackalloc int[9], ends=stackalloc int[9];
-            int n=Anchors(a,mode,starts), m=Anchors(b,mode,ends);
-            if (layer.Connected(starts.Slice(0,n),ends.Slice(0,m),flood,out first,out last))
-                return Connection.Grid;
+            // Only wall slots have multiple anchors. Temporary reservations can
+            // split a permanent area and still need their own flood.
+            int ax=(int)a.x, ay=(int)a.y, bx=(int)b.x, by=(int)b.y;
+            first=ay*Width+ax;
+            last=by*Width+bx;
+            if (!flood && (mode!=Travel.Foot || ((blocked[first]|blocked[last])&NearWall)==0))
+            {
+                if (layer.Area(first,ax,ay)==layer.Area(last,bx,by)) return Connection.Grid;
+                first=last=-1;
+            }
+            else
+            {
+                Span<int> starts=stackalloc int[9], ends=stackalloc int[9];
+                int n=Anchors(a,mode,starts), m=Anchors(b,mode,ends);
+                if (layer.Connected(starts.Slice(0,n),ends.Slice(0,m),flood,out first,out last))
+                    return Connection.Grid;
+            }
             return mode==Travel.Foot && FootPassage(a,b,path) ? Connection.Local : Connection.Closed;
         }
 
@@ -679,8 +707,9 @@ namespace Siltline
                 {
                     var foot=Battlefield.NearestOnLine(at,wall.a,wall.b);
                     var away=at-foot;
-                    if (away.sqrMagnitude>=Clearance*Clearance) continue;
-                    if (away.sqrMagnitude<.000001f) away=Vector2.Perpendicular(wall.b-wall.a);
+                    float distance2=away.sqrMagnitude;
+                    if (distance2>=Clearance*Clearance) continue;
+                    if (distance2<.000001f) away=Vector2.Perpendicular(wall.b-wall.a);
                     var edge=foot+away.normalized*(Clearance+.05f);
                     if (!Free(edge,mode)) continue;
                     result=edge;
@@ -724,8 +753,16 @@ namespace Siltline
                     {
                         if ((uint)i>=Width) continue;
                         int index=i+j*Width;
-                        if (layer==null ? (blocked[index]&mask)!=0 : homes.IndexOf(layer.Area(index))<0) continue;
-                        float d=(Center(index)-at).sqrMagnitude;
+                        if (layer==null)
+                        {
+                            if ((blocked[index]&mask)!=0) continue;
+                        }
+                        else
+                        {
+                            int area=layer.Area(index,i,j);
+                            if (homes.Length==1 ? homes[0]!=area : homes.IndexOf(area)<0) continue;
+                        }
+                        float d=(new Vector2(i+.5f,j+.5f)-at).sqrMagnitude;
                         if (d<best || layer==null && d==best && index<nearest)
                         {
                             best=d;
@@ -1302,13 +1339,14 @@ namespace Siltline
             while (cells.Open > 0)
             {
                 if (spent>=limit) return null;
-                int here = cells.Pop(out _);
+                var current=cells.Pop(out _);
+                int here=current.Cell;
                 ++Expanded;
                 ++spent;
                 if (here == target)
                 {
                     long finishStart=Timings.Now;
-                    lastCost = cells[target].Cost;
+                    lastCost = current.Cost;
                     var finish = Center(target);
                     if (!finish.Equals(end)) path.Add(end);
                     path.Add(finish);
@@ -1328,7 +1366,6 @@ namespace Siltline
                     return true;
                 }
                 int y=here/Width, x=here-y*Width;
-                var current=cells[here];
                 int incoming=here-current.Parent;
                 // Every parent is one cell away. Resolve the incoming step once per expansion.
                 int vy=incoming>1 ? 1 : incoming < -1 ? -1 : 0;
@@ -1353,9 +1390,10 @@ namespace Siltline
                     int nx = x + dx, ny = y + dy;
                     if (mode==Travel.Wheel)
                     {
-                        if (Tight(blocked,next,nx)) g+=7;
-                        if ((blocked[next]&Ditch)!=0) g+=DitchCost;
-                        if ((blocked[next]&Slope)!=0) g+=2;
+                        int ground=blocked[next];
+                        if ((ground&TightWheel)!=0) g+=7;
+                        if ((ground&Ditch)!=0) g+=DitchCost;
+                        if ((ground&Slope)!=0) g+=2;
                         if (here!=first && next-here!=incoming)
                         {
                             // A turn of 90 degrees or more needs room to brake
@@ -1617,6 +1655,11 @@ namespace Siltline
                 return slot<0 ? -1 : grid.Piece(grid.BlockOf(x,y),slot);
             }
             internal int Area(int cell) => part[cell] == 0 ? 0 : area[Node(cell)];
+            internal int Area(int cell,int x,int y)
+            {
+                int node=OpenNode(cell,x,y);
+                return node<0 ? 0 : area[node];
+            }
 
             internal void Refresh()
             {
@@ -1661,6 +1704,7 @@ namespace Siltline
             void Split(int b)
             {
                 int x0 = b%grid.Across*Side, y0 = b/grid.Across*Side, n = 0;
+                int width=grid.Width, secondRow=(y0+1)*width, lastRow=(y0+Side-1)*width;
                 for (int y = y0; y < y0+Side; ++y)
                 for (int x = x0; x < x0+Side; ++x) part[x+y*grid.Width] = 0;
                 for (int y = y0; y < y0+Side; ++y)
@@ -1676,11 +1720,11 @@ namespace Siltline
                     part[seed] = id;
                     while (top > 0)
                     {
-                        int here = stack[--top], hx = here%grid.Width, hy = here/grid.Width;
-                        if (hx > x0) Visit(here-1);
-                        if (hx < x0+Side-1) Visit(here+1);
-                        if (hy > y0) Visit(here-grid.Width);
-                        if (hy < y0+Side-1) Visit(here+grid.Width);
+                        int here=stack[--top], column=here%Side;
+                        if (column>0) Visit(here-1);
+                        if (column<Side-1) Visit(here+1);
+                        if (here>=secondRow) Visit(here-width);
+                        if (here<lastRow) Visit(here+width);
                     }
                     void Visit(int next)
                     {
@@ -1699,7 +1743,14 @@ namespace Siltline
                     int cell = x+y*grid.Width, k = part[cell]-1;
                     if (k < 0) continue;
                     ++size[k];
-                    if (grid.Tight(blocked,cell,x)) ++tight[k];
+                    // Touch also dirties neighbours across block edges, including
+                    // detour undo. Keep the same four-cell test for the fine search.
+                    if (grid.Tight(blocked,cell,x))
+                    {
+                        ++tight[k];
+                        blocked[cell]|=TightWheel;
+                    }
+                    else blocked[cell]&=unchecked((byte)~TightWheel);
                 }
                 for (int k = 0; k < parts[b]; ++k) weight[grid.Piece(b,k)] = (byte)(100+70*tight[k]/Mathf.Max(1,size[k]));
             }
@@ -1790,9 +1841,11 @@ namespace Siltline
                 System.Array.Clear(visited,0,visited.Length);
                 int label = 0;
                 for (int b = 0; b < grid.Blocks; ++b)
-                for (int k = 0; k < parts[b]; ++k)
                 {
-                    if ((visited[b] & (1 << k))==0) Flood(grid.Piece(b,k),++label,-1);
+                    int count=parts[b];
+                    if (visited[b]==(1<<count)-1) continue;
+                    for (int k=0;k<count;++k)
+                        if ((visited[b] & (1<<k))==0) Flood(grid.Piece(b,k),++label,-1);
                 }
             }
 
@@ -1802,19 +1855,26 @@ namespace Siltline
             {
                 first=last=-1;
                 if (ends.IsEmpty) return false;
-                if (flood) System.Array.Clear(visited,0,visited.Length);
+                int target=-1;
+                if (flood)
+                {
+                    System.Array.Clear(visited,0,visited.Length);
+                    target=Node(ends[0]);
+                }
                 foreach (int start in starts)
                 {
+                    int home=0;
                     // A failed flood already checked every anchor in that component.
                     if (flood)
                     {
                         int node=Node(start);
                         if (Visited(node)) continue;
-                        Flood(node,0,Node(ends[0]));
+                        Flood(node,0,target);
                     }
+                    else home=Area(start);
                     foreach (int end in ends)
                     {
-                        if (flood ? !Visited(Node(end)) : Area(start)!=Area(end)) continue;
+                        if (flood ? !Visited(Node(end)) : home!=Area(end)) continue;
                         first=start;
                         last=end;
                         return true;
@@ -1828,6 +1888,7 @@ namespace Siltline
                 visited[grid.PieceBlock(seed)] |= (ushort)(1 << (seed/grid.Blocks));
                 if (seed==target) return;
                 int top = 0, goal = grid.PieceBlock(target);
+                int across=grid.Across, goalX=goal%across, goalY=goal/across;
                 stack[top++] = seed;
                 while (top > 0)
                 {
@@ -1838,8 +1899,8 @@ namespace Siltline
                     {
                         // Push the direction toward the goal last so it comes
                         // off the stack first. All other exits stay available.
-                        int dx = goal%grid.Across - block%grid.Across;
-                        int dy = goal/grid.Across - block/grid.Across;
+                        int row=block/across;
+                        int dx=goalX-(block-row*across), dy=goalY-row;
                         lastDir = Mathf.Abs(dx) > Mathf.Abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
                     }
                     for (int i = 3; i >= 0; --i)
@@ -1907,14 +1968,15 @@ namespace Siltline
 
             public void Push(int cell,int parent,int cost,int rank,int slot=0)
             {
+                int index;
                 if (slot==0)
                 {
                     if (used==nodes.Length) Array.Resize(ref nodes,Math.Min(used*2,positions.Length));
-                    positions[cell]=used++;
+                    positions[cell]=index=used++;
                     slot=++Open;
                     if (slot==heap.Length) Array.Resize(ref heap,Math.Min(slot*2,positions.Length+1));
                 }
-                int index=positions[cell];
+                else index=heap[slot].index;
                 while (slot>1 && heap[slot/2].rank>rank)
                 {
                     var above=heap[slot/2];
@@ -1926,13 +1988,13 @@ namespace Siltline
                 nodes[index]=new Node { Cell=cell, Slot=slot, Cost=cost, Parent=parent };
             }
 
-            public int Pop(out int rank)
+            public Node Pop(out int rank)
             {
                 int index=heap[1].index;
                 rank=heap[1].rank;
                 var last=heap[Open--];
                 nodes[index].Slot=-1;
-                if (Open==0) return nodes[index].Cell;
+                if (Open==0) return nodes[index];
                 int slot=1;
                 while (slot*2<=Open)
                 {
@@ -1946,7 +2008,7 @@ namespace Siltline
                 }
                 heap[slot]=last;
                 nodes[last.index].Slot=slot;
-                return nodes[index].Cell;
+                return nodes[index];
             }
         }
 
@@ -2023,7 +2085,8 @@ namespace Siltline
                 while (guide.Open > 0)
                 {
                     if (spent >= limit) return false;
-                    int node = guide.Pop(out guideFloor);
+                    var current=guide.Pop(out guideFloor);
+                    int node=current.Cell;
                     ++spent;
                     if (guideFloor > guideStop)
                     {
@@ -2034,7 +2097,7 @@ namespace Siltline
                     // guide never settled fall back to the straight line, and a long
                     // search would flood the ground about its start.
                     if (node == guideStart) guideStop = guideFloor + Side * 20;
-                    int first = grid.PieceBlock(node), cost = guide[node].Cost;
+                    int first = grid.PieceBlock(node), cost = current.Cost;
                     for (int dir = 0; dir < 4; ++dir)
                     {
                         int bits = layer.touch[node * 4 + dir];
@@ -2049,6 +2112,7 @@ namespace Siltline
                         for (int v = 1; v <= 3; v += 2)
                         {
                             int reach=layer.Diagonal(node,h,v);
+                            if (reach==0) continue;
                             int corner=first+grid.neighbour[h]+grid.neighbour[v];
                             if (reach==1) { GuideReach(corner,node,cost,Side*14); continue; }
                             for (int j = 0; reach != 0; ++j, reach >>= 1)
@@ -2061,7 +2125,9 @@ namespace Siltline
             void GuideReach(int node, int from, int cost, int distance)
             {
                 bool seen=guide.TryGet(node,out var record);
-                if (seen && record.Slot < 0) return;
+                // All piece weights are at least 100%. Only the first hop
+                // uses an off-centre anchor and can be shorter than distance.
+                if (seen && (record.Slot<0 || from!=guideTarget && cost+distance>=record.Cost)) return;
                 // Centres are exactly one block apart except at the target,
                 // anchored to the requested cell rather than its block centre.
                 if (from == guideTarget)

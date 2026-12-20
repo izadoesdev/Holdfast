@@ -170,13 +170,12 @@ namespace Siltline
         {
             public Vector3 Origin, Drift;
             public float Born, Strength;
-            public bool Wet, Powder;
+            public bool Wet;
             public Vector3 SprayOrigin, SprayVelocity;
             public float SprayBorn, Spray;
         }
 
-        // Damp ground binds loose soil well before a puddle forms. River
-        // spray and winter powder keep their own surface response.
+        // Damp ground binds loose soil well before a puddle forms.
         internal static float LooseDust(Color weather) => 1-Mathf.SmoothStep(0,1,weather.g*2);
 
         // Fast tyres lift more dust from the hard-packed streets until rain binds it.
@@ -197,11 +196,10 @@ namespace Siltline
                 var contact=body.TransformPoint(s*(rig.Track+rig.PrintWidth),0,z).Ground();
                 if (!map.Size.Inside(contact) || map.Bridge(contact)) continue;
                 var at=contact.World(map.Elevation(contact));
-                bool wet=InRiver(at), road=map.OnRoad(contact);
-                bool powder=!wet && !road && snow!=null && map.CutWeight(contact)<.1f;
-                var tint=wet ? new Color(.69f,.82f,.86f,.48f) : powder ? new Color(.83f,.91f,1,.6f) : Soil(road ? .21f : .49f);
+                bool wet=InRiver(at);
+                var tint=wet ? new Color(.69f,.82f,.86f,.48f) : Soil(map.OnRoad(contact) ? .21f : .49f);
                 if (wet) at.y=0;
-                else if (!powder) tint.a*=LooseDust(ContactWeather(contact,tick*Skirmish.Step));
+                else tint.a*=LooseDust(ContactWeather(contact,tick*Skirmish.Step));
                 float weight=(heavy ? 1 : .61f)*(.74f+.46f*Noise());
                 var drift=side*(s*(1.8f+Noise()*2.3f)*weight)+Vector3.up*(wet ? 1.6f : .54f);
                 ref var m=ref Add(wet ? Kind.Puff : Kind.Dust,at+Vector3.up*.09f,drift,tick+.65f+Noise()*2.2f,
@@ -247,14 +245,12 @@ namespace Siltline
                         if (map.Bridge(at) || leading && road) continue;
                         contact.y=map.Elevation(at);
                         puff.Wet=contact.y<0 && map.Shore(at)<1.28f;
-                        puff.Powder=map.Layout.Winter && !puff.Wet && !road && map.CutWeight(at)<.1f;
                         if (puff.Wet) contact.y=.04f;
                         puff.Origin=contact+side*(s*.14f);
                         puff.Drift=side*(s*(.34f+scrub*.23f))+along*.16f;
-                        if (puff.Powder) puff.Drift+=along*(.21f*Mathf.Abs(speed))+side*(s*.32f);
                         puff.Strength=strength*(leading ? .61f : 1);
                         puff.Born=rig.LastPhase-age;
-                        if (!puff.Wet && !puff.Powder)
+                        if (!puff.Wet)
                         {
                             puff.Strength=TrackDust(puff.Strength,speed,road,ContactWeather(at,puff.Born));
                             puff.Drift+=along*(Mathf.Min(10,Mathf.Abs(speed))*.09f);
@@ -269,13 +265,12 @@ namespace Siltline
                     var p=puff.Origin+puff.Drift*t+Wind*(t*t*.61f);
                     p.y+=.1f+t*(puff.Wet ? .72f : .47f);
                     float opacity=puff.Strength*Mathf.Clamp01(t*9)*(1-t)*(1-t)*.64f*fade;
-                    if (!puff.Wet && !puff.Powder)
+                    if (!puff.Wet)
                     {
                         r+=.32f*t;
                         opacity*=1+t;
                     }
-                    var tint=puff.Wet ? new Color(.69f,.82f,.86f,opacity) :
-                        puff.Powder ? new Color(.83f,.91f,1,opacity*1.48f) : Soil(opacity);
+                    var tint=puff.Wet ? new Color(.69f,.82f,.86f,opacity) : Soil(opacity);
                     if (puff.Wet) Puff(p,right*r,up*(r*.91f),tint);
                     else Volume(p,r*.85f,tint,tint,i+s*7,t*life);
                 }

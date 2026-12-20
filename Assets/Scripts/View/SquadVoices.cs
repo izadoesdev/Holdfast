@@ -72,7 +72,7 @@ namespace Siltline
         float[] mix => buffer.Samples;
         internal bool Filtering => buffer.Busy;
         readonly RadioCatalog catalog;
-        readonly Dictionary<(int slot,string line,int variant),AudioClip> clips = new();
+        readonly Dictionary<(int slot,string line,int variant),(AudioClip clip,int samples)> clips = new();
         readonly List<Part> sequence = new();
         readonly Dictionary<string,int> lastVariant = new();
         readonly List<Exchange> queue = new();
@@ -834,11 +834,9 @@ namespace Siltline
             if (current.Say==Say.Incoming && next==0 && current.Lines.Count>1)
                 prepared.SkipReply = Draw()>=.35f;
             line.Speaker = line.Unit < 0 ? "Command" : game.OwnDesk.Units[line.Unit].Call;
-            // A finished line leaves silence beyond its filtered tail. Keep
-            // the full clear for interrupted reads and optional recordings.
+            // Each slot tracks what it wrote, even if another speaker interrupted the take.
             buffer.Fight.Clear();
             System.Array.Clear(mix,0,buffer.Used);
-            buffer.Used = mix.Length;
             int start = (int)(Rate*(line.Unit < 0 ? .04f : .09f));
             string recipient = line.Unit < 0 && line.NamedUnit >= 0 ? game.OwnDesk.Units[line.NamedUnit].Call : null;
             int end = 0;
@@ -847,6 +845,7 @@ namespace Siltline
                 if (recipient != null) end = performances.Mix("Command@"+recipient,line,mix,start,words);
                 if (end == 0) end = performances.Mix(line.Speaker,line,mix,start,words,recipient);
             }
+            buffer.Used = end;
             if (end == 0)
             {
                 line.Recording = null;
@@ -899,7 +898,6 @@ namespace Siltline
                 uploadedLength=0;
                 if (output.SetData(new System.ReadOnlySpan<float>(mix,0,count),0) ||
                     count<mix.Length && output.SetData(mix,0)) uploadedLength=length;
-                if (!recorded) buffer.Used = length;
                 // Urgent takes already have a faster performance. Keep their natural pitch.
                 source.pitch = 1;
                 if (uploadedLength>0) source.Play();
@@ -930,25 +928,27 @@ namespace Siltline
             {
                 var part = sequence[prepared.NextPart];
                 var key = (slot,part.Line,part.Variant);
-                if (!clips.TryGetValue(key,out var clip) || clip == null)
+                if (!clips.TryGetValue(key,out var take) || take.clip == null)
                 {
                     // Unity decompresses on load. Allow one cold clip per frame.
                     if (loaded) return at;
                     string folder = slot < 0 ? "Command" : "Field"+slot;
-                    clip = Resources.Load<AudioClip>($"Field/Voices/{folder}/{part.Line}{part.Variant}");
-                    if (clip == null) return 0;
-                    clips[key] = clip;
+                    var clip = Resources.Load<AudioClip>($"Field/Voices/{folder}/{part.Line}{part.Variant}");
+                    if (clip == null || clip.channels != 1) return 0;
+                    take = (clip,clip.samples);
+                    if (take.samples <= 0) return 0;
+                    clips[key] = take;
                     loaded = true;
                 }
                 // The source takes already include a short fade at either
                 // end. Don't put a phrase break inside a long serial number.
                 bool digit = part.Line.StartsWith("Number",System.StringComparison.Ordinal);
                 if (!digit) at += prepared.Gap;
-                if (clip.channels != 1) return 0;
-                int n = clip.samples;
-                if (n <= 0 || n >= mix.Length-Rate-at) return 0;
-                // Parts never overlap. Read straight into the cleared line.
-                if (!clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
+                int n = take.samples;
+                if (n >= mix.Length-Rate-at) return 0;
+                // Include the attempted read in the next clear even if GetData fails.
+                buffer.Used = at+n;
+                if (!take.clip.GetData(new System.Span<float>(mix,at,n),0)) return 0;
                 at += n;
                 bool call = digit || part.Line.StartsWith("Call",System.StringComparison.Ordinal);
                 // Leave a beat after the address. Keep a bearing and its distance together.
@@ -1010,6 +1010,8 @@ namespace Siltline
                 if (!audio) return true;
                 started = Timings.Lap(Timings.Part.VoiceEffects,started);
                 prepared.Begin(game,mix.Length);
+                Debug.Assert(buffer.Used<=prepared.End && prepared.End<=prepared.Length);
+                buffer.Used=prepared.Length;
                 buffer.Signal=prepared;
                 buffer.Signal.Line=null;
                 if (worker!=null)
@@ -1148,17 +1150,25 @@ namespace Siltline
             public bool Filter(float[] mix)
             {
                 int stop = Mathf.Min(Length,at+Block);
+                int releaseEnd = End+tail;
                 for (int i=at;i<stop;i++)
                 {
-                    noise ^= noise<<13; noise ^= noise>>17; noise ^= noise<<5;
-                    float white = (noise&0xffff)/32768f-1;
-                    float x = mix[i];
-                    float keyed = i < Start ? Mathf.Clamp01(i/(Rate*.015f)) : 1;
-                    // Squelch: the carrier opens with a click and closes with a burst.
-                    if (i < (int)(Rate*.012f)) x += white*click*(1-i/(Rate*.012f));
-                    if (i >= End) x = i < End+tail ? white*release*(1-(i-End)/(float)tail) : 0;
-                    else x += white*hiss*keyed;
-                    x = Tanh(x*drive)/norm;
+                    // After the release, only the filter history rings out.
+                    float x = 0;
+                    if (i < releaseEnd)
+                    {
+                        noise ^= noise<<13; noise ^= noise>>17; noise ^= noise<<5;
+                        float white = (noise&0xffff)/32768f-1;
+                        if (i < Start)
+                        {
+                            x = mix[i];
+                            if (i < (int)(Rate*.012f)) x += white*click*(1-i/(Rate*.012f));
+                            x += white*hiss*Mathf.Clamp01(i/(Rate*.015f));
+                        }
+                        else if (i < End) x = mix[i]+white*hiss;
+                        else x = white*release*(1-(i-End)/(float)tail);
+                        x = Tanh(x*drive)/norm;
+                    }
                     x = low2.Run(low.Run(high2.Run(high.Run(x))));
                     mix[i] = x*.85f;
                     peak = Mathf.Max(peak,Mathf.Abs(mix[i]));

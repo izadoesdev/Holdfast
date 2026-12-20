@@ -44,19 +44,36 @@ namespace Siltline
         // once and refresh only the shared direct path on each listener change.
         sealed class Direct
         {
-            public int Users;
-            public long Revision;
+            public Playing First;
             public FieldAcoustics.Path Acoustic;
-            public float Gain, Pan, Cutoff, Elevation;
+            public float Elevation;
+
+            public void Add(Playing p)
+            {
+                Debug.Assert(p.Path==null && p.Previous==null && p.Next==null);
+                p.Path=this;
+                p.Next=First;
+                if (First!=null) First.Previous=p;
+                First=p;
+            }
+
+            public void Remove(Playing p)
+            {
+                if (p.Previous==null) First=p.Next;
+                else p.Previous.Next=p.Next;
+                if (p.Next!=null) p.Next.Previous=p.Previous;
+                p.Previous=p.Next=null;
+                p.Path=null;
+            }
         }
 
         sealed class Playing
         {
             public BattleBus.Channel Voice;
-            public Heard Cue;
             public Direct Path;
+            public Playing Previous, Next, NextFade;
             public float Start, Initial, Level, Target, Pan, Duration;
-            public Playing NextFade;
+            public Heard Cue;
 
             public void Aim(float gain,float pan,float through)
             {
@@ -75,7 +92,7 @@ namespace Siltline
         readonly Stack<Playing> free=new();
         readonly Dictionary<(Vector2 at,float? elevation,bool incoming),Direct> direct=new(128);
         readonly Stack<Direct> sparePaths=new();
-        long revision;
+        readonly Direct anonymous=new();
         readonly Dictionary<int,(Heard cue,Playing player)> warnings=new();
         // Contact can change in place and whole ticks expire together. Only a
         // witnessed round that has yet to pass carries its last tip forward.
@@ -606,12 +623,13 @@ namespace Siltline
                 {
                     var p=playing[i];
                     if (p.Voice.Playing) continue;
-                    if (p.Path!=null && --p.Path.Users==0)
+                    var path=p.Path;
+                    path.Remove(p);
+                    if (path.First==null && path!=anonymous)
                     {
                         direct.Remove(p.Cue.Origin);
-                        sparePaths.Push(p.Path);
+                        sparePaths.Push(path);
                     }
-                    p.Path=null;
                     free.Push(p);
                     playing[i]=playing[^1];
                     playing.RemoveAt(playing.Count-1);
@@ -699,7 +717,7 @@ namespace Siltline
                     next=p.NextFade;
                     if (p.Path==null) continue;
                     if (!p.Voice.Started) Fade(p);
-                    else FollowListener(rig,p,time,dt,false,false,cut,false);
+                    else FollowListener(p,time,dt,cut,false);
                 }
                 Timings.Lap(Timings.Part.AudioFollow,following);
             }
@@ -717,19 +735,13 @@ namespace Siltline
             if (changed)
             {
                 long following=Timings.Now;
-                ++revision;
-                for (int i=0;i<continuing;i++)
-                {
-                    var p=playing[i];
-                    if (p.Cue.Distant)
-                    {
-                        if (volumeChanged) p.Voice.Gain=p.Level*CombatVolume;
-                        continue;
-                    }
-                    FollowListener(rig,p,time,dt,retrace,turned,cut,zoomOnly);
-                }
+                if (volumeChanged)
+                    for (var p=anonymous.First;p!=null;p=p.Next) p.Voice.Gain=p.Level*CombatVolume;
+                if (direct.Count>0) FollowPaths(rig,time,dt,retrace,turned,cut,zoomOnly,volumeChanged);
                 Timings.Lap(Timings.Part.AudioFollow,following);
             }
+            // Attacks already use this listener. Join their paths only after the older layers move.
+            for (int i=continuing;i<playing.Count;i++) Bind(playing[i]);
             UpdateMachines(dt,cut);
             skipped=false;
             // Publish the new listener and queued stops before the first resumed block.
@@ -847,25 +859,11 @@ namespace Siltline
             // trims on top of range attenuation. Limit the actual sum instead.
             float gain=item.Gain*Bus;
             p.Cue=item;
-            if (!item.Distant)
-            {
-                var origin=item.Origin;
-                if (!direct.TryGetValue(origin,out p.Path))
-                {
-                    p.Path=sparePaths.Count>0 ? sparePaths.Pop() : new Direct();
-                    p.Path.Acoustic=item.Path;
-                    p.Path.Elevation=item.Elevation ?? game.Map.Natural(item.At)+1;
-                    direct.Add(origin,p.Path);
-                }
-                ++p.Path.Users;
-            }
             p.Start=time+item.Delay;
             p.Initial=p.Target=gain;
             p.Duration=item.Segment==default && item.Pan==item.EndPan ? 0 : item.Sound=="Snap" ? .077f :
                 item.Sound is "SniperPass" or "Ricochet" ? .19f : .119f;
             if (!item.Distant) p.Aim(item.ListenerGain,item.CenterPan,item.Path.Gain);
-            // The initial gain, cutoff and pan already use this frame's listener.
-            if (p.Duration>0 && !item.Distant) Fade(p);
             p.Level=p.Target;
             voice.Pitch=warning ? 1 : item.Lane==WreckBoom ? .72f+.06f*Roll() : .94f+item.PitchShift+Roll()*.12f;
             voice.Pan=item.Pan;
@@ -877,6 +875,26 @@ namespace Siltline
             playing.Add(p);
             if (warning) warnings[item.Round]=(item,p);
             ++Scheduled;
+        }
+
+        void Bind(Playing p)
+        {
+            ref readonly var item=ref p.Cue;
+            if (item.Distant)
+            {
+                anonymous.Add(p);
+                return;
+            }
+            var origin=item.Origin;
+            if (!direct.TryGetValue(origin,out var path))
+            {
+                path=sparePaths.Count>0 ? sparePaths.Pop() : new Direct();
+                path.Acoustic=item.Path;
+                path.Elevation=item.Elevation ?? game.Map.Natural(item.At)+1;
+                direct.Add(origin,path);
+            }
+            path.Add(p);
+            if (p.Duration>0) Fade(p);
         }
 
         internal static float TravelDelay(float ground) => ground/343f;
@@ -1244,70 +1262,77 @@ namespace Siltline
 
         void Fade(Playing p)
         {
-            Debug.Assert(p.Path!=null && p!=fading);
+            Debug.Assert(p.Path!=null && p.Path!=anonymous && p!=fading);
             p.NextFade=fading;
             fading=p;
         }
 
-        void FollowListener(FieldCamera rig,Playing p,float time,float dt,bool retrace,bool turned,bool cut,bool zoomOnly)
+        void FollowPaths(FieldCamera rig,float time,float dt,bool retrace,bool turned,bool cut,bool zoomOnly,bool volumeChanged)
         {
-            ref var sound=ref p.Cue;
-            var voice=p.Voice;
-            if (retrace)
+            foreach (var entry in direct)
             {
-                var target=p.Path;
-                if (target.Revision!=revision)
+                var path=entry.Value;
+                var at=entry.Key.at;
+                float gain=0,pan=0,cutoff=0;
+                if (retrace)
                 {
-                    var (gain,center,distance,ground)=Place(rig,sound.At);
+                    var place=Place(rig,at);
                     // Zoom changes the mix, but the ray still crosses the same banks and walls.
-                    if (sound.Lane!=Incoming)
+                    if (!entry.Key.incoming)
                     {
-                        if (zoomOnly) Ear.ApplyZoom(ref target.Acoustic);
-                        else if (Ear is { Detailed:true }) Ear.Retrace(sound.At,target.Elevation,ref target.Acoustic);
-                        else target.Acoustic=new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
+                        if (zoomOnly) Ear.ApplyZoom(ref path.Acoustic);
+                        else if (Ear is { Detailed:true }) Ear.Retrace(at,path.Elevation,ref path.Acoustic);
+                        else path.Acoustic=new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
                     }
-                    target.Revision=revision;
-                    target.Gain=gain;
-                    target.Pan=center;
-                    target.Cutoff=Tone(distance,Perspective(ground,rig.SoundSpan),target.Acoustic.Cutoff);
+                    gain=place.gain;
+                    pan=place.pan;
+                    cutoff=Tone(place.distance,Perspective(place.ground,rig.SoundSpan),path.Acoustic.Cutoff);
                 }
-                voice.Cutoff=target.Cutoff;
-                p.Aim(target.Gain,target.Pan,target.Acoustic.Gain);
-            }
-            else if (turned)
-            {
-                var target=p.Path;
-                if (target.Revision!=revision)
+                else if (turned) pan=Pan(at-rig.SoundFocus);
+
+                for (var p=path.First;p!=null;p=p.Next)
                 {
-                    target.Pan=Pan(sound.At-rig.SoundFocus);
-                    target.Revision=revision;
+                    if (retrace)
+                    {
+                        p.Voice.Cutoff=cutoff;
+                        p.Aim(gain,pan,path.Acoustic.Gain);
+                    }
+                    else if (turned) p.Pan=pan;
+                    if ((retrace || turned) && p.Duration>0 && (p.Cue.Lane==Pass || p.Cue.Segment!=default))
+                        p.Cue.Sweep(listenerRight,rig.SoundSpan,p.Pan);
+                    FollowListener(p,time,dt,cut,volumeChanged);
                 }
-                p.Pan=target.Pan;
             }
+        }
+
+        void FollowListener(Playing p,float time,float dt,bool cut,bool volumeChanged)
+        {
+            var voice=p.Voice.Source;
             bool started=voice.Started;
-            if (p.Duration==0 && (cut || !started))
+            bool snap=cut || !started;
+            if (p.Level!=p.Target || volumeChanged)
+            {
+                p.Level=snap ? p.Target : Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
+                voice.Gain=p.Level*CombatVolume;
+            }
+            if (p.Duration==0 && snap)
             {
                 // Stationary sources have an already bounded centre pan and no sweep to resume.
-                p.Level=p.Target;
-                voice.Gain=p.Level*CombatVolume;
                 voice.Pan=p.Pan;
                 return;
             }
-            p.Level=cut || !started ? p.Target : Mathf.MoveTowards(p.Level,p.Target,p.Initial*dt*10);
-            voice.Gain=p.Level*CombatVolume;
             float pan=p.Pan;
             bool swept=true;
             if (p.Duration>0)
             {
-                if ((retrace || turned) && (sound.Lane==Pass || sound.Segment!=default))
-                    sound.Sweep(listenerRight,rig.SoundSpan,p.Pan);
+                ref readonly var sound=ref p.Cue;
                 float progress=started ? (time-p.Start)*voice.Pitch/p.Duration : 0;
                 swept=progress>=1;
                 pan+=Mathf.SmoothStep(sound.Pan,sound.EndPan,progress)-sound.CenterPan;
+                pan=Mathf.Clamp(pan,-.92f,.92f);
             }
-            pan=Mathf.Clamp(pan,-.92f,.92f);
             float old=voice.Pan;
-            if (old!=pan) voice.Pan=old=cut || !started ? pan : Mathf.MoveTowards(old,pan,dt*20);
+            if (old!=pan) voice.Pan=old=snap ? pan : Mathf.MoveTowards(old,pan,dt*20);
             if (!swept || old!=pan || p.Level!=p.Target) Fade(p);
         }
 

@@ -78,6 +78,8 @@ namespace Siltline
         {
             var h=Skirmish.LanHash.Start;
             h.Add(pinned);
+            // A passenger door stays closed through a pivot, even at zero speed.
+            if (Team.Stats.Seats>0) h.Add(face);
             h.Add(Outlook); h.Add((int)Vigil);
             if (interruptedOrder==LastOrder)
             {

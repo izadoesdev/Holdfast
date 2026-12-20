@@ -230,13 +230,14 @@ namespace Siltline.Editor
             var fog=(RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
                 RenderSettings.fogStartDistance,RenderSettings.fogEndDistance);
             var host=new GameObject("Listener resume");
+            FieldCamera rig=null;
             try
             {
                 var game=new Skirmish(Vale.Load());
                 Market(game.Map);
                 var lens=host.AddComponent<Camera>();
                 lens.enabled=false;
-                var rig=new FieldCamera(lens,game.Map);
+                rig=new FieldCamera(lens,game.Map);
                 var audio=new FieldAudio(game,host.transform);
                 var bus=host.GetComponentInChildren<BattleBus>();
                 bus.Configure(48000,2400);
@@ -434,6 +435,7 @@ namespace Siltline.Editor
             }
             finally
             {
+                rig?.Detach();
                 AudioListener.pause=paused;
                 FieldAudio.EffectsVolume=effects;
                 SquadVoices.Chatter=chatter;

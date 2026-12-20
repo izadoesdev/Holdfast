@@ -84,44 +84,55 @@ namespace Siltline
         // Share the friendly display positions across the field and both maps.
         // Keep detached people even when the unit centre is outside the view.
         readonly System.Collections.Generic.List<(Group group,int index,Vector3 point,bool picked,bool apart)> memberMarks=new(64);
+        Vector3[] memberPoints=new Vector3[8];
 
         // A leader can be the one left behind. Only search for the most
         // central mobile member when the squad actually spans a large gap.
-        Vector2 SquadCore(Group g)
+        Vector2 SquadCore(System.ReadOnlySpan<PersonReport> reports,Vector2 core)
         {
             static bool Mobile(in PersonReport person) => person.OnField && person.Condition!=Condition.Unable;
 
-            var core=play.View.Anchor(g).Ground();
-            for (int i=0;i<g.Reports.Length;i++)
+            // Add each distance to both candidates in the original roster order.
+            System.Span<float> costs=stackalloc float[reports.Length];
+            costs.Clear();
+            float best=float.PositiveInfinity;
+            for (int i=0;i<reports.Length;i++)
             {
-                if (!g.Reports[i].OnField || (play.View.Member(g,i).Ground()-core).sqrMagnitude<=9*9) continue;
-                float best=float.PositiveInfinity;
-                for (int j=0;j<g.Reports.Length;j++)
+                if (!Mobile(reports[i])) continue;
+                var candidate=memberPoints[i].Ground();
+                for (int j=i+1;j<reports.Length;j++)
                 {
-                    if (!Mobile(g.Reports[j])) continue;
-                    var candidate=play.View.Member(g,j).Ground();
-                    float cost=0;
-                    for (int k=0;k<g.Reports.Length;k++)
-                        if (Mobile(g.Reports[k]))
-                            cost+=Vector2.Distance(candidate,play.View.Member(g,k).Ground());
-                    if (cost>=best) continue;
-                    best=cost;
-                    core=candidate;
+                    if (!Mobile(reports[j])) continue;
+                    float distance=Vector2.Distance(candidate,memberPoints[j].Ground());
+                    costs[i]+=distance;
+                    costs[j]+=distance;
                 }
-                break;
+                if (costs[i]>=best) continue;
+                best=costs[i];
+                core=candidate;
             }
             return core;
         }
 
         Vector3 Centre(Group g,ref Track track)
         {
-            int n = g.Reports.Length;
+            var reports=g.Reports;
+            int n=reports.Length;
             Vector3 sum = Vector3.zero;
             float count = 0;
             bool human=g.Stats.Human;
             bool picked=human && track.Picked;
             bool squad=human && n>1 && g.Party<0 && g.Ready;
-            var core=squad ? SquadCore(g) : default;
+            var core=squad ? play.View.Anchor(g).Ground() : default;
+            if (n>memberPoints.Length) memberPoints=new Vector3[Mathf.NextPowerOfTwo(n)];
+            bool spread=false;
+            for (int i=0;i<n;i++)
+            {
+                if (!reports[i].OnField) continue;
+                memberPoints[i]=play.View.Member(g,i);
+                if (squad && !spread && (memberPoints[i].Ground()-core).sqrMagnitude>9*9) spread=true;
+            }
+            if (spread) core=SquadCore(reports,core);
             bool fresh=!track.Known;
             if (squad && track.Influence?.Length!=n)
             {
@@ -131,11 +142,11 @@ namespace Siltline
             else if (squad && fresh) System.Array.Clear(track.Influence,0,n);
             for (int i = 0; i < n; ++i)
             {
-                if (!g.Reports[i].OnField) continue;
-                var point=play.View.Member(g,i);
+                if (!reports[i].OnField) continue;
+                var point=memberPoints[i];
                 // Beyond even the outer station of a six-person line. Don't
                 // let one distant member drag the plate off the main body.
-                bool apart=squad && (point.Ground()-core).sqrMagnitude>9*9;
+                bool apart=spread && (point.Ground()-core).sqrMagnitude>9*9;
                 if (picked || apart) memberMarks.Add((g,i,point,picked,apart));
                 // The badge switches immediately, but dropping a whole member
                 // in one frame would jerk this unit and every clustered neighbour.
@@ -242,13 +253,16 @@ namespace Siltline
                     t.Label=Vector2.MoveTowards(lastLabel,t.Label,
                         Vector2.Distance(previous,t.Raw)+24*frameDt/Scale);
                 if (t.LabelVisible && g.Stats.Human)
-                    for (int i = 0; i < g.Reports.Length; ++i)
+                {
+                    var reports=g.Reports;
+                    for (int i = 0; i < reports.Length; ++i)
                     {
-                        if (!g.Reports[i].OnField || !Place(play.View.Member(g,i)+Vector3.up*1.92f,out var head)) continue;
+                        if (!reports[i].OnField || !Place(memberPoints[i]+Vector3.up*1.92f,out var head)) continue;
                         // A soft edge, so a soldier walking into the window lifts the label gradually.
                         float weight = Mathf.Clamp01((76-Mathf.Abs(head.x-t.Label.x))/24);
                         if (weight > 0 && t.Label.y-head.y < 132) rise = Mathf.Max(rise,weight*(t.Label.y-head.y)/perMetre);
                     }
+                }
                 float eased=Mathf.Lerp(t.Rise,rise,rise>t.Rise?up:down);
                 t.Rise = fresh ? rise : Mathf.MoveTowards(t.Rise,eased,Mathf.Min(1,24*frameDt)/(perMetre*Scale));
                 if (t.Shown) shown[shownCount++] = id;
@@ -272,14 +286,34 @@ namespace Siltline
             return true;
         }
 
-        // Like RoadGrid, insert backwards so each row sees only later roster ids, in order.
-        void IndexCounterPairs(float reach,bool placed)
+        int ClearCounterColumns(int span,int count)
         {
-            int span=Mathf.CeilToInt(reach);
             int columns=Mathf.Max(1,Mathf.CeilToInt(w/span));
             if (counterColumns.Length<columns) counterColumns=new int[Mathf.NextPowerOfTwo(columns)];
             else System.Array.Clear(counterColumns,0,columns);
-            if (counterPairs.Length<=3*shownCount) counterPairs=new (int,int)[3*shown.Length+1];
+            if (counterPairs.Length<=3*count) counterPairs=new (int,int)[3*Mathf.NextPowerOfTwo(count)+1];
+            return columns;
+        }
+
+        void IndexCounter(int id,int column,int columns,ref int used)
+        {
+            for (int c=Mathf.Max(0,column-1);c<=column+1 && c<columns;c++)
+            {
+                counterPairs[++used]=(id,counterColumns[c]);
+                counterColumns[c]=used;
+            }
+        }
+
+        // Like RoadGrid, insert backwards so each row sees only later roster ids, in order.
+        void IndexCounterPairs(float reach,bool placed)
+        {
+            if (shownCount<2)
+            {
+                if (shownCount==1) tracks[shown[0]].PairHead=0;
+                return;
+            }
+            int span=Mathf.CeilToInt(reach);
+            int columns=ClearCounterColumns(span,shownCount);
             int used=0;
             for (int k=shownCount-1;k>=0;k--)
             {
@@ -288,11 +322,7 @@ namespace Siltline
                 float x=t.Anchor.x+(placed?t.Target.x:0);
                 int column=Mathf.Clamp((int)x/span,0,columns-1);
                 t.PairHead=counterColumns[column];
-                for (int c=Mathf.Max(0,column-1);c<=column+1 && c<columns;c++)
-                {
-                    counterPairs[++used]=(id,counterColumns[c]);
-                    counterColumns[c]=used;
-                }
+                IndexCounter(id,column,columns,ref used);
             }
         }
 
@@ -624,6 +654,10 @@ namespace Siltline
             int drawn = glyphs;
             int n=play.Picture.Count;
             SortContacts(n);
+            if (n==0) return;
+            // Friendly layout has finished with the column lists. Reuse them for fixed anchors.
+            const int reach=22;
+            int columns=ClearCounterColumns(reach,n),used=0;
             int clusters = 0;
             for (int i = 0; i < n; ++i)
             {
@@ -632,12 +666,19 @@ namespace Siltline
                 if (!Place(point.World(Game.Map.Elevation(point)+1.2f),out var q)) continue;
                 if (q.x < -20 || q.x > w+20 || q.y < -20 || q.y > h+20) continue;
                 int age = Game.Ticks-c.At;
-                int m = 0;
-                for (; m < clusters; ++m) if ((enemies[m].At-q).sqrMagnitude < 22*22) break;
+                int column=Mathf.Clamp((int)q.x/reach,0,columns-1);
+                int m=clusters;
+                // Newest first, so the last match is the original first qualifying anchor.
+                for (int link=counterColumns[column];link!=0;link=counterPairs[link].next)
+                {
+                    int j=counterPairs[link].id;
+                    if ((enemies[j].At-q).sqrMagnitude<reach*reach) m=j;
+                }
                 ref var cluster=ref enemies[m];
                 if (m == clusters)
                 {
                     cluster=new EnemyCluster { At=q };
+                    IndexCounter(m,column,columns,ref used);
                     ++clusters;
                 }
                 cluster.Add(c.Key,age,seen);

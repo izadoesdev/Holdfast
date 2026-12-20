@@ -1423,8 +1423,7 @@ namespace Siltline
             {
                 if (!BoardingCandidate(squad)) continue;
                 ++total;
-                string error=Game.BoardError(squad,vehicle);
-                if (error==null && squad.Present>free) error="Not enough seats for the whole squad";
+                string error=Game.BoardError(squad,vehicle,free);
                 if (error==null && issue) error=Order(new(Request.Board,squad){Target=vehicle}).Error;
                 if (error!=null) { failure??=error; continue; }
                 free-=squad.Present;
@@ -1824,9 +1823,11 @@ namespace Siltline
                 }
                 if (BoardTarget(hit) is Group vehicle)
                 {
+                    bool stopping=Game.PickupStop(vehicle);
                     var (sent,total,error)=BoardSquads(vehicle,issue:true);
                     if (sent>0) Mark(vehicle.Position);
-                    string status=sent==total ? $"Boarding {vehicle.Call}" : $"{sent} of {total} squads boarding {vehicle.Call}  /  {error}";
+                    string status=sent!=total ? $"{sent} of {total} squads boarding {vehicle.Call}  /  {error}" :
+                        stopping ? $"{vehicle.Call}  /  Stopping for pickup" : $"Boarding {vehicle.Call}";
                     Result(sent==0 ? error : null,status,priority:true);
                     return;
                 }

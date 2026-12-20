@@ -204,7 +204,6 @@ namespace Siltline
             public Vector2 Roll, EndRoll, Run;
             public bool TracksDirty;
             bool tracksOffset;
-            public SnowTrail LeftTrail, RightTrail;
             const float deployRate=1.3f, coverRate=1.72f;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
             enum ArmPose { Stowed, Pad, Trench }
@@ -896,58 +895,6 @@ namespace Siltline
             }
         }
 
-        // Integrate each shoe independently. On a pivot the inner and outer
-        // tracks even run in opposite directions. Don't join separate sightings.
-        internal struct SnowTrail
-        {
-            Vector2 last,heading;
-            float travel;
-            public void Roll(SnowSurface snow,VehicleRig rig,Vector2 center,Vector2 facing,int side,bool begin)
-            {
-                var p=center+Vector2.Perpendicular(facing)*(side*rig.Track);
-                var delta=p-last;
-                var turn=heading-facing;
-                // A steering axle can sweep a full stride while the rear
-                // hardly moves. Judge the step at both ends of this side.
-                const float stride=.19f;
-                begin|=delta.sqrMagnitude>36;
-                if (!begin && (delta+turn*rig.Front).sqrMagnitude<stride*stride &&
-                    (delta+turn*rig.Rear).sqrMagnitude<stride*stride) return;
-                float advance=begin ? 0 : Vector2.Dot(delta,(heading+facing).normalized);
-                travel=begin ? 0 : travel+advance;
-                float width=rig.PrintWidth*2;
-                if (rig.Hubs.Length>0)
-                {
-                    // A pivot scrubs the whole run. On a straight only the
-                    // leading edge reaches fresh snow, in either gear.
-                    if (begin || heading!=facing || Mathf.Abs(advance)<stride)
-                    {
-                        float mid=(rig.Front+rig.Rear)*.5f;
-                        snow.Stamp(SnowMark.Track,p-facing*mid,facing,width,rig.Rear-rig.Front,
-                            begin ? .94f : 1,travel-mid,rig.Pitch);
-                    }
-                    else
-                    {
-                        float edge=advance>0 ? rig.Front : rig.Rear;
-                        snow.Stamp(SnowMark.Track,(last+p)*.5f-facing*edge,facing,width,
-                            Mathf.Abs(advance)+.12f,1,travel-edge-advance*.5f,rig.Pitch);
-                    }
-                }
-                else foreach (var axle in rig.Axles)
-                {
-                    if (axle.x*side<=0) continue;
-                    var patch=p-facing*axle.z;
-                    var step=begin ? Vector2.zero : delta+turn*axle.z;
-                    float distance=step.magnitude;
-                    float signed=Vector2.Dot(step,facing)<0 ? -distance : distance;
-                    snow.Stamp(SnowMark.Wheel,patch-step*.5f,signed==0 ? facing : step/signed,width,
-                        begin ? .35f : distance+.12f,begin ? .78f : .82f,travel-axle.z-signed*.5f);
-                }
-                last=p;
-                heading=facing;
-            }
-        }
-
         // Closed-form spring for both road motion and hits. Impulses can be
         // sampled partway through a frame without advancing the road twice.
         static void Spring(ref Vector3 error,ref Vector3 velocity,float step)
@@ -999,7 +946,7 @@ namespace Siltline
                 var rear=pose.Position-forward.Ground()*v.Rear;
                 var trail=v.PatchStep(0,v.Rear);
                 float distance=trail.magnitude;
-                if (land.Snow==null) f.LastPrint+=distance;
+                f.LastPrint+=distance;
                 if (distance>0 && f.LastPrint>=spacing)
                 {
                     int count=Mathf.Min(3,(int)(f.LastPrint/spacing));

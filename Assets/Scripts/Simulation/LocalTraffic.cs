@@ -23,9 +23,9 @@ namespace Siltline
         (int index,int next)[] links=new (int,int)[512];
         int used;
 
-        void Reset(int count,int maxLinks)
+        void Reset(int count,int maxLinks,bool dense=false)
         {
-            System.Array.Clear(heads,0,heads.Length);
+            if (!dense) System.Array.Clear(heads,0,heads.Length);
             used=0;
             // All old links are dead. Grow without copying them.
             if (links.Length<=count*maxLinks) links=new (int,int)[Mathf.Max(links.Length*2,count*maxLinks+1)];
@@ -36,10 +36,10 @@ namespace Siltline
             int x=(int)at.x, y=(int)at.y;
             int x0=Mathf.Max(0,x-r)/Range,x1=Mathf.Min(size.Width,x+r)/Range;
             int y0=Mathf.Max(0,y-r)/Range,y1=Mathf.Min(size.Height,y+r)/Range;
-            for (int row=y0;row<=y1;row++)
-            for (int col=x0;col<=x1;col++)
+            for (int row=y0*Columns;row<=y1*Columns;row+=Columns)
+            for (int cell=row+x0;cell<=row+x1;cell++)
             {
-                ref int head=ref heads[row*Columns+col];
+                ref int head=ref heads[cell];
                 links[++used]=(i,head);
                 head=used;
             }
@@ -129,7 +129,7 @@ namespace Siltline
 
         internal void BuildHulls(List<Person> vehicles,int tick,bool dense=false)
         {
-            Reset(vehicles.Count,4);
+            Reset(vehicles.Count,4,dense);
             for (int i=vehicles.Count-1;i>=0;i--)
             {
                 var b=vehicles[i];
@@ -258,22 +258,23 @@ namespace Siltline
                 for (int sample=0;sample<=samples;sample++)
                 {
                     float step=Mathf.Min(sample,length);
+                    float along=distance+step;
+                    if (!found && along>look) return false;
                     var p=from+axis*step;
-                    if (!found && distance+step>look) return false;
                     if (roads.CrossesPinch(previous,p))
                     {
                         if (!found)
                         {
-                            entrance=distance+step;
+                            entrance=along;
                             start=mouth=p;
                             found=true;
                         }
                         pinchLeg=street.Count;
                         lastPinch=p;
-                        clear=distance+step+ExitRoom;
+                        clear=along+ExitRoom;
                     }
                     previous=p;
-                    if (found && distance+step>=clear) { to=p; break; }
+                    if (found && along>=clear) { to=p; break; }
                 }
                 if (found)
                 {
@@ -352,7 +353,7 @@ namespace Siltline
                     return;
                 }
             }
-            if (Still<100 || tick<retry || !roads.DetourSpare || !roads.Spare) return;
+            if (Still<100 || tick<retry || !roads.DetourSpare) return;
             retry=tick+40;
             var avoid=Still>=300 ? mouth : blocker.At;
             if (vehicle!=null) vehicle.PassVehicle(roads,avoid,blocker.Facing,tick);

@@ -1,3 +1,5 @@
+using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -242,12 +244,13 @@ namespace Siltline
         bool Supported(Section s)
         {
             var f = Of(s.Side);
+            var at=s.Position;
             for (int i = 0; i < f.Sites.Count; ++i)
             {
                 var site = f.Sites[i];
                 if (site.Lost) continue;
                 int reach=f.RadioReach(site);
-                if (reach > 0 && DistanceSquared(site.Position,s.Position) < reach*reach) return true;
+                if (reach > 0 && DistanceSquared(site.Position,at) < reach*reach) return true;
             }
             return MobileRelay(s);
         }
@@ -277,6 +280,19 @@ namespace Siltline
             foreach (var drone in Drones)
                 if (OwnGroups[drone.Id].Scouting && DroneSeesPoint(drone.DronePoint,at,center.y+radius)) return true;
             return false;
+        }
+
+        // One byte per sector. Overlap already checked cells to keep the last read inside the row.
+        int SkipEmptySectors(int row,int width,ulong mask)
+        {
+            if (width<sizeof(ulong)) return row;
+            int end=row+width;
+            for (int cell=row;cell<end;cell+=sizeof(ulong))
+            {
+                int word=Math.Min(cell,end-sizeof(ulong));
+                if ((BinaryPrimitives.ReadUInt64LittleEndian(occupants.AsSpan(word))&mask)!=0) return cell;
+            }
+            return end;
         }
 
         internal void Observe(Person observer,bool local=false)
@@ -324,14 +340,15 @@ namespace Siltline
             // Match the small margin used to retain a recently seen contact.
             float search=local ? Look.Close : observer.Seen is Sighting recent && Ticks-recent.At<Person.ContactMemory ? look.Radius*(1+Look.ReleaseMargin) : look.Radius;
             bool human=s.Stats.Human;
+            float searchSquared=search*search;
             var area = Nearby(look.Eye,search);
             int relevant=Opponents(s.Side);
             if (available) relevant|=NeedsAid;
-            // Nearby always returns a positive rectangle. Avoid normalising
-            // RectInt and multiplying the row index again for every cell.
+            ulong mask=0x0101010101010101UL*(uint)relevant;
             int left=area.x, width=area.width, end=left+area.yMax*Columns;
+            Debug.Assert(left>=0 && left+width<=Columns && area.y>=0 && area.yMax<=Rows);
             for (int row=left+area.y*Columns;row<end;row+=Columns)
-            for (int cell=row;cell<row+width;++cell)
+            for (int cell=SkipEmptySectors(row,width,mask);cell<row+width;++cell)
             for (var p=(occupants[cell]&relevant)!=0 ? sectors[cell] : null; p!=null; p=p.NextInSector)
             {
                 if (p == observer) continue;
@@ -347,9 +364,9 @@ namespace Siltline
                     casualty=p;
                     continue;
                 }
-                if (!p.Mobile || p==tested) continue;
+                if (p==tested || !p.Mobile) continue;
                 float d=DistanceSquared(look.Eye,p.Aperture);
-                if (d>search*search) continue;
+                if (d>searchSquared) continue;
                 bool nearerArmor=human && d<nearestArmor && Profile.Armored(p.Team.Role);
                 bool nearerReport=!local && target==null && d<nearestReport;
                 float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
@@ -512,10 +529,11 @@ namespace Siltline
                 if (p.UnderFire(Ticks) || p.HasNews(Ticks) || p.Target!=null) return MarchGround.Cover;
                 if (p!=leader && DistanceSquared(at,p.Position)<24*24) supported=true;
             }
-            var area=Nearby(at,32);
-            for (int y=area.yMin;y<area.yMax;y++)
-            for (int x=area.xMin;x<area.xMax;x++)
-            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            int friendly=SideBit(s.Side);
+            var (first,stop,width)=SectorRows(at,32);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=(occupants[cell]&friendly)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
             {
                 var team=p.Team;
                 if (team==s || team.Side!=s.Side || team.Wiped || !p.Mobile) continue;
@@ -535,7 +553,6 @@ namespace Siltline
             s.Relief=null;
             if (!s.Stats.Human) return;
             s.Spacing=Mathf.Max(0,s.Spacing-Step/180);
-            var leader = s.Leader;
             if (s.MarchOrder==s.LastOrder && Ticks>=s.NextGroundCheck)
             {
                 s.NextGroundCheck=Ticks+9+s.Id%4;
@@ -570,7 +587,7 @@ namespace Siltline
                             s.Relief=p;
                     }
                 }
-                if ((p.Seen.HasValue && Ticks-p.Seen.Value.At<60) || p.Strain>.3f) alert=true;
+                if (!alert && (p.Seen is Sighting seen && Ticks-seen.At<60 || p.Strain>.3f)) alert=true;
             }
             // Don't wait for a handover from a half that can't move.
             s.Overwatch = mobile>=4 && movingHalves==3 && alert;
@@ -579,6 +596,7 @@ namespace Siltline
             {
                 // Time each handover from the squad's contact, not a global beat.
                 // If only one half has a contact, let it keep watch first.
+                var leader=s.Leader;
                 s.Bound=wasCovering ? 1-s.Bound : watching==1 ? 0 : watching==2 ? 1 : (leader.Key+s.Id)&1;
                 s.NextBound=Ticks+54+(leader.Key+11*s.Bound)%23;
             }
@@ -607,10 +625,11 @@ namespace Siltline
             else if (!depleted || shaken<mobile || !leader.UnderFire(Ticks)) return null;
 
             // A radio contact or the player's camera cannot accept a surrender.
-            var area=Nearby(leader.Position,16);
-            for (int y=area.yMin;y<area.yMax;y++)
-            for (int x=area.xMin;x<area.xMax;x++)
-            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            int enemies=Opponents(s.Side);
+            var (first,stop,width)=SectorRows(leader.Position,16);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=(occupants[cell]&enemies)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
             {
                 if (p.Team.Side==s.Side || !p.Team.Stats.Human || !p.Mobile ||
                     p.Inside && (!p.WatchingPost || p.Ducked) || DistanceSquared(p.Position,leader.Position)>16*16) continue;

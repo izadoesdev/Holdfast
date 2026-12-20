@@ -14,8 +14,8 @@ namespace Siltline
         // Same clearance around a held or dropped item (Art/people.py).
         internal static float KitRadius(Role role) => role switch
         {
-            Role.Drone=>.05f, Role.Scout or Role.Medic=>.044f, Role.Guard=>.068f,
-            Role.AntiArmor=>.087f, Role.Specialist=>.057f, Role.Sniper=>.048f, _=>.047f
+            Role.Drone=>.05f, Role.Medic=>.044f, Role.Guard=>.068f,
+            Role.AntiArmor=>.087f, Role.Sniper=>.048f, _=>.047f
         };
 
         // End-face centres on the FBX Prop bone, shared by both skin levels
@@ -26,12 +26,10 @@ namespace Siltline
             var socket=model switch
             {
                 Role.Line       => new Vector3(0,.074f,-.658f),
-                Role.Scout      => new Vector3(0,.074f,-.518f),
                 Role.Guard      => new Vector3(0,.074f,-.734f),
                 Role.Medic      => new Vector3(0,.065f,-.4525f),
                 Role.AntiArmor  => new Vector3(0,.074f,-.710f),
                 Role.Sniper     => new Vector3(0,.074f,-.842f),
-                Role.Specialist => new Vector3(0,.074f,-.595f),
                 Role.Mortar     => new Vector3(0,.074f,-.616f),
                 _ => default
             };
@@ -281,15 +279,9 @@ namespace Siltline
         {
             if (pose.Digging) return "Dig";
             if (pose.HandWork) return "Work";
-            if (pose.BuildingWork || pose.Indoors)
-                return role is Role.Specialist || seed>.63f ? "Build" : "Work";
+            if (pose.BuildingWork || pose.Indoors) return seed>.63f ? "Build" : "Work";
             // Loose tasks without a visible assignment use the role's usual gesture.
-            return role switch
-            {
-                Role.Specialist => "Build",
-                Role.Line or Role.Guard => "Dig",
-                _ => "Work"
-            };
+            return role is Role.Line or Role.Guard ? "Dig" : "Work";
         }
 
         // Art/rig.py: the knee is on its pad at 1/3, the palm takes the load
@@ -618,7 +610,7 @@ namespace Siltline
             bool window=PlaceAtPost(f,pose,room,fallen,continuous,phase,dt,ref point);
             if (room is { CanAdapt:true } && pose.Post<0 && !low)
             {
-                var steps=new StepRun(room,point,pose.Storey,game.Map.Natural(room.Center),game.Map.Elevation(point));
+                var steps=new StepRun(game.Map,room,point,pose.Storey);
                 if (steps.Along!=Vector2.zero) floor=steps.Height;
             }
             float travel=VerticalTravel(continuous,dt,pose.Speed);
@@ -1039,8 +1031,9 @@ namespace Siltline
                 }
                 if (pushFoot!=0)
                 {
-                    if (!FreeStride(f.ClipName) || f.Clip.weight>=1) pushFoot=0;
-                    else launch=detail*Mathf.Sin(f.Clip.weight*Mathf.PI);
+                    float weight=FreeStride(f.ClipName) ? f.Clip.weight : 1;
+                    if (weight>=1) pushFoot=0;
+                    else launch=detail*Mathf.Sin(weight*Mathf.PI);
                 }
                 if (dt>0) pivotShift=Vector3.MoveTowards(pivotShift,Vector3.zero,dt*.82f);
                 // Both skinned meshes need the same step direction. Leave the
@@ -1117,9 +1110,6 @@ namespace Siltline
                 if (landing!=Beat.None && Continuous && detail>0 && f.Opacity>.5f) f.Action.Pending|=landing;
             }
 
-            public bool Place(Figure f,bool right,float side,ref Vector3 goal,ref Quaternion rotation) =>
-                Place(f,right,side,ref goal,ref rotation,f.Body.position);
-
             public bool Place(Figure f,bool right,float side,ref Vector3 goal,ref Quaternion rotation,Vector3 origin)
             {
                 if (!right) leftSide=side;
@@ -1140,8 +1130,9 @@ namespace Siltline
                     int i=right ? 1 : 0;
                     float lead=leadTime[i];
                     var yaw=Quaternion.AngleAxis(Mathf.Clamp(Rate*lead*.62f,-18,18),Vector3.up);
-                    var outside=f.Bearing*Vector3.right*side;
-                    var across=yaw*(f.Bearing*Vector3.right);
+                    var lateralAxis=f.Bearing*Vector3.right;
+                    var outside=lateralAxis*side;
+                    var across=yaw*lateralAxis;
                     float lateral=Vector3.Dot(across,Course);
                     float width=.106f+.118f*Mathf.Abs(lateral)+.046f*flare[i];
                     var point=origin+Course*(f.Speed*lead)+
@@ -1198,12 +1189,10 @@ namespace Siltline
 
             static BearingStyle Base(Role role) => role switch
             {
-                Role.Scout      => new BearingStyle(.08f,29,  3,3.2f),
                 Role.Medic      => new BearingStyle(.37f,21,-15,3.9f),
                 Role.Guard      => new BearingStyle(.86f,15,  1,6.1f),
                 Role.AntiArmor  => new BearingStyle(1,   11, -3,5.5f),
                 Role.Sniper     => new BearingStyle(.29f, 9,  2,7.8f),
-                Role.Specialist => new BearingStyle(.46f,18, -9,3.4f),
                 // Tube, baseplate and rounds: the heaviest loads on foot.
                 Role.Mortar     => new BearingStyle(.94f,12, -6,5.8f),
                 _               => new BearingStyle(.32f,17,  1,4.6f)
@@ -1672,19 +1661,21 @@ namespace Siltline
                 if (low>propped) glance+=new Vector3(AimBreath*1.8f,Look.y*.62f,Look.z*.27f)*(low-propped);
                 bones[2].rotation=frame*Quaternion.Euler(glance*.38f)*inv*bones[2].rotation;
                 bones[3].rotation=frame*Quaternion.Euler(glance*.62f)*inv*bones[3].rotation;
+                if (support<=0 && Tow<=0) return;
+                var origin=f.Body.position;
                 if (support>0)
                 {
                     // Release one hand to catch the weight, then return it
                     // to the shared grip. Task hands already have baked anchors.
                     var reach=frame*new Vector3(-.195f,-.43f,.115f)*(support*f.Stature);
-                    Constrain(bones[5],bones[7],reach*.55f,frame,f.Body.position,.074f*f.Stature,support,29);
-                    Constrain(bones[6],bones[7],reach*.68f,frame,f.Body.position,.074f*f.Stature,support,47);
+                    Constrain(bones[5],bones[7],reach*.55f,frame,origin,.074f*f.Stature,support,29);
+                    Constrain(bones[6],bones[7],reach*.68f,frame,origin,.074f*f.Stature,support,47);
                 }
                 if (Tow>0)
                 {
                     var pull=frame*new Vector3(0,-.14f,-.05f)*(Tow*weight);
-                    Constrain(bones[6],bones[7],pull,frame,f.Body.position,.3f,Tow,21);
-                    Constrain(bones[10],bones[11],pull,frame,f.Body.position,.3f,Tow,21);
+                    Constrain(bones[6],bones[7],pull,frame,origin,.3f,Tow,21);
+                    Constrain(bones[10],bones[11],pull,frame,origin,.3f,Tow,21);
                 }
             }
         }
@@ -1720,8 +1711,9 @@ namespace Siltline
                 if (normal.sqrMagnitude>.00001f && tangent.sqrMagnitude>.00001f)
                 {
                     float weight=height>current ? contact : rest;
-                    float h=Mathf.Clamp(Mathf.Lerp(current,height,weight)/normal.magnitude,-radius,radius);
-                    radial=normal.normalized*h+tangent.normalized*Mathf.Sqrt(Mathf.Max(0,radius*radius-h*h));
+                    float length=normal.magnitude;
+                    float h=Mathf.Clamp(Mathf.Lerp(current,height,weight)/length,-radius,radius);
+                    radial=normal/length*h+tangent.normalized*Mathf.Sqrt(Mathf.Max(0,radius*radius-h*h));
                 }
             }
             var joint=centre+radial;

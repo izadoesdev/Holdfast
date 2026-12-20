@@ -123,67 +123,12 @@ namespace Siltline
             beat.Pending=Beat.None;
         }
 
-        // Snow follows observed movement, even without a skeleton or a visible
-        // ground texture. Keep only a stride cursor per actor between frames.
-        struct SnowPath
-        {
-            public Vector2 Point;
-            public int Pass;
-            public float Travel;
-            public bool Right;
-            public void Land(bool right) { Travel=0; Right=!right; }
-        }
+        // Figure.Prints is still reset when the infantry rig is reused.
+        struct SnowPath { }
 
         static float StepLength(in Motion pose,bool low,float stature) =>
             stature*(low ? .24f : pose.Stance==Stance.Crouch ? .43f :
                 Mathf.Lerp(.57f,1.18f,Mathf.InverseLerp(1.36f,5.15f,pose.Speed)));
-
-        void ObserveSnow(Figure f,in Motion pose,bool draw,float dt)
-        {
-            var snow=land.Snow;
-            if (snow==null || pose.Dead || pose.Shouldered || pose.Recovered) return;
-            bool low=pose.BeingDragged || pose.Stance==Stance.Prone || pose.Diving;
-            if (pose.Indoors && (!pose.CrossingDoor || low)) return;
-            ref var path=ref f.Prints;
-            Vector2 from=path.Point,delta=pose.Position-from;
-            bool begin=path.Pass==0 || path.Pass!=wearPass-1;
-            path.Point=pose.Position;
-            path.Pass=wearPass;
-            if (f.Vehicle is VehicleRig rig)
-            {
-                var axis=pose.Facing.normalized;
-                if (axis==Vector2.zero) return;
-                rig.LeftTrail.Roll(snow,rig,pose.Position,axis,-1,begin);
-                rig.RightTrail.Roll(snow,rig,pose.Position,axis,1,begin);
-                return;
-            }
-            // Never stitch positions across an unseen interval or a relocation.
-            if (begin || delta.sqrMagnitude>9) { path.Travel=0; return; }
-            if (dt<=0 || delta==Vector2.zero || pose.Health==Condition.Unable && !pose.BeingDragged) return;
-            float step=StepLength(pose,low,f.Stature);
-            float distance=delta.magnitude;
-            // Drawn feet land at the exact animation contacts. Carry their
-            // progress out of frame without replaying completed footsteps.
-            if (draw && f.Placed)
-            {
-                path.Travel=Mathf.Min(step,path.Travel+distance);
-                return;
-            }
-            Vector2 along=delta/distance;
-            for (float left=Mathf.Max(0,step-path.Travel);left<=distance;left+=step)
-            {
-                Vector2 point=from+along*left;
-                if (low) snow.Stamp(SnowMark.Body,point,along,.43f*f.Stature,.64f*f.Stature,.65f);
-                else
-                {
-                    point+=Vector2.Perpendicular(along)*((path.Right ? -1 : 1)*.092f*f.Stature);
-                    if (!StepRun.OnStructure(game.Map,point,pose.Building,pose.Storey))
-                        snow.Boot(point,along,f.Stature);
-                    path.Right=!path.Right;
-                }
-            }
-            path.Travel=(Mathf.Min(path.Travel,step)+distance)%step;
-        }
 
         void DistantStep(Figure f,float time,bool right)
         {
@@ -191,7 +136,6 @@ namespace Siltline
             float lead=(.5f*StanceTime(f.ClipName,right)-phase)*f.Speed*f.Clip.length/Mathf.Max(.01f,f.Pace);
             float width=f.ClipName=="Drag" ? .141f : .092f;
             var foot=(f.DisplayPoint+f.Feet.Course*lead+f.Bearing*new Vector3(right ? width : -width,0,-.052f)*f.Stature).Ground();
-            f.Prints.Land(right);
             if (StepRun.OnStructure(game.Map,foot,f.LastRoom,f.LastFloor)) return;
             effects.Bootprint(foot,(f.Bearing*Vector3.back).Ground(),f.Stature,null,f.Feet.Course.Ground());
         }
@@ -228,14 +172,11 @@ namespace Siltline
                 case Beat.Pull:
                     at=bones[7].position;
                     if (at.y-surface.Floor(at)>.18f*f.Stature) return;
-                    if (f.LastRoom<0 && land.Snow!=null)
-                        DragSnow(f,at,bones[1].position);
                     volume=f.ClipName=="Dive" ? .94f : .48f;
                     break;
                 case Beat.Knee:
                     at=f.Right.knee.position;
                     if (at.y-surface.Floor(at)>.18f*f.Stature) return;
-                    if (f.LastRoom<0) land.Snow?.Stamp(SnowMark.Body,at.Ground(),(f.Bearing*Vector3.back).Ground(),.19f,.28f,.56f);
                     break;
                 case Beat.Land:
                     Step(f,f.Left,false);
@@ -283,7 +224,7 @@ namespace Siltline
         internal static FoleyTone Tread(Battlefield map,Vector2 point,bool onStructure)
         {
             if (onStructure || map.CutWeight(point)>Battlefield.TrenchBank) return FoleyTone.Boards;
-            return map.OnRoad(point) ? FoleyTone.Grit : map.Layout.Winter ? FoleyTone.Snow : FoleyTone.Turf;
+            return map.OnRoad(point) ? FoleyTone.Grit : FoleyTone.Turf;
         }
 
         void Step(Figure f,Leg leg,bool right)
@@ -301,7 +242,6 @@ namespace Siltline
             if (ankle.y-floor>(settling ? .135f : .177f)*f.Stature) return;
             if (!solved) onStructure=StepRun.OnStructure(map,foot,f.LastRoom,f.LastFloor);
             var tone=Tread(map,foot,onStructure);
-            f.Prints.Land(right);
             // The room's cached plane follows the pelvis up the step. Keep
             // a trailing yard print on the terrain underneath.
             if (tone!=FoleyTone.Boards)
@@ -316,7 +256,7 @@ namespace Siltline
             var at=foot.World(floor);
             var (sound,scuff)=effects.Footfall(foot,tone,wearWeather.phase);
             Foley?.Offer(sound,at,load*f.Opacity,f.Phase+(right ? .39f : 0));
-            float drag=scuff*(load-(tone==FoleyTone.Snow ? .36f : .63f));
+            float drag=scuff*(load-.63f);
             if (tone!=FoleyTone.Boards && drag>0)
                 effects.Scuff(at,f.Feet.Course,tone,game.Ticks+tickFraction,drag*f.Contact.Detail);
         }
@@ -474,9 +414,7 @@ namespace Siltline
         internal void Scuff(Vector3 at,Vector3 course,FoleyTone surface,float tick,float force)
         {
             if (Particles<=0) return;
-            if (surface==FoleyTone.Snow)
-                Powder(at,-course,tick,force);
-            else if (surface==FoleyTone.Grit)
+            if (surface==FoleyTone.Grit)
                 Cloud(at+Vector3.up*.035f,-course*.31f+Vector3.up*.26f,tick,.47f,.051f,.37f,2,
                     new Color(.67f,.57f,.42f,force*.68f));
             else if (surface==FoleyTone.Bank || force>.19f)

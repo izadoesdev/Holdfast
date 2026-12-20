@@ -64,17 +64,22 @@ namespace Siltline
                 if (along>0 && along<=checkedLength &&
                     Mathf.Abs(Vector2.Dot(leg,Vector2.Perpendicular(checkedAxis)))<half) return true;
             }
-            if (leg.sqrMagnitude>144 && (!same || leg.sqrMagnitude<(checkedLength-4)*(checkedLength-4)))
+            float length2=leg.sqrMagnitude;
+            if (length2>144 && (!same || length2<(checkedLength-4)*(checkedLength-4)))
             {
                 checkedRevision=revision;
                 checkedEnd=end;
                 checkedLength=leg.magnitude;
                 var axis=leg/checkedLength;
                 var side=Vector2.Perpendicular(axis)*half;
-                bool clear=nav.OpenSegment(from-side,from+side,Travel.Wheel) &&
-                    nav.OpenSegment(end-side,end+side,Travel.Wheel) &&
-                    nav.OpenSegment(from-side,end-side,Travel.Wheel) &&
-                    nav.OpenSegment(from+side,end+side,Travel.Wheel);
+                var startRight=from-side;
+                var startLeft=from+side;
+                var endRight=end-side;
+                var endLeft=end+side;
+                bool clear=nav.OpenSegment(startRight,startLeft,Travel.Wheel) &&
+                    nav.OpenSegment(endRight,endLeft,Travel.Wheel) &&
+                    nav.OpenSegment(startRight,endRight,Travel.Wheel) &&
+                    nav.OpenSegment(startLeft,endLeft,Travel.Wheel);
                 checkedAxis=clear ? axis : Vector2.zero;
                 if (clear) return true;
             }
@@ -91,11 +96,13 @@ namespace Siltline
             // turn us back on every replan. No new trench is crossed here.
             bool sameCell=(int)at.x==(int)next.x && (int)at.y==(int)next.y;
             if (!nav.OpenSegment(at,next,Travel.Wheel,avoidTrench:!sameCell)) return false;
-            bool project=(at-bend).sqrMagnitude>=lead*lead;
-            var ahead=at+facing*(Reversing ? -lead : lead);
-            if (project && (!nav.OpenSegment(at,ahead,Travel.Wheel,true) ||
-                !nav.OpenSegment(ahead,next,Travel.Wheel,true))) return false;
-            return nav.ParkedClear(at,next,Travel.Wheel,via:project ? ahead : null);
+            if ((at-bend).sqrMagnitude>=lead*lead)
+            {
+                var ahead=at+facing*(Reversing ? -lead : lead);
+                return nav.OpenSegment(at,ahead,Travel.Wheel,true) &&
+                    nav.OpenSegment(ahead,next,Travel.Wheel,true) && nav.ParkedClear(at,next,Travel.Wheel,via:ahead);
+            }
+            return nav.ParkedClear(at,next,Travel.Wheel);
         }
 
         void Shift(bool reverse,float minimum=0)
@@ -358,8 +365,9 @@ namespace Siltline
         // centre lies one radius off the straight line out of the bay.
         internal bool PullUp(Routes nav,RoadUser driver,Vector2 at,Vector2 facing,float speed,Vector2 approach,Vector2 goal,float brake)
         {
-            if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed>5.5f ||
-                (approach-at).sqrMagnitude>25) return false;
+            if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed>5.5f) return false;
+            float approach2=(approach-at).sqrMagnitude;
+            if (approach2>25) return false;
             var axis=(approach-goal).normalized;
             // A truck stopped inside the receiving lane can line up here. Driving
             // out to the approach first would require a second three-point turn.
@@ -370,7 +378,7 @@ namespace Siltline
             // and straighten without an extra stop before changing gear.
             float alignment=Vector2.Dot(facing,axis);
             bool facingOut=alignment>.15f;
-            if (facingOut ? alignment<.65f || (approach-at).sqrMagnitude>2 :
+            if (facingOut ? alignment<.65f || approach2>2 :
                 (goal-at).sqrMagnitude<SupplyRun.ApproachDistance*SupplyRun.ApproachDistance) return false;
             // A truck continuing past us to the far face also leaves room to
             // turn away. Check its current leg as well as its eventual bay.
@@ -396,12 +404,12 @@ namespace Siltline
             // as the rear reaches the bay.
             var preview=this;
             var start=at;
-            float lead=0;
-            while (Mathf.Abs(preview.Rack-side*axles.MaxRack)>.01f)
+            float lead=0, thrust=Thrust(driver), target=side*axles.MaxRack;
+            while (Mathf.Abs(preview.Rack-target)>.01f)
             {
-                speed=RoadUser.ChangeSpeed(speed,3,Thrust(driver),brake);
+                speed=RoadUser.ChangeSpeed(speed,3,thrust,brake);
                 float step=speed*Skirmish.Step;
-                start=preview.Roll(axles,start,facing,step,side*axles.MaxRack,out facing,out _);
+                start=preview.Roll(axles,start,facing,step,target,out facing,out _);
                 lead+=step;
             }
             var first=start-facing*axles.Rear+Vector2.Perpendicular(facing)*(radius*side);

@@ -602,11 +602,14 @@ namespace Siltline.Editor
         static string Camera(Vale vale)
         {
             var map=new Battlefield(vale);
+            var fog=(RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
+                RenderSettings.fogStartDistance,RenderSettings.fogEndDistance);
             var lens=new GameObject("Check lens").AddComponent<UnityEngine.Camera>();
+            FieldCamera rig=null;
             try
             {
                 lens.aspect=1.6f;
-                var rig=new FieldCamera(lens,map);
+                rig=new FieldCamera(lens,map);
                 const float dt=1/60f;
                 var center=new Vector2(lens.pixelWidth,lens.pixelHeight)*.5f;
                 void Run(int frames,CameraInput input) { for (int i=0;i<frames;i++) rig.Steer(dt,input); }
@@ -693,7 +696,13 @@ namespace Siltline.Editor
                 Require(rig.Alarm==null,"watchdog alarm: "+rig.Alarm);
                 return $"camera steady, {1-Mathf.Exp(-.18f):P0} zoom per notch, cursor held to {slip:F1} px, pan even to {lift:P0}";
             }
-            finally { UnityEngine.Object.DestroyImmediate(lens.gameObject); }
+            finally
+            {
+                rig?.Detach();
+                (RenderSettings.fog,RenderSettings.fogMode,RenderSettings.fogColor,
+                    RenderSettings.fogStartDistance,RenderSettings.fogEndDistance)=fog;
+                UnityEngine.Object.DestroyImmediate(lens.gameObject);
+            }
         }
 
         // The level of the point the lens is centred on, and where a screen

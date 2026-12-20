@@ -67,13 +67,13 @@ AudioImporter:
 FIELD = ["am_eric", "am_fenrir", "bm_fable", "am_liam", "bm_daniel", "am_michael", "bf_emma"]
 COMMAND = "Command"
 
-# Spoken call signs: the player's units and the command post.
+# Pin each first voice so roster edits don't recast the other units.
 # In both English accents, eSpeak reads "Eh" as the letter A and "ef" as F.
 CALLS = {
-    "Squad": "Squad", "Scout": "Scout", "Crew": "Crew", "Excavator": "Excavator", "Medic": "Medic",
-    "Carrier": "Carrier", "Gunners": "Gunners", "AT": "Eh tee", "Tank": "Tank", "IFV": "Eye ef vee",
-    "AFV": "Eh ef vee", "Sniper": "Sniper", "Specialists": "Specialists", "Mortar": "Mortar",
-    "Drone": "Drone", "Freight": "Freight", "Ambulance": "Ambulance", "Workshop": "Workshop",
+    "Squad": (0, "Squad"), "Crew": (2, "Crew"), "Excavator": (3, "Excavator"), "Medic": (4, "Medic"),
+    "Carrier": (5, "Carrier"), "Gunners": (6, "Gunners"), "AT": (0, "Eh tee"), "Tank": (1, "Tank"),
+    "IFV": (2, "Eye ef vee"), "AFV": (3, "Eh ef vee"), "Sniper": (4, "Sniper"), "Mortar": (6, "Mortar"),
+    "Drone": (0, "Drone"), "Freight": (1, "Freight"), "Ambulance": (2, "Ambulance"),
 }
 NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
            "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen"]
@@ -266,11 +266,11 @@ def main():
             return take.comment != pronunciation
     # Adjacent squads get different voices. Only Command and the speaker
     # need these takes. The comma cues the voice to keep speaking.
-    for role, (name, pronunciation) in enumerate(CALLS.items()):
+    for name, (first, pronunciation) in CALLS.items():
         for number, word in enumerate(["", *NUMBERS[1:]]):
             unit = f"{name} {number:02}" if number else name
             key = "Call"+unit.replace(" ", "")
-            slot = (role+max(0, number-1)) % len(FIELD)
+            slot = (first+max(0, number-1)) % len(FIELD)
             caption = (name+" "+word.capitalize()).strip()
             row = (key, slot, caption, unit)
             captions.append(row)

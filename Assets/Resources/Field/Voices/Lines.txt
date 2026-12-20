@@ -15,23 +15,6 @@ CallSquad13|5|Squad Thirteen|Squad 13
 CallSquad14|6|Squad Fourteen|Squad 14
 CallSquad15|0|Squad Fifteen|Squad 15
 CallSquad16|1|Squad Sixteen|Squad 16
-CallScout|1|Scout|Scout
-CallScout01|1|Scout One|Scout 01
-CallScout02|2|Scout Two|Scout 02
-CallScout03|3|Scout Three|Scout 03
-CallScout04|4|Scout Four|Scout 04
-CallScout05|5|Scout Five|Scout 05
-CallScout06|6|Scout Six|Scout 06
-CallScout07|0|Scout Seven|Scout 07
-CallScout08|1|Scout Eight|Scout 08
-CallScout09|2|Scout Nine|Scout 09
-CallScout10|3|Scout Ten|Scout 10
-CallScout11|4|Scout Eleven|Scout 11
-CallScout12|5|Scout Twelve|Scout 12
-CallScout13|6|Scout Thirteen|Scout 13
-CallScout14|0|Scout Fourteen|Scout 14
-CallScout15|1|Scout Fifteen|Scout 15
-CallScout16|2|Scout Sixteen|Scout 16
 CallCrew|2|Crew|Crew
 CallCrew01|2|Crew One|Crew 01
 CallCrew02|3|Crew Two|Crew 02
@@ -202,23 +185,6 @@ CallSniper13|2|Sniper Thirteen|Sniper 13
 CallSniper14|3|Sniper Fourteen|Sniper 14
 CallSniper15|4|Sniper Fifteen|Sniper 15
 CallSniper16|5|Sniper Sixteen|Sniper 16
-CallSpecialists|5|Specialists|Specialists
-CallSpecialists01|5|Specialists One|Specialists 01
-CallSpecialists02|6|Specialists Two|Specialists 02
-CallSpecialists03|0|Specialists Three|Specialists 03
-CallSpecialists04|1|Specialists Four|Specialists 04
-CallSpecialists05|2|Specialists Five|Specialists 05
-CallSpecialists06|3|Specialists Six|Specialists 06
-CallSpecialists07|4|Specialists Seven|Specialists 07
-CallSpecialists08|5|Specialists Eight|Specialists 08
-CallSpecialists09|6|Specialists Nine|Specialists 09
-CallSpecialists10|0|Specialists Ten|Specialists 10
-CallSpecialists11|1|Specialists Eleven|Specialists 11
-CallSpecialists12|2|Specialists Twelve|Specialists 12
-CallSpecialists13|3|Specialists Thirteen|Specialists 13
-CallSpecialists14|4|Specialists Fourteen|Specialists 14
-CallSpecialists15|5|Specialists Fifteen|Specialists 15
-CallSpecialists16|6|Specialists Sixteen|Specialists 16
 CallMortar|6|Mortar|Mortar
 CallMortar01|6|Mortar One|Mortar 01
 CallMortar02|0|Mortar Two|Mortar 02
@@ -287,23 +253,6 @@ CallAmbulance13|0|Ambulance Thirteen|Ambulance 13
 CallAmbulance14|1|Ambulance Fourteen|Ambulance 14
 CallAmbulance15|2|Ambulance Fifteen|Ambulance 15
 CallAmbulance16|3|Ambulance Sixteen|Ambulance 16
-CallWorkshop|3|Workshop|Workshop
-CallWorkshop01|3|Workshop One|Workshop 01
-CallWorkshop02|4|Workshop Two|Workshop 02
-CallWorkshop03|5|Workshop Three|Workshop 03
-CallWorkshop04|6|Workshop Four|Workshop 04
-CallWorkshop05|0|Workshop Five|Workshop 05
-CallWorkshop06|1|Workshop Six|Workshop 06
-CallWorkshop07|2|Workshop Seven|Workshop 07
-CallWorkshop08|3|Workshop Eight|Workshop 08
-CallWorkshop09|4|Workshop Nine|Workshop 09
-CallWorkshop10|5|Workshop Ten|Workshop 10
-CallWorkshop11|6|Workshop Eleven|Workshop 11
-CallWorkshop12|0|Workshop Twelve|Workshop 12
-CallWorkshop13|1|Workshop Thirteen|Workshop 13
-CallWorkshop14|2|Workshop Fourteen|Workshop 14
-CallWorkshop15|3|Workshop Fifteen|Workshop 15
-CallWorkshop16|4|Workshop Sixteen|Workshop 16
 Number0|0|Zero
 Number1|0|One
 Number2|0|Two

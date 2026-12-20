@@ -332,11 +332,15 @@ See [squad reports](#watching-the-units) and [contested entrances](#contested-en
 
 ### Carrying infantry
 
-Select one or more squads and **right-click a parked friendly vehicle** on
-the field, on the map or in the roster. The vehicle card shows occupied
-seats and how many people are on their way. Squads board together in
-selection order as space allows. Finish casualty care first. A new move
-order for a squad cancels its reservation.
+Select one or more squads and **right-click a friendly transport** on
+the field, on the map or in the roster. A moving or turning vehicle stops
+for the whole group. Squads wait in cover until the driver stops, then
+board in selection order as space allows. The vehicle card shows occupied
+and reserved seats.
+
+Finish casualty care first. Boarding cannot interrupt a delivery in motion,
+an evacuation or unloading. Moving a squad cancels its reservation.
+Sending the driver away cancels all pending pickups.
 
 | Vehicle | Passenger seats |
 |---|---:|
@@ -1478,7 +1482,7 @@ cards. **Num** means the numeric keypad.
 | / | Armed units and batteries | Hold fire for the whole selection or resume if all are on hold. |
 | Shift+P | Armed units and batteries | Clear fire orders and resume automatic fire or a paused mission. |
 | Right-click | One supply truck selected | Choose a friendly team or site to keep it supplied. |
-| Right-click | Infantry selected | Board a parked friendly vehicle. |
+| Right-click | Infantry selected | Stop a friendly transport for pickup and board it. |
 | Click | Construction marker | Check progress, find the crew or cancel for the refund shown. Outposts open staffing. |
 | Right-click | Unfinished work | Send a selected excavator to build or radio selected infantry to help. |
 | Shift+U | Transport selected | Stop and unload passengers. |

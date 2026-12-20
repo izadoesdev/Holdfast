@@ -49,16 +49,8 @@ namespace Siltline
         // The last grid cell of a gun belongs to its indoor route.
         internal Vector2 Approach(int face) => Gun ? Sill(face)+back*1.45f : Sill(face);
 
-        public static bool ClearApproach(Battlefield map,Vector2 port,Vector2 sill)
-        {
-            if (!map.Routes.OpenSegment(port,sill,Travel.Foot)) return false;
-            for (int i=0;i<=6;i++)
-            {
-                var p=Vector2.Lerp(port,sill,i/6f);
-                if (map.Shore(p)<1.2f || map.Bridge(p,4)) return false;
-            }
-            return true;
-        }
+        public static bool ClearApproach(Battlefield map,Vector2 port,Vector2 sill) =>
+            map.Routes.OpenSegment(port,sill,Travel.Foot);
 
         // The line and the post can finish in either order. Only extend a
         // real cut at a landing, never a proposed or cancelled connection.
@@ -320,9 +312,11 @@ namespace Siltline
             return false;
         }
 
-        void Trace(Battlefield map,Vector2 from,Vector2Int key,List<Vector2> path,RoadUser obstacle=null,Vector2? body=null)
+        void Trace(Battlefield map,Vector2 from,Vector2Int key,List<Vector2> path,RoadUser obstacle=null,Vector2? body=null,
+            bool includeStart=false)
         {
             path.Clear();
+            if (includeStart) path.Add(from);
             var point=Point(key);
             while (key!=root)
             {
@@ -375,8 +369,7 @@ namespace Siltline
             {
                 if ((point-end).sqrMagnitude<.5f && Open(map,end,point))
                 {
-                    Trace(map,end,key,span);
-                    span.Insert(0,end);
+                    Trace(map,end,key,span,includeStart:true);
                     return true;
                 }
                 float distance=(point-goal).sqrMagnitude;
@@ -387,8 +380,7 @@ namespace Siltline
             if (nearest!=root)
             {
                 var stop=Point(nearest);
-                Trace(map,stop,nearest,span);
-                span.Insert(0,stop);
+                Trace(map,stop,nearest,span,includeStart:true);
             }
             return false;
         }
@@ -410,11 +402,21 @@ namespace Siltline
             bool Join(Vector2 a,Vector2 b,bool first,ref float cost)
             {
                 if (a==b) return true;
-                approach.Clear();
-                if (nav.OpenSegment(a,b,Travel.Foot)) approach.Add(b);
-                else if (!nav.TryFootDetour(a,b,approach)) return false;
+                if (nav.OpenSegment(a,b,Travel.Foot))
+                {
+                    cost+=Vector2.Distance(a,b);
+                    if (!first) span.Add(b);
+                    return true;
+                }
+                if (!nav.TryFootDetour(a,b,approach)) return false;
                 cost+=Vector2.Distance(a,approach[0])+Assignment.PathLength(approach);
-                if (first) span.InsertRange(0,approach);
+                if (first)
+                {
+                    // The approach ends at the first covered point. Only prepend detour bends.
+                    span[0]=approach[^1];
+                    approach.RemoveAt(approach.Count-1);
+                    if (approach.Count>0) span.InsertRange(0,approach);
+                }
                 else span.AddRange(approach);
                 return true;
             }
@@ -432,13 +434,14 @@ namespace Siltline
                 float cost=Assignment.PathLength(span)*.5f;
                 var enter=span[0];
                 var leave=span[^1];
-                span.RemoveAt(0);
                 if (cost+Vector2.Distance(from,enter)+Vector2.Distance(leave,to)<best &&
                     Join(from,enter,true,ref cost) && Join(leave,to,false,ref cost) && cost<best)
                 {
                     best=cost;
                     path.Clear();
-                    path.AddRange(span);
+                    if (from!=enter) path.AddRange(span);
+                    else for (int i=1;i<span.Count;i++) path.Add(span[i]);
+                    Debug.Assert(path.Contains(leave) && path[^1]==to);
                     link=(enter,leave);
                     found=true;
                 }
@@ -808,10 +811,11 @@ namespace Siltline
             {
                 if (hub.Side!=owner.Side || hub.Plan.Type is not (Works.Outpost or Works.ForwardBase) || !hub.Active ||
                     (at-hub.Center).sqrMagnitude>18*18) continue;
+                var locked=turn.HasValue ? Footprint.ToWorld(Vector2.up,Vector2.zero,turn.Value) : default;
                 for (int face=0;face<hub.Faces;face++)
                 {
                     var normal=hub.Normal(face);
-                    var direction=turn.HasValue ? Footprint.ToWorld(Vector2.up,Vector2.zero,turn.Value) : normal;
+                    var direction=turn.HasValue ? locked : normal;
                     if (Vector2.Dot(direction,normal)<.8f) continue;
                     var port=hub.Port(face);
                     var center=port+direction*reach;
@@ -1544,16 +1548,18 @@ namespace Siltline
             return best;
         }
 
-        internal bool PortOpen(Vector2 q) => Map.Size.Inside(q,1) && Map.Routes.Buildable(q) &&
-            Map.Shore(q)>=1.2f && !Map.Bridge(q,4) &&
-            !DeliveryLane(q,0);
+        internal bool PortOpen(Vector2 q) => Map.Size.Inside(q,1) && Map.Routes.Buildable(q) && !DeliveryLane(q,0);
 
         bool ApproachOpen(Vector2 port,Vector2 sill) =>
             TrenchHub.ClearApproach(Map,port,sill) &&
             !DeliveryLane((port+sill)*.5f,0);
 
-        internal bool PortOpen(TrenchHub hub,int face) => (uint)face<hub.Faces && PortOpen(hub.Port(face)) &&
-            (!hub.Plan.Garrison || ApproachOpen(hub.Port(face),hub.Approach(face)));
+        internal bool PortOpen(TrenchHub hub,int face)
+        {
+            if ((uint)face>=hub.Faces) return false;
+            var port=hub.Port(face);
+            return PortOpen(port) && (!hub.Plan.Garrison || ApproachOpen(port,hub.Approach(face)));
+        }
 
         // A cardinal outpost socket and the gun's rear socket share a single landing.
         void PairGun(TrenchHub gun,TrenchHub post)
@@ -1585,10 +1591,14 @@ namespace Siltline
                 bool inside=hub.Contains(p,.65f);
                 // A drag sampled through a roof should leave by the side it
                 // crosses, not double back through the building after snapping.
-                int next=index;
-                while (next+step>=0 && next+step<drawn.Count && hub.Contains(drawn[next],TrenchHub.Apron))
-                    next+=step;
-                var toward=(drawn[next]-hub.Center).normalized;
+                Vector2 toward=default;
+                if (inside)
+                {
+                    int next=index;
+                    while ((uint)(next+step)<drawn.Count && hub.Contains(drawn[next],TrenchHub.Apron)) next+=step;
+                    toward=(drawn[next]-hub.Center).normalized;
+                }
+                int chosen=-1;
                 for (int face=0;face<hub.Faces;face++)
                 {
                     var q=hub.Port(face);
@@ -1596,11 +1606,13 @@ namespace Siltline
                     if (inside) score=-10-Vector2.Dot(toward,hub.Normal(face))+.002f*score;
                     if (score>=best || !PortOpen(hub,face)) continue;
                     best=score;
-                    int trim=index;
-                    while ((uint)(trim+step)<drawn.Count &&
-                        hub.Contains(drawn[trim+step],Blueprint.Of(Works.Trench).Width*.5f)) trim+=step;
-                    result=new TrenchEnd(q,hub.Name,planned,hub.Sill(face),System.Math.Abs(trim-index));
+                    chosen=face;
                 }
+                if (chosen<0) return;
+                int trim=index;
+                float margin=Blueprint.Of(Works.Trench).Width*.5f;
+                while ((uint)(trim+step)<drawn.Count && hub.Contains(drawn[trim+step],margin)) trim+=step;
+                result=new TrenchEnd(hub.Port(chosen),hub.Name,planned,hub.Sill(chosen),System.Math.Abs(trim-index));
             }
             foreach (var hub in Map.TrenchHubs)
                 if (hub.Side==owner.Side && hub.Active) Consider(hub,false);
@@ -1794,8 +1806,10 @@ namespace Siltline
             from=to=default;
             route=raw;
             if (raw==null || raw.Count<2) return new OrderCheck("Drag a line");
-            if (!Blueprint.Of(type).Line) return new OrderCheck("Choose a line");
-            if (!float.IsFinite(Assignment.PathLength(raw))) return new OrderCheck("Invalid line");
+            var plan=Blueprint.Of(type);
+            if (!plan.Line) return new OrderCheck("Choose a line");
+            float rawLength=Assignment.PathLength(raw);
+            if (!float.IsFinite(rawLength)) return new OrderCheck("Invalid line");
             string error;
             if (type==Works.Trench)
             {
@@ -1811,7 +1825,8 @@ namespace Siltline
                 centerline.Add(from.Point);
                 for (int i=first+1;i<last;i++) centerline.Add(raw[i]);
                 centerline.Add(to.Point);
-                route=buffer ?? new List<Vector2>(24);
+                // A caller without a preview buffer owns the result across subsequent plans.
+                route=buffer ?? new List<Vector2>(shape is TrenchShape.Zigzag or TrenchShape.Bays ? 24 : centerline.Count);
                 bool link=from.Attached && to.Attached;
                 // Two clicks describe one connection in either direction.
                 // Seed bends and choose the detour from a canonical end, then
@@ -1845,7 +1860,7 @@ namespace Siltline
                     else if (link && raw.Count==2 && Bypass(owner,centerline[0],centerline[1],route,draft)) error=null;
                 }
                 if (reverse) route.Reverse();
-                if (error!=null && (reverse || adjustable))
+                if (error!=null && reverse)
                     error=PathError(owner,type,route,link,draft);
                 if (link && error==null && Covered(owner,route)) return new OrderCheck("Already connected");
             }
@@ -1876,7 +1891,7 @@ namespace Siltline
                 if (!SapHand(Team(sappers),route[0],out _,out _))
                     return new OrderCheck("No covered route to the start");
             }
-            int price=Price(type,Assignment.PathLength(route));
+            int price=plan.Cost==0 ? 0 : Price(type,type==Works.Trench ? Assignment.PathLength(route) : rawLength);
             return OrderCheck.Cost(owner,price);
         }
     }

@@ -19,12 +19,16 @@ namespace Siltline
             town.Contested ? amber : OwnerTint(town.Owner);
         string OwnerName(int side) => side==Game.Viewer ? "Yours" : side==0 ? "Neutral" :
             Game.Rules.TeamCount>2 ? MatchRules.TeamName(side) : "Rival";
-        string TownState(Town town,bool brief=false)
+        string TownState(Town town)
+        {
+            var intel=play.View.Observe(town);
+            return TownState(town,intel.Empty,intel.Claim);
+        }
+
+        string TownState(Town town,bool empty,Town.BlockState claim,bool brief=false)
         {
             if (town.Contested) return brief ? "!" : "Contested";
-            var intel=play.View.Observe(town);
-            if (intel.Empty) return Phrase(brief ? "{0}s" : "Empty {0}s",Town.Grace-town.VacantSeconds+1);
-            var claim=intel.Claim;
+            if (empty) return Phrase(brief ? "{0}s" : "Empty {0}s",Town.Grace-town.VacantSeconds+1);
             if (claim==null)
                 return brief && (Game.Rules.TeamCount==2 || town.Owner==0) ? null : OwnerName(town.Owner);
             if (brief) return Phrase("{0}s",claim.PhaseLeft);
@@ -36,13 +40,15 @@ namespace Siltline
                 Join(OwnerName(claim.Claimant),Phrase(" · {0}s",claim.PhaseLeft));
         }
 
-        string TownStatus(Town town)
+        string TownStatus(Town town,bool marker=false)
         {
             if (Game.Rules.Mode==BattleMode.Holdout) return Phrase("{0} of 2 home",Game.Evacuated);
             if (Game.IsGate(town)) return Phrase("{0} of 2 across",Mathf.Min(Game.AcrossGate,2));
             if (Game.Rules.Mode==BattleMode.Breakthrough && town.RouteHeld) return "Route open";
             var intel=play.View.Observe(town);
-            if (town.Contested || intel.Empty || intel.Claim!=null) return TownState(town);
+            var claim=intel.Claim;
+            if (town.Contested || intel.Empty || claim!=null) return TownState(town,intel.Empty,claim);
+            if (marker && Game.Rules.Towns && town.Owner!=0) return null;
             if (intel.Seen!=Town.AllBlocks)
             {
                 int unseen=0;
@@ -65,7 +71,7 @@ namespace Siltline
                 holder=side;
             }
             if (!Game.Rules.Towns) return holder==0 ? "Unclaimed" : Join(OwnerName(holder)," · 1 block");
-            if (holder==0) return play.View.Observe(town).Required(Game.Viewer)==1 ? "Take 1 block" : "Take 2 blocks";
+            if (holder==0) return intel.Required(Game.Viewer)==1 ? "Take 1 block" : "Take 2 blocks";
             return holder==Game.Viewer ? "1 of 2 held" : Join(OwnerName(holder)," · 1 block");
         }
 
@@ -113,10 +119,15 @@ namespace Siltline
         void TownProgress(Town town,float x,float y,float width,float height)
         {
             if (Game.Rules.Mode==BattleMode.Holdout || Game.IsGate(town)) return;
+            TownProgress(play.View.Observe(town),x,y,width,height);
+        }
+
+        void TownProgress(Town.Observation intel,float x,float y,float width,float height)
+        {
             float step=width/Town.BlockCount;
             for (int i=0;i<Town.BlockCount;i++)
             {
-                var b=play.View.Observe(town).Block(i);
+                var b=intel.Block(i);
                 float left=x+i*step;
                 if (b==null)
                 {
@@ -208,17 +219,18 @@ namespace Siltline
                     hint=TownHint(town);
                     Paint(cell,Fade(amber,.12f));
                 }
-                string label=TownState(town,brief:true);
+                var intel=play.View.Observe(town);
+                var claim=intel.Claim;
+                string label=TownState(town,intel.Empty,claim,brief:true);
                 float shift=label==null ? 0 : (Length(label,13,Type.Heavy)+3)*.5f;
                 TownDiamond(i,new Vector2(cell.center.x-shift,r.y+18),13);
                 if (label!=null)
                 {
-                    var intel=play.View.Observe(town);
-                    var tint=town.Contested || intel.Empty ? amber : OwnerTint(intel.Claim?.Claimant ?? town.Owner);
+                    var tint=town.Contested || intel.Empty ? amber : OwnerTint(claim?.Claimant ?? town.Owner);
                     Text(label,cell.center.x+15,r.y+18,13,tint,Type.Heavy,Align.Center);
                 }
                 Text(town.Name,cell.center.x,r.y+40,13,hot?amber:paper,Type.Heavy,Align.Center,max:width-4);
-                TownProgress(town,cell.x+4,r.yMax-5,width-8,3);
+                TownProgress(intel,cell.x+4,r.yMax-5,width-8,3);
             }
 
             TownStrip(strip,held,winner,seconds,surface);
@@ -252,6 +264,7 @@ namespace Siltline
                 Vector2 p;
                 if (chartView)
                 {
+                    if (ExpandedMap && ZoomedDistrict && !Grow(district,Town.SearchRadius).Contains(town.Center)) continue;
                     p=MapPoint(town.Center);
                     if (!ExpandedMap)
                     {
@@ -259,11 +272,10 @@ namespace Siltline
                         if (Hitbox(new Rect(p.x-7,p.y-7,14,14),Action.TownLabel,id:i)) hint=TownHint(town);
                         continue;
                     }
-                    if (ZoomedDistrict && !Grow(district,Town.SearchRadius).Contains(town.Center)) continue;
                     if (layer==MapLayer.Control || outer || town.Contested ||
                         hover==(Action.TownLabel,i) || hover==(Action.Town,i) ||
                         chart.Contains(mouse) && (p-mouse).sqrMagnitude<60*60)
-                        DrawBlocks(town,chart,true,outer);
+                        DrawBlocks(town,p,chart,true,outer);
                     Marker(p,town.Name,null,20,TownTint(town),Action.TownLabel,i,bounds,11<<16|i,true,32);
                     continue;
                 }
@@ -274,9 +286,7 @@ namespace Siltline
                 var pin=new Rect(p.x-13,p.y-13,26,26);
                 bool clear=bounds.Contains(pin.min) && bounds.Contains(pin.max) && Clear(pin);
                 string title=clear ? town.Name : Join(columns[i],"  ",town.Name);
-                var intel=play.View.Observe(town);
-                string status=!Game.Rules.Towns || town.Contested || intel.Empty || intel.Claim!=null ||
-                    town.Owner==0 ? TownStatus(town) : null;
+                string status=TownStatus(town,marker:true);
                 if (status==null) title=Join(title," · ",OwnerName(town.Owner));
                 var tint=TownTint(town);
                 Marker(p,title,status,20,tint,Action.TownLabel,i,bounds,10<<16|i);
@@ -286,9 +296,10 @@ namespace Siltline
             }
         }
 
-        string BlockCaption(Town town,int i)
+        string BlockCaption(Town town,int i) => BlockCaption(town,i,play.View.Observe(town).Block(i));
+
+        string BlockCaption(Town town,int i,Town.BlockState b)
         {
-            var b=play.View.Observe(town).Block(i);
             string state=Game.IsGate(town) ? "Cross here" : b==null ? "Unobserved" : b.Contested ? "Contested" :
                 b.Receding ? Phrase("Fading · {0}s",b.PhaseLeft) :
                 b.Claimant==Game.Viewer ? Phrase(b.Owner==0 ? "Taking · {0}s" : "Clearing · {0}s",b.PhaseLeft) :
@@ -300,23 +311,25 @@ namespace Siltline
 
         // Draw in ground coordinates. The block captions are ink only so an
         // order on a street, building or trench still reaches that location.
-        void DrawBlocks(Town town,Rect bounds,bool map,bool outer)
+        void DrawBlocks(Town town,Vector2 junction,Rect bounds,bool map,bool outer)
         {
             bool gate=Game.IsGate(town);
             bool pickup=Game.Rules.Mode==BattleMode.Holdout;
             bool captions=!pickup && (map ? layer==MapLayer.Control && DistrictWindow.width<=320 : play.Rig.Span<=245);
             int inspected=map && ZoomedDistrict && layer==MapLayer.Control ? town.BlockAt(InspectionPoint) : -1;
+            var intel=play.View.Observe(town);
             for (int i=0;i<Town.BlockCount;i++)
             {
                 if (gate && i is not (1 or 2)) continue;
-                var b=play.View.Observe(town).Block(i);
+                var b=intel.Block(i);
                 var points=town.Outline(i);
                 var tint=gate || pickup ? amber : b==null ? quiet : BlockTint(b);
                 var stroke=i==inspected ? focusGold : Fade(tint,map ? .78f : .67f);
                 float thickness=i==inspected ? 2 : map ? 1 : 1.5f;
                 // Pickup spans all of Wells, so omit its internal street edges.
                 var (start,stop)=pickup ? town.OuterLots(i) : (0,points.Count);
-                var first=SupportScreen(points[start],map);
+                Debug.Assert(start!=0 || points[0].Equals(town.Center));
+                var first=start==0 ? junction : SupportScreen(points[start],map);
                 var a=first;
                 for (int j=start+1;j<=stop;j++)
                 {
@@ -336,9 +349,11 @@ namespace Siltline
                 }
                 if (!captions || map && !gate && (b==null || !b.Contested && b.Claimant==0 && !b.Empty && b.GraceUsed==0)) continue;
                 var p=SupportScreen(town.BlockCenter(i),map);
-                string caption=BlockCaption(town,i);
+                float top=p.y-36;
+                if (p.x<bounds.xMin || p.x>=bounds.xMax || top<bounds.yMin || top+22>=bounds.yMax) continue;
+                string caption=BlockCaption(town,i,b);
                 float width=Length(caption,13,Type.Heavy)+18;
-                var box=new Rect(p.x-width*.5f,p.y-36,width,22);
+                var box=new Rect(p.x-width*.5f,top,width,22);
                 if (!bounds.Contains(box.min) || !bounds.Contains(box.max) || !Clear(box)) continue;
                 Tag(caption,box.center,b!=null && b.Claimant!=0 && !b.Contested ? OwnerTint(b.Claimant) : tint,13);
                 reserved.Add(box);
@@ -353,7 +368,8 @@ namespace Siltline
             for (int i=0;i<Game.Towns.Count;i++)
             {
                 var town=Game.Towns[i];
-                if (area.Contains(SupportScreen(town.Center,false))) DrawBlocks(town,FieldArea,false,outer);
+                var junction=SupportScreen(town.Center,false);
+                if (area.Contains(junction)) DrawBlocks(town,junction,FieldArea,false,outer);
             }
         }
     }

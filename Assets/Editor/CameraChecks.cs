@@ -64,19 +64,20 @@ namespace Siltline.Editor
             float start = RenderSettings.fogStartDistance, end = RenderSettings.fogEndDistance;
             var lens = new GameObject("Camera stability check").AddComponent<Camera>();
             var target = new RenderTexture(1280,800,0);
+            FieldCamera active=null;
             try
             {
                 lens.enabled = false;
                 lens.targetTexture = target;
                 lens.aspect = 1.6f;
-                FieldCamera Rig() => new FieldCamera(lens,map);
+                FieldCamera Rig(int side=1) => active=new FieldCamera(lens,map,side);
                 foreach (var building in map.Structures)
                 {
                     var corner=building.ToWorld(building.Half+Vector2.one*.49f);
                     Require(building.Contains(corner,.5f) && map.ShotCandidates(corner,corner).Contains(building),
                         $"{map.Layout.Name} lost a garrison report by the corner of {building.Name}");
                 }
-                var rig=new FieldCamera(lens,map);
+                var rig=Rig();
                 var home=map.Layout.home;
                 var enemy=map.Size.Mirror(home);
                 void CheckOpening()
@@ -109,7 +110,7 @@ namespace Siltline.Editor
                     if (height>crest.y) crest=at.World(height);
                 }
                 foreach (int side in new[]{1,-1})
-                    Relief(new FieldCamera(lens,map,side),map,crest);
+                    Relief(Rig(side),map,crest);
                 ZoomTransitions(Rig());
                 ReaperOrbit(Rig());
                 Impact(Rig());
@@ -124,6 +125,7 @@ namespace Siltline.Editor
             }
             finally
             {
+                active?.Detach();
                 lens.targetTexture = null;
                 UnityEngine.Object.DestroyImmediate(target);
                 UnityEngine.Object.DestroyImmediate(lens.gameObject);

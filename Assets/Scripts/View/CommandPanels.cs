@@ -495,38 +495,41 @@ namespace Siltline
         void ResourcesBar(float left)
         {
             var f=Game.Own;
-            int used=Game.Count+f.Reserved;
+            int used=f.Count+f.Reserved,slots=f.Slots;
+            bool full=used>=slots;
             const int height=OrderTop-8;
-            void Stock(int start,int size,int icon,string value,Color32 tint,Action action,string help,int id=0)
+            bool Stock(int start,int size,int icon,string value,Color32 tint,Action action,int id=0)
             {
                 var r=new Rect(left+start,8,size,height);
                 if (play.Mode!=Tool.Select && action is not (Action.ToggleRoster or Action.LocateBase)) action=Action.Block;
-                bool hot=Hitbox(r,action,help,id);
+                bool hot=Hitbox(r,action,id:id);
                 CommandState(r,hot && action!=Action.Block,action==Action.ToggleRoster && OpenPanel==action);
                 if (start>0) Block(r.x,r.y+10,Hairline,r.height-20,fieldRule);
                 float x=r.center.x-(20+Mathf.Min(size-26,Length(value,16,Type.Mono)))*.5f;
                 Icon(icon,x,r.center.y-8,16,icon==11?focusGold:ice);
                 Text(value,x+20,r.center.y,16,tint,Type.Mono,max:size-26);
+                return hot;
             }
-            string load=Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
-                Phrase(" / Then every {0}s",Game.Inbound.Interval));
-            Stock(0,66,11,Number((int)Game.Supplies),white,Action.MapLayer,
-                Phrase("Supply map   /   Next load +{0} supplies",f.NextSupplies),(int)MapLayer.Supply);
-            Stock(66,50,12,Number(Game.Personnel),white,Action.Recruit,
-                Join(Phrase("Infantry   /   Next load +{0}",f.NextRecruits),Phrase("   /   Supplies only at {0} in reserve",DeliverySchedule.Reserve)));
+            if (Stock(0,66,11,Number((int)Game.Supplies),white,Action.MapLayer,(int)MapLayer.Supply))
+                hint=Phrase("Supply map   /   Next load +{0} supplies",f.NextSupplies);
+            if (Stock(66,50,12,Number(Game.Personnel),white,Action.Recruit))
+                hint=Join(Phrase("Infantry   /   Next load +{0}",f.NextRecruits),Phrase("   /   Supplies only at {0} in reserve",DeliverySchedule.Reserve));
             bool units=play.Prefs.Roster.Enabled;
-            Stock(116,70,units?0:10,Pair(used,Game.Slots),used>=Game.Slots?alertText:white,
-                units?Action.ToggleRoster:Action.LocateBase,
-                Join(units?"Units   /   ":"Find base   /   ",Phrase("{0} in the field",Game.Count),Phrase("   /   {0} in training",f.Reserved),
-                    used>=Game.Slots ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities)));
+            if (Stock(116,70,units?0:10,Pair(used,slots),full?alertText:white,units?Action.ToggleRoster:Action.LocateBase))
+                hint=Join(units?"Units   /   ":"Find base   /   ",Phrase("{0} in the field",f.Count),Phrase("   /   {0} in training",f.Reserved),
+                    full ? Phrase("   /   Bunkhouse +{0} slots",f.SiteSlots(Works.Bunkhouse)) : Phrase("   /   {0} killed",Game.OwnDesk.Fatalities));
             if (OpenPanel!=Action.ToggleRoster)
             {
                 Block(left+124,OrderTop-4,54,2,steel);
-                Block(left+124,OrderTop-4,54*Mathf.Clamp01((float)used/Mathf.Max(1,Game.Slots)),2,used>=Game.Slots?accent:ice);
+                Block(left+124,OrderTop-4,54*Mathf.Clamp01((float)used/Mathf.Max(1,slots)),2,full?accent:ice);
             }
             var (hold,clock)=DeliveryTiming;
-            Stock(186,72,9,clock,hold==null?white:alertText,Action.Delivery,Join("Delivery   /   ",hold??load,
-                Game.Sites[0].Lost ? null : "   /   Click for convoy orders at HQ"));
+            if (Stock(186,72,9,clock,hold==null?white:alertText,Action.Delivery))
+            {
+                string load=hold ?? Join("Next load · ",OrderCost(f.NextSupplies,f.NextRecruits),
+                    Phrase(" / Then every {0}s",Game.Inbound.Interval));
+                hint=Join("Delivery   /   ",load,Game.Sites[0].Lost ? null : "   /   Click for convoy orders at HQ");
+            }
             Block(left+258,12,Hairline,height-8,fieldRule);
             CommandIcon(new Rect(left+258,8,36,height),28,Action.Chart,"Map   M   /   District, control and supply",ExpandedMap);
             CommandIcon(new Rect(left+294,8,36,height),27,Action.Traffic,"Radio   L   /   Next alert   N   /   Return   Shift+N",Dispatches);
@@ -2242,7 +2245,7 @@ namespace Siltline
             if (sensesLine==null || sensesKey!=senses)
             {
                 sensesKey=senses;
-                sensesLine=$"SEEN {(p.SawAt<0?"--":Clock(p.SawAt))}    HEARD {(p.HeardAt<0?"--":Clock(p.HeardAt))}";
+                sensesLine=Join("SEEN ",p.SawAt<0?"--":Clock(p.SawAt),"    HEARD ",p.HeardAt<0?"--":Clock(p.HeardAt));
             }
             Code(sensesLine,left,r.yMax-14,quiet,10);
             if (p.LastSuppression>=0)

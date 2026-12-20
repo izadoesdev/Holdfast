@@ -625,10 +625,12 @@ namespace Siltline
                     exact:record.TrenchPosts!=null);
                 record.CourseRevision=Map.Routes.Revision;
             }
-            while (record.Course.Count>1 && (record.Position-record.Course[0]).sqrMagnitude<12 &&
-                (covered ? TrenchWalk.Open(Map,record.Position,record.Course[1]) :
-                    Map.Routes.OpenSegment(record.Position,record.Course[1],record.Stats.Travel)))
-                record.Course.RemoveAt(0);
+            int passed=0;
+            while (passed+1<record.Course.Count && (record.Position-record.Course[passed]).sqrMagnitude<12 &&
+                (covered ? TrenchWalk.Open(Map,record.Position,record.Course[passed+1]) :
+                    Map.Routes.OpenSegment(record.Position,record.Course[passed+1],record.Stats.Travel)))
+                ++passed;
+            if (passed>0) record.Course.RemoveRange(0,passed);
         }
 
         // A unit sent where another stands or is heading forms up beside it,
@@ -735,9 +737,8 @@ namespace Siltline
         // A building at a point, or a straight line from a to b.
         public string CheckWork(Works type, Vector2 a, Vector2 b, Group selected = null, float yaw = 0)
         {
-            string error = BuildError(Own,type);
-            if (error != null) return error;
-            return Blueprint.Of(type).Line ? PlanLine(Own,type,new List<Vector2>{ a,b },out _,out _,out _) : Placement(Own,type,a,yaw);
+            if (Blueprint.Of(type).Line) return CheckPath(type,Endpoints(a,b));
+            return BuildError(Own,type) ?? Placement(Own,type,a,yaw);
         }
 
         // Validate the resolved path, including any joins.
@@ -745,7 +746,7 @@ namespace Siltline
         {
             string error = BuildError(Own,type);
             if (error != null) return error;
-            return PlanLine(Own,type,path,out _,out _,out _);
+            return PlanLine(Own,type,path,out _,out _,out _,type==Works.Trench ? staffAccess : null);
         }
 
         static bool InRect(Vector2 p, Vector2 at, float yaw, float width, float depth, float gap)
@@ -770,7 +771,7 @@ namespace Siltline
             foreach (var site in f.Sites)
             {
                 float r = BaseReach(site);
-                if (ServiceOpen(site) && r > 0 && DistanceSquared(site.Position,p) < r*r) return true;
+                if (r>0 && ServiceOpen(site) && DistanceSquared(site.Position,p)<r*r) return true;
             }
             return false;
         }
@@ -867,7 +868,6 @@ namespace Siltline
             if (!Map.Size.Inside(p,1)) return "Too close to the edge";
             string error = AreaError(f,plan,p);
             if (error != null) return error;
-            if (Map.Shore(p) < 1.3f || Map.Bridge(p,4)) return "Too near the water";
             if (!plan.Line && Map.OnRoad(p)) return "On a road";
             if (!Map.Routes.Buildable(p)) return Blocker(f,p);
             if (type != Works.Trench && Map.CutWeight(p) > .45f) return "A trench is in the way";
@@ -878,7 +878,11 @@ namespace Siltline
             return rise > Grade(plan)*span ? "Too steep" : null;
         }
 
-        // Whether a building fits: open, dry, fairly level ground inside the
+        readonly string[] plannedBlocks=new string[Blueprint.Catalog.Length];
+        string PlannedBlock(Blueprint plan) =>
+            plannedBlocks[(int)plan.Type]??="Blocked by planned "+plan.Name.ToLowerInvariant();
+
+        // Whether a building fits: open, fairly level ground inside the
         // build area, off the roads and clear of other buildings, planned work,
         // trenches and the delivery lanes. People standing on the spot are no
         // obstacle; they step aside when the work is placed.
@@ -914,7 +918,6 @@ namespace Siltline
             for (float x = -hw; x <= hw+.01f; x += .9f)
             {
                 var p = at+(right*x+forward*z);
-                if (Map.Shore(p) < 1.48f || Map.Bridge(p,4)) return "Too near the water";
                 bool inner = Mathf.Abs(x) <= hw-.4f && Mathf.Abs(z) <= hd-.4f;
                 if (inner && Map.OnRoad(p)) return "On a road";
                 // Automatic searches only test eligibility. Avoid scanning every
@@ -940,9 +943,11 @@ namespace Siltline
             if (finishing) return null;
             foreach (var job in f.Works)
             {
-                if (!job.Line && Overlaps(job.Start,job.Yaw,job.Plan))
-                    return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
-                if (!job.Line) continue;
+                if (!job.Line)
+                {
+                    if (Overlaps(job.Start,job.Yaw,job.Plan)) return PlannedBlock(job.Plan);
+                    continue;
+                }
                 float pad=job.Plan.Width*.5f;
                 float reach=job.Length+radius+pad*2;
                 if ((job.Start-at).sqrMagnitude>reach*reach) continue;
@@ -958,7 +963,7 @@ namespace Siltline
                     float dx=plan.Width*.5f+pad, dz=plan.Depth*.5f+pad;
                     if (Mathf.Abs(mid.x)<=dx+Mathf.Abs(half.x) && Mathf.Abs(mid.y)<=dz+Mathf.Abs(half.y) &&
                         Mathf.Abs(mid.x*half.y-mid.y*half.x)<=dx*Mathf.Abs(half.y)+dz*Mathf.Abs(half.x))
-                        return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
+                        return PlannedBlock(job.Plan);
                     a=b;
                 }
             }
@@ -1039,6 +1044,28 @@ namespace Siltline
             return first;
         }
 
+        // Keep site and queue order for overlapping blockers. A rotated corner can
+        // reach the plan radius plus padding on both axes.
+        readonly List<(Vector2 at,float yaw,Blueprint plan,float gap,Site site)> lineBlocks=new(8);
+        void CollectLineBlocks(Force f,Vector2 a,Vector2 b,Blueprint plan,Site entrance)
+        {
+            lineBlocks.Clear();
+            var low=Vector2.Min(a,b);
+            var high=Vector2.Max(a,b);
+            void Consider(Vector2 at,float yaw,Blueprint other,Site site=null)
+            {
+                float gap=plan.Type==Works.Trench ? plan.Width*.5f : site!=null ? .6f : .4f;
+                float reach=other.Radius+2*gap;
+                if (at.x<low.x-reach || at.x>high.x+reach || at.y<low.y-reach || at.y>high.y+reach) return;
+                lineBlocks.Add((at,yaw,other,gap,site));
+            }
+            foreach (var side in sides)
+                foreach (var site in side.Sites)
+                    if (site!=entrance && !site.Lost) Consider(site.Position,site.Yaw,site.Plan,site);
+            foreach (var job in f.Works)
+                if (!job.Line && (job.Building==null || job.Hardening)) Consider(job.Start,job.Yaw,job.Plan);
+        }
+
         string SegmentError(Force f,Works type,Vector2 a,Vector2 b,float leg,TrenchHub? draft,out Vector2 p)
         {
             var plan=Blueprint.Of(type);
@@ -1050,18 +1077,15 @@ namespace Siltline
                 p=Vector2.Lerp(a,b,(float)k/steps);
                 if (!Map.Size.Inside(p,1)) return "Too close to the edge";
                 if (AreaError(f,plan,p) is string area) return area;
-                if (Map.Shore(p)<1.2f || Map.Bridge(p,4)) return "Too near the water";
                 if (!Map.Routes.Buildable(p)) return Blocker(f,p);
                 if (!cut && Map.CutWeight(p)>.45f) return "A trench is in the way";
                 if (draft.HasValue && draft.Value.Contains(p,plan.Width*.5f)) return "Blocked by new building";
                 if (DeliveryLane(p,0)) return "Leave the delivery road open";
-                foreach (var side in sides)
-                    foreach (var site in side.Sites)
-                        if (site!=entrance && !site.Lost && InRect(p,site.Position,site.Yaw,site.Plan.Width,site.Plan.Depth,cut ? plan.Width*.5f : .6f))
-                            return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
-                foreach (var job in f.Works)
-                    if (!job.Line && (job.Building==null || job.Hardening) && InRect(p,job.Start,job.Yaw,job.Plan.Width,job.Plan.Depth,cut ? plan.Width*.5f : .4f))
-                        return "Blocked by planned "+job.Plan.Name.ToLowerInvariant();
+                if (k==0) CollectLineBlocks(f,a,b,plan,entrance);
+                foreach (var block in lineBlocks)
+                    if (InRect(p,block.at,block.yaw,block.plan.Width,block.plan.Depth,block.gap))
+                        return block.site==null ? PlannedBlock(block.plan) :
+                            "Blocked by "+(KnownSiteName(block.site,f.Side) ?? "another building");
             }
             p=default;
             return null;
@@ -1070,7 +1094,7 @@ namespace Siltline
         // Player placement at a point, or along a straight line (hotkeys and checks).
         public string Commission(Works type, Vector2 a, Vector2 b, Group selected = null, float yaw = 0)
         {
-            var path = Blueprint.Of(type).Line ? new List<Vector2>{ a,b } : null;
+            var path=Blueprint.Of(type).Line ? Endpoints(a,b) : null;
             return Commission(type,a,path,yaw,selected==null ? null : new[]{selected});
         }
 
@@ -1091,8 +1115,8 @@ namespace Siltline
             List<Vector2> route=null;
             if (plan.Line)
             {
-                // Only buildings keep an access preview during commission. Lines can reuse its buffer.
-                result=CheckLine(f,type,path,out route,out _,out _,staffAccess,shape:shape,sappers:detail);
+                // Walls borrow the input. Resolved cuts can reuse the access preview until copied below.
+                result=CheckLine(f,type,path,out route,out _,out _,type==Works.Trench ? staffAccess : null,shape:shape,sappers:detail);
                 if (!result.Success) return result;
             }
             else
@@ -1265,7 +1289,7 @@ namespace Siltline
             Vector2 target;
             if (job.Line)
             {
-                var q = NearestOnPath(job,p);
+                var q = NearestOnPath(job,p,out _);
                 var away = p-q;
                 if (away.sqrMagnitude < .01f) away = Vector2.Perpendicular(job.End-job.Start);
                 target = q+away.normalized*(job.Plan.Width*.5f+clearance);
@@ -1281,15 +1305,15 @@ namespace Siltline
             return Map.Routes.Nearest(target,travel,out var free,5) ? free : target;
         }
 
-        static Vector2 NearestOnPath(Assignment job, Vector2 p)
+        static Vector2 NearestOnPath(Assignment job,Vector2 p,out float distanceSquared)
         {
             var best = job.Start;
-            float distance = float.MaxValue;
+            distanceSquared=float.MaxValue;
             for (int i = 1; i < job.Path.Count; ++i)
             {
                 var q = Battlefield.NearestOnLine(p,job.Path[i-1],job.Path[i]);
                 float d = (q-p).sqrMagnitude;
-                if (d < distance) { distance = d; best = q; }
+                if (d<distanceSquared) { distanceSquared=d; best=q; }
             }
             return best;
         }
@@ -1327,8 +1351,10 @@ namespace Siltline
             return false;
         }
 
-        static float FaceDistance(Assignment job,Vector2 at) => job.Line ?
-            Vector2.Distance(at,job.Along(job.Metres)) : job.Away(at)-(job.Hardening ? 0 : job.Building?.Radius ?? 0);
+        static Vector2 WorkFace(Assignment job) => job.Line ? job.Along(job.Metres) : job.Start;
+
+        static float FaceDistance(Assignment job,Vector2 at,Vector2 face) => job.Line ?
+            Vector2.Distance(at,face) : job.Away(at)-(job.Hardening ? 0 : job.Building?.Radius ?? 0);
 
         // A reachable tile can still put the tracks on a guard or across a parked truck.
         // Only use friendly positions when choosing a shoulder, never unseen enemies.
@@ -1351,14 +1377,13 @@ namespace Siltline
 
         // Park off the footprint. For a moving cut, reach a few metres ahead
         // along its shoulder, going round obstructions on the normal wheel map.
-        bool WorkPad(Assignment job,Section machine,out Vector2 pad)
+        bool WorkPad(Assignment job,Section machine,Vector2 face,out Vector2 pad)
         {
             var from=machine.Position;
-            var target=job.Start;
+            var target=face;
             var direction=from-target;
             if (job.Line)
             {
-                var face=job.Along(job.Metres);
                 target=job.Along(job.Metres+2.5f);
                 direction=Vector2.Perpendicular(target-face);
                 if (Vector2.Dot(direction,from-face)<0) direction=-direction;
@@ -1366,16 +1391,16 @@ namespace Siltline
             if (direction.sqrMagnitude<.01f) direction=Vector2.right;
             direction.Normalize();
             Vector2? fallback=null;
+            float radius=job.Line ? 0 : job.Hardening ? job.Plan.Radius : job.Building?.Radius ?? job.Plan.Radius;
             for (int i=0;i<12;i++)
             {
                 float angle=(i%2==0 ? -i/2 : (i+1)/2)*Mathf.PI/6;
                 var axis=direction*Mathf.Cos(angle)+Vector2.Perpendicular(direction)*Mathf.Sin(angle);
-                float radius=job.Line ? 0 : job.Hardening ? job.Plan.Radius : job.Building?.Radius ?? job.Plan.Radius;
                 var point=target+axis*(radius+4.35f);
                 if (!Map.Routes.NearestReachable(from,point,Travel.Wheel,out pad,3)) continue;
                 // Tracks can cross a trench, but a parked machine would block its guards.
                 if (Map.Routes.InTrench(pad)) continue;
-                float reach=FaceDistance(job,pad);
+                float reach=FaceDistance(job,pad,face);
                 if (reach<2.8f || reach>ExcavatorReach-.4f || job.Line && job.Away(pad)<2.6f ||
                     WreckInWay(Role.Mole,pad,pad,-axis)) continue;
                 if (job.Line || ClearWorkLane(machine,pad)) return true;
@@ -1460,7 +1485,7 @@ namespace Siltline
                 if (d<distance) { best=team; distance=d; }
             }
             if (best==null) return false;
-            if (!WorkPad(job,best,out var pad))
+            if (!WorkPad(job,best,WorkFace(job),out var pad))
             {
                 job.RetryAt=Ticks+5*Production.TicksPerSecond;
                 return false;
@@ -1479,14 +1504,15 @@ namespace Siltline
                 // A squad can arrive after dispatch. Change the approach without moving it.
                 if (Ticks%Production.TicksPerSecond==0 && p.Driver is { Still:>=60 } &&
                     DistanceSquared(p.Position,p.Goal)<18*18 && !ClearWorkLane(team,p.Goal) &&
-                    WorkPad(job,team,out var other) && DistanceSquared(other,p.Goal)>1 &&
+                    WorkPad(job,team,WorkFace(job),out var other) && DistanceSquared(other,p.Goal)>1 &&
                     p.Accept(Map,other,team.LastOrder)) team.Destination=other;
                 return false;
             }
-            var reach=FaceDistance(job,p.Position);
+            var face=WorkFace(job);
+            var reach=FaceDistance(job,p.Position,face);
             if (reach>ExcavatorReach || reach<2.5f)
             {
-                if (WorkPad(job,team,out var pad) && (pad-p.Position).sqrMagnitude>.1f &&
+                if (WorkPad(job,team,face,out var pad) && (pad-p.Position).sqrMagnitude>.1f &&
                     p.Accept(Map,pad,team.LastOrder)) team.Destination=pad;
                 else
                 {
@@ -1502,8 +1528,7 @@ namespace Siltline
                 if (p.Duty==Duty.Working) p.Duty=Duty.Waiting;
                 return false;
             }
-            var toward=job.Line ? job.Along(job.Metres)-p.Position : job.Start-p.Position;
-            if (job.Type!=Works.Trench && !p.FaceWork(Map,toward)) return false;
+            if (job.Type!=Works.Trench && !p.FaceWork(Map,face-p.Position)) return false;
             p.Duty=Duty.Working;
             return true;
         }
@@ -1601,17 +1626,26 @@ namespace Siltline
         void Assist(Section team,Assignment w)
         {
             float reach=w.Line ? w.Plan.Width*.5f+2.2f : 3+(w.Hardening ? 0 : w.Building?.Radius ?? 0);
+            bool InReach(Vector2 at,out Vector2 look)
+            {
+                if (w.Line)
+                {
+                    look=NearestOnPath(w,at,out var squared);
+                    return Mathf.Sqrt(squared)<=reach;
+                }
+                look=w.Start;
+                return w.Away(at)<=reach;
+            }
             foreach (var p in team.People)
             {
                 if (!w.Excavating || !p.Mobile || p.TravelPending || !p.HasTeamOrder || p.Inside ||
                     p.Duty is not (Duty.Waiting or Duty.Working) || p.UnderFire(Ticks) || p.Pinned ||
-                    p.DiveUntil>Ticks || p.Helper!=null || w.Away(p.Position)>reach)
+                    p.DiveUntil>Ticks || p.Helper!=null || !InReach(p.Position,out var look))
                 {
                     if (p.Duty==Duty.Working) p.Duty=Duty.Waiting;
                     continue;
                 }
                 p.Duty=Duty.Working;
-                var look=w.Line ? NearestOnPath(w,p.Position) : w.Start;
                 if ((look-p.Position).sqrMagnitude>.01f) p.TurnOnFoot(look-p.Position);
                 ++w.Helpers;
             }
@@ -1687,13 +1721,12 @@ namespace Siltline
             for (int i=0;i<f.Works.Count;)
             {
                 var w=f.Works[i];
-                var at=w.Line ? w.Along(w.Metres) : w.Start;
+                var at=WorkFace(w);
                 bool lost=w.Building!=null && !CanWorkOn(f,w.Building);
                 w.Contested=UnderAttack(w,at);
                 w.Excavating=false;
                 w.Helpers=0;
-                bool supported=w.Building!=null ? Present(f,at) : !w.Plan.NeedsBase || InBaseArea(f,at);
-                if (!supported || w.Contested)
+                if (w.Contested || (w.Building!=null ? !Present(f,at) : w.Plan.NeedsBase && !InBaseArea(f,at)))
                 {
                     if (!w.Stalled) w.StalledSince=Ticks;
                 }
@@ -1709,7 +1742,7 @@ namespace Siltline
 
             var teams=Teams(f.Side);
             foreach (var team in teams)
-                if (team.Role==Role.Mole && team.Work is Assignment job)
+                if (team.Work is Assignment job && team.Role==Role.Mole)
                 {
                     long start=Timings.Now;
                     job.Excavating=Operate(team,job);
@@ -1717,7 +1750,7 @@ namespace Siltline
                     if (job.Excavating && job.Sappers!=null) StandDownSappers(job);
                 }
             foreach (var team in teams)
-                if (team.Stats.Human && team.Work is Assignment job)
+                if (team.Work is Assignment job && team.Stats.Human)
                 {
                     if (job.Sappers==team) Sap(team,job);
                     else if (job.Sappers==null) Assist(team,job);

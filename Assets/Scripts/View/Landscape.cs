@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -459,7 +458,14 @@ namespace Siltline
                 field.Bed(p-Vector2.up)-field.Bed(p+Vector2.up))*.5f;
 
         // Beyond the clamped survey, only the first metre still carries the rim's slope.
-        static readonly int[] lowEdge={0,Size-1,Size}, highEdge={0,1,Size}, profile=Enumerable.Range(0,Size+1).ToArray();
+        static readonly int[] lowEdge={0,Size-1,Size}, highEdge={0,1,Size}, profile=FullEdge();
+        static int[] FullEdge()
+        {
+            var edge=new int[Size+1];
+            for (int i=0;i<edge.Length;i++) edge[i]=i;
+            return edge;
+        }
+
         static int[] BorderAxis(float start,int limit) => start<0 ? lowEdge : start>=limit ? highEdge : profile;
 
         internal static void Border(Battlefield field,Vector2Int key,Mesh mesh,GroundVertex[] vertices)
@@ -562,7 +568,13 @@ namespace Siltline
             mesh.RecalculateBounds();
         }
 
-        internal Mesh[] GroundMeshesForCheck() => tiles.Values.Select(tile=>tile.Filter.sharedMesh).ToArray();
+        internal Mesh[] GroundMeshesForCheck()
+        {
+            var meshes=new Mesh[tiles.Count];
+            int i=0;
+            foreach (var tile in tiles.Values) meshes[i++]=tile.Filter.sharedMesh;
+            return meshes;
+        }
 
         internal void CheckGround()
         {
@@ -632,16 +644,38 @@ namespace Siltline
 
             // Compare cached patches and roots with a fresh pass after travel or excavation.
             if (plantView.size==0) return;
-            var expected=plants.Values.Where(group=>GeometryUtility.TestPlanesAABB(planes,group[0].Bounds)).ToArray();
-            if (!expected.SequenceEqual(visiblePatches) ||
-                !expected.SequenceEqual(plants.Values.Where(group=>group[0].InFrame)))
+            int visible=0;
+            foreach (var group in plants.Values)
+            {
+                bool inside=GeometryUtility.TestPlanesAABB(planes,group[0].Bounds);
+                if (inside!=group[0].InFrame || inside && (visible>=visiblePatches.Count || visiblePatches[visible++]!=group))
+                    throw new System.InvalidOperationException("Scenery patches disagree with the camera or draw order");
+            }
+            if (visible!=visiblePatches.Count)
                 throw new System.InvalidOperationException("Scenery patches disagree with the camera or draw order");
-            var visible=expected.SelectMany(group=>group)
-                .Where(batch=>batch.Kind.InRange(plantDetail)).ToLookup(batch=>batch.Kind);
             foreach (var kind in kinds.Values)
             {
+                if (kind.Count>0 && (kind.Grass || kind.Tree))
+                {
+                    ref readonly var root=ref kind.Visible[0];
+                    var view=plantView.eye.MultiplyPoint3x4(new Vector3(root.m03,root.m13,root.m23));
+                    Debug.Assert(ProjectRoot(plantView.eye.GetRow(0),root)==view.x &&
+                        ProjectRoot(plantView.eye.GetRow(1),root)==view.y);
+                }
                 if (kind.Tree && plantView.size<Cutaway) continue;
-                if (!visible[kind].SelectMany(batch=>batch.Poses).SequenceEqual(kind.Visible.Take(kind.Count)))
+                int index=0;
+                if (kind.InRange(plantDetail))
+                {
+                    foreach (var group in visiblePatches)
+                    foreach (var batch in group)
+                    {
+                        if (batch.Kind!=kind) continue;
+                        foreach (var pose in batch.Poses)
+                            if (index>=kind.Count || !pose.Equals(kind.Visible[index++]))
+                                throw new System.InvalidOperationException($"Stale scenery on the ground: {kind.Mesh.name}");
+                    }
+                }
+                if (index!=kind.Count)
                     throw new System.InvalidOperationException($"Stale scenery on the ground: {kind.Mesh.name}");
             }
         }
@@ -1008,10 +1042,19 @@ namespace Siltline
 
         public void Render(Camera camera,float phase,float tick,Skirmish game,bool covered)
         {
+            var gustMin=Vector2.positiveInfinity;
+            var gustMax=Vector2.negativeInfinity;
             for (int i=gusts.Count-1;i>=0;--i)
             {
                 var gust=gusts[i];
-                if (tick<gust.born || (tick-gust.born)*Skirmish.Step>=.56f+.046f*gust.radius) gusts.RemoveAt(i);
+                if (tick<gust.born || (tick-gust.born)*Skirmish.Step>=.56f+.046f*gust.radius)
+                {
+                    gusts.RemoveAt(i);
+                    continue;
+                }
+                var reach=Vector2.one*gust.radius;
+                gustMin=Vector2.Min(gustMin,gust.point-reach);
+                gustMax=Vector2.Max(gustMax,gust.point+reach);
             }
             AnimateScenery(phase);
             long rebuilt=Timings.Now;
@@ -1046,7 +1089,9 @@ namespace Siltline
             }
             // Terrain chunks include a generous tree-shadow margin. At close
             // zoom most ground cover in those chunks is outside the lens.
-            var eye=plantView.eye;
+            var horizontal=plantView.eye.GetRow(0);
+            var vertical=plantView.eye.GetRow(1);
+            var wind=WindPhase(phase);
             float right=plantView.width+2,top=size+2;
             float grassHeight=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(21,GrassLimit,detail));
             float brushScale=1-.96f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(56,BrushLimit,detail));
@@ -1080,32 +1125,30 @@ namespace Siltline
                 // Shear the vertical axis only. Roots stay planted and cached
                 // transforms never accumulate drift. Gusts travel down-valley.
                 float flex=kind.Grass ? .32f : .085f;
+                bool scaleBrush=kind.Brush && brushScale<1;
                 int count=0;
                 for (int i=0;i<total;i++)
                 {
                     ref readonly var rootPose=ref kind.Visible[i];
                     if (Foliage<1 && Mathf.Repeat(rootPose.m03*7+rootPose.m23*13,1)>=Foliage) continue;
-                    if (kind.Grass)
-                    {
-                        var at=eye.MultiplyPoint3x4(new Vector3(rootPose.m03,rootPose.m13,rootPose.m23));
-                        if (Mathf.Abs(at.x)>right || Mathf.Abs(at.y)>top) continue;
-                    }
+                    if (kind.Grass && (Mathf.Abs(ProjectRoot(horizontal,rootPose))>right ||
+                        Mathf.Abs(ProjectRoot(vertical,rootPose))>top)) continue;
                     var pose=rootPose;
                     if (kind.Grass)
                     {
                         pose.m11*=grassHeight;
                         if (i<kind.Count && Traffic!=null) BendGrass(ref pose,phase);
                     }
-                    else if (brushScale<1)
+                    else if (scaleBrush)
                     {
                         pose.m00*=brushScale; pose.m01*=brushScale; pose.m02*=brushScale;
                         pose.m10*=brushScale; pose.m11*=brushScale; pose.m12*=brushScale;
                         pose.m20*=brushScale; pose.m21*=brushScale; pose.m22*=brushScale;
                     }
-                    float gust=Gust(phase,pose.m03,pose.m23);
+                    float gust=Gust(wind,pose.m03,pose.m23);
                     pose.m01+=pose.m11*flex*gust;
                     pose.m21+=pose.m11*flex*.36f*gust;
-                    if (gusts.Count!=0)
+                    if (pose.m03>=gustMin.x && pose.m03<=gustMax.x && pose.m23>=gustMin.y && pose.m23<=gustMax.y)
                     {
                         var root=new Vector2(pose.m03,pose.m23);
                         Vector2 bend=default;
@@ -1182,11 +1225,12 @@ namespace Siltline
         {
             float blend=level<1 ? level : level-1;
             float flex=.017f*Mathf.Min(1,2-level);
+            var wind=WindPhase(phase);
             int a=0,b=count;
             for (int i=start;i<start+count;i++)
             {
                 var pose=poses[i];
-                float sway=pose.m11*flex*Gust(phase,pose.m03,pose.m23);
+                float sway=pose.m11*flex*Gust(wind,pose.m03,pose.m23);
                 pose.m01+=sway;
                 pose.m21+=sway*.36f;
                 if (blend>0 && TreePhase(pose.m03,pose.m23)<blend) output[--b]=pose;
@@ -1195,8 +1239,13 @@ namespace Siltline
             return a;
         }
 
-        internal static float Gust(float phase,float x,float z) =>
-            .42f+.38f*Mathf.Sin(phase*1.36f-x*.23f-z*.09f)+.2f*Mathf.Sin(phase*3.1f-x*.47f+z*.38f);
+        static Vector2 WindPhase(float phase) => new(phase*1.36f,phase*3.1f);
+        internal static float Gust(float phase,float x,float z) => Gust(WindPhase(phase),x,z);
+        static float Gust(Vector2 wind,float x,float z) =>
+            .42f+.38f*Mathf.Sin(wind.x-x*.23f-z*.09f)+.2f*Mathf.Sin(wind.y-x*.47f+z*.38f);
+
+        static float ProjectRoot(in Vector4 row,in Matrix4x4 pose) =>
+            row.x*pose.m03+row.y*pose.m13+row.z*pose.m23+row.w;
 
         // A stationary lens keeps both the patch set and the close tree cutaway.
         // Clearing scenery or cutting grass invalidates plantMask even while parked.
@@ -1261,7 +1310,8 @@ namespace Siltline
         void Collect()
         {
             float size=plantView.size;
-            var eye=plantView.eye;
+            var horizontal=plantView.eye.GetRow(0);
+            var vertical=plantView.eye.GetRow(1);
             // Ease the inspection cutaway closed in world metres. Scenery
             // quality must not change which trunks hide a selected unit.
             float opening=4.1f*Mathf.SmoothStep(1,0,Mathf.InverseLerp(9,Cutaway,size));
@@ -1281,8 +1331,11 @@ namespace Siltline
                     }
                     foreach (var pose in batch.Poses)
                     {
-                        var q=eye.MultiplyPoint3x4(new Vector3(pose.m03,pose.m13,pose.m23));
-                        if (Mathf.Abs(q.x)<opening && q.y<1.4f && q.y>-12) continue;
+                        if (Mathf.Abs(ProjectRoot(horizontal,pose))<opening)
+                        {
+                            float y=ProjectRoot(vertical,pose);
+                            if (y<1.4f && y>-12) continue;
+                        }
                         kind.Visible[kind.Count++]=pose;
                     }
                 }

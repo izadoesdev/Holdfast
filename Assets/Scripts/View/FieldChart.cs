@@ -13,7 +13,7 @@ namespace Siltline
     public sealed partial class FieldHud
     {
         readonly List<Rect> reserved=new List<Rect>(80);
-        readonly List<(Rect rect,string title,string status,string[] rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
+        readonly List<(Rect rect,string title,string status,(int first,int count) rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)> labels=new(48);
         readonly HashSet<int> labeledHosts=new();
         readonly Vector2[] footprint=new Vector2[10], clipping=new Vector2[10];
         static readonly string[] columns={"A","B","C","D","E","F","G","H"};
@@ -1013,28 +1013,36 @@ namespace Siltline
 
         // Keep the complete report for hover. Break the field copy between facts,
         // never inside a count such as "8/12 held". Cache only reports that wrap.
-        readonly Dictionary<(string,float),(string[] rows,float width)> reportRows=new();
-        (string[] rows,float width) ReportRows(string text,float size)
+        readonly List<(int start,int length)> reportBreaks=new(64);
+        readonly Dictionary<(string,float),((int first,int count) rows,float width)> reportRows=new();
+        ((int first,int count) rows,float width) ReportRows(string text,float size)
         {
             if (reportRows.TryGetValue((text,size),out var layout)) return layout;
-            var rows=new List<string>();
-            float width=0;
+            System.ReadOnlySpan<char> source=text;
+            int first=reportBreaks.Count;
             int start=0,split=-1;
             for (int i=1;i<=text.Length;i++)
             {
                 if (i<text.Length && text[i]!=',' && !(text[i]=='/' && text[i-1]==' ')) continue;
-                if (split>start && Length(text.Substring(start,i-start),size)>MarkerWidth-ReportPadding)
+                if (split>start && SpanLength(source.Slice(start,i-start),size)>MarkerWidth-ReportPadding)
                 {
-                    rows.Add(text.Substring(start,split-start).TrimEnd());
+                    int end=split;
+                    while (end>start && char.IsWhiteSpace(text[end-1])) --end;
+                    reportBreaks.Add((start,end-start));
                     start=split+1;
                     while (start<i && text[start]==' ') ++start;
                 }
                 split=i;
             }
-            rows.Add(text.Substring(start));
-            foreach (var row in rows) width=Mathf.Max(width,Length(row,size));
-            layout=(rows.ToArray(),width);
-            Store(reportRows,(text,size),layout);
+            reportBreaks.Add((start,text.Length-start));
+            float width=0;
+            for (int i=first;i<reportBreaks.Count;i++)
+            {
+                var row=reportBreaks[i];
+                width=Mathf.Max(width,SpanLength(source.Slice(row.start,row.length),size));
+            }
+            layout=((first,reportBreaks.Count-first),width);
+            reportRows.Add((text,size),layout);
             return layout;
         }
 
@@ -1049,18 +1057,17 @@ namespace Siltline
             // Wide enough for the longer line, so text keeps its size.
             float minimum=tall?111:92;
             float size=MarkerTextSize;
-            string[] rows=null;
-            float report=Length(status,size);
+            (int first,int count) rows=default;
+            float report=tall ? Length(status,size) : 0;
             // Keep near fits on one line, including the compact "No report" badge.
             if ((buildingReport || host!=null) && report>MarkerWidth) (rows,report)=ReportRows(status,size);
-            float length=Mathf.Clamp(Mathf.Max(Length(title,size,Type.Heavy)+33,report+16)+offset,minimum,MarkerWidth);
             // Keep quiet units and sites identifiable without a repeated nameplate.
-            if (!onChart && !tall && FieldLayer==MapLayer.Field &&
+            bool badge=!onChart && !tall && FieldLayer==MapLayer.Field &&
                 (action==Action.Unit && !CounterPicked(id) ||
-                 action is Action.Base or Action.Care or Action.Outpost))
-                length=BadgeWidth;
+                 action is Action.Base or Action.Care or Action.Outpost);
+            float length=badge ? BadgeWidth : Mathf.Clamp(Mathf.Max(Length(title,size,Type.Heavy)+33,report+16)+offset,minimum,MarkerWidth);
             float height=tall?ReportHeight:24;
-            if (rows!=null) height+=(rows.Length-1)*ReportStep;
+            if (rows.count>1) height+=(rows.count-1)*ReportStep;
             slots.TryGetValue(key,out var slot);
             bool fresh=slot.Frame<labelFrame-1 || !slot.Placed;
             if (line!=null)
@@ -1118,7 +1125,10 @@ namespace Siltline
             while (chosen<0)
             {
                 for(int attempt=0;attempt<52;attempt++)
-                    if (Clear(Grow(Candidate(attempt,point,length,height,rise,bounds),1))) { chosen=attempt; break; }
+                {
+                    var candidate=attempt==slot.Index ? current : Candidate(attempt,point,length,height,rise,bounds);
+                    if (Clear(Grow(candidate,1))) { chosen=attempt; break; }
+                }
                 if (chosen>=0) break;
                 if (height>ReportHeight)
                 {
@@ -1216,6 +1226,12 @@ namespace Siltline
             foreach (var label in labels) PaintLabel(label.rect,label.title,label.status,label.rows,label.number,
                 label.icon,label.tint,label.action,label.id,label.alpha,label.host);
             labels.Clear();
+            // Pending labels refer to these offsets until their last row is painted.
+            if (reportRows.Count>=CacheLimit)
+            {
+                reportRows.Clear();
+                reportBreaks.Clear();
+            }
             opacity=1;
         }
 
@@ -1226,7 +1242,7 @@ namespace Siltline
         string SiteAction(Site site) => Game.Protected(site) ? "Protected headquarters" :
             "Right-click with combat infantry to capture. Support can contest.";
 
-        void PaintLabel(Rect r,string title,string status,string[] rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)
+        void PaintLabel(Rect r,string title,string status,(int first,int count) rows,string number,int icon,Color32 tint,Action action,int id,float alpha,HostLine? host)
         {
             opacity=alpha;
             // When both orders are available the name targets the site and
@@ -1278,12 +1294,21 @@ namespace Siltline
             if (number!=null) Text(number,r.x+14,r.center.y,size,tint,Type.Heavy,Align.Center);
             Text(title,r.x+25+offset,r.y+12,size,white,Type.Heavy,max:r.width-29-offset);
             if (status==null) return;
-            bool compact=rows is { Length:>1 } && r.height==ReportHeight;
+            bool compact=rows.count>1 && r.height==ReportHeight;
             if (compact && over && action is Action.Structure or Action.Care)
                 hint=hint==null ? status : Join(status,"  /  ",hint);
-            int count=compact ? 1 : (rows?.Length??1);
+            int count=compact ? 1 : Mathf.Max(1,rows.count);
+            Debug.Assert(rows.first+rows.count<=reportBreaks.Count);
             for (int i=0;i<count;i++)
-                Text(rows?[i]??status,r.x+8+offset,r.y+29+i*ReportStep,size,host?.Tint??tint,max:r.width-ReportPadding-offset);
+            {
+                System.ReadOnlySpan<char> row=status;
+                if (rows.count>0)
+                {
+                    var part=reportBreaks[rows.first+i];
+                    row=row.Slice(part.start,part.length);
+                }
+                TextSpan(row,r.x+8+offset,r.y+29+i*ReportStep,size,host?.Tint??tint,Type.Book,Align.Left,0,r.width-ReportPadding-offset);
+            }
         }
 
         int labelFrame;
@@ -1291,7 +1316,7 @@ namespace Siltline
         void MemberHint(Group group,int index)
         {
             ref readonly var person=ref group.Reports[index];
-            hint=group.Call+" / "+person.Name+(person.Condition==Condition.Unable?" / Needs aid":" / Separated");
+            hint=Join(group.Call," / ",person.Name,person.Condition==Condition.Unable?" / Needs aid":" / Separated");
         }
 
         void DetachedMark(Vector2 p,float size,bool picked)
@@ -1670,7 +1695,7 @@ namespace Siltline
                     Paint(tag,ink);
                     Icon(age<130?Insignia(contact.Shape):22,tag.x+3,tag.y+3,14,accent);
                     Code(Phrase("? {0}s",Mathf.Max(1,Mathf.RoundToInt(age*Skirmish.Step))),tag.x+21,tag.y+10,paper,11);
-                    if(tag.Contains(mouse)) hint=$"{ContactName(contact)} / {contact.Source} / Last seen at {Clock(contact.At)}";
+                    if(tag.Contains(mouse)) hint=Join(ContactName(contact)," / ",contact.Source,Join(" / Last seen at ",Clock(contact.At)));
                 }
                 opacity=1;
             }

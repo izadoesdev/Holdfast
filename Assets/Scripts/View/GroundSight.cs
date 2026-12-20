@@ -94,20 +94,6 @@ namespace Siltline
                 : look.Sees(map,point,Standing,survey:hidden);
         }
 
-        Eye Observer(Skirmish game,int index)
-        {
-            if (aerial) return game.Own.Air.OnStation(game.Ticks) ? new Eye(game.Own.Air.Station,Sortie.Radius) : default;
-            if (index<game.Drones.Count)
-            {
-                var drone=game.Drones[index];
-                return game.OwnDesk.Units[drone.Id].Scouting ? new Eye(drone.DronePoint,VehicleLibrary.DroneRadius) : default;
-            }
-            var p=game.People[index-game.Drones.Count];
-            if (p.Team.Isolated || !p.Mobile || p.Ducked || p.Inside && !p.WatchingPost)
-                return default;
-            return new Eye(p,game.Ticks);
-        }
-
         (int bottom,int top,ulong bits) Tiles(in Eye eye)
         {
             if (eye.Radius<=0) return default;
@@ -163,31 +149,46 @@ namespace Siltline
         }
 
         int streets;
+        readonly int[] witnesses=new int[sizeof(int)*8];
         internal int Observed(Town town,int side,bool air) =>
             !enabled || side!=viewer || air!=aerial ? 0 :
             (streets>>(town.Index*Town.BlockCount)) & Town.AllBlocks;
 
-        // A fading ground tile is not evidence. Resolve the four posts against live eyes.
+        // Try the last witness first. Always trace again, even for a stationary lookout.
         void SurveyStreets(Skirmish game)
         {
             streets=0;
-            for (int t=0;t<game.CaptureTowns;t++)
+            int towns=game.CaptureTowns;
+            for (int t=0;t<towns;t++)
             {
                 var town=game.Towns[t];
-                int seen=0;
+                int offset=town.Index*Town.BlockCount, seen=0;
+                for (int j=0;j<Town.BlockCount;j++)
+                {
+                    int i=witnesses[offset+j]-1;
+                    if ((uint)i<(uint)count && Near(observers[i].Eye) && Watches(observers[i].Eye,j))
+                        seen|=1<<j;
+                }
                 for (int i=0;i<count && seen!=Town.AllBlocks;i++)
                 {
                     ref readonly var eye=ref observers[i].Eye;
-                    if (eye.Radius<=0 || !Look.InReach((town.Center-eye.At).sqrMagnitude,eye.Radius+Town.SearchRadius)) continue;
+                    if (!Near(eye)) continue;
                     for (int j=0;j<Town.BlockCount;j++)
                     {
-                        if ((seen & (1<<j))!=0) continue;
-                        var post=town.BlockCenter(j);
-                        if (Look.InReach((post-eye.At).sqrMagnitude,eye.Radius) && (aerial || eye.Sees(map,post,hidden)))
-                            seen|=1<<j;
+                        if ((seen & (1<<j))!=0 || witnesses[offset+j]==i+1 || !Watches(eye,j)) continue;
+                        seen|=1<<j;
+                        witnesses[offset+j]=i+1;
                     }
                 }
-                streets|=seen<<(town.Index*Town.BlockCount);
+                streets|=seen<<offset;
+
+                bool Near(in Eye eye) => eye.Radius>0 &&
+                    Look.InReach((town.Center-eye.At).sqrMagnitude,eye.Radius+Town.SearchRadius);
+                bool Watches(in Eye eye,int block)
+                {
+                    var post=town.BlockCenter(block);
+                    return Look.InReach((post-eye.At).sqrMagnitude,eye.Radius) && (aerial || eye.Sees(map,post,hidden));
+                }
             }
         }
 
@@ -195,13 +196,29 @@ namespace Siltline
         {
             bool rebuild=hidden.Refresh(game.Armies,viewer) || revision!=map.SightRevision;
             revision=map.SightRevision;
-            int slots=aerial ? 1 : game.Drones.Count+game.People.Count;
             int n=0;
-            for (int i=0;i<slots;i++)
+            if (aerial)
+            {
+                var air=game.Own.Air;
+                Add(air.OnStation(game.Ticks) ? new Eye(air.Station,Sortie.Radius) : default);
+            }
+            else
+            {
+                foreach (var drone in game.Drones)
+                    Add(game.OwnDesk.Units[drone.Id].Scouting ? new Eye(drone.DronePoint,VehicleLibrary.DroneRadius) : default);
+                var people=game.People;
+                int total=people.Count;
+                for (int i=0;i<total;i++)
+                {
+                    var p=people[i];
+                    if (p.Team.Side!=viewer) continue;
+                    Add(p.Team.Isolated || !p.Mobile || p.Ducked || p.Inside && !p.WatchingPost ? default : new Eye(p,game.Ticks));
+                }
+            }
+
+            void Add(in Eye eye)
             {
                 // Keep a stable slot even when a lookout ducks or falls.
-                if (!aerial && i>=game.Drones.Count && game.People[i-game.Drones.Count].Team.Side!=viewer) continue;
-                var eye=Observer(game,i);
                 if (n==observers.Length) Array.Resize(ref observers,2*n);
                 ref var slot=ref observers[n];
                 bool moved=n>=count || !eye.Same(slot.Eye);
@@ -271,27 +288,49 @@ namespace Siltline
                 if (active<0)
                 {
                     if (pending==0) break;
+                    int row=cursor/columns, x=cursor%columns;
+                    ulong remaining=dirty[row]>>x;
+                    if ((remaining&1)==0)
+                    {
+                        // Charge skipped tiles exactly as before so scan slices end at the same cell.
+                        int skip=remaining==0 ? Math.Min(columns-x,visits-reserve) : 1;
+                        visits-=skip;
+                        cursor+=skip;
+                        if (cursor==coverage.Length) cursor=0;
+                        continue;
+                    }
                     active=cursor;
                     if (++cursor==coverage.Length) cursor=0;
                     --visits;
-                    int row=active/columns;
-                    ulong flag=1UL<<(active%columns);
-                    if ((dirty[row]&flag)==0) { active=-1; continue; }
-                    dirty[row]&=~flag;
+                    dirty[row]&=~(1UL<<x);
                     --pending;
                     source=cell=0;
                 }
                 int left=active%columns*Span, bottom=active/columns*Span;
                 int n=0;
                 visits-=cached;
+                bool outside=count==cached && source==0;
                 for (int i=0;i<cached;i++)
                 {
                     ref readonly var eye=ref observers[i].Eye;
-                    if (eye.Radius>0 && eye.At.x+eye.Radius>=left && eye.At.x-eye.Radius<left+Span &&
-                        eye.At.y+eye.Radius>=bottom && eye.At.y-eye.Radius<bottom+Span) nearby[n++]=i;
+                    if (eye.Radius<=0 || eye.At.x+eye.Radius<left || eye.At.x-eye.Radius>=left+Span ||
+                        eye.At.y+eye.Radius<bottom || eye.At.y-eye.Radius>=bottom+Span) continue;
+                    nearby[n++]=i;
+                    if (!outside) continue;
+                    // A circle's bounding box can cover entire tiles beyond the last visible sample.
+                    var nearest=new Vector2(Mathf.Clamp(eye.At.x,left+Cell/2,left+Span-Cell/2),
+                        Mathf.Clamp(eye.At.y,bottom+Cell/2,bottom+Span-Cell/2));
+                    outside=!Look.InReach((nearest-eye.At).sqrMagnitude,eye.Radius);
                 }
                 int limit=n+count-cached;
                 ulong mask=coverage[active];
+                int misses=(Tile*Tile-cell)*(1+n);
+                if (outside && visits>=misses)
+                {
+                    visits-=misses;
+                    mask&=(1UL<<cell)-1;
+                    cell=Tile*Tile;
+                }
                 while (cell<Tile*Tile && traces>0 && visits>0)
                 {
                     --visits;
@@ -394,6 +433,7 @@ namespace Siltline
                 changed=false;
                 blend=1;
                 Array.Clear(observers,0,observers.Length);
+                Array.Clear(witnesses,0,witnesses.Length);
                 Array.Clear(dirty,0,dirty.Length);
                 Array.Clear(coverage,0,coverage.Length);
                 Array.Clear(light,0,light.Length);

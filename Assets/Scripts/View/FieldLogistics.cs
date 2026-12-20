@@ -187,11 +187,7 @@ namespace Siltline
             var pose=new Motion(at,facing,idle ? 0 : edge ? arrival.Speed : run.Speed,
                 state,edge ? arrival.Loaded : run.Loaded && run.Cargo>0,edge ? -1 : run.DamageTick,idle,
                 edge ? 0 : run.Rack,edge ? 1 : run.Payload);
-            if (!edge || arrival.Visible)
-            {
-                FreightWear(truck,pose,edge ? owner : null);
-                ObserveSnow(truck,pose,false,dt);
-            }
+            if (!edge || arrival.Visible) FreightWear(truck,pose,edge ? owner : null);
 
             // Keep sampling the stop outside the lens, but never the skeleton.
             // The lift has its own bounds: it stays at the bay as the truck leaves.

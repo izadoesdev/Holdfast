@@ -39,7 +39,8 @@ namespace Siltline
         const int Bank=64;
         readonly List<ulong[]> tiles=new();
         int columns, rows, indexed, raySteps, listener;
-        readonly List<Portal> portals=new(), nearby=new();
+        readonly Dictionary<Vector2Int,List<Portal>> portals=new();
+        readonly List<Portal> nearby=new();
         readonly List<(Vector2 at,Vector2 normal,float half,float low,float high)> partitions=new();
         Wall[] walls=new Wall[64];
         const int Sectors=128;
@@ -54,7 +55,8 @@ namespace Siltline
             weather=default;
             house=null;
             partitions.Clear();
-            portals.Clear();
+            // A LAN viewer change can immediately repeat the survey. Keep only the empty lists.
+            foreach (var cell in portals) cell.Value.Clear();
             nearby.Clear();
             indexed=count=cuts=raySteps=0;
             Silent=true;
@@ -77,6 +79,8 @@ namespace Siltline
             Index();
         }
 
+        static Vector2Int ListenerCell(Vector2 at) => Vector2Int.FloorToInt(at/Reach);
+
         void Index()
         {
             while (indexed<map.Structures.Count)
@@ -84,8 +88,18 @@ namespace Siltline
                 var b=map.Structures[indexed++];
                 if (b.BuiltBy!=0 && b.BuiltBy!=listener || !b.FixedDeck) continue;
                 var p=new Portal { Building=b,OpenPit=b.Model=="MGNest" };
-                portals.Add(p);
                 if (!p.OpenPit) Survey(p);
+                // Append in map order to every listener cell within reach.
+                // Crossing a cell edge must never reorder overlapping walls.
+                var cell=ListenerCell(b.Center);
+                for (int z=cell.y-1;z<=cell.y+1;z++)
+                for (int x=cell.x-1;x<=cell.x+1;x++)
+                {
+                    var key=new Vector2Int(x,z);
+                    if (!portals.TryGetValue(key,out var bucket)) portals.Add(key,bucket=new());
+                    Debug.Assert(bucket.Count==0 || bucket[^1]!=p);
+                    bucket.Add(p);
+                }
             }
         }
 
@@ -193,9 +207,11 @@ namespace Siltline
             // Only public shells and completed friendly works contribute. Never
             // use inspection cutaways, occupants or door reservations.
             if (indexed!=field.Structures.Count) Index();
-            int active=0;
-            foreach (var p in portals)
+            portals.TryGetValue(ListenerCell(focus),out var local);
+            int active=0, candidates=local?.Count ?? 0;
+            for (int n=0;n<candidates;n++)
             {
+                var p=local[n];
                 var b=p.Building;
                 if (b.Collapsed) continue;
                 float distance=(b.Center-focus).sqrMagnitude;

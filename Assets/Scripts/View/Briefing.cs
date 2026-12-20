@@ -489,7 +489,7 @@ namespace Siltline
                 "It chooses the download with the fewest bytes left.",
                 "Choose Install and restart when you're ready."),
             ("Transport",Insignia(Role.IFV),Picture(Role.IFV),"Move squads by vehicle",
-                "Select infantry and right-click a parked vehicle.",
+                "Right-click a friendly vehicle to stop it and board.",
                 "Wait for the squad to board, then drive to cover.",
                 "Choose Unload or press Shift+U to get everyone out.")
         };
