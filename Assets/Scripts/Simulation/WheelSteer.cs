@@ -365,9 +365,25 @@ namespace Siltline
         // centre lies one radius off the straight line out of the bay.
         internal bool PullUp(Routes nav,RoadUser driver,Vector2 at,Vector2 facing,float speed,Vector2 approach,Vector2 goal,float brake)
         {
-            if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed>5.5f) return false;
             float approach2=(approach-at).sqrMagnitude;
             if (approach2>25) return false;
+            #if UNITY_EDITOR
+            var entryFacing=facing;
+            var entrySpeed=speed;
+            var entryRack=Rack;
+            #endif
+            bool Refused([System.Runtime.CompilerServices.CallerLineNumber]int line=0)
+            {
+                #if UNITY_EDITOR
+                string nearby="";
+                foreach (var body in nav.Traffic)
+                    if (body!=driver && (body.At-at).sqrMagnitude<14*14)
+                        nearby+=$" {body.At} moving={body.Moving} side={body.Side} facing={body.Facing} half={body.Half}";
+                Debug.Log($"DOCK veto {line} at={at} heading={entryFacing} speed={entrySpeed:F3} rack={entryRack:F3} approach={approach} goal={goal} side={driver.Side} nearby={nearby}");
+                #endif
+                return false;
+            }
+            if (Reversing || driver.YieldingTo!=null || driver.Pace<1 || speed>5.5f) return Refused();
             var axis=(approach-goal).normalized;
             // A truck stopped inside the receiving lane can line up here. Driving
             // out to the approach first would require a second three-point turn.
@@ -379,7 +395,7 @@ namespace Siltline
             float alignment=Vector2.Dot(facing,axis);
             bool facingOut=alignment>.15f;
             if (facingOut ? alignment<.65f || approach2>2 :
-                (goal-at).sqrMagnitude<SupplyRun.ApproachDistance*SupplyRun.ApproachDistance) return false;
+                (goal-at).sqrMagnitude<SupplyRun.ApproachDistance*SupplyRun.ApproachDistance) return Refused();
             // A truck continuing past us to the far face also leaves room to
             // turn away. Check its current leg as well as its eventual bay.
             var across=Vector2.Perpendicular(axis);
@@ -388,7 +404,7 @@ namespace Siltline
             {
                 var delta=other.At-at;
                 if (other==driver || delta.sqrMagnitude>=14*14) continue;
-                if (facingOut || other.Side!=driver.Side) return false;
+                if (facingOut || other.Side!=driver.Side) return Refused();
                 if (!other.Moving)
                 {
                     // A queue already passed need not force a three-point turn.
@@ -397,20 +413,20 @@ namespace Siltline
                     // beyond the nearer edge of those two parallel lanes.
                     float sign=Mathf.Sign(Vector2.SignedAngle(facing,axis));
                     if (alignment>=0 || Vector2.Dot(delta,axis)<=0 || away*sign<0 ||
-                        Rack*sign < -RackRate*Skirmish.Step) return false;
+                        Rack*sign < -RackRate*Skirmish.Step) return Refused();
                     var outside=across*sign;
                     float reach=other.Half.x*Mathf.Abs(Vector2.Dot(other.Facing,outside))+
                         other.Half.y*Mathf.Abs(Vector2.Dot(other.Facing,axis));
                     float clearance=Mathf.Min(Vector2.Dot(delta,outside),Vector2.Dot(other.At-goal,outside));
-                    if (clearance<=reach+driver.Half.magnitude+.5f) return false;
+                    if (clearance<=reach+driver.Half.magnitude+.5f) return Refused();
                     away=sign;
                     continue;
                 }
                 if (Vector2.Dot(other.TravelAxis,axis)>-.5f ||
-                    other.DeliveryBay is not Vector2 adjacent || Vector2.Dot(adjacent-goal,axis)>1) return false;
+                    other.DeliveryBay is not Vector2 adjacent || Vector2.Dot(adjacent-goal,axis)>1) return Refused();
                 float lateral=Vector2.Dot(adjacent-goal,across);
                 if (Mathf.Abs(lateral)<6 || away*lateral<0 || lateral*Vector2.Dot(other.At-at,across)<=0 ||
-                    lateral*Vector2.Dot(other.Target-goal,across)<=0) return false;
+                    lateral*Vector2.Dot(other.Target-goal,across)<=0) return Refused();
                 away=lateral;
             }
             float side=Mathf.Sign(away!=0 ? away : Vector2.SignedAngle(facing,facingOut ? at-goal : axis));
@@ -435,10 +451,10 @@ namespace Siltline
             if (facingOut)
             {
                 float correction=Tangent(first-goal,Vector2.Perpendicular(facing)*side,radius);
-                if (correction<.15f || correction>1.2f) return false;
+                if (correction<.15f || correction>1.2f) return Refused();
                 float lengthOut=correction*Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear);
                 var stop=Arc(axles,start,facing,lengthOut,side/radius,out _,out _);
-                if (!nav.Cruise(at,stop,Travel.Wheel,true) || !nav.Cruise(stop,goal,Travel.Wheel,true)) return false;
+                if (!nav.Cruise(at,stop,Travel.Wheel,true) || !nav.Cruise(stop,goal,Travel.Wheel,true)) return Refused();
                 legEnd=goal;
                 hand=side;
                 docking=Dock.Straighten;
@@ -448,14 +464,14 @@ namespace Siltline
             var offset=first-goal+normal*radius;
             float cross=Vector2.Dot(offset,normal);
             float square=4*radius*radius-cross*cross;
-            if (square<=0) return false;
+            if (square<=0) return Refused();
             float run=Vector2.Dot(offset,axis)-Mathf.Sqrt(square);
-            if (run<1.5f || run>9) return false;
+            if (run<1.5f || run>9) return Refused();
             var second=goal+axis*run-normal*radius;
             var tangent=Vector2.Perpendicular(second-first)*(side/(2*radius));
             float pull=side*Vector2.SignedAngle(facing,tangent);
             float back=side*Vector2.SignedAngle(tangent,axis);
-            if (pull<25 || back<10 || pull>135 || back>120) return false;
+            if (pull<25 || back<10 || pull>135 || back>120) return Refused();
             var shift=(first+second)*.5f+tangent*axles.Rear;
             var straight=goal+axis*(run+axles.Rear);
             var mid=(facing+tangent).normalized;
@@ -464,11 +480,14 @@ namespace Siltline
             var inMid=second+Vector2.Perpendicular(mid)*(side*radius)+mid*axles.Rear;
             if (!nav.Cruise(at,outMid,Travel.Wheel,true) || !nav.Cruise(outMid,shift,Travel.Wheel,true) ||
                 !nav.Cruise(shift,inMid,Travel.Wheel,true) || !nav.Cruise(inMid,straight,Travel.Wheel,true) ||
-                !nav.Cruise(straight,goal,Travel.Wheel,true)) return false;
+                !nav.Cruise(straight,goal,Travel.Wheel,true)) return Refused();
 
             legEnd=goal;
             hand=side;
             float length=Mathf.Sqrt(radius*radius+axles.Rear*axles.Rear)*Mathf.Deg2Rad;
+            #if UNITY_EDITOR
+            Debug.Log($"DOCK rolling at={at} approach={approach} goal={goal} run={run:F3} pull={pull:F2}, back={back:F2}");
+            #endif
             docking=Dock.Across;
             outer=back*length;
             Shift(false,pull*length+lead);
@@ -486,6 +505,9 @@ namespace Siltline
             yaw=0;
             if (docking==Dock.None)
             {
+                #if UNITY_EDITOR
+                Debug.Log($"DOCK stopped at={at} heading={facing} speed={speed:F3} goal={goal}");
+                #endif
                 legEnd=goal;
                 bool wasReversing=Reversing;
                 var rear=at-facing*axles.Rear;
