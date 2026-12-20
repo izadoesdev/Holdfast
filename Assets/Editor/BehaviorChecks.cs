@@ -1363,7 +1363,7 @@ namespace Siltline.Editor
                         rifle|=shot.Weapon==Weapon.Rifle;
                     }
             }
-            Check(gun && rifle && squad.People[0].Ammo==squad.Stats.Member(0).PersonalStores,"AT escorts did not cover the launcher");
+            Check(gun && rifle && squad.People[0].Ammo==squad.Stats.Member(0).PersonalStores,$"AT escorts did not cover the launcher, MG {gun}, rifle {rifle}, ammo {squad.People[0].Ammo}");
         }
 
         static ShotPath SameShot(Battlefield map,Vector3 from,Vector3 to,bool rocket=false)

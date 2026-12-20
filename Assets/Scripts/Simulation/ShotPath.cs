@@ -392,8 +392,10 @@ namespace Siltline
                 // without denying a standing rifle a clean shot over it.
                 if (margin>0)
                 {
-                    Part(p,travel,p.Facing,new(-.34f-margin,.02f,-.31f-margin),
-                        new(Skirmish.ProneFront+margin,.55f,.31f+margin));
+                    // Nearby sleeves can shift a handspan between release and impact.
+                    float room=Mathf.Clamp(margin,.16f,.24f);
+                    Part(p,travel,p.Facing,new(-.34f-room,.02f,-.31f-room),
+                        new(Skirmish.ProneFront+room,.55f,.31f+room));
                     if (Contact!=null) return;
                 }
                 Part(p,travel,p.Facing,new(-.34f,.08f,-.21f),new(.25f,.41f,.21f));
