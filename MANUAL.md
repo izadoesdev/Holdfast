@@ -84,11 +84,14 @@ medical patch and Survey crews carry a controller.
 
 ## Your first battle
 
-The upper-right strip shows the unit roster, build tools, recruiting, support,
-map and radio from left to right. Hover over an icon for its name and shortcut.
-The quick roster below the clock uses up to two rows. Click **+** and the
-remaining count to reach every unit. On small screens, open **F1**, go to
-Controls, then click a topic or use the up and down arrows.
+The quick roster below the speed controls uses up to two rows. Click the
+extra count, such as **+21**, to open the full roster. If the roster is
+empty, **Open Infantry** takes you straight to recruitment.
+
+Check supplies, people, unit slots and the next delivery at the top right.
+The map and radio are beside those counters. Build and recruit from the
+row below. For shortcuts, press **F1** and choose **Controls**. On small
+screens, click a topic or use the up and down arrows.
 
 **Learn to play** starts Town Control on Easy. You have two six-person squads,
 a loaded supply truck and an excavator. The Rebels call their squads **Volunteers**.
@@ -981,7 +984,7 @@ See [what the rival knows](#reports-and-decisions).
 
 ### Fire orders
 
-To cover a crossing, select Infantry or Gunners and use **K → Suppress area**.
+To cover a crossing, select Infantry or Gunners and click **Suppress area** on the squad card.
 Click ground the squad can see. They fire bursts for up to eight seconds,
 using their own ammunition. **Hold fire** stops the bursts. Troops check
 their line of fire before shooting, but someone crossing after a shot
@@ -1324,7 +1327,7 @@ building is standing. Crews must actually reach it and work to cool it.
 ### Contested entrances
 
 Right-click an ordinary building with infantry selected to send them inside.
-Left-click for **Send inside**, **Fortify**, **Repair and fortify** or **Adapt**.
+Left-click for **Hold building**, **Fortify**, **Repair and fortify** or **Adapt**.
 An empty gun needs an explicit team request.
 The first person through the door claims the building. If the other side
 arrives, one occupant walks back through the rooms to meet them. An amber
@@ -1628,7 +1631,7 @@ cards. **Num** means the numeric keypad.
 | Alt+Right-click | Mortars or artillery selected | Fire at a point, building or town. |
 | Alt+Shift+Right-click | Foot mortar or Badger M81 | Lay a smoke screen. |
 | Alt+Right-click | Infantry without mortars or artillery | Use the outer streets on a town name, or fortify a house. |
-| Click | Building | Inspect, send inside, repair, fortify or adapt. |
+| Click | Building | Check reported capacity, hold the building, repair, fortify or adapt. |
 | V | House | Switch floors in a two-storey building under the pointer or occupied by the selection. |
 | G | Field | Set a rally point with a click, or clear the current point. |
 | Z | Build | Open Base, advance to Defence, then close. |
