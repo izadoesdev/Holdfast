@@ -1365,6 +1365,7 @@ namespace Siltline
             }),
             ("Give orders",new[] {
                 ("Right-click","Move, board, enter cover or target"),
+                ("K","Field orders for one unit"),
                 ("Shift+U","Stop and unload passengers"),
                 ("Right-drag","Set arrival direction"),
                 ("P then Click","Force target on a visible enemy"),
