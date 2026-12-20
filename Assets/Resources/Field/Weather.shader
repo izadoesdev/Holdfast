@@ -80,6 +80,16 @@ Shader "Siltline/Wind"
                 return half4(.034h,.03h,.026h,opacity);
             }
 
+            // The field scrolls up in parcel space. Broaden the rising head
+            // and turn its outer folds back down without a second noise tap.
+            float3 Billow(float3 p)
+            {
+                float radius2=dot(p.xz,p.xz);
+                p.xz*=1-.31*p.y;
+                p.y+=.32*radius2;
+                return p;
+            }
+
             // Orthographic rays are parallel. Intersect the unit sphere in
             // view space, then sample in world axes so orbiting the camera
             // reveals the other side of the same eddies.
@@ -91,7 +101,11 @@ Shader "Siltline/Wind"
                 float reach=sqrt(chord);
                 bool impact=i.uv.w<0;
                 float3 phase=float3(.081,-.27,.12)*(impact ? -1-i.uv.w : i.uv.w);
-                float3 frequency=impact ? float3(.58,.4,.58) : float3(.52,.52,.52);
+                float3 frequency=impact ? float3(.52,.44,.52) : float3(.46,.42,.46);
+                half daylight=saturate((_MainLightColor.r-.46h)*.55h);
+                half3 sky=SkyFill();
+                half3 sunlight=lerp(sky,_MainLightColor.rgb/max(.95h,_MainLightColor.r),daylight);
+                half3 ambient=sky*half3(.88h,.97h,1.1h);
                 half4 shell=0;
                 UNITY_BRANCH if (i.detail<1)
                 {
@@ -99,51 +113,54 @@ Shader "Siltline/Wind"
                     // never fetches scene depth, even when the puff fills the view.
                     float3 dome=mul((float3x3)UNITY_MATRIX_I_V,float3(q,reach));
                     half4 field=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,
-                        dome*frequency*.72+phase,0);
-                    half sun=saturate(.5h+.5h*dot(dome+(field.gba-.5h)*2.6h,_MainLightPosition.xyz));
-                    half beam=lerp(.56h,1.46h,sun)*saturate(_MainLightColor.r*.43h);
-                    half density=saturate(chord+(field.r-.5h)*(impact ? .95h : .56h));
-                    half opacity=smoothstep(0,.75h,density)*saturate(chord*4)*i.tint.a;
-                    shell=half4(i.tint.rgb*(SkyFill()*(.55h+.59h*beam)+i.flash*2),opacity);
+                        Billow(dome)*frequency*.76+phase,0);
+                    half sun=saturate(.46h+.5h*dot(dome+(field.gba-.5h)*3.9h,_MainLightPosition.xyz));
+                    half beam=sun*sun*daylight;
+                    half density=chord+(field.r-.5h)*(impact ? 1.64h : 1.14h);
+                    if (!impact) density=max(density,2*chord-1);
+                    half opacity=smoothstep(.08h,.73h,density)*saturate(chord*5)*i.tint.a;
+                    half3 scatter=ambient*(.64h-.34h*daylight)+sunlight*(beam*1.53h);
+                    shell=half4(i.tint.rgb*(scatter+i.flash*2),opacity);
                     if (i.detail<=0) return shell;
                 }
                 float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
                 float end=min(reach,(scene-i.eye)/i.uv.z);
                 if (end<=-reach) return 0;
                 float stepLength=(reach+end)/_VolumeSteps;
-                float z=reach-(.5+.35*(InterleavedGradientNoise(i.clip.xy,0)-.5))*stepLength;
+                float z=reach-(.5+.10*(InterleavedGradientNoise(i.clip.xy,0)-.5))*stepLength;
                 float3 p=mul((float3x3)UNITY_MATRIX_I_V,float3(q,z));
                 float3 advance=mul((float3x3)UNITY_MATRIX_I_V,float3(0,0,-1))*stepLength;
                 // Stronger turbulence opens gaps through the core. A steeper
                 // radial falloff keeps the surviving folds inside the soft rim.
-                float radial=impact ? 2.05 : 1.36;
-                float breakup=impact ? 5.4 : 1.82;
-                float threshold=impact ? .64 : .22;
+                float radial=impact ? 2.23 : 1.67;
+                float breakup=impact ? 5.6 : 3.68;
+                float threshold=impact ? .66 : .39;
                 // The view rotation preserves radius. The projection onto
                 // the sun advances by a constant amount along this ray.
                 float sun=dot(p,_MainLightPosition.xyz);
                 float sunStep=dot(advance,_MainLightPosition.xyz);
-                float extinction=(impact ? -2.85 : -2.2)*stepLength*i.tint.a;
-                // Direct sun picks out folds in dense smoke. Soot scatters
-                // little light, while pale haze is dominated by sky fill.
-                float albedo=max(i.tint.r,max(i.tint.g,i.tint.b));
-                float relief=smoothstep(.32,.67,i.tint.a)*(impact ? 1 : saturate(min(8*albedo,2-4*albedo)))
-                    *saturate((_MainLightColor.r-1)*.75);
-                float3 slopeLight=_MainLightPosition.xyz*frequency*(4.6*relief);
+                float extinction=(impact ? -3.25 : -2.72)*stepLength*i.tint.a;
+                // Keep directional relief on pale screening smoke and the
+                // thinner outer curls. Only the last wisps lose definition.
+                float relief=daylight*lerp(.32,1,smoothstep(.06,.42,i.tint.a));
+                float3 slopeLight=_MainLightPosition.xyz*frequency*(6.3*relief);
                 float through=1,light=0,lightDepth=0;
                 [loop] for (int j=0;j<(int)_VolumeSteps;j++)
                 {
-                    float4 field=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,p*frequency+phase,0);
+                    float4 field=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,Billow(p)*frequency+phase,0);
                     float core=max(0,chord-z*z);
                     float eddy=field.r-.52;
-                    float density=saturate(core*radial+eddy*breakup-threshold)*saturate(core*6);
+                    // A screening bank always retains its dense middle. Only
+                    // an impact plume can tear all the way through its core.
+                    float floorDensity=impact ? 0 : 2*core-1;
+                    float density=saturate(max(floorDensity,core*radial+eddy*breakup-threshold))*saturate(core*6);
                     UNITY_BRANCH if (density>0)
                     {
                         float path=sqrt(core+sun*sun)-sun;
                         // The two faces of a fold can have equal density but
                         // very different exposure to the sun.
                         float slope=dot(field.gba*2-1,slopeLight);
-                        path=max(0,path*(1+.9*relief)-eddy*(2.1*relief)-slope);
+                        path=max(0,path*(1+1.06*relief)-eddy*(2.5*relief)-slope);
                         float remaining=through*exp2(extinction*density);
                         float direct=(through-remaining)*exp2(-path*(.76+density));
                         light+=direct;
@@ -166,13 +183,13 @@ Shader "Siltline/Wind"
                     half shadow=SampleMainLightRealtimeShadow(coord,true);
                     light*=lerp(shadow,1,GetMainLightShadowFade(world));
                 }
-                float fill=lerp(.48,.13,relief);
-                float beam=lerp(1.02,3.05,relief)*light/max(.0001,alpha);
+                float fill=lerp(.48,.27-.11*alpha,relief);
+                float beam=lerp(.91,2.6,relief)*light/max(.0001,alpha);
                 // Backlit crowns scatter warm light along the thin outer folds.
                 half forward=Pow4(saturate(.5+.5*dot(GetViewForwardDir(),_MainLightPosition.xyz)));
-                half3 rim=half3(.38,.29,.19)*relief*beam*(1-alpha)*(.42+1.7*forward);
+                half3 rim=sunlight*relief*beam*(1-alpha)*(.044+.35*forward);
                 half3 flash=FlashLight(world,half3(0,0,0));
-                half3 lit=i.tint.rgb*(SkyFill()*(fill+beam)+flash*3)+rim;
+                half3 lit=i.tint.rgb*(ambient*fill+sunlight*beam+flash*3)+rim;
                 float thick=alpha*i.detail;
                 return half4(lerp(shell.rgb,lit,thick/max(shell.a+thick,.00001)),shell.a+thick);
             }
@@ -185,6 +202,61 @@ Shader "Siltline/Wind"
                 return half3(.056,.042,.033)*SkyFill()*(1-heat)+half3(1,gb)*(8*heat*heat);
             }
 
+            // Sorted hot quads use the same soft intersections as a muzzle
+            // flash. Zero disables the depth read on the distant path.
+            half ContactFade(Varying i,half softness)
+            {
+                UNITY_BRANCH if (softness>.01h)
+                {
+                    float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
+                    return smoothstep(0,softness,scene-i.eye);
+                }
+                return 1;
+            }
+
+            // Phase -4..-5 is one turn of the repeat-wrapped field clock.
+            // Hot gas draws in at the base, then tears into narrowing tongues.
+            half4 Flame(Varying i)
+            {
+                float y=i.uv.y;
+                float phase=-4-i.uv.w;
+                float3 at=float3(.42*i.uv.x,.69*y-phase,.35*y+phase);
+                half3 curl=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,at,0).rgb-.5h;
+                half side=abs(2*i.uv.x-1);
+                half flame=.74h-.63h*y+curl.r*.61h-abs(2*i.uv.x-1+curl.b*(.68h+1.55h*y));
+                half edge=saturate((1-side)*9)*saturate((1-y)*6)*saturate(y*9);
+                half a=i.tint.a*edge*smoothstep(-.13h,.17h,flame);
+                if (a<=0) return 0;
+                half heat=saturate(i.tint.r-.24h*y+.44h*curl.r+.24h*curl.g-.25h*(1-saturate(2*flame)));
+                return half4(Blackbody(heat),a*ContactFade(i,i.tint.g));
+            }
+
+            // Phase -6..-7 is a blast lobe's age. Carry a coarse fold up
+            // through a finer skin. The cool outside edge stays opaque as
+            // the last incandescent pockets break apart inside it.
+            half4 Fireball(Varying i)
+            {
+                float2 q=2*i.uv.xy-1;
+                float r2=dot(q,q);
+                if (r2>=1) return 0;
+                float age=-6-i.uv.w;
+                float3 dome=mul((float3x3)UNITY_MATRIX_I_V,float3(q,sqrt(1-r2)));
+                float3 at=dome*(.34+.1*age)+float3(1.7,2.3,-1.2)*i.tint.g;
+                at.y-=.22*age;
+                half4 fold=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,at,0)-.5h;
+                float3 skin=at*2.83+fold.gba*.26;
+                skin.y+=.28*age;
+                half fleck=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,skin,0).r-.5h;
+                half depth=.78h-r2+.71h*fold.r+.34h*fleck-.09h*age;
+                half a=i.tint.a*smoothstep(-.04h,.12h,depth)*saturate((1-r2)*9);
+                if (a<=0) return 0;
+                half hot=saturate(i.tint.r*(1.1h+.98h*fold.r+.76h*fleck)-.23h*r2-.17h*age);
+                hot*=smoothstep(.05h,.36h,depth);
+                half sun=saturate(.5h+.5h*dot(dome+fold.gba*3,_MainLightPosition.xyz));
+                half soot=.28h+sun*sun*saturate(_MainLightColor.r*.43h)*1.78h;
+                return half4(Blackbody(hot)*lerp(soot,1,saturate(hot*3)),a*ContactFade(i,i.tint.b));
+            }
+
             half4 Frag(Varying i):SV_Target
             {
                 UNITY_BRANCH if (i.uv.z<0) return PlumeShade(i);
@@ -194,6 +266,8 @@ Shader "Siltline/Wind"
                     if (smoke.a==0) discard;
                     return smoke;
                 }
+                UNITY_BRANCH if (i.uv.w<=-5.5) return Fireball(i);
+                UNITY_BRANCH if (i.uv.w<=-3.5) return Flame(i);
                 half cloud=SAMPLE_TEXTURE2D(_MainTex,sampler_MainTex,i.uv.xy).r;
                 // Keep UVs affine across both triangles. Erode the spray in
                 // texture space so the lit edge follows individual clumps.
@@ -214,12 +288,7 @@ Shader "Siltline/Wind"
                 // depth test so the flash never bleeds through solid cover.
                 bool fire=i.uv.w<-1;
                 float softness=-i.uv.w-(fire ? 2 : 0);
-                UNITY_BRANCH if (softness>.01)
-                {
-                    float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
-                    cloud*=smoothstep(0,softness,scene-i.eye);
-                }
-                half alpha=i.tint.a*cloud;
+                half alpha=i.tint.a*cloud*ContactFade(i,softness);
                 if (alpha==0) discard;
                 UNITY_BRANCH if (fire)
                 {

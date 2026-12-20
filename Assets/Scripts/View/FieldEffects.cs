@@ -283,6 +283,8 @@ namespace Siltline
             SiteActivity(game,field,air);
             float pixel=2*air.Height/Mathf.Max(1,camera.pixelHeight);
             BeginSmoke(toward,air,pixel);
+            smokeRight=right;
+            smokeUp=up;
             for (int i=0; i<PuffCount; ++i)
             {
                 float spin=i*2.17f+time*.182f;
@@ -518,14 +520,15 @@ namespace Siltline
                 // The simulation carries the centre. Only the lighter curls
                 // shear away in the wind as they rise through the bank.
                 var shear=Wind*(.09f+.12f*gust);
-                var low=new Color(.28f,.29f,.29f,opacity);
-                var high=new Color(.64f,.63f,.59f,opacity*.78f);
-                Volume(center,radius*.87f,low,high,turn,age);
+                var low=new Color(.15f,.155f,.16f,opacity);
+                var high=new Color(.78f,.77f,.73f,opacity*.94f);
+                PlumeShade(center,radius,origin.y,.56f*opacity,age*.19f+seed,smokeRight);
+                Volume(center,radius*.92f,low,high,turn,age);
                 // The centre carries the full density. Overlapping folds at
                 // the boundary should leave gaps as they peel off downwind.
-                low.a*=.56f;
-                high.a*=.44f;
-                Volume(center+(shear+Vector3.up*.26f)*radius,radius*.56f,low,high,turn+1,age*.83f);
+                low.a*=.83f;
+                high.a*=.75f;
+                Volume(center+(shear+Vector3.up*.28f)*radius,radius*.68f,low,high,turn+1,age*.83f);
 
                 // Keep the same silhouette at every quality and zoom. The
                 // finer outer folds fade out when they become too small.
@@ -539,14 +542,16 @@ namespace Siltline
                     float angle=(seed+i/6f)*2*Mathf.PI+.22f*(n-.5f);
                     var radial=new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle));
                     var offset=radial*(.56f+.09f*sweep)+Vector3.up*(.14f*rise-.11f)+shear*(.5f+.5f*rise);
-                    float width=radius*(.4f+.15f*n);
+                    float width=radius*(.43f+.18f*n);
                     var p=center+offset*radius;
-                    Volume(p,width,low,high,turn+2+i,age);
+                    float day=Mathf.Clamp01(.5f-.5f*Vector3.Dot(radial,Landscape.LightRay));
+                    var crest=Color.Lerp(low,high,.52f+.45f*day);
+                    Volume(p,width,low,crest,turn+2+i,age);
                     if (detail<=0 || i%3>=rimPairs) continue;
-                    var rim=high;
-                    rim.a*=detail*(.46f+.21f*rise);
+                    var rim=crest;
+                    rim.a*=detail*(.72f+.21f*rise);
                     var curl=radial*(.39f+.29f*sweep)+Vector3.up*(.36f+.34f*rise)+shear;
-                    Volume(p+curl*width,width*.54f,rim,rim,turn+8+i,age*1.31f);
+                    Volume(p+curl*width,width*.56f,Color.Lerp(low,rim,.45f),rim,turn+8+i,age*1.31f);
                 }
             }
         }
@@ -927,6 +932,30 @@ namespace Siltline
                 if (v.x<-padding || v.x>1+padding || v.y<-padding || v.y>1+padding) continue;
                 var grit=c.wood ? new Color(.23f,.12f,.054f) : new Color(.33f,.27f,.21f);
                 var haze=c.wood ? new Color(.57f,.43f,.29f) : new Color(.69f,.62f,.52f);
+                // Air and cement dust escape at the foundations before the
+                // upper floors hit. Roll out from the failing bays in sequence.
+                if (!local && c.count>10 && seconds<linger)
+                {
+                    for (int j=0;j<c.front.Length;j++)
+                    {
+                        var edge=c.front[j];
+                        float t=seconds-edge.y;
+                        if (t<=0) continue;
+                        float n=Variation(c.origin.x+c.origin.z,j);
+                        var outward=(edge-c.origin).Ground().normalized.World(0);
+                        float push=1-Mathf.Exp(-1.53f*t);
+                        float width=c.radius*(.24f+.31f*push+.16f*n);
+                        var at=edge.Ground().World(c.origin.y)+outward*(c.radius*push*(.49f+.46f*n))+
+                            Vector3.up*(width*(.26f+.48f*push)+t*.34f)+Wind*(.19f*t*push);
+                        float alpha=Mathf.Min(1,t*4)*(1-Mathf.SmoothStep(0,1,t/linger));
+                        var foot=grit;
+                        var top=haze;
+                        foot.a=alpha;
+                        top.a=.81f*alpha;
+                        Volume(at,width,foot,top,j+5,t,impact:true);
+                        PlumeShade(at,width,c.origin.y,.46f*alpha,n+t*.22f,smokeRight);
+                    }
+                }
                 for (int j=0;j<c.count;j++)
                 {
                     var source=c.front[local ? 0 : j%c.front.Length];
@@ -954,10 +983,10 @@ namespace Siltline
                     if (age<1.85f && (!local || j==0))
                     {
                         float t=age/1.85f;
-                        var point=source+dir*(.57f*t)+Wind*(t*t)-Vector3.up*(1.8f*t*t);
+                        var point=source+dir*(.15f+1.19f*t)+Wind*(t*t)-Vector3.up*(2.75f*t*t);
                         var smoke=haze;
-                        smoke.a=.48f*(1-t)*(1-t);
-                        Volume(point,c.radius*(local ? .37f : .08f)*(1+2*t),smoke,smoke*.6f,j,age,impact:true);
+                        smoke.a=.74f*(1-t)*(1-t);
+                        Volume(point,c.radius*(local ? .46f : .17f)*(1+2*t),smoke*.72f,smoke,j,age,impact:true);
                     }
                     float since=age-path.Hit;
                     if (since>=0 && since<linger && !path.Wet)
@@ -1274,7 +1303,7 @@ namespace Siltline
         readonly int[] smokeOffsets=new int[256];
         int smokeCount, volumeSteps=-1;
         AirView smokeView;
-        Vector3 smokeForward;
+        Vector3 smokeForward, smokeRight, smokeUp;
         float minRadius, smokeFade, smokeBudget, smokeArea;
         static readonly int Steps=Shader.PropertyToID("_VolumeSteps");
         internal static int SmokeSteps(int particles) => particles>=8 ? particles/2 : 0;
@@ -1338,6 +1367,17 @@ namespace Siltline
             // A negative phase on a flat puff is its soft intersection depth.
             float depth=FlashDepth(across,rise,minRadius);
             QueueBillow(new Billow { Center=at, Across=across, Rise=rise, Low=low, High=high ?? low, Phase=-depth });
+        }
+
+        // Like flames, these go through the smoke sorter. Each rolling pocket
+        // carries its own heat, turbulence seed and soft depth into Weather.
+        void Fireball(Vector3 center,float radius,float phase,float seed,float alpha,float heat)
+        {
+            if (alpha<HalfAlphaStep || radius<=0) return;
+            var across=smokeRight*radius;
+            var rise=smokeUp*radius;
+            var tint=new Color(heat,seed,FlashDepth(across,rise,minRadius),alpha);
+            QueueBillow(new Billow { Center=center, Across=across, Rise=rise, Low=tint, High=tint, Phase=-6-phase });
         }
 
         void Incandescent(Vector3 at,Vector3 across,Vector3 rise,float heat,float opacity)
@@ -2708,6 +2748,38 @@ namespace Siltline
             if (flash>0) BurstFlash(wave,foot,normal,right,Mathf.Max(pixel*3,wave.FlashRadius(rise)),flash);
             if (seconds==0) return;
 
+            // Vent along the same paths as the ejecta. The exposed fingers
+            // cool first, then the centre folds into the slower soot column.
+            float expansion=Mathf.Sqrt(size);
+            float duration=.28f+.45f*expansion;
+            if (seconds<duration && size>.35f)
+            {
+                float t=seconds/duration;
+                float open=1-Mathf.Exp(-11*t);
+                float alpha=1-Mathf.SmoothStep(0,1,(t-.45f)/.55f);
+                float heat=1-Mathf.SmoothStep(0,1,(t-.095f)/.78f);
+                float scale=Mathf.Lerp(size,expansion,.47f);
+                var center=foot+wave.Vent*(scale*open*.44f)+Vector3.up*(scale*(.64f*open+t*t));
+                Fireball(center,scale*(.45f+.94f*open),t,wave.Seed,alpha,heat);
+                int lobes=size<pixel*4 ? 3 : 4+Particles/4;
+                for (int i=0;i<lobes;i++)
+                {
+                    float seed=Variation(wave.Seed,i+34);
+                    float age=t-.12f*seed;
+                    if (age<=0) continue;
+                    var fan=wave.Fan(i);
+                    float push=1-Mathf.Exp(-9*age);
+                    var jet=fan*(scale*push*(1.27f+.48f*seed));
+                    jet.y+=scale*age*(.8f+.85f*seed);
+                    var at=center+jet+Wind*(age*age*.55f);
+                    float radius=scale*(.56f+.67f*seed)*push;
+                    float hot=Mathf.Clamp01(heat*(.75f+.36f*seed));
+                    Fireball(at,radius,t,seed,alpha*push,hot);
+                    if (radius>pixel*8 && hot>.08f)
+                        FlashPuff(at,smokeRight*(radius*2),smokeUp*(radius*2),new Color(3.9f,.73f,.12f,hot*.17f*alpha));
+                }
+            }
+
             float curl=Mathf.SmoothStep(0,1,(seconds-.055f)/.38f);
             int count=3+Particles/3;
             bool splitJets=Particles>=8 && size>pixel*6;
@@ -2724,6 +2796,7 @@ namespace Siltline
             root.a=spray.root;
             var shear=Wind*(seconds*rise);
             float thickness=Mathf.SmoothStep(0,1,(seconds-.018f)/.15f);
+            float light=Mathf.Clamp01(1-seconds/(.47f+.24f*expansion));
             int turnOffset=(int)(wave.Seed*PuffCount);
             // A slower, sooty stem joins the fans, then lifts clear before
             // the last high curls. The ground mark shows through underneath.
@@ -2752,8 +2825,10 @@ namespace Siltline
                 float r=Mathf.Max(pixel*1.8f,size*(.16f+rise*(.26f+.49f*n)+curl*(.28f+.66f*n*n)+seconds*.1f*opacity));
                 var shade=shadow;
                 var top=Color.Lerp(dust,haze,.26f*n);
+                // Backlight the inner folds while the contents are hot.
+                shade=Color.Lerp(shade,new Color(.93f,.196f,.031f),light*light*(.41f+.52f*n));
                 top=Color.Lerp(dark,top,.14f+.86f*curl);
-                shade.a=thickness*opacity;
+                shade.a=thickness*opacity*(1-.44f*light);
                 top.a=shade.a*(.94f-.17f*rise);
                 if (spray.tip>HalfAlphaStep)
                 {

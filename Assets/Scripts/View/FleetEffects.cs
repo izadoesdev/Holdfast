@@ -392,6 +392,50 @@ namespace Siltline
         static float Variation(float seed,int index) =>
             Mathf.Repeat(seed*7.83f+index*(.618034f+index*.0371f),1);
 
+        // The wind shader rolls a sheet of flame from its anchored foot to
+        // the tip. Sort it with the soot so a hot vent can shine through gaps.
+        void Flame(Vector3 foot,Vector3 tip,Vector3 halfWidth,float heat,float alpha,float clock)
+        {
+            if (alpha<=0) return;
+            var rise=(tip-foot)*.5f;
+            float softness=Mathf.Min(.22f,FlashDepth(halfWidth,halfWidth,minRadius));
+            var tint=new Color(heat,softness,0,alpha);
+            QueueBillow(new Billow { Center=foot+rise, Across=halfWidth, Rise=rise, Low=tint, High=tint,
+                Phase=-4-Mathf.Repeat(clock,1) });
+        }
+
+        // Hot fragments peel off the outside of the plume. A new path per
+        // emission keeps long fires from repeating a single shower of sparks.
+        void Cinders(Vector3 root,Vector3 along,Vector3 across,Vector3 draft,Vector3 right,Vector3 up,
+            float age,float seed,float heat,float scale,int count,float pixel)
+        {
+            float visible=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.045f,.09f,pixel));
+            if (visible<=0) return;
+            for (int j=0;j<count;j++)
+            {
+                float elapsed=age*(.57f+.65f*Variation(seed,j+17));
+                float clock=elapsed+seed+j*.618f;
+                int id=Mathf.FloorToInt(clock);
+                float t=clock-id;
+                if (t>elapsed) continue;
+                float n=Variation(seed,(id+13*j)&63);
+                float angle=j*2.4f+6.28f*n+t*4.3f;
+                float spin=Mathf.Sin(angle),turn=Mathf.Cos(angle);
+                var curl=across*spin+along*(.45f*turn);
+                var lift=Vector3.up*(3.6f+3.1f*n)+along*(1.28f-t);
+                var head=root+scale*(lift*t+draft*(2*t*t)+curl*(.44f+.96f*t));
+                var tangent=lift-along*t+draft*(4*t)+curl*.96f+
+                    (across*turn-along*(.45f*spin))*(4.3f*(.44f+.96f*t));
+                float alpha=visible*heat*Mathf.Clamp01(t*10)*(1-t*t);
+                float size=Mathf.Max(pixel*.74f,scale*(.01f+.013f*n));
+                var glow=new Color(5.3f-2.4f*t,1.82f-1.62f*t,.13f,alpha);
+                Streak(head-tangent*(scale*(.014f+.023f*n)),head,smokeForward,size,Color.clear,glow);
+                if (n<.42f) continue;
+                glow.a*=.48f;
+                FlashPuff(head,right*(size*4),up*(size*4),glow);
+            }
+        }
+
         // Same weather texture and UV order as Puff. Two independent edges
         // let a hot foot narrow to a cooler, wind-sheared tip.
         void Vapour(Vector3 foot,Vector3 baseEdge,Vector3 tip,Vector3 tipEdge,Color low,Color high,
@@ -476,8 +520,8 @@ namespace Siltline
             Plume(source,v,scale,wind,detail,soot,fuel);
             if (fire<=0) return;
             Burning.Add(source);
-            Burn(source,right,up,v,scale,wind,fire,detail,zoom<42);
-            if (age<.96f) Fireball(source,right,up,v,burst,wind,detail);
+            Burn(camera,source,right,up,v,scale,wind,fire,detail,zoom<42);
+            if (age<.96f) WreckFireball(source,v,burst,wind,detail);
             if (age<.45f) Rupture(source,right,up,age,v.Seed,burst*1.75f,zoom);
             if (age<FlashLife)
             {
@@ -497,7 +541,7 @@ namespace Siltline
 
         // A fast outward push stalls and rolls upward. The cooler cap lingers
         // above the bright underside as the sustained fire comes into view.
-        void Fireball(Vector3 source,Vector3 right,Vector3 up,in Wake v,float scale,float wind,int detail)
+        void WreckFireball(Vector3 source,in Wake v,float scale,float wind,int detail)
         {
             float t=v.Age/.96f;
             float push=1-(1-t)*(1-t)*(1-t)*(1-t);
@@ -513,7 +557,7 @@ namespace Siltline
                     Vector3.up*(push*(n-.43f)-Mathf.Cos(roll)*.59f));
                 float r=scale*(.37f+push*(1.14f+.68f*n));
                 float hot=1-Mathf.SmoothStep(0,1,(t-.13f-.19f*n)/.43f);
-                Incandescent(p,right*(r*.93f),up*r+radial*(r*.15f),.8f*hot,.85f*fade);
+                Fireball(p,r,t,n,.95f*fade,.94f*hot);
             }
         }
 
@@ -666,47 +710,40 @@ namespace Siltline
         internal static float WreckHeat(float age,float fuel) =>
             1-Mathf.SmoothStep(0,1,(age-1-fuel)/(1+7*fuel));
 
-        void Burn(Vector3 source,Vector3 right,Vector3 up,in Wake v,float scale,float wind,float fire,int detail,bool close)
+        void Burn(Camera camera,Vector3 source,Vector3 right,Vector3 up,in Wake v,float scale,float wind,float fire,int detail,bool close)
         {
             float age=v.Age, phase=age*11+v.Seed*31;
             float pulse=.86f+.1f*Mathf.Sin(phase)+.07f*Mathf.Sin(phase*2.33f);
             float radius=scale*fire;
-            var root=source+Vector3.up*(scale*.15f);
+            var opening=v.Rig.Breach;
+            var across=opening.right;
+            var along=opening.forward;
+            var root=source+opening.up*(scale*.15f);
+            var draft=Wind*wind;
+            if (age>=FlashLife) Illuminate(camera,root+Vector3.up*(.48f*radius),17*radius*radius*pulse);
             if (close)
             {
                 // Warm spill follows the sloping rim and the moving cab.
-                var opening=v.Rig.Breach;
-                Puff(source+opening.up*(scale*.12f),opening.right*(scale*1.63f),opening.forward*(scale*1.42f),
-                    new Color(2.71f,.46f,.035f,.39f*fire*pulse));
+                Puff(root,across*(scale*1.63f),along*(scale*1.42f),new Color(3.21f,.54f,.035f,.53f*fire*pulse));
+                Cinders(root,along,across,draft,right,up,age,v.Seed,fire,scale,detail,
+                    2*camera.orthographicSize/Mathf.Max(1,camera.pixelHeight));
             }
-            var toward=Vector3.Cross(right,up);
-            // Separate parcels of flame stretch, fold downwind and lose their
-            // yellow cores before they disappear into the smoke.
-            for (int i=0;i<detail*3/4;i++)
+            // The torn deck vents through its centre and both edges. Keep
+            // those feet on the pitching chassis as hot gas turns vertical.
+            int streams=2+detail/3;
+            for (int i=0;i<streams;i++)
             {
                 float n=Variation(v.Seed,i);
-                float t=Mathf.Repeat(age*(1.21f+1.12f*n)+v.Seed+i*.39f,1);
-                float fold=Mathf.Sin(phase*.74f+i*2.4f+t*5);
-                float width=radius*(.32f+.41f*n)*(1-.57f*t);
-                var drift=Wind*(wind*t*t)+new Vector3((i%3-1)*.37f+fold*.17f,
-                    t*t*(1.28f+n),(n-.5f)*.72f);
-                var foot=root+drift*radius;
-                var tip=foot+(up*(.85f+.94f*n)+Wind*(wind*(.26f+t*.6f))+right*(fold*.36f))*radius;
-                float alpha=fire*Mathf.Clamp01(t*8)*(1-t*t);
-                var hot=new Color(3.8f-1.6f*t,1.32f*(1-t)*(1-t)+.09f,.045f,alpha);
-                var cool=new Color(1.39f,.066f,.008f,alpha*.37f);
-                Vapour(foot-up*(width*.57f),right*width,tip,right*(width*(.18f+.33f*t)),hot,cool);
-                if (!close) continue;
-                float clock=age*(.52f+.63f*n);
-                float rise=Mathf.Repeat(clock+v.Seed+i*.69f,1);
-                if (rise>clock) continue;
-                var curl=new Vector3(Mathf.Sin(i*31+rise*5),0,Mathf.Cos(i*17+rise*4));
-                var lift=Wind*(wind*rise*3.2f)+Vector3.up*(2.5f+2.4f*n);
-                var spark=root+(lift*rise+curl*(.23f+.69f*rise))*scale;
-                var glow=new Color(3.3f-1.6f*rise,.76f-.55f*rise,.062f,fire*(1-rise*rise));
-                Streak(spark-(lift+curl)*(.034f*scale),spark,toward,scale*(.009f+.009f*n),Color.clear,glow);
+                float fold=Mathf.Sin(phase*(.41f+.37f*n)+i*2.4f);
+                float height=i==0 ? 3.9f : 1.85f+1.48f*n;
+                var edge=i==0 ? Vector3.zero : across*((i%2==0 ? 1 : -1)*(.24f+.48f*n))+along*((i%3-1)*.55f);
+                var foot=root+edge*radius;
+                var tip=foot+radius*(Vector3.up*(height+.51f*fold)+draft*(.32f+.31f*height)+
+                    across*(fold*.52f)+edge*.48f);
+                Flame(foot,tip,right*(radius*(i==0 ? 1.16f : .54f+.4f*n)),i==0 ? .98f : .78f+.13f*n,
+                    fire*(i==0 ? 1 : .84f),age*(.81f+n*.56f)+n);
             }
-            Puff(root,right*(radius*pulse),up*(radius*.63f),new Color(4.2f,1.65f,.24f,.94f*fire));
+            Incandescent(root+Vector3.up*(.29f*radius),right*(radius*pulse),up*(radius*.79f),.97f,.93f*fire);
         }
 
         void Plume(Vector3 source,in Wake v,float hull,float wind,int count,float soot,float fuel=0)
@@ -734,16 +771,16 @@ namespace Siltline
                 float scale=hull*(burning ? 1.25f : .35f+.67f*density);
                 float opacity=burning ? fade*Mathf.Lerp(.26f+.74f*fuel,1,heat) : .28f+.72f*density;
                 float curl=n*6.28f+t*6.4f;
-                float spread=t*(.46f+1.14f*t);
+                float spread=t*(.46f+1.14f*t+.64f*heat);
                 var drift=Wind*(t*t*wind*6.6f)+new Vector3(Mathf.Sin(curl)*spread,
-                    t*(5.4f+.94f*n+heat),Mathf.Cos(curl)*spread);
+                    t*(5.4f+.94f*n+heat*(4.1f-1.45f*t)),Mathf.Cos(curl)*spread);
                 var origin=burning ? source : (Vector3)sample;
                 var p=origin+drift*scale;
-                float radius=(.43f+t*(2.08f+1.13f*n))*scale;
+                float radius=(.43f+t*(2.08f+1.13f*n+.49f*heat))*scale;
                 float light=.017f+.081f*t+.16f*(1-density);
-                float glow=heat*Mathf.Clamp01(1-3.4f*t);
-                float alpha=opacity*(1-t*t)*Mathf.Clamp01(t*13);
-                var low=new Color(light*.43f+glow*.73f,light*.4f+glow*.11f,light*.39f,alpha);
+                float glow=heat*Mathf.Clamp01(1-2.74f*t);
+                float alpha=opacity*(1-t*t)*Mathf.Clamp01(t*13)*Mathf.Lerp(1,Mathf.SmoothStep(0,1,t*4),heat);
+                var low=new Color(light*.43f+glow*.93f,light*.4f+glow*.19f,light*.39f,alpha);
                 var high=new Color(light*1.53f,light*1.47f,light*1.41f,alpha*.74f);
                 Volume(p+Wind*(wind*t*radius*.27f),radius,low,high,id,t*life,impact:burning);
                 if (count<8 || (id&1)!=0) continue;
