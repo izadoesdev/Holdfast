@@ -6151,6 +6151,15 @@ namespace Siltline
             Require(group.Purpose==MovePurpose.Withdraw ? null : $"Fall back missed the squad / {field.Message}");
             for (int i=0;i<360 && !team.Leader.Running;i++) yield return null;
             Require(team.Leader.Running && team.Leader.BreakingContact ? null : "Withdrawal never broke into a run");
+            // Show the sprint once the camera and stride have caught up with
+            // the order. The first running tick can still draw the idle pose.
+            int accepted=game.Ticks;
+            for (int i=0;i<180 && game.Ticks<accepted+Production.TicksPerSecond;i++)
+            {
+                field.Rig.Frame(team.Position,16);
+                yield return null;
+            }
+            yield return posed;
             Save(lens,target,"BreakContact");
         }
 

@@ -100,9 +100,13 @@ namespace Siltline.Editor
             var a=new Skirmish(CheckTerrain.Flat(),rules);
             var b=new Skirmish(CheckTerrain.Flat(),rules) { Viewer=-1 };
             var at=new Vector2(358,300);
+            var mine=at+Vector2.right*16;
             foreach (var game in new[]{a,b})
             {
                 var team=game.StageCheck(1,Role.Line,at);
+                Require(game.MineOrderAt(game.Groups[team.Id],MineOrder.AP,mine,true)==null,"field across escape route");
+                for (int i=0;i<4*Production.TicksPerSecond;i++) game.Tick();
+                Require(game.Minefields.Count==1 && game.Minefields[0].Armed,"escape route was clear");
                 var enemy=game.StageCheck(-1,Role.Line,at-Vector2.right*65);
                 team.HoldFire=enemy.HoldFire=true;
                 team.OrderedStance=Stance.Crouch;
@@ -117,6 +121,8 @@ namespace Siltline.Editor
                 Transfer(a,b,quiet).Apply(b).Ok && a.LanFingerprint()==b.LanFingerprint(),"stealth order failed to replay");
             Require(retreat.Apply(a).Ok && Transfer(a,b,retreat).Apply(b).Ok &&
                 unit.Destination.x>at.x+16 && squad.Stealth,"retreat ignored the last report or skipped the radio");
+            Require(Battlefield.DistanceToLine(mine,unit.Position,unit.Destination)>Skirmish.MineRadius,
+                "withdrawing squad chose a marked minefield");
             bool ran=false;
             for (int i=0;i<400;i++)
             {
@@ -124,7 +130,7 @@ namespace Siltline.Editor
                 ran|=squad.Leader.Running && squad.Leader.BreakingContact;
             }
             Require(ran && !squad.Stealth && squad.HoldFire && squad.Leader.Position.x>at.x+16 &&
-                squad.OrderedStance==Stance.Crouch && !squad.Leader.BreakingContact &&
+                squad.OrderedStance==Stance.Crouch && !squad.Leader.BreakingContact && a.Minefields.Count==1 &&
                 a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash(),
                 $"withdrawal failed to run, recover or replay (ran {ran}, at {squad.Leader.Position}, {squad.Leader.Duty})");
         }

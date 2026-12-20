@@ -28,7 +28,7 @@ Choose **Learn to play** for a guided Town Control battle. For a custom battle, 
 
 ## Choose an army
 
-The development build adds a fourth faction and [field orders](MANUAL.md#field-orders). Select one unit and press **K** to see its options. Use the same build on every computer in a LAN match.
+The development build adds a fourth faction and [field orders](MANUAL.md#field-orders). Select one unit and press **K** to see its options. For one or more infantry squads, **Shift+K** toggles stealth and **Shift+X** orders a retreat toward cover. Use the same build on every computer in a LAN match.
 
 - **U.S.** crews build faster near stocked bases, depots and outposts.
 - **Russia** can turn a parked supply truck into an aid and radio station.
