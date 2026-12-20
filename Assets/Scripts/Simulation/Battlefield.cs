@@ -1998,8 +1998,20 @@ namespace Siltline
             return w.x*DugVertex(a,holes)+w.y*DugVertex(b,holes)+w.z*DugVertex(c,holes);
         }
 
-        float DugVertex(Vector2 at,CraterBed holes) =>
-            SurveyHeight(at)+ProfileOffset(at,Deformation(GroundWeight(at,holes)));
+        // Shell fragments, wheels and spreading dust repeatedly cross the same
+        // half-metre triangles. Cache vertices, never interpolated ray heights.
+        readonly (CraterBed bed,int revision,int key,float y)[] dugVertices=new (CraterBed,int,int,float)[64*64];
+
+        float DugVertex(Vector2 at,CraterBed holes)
+        {
+            if (holes==null || holes.Holes.Count==0) return SurveyHeight(at)+ProfileOffset(at,Deformation(CutWeight(at)));
+            int x=(int)(at.x*2), z=(int)(at.y*2);
+            int key=(z<<16)|(x&65535), revision=SurfaceRevision+holes.Holes.Count;
+            ref var vertex=ref dugVertices[((z&63)<<6)|(x&63)];
+            if (vertex.key!=key || vertex.bed!=holes || vertex.revision!=revision)
+                vertex=(holes,revision,key,SurveyHeight(at)+ProfileOffset(at,Deformation(GroundWeight(at,holes))));
+            return vertex.y;
+        }
 
         internal Vector3 GroundNormal(Vector2 p,bool viewed)
         {

@@ -2271,9 +2271,9 @@ namespace Siltline
                 default:
                     if (shot.Material==CoverMaterial.Metal && InView(camera,point))
                         MetalSpray(point,along,shot.ImpactNormal,born);
-                    var surface=shot.Material!=CoverMaterial.None ||
-                        shot.Strike==Strike.Ground && point.y>map.ImpactFloor(point.Ground())+.15f;
-                    Blast(camera,point,born,size,reach,surface ? shot.ImpactNormal : default);
+                    // A raised crater lip is still soil. The impact itself can
+                    // change its height before the renderer sees the strike.
+                    Blast(camera,point,born,size,reach,shot.Material!=CoverMaterial.None ? shot.ImpactNormal : default);
                     return;
             }
         }
@@ -2381,8 +2381,8 @@ namespace Siltline
             }
             var spot=point.Ground();
             float cut=map.CutWeight(spot);
-            float floor=map.ImpactFloor(spot,cut);
-            if (material!=CoverMaterial.None || point.y>floor+.15f)
+            float floor=map.ViewedFloor(spot);
+            if (material!=CoverMaterial.None)
             {
                 if (!shown) return;
                 if (material==CoverMaterial.Fabric)

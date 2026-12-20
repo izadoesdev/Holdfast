@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Siltline
 {
-    internal enum CoverMaterial : byte { None, Timber, Stone, Metal, Fabric }
+    internal enum CoverMaterial : byte { None, Timber, Stone, Metal, Fabric, Sandbag }
 
     // One segment in the building's mirrored model frame. The closest solid
     // wins even when the map lists a farther house or the far wall first.
@@ -202,6 +202,9 @@ namespace Siltline
                     }
                 }
             map.TraceScenery(ref this,from,to,a,d,inverse);
+            // Sandbags and soil both report a ground strike. Record the face
+            // before a nearer terrain intersection can replace it.
+            if (Ground && Material==CoverMaterial.None) Material=CoverMaterial.Sandbag;
             var last=At(from,to,Bend,Time);
             // A vertical descent to a sampled floor has already tested the terrain.
             // Retracing it could replace a blind launch point with an unseen rim.

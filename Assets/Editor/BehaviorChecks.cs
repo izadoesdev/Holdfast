@@ -1912,7 +1912,7 @@ namespace Siltline.Editor
             map.Fence(Works.Sandbags,center-Vector2.up*4,center+Vector2.up*4);
             float ceiling=map.WallTop(center);
             Check(ceiling>Battlefield.BagHeight &&
-                ShotPath.First(map,center.World(ceiling),center.World(.1f)).Ground &&
+                ShotPath.First(map,center.World(ceiling),center.World(.1f)) is { Ground:true, Material:CoverMaterial.Sandbag } &&
                 ShotPath.First(map,near.World(ceiling),near.World(.1f)).Passed,
                 "the vertical query missed sandbags or filled their whole cell");
             Check(map.ClearSight(at,1.59f,near,.12f) && map.ClearSight(near,.12f,at,1.59f) &&
