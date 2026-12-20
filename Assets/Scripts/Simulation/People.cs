@@ -1075,7 +1075,21 @@ namespace Siltline
             (danger-lastBreakDanger).sqrMagnitude>=AmbushSeparation*AmbushSeparation &&
             !InPassage && !pendingFoot && !Short && Team.RunOrder!=LastOrder && OnMarch && !TrenchDuty;
 
-        void BreakAdvance(Battlefield map,int tick)
+        internal void WitnessCasualty(Battlefield map,Vector2 at,int tick)
+        {
+            // Check for aid on the next real scan. The casualty supplies a
+            // danger point, never a contact or the unseen shooter's position.
+            NextCheck=Mathf.Min(NextCheck,tick+1);
+            if (!UnderFire(tick)) Suppress(at,0,tick);
+            if (!Walking || Duty!=Duty.Moving || !OnMarch || Team.Role==Role.Medic ||
+                TrenchDuty || CommittedRun || InPassage || pendingFoot || tick<DiveUntil ||
+                interruptedOrder==LastOrder || tick<committedUntil) return;
+            var next=steps[cursor];
+            if (Vector2.Dot(next-Position,at-Position)>0 && Battlefield.DistanceToLine(at,Position,next)<4)
+                BreakAdvance(map,tick,at);
+        }
+
+        void BreakAdvance(Battlefield map,int tick,Vector2 threat)
         {
             RecordBreak(tick);
             if (!Sheltered && SeekRefuge(map,tick)) return;
@@ -1083,7 +1097,7 @@ namespace Siltline
             {
                 // No reachable screen. Try a short step back and to either
                 // side, not a new long-range route or a made-up cover point.
-                var away=(Position-armorAt).normalized;
+                var away=(Position-threat).normalized;
                 var side=Vector2.Perpendicular(away)*((Key&1)==0 ? 2 : -2);
                 for (int i=0;i<3;i++)
                 {
@@ -1140,7 +1154,7 @@ namespace Siltline
                     // A kneeling marcher still has a route, even with zero velocity.
                     bool idle=Duty==Duty.Waiting || resting && Goal==Position;
                     if (idle && !TravelPending && !Short && !resumeAfterAid) settleOrder=LastOrder;
-                    BreakAdvance(map,tick);
+                    BreakAdvance(map,tick,armorAt);
                     return;
                 }
                 if (tick<fallBackAt || CanShoot && Ammo>0 && tick+KneelTicks>=NextRound && !MovingAway(tick))
@@ -1195,7 +1209,7 @@ namespace Siltline
                 !HoldingStation && !InPassage && !pendingFoot && interruptedOrder!=LastOrder && tick>=committedUntil &&
                 (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0)
             {
-                BreakAdvance(map,tick);
+                BreakAdvance(map,tick,armorAt);
                 return;
             }
 

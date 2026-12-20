@@ -1527,6 +1527,7 @@ namespace Siltline
         // This coarse index includes windows and vehicles, unlike the
         // much finer foot-traffic grid. Pad queries for movement within a tick.
         const int Sector=24;
+        const float SectorPad=3;
         readonly int Columns, Rows;
         readonly Person[] sectors;
         // Skip whole cells of healthy allies on short glances and on routine
@@ -1655,14 +1656,43 @@ namespace Siltline
             var margin=Vector2.one*(hullReach+.01f);
             var low=Vector2.Min(a,b)-margin;
             var high=Vector2.Max(a,b)+margin;
-            int x0=Mathf.Max(0,(int)low.x/Sector), x1=Mathf.Min(Columns-1,(int)high.x/Sector);
-            int y0=Mathf.Max(0,(int)low.y/Sector), y1=Mathf.Min(Rows-1,(int)high.y/Sector);
+            var (x0,x1,y0,y1)=ShotCells(low,high);
             for (int y=y0;y<=y1;y++)
             for (int x=x0;x<=x1;x++)
             for (var p=hullCells[y*Columns+x];p!=null;p=p.NextHull)
                 if (p.Position.x>=low.x && p.Position.x<=high.x &&
                     p.Position.y>=low.y && p.Position.y<=high.y && p.HullPresent(Ticks)) shotHulls.Add(p);
             return shotHulls;
+        }
+
+        (int,int,int,int) ShotCells(Vector2 low,Vector2 high) =>
+            (Mathf.Max(0,(int)low.x/Sector),Mathf.Min(Columns-1,(int)high.x/Sector),
+             Mathf.Max(0,(int)low.y/Sector),Mathf.Min(Rows-1,(int)high.y/Sector));
+
+        // Before firing, only a personally visible friendly can veto the lane.
+        // After firing, a crossing body stops the round even in smoke.
+        internal void Intercept(ref ShotPath path,Vector3 from,Vector3 aim,Vector2 a,Vector2 b,
+            Person shooter,Person target,bool friendlyOnly=false)
+        {
+            int side=friendlyOnly ? shooter.Team.Side : 0;
+            var lookout=friendlyOnly ? shooter : null;
+            foreach (var hull in ShotHulls(a,b))
+                if (hull!=target && hull!=shooter && (!friendlyOnly || hull.Team.Side==side) &&
+                    path.CheckInterceptor(this,hull,from,aim,lookout)) return;
+
+            if (indexed!=Ticks) IndexPeople();
+            var pad=Vector2.one*(SectorPad+ProneRear+BodyGap);
+            var (x0,x1,y0,y1)=ShotCells(Vector2.Min(a,b)-pad,Vector2.Max(a,b)+pad);
+            int mask=friendlyOnly ? SideBit(side) : NeedsAid-1;
+            for (int y=y0;y<=y1;y++)
+            for (int cell=y*Columns+x0;cell<=y*Columns+x1;cell++)
+            for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
+            {
+                if (p==shooter || p==target || friendlyOnly && p.Team.Side!=side ||
+                    !p.Team.Stats.Human || !p.Mobile || p.Team.Isolated ||
+                    (p.Position-Battlefield.NearestOnLine(p.Position,a,b)).sqrMagnitude>p.ShotReach*p.ShotReach) continue;
+                if (path.CheckInterceptor(this,p,from,aim,lookout)) return;
+            }
         }
 
         void IndexPeople()
@@ -1693,7 +1723,7 @@ namespace Siltline
         RectInt Nearby(Vector2 center,float radius)
         {
             if (indexed!=Ticks) IndexPeople();
-            radius+=3;
+            radius+=SectorPad;
             int x=Mathf.Max(0,(int)(center.x-radius)/Sector), y=Mathf.Max(0,(int)(center.y-radius)/Sector);
             return new RectInt(x,y,Mathf.Min(Columns,1+(int)(center.x+radius)/Sector)-x,
                 Mathf.Min(Rows,1+(int)(center.y+radius)/Sector)-y);
@@ -1975,7 +2005,7 @@ namespace Siltline
                 if (Ticks<round.shot.LandingTick) { travelling[i]=round; continue; }
                 travelling.RemoveAt(i);
                 round.recipient.PendingArmorDamage-=round.shot.ArmorDamage;
-                Impact(round.shot,round.recipient,round.wall,round.head);
+                Impact(round.shot,round.recipient,round.wall,round.head && round.recipient==round.target);
             }
             foreach (var (_,picture) in pictures) ExpireGrenades(picture.Grenades);
             ExpireGrenades(AllGrenades);
@@ -2031,6 +2061,7 @@ namespace Siltline
                 if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
                 if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
+                if (FriendlyBlocks(p,enemy)) continue;
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
                 Shoot(p,enemy,Mathf.Sqrt(d),suppressing);
             }
@@ -2206,6 +2237,38 @@ namespace Siltline
 
         Vector3 GunTip(Person p) => p.Building.NestMuzzle.World(Map.Natural(p.Building.Center)+p.Building.PortHeight(p.Post));
 
+        Vector3 Muzzle(Person p,ref Vector3 start,Vector3 end,Vector2 aim,out float barrel)
+        {
+            barrel=Profile.Armored(p.Team.Role) ? 2 : .68f;
+            if (p.MountedNest!=null) return GunTip(p);
+            if (p.AtPost) return start;
+            if (p.Team.Stats.MountedGun)
+            {
+                start=RoofCradle(p,aim);
+                barrel=p.Team.Vehicle.Plates.Barrel;
+            }
+            return start+Vector3.ClampMagnitude((end-start)*.35f,barrel);
+        }
+
+        internal bool FriendlyInLane(Person shooter,Vector3 from,Vector3 aim,bool rocket=false)
+        {
+            var path=new ShotPath { Time=1, Bend=rocket ? ShotPath.Arc(aim-from) : default };
+            Intercept(ref path,from,aim,from.Ground(),aim.Ground(),shooter,null,true);
+            return path.Contact!=null;
+        }
+
+        bool FriendlyBlocks(Person p,Person target)
+        {
+            if (p.NeedsGrenade(target.Team.Stats)) return false;
+            var start=DirectPoint(p);
+            var end=DirectPoint(target);
+            if (target.Team.Stats.Human && p.MountedNest==null && !p.Team.Stats.MountedGun)
+                return FriendlyInLane(p,start,end);
+            var muzzle=Muzzle(p,ref start,end,(end-start).Ground().normalized,out _);
+            if (!target.Team.Stats.Human) end=HullPoint(Map,target,muzzle,end);
+            return start!=muzzle && FriendlyInLane(p,start,muzzle) || FriendlyInLane(p,muzzle,end,p.Launcher);
+        }
+
         internal bool MountBlocked(Person p,Person target)
         {
             var start=DirectPoint(p);
@@ -2339,14 +2402,7 @@ namespace Siltline
             // A fixed gun has one barrel for the entire crew. The guarded
             // aperture still owns incoming shots and the clearance to the tip.
             bool fixedGun=p.MountedNest!=null;
-            float barrel=heavy ? 2 : .68f;
-            if (mounted)
-            {
-                start=RoofCradle(p,aim);
-                barrel=p.Team.Vehicle.Plates.Barrel;
-            }
-            var muzzle=fixedGun ? GunTip(p) :
-                p.AtPost ? start : start+Vector3.ClampMagnitude((impact-start)*.35f,barrel);
+            var muzzle=Muzzle(p,ref start,impact,aim,out float barrel);
             // A truck across the gun rest still blocks the barrel when the crew aims at that truck.
             bool checkTarget=hit && !enemy.Inside;
             var path=muzzle==start ? default : ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p,fixedGun ? null : enemy,
@@ -2376,16 +2432,16 @@ namespace Siltline
                 path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy,checkTarget,stance);
             bool pass=path.Outside || (checkTarget || atWindow && !hit) && path.Passed;
             if (path.Blocked || pass) hit=false;
-            if (path.Hull && path.Contact!=enemy) hit=heavy || launcher;
             var recipient=path.Contact ?? enemy;
+            if (recipient!=enemy) hit=!path.Hull || heavy || launcher || !Profile.Armored(recipient.Team.Role);
             var role=p.Team.Role;
             var weapon=mounted ? Weapon.MountedGun : heavy ? (role==Role.Tank ? Weapon.Cannon : Weapon.Autocannon) :
                 launcher ? Weapon.Launcher :
                 guard ? Weapon.Machinegun : sniper ? Weapon.Marksman : Weapon.Rifle;
-            var strike=path.Hull ? Strike.Armor : hit ? intended :
+            var strike=path.Hull ? Strike.Armor : hit ? Strike.Person :
                 path.Wall!=null ? Strike.Wall : pass ? Strike.Pass : Strike.Ground;
             var shot=PublishShot(p,muzzle,destination,path,weapon,strike,hit,recipient);
-            var wall=path.Wall ?? (strike==Strike.Person && atWindow ? enemy.Building : null);
+            var wall=path.ImpactWall(strike,recipient);
             if (heavy || launcher)
             {
                 QueueFlight(shot,enemy,wall,head,destination,intended,path.Time,p.Range,atWindow ? enemy.Building : null,p,recipient);
@@ -2393,10 +2449,10 @@ namespace Siltline
             }
             else
             {
-                // Check the intended soldier's view before pressure can turn them toward the sound.
-                if (recipient==enemy && enemy.Team.Stats.Human && !path.Blocked)
-                    enemy.NoticeFire(Map,p,Ticks);
-                Impact(shot,recipient,wall,head,mode);
+                // Check the recipient's view before pressure can turn them toward the sound.
+                if (recipient.Team.Stats.Human && recipient.Team.Side!=p.Team.Side && !path.Blocked)
+                    recipient.NoticeFire(Map,p,Ticks);
+                Impact(shot,recipient,wall,head && recipient==enemy,mode);
             }
             return shot;
         }
@@ -2422,7 +2478,7 @@ namespace Siltline
         {
             bool bystander=sides.Length>2 && shot.Side!=side;
             bool seen=recipient==null ? shot.Side==side || SeenBlast(shot.Impact,side) :
-                recipient.Team.Side==side || !bystander && shot.Strike!=Strike.Armor || (shot.Strike switch
+                recipient.Team.Side==side || !bystander && shot.Strike is not (Strike.Armor or Strike.Person) || (shot.Strike switch
             {
                 Strike.Armor or Strike.Person => !recipient.Team.Isolated && !recipient.Team.Safe &&
                     Visible(recipient,side,record:false),
@@ -2470,7 +2526,7 @@ namespace Siltline
                 shot.SameArmorDamage(path) &&
                 (Ticks<shot.LandingTick ? (shot.Impact-path.Point).sqrMagnitude<.000001f :
                     shot.Impact.Equals(path.Point) && shot.ImpactNormal==path.Normal && shot.Material==path.Material);
-            if (unchanged && strike!=Strike.Armor && (sides.Length==2 || Ticks<shot.LandingTick)) return;
+            if (unchanged && strike is not (Strike.Armor or Strike.Person) && (sides.Length==2 || Ticks<shot.LandingTick)) return;
 
             // Sight can break or return even when the same plate stays on the ray.
             int Vehicle(int side) => strike!=Strike.Armor ? -1 : recipient.Team.Side==side ? recipient.Team.Id : recipient.Key;
@@ -2489,7 +2545,7 @@ namespace Siltline
             recipient.PendingArmorDamage+=next.ArmorDamage;
             round.shot=next;
             round.time=path.Time;
-            round.wall=path.Wall ?? (strike==Strike.Person ? round.window : null);
+            round.wall=path.ImpactWall(strike,recipient);
         }
 
         internal void Impact(in Shot shot,Person enemy,Structure wall,bool head,FireMode mode=FireMode.Measured)
@@ -2528,8 +2584,12 @@ namespace Siltline
                 {
                     BlastPerson(charge,at,enemy,0,aim,direct:true,head:head);
                 }
-                else enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll(),Ticks,aim,head,
-                    blast:shot.Weapon==Weapon.Autocannon);
+                else
+                {
+                    if (!hull && !enemy.Inside) freshCasualties.Add(enemy);
+                    enemy.ResolveInjury(Map,Roll()<(heavy ? .24f : .065f),Roll(),Ticks,aim,head,
+                        blast:shot.Weapon==Weapon.Autocannon);
+                }
                 if (hull)
                 {
                     enemy.ImpactDirection=aim;
@@ -2568,7 +2628,7 @@ namespace Siltline
             for (int cell=row;cell<row+width;cell++)
             for (var q=sectors[cell];q!=null;q=q.NextInSector)
             {
-                if (q.Team.Side==shot.Side || (direct && q==enemy)) continue;
+                if (direct && q==enemy || q.Team.Side==shot.Side && !(hit && q==enemy)) continue;
                 float d=DistanceSquared(q.Aperture,at);
                 if (d>=reach*reach) continue;
                 // The sector grid is flat. A wall strike in one room should
@@ -2979,6 +3039,7 @@ namespace Siltline
             if (direct || roll<chance)
             {
                 bool severe=direct || roll<chance*(impulse>0 ? charge.Severity : .25f);
+                if (!inside) freshCasualties.Add(p);
                 p.ResolveInjury(Map,severe,Roll(),Ticks,away,head,blast:true);
             }
             // An indoor loss may already have been moved to the door.

@@ -331,7 +331,7 @@ namespace Siltline
                 else if (score<float.MaxValue) tested=current;
                 if (tested!=null && look.Spot(Map,current,out bool blocked,this))
                 {
-                    if (blocked) { other=current; nearestReport=d; }
+                    if (blocked || FriendlyBlocks(observer,current)) { other=current; nearestReport=d; }
                     else
                     {
                         // Keep the window as a fallback, but don't let a target below the sill
@@ -381,6 +381,7 @@ namespace Siltline
                 float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
                 if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
                 if (!look.Spot(Map,p,out bool blocked,this)) continue;
+                if (!blocked && score<bestTarget) blocked=FriendlyBlocks(observer,p);
                 if (nearerArmor)
                 {
                     armor=p;
@@ -430,8 +431,37 @@ namespace Siltline
                 if (team==caller.Team || team.Side!=caller.Team.Side || team.ArrivalOrder==p.LastOrder ||
                     (p.Position-caller.Position).sqrMagnitude>=reach*reach ||
                     (p.InTrench ? p.Vigil!=Vigil.Watching : p!=team.Leader) || !p.QuietGuard(Ticks)) continue;
-                if (Map.ClearView(caller.Position,caller.Team.Stats.Eye,p.Position,team.Stats.Eye))
+                if (Map.ClearSight(caller.Position,caller.Team.Stats.Eye,p.Position,team.Stats.Eye))
                     p.Hear(contact);
+            }
+        }
+
+        // Finish applying all hits before deciding who is still able to respond.
+        readonly List<Person> freshCasualties=new(8);
+        internal void StepDanger()
+        {
+            foreach (var casualty in freshCasualties)
+            {
+                casualty.Team.NextReport=Mathf.Min(casualty.Team.NextReport,Ticks+1);
+                NearbyWarning(casualty);
+            }
+            freshCasualties.Clear();
+        }
+
+        void NearbyWarning(Person casualty)
+        {
+            const int reach=Siltline.Radio.VoiceReach;
+            var at=casualty.Position;
+            int friendly=SideBit(casualty.Team.Side);
+            var (first,stop,width)=SectorRows(at,reach);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=(occupants[cell]&friendly)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
+            {
+                if (p==casualty || p.Team.Side!=casualty.Team.Side || !p.Mobile || !p.Team.Stats.Human ||
+                    p.Team.Isolated || p.Inside || DistanceSquared(p.Position,at)>=reach*reach ||
+                    !new Look(p,Ticks).Sees(Map,casualty,retainWitness:false)) continue;
+                p.WitnessCasualty(Map,at,Ticks);
             }
         }
 

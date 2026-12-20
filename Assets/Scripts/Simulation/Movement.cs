@@ -2231,6 +2231,7 @@ namespace Siltline
                 }
             }
 
+            if (WaitingAtField(tick)) return;
             // An agreed stop is not a failed route. Keep the wheel still and
             // don't discard the shoulder leg while waiting for a long pass.
             if (mode==Travel.Wheel && Driver?.Waiting==true && Driver.Still<400)

@@ -625,6 +625,7 @@ namespace Siltline
             }
         }
 
+        internal const int VeteranReduction=10;
         public static int Delay(Section s, Vector2 camp, bool supported)
         {
             var operatorState = s.Leader;
@@ -633,6 +634,8 @@ namespace Siltline
             float separation = Mathf.Min(1, Vector2.Distance(camp, operatorState.Position)/191);
             float equipment = s.Radio == 2 ? .34f : s.Radio == 1 ? .65f : 1;
             float service = supported ? .61f : 1;
+            if (operatorState.Mobile && operatorState.Experience>=ServiceRecord.VeteranXP)
+                service*=1-VeteranReduction*.01f;
             const float distance = 48;
             return Mathf.Max(2, Mathf.RoundToInt((4 + distance*separation + 24*load)*equipment*service));
         }
@@ -724,6 +727,7 @@ namespace Siltline
                 if (p==leader) reachedLeader=true;
             }
             if (s.Isolated) return;
+            if (spotter || reachedLeader) CreditContact(observer,sighting);
             if (s.Stats.Human && s.Party<0 && observer.Mobile && !observer.Inside &&
                 sighting.CloseTo(observer.Position) && desk.IsContact(sighting,now))
                 game?.CallAcross(observer,contact);
@@ -737,6 +741,7 @@ namespace Siltline
         internal void ReportDrone(Section team,Sighting sighting,bool supported)
         {
             if (!desk.PendingDroneReports.Add(sighting.Key)) return;
+            CreditContact(team.Leader,sighting);
             var entry=Enqueue(ReserveChannel(team,supported));
             entry.Contact=new Sighting.Snapshot(sighting);
             entry.Team=team;

@@ -1250,6 +1250,7 @@ namespace Siltline
             hint=g.Riding!=null ? Join(g.Call,"  /  Click to select ",g.Riding.Call) :
                 Join(OrderInfo(g),UnitKey(g) ? Join("  /  Press ",g.Number," to select") : "",
                 "  /  Click again to locate");
+            if (VeteranLeader(g)) hint=Join(hint,VeteranRadio);
             return true;
         }
 
@@ -1992,10 +1993,35 @@ namespace Siltline
             }
         }
 
+        string VeteranRadio => Phrase("  /  Veteran leader · {0}% less radio delay",Radio.VeteranReduction);
+
+        static bool Veteran(in PersonReport p) => p.Condition!=Condition.Dead && p.Experience>=ServiceRecord.VeteranXP;
+
+        static bool VeteranLeader(Group g) => g.Ready && (uint)g.LeaderSlot<g.Reports.Length &&
+            g.Reports[g.LeaderSlot].CanReport && Veteran(g.Reports[g.LeaderSlot]);
+
+        // A sergeant's three stripes sit on the portrait, clear of the health bar.
+        void Chevrons(Rect frame)
+        {
+            float size=frame.width>=80 ? 1.5f : 1;
+            var peak=new Vector2(frame.xMax-8*size,frame.y+3*size);
+            Shade(new Rect(frame.xMax-16*size,frame.y,16*size,17*size),slate,ink,true);
+            for (int i=0;i<3;i++)
+            {
+                var left=peak+new Vector2(-6,3)*size;
+                var right=peak+new Vector2(6,3)*size;
+                var hem=Vector2.up*(2*size);
+                Quad(left,peak,peak+hem,left+hem,focusGold,default);
+                Quad(peak,right,right+hem,peak+hem,amber,default);
+                peak.y+=4*size;
+            }
+        }
+
         void Unit(Rect r,Group g,Rect key)
         {
             var frame = new Rect(r.x+8,r.y+8,100,100);
             Portrait(Picture(g.Stats),frame.x,frame.y,100);
+            if (VeteranLeader(g)) Chevrons(frame);
             int strength=Profile.Durability(g.Role);
             if (strength==1)
                 Block(frame.x,frame.yMax-3,frame.width,3,g.Wounded>0 || g.Dead>0?accent:friendlyMark);
@@ -2005,7 +2031,13 @@ namespace Siltline
                 for (int i=0;i<strength;i++)
                     Block(frame.x+i*pitch,frame.yMax-4,pitch-2,4,i<g.Hull ? g.Damaged?amber:friendlyMark : ink);
             }
-            if (Hitbox(frame,Action.Frame,"Focus   F") && !g.Stats.Human) hint=Join("Focus   F   /   ",UnitDescription(g.Stats));
+            if (Hitbox(frame,Action.Frame,"Focus   F"))
+            {
+                if (!g.Stats.Human) hint=Join("Focus   F   /   ",UnitDescription(g.Stats),
+                    Phrase("  /  Crew {0} XP",g.Reports[0].Experience));
+                else if (g.Ready) hint=Join(hint,"  /  Shared contacts and field work earn XP");
+                if (VeteranLeader(g)) hint=Join(hint,VeteranRadio);
+            }
             NetworkLabel(g.Radio,frame.x+2,frame.yMax+13,quiet);
             float left = r.x+120;
             UnitBadge(g,new Rect(left,r.y+11,22,22),true);
@@ -2114,7 +2146,7 @@ namespace Siltline
             ref readonly var p=ref g.Reports[i];
             var pose=Posture(p);
             var info=pose==null ? PersonLine(p) : Join(PersonLine(p),"  /  ",pose);
-            var who=Join(PersonName(p),"  /  ",MemberJob(g.Stats.Member(i)));
+            var who=Join(PersonName(p),Phrase(" · {0} XP",p.Experience),"  /  ",MemberJob(g.Stats.Member(i)));
             hint=Join(who,"  /  ",info,Join("  /  ",KitLine(p),"  /  ",ReportLabel(p.At)));
             if (p.LastSuppression>=0) hint=Join(hint,"  /  Last suppressive fire ",Clock(p.LastSuppression));
         }
@@ -2133,6 +2165,7 @@ namespace Siltline
             if (Game.Own.FreeTowns) row=layout.freeHeads[row];
             int slot=row*12+FieldView.Individual.Head(p.Key);
             Paint(frame,Color.white,new Rect(4+slot%16*128,layout.musterTop+4+slot/16*128,120,120));
+            if (Veteran(p)) Chevrons(frame);
         }
 
         void MemberGauge(Group g,int i,float x,float y)
@@ -2202,7 +2235,7 @@ namespace Siltline
                     }
                     // Keep each gauge with its rank so it doesn't underline the whole team.
                     MemberGauge(g,i,cell.x+2,cell.yMax-3);
-                    Code(Upper(p.Grade),cell.x+2,cell.center.y-2,quiet,10);
+                    Code(Upper(p.Grade),cell.x+2,cell.center.y-2,Veteran(p)?focusGold:quiet,10);
                     Text(p.Name,cell.x+38,cell.center.y,14,white,Type.Heavy,max:colW-118);
                     Text(Status(p),cell.xMax-4,cell.center.y,13,StatusTint(p),align:Align.Right,max:72);
                 }
@@ -2229,7 +2262,7 @@ namespace Siltline
             else Text(play.Following?"Following":"Cannot follow",frame.center.x,frame.yMax+18,14,quiet,align:Align.Center);
             StationButton(new Rect(frame.x,frame.yMax+36,frame.width,29),"Back to squad   F",Action.Frame,0,paper);
             float left = r.x+120;
-            Text(Upper(p.Grade),left,r.y+22,20,white,Type.Heavy,spacing:.6f,max:54);
+            Text(Upper(p.Grade),left,r.y+22,20,Veteran(p)?focusGold:white,Type.Heavy,spacing:.6f,max:54);
             Text(Upper(p.Name),left+60,r.y+22,20,white,Type.Heavy,spacing:.6f,max:156);
             float callX=left+230,jobX=callX+138;
             Text(g.Call,callX,r.y+23,14,quiet,max:jobX-callX-10);
@@ -2246,7 +2279,8 @@ namespace Siltline
                 if (i<=grade) Block(step.x,step.yMax-2,step.width,2,i==grade?amber:Fade(amber,.45f));
                 Code(Upper(grades[i].name),step.center.x,step.center.y,i==grade?white:quiet,10,Align.Center);
             }
-            float share = Mathf.InverseLerp(grades[grade].xp,grade+1<grades.Length?grades[grade+1].xp:100,p.Experience);
+            int next=grade+1<grades.Length ? grades[grade+1].xp : Person.FieldExperienceLimit;
+            float share = Mathf.InverseLerp(grades[grade].xp,next,p.Experience);
             Code(Phrase("{0} XP",p.Experience),left+240,r.y+71,amber,11);
             Block(left,r.y+86,230,3,Fade(steel,1.4f));
             Block(left,r.y+86,230*share,3,amber);
@@ -2418,6 +2452,7 @@ namespace Siltline
                 }
                 hint=Join(Phrase("Tier {0} · ",g.Radio),g.Radio>0?"Squad-wide sightings":"Sightings shared under 20 m",
                     CoveredByRadio(g.Position)?" · In range · ":" · Outside range · ",leader);
+                if (VeteranLeader(g)) hint=Join(hint,VeteranRadio);
             }
             NetworkLabel(g.Radio,row.x+10,row.center.y,radioBlue);
             bool showAge=signal.width>=330;
@@ -2462,15 +2497,19 @@ namespace Siltline
             if (single)
             {
                 Portrait(Picture(g.Stats),r.x+3,r.center.y-21,42);
+                if (VeteranLeader(g)) Chevrons(new Rect(r.x+3,r.center.y-21,42,42));
                 Block(r.x,r.y+4,3,r.height-8,UnitTint(g));
                 string health=g.Stats.Human ?
                     Join(g.Wounded>0?Phrase("{0} hurt  ",g.Wounded):"",g.Dead>0?Phrase("{0} KIA",g.Dead):"") :
                     Join("Hull ",Pair(g.Hull,Profile.Durability(g.Role)));
+                if (!g.Stats.Human && g.Ready && g.Reports[0].Crew.Wounds!=0)
+                    health=Join(health,"   Crew ",Pair(g.Stats.Personnel-g.Reports[0].Crew.Wounded,g.Stats.Personnel));
                 float healthWidth=Length(health,14,Type.Heavy);
                 Text(g.Call,r.x+48,r.y+15,18,white,Type.Heavy,max:name.width-60-healthWidth);
                 Text(health,name.xMax-4,r.y+15,14,g.Damaged || g.Wounded>0 || g.Dead>0?accent:quiet,Type.Heavy,Align.Right);
                 string rounds=!support && g.Wounded==0?AmmoReadout(g):null;
                 if (over && rounds!=null) hint=Join(help,"  /  ",g.Role==Role.Tank?Join(rounds," / ",TankPolicy):UnitStores(g));
+                if (over && VeteranLeader(g)) hint=Join(hint,VeteranRadio);
                 TaskSummary(g,r.x+48,r.y+35,name.width-56,15,rounds:rounds);
             }
             else

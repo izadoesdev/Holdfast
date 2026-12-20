@@ -19,6 +19,8 @@ namespace Siltline.Editor
             Gestures(flat,start);
             FieldWatch(flat);
             NearbyWarning(flat);
+            WitnessedCasualty(flat,start);
+            FriendlyLanes(flat,start);
             Contacts(flat,start);
             FireOrders(flat,start);
             SightBoundary(flat,start);
@@ -329,6 +331,103 @@ namespace Siltline.Editor
             Advance(100);
             Check(!neighbour.HasNews(game.Ticks) && Vector2.Dot(neighbour.Facing,neighbour.Outlook)>.99f,
                 "expired call kept a lookout off their lane");
+        }
+
+        static void WitnessedCasualty(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var patrol=game.StageCheck(1,Role.Sniper,at);
+            var walker=patrol.Leader;
+            var patient=patrol.People[1];
+            StartLeg(game.Map,walker,at);
+            var goal=walker.Goal;
+            var point=at+new Vector2(2,8);
+            patient.Position=patient.Previous=patient.Goal=point;
+            var medics=game.StageCheck(1,Role.Medic,point+Vector2.right*8);
+            var medic=medics.Leader;
+            var hidden=medics.People[1];
+            var far=medics.People[2];
+            medic.Position=medic.Previous=medic.Goal=point+Vector2.right*8;
+            hidden.Position=hidden.Previous=hidden.Goal=point+Vector2.left*10;
+            far.Position=far.Previous=far.Goal=point+Vector2.up*28;
+            foreach (var p in medics.People) p.NextCheck=100;
+            game.Map.AddSmoke((point+Vector2.left*5).World(0),-60);
+            game.Map.AdvanceSmoke(0);
+            var impact=point.World(1.38f);
+            game.Impact(new Shot(impact+Vector3.left*22,impact,-1,0,true,false,Weapon.Rifle,Strike.Person),
+                patient,null,false);
+            game.StepDanger();
+            Check(walker.Duty==Duty.SeekingShelter && walker.Goal==goal && walker.Destination.y<at.y &&
+                walker.Seen==null && walker.Heard==null && walker.Target==null,
+                "a witnessed hit gave away its source or did not interrupt the exposed crossing");
+            Check(medic.UnderFire(0) && medic.NextCheck==1 && !hidden.UnderFire(0) && !far.UnderFire(0) &&
+                hidden.NextCheck==100 && far.NextCheck==100,"casualty warning passed smoke or skipped the local medic");
+            game.Tick();
+            Check(patient.Helper==medic && medic.Duty==Duty.Assisting,"witness did not check for a reachable casualty");
+            while (game.Ticks<500 && (walker.Position-goal).sqrMagnitude>.1f) game.Tick();
+            Check(!walker.UnderFire(game.Ticks) && walker.Goal==goal && (walker.Position-goal).sqrMagnitude<=.1f &&
+                patient.Health==Condition.Fit,"a lull failed to release the march or the medic abandoned treatment");
+        }
+
+        static void FriendlyLanes(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var pair=game.StageCheck(1,Role.Sniper,at);
+            var gun=pair.Leader;
+            var mate=pair.People[1];
+            var targets=game.StageCheck(-1,Role.Sniper,at+Vector2.right*40);
+            var near=targets.Leader;
+            var flank=targets.People[1];
+            gun.Position=gun.Previous=gun.Goal=at;
+            mate.Position=mate.Previous=mate.Goal=at+Vector2.right*12;
+            near.Position=near.Previous=near.Goal=at+Vector2.right*40;
+            flank.Position=flank.Previous=flank.Goal=at+new Vector2(68,30);
+            targets.HoldFire=true;
+            mate.NextRound=int.MaxValue;
+            game.Observe(gun);
+            Check(gun.Target==flank,"a friendly in the preferred lane prevented taking the open flank");
+            pair.DirectFire(0,new Sighting(near,0,gun.ReportName));
+            game.Observe(gun);
+            Check(gun.Seen?.Key==near.Key && gun.Target==null,"a fire order shot through an ally or erased the sighting");
+            mate.Stance=Stance.Prone;
+            game.Observe(gun);
+            Check(gun.Target==near,"a prone ally blocked a clear shot overhead");
+            var from=at.World(1.38f);
+            var aim=near.Position.World(1.38f);
+            mate.Stance=Stance.Stand;
+            Check(game.FriendlyInLane(gun,from,aim) && !game.FriendlyInLane(gun,from,aim,true) &&
+                ShotPath.Remaining(game.Map,from,aim,false,.5f,0,game,gun,near,true).Contact==near,
+                "launcher arc or an already flown segment used a flat firing lane");
+            game.Map.AddSmoke((at+Vector2.right*6).World(0),-60);
+            game.Map.AdvanceSmoke(0);
+            Check(!game.FriendlyInLane(gun,from,aim) &&
+                ShotPath.Remaining(game.Map,from,aim,false,0,0,game,gun,near,true).Contact==mate,
+                "smoke disclosed a hidden ally or made the shot pass through them");
+            // Force the committed shot, bypassing the live fire-control decision.
+            mate.Position=at+Vector2.right*1.6f;
+            var shot=game.StageShot(gun,near);
+            Check(shot.Strike==Strike.Person && shot.StruckSide==1 && mate.Injuries==1 && near.Injuries==0 &&
+                gun.ThreatenedKey<0,"a committed rifle round skipped a friendly or made them a hostile contact");
+
+            // A round that passes over a ducking target can still catch a later crossing.
+            game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:true));
+            var crew=game.StageCheck(1,Role.Warden,at);
+            var crossing=game.StageCheck(1,Role.Sniper,at+new Vector2(60,8));
+            var exposed=crossing.Leader;
+            targets=game.StageCheck(-1,Role.Sniper,aim.Ground());
+            crew.HoldFire=crossing.HoldFire=targets.HoldFire=true;
+            crossing.OrderedStance=Stance.Stand;
+            targets.OrderedStance=Stance.Prone;
+            near=targets.Leader;
+            near.Position=near.Previous=near.Goal=aim.Ground();
+            game.StageFlight(new Shot(from,aim,1,0,true,true,Weapon.MountedGun,Strike.Person,shooter:crew.Id),near);
+            game.Tick();
+            exposed.Position=exposed.Previous=exposed.Goal=at+Vector2.right*60;
+            while (game.Ticks<game.Shots[0].LandingTick && game.Ticks<Shot.MaxFlight) game.Tick();
+            var landed=game.Shots[0];
+            Check(landed.Strike==Strike.Person && landed.StruckSide==1 && landed.Impact.x>aim.x &&
+                near.Injuries==0 && exposed.Injuries==1 && exposed.InjuryTick==landed.LandingTick,
+                "a crossing ally escaped an overshoot or took damage before contact");
         }
 
         static void FieldWatch(Vale flat)
@@ -2245,16 +2344,19 @@ namespace Siltline.Editor
                 var aim=target.Position.World(Skirmish.BodyHeight(map,target));
                 var shot=new Shot(at.World(2.1f),aim,1,game.Ticks,true,true,Weapon.Cannon,Strike.Person);
                 game.StageFlight(shot,target);
+                // Lose every witness after launch. Physics still follows the original ray.
+                foreach (var team in game.Sections(1)) team.Isolated=true;
                 if (dive) target.Dive(map,target.Position-Vector2.up,game.Ticks);
                 else target.Position+=Vector2.up*.12f;
-                while (game.Ticks<game.Shots[0].LandingTick) game.Tick();
-                var landed=game.Shots[0];
+                while (game.Ticks<game.AllShots[0].LandingTick) game.Tick();
+                var landed=game.AllShots[0];
                 Check(Mathf.Abs(landed.Impact.z-aim.z)<.001f && landed.Muzzle==shot.Muzzle,"shell followed a moving soldier");
                 if (dive)
                     Check(target.Position.y>aim.z+3 && target.Injuries==0 && !landed.Hit &&
                         landed.WallId==ruin.Id && landed.Impact.x>aim.x,"a clear dive did not pass the shell on to the ruin");
-                else Check(landed.Strike==Strike.Person && target.Injuries==1 && target.InjuryTick==shot.LandingTick,
-                    "an overlapping shoulder escaped or delayed the strike");
+                else Check(landed.Strike==Strike.Person && target.Injuries==1 && target.InjuryTick==shot.LandingTick &&
+                    game.Shots[0].DepartureOnly && !game.Shots[0].Hit,
+                    "an overlapping shoulder escaped, delayed the strike or exposed an unseen hit");
             }
         }
 

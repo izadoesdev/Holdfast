@@ -19,6 +19,8 @@ namespace Siltline
         internal bool Hull => Contact!=null && !Contact.Team.Stats.Human;
         internal bool Blocked => Wall!=null || Ground;
         internal bool Passed => !Blocked && Contact==null;
+        internal Structure ImpactWall(Strike strike,Person recipient) =>
+            Wall ?? (strike==Strike.Person && recipient.Inside ? recipient.Building : null);
         internal float Time;
         float after;
         // Crosses only needs proof of contact. Box and Panel return true to
@@ -140,11 +142,9 @@ namespace Siltline
             var a=At(from,aim,path.Bend,after);
             float until=path.Time;
             var b=At(from,aim,path.Bend,until);
-            // The accuracy roll already decided a miss on the intended target.
-            // Other chassis can physically intercept either a hit or a miss.
-            if (game!=null)
-                foreach (var vehicle in game.ShotHulls(a.Ground(),b.Ground()))
-                    if (vehicle!=shooter && vehicle!=target) path.CheckHull(map,vehicle,from,aim);
+            // Only the intended target gets an accuracy roll. Everyone else
+            // must physically intersect the unflown part of this same ray.
+            game?.Intercept(ref path,from,aim,a.Ground(),b.Ground(),shooter,target);
             if (path.Time!=until) b=At(from,aim,path.Bend,path.Time);
             path.Find(map,from,aim,map.ShotCandidates(a.Ground(),b.Ground()),a,b);
             return path;
@@ -363,9 +363,24 @@ namespace Siltline
             return Surface(map,from,to,lo,mid,a,m) || Surface(map,from,to,mid,hi,m,b);
         }
 
+        // Stop at the first visible veto. Physical hits keep competing for nearest contact.
+        internal bool CheckInterceptor(Skirmish game,Person p,Vector3 from,Vector3 aim,Person lookout)
+        {
+            if (p.Team.Stats.Human) CheckBody(game.Map,p,from,aim,p.Inside ? p.Stance : Skirmish.BodyStance(game.Map,p,game.Ticks));
+            else CheckHull(game.Map,p,from,aim);
+            if (lookout==null || Contact==null) return false;
+            if (new Look(lookout,game.Ticks).Sees(game.Map,p,retainWitness:false)) return true;
+            // A hidden obstruction cannot mask another ally farther down the lane.
+            Contact=null;
+            Time=1;
+            return false;
+        }
+
         void CheckBody(Battlefield map,Person p,Vector3 from,Vector3 aim,Stance stance)
         {
-            LocalRay(from,aim,p.Position,p.Facing,p.SightGround(map,p.Position)+map.BoardLift(p.Position));
+            float ground=p.Inside ? map.SightBase(p.Position,p.Building)+p.FloorHeight :
+                p.SightGround(map,p.Position)+map.BoardLift(p.Position);
+            LocalRay(from,aim,p.Position,p.Facing,ground);
             var travel=aim-from;
             // Art/rig.py plants the prone hips 23 cm behind the origin.
             // Art/people.py puts the sleeves outside the 44 cm chest.
@@ -378,7 +393,7 @@ namespace Siltline
                     Part(p,travel,p.Facing,new(-Skirmish.ProneRear,.01f,.17f*side-.1f),new(-.22f,.29f,.17f*side+.1f));
                 return;
             }
-            float chest=Skirmish.TorsoHeight(true,stance);
+            float chest=p.Ducked ? .62f : Skirmish.TorsoHeight(true,stance);
             float hips=chest-.46f;
             Part(p,travel,p.Facing,new(-.16f,hips-.08f,-.22f),new(.19f,chest+.08f,.22f));
             Part(p,travel,p.Facing,new(-.09f,chest-.25f,-.31f),new(.21f,chest+.1f,.31f));

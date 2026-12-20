@@ -96,7 +96,7 @@ namespace Siltline
                 muzzle!=start && !ShotPath.Remaining(Map,start,muzzle,false,0,0,this,p).Passed) return true;
             var end=aim.World(Map.ImpactFloor(aim)+.08f);
             var path=ShotPath.Remaining(Map,muzzle,end,false,0,0,this,p);
-            if (path.Blocked || path.Outside || path.Contact?.Team.Side==team.Side || !p.SpendRound()) return true;
+            if (path.Blocked || path.Outside || path.Contact?.Team.Side==team.Side || FriendlyInLane(p,muzzle,end) || !p.SpendRound()) return true;
 
             var mode=p.Cycle(Ticks,line.magnitude,Roll(),null,suppressing:true);
             p.SuppressiveBurst=true;
@@ -104,8 +104,9 @@ namespace Siltline
             p.ShotFacing=(aim-muzzle.Ground()).normalized;
             if (!p.AtPost) muzzle+=Vector3.ClampMagnitude((path.Point-muzzle)*.35f,.68f);
             var weapon=p.Gunner || p.MemberRole==Role.Guard ? Weapon.Machinegun : Weapon.Rifle;
-            var shot=PublishShot(p,muzzle,end,path,weapon,path.Hull ? Strike.Armor : Strike.Ground,false,path.Contact);
-            Impact(shot,null,null,false,mode);
+            bool hit=path.Contact!=null && !path.Hull;
+            var shot=PublishShot(p,muzzle,end,path,weapon,path.Hull ? Strike.Armor : hit ? Strike.Person : Strike.Ground,hit,path.Contact);
+            Impact(shot,hit ? path.Contact : null,path.ImpactWall(shot.Strike,path.Contact),false,mode);
             return true;
         }
 
