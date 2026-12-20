@@ -2366,7 +2366,6 @@ namespace Siltline.Editor
             float closest=float.PositiveInfinity;
             // Red Salt puts the yards 1.28 km apart. Require all three stops
             // and a real attack on time, then allow the pair its final march.
-            string march="";
             int advance=game.Ticks+603*Production.TicksPerSecond;
             int limit=advance;
             while (game.Ticks<limit && game.Winner==0)
@@ -2390,14 +2389,6 @@ namespace Siltline.Editor
                 foreach (var team in game.Teams(-1))
                     if (team.Role==Role.Line && !team.Safe && team.Leader.Mobile)
                         closest=Mathf.Min(closest,Vector2.Distance(team.Position,alder));
-                if (game.Resident.Secured==3 && (advance-game.Ticks)%(20*Production.TicksPerSecond)==0)
-                {
-                    march+=$" [{game.Seconds:F0}s rally {game.Resident.Rally}";
-                    foreach (var g in game.ResidentDesk.Units)
-                        if (g.Ready && g.Role is Role.Line or Role.Guard && g.Garrison<0)
-                            march+=$" {g.Id} {g.Position} to {g.Destination} {g.Activity}";
-                    march+="]";
-                }
                 bool reached=defended ? closest<=Person.RifleRange && incoming>0 && outgoing>0 : closest<48;
                 if (game.Ticks==advance && !reached)
                 {
@@ -2423,7 +2414,7 @@ namespace Siltline.Editor
             foreach (var g in game.ResidentDesk.Units)
                 if (g.Ready && g.Stats.Human) trace+=$" [{g.Id} {g.Role} {g.Position} to {g.Destination} {g.Activity}]";
             Require(false,$"Expansion stalled after distraction (offset {warmup}, defended {defended}, shots {incoming}/{outgoing}): {game.Resident.Secured} stops, "+
-                $"nearest Line {closest:F1} m at {game.Seconds:F0}s, response {responded}, resumed {resumed}.{trace}{march}");
+                $"nearest Line {closest:F1} m at {game.Seconds:F0}s, response {responded}, resumed {resumed}.{trace}");
         }
 
         static void PlotClearance(Skirmish game,Vector2 at)

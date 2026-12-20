@@ -135,21 +135,49 @@ namespace Siltline
             _=>(uint)op<=(uint)FieldOp.Trigger ? Skirmish.MineCost(f,(MineOrder)op) : 0
         };
 
+        static string FieldSection(FieldOp op) => op switch
+        {
+            FieldOp.Smoke or FieldOp.SuppressArea or FieldOp.Recon or FieldOp.Illuminate or FieldOp.Jam or FieldOp.Phone => "Support",
+            FieldOp.Capture or FieldOp.Recover or FieldOp.Repair or FieldOp.Salvage or FieldOp.Reinforce or
+                FieldOp.ClearWorks or FieldOp.Bridge or FieldOp.Demolish => "Field work",
+            _ => "Defences"
+        };
+
         void FieldDrawer(Rect body)
         {
             DrawerHeading(new Rect(body.x,body.y,body.width,44),"Field orders");
             var g=play.First;
-            int count=0;
-            foreach (var card in fieldCards) if (Game.OffersField(g,card.op)) count++;
-            float pitch=Mathf.Min(55,(body.height-80)/Mathf.Max(1,(count+1)/2));
-            float width=(body.width-6)*.5f;
-            Text(g.Call,body.x+3,body.y+57,15,ice,Type.Heavy,max:width);
-            Text("SUPPLIES",body.xMax-4,body.y+57,11,quiet,Type.Mono,Align.Right);
-            int i=0;
+            int count=0,rows=0,sections=0;
+            string last=null;
             foreach (var card in fieldCards)
             {
                 if (!Game.OffersField(g,card.op)) continue;
-                var r=new Rect(body.x+i%2*(width+6),body.y+76+i/2*pitch,width,pitch-4);
+                string section=FieldSection(card.op);
+                if (last!=section) { last=section; sections++; count=0; }
+                if (count++%2==0) rows++;
+            }
+            float pitch=Mathf.Min(54,(body.height-70-sections*28)/Mathf.Max(1,rows));
+            float width=(body.width-6)*.5f;
+            Icon(Insignia(g),body.x,body.y+45,22,ice);
+            Text(g.Call,body.x+28,body.y+56,16,ice,Type.Heavy,max:width);
+            Text(Join(Number((int)Game.Supplies)," supplies"),body.xMax-4,body.y+56,14,focusGold,Type.Mono,Align.Right);
+            int i=0;
+            float top=body.y+68;
+            last=null;
+            foreach (var card in fieldCards)
+            {
+                if (!Game.OffersField(g,card.op)) continue;
+                string section=FieldSection(card.op);
+                if (last!=section)
+                {
+                    top+=(i+1)/2*pitch;
+                    i=0;
+                    last=section;
+                    Text(section,body.x+2,top+14,14,quiet,Type.Heavy);
+                    Block(body.x+84,top+14,body.width-84,Hairline,fieldRule);
+                    top+=28;
+                }
+                var r=new Rect(body.x+i%2*(width+6),top+i/2*pitch,width,pitch-4);
                 int cost=FieldPrice(card.op,Game.Own.Faction);
                 bool hot=Hitbox(r,Action.FieldPick,card.help,(int)card.op);
                 ControlFace(r,hot);
