@@ -2710,7 +2710,11 @@ namespace Siltline
             bool direct=(sniper || suppressing) && reached;
             bool felt=direct;
             if (direct) enemy.Suppress(from,suppressing ? .42f : hit ? .8f : .46f,Ticks);
-            if (shot.Strike==Strike.Pass)
+            // A high miss has no landing effect, but nearby soldiers still hear
+            // the crack. Window exits and rounds leaving the map may end far away.
+            bool overhead=shot.Strike==Strike.Pass && !heavy && charge==null && enemy is { Inside:false } &&
+                (impact-DirectPoint(enemy)).sqrMagnitude<reach*reach;
+            if (shot.Strike==Strike.Pass && !overhead)
             {
                 if (!felt) enemy?.Suppress(from,pressure*.5f,Ticks);
                 return;
@@ -2723,6 +2727,13 @@ namespace Siltline
                 if (direct && q==enemy || q.Team.Side==shot.Side && !(hit && q==enemy)) continue;
                 float d=DistanceSquared(q.Aperture,at);
                 if (d>=reach*reach) continue;
+                if (overhead)
+                {
+                    if (q.Inside) continue;
+                    float dy=DirectPoint(q).y-impact.y;
+                    d+=dy*dy;
+                    if (d>=reach*reach) continue;
+                }
                 // The sector grid is flat. A wall strike in one room should
                 // not pin the people upstairs or on their way through the hall.
                 if (q.Inside && !q.AtPost || wall!=null && q.Inside && q.Building!=wall ||
