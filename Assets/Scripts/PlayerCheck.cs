@@ -8715,18 +8715,34 @@ namespace Siltline
                     $"report {g.ReportedAt}, safe {g.Safe}, archived {g.Archived(game.Ticks)}, span {field.Rig.Span}");
                 return c;
             }
-            yield return Click(mouse,At(first));
+            IEnumerator TapCounter(Group g,bool shift=false,bool sameFrame=false)
+            {
+                var hover=At(g);
+                // A lifted counter can cross a neighbour while the pointer is hovering.
+                Vector2 PressPoint()
+                {
+                    var point=At(g);
+                    var hit=hud.Hit(point,out bool fieldLabel);
+                    Require(fieldLabel && hit==(Action.Unit,g.Id) ? null : $"Counter {g.Call} at {point} hits {hit}");
+                    var previous=hud.Hit(hover,out _);
+                    if (previous!=hit) Debug.Log($"ZOOM {g.Call} moved {hover} to {point} before press, old point now hits {previous}");
+                    return point;
+                }
+                return Click(mouse,hover,shift,sameFrame,PressPoint);
+            }
+            yield return TapCounter(first);
             Require(field.Selection.Count==1 && field.First==first ? null : "a click on a counter did not pick its unit");
             var second=game.Groups.First(g=>g.Role==Role.Sniper);
-            yield return Click(mouse,At(second),true);
+            yield return TapCounter(second,true);
             Require(field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Shift-click did not add a unit");
-            yield return Click(mouse,At(second),true);
-            Require(field.Selection.Count==1 && !field.Selection.Contains(second) ? null : "Shift-click did not take a unit away");
-            yield return Click(mouse,At(second),shift:true,sameFrame:true);
+            yield return TapCounter(second,true);
+            Require(field.Selection.Count==1 && field.First==first ? null :
+                $"Shift-click on {second.Call} left {string.Join(", ",field.Selection.Select(g=>g.Call))}, expected only {first.Call}");
+            yield return TapCounter(second,shift:true,sameFrame:true);
             Require(!field.Dragging && field.Selection.Count==2 && field.Selection.Contains(second) ? null : "Fast Shift-click did not add a unit");
-            yield return Click(mouse,At(first),shift:true,sameFrame:true);
+            yield return TapCounter(first,shift:true,sameFrame:true);
             Require(field.Selection.Count==1 && field.First==second ? null : "Shift-click did not remove the first squad");
-            yield return Click(mouse,At(first),sameFrame:true);
+            yield return TapCounter(first,sameFrame:true);
             Require(!field.Dragging && field.Selection.Count==1 && field.First==first ? null : "Shift-toggle counted as a first tap");
             foreach (bool returnToStart in new[]{false,true})
             {
@@ -8741,7 +8757,7 @@ namespace Siltline
                 yield return null;
                 Require(!field.Dragging && field.First==first && field.Selection.Count==1 && field.SelectedPerson<0 ?
                     null : "Cancelled box changed the selection or inspected a soldier");
-                yield return Click(mouse,At(first),sameFrame:true);
+                yield return TapCounter(first,sameFrame:true);
                 Require(field.First==first && field.Selection.Count==1 ? null : "Cancelled box counted toward a double-click");
             }
             // Switching squads cancels the held press and breaks the previous click pair.
@@ -8753,22 +8769,22 @@ namespace Siltline
             Point(mouse,heldCounter);
             yield return null;
             Require(!field.Dragging && field.Selection.Count==1 && field.First==second ? null : "Cancelled counter release overrode the shortcut");
-            yield return Click(mouse,At(first),sameFrame:true);
+            yield return TapCounter(first,sameFrame:true);
             Require(field.Selection.Count==1 && field.First==first ? null : "First tap after a shortcut selected the whole role");
-            yield return Click(mouse,At(first),sameFrame:true);
+            yield return TapCounter(first,sameFrame:true);
             Require(field.Selection.Count>1 && field.Selection.All(g=>g.Role==first.Role) ? null : "Two fast taps missed the double-click");
             // End Follow before the camera leaves the wide view, then complete the pair on the counter.
-            yield return Click(mouse,At(first),sameFrame:true);
+            yield return TapCounter(first,sameFrame:true);
             Require(field.Selection.Count==1 && field.First==first ? null : "Completed double-click leaked into the next tap");
             field.Act(Action.Inspect,first.FollowSlot());
             Require(field.Following ? null : "Could not follow the first squad member");
             field.Act(Action.Unit,first.Id);
             Require(!field.Following && field.First==first && field.Selection.Count==1 ? null : "First tap did not leave Follow");
-            yield return Click(mouse,At(first),sameFrame:true);
+            yield return TapCounter(first,sameFrame:true);
             Require(field.Selection.Count>1 && field.Selection.All(g=>g.Role==first.Role) ? null : "Leaving Follow lost the first tap");
             for (int i=0;i<30;i++) yield return null;
-            yield return Click(mouse,At(first));
-            yield return Click(mouse,At(first));
+            yield return TapCounter(first);
+            yield return TapCounter(first);
             int lines=0;
             foreach (var g in game.Groups) if (g.Role==first.Role && game.CanOrder(g) && hud.CounterShown(g.Id)) ++lines;
             Require(field.Selection.Count==lines && lines>1 ? null : $"double-click picked {field.Selection.Count} of {lines} {first.Role}");
@@ -8793,7 +8809,7 @@ namespace Siltline
             // Wait for the projected markers and HUD hits to catch up with
             // the new camera pose before checking for empty ground.
             for (int i=0;i<4;i++) yield return null;
-            yield return Click(mouse,At(first),sameFrame:true);
+            yield return TapCounter(first,sameFrame:true);
             Require(field.Selection.Count==1 && field.First==first ? null : "Could not pick the first squad before clearing selection");
             // Pick open ground in the field, clear of terrain labels and
             // the selected units' card. Confirm the actual hover before clicking.
@@ -8819,7 +8835,7 @@ namespace Siltline
             yield return Click(mouse,open);
             Require(field.Selection.Count==0 ? null :
                 $"Empty ground at {open} kept selection, hit {hud.Hit(open,out _)}, house {field.HoveredStructure?.Name}, unit {field.Hovered?.Call}");
-            yield return Click(mouse,At(first),sameFrame:true);
+            yield return TapCounter(first,sameFrame:true);
             Require(field.Selection.Count==1 && field.First==first ? null : "A tap after clearing selection picked the whole role");
             var corner=new Vector2(float.MaxValue,float.MaxValue);
             var far=new Vector2(float.MinValue,float.MinValue);
@@ -10421,7 +10437,7 @@ namespace Siltline
             for (int i=0;i<5;i++) yield return null;
         }
 
-        static IEnumerator Click(UnityEngine.InputSystem.Mouse mouse,Vector2 at,bool shift=false,bool sameFrame=false)
+        static IEnumerator Click(UnityEngine.InputSystem.Mouse mouse,Vector2 at,bool shift=false,bool sameFrame=false,Func<Vector2> pressPoint=null)
         {
             var keys=UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
             var held=new UnityEngine.InputSystem.LowLevel.KeyboardState(shift ? new[]{UnityEngine.InputSystem.Key.LeftShift} : new UnityEngine.InputSystem.Key[0]);
@@ -10429,6 +10445,7 @@ namespace Siltline
             Point(mouse,at);
             yield return null;
             yield return null;
+            if (pressPoint!=null) at=pressPoint();
             Point(mouse,at,0,true);
             if (!sameFrame) yield return null;
             Point(mouse,at);
