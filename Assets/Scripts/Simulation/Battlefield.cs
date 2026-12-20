@@ -208,6 +208,64 @@ namespace Siltline
         }
     }
 
+    internal sealed class BridgeSpan
+    {
+        internal const float TrackOffset=1.086f, TrackWidth=.738f, TrackLift=.0845f;
+        internal const float HalfLength=9, Width=6.5f;
+        internal float HalfWidth => Width*.5f;
+        internal readonly int Id;
+        internal readonly bool Road;
+        internal readonly Vector2 Center,Axis,A,B;
+        internal readonly List<(Vector2 point,Travel mode)> Lanes=new();
+        readonly float level,grade;
+        internal int Strength, Fuse, ArmedBy, FellAt=-1;
+        internal Vector3 Charge;
+        internal bool Temporary;
+        internal bool Open => Strength>0;
+        internal bool Ruined => !Open && FellAt>=0;
+
+        internal BridgeSpan(int id,Vector2 center,Vector2 axis,Battlefield field,BridgeSpan original,bool road)
+        {
+            Id=id;
+            Road=road;
+            Center=center;
+            Axis=axis;
+            A=center-axis*HalfLength;
+            B=center+axis*HalfLength;
+            Strength=road ? 100 : 0;
+            // A planning survey shares the excavated bed, never another game's damage.
+            if (original!=null) { level=original.level; grade=original.grade; return; }
+            float a=field.Bed(A), b=field.Bed(B);
+            level=(a+b)*.5f+.06f;
+            grade=(b-a)/(2*HalfLength);
+        }
+
+        internal float Along(Vector2 p) => Vector2.Dot(p-Center,Axis);
+        internal float Across(Vector2 p) => Vector2.Dot(p-Center,Vector2.Perpendicular(Axis));
+        internal float Height(Vector2 p) => level+Along(p)*grade;
+        internal bool Contains(Vector2 p,float width) => Mathf.Abs(Along(p))<=HalfLength && Mathf.Abs(Across(p))<=width;
+
+        // A cell straddling a deck edge has a discontinuity. Clip the ray to the
+        // deck plane separately from the bilinear earth below it.
+        internal bool Blocks(Vector2 a,double start,Vector2 b,double end)
+        {
+            double low=start-Height(a), high=end-Height(b);
+            if (low>=0 && high>=0) return false;
+            double enter=0, leave=1;
+            return Clip(Along(a),Along(b),HalfLength) && Clip(Across(a),Across(b),HalfWidth) &&
+                low+(high-low)*(low<high ? enter : leave)<0;
+
+            bool Clip(double first,double last,double half)
+            {
+                if (first==last) return Math.Abs(first)<=half;
+                double near=first<last ? -half : half;
+                enter=Math.Max(enter,(near-first)/(last-first));
+                leave=Math.Min(leave,(-near-first)/(last-first));
+                return enter<=leave;
+            }
+        }
+    }
+
     public sealed class Battlefield
     {
         public readonly FieldSize Size;
@@ -220,6 +278,9 @@ namespace Siltline
         public readonly Vale Layout;
         internal readonly (string model,Vector2 at,float yaw,int side)[] FixedWorks;
         public readonly Routes Routes;
+        internal readonly List<BridgeSpan> Bridges=new(4);
+        int bridgeRevision;
+        internal int SurfaceRevision => Cuts.Count+bridgeRevision;
         public readonly List<(Vector2 a, Vector2 b,int front)> Cuts = new();
         internal readonly CraterBed Craters=new();
         readonly CraterBed[] craterReports={new(0),new(1),new(2),new(3)};
@@ -489,12 +550,16 @@ namespace Siltline
             }
             if (source==null)
                 for (int i=0;i<surface.Length;i++) surface[i]=layout.levels[i]*.01f;
+            BridgeCuts(source);
             for (int z = 0; z < Height; ++z)
             for (int x = 0; x < Width; ++x)
             {
                 int i=z*Stride+x;
                 if (source==null)
-                    ceilings[z*Width+x]=Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]))+Spoil;
+                {
+                    float high=Mathf.Max(Mathf.Max(surface[i],surface[i+1]),Mathf.Max(surface[i+Stride],surface[i+Stride+1]));
+                    ceilings[z*Width+x]=Mathf.Max(ceilings[z*Width+x],high+Spoil);
+                }
                 // Gradient of the bilinear ground at the cell centre. A
                 // surfaced road replaces the soil below.
                 float dx=surface[i+1]-surface[i]+surface[i+Stride+1]-surface[i+Stride];
@@ -1123,6 +1188,7 @@ namespace Siltline
         internal bool OnRoad(Vector2 p)
         {
             if (roads==null || !Size.Inside(p)) return false;
+            if (Routes.Crossing(p) is { } span && span.Contains(p,span.HalfWidth)) return span.Open;
             int cell=(int)p.y*Width+(int)p.x;
             return (roads[cell>>3] & (1<<(cell&7)))!=0;
         }
@@ -1734,6 +1800,7 @@ namespace Siltline
                 var p=Point(lo);
                 var q=Point(mid);
                 var r=Point(hi);
+                if (Routes.Crossing(q) is { Open:true } span && span.Blocks(p,HeightAt(lo),r,HeightAt(hi))) return false;
                 double left=HeightAt(lo)-Bed(p);
                 double middle=HeightAt(mid)-Bed(q);
                 double right=HeightAt(hi)-Bed(r);
@@ -1766,10 +1833,73 @@ namespace Siltline
             return t*t*(3-2*t);
         }
 
-        // Contact and order callers share these dry-ground answers.
+        // The arterial roads cross dry drainage cuts. Keep the ends shallow and
+        // passable so even after losing both decks a convoy can go around.
+        void BridgeCuts(Battlefield source)
+        {
+            bool urban=Layout.Id==District.Foundry;
+            var center=urban ? new Vector2(615,281) : new Vector2(477,397);
+            var axis=new Vector2(urban ? 5 : 10,1).normalized;
+            if (!OnRoad(center) || !OnRoad(Size.Mirror(center)) || Bed(center)<=0) return;
+            Cut(center,axis);
+            Cut(Size.Mirror(center),-axis);
+
+            void Cut(Vector2 at,Vector2 along)
+            {
+                var across=Vector2.Perpendicular(along)*(urban ? -1 : 1);
+                var road=Add(at,true);
+                var bypass=Add(at+across*16,false);
+                // The Foundry drain runs up to the retaining wall below the tower.
+                float start=urban ? -9 : -34, end=urban ? 37 : 44;
+                for (int z=(int)at.y-48;z<=(int)at.y+48;z++)
+                for (int x=(int)at.x-22;x<=(int)at.x+22;x++)
+                {
+                    var p=new Vector2(x,z);
+                    float u=Mathf.Abs(road.Along(p)), v=Vector2.Dot(p-at,across);
+                    var span=v<8 ? road : bypass;
+                    float lateral=Mathf.Abs(span.Across(p));
+                    if (source==null && u<14 && v>start && v<end)
+                    {
+                        ref float h=ref surface[z*Stride+x];
+                        float shoulder=(1-Smooth(3,6,lateral))*(1-Smooth(10,14,u));
+                        h=Mathf.Lerp(h,span.Height(p)-.06f,shoulder);
+                        float taper=Smooth(start,start+(urban ? 4 : 11),v)*(1-Smooth(end-12,end,v));
+                        float depth=2.85f*taper*(1-Smooth(3,7.5f,u));
+                        h-=Mathf.Min(depth,Mathf.Max(0,h-.18f));
+                    }
+                    p+=Vector2.one*.5f;
+                    u=Mathf.Abs(road.Along(p));
+                    v=Vector2.Dot(p-at,across);
+                    if (u>11 || v<start+(urban ? 1 : 5) || v>end-6) continue;
+                    span=v<8 ? road : bypass;
+                    lateral=Mathf.Abs(span.Across(p));
+                    Routes.BridgeCell(x,z,span,lateral,u<=8);
+                    // The sight broad phase must include either deck, even before it is built.
+                    if (source==null && lateral<=4) ceilings[z*Width+x]=span.Height(p)+Spoil;
+                }
+
+                BridgeSpan Add(Vector2 point,bool main)
+                {
+                    int id=Bridges.Count;
+                    var span=new BridgeSpan(id,point,along,this,source?.Bridges[id],main);
+                    Bridges.Add(span);
+                    return span;
+                }
+            }
+        }
+
+        internal void ChangeBridge(BridgeSpan span)
+        {
+            foreach (var (point,mode) in span.Lanes) Routes.Scenery(point,0,mode,span.Open);
+            ++bridgeRevision;
+            ShellChanged();
+        }
+
         public float Shore(Vector2 p) => float.PositiveInfinity;
-        public bool Bridge(Vector2 p,float width=3.25f) => false;
-        public bool PassableGoal(Vector2 p, Travel mode) => Size.Inside(p);
+        public bool Bridge(Vector2 p,float width=BridgeSpan.Width*.5f) =>
+            Routes.Crossing(p) is { Open:true } span && span.Contains(p,width);
+        public bool PassableGoal(Vector2 p, Travel mode) => Size.Inside(p) &&
+            (Routes.Crossing(p)==null || Routes.FreeInside(p,mode));
 
         // Scenery sits on one of the two survey triangles, even when a nearby
         // cut subdivides it. The bilinear bed can leave roots hanging on ridges.
@@ -1829,7 +1959,8 @@ namespace Siltline
             return depth;
         }
 
-        public float Natural(Vector2 p) => Bed(p);
+        public float Natural(Vector2 p) =>
+            Routes.Crossing(p) is { Open:true } span && span.Contains(p,span.HalfWidth) ? span.Height(p) : Bed(p);
 
         public float Bed(Vector2 p)
         {
@@ -2082,6 +2213,102 @@ namespace Siltline
                 }
             }
             (Banks??=new TrenchBanks(this)).Add(a,b,front,deferBanks);
+        }
+    }
+
+    public sealed partial class Skirmish
+    {
+        internal const int DemolitionCost=60;
+        internal IReadOnlyList<BridgeSpan> Bridges => Map.Bridges;
+
+        internal bool OpenBridge(BridgeSpan span)
+        {
+            if (span==null || span.Open || (uint)span.Id>=Bridges.Count || Bridges[span.Id]!=span) return false;
+            span.Strength=60;
+            span.Temporary=true;
+            Map.ChangeBridge(span);
+            return true;
+        }
+
+        internal string DemolishOrder(Group unit,Vector2 at,bool apply)
+        {
+            if (!Orderable(unit) || unit.Role is not (Role.Line or Role.Engineer) || unit.Pending || unit.Busy ||
+                unit.Boarding!=null || Team(unit).Work!=null) return "Select available infantry or engineers";
+            var span=Map.Routes.Crossing(at);
+            if (span==null || !span.Open || !span.Contains(at,span.HalfWidth+1)) return "Choose a standing bridge";
+            foreach (var p in Team(unit).People)
+            {
+                if (!p.Mobile || p.Inside || p.Pinned || p.InCare || p.Health!=Condition.Fit ||
+                    p.TravelPending || Ticks<p.DiveUntil) continue;
+                var point=Battlefield.NearestOnLine(p.Position,span.A,span.B);
+                if (DistanceSquared(p.Position,point)>36 || !Map.Routes.OpenSegment(p.Position,point,Travel.Foot) ||
+                    !new Look(p,Ticks,true).Sees(Map,point,.6f)) continue;
+                if (span.Fuse!=0) return "Bridge already wired";
+                var force=Of(unit.Side);
+                if (OrderCheck.Cost(force,DemolitionCost).Error is string error) return error;
+                if (!apply) return null;
+                force.Supplies-=DemolitionCost;
+                span.ArmedBy=unit.Side;
+                span.Charge=point.World(span.Height(point)+.1f);
+                span.Fuse=Ticks+5*Production.TicksPerSecond;
+                Desk(unit.Side).LogAt(Ticks,"Bridge wired / Move clear in 5 seconds",true,span.Center);
+                return null;
+            }
+            return "Stop a fit soldier within 6 m of the bridge";
+        }
+
+        internal void StepBridge()
+        {
+            foreach (var span in Map.Bridges)
+            {
+                if (span.Fuse==0) continue;
+                int left=span.Fuse-Ticks;
+                if (left>0 && left!=Grenade.Fuse-Grenade.Flight) continue;
+                var at=span.Charge;
+                // A planted charge has no thrower or flight to disclose.
+                var charge=new Grenade(at,at,0,span.Fuse-Grenade.Fuse);
+                if (left>0) { Scatter(charge,null); continue; }
+                AllGrenades.Add(charge);
+                foreach (var (side,picture) in pictures)
+                    if (side==span.ArmedBy || SeenBlast(at+Vector3.up,side)) picture.Grenades.Add(charge);
+                    else ++picture.UnseenBursts;
+                Blast(charge,null);
+                if (span.Open) DropBridge(span);
+            }
+        }
+
+        internal void DamageBridges(BlastCharge charge,Vector3 impact)
+        {
+            foreach (var span in Map.Bridges)
+            {
+                if (!span.Open) continue;
+                var p=impact.Ground();
+                float end=Mathf.Max(0,Mathf.Abs(span.Along(p))-BridgeSpan.HalfLength);
+                float side=Mathf.Max(0,Mathf.Abs(span.Across(p))-span.HalfWidth);
+                float rise=impact.y-span.Height(p);
+                float distance=Mathf.Sqrt(end*end+side*side+rise*rise);
+                if (distance>=charge.Core) continue;
+                span.Strength-=Mathf.RoundToInt(4*charge.Scale*(charge.Core-distance));
+                if (!span.Open) DropBridge(span);
+            }
+        }
+
+        void DropBridge(BridgeSpan span)
+        {
+            span.Strength=span.Fuse=span.ArmedBy=0;
+            span.Charge=default;
+            span.FellAt=Ticks;
+            Map.ChangeBridge(span);
+        }
+
+        internal void HashBridge(ref LanHash h)
+        {
+            h.Add(Bridges.Count);
+            foreach (var span in Map.Bridges)
+            {
+                h.Add(span.Strength); h.Add(span.Temporary); h.Add(span.Fuse); h.Add(span.ArmedBy); h.Add(span.FellAt);
+                if (span.Fuse!=0) h.Add(span.Charge);
+            }
         }
     }
 }

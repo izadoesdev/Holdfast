@@ -254,6 +254,7 @@ namespace Siltline
         Vector2 anchor;
         readonly Person vehicle;
         readonly SupplyRun truck;
+        internal Vector2 CurrentPosition => vehicle?.Position ?? truck.Position;
 
         internal RoadUser(Person person,SupplyRun run)
         {
@@ -823,8 +824,7 @@ namespace Siltline
                 // existing path. Resolve penetration before interpolation.
                 if (terrainChanged && (a.Team.Stats.Human || a.Mobile) && !a.Inside && !a.Recovered && !a.Team.Safe &&
                     !Map.Routes.Free(a.Position,a.Team.Stats.Travel) &&
-                    Map.Routes.Nearest(a.Position,a.Team.Stats.Travel,out var free,16) &&
-                    (a.Team.Stats.Human || Map.Routes.WreckClear(a.Driver,free,a.Facing)))
+                    Map.Routes.Recover(a.Position,a.Team.Stats.Travel,out var free,a.Driver,a.Facing,16))
                 {
                     a.Position=free;
                     a.Velocity=Vector2.zero;

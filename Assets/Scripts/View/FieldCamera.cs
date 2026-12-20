@@ -424,20 +424,21 @@ namespace Siltline
             return held.Ground()-Right*across-North*along;
         }
 
-        // The actual ray captures lens, viewport and resolution changes. Cuts
-        // are append-only, even when an excavation doesn't change pathfinding.
+        // Cuts change the earth and a lost or replaced deck changes the first hit.
         struct Probe
         {
             public Vector3 Origin, Direction, Point;
-            public int Cuts;
+            public int Revision;
         }
         Probe pointer;
         readonly Probe[] corners = new Probe[4];
 
         Vector3 Sample(Ray ray, ref Probe probe)
         {
-            if (probe.Cuts != map.GroundVersion || !probe.Origin.Equals(ray.origin) || !probe.Direction.Equals(ray.direction))
-                probe = new Probe { Origin = ray.origin, Direction = ray.direction, Cuts = map.GroundVersion, Point = GroundPoint(ray) };
+            if (probe.Revision!=map.GroundVersion ||
+                !probe.Origin.Equals(ray.origin) || !probe.Direction.Equals(ray.direction))
+                probe = new Probe { Origin=ray.origin, Direction=ray.direction,
+                    Revision=map.GroundVersion, Point=GroundPoint(ray) };
             return probe.Point;
         }
 

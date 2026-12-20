@@ -520,7 +520,7 @@ namespace Siltline
             if (revision!=map.Routes.RevisionOf(Travel.Wheel) && !map.Routes.Free(Position,Travel.Wheel))
             {
                 speed=0;
-                if (!map.Routes.Nearest(Position,Travel.Wheel,out var free) || !map.Routes.WreckClear(Driver,free,Facing)) return 0;
+                if (!map.Routes.Recover(Position,Travel.Wheel,out var free,Driver,Facing)) return 0;
                 Position=free;
                 revision=-1;
             }

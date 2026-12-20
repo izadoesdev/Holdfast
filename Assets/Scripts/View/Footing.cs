@@ -55,12 +55,11 @@ namespace Siltline
             Contrast = Mathf.Lerp(.72f,1,sun ? sun.shadowStrength : 0);
         }
 
-        // Art/district.py span: on both bridge meshes the wheel boards
-        // stand proud of the cross timbers represented by DeckHeight.
+        // Both permanent and temporary wheel boards sit above the cross timbers.
         internal static float BoardLift(Battlefield map, Vector2 p)
         {
-            const float offset = 1.086f, half = .738f*.5f;
-            return map.Bridge(p,offset+half) && !map.Bridge(p,offset-half) ? .0845f : 0;
+            const float offset=BridgeSpan.TrackOffset, half=BridgeSpan.TrackWidth*.5f;
+            return map.Bridge(p,offset+half) && !map.Bridge(p,offset-half) ? BridgeSpan.TrackLift : 0;
         }
 
         internal static float Surface(Battlefield map, Vector2 at) => map.GroundHeight(at)+BoardLift(map,at);

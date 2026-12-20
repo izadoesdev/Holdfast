@@ -29,6 +29,8 @@ namespace Siltline
         readonly List<(Vector2 a,Vector2 b)>[] walls;
         static int GridMask(Travel mode) => mode==Travel.Foot ? (int)mode|WallCenter : (int)mode;
         readonly Dictionary<int,(ushort foot,ushort wheel)> scenery=new();
+        readonly Dictionary<int,BridgeSpan> crossings=new();
+        readonly bool[] bridgeBlocks;
         Frontier immediate, foot;
         Frontier Immediate => immediate ??= new Frontier(this);
         readonly int[] modeRevision = { 0, 0 };
@@ -52,6 +54,7 @@ namespace Siltline
             blocked=new byte[count];
             fixedMask=new byte[count];
             checkPassage=new bool[Blocks];
+            bridgeBlocks=new bool[Blocks];
             narrow=new ulong[Blocks];
             narrowRevision=new int[Blocks];
             walls=new List<(Vector2,Vector2)>[Blocks];
@@ -505,7 +508,38 @@ namespace Siltline
             return true;
         }
 
-        internal bool Buildable(Vector2 p) => Size.Inside(p) && (fixedMask[Cell(p)] & GridMask(Travel.Foot))==0;
+        internal bool Buildable(Vector2 p) => Size.Inside(p) && (fixedMask[Cell(p)] & GridMask(Travel.Foot))==0 &&
+            Crossing(p)==null;
+
+        // Reserve the banks for both spans. A missing deck uses the same counted
+        // obstacles as removable scenery, so replacing it cannot open a second obstacle.
+        internal void BridgeCell(int x,int y,BridgeSpan span,float across,bool cut)
+        {
+            int cell=y*Width+x;
+            crossings.Add(cell,span);
+            bridgeBlocks[BlockOf(cell)]=true;
+            if (!cut) return;
+            var point=Center(cell);
+            Lane(Travel.Foot,span.HalfWidth-.8f);
+            Lane(Travel.Wheel,span.HalfWidth-1.85f);
+
+            void Lane(Travel mode,float half)
+            {
+                if (across>half) Block(point,0,mode);
+                else
+                {
+                    span.Lanes.Add((point,mode));
+                    if (!span.Open) Scenery(point,0,mode,false);
+                }
+            }
+        }
+
+        internal BridgeSpan Crossing(Vector2 p)
+        {
+            int x=(int)p.x,y=(int)p.y;
+            return (uint)x<Width && (uint)y<Height && bridgeBlocks[BlockOf(x,y)] &&
+                crossings.TryGetValue(y*Width+x,out var span) ? span : null;
+        }
 
         public void Block(Vector2 at, float radius, Travel modes) => Mark(at,radius,modes,0);
 
@@ -691,6 +725,36 @@ namespace Siltline
             var layer = layers[mode == Travel.Foot ? 0 : 1];
             layer.Refresh();
             return layer;
+        }
+
+        // Only displacement sees live traffic. A ground click must not disclose a hidden driver.
+        internal bool Recover(Vector2 at,Travel mode,out Vector2 result,RoadUser driver,Vector2 facing,int radius=12)
+        {
+            if (Crossing(at) is { Ruined:true } span && span.Contains(at,span.HalfWidth))
+            {
+                float along=span.Along(at);
+                var outward=span.Axis*Mathf.Sign(along);
+                float inset=mode==Travel.Wheel ? WreckSize(driver.Chassis).x+.2f : .75f;
+                var bank=at+outward*(BridgeSpan.HalfLength+inset-Mathf.Abs(along));
+                // Keep the entire chassis on its own bank, trying either shoulder if occupied.
+                for (int back=0;back<=8;back+=2)
+                for (int i=0;i<=8;i++)
+                {
+                    result=bank+outward*back+Vector2.Perpendicular(outward)*(2*Production.Spread(i));
+                    if (!Free(result,mode) || mode==Travel.Wheel && !Clear(result)) continue;
+                    return true;
+                }
+            }
+            return Nearest(at,mode,out result,radius) && (mode==Travel.Foot || WreckClear(driver,result,facing));
+
+            bool Clear(Vector2 point)
+            {
+                if (!WreckClear(driver,point,facing)) return false;
+                foreach (var other in Traffic)
+                    if (other!=driver && Overlap(driver.Chassis,point,facing,other.Chassis,other.CurrentPosition,other.Facing))
+                        return false;
+                return true;
+            }
         }
 
         // A click on a solid (e.g. the relay tower) means "stand alongside it".
