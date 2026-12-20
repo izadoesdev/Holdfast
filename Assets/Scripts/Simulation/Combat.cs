@@ -392,7 +392,8 @@ namespace Siltline
             }
             if (window==null && !enemy.Inside)
             {
-                if (exposure.Value!=1 && observer.Target!=enemy && !InReach(distanceSquared,reach*exposure.Value)) return false;
+                float share=Exposure(enemy,point,exposure);
+                if (share!=1 && !InReach(distanceSquared,reach*share)) return false;
                 if (!GroundSight(map,enemy,point)) return false;
             }
             else if (!Spot(map,enemy,point,exposure,false,out _)) return false;
@@ -423,12 +424,12 @@ namespace Siltline
             blocked=false;
             bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
             if (!exposure.HasValue && Hidden(p,!overall && tracking)) return false;
-            if (p.Inside && !p.AtPost) return Sees(map,point,p.Team.Stats.Eye);
+            float share=Exposure(p,point,exposure);
             bool following=overall ? retainWitness && observer==p.SightFor(observer.Team.Side).Witness : tracking ||
                 observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
                 (last.Position-p.Position).sqrMagnitude<64;
-            float share=engaged ? 1 : exposure ?? Conspicuous(p);
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
+            if (p.Inside && !p.AtPost) return Sees(map,point,p.Team.Stats.Eye,share:Mathf.Min(1,share));
             var into=p.Inside ? p.Building : null;
             if (!InView(point,into,share,tracking,p.Post)) return false;
             if (window==null && into==null) return GroundSight(map,p,point);
@@ -451,6 +452,22 @@ namespace Siltline
             return true;
         }
 
+        // Only posture is shared between witnesses. A flank for one can be in plain view of another.
+        float Exposure(Person p,Vector2 point,float? posture)
+        {
+            if (observer.Target==p) return 1;
+            float share=posture ?? Conspicuous(p);
+            if (!p.Team.Stealth || p.Stance==Stance.Stand || p.Exposed || !p.Sneaking(tick) ||
+                p.AtPost && p.Building.IsRoof(p.Post) || p.Team.Side==observer.Team.Side) return share;
+            var delta=point-Eye;
+            if (delta.sqrMagnitude<=CloseSquared) return share;
+            bool cover=p.Sheltered || p.CrossingDoor || p.Building!=null && (p.Position-p.Building.Door).sqrMagnitude<=4;
+            var facing=observer.TurretFacing!=Vector2.zero ? observer.TurretFacing : observer.Facing;
+            float advantage=cover ? 1 : Mathf.InverseLerp(.7f,0,Vector2.Dot(facing,delta)/delta.magnitude);
+            float concealment=p.Team.Role is Role.Scout or Role.Sniper ? .42f : .26f;
+            return share*(1-concealment*advantage*(1-p.FlareLight));
+        }
+
         // How far off someone can be picked out, as a share of the sight radius.
         float Conspicuous(Person p)
         {
@@ -460,8 +477,7 @@ namespace Siltline
             if (p.Sheltered) share*=.72f;
             if (p.Velocity.sqrMagnitude>.25f) share=Mathf.Min(1,share*1.25f);
             // The flash and the report give a firer away.
-            int fired=Mathf.Max(p.FireUntil,p.MortarFireUntil);
-            if (fired>0 && tick<fired+40) share=Mathf.Max(share,.9f);
+            if (p.RecentlyFired(tick)) share=Mathf.Max(share,.9f);
             return overall ? Mathf.Lerp(share,1,.6f) : share;
         }
 
@@ -570,7 +586,7 @@ namespace Siltline
         // Cosmetic directions sampled on a direct observation or a gesture.
         // Neither the renderer nor a missed observation follows a live actor.
         internal const int ContactInterval=12, ContactMemory=ContactInterval*2;
-        internal const int FireGestureTicks=12;
+        internal const int FireGestureTicks=12, FlashMemory=40;
         internal Vector2 LookFacing, ShotFacing;
         internal Vector2 TurretFacing, PreviousTurret;
         internal float GunSlope;
@@ -630,6 +646,13 @@ namespace Siltline
         internal ref int NextLook => ref firstSight.NextLook;
         public Stance Stance;
         public int FireUntil, ThrowUntil, DiveUntil, NextThrow, Grenades, NextRound, Burst, Bleeding;
+        internal int RevealUntil;
+        internal bool RecentlyFired(int tick)
+        {
+            int fired=Mathf.Max(FireUntil,MortarFireUntil);
+            return fired>0 && tick<fired+FlashMemory || Team.Stealth && tick<RevealUntil;
+        }
+
         internal bool ThrowInterrupted;
         internal bool ThrowingAt(int tick) => tick<ThrowUntil && !ThrowInterrupted && Mobile &&
             tick>=DiveUntil && (!Inside || AtPost);
@@ -1072,7 +1095,7 @@ namespace Siltline
                 if (!shooter.Team.Stats.Human || !Mobile || Team.Isolated || Ducked) return;
             }
             else if (!Profile.Armored(Team.Role)) return;
-            if (!CanEngage(shooter,(shooter.Aperture-Aperture).sqrMagnitude,tick,RangeSquared) ||
+            if (!CanEngage(shooter,(shooter.Aperture-Aperture).sqrMagnitude,tick,RangeSquared,attacked:true) ||
                 !new Look(this,tick).Sees(map,shooter)) return;
             // Infantry weigh the threat on their normal scan. Don't restart aim on every round.
             if (!foot && Target!=shooter && (!shooter.Threatens(this,tick) || Target?.Threatens(this,tick)!=true))
@@ -1082,12 +1105,14 @@ namespace Siltline
             shooter.ThreatUntil=tick+(foot ? ContactMemory : ThreatMemory);
         }
 
-        bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared)
+        bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared,bool attacked=false)
         {
             if (rangeSquared==0 || distanceSquared>rangeSquared || Team.HoldFire || Team.SuppressArea.HasValue ||
                 enemy.Team.Side==Team.Side ||
                 Team.ForcedTarget is Sighting target && target.Key!=enemy.Key) return false;
             if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
+            if (Team.Stealth && !Team.ForcedTarget.HasValue && !attacked && distanceSquared>Look.CloseSquared &&
+                !enemy.Threatens(this,tick)) return false;
             if (!DirectWeapon(enemy.Team.Stats)) return CanThrow(tick,distanceSquared);
             return !Launcher || Ammo>0;
         }
@@ -1396,7 +1421,7 @@ namespace Siltline
             bool stayLow=tick<lowUntil && !CommittedRun && !Sheltered && patient==null && Helper==null &&
                 Building==null && Team.Work==null && Team.Party<0 && !Serving;
             Stance=Inside ? Stance.Crouch : (Pinned || stayLow) && !Withdrawing(tick) ? Stance.Prone :
-                alert || Sheltered || patient!=null || Health==Condition.Injured || Serving ? Stance.Crouch : Stance.Stand;
+                alert || Sheltered || patient!=null || Health==Condition.Injured || Serving || Sneaking(tick) ? Stance.Crouch : Stance.Stand;
             if (alert && !Sheltered && !Inside && !Walking && !Pinned && patient==null && Team.Work==null &&
                 Building==null && Team.Party<0 && tick>=DiveUntil) Stance=Stance.Prone;
             if (tick<KneelingUntil && CanKneel(tick)) Stance=Stance.Crouch;
@@ -1968,6 +1993,35 @@ namespace Siltline
             return null;
         }
 
+        internal bool Stealthy(Group g) => Registered(g) && Team(g).Stealth;
+
+        internal string StealthOrder(Group unit,bool enabled)
+        {
+            if (!Orderable(unit) || !unit.Stats.Human) return "Select infantry on foot";
+            var team=Team(unit);
+            if (team.Stealth==enabled) return null;
+            team.Stealth=enabled;
+            foreach (var p in team.People)
+            {
+                if (enabled && p.Target is Person enemy &&
+                    p.TargetScore(enemy,(enemy.Aperture-p.Aperture).sqrMagnitude,Ticks)==float.MaxValue) p.DropContact(Ticks);
+                else p.NextCheck=Mathf.Min(p.NextCheck,Ticks+1);
+            }
+            // A same-tick camera query or target order must take a fresh look, without erasing a live lock.
+            foreach (var (side,picture) in pictures)
+            {
+                picture.SampledAt=-1;
+                if (side==team.Side) continue;
+                foreach (var p in team.People)
+                {
+                    ref var sight=ref p.SightFor(side);
+                    if (sight.NextLook>Ticks) sight.NextLook=Ticks;
+                }
+            }
+            visibleAt=-1;
+            return null;
+        }
+
         List<Person> GroundContacts(int side)
         {
             var picture=Picture(side);
@@ -2496,6 +2550,8 @@ namespace Siltline
         Shot PublishShot(Person p,Vector3 muzzle,Vector3 destination,ShotPath path,Weapon weapon,Strike strike,
             bool hit,Person recipient)
         {
+            // Accepting a move ends the firing gesture, but cannot conceal a recent shot.
+            if (p.Team.Stats.Human) p.RevealUntil=p.FireUntil+Person.FlashMemory;
             bool heavy=Profile.Armored(p.Team.Role);
             bool vehicle=strike==Strike.Armor && (heavy || p.Launcher);
             Shot ForSide(int side) => new Shot(muzzle,path.Point,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p,side),

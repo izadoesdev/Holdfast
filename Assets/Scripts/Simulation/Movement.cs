@@ -1111,6 +1111,7 @@ namespace Siltline
 
     internal sealed partial class Section
     {
+        internal bool Stealth;
         int marchTick=-1;
 
         // Snapshot once after radio delivery but before the first walker
@@ -1338,6 +1339,13 @@ namespace Siltline
             (rushing || OrderedRun)
                 ? Mathf.InverseLerp(.81f,.4f,Fatigue) : 0;
         internal bool Running => RunEffort>.05f && Velocity.sqrMagnitude>3.4f*3.4f;
+
+        // A distant sighting can put a squad on alert without spoiling a flank.
+        internal bool Sneaking(int tick) => Team.Stealth && Team.OrderedStance!=Stance.Stand &&
+            (CanSetPosture || Inside && Mobile && !Meeting) && Team.Work==null && !Serving &&
+            !OrderedRun && !rushing && !UnderPressure && tick>=pressureUntil &&
+            (tick>=alarmUntil || (danger-Position).sqrMagnitude>Look.CloseSquared) &&
+            tick>=DiveUntil && tick>=ThrowUntil && !RecentlyFired(tick);
 
         internal bool TrenchDuty => Team.TrenchOrder==LastOrder && OnMarch;
         // The queue placeholder keeps the order active but gives no safe first step over a bank.
@@ -2416,20 +2424,21 @@ namespace Siltline
             // A detour can replace the leg without advancing the cursor.
             float distance=delta.Equals(measuredLeg) ? legLength : delta.magnitude;
             bool final = cursor == steps.Count-1;
+            bool sneaking=Sneaking(tick);
             if (mode==Travel.Foot && Health==Condition.Fit && !Pinned && !Sheltered && !InPassage &&
                 patient==null && Helper==null && Duty is Duty.Moving or Duty.SeekingShelter or Duty.Returning &&
                 (Stance!=Stance.Prone || Duty==Duty.SeekingShelter || Withdrawing(tick)))
             {
-                if (!Team.OrderedStance.HasValue || !CanSetPosture) Stance=Stance.Stand;
+                if (!sneaking && (!Team.OrderedStance.HasValue || !CanSetPosture)) Stance=Stance.Stand;
                 // A distant squad report can schedule handovers without
                 // forcing every moving member into a sprint.
-                rushing=left>2 && (tick<pressureUntil ||
+                rushing=!sneaking && left>2 && (tick<pressureUntil ||
                     tick<alarmUntil && (Team.Overwatch && CanBound || Duty==Duty.SeekingShelter));
             }
             float run=RunEffort;
             float speed = (Team.Speed+RunBonus*run)*PersonalPace*(1-Fatigue*.3f);
             if (tick<SlowedUntil) speed*=.4f;
-            if (Team.OrderedStance==Stance && CanSetPosture)
+            if (sneaking || Team.OrderedStance==Stance && CanSetPosture)
                 speed *= Stance==Stance.Prone ? .27f : Stance==Stance.Crouch ? .63f : 1;
             else if (Stance==Stance.Prone && tick<lowUntil && !Pinned)
                 speed *= .27f;
@@ -2446,7 +2455,7 @@ namespace Siltline
             bool marching=Duty==Duty.Moving && OnMarch;
             if (marching && !FollowingTrench)
             {
-                var ground=UnderFire(tick) || HasNews(tick) || Target!=null || Team.Overwatch
+                var ground=sneaking || UnderFire(tick) || HasNews(tick) || Target!=null || Team.Overwatch
                     ? MarchGround.Cover : Team.PreferredGround;
                 heading=MarchHeading(map,tick,next,heading,distance,ground);
                 if (ground==MarchGround.Road && map.OnRoad(Position)) speed*=1.12f;

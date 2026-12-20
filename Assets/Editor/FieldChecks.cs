@@ -379,6 +379,7 @@ namespace Siltline.Editor
             Ew(Vale.Load());
             Phone(Vale.Load());
             Recon(Vale.Load());
+            Stealth(Vale.Load());
             Fire(Vale.Load());
             Bridge(Vale.Load());
             Temporary(Vale.Load());

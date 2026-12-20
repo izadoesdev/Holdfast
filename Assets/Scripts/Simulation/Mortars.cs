@@ -70,7 +70,7 @@ namespace Siltline
         internal Vector2 MountFacing;
         internal Vector2 Baseplate, Lay;
         internal FireMission Mission;
-        internal bool CanFireMortar => !HoldFire && !ForcedTarget.HasValue;
+        internal bool CanFireMortar => !HoldFire && !ForcedTarget.HasValue && (!Stealth || Mission is { Ordered:true });
         internal Vector2 OrderedPoint;
         internal int MissionOrder=-1;
         internal bool ResumeOnMission;
