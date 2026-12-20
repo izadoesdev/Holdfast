@@ -325,11 +325,14 @@ namespace Siltline
                             != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve) ||
                             member.CanReport && (member.SawAt>prior.SawAt && NewArmour(member.Direct,prior.Direct,now) ||
                                 member.HeardAt>prior.HeardAt && NewArmour(member.Shared,prior.Shared,now));
-                    if (!g.Stats.Human && member.Condition!=Condition.Dead && member.Injuries>prior.Injuries)
+                    if (!g.Stats.Human && member.CanReport &&
+                        (member.Injuries>prior.Injuries || member.Crew.Wounds!=prior.Crew.Wounds))
                     {
                         ReviewPending=true;
                         int strength=Profile.Durability(g.Role);
-                        LogAt(now,$"{g.Call} / hull {strength-member.Injuries}/{strength}",true,report.AtPoint,report.At);
+                        string change=member.Crew.Wounds==prior.Crew.Wounds ? null : " / "+member.Crew.Report(g.Stats);
+                        LogAt(now,$"{g.Call} / hull {strength-member.Injuries}/{strength}{change}",
+                            member.Injuries>prior.Injuries,report.AtPoint,report.At);
                     }
                     if (member.Condition==Condition.Dead && (g.Stats.Human
                         ? g.RecordDeath(member) : prior.Condition!=Condition.Dead))
@@ -381,7 +384,12 @@ namespace Siltline
             g.LinkSeconds = (now-report.At)*Skirmish.Step;
             g.Wounded = report.Wounded;
             g.Dead=report.Dead;
-            if (g.LostAt<0 && g.Dead==report.People.Length) g.LostAt=now;
+            if (g.LostAt<0 && g.Dead==report.People.Length)
+            {
+                g.LostAt=now;
+                if (!g.Stats.Human && report.People[0].Condition==Condition.Unable)
+                    LogAt(now,$"{g.Call} / Crew abandoned vehicle",true,report.AtPoint,report.At);
+            }
             g.Contact = contact;
             g.EnRoute = report.Moving;
             g.OnMission=report.OnMission;
@@ -434,13 +442,14 @@ namespace Siltline
             Safe = s.Safe;
             Surrendered=s.Surrendered;
             Destination = s.Destination;
-            Working = s.Work != null;
+            Working = s.Work != null || s.Bridging;
             // Corrections can change again while this roll call is in transit.
             var mission=s.Mission;
             OnMission=mission!=null;
             MissionTarget=mission?.Target ?? default;
             MissionAim=OnMission ? MissionTarget+mission.Offset : default;
-            Paused=Working && (s.Work.Stalled || s.Work.ResumeAt>tick);
+            Paused=s.Bridging ? s.BridgeWork.ResumeAt>tick || s.BridgeWork.Stalled>0 && leader.UnderFire(tick) :
+                s.Work!=null && (s.Work.Stalled || s.Work.ResumeAt>tick);
             Response = Reply==OrderReply.HeldUp ? "Held up: no way through" : s.Response;
             People = buffer ?? new PersonReport[s.People.Length];
             GarrisonName = null;
@@ -459,7 +468,8 @@ namespace Siltline
                 ref readonly var p=ref People[i];
                 if (p.Entry.Active && p.Entry.Building==s.Garrison?.Id && (!Entry.Active || p.Entry.At>Entry.At))
                     Entry=p.Entry;
-                if (p.Condition==Condition.Dead) ++Dead;
+                // A crewless vehicle vacates its roster slot, but the hull survives.
+                if (p.Condition==Condition.Dead || !s.Stats.Human && p.Condition==Condition.Unable) ++Dead;
                 else if (p.Condition != Condition.Unable) ++Present;
                 if (Accepted.TrenchPosts!=null && p.Condition!=Condition.Dead)
                 {
@@ -475,7 +485,7 @@ namespace Siltline
                         alert|=p.Vigil==Vigil.Alert;
                     }
                 }
-                if (p.Condition == Condition.Injured || p.Condition == Condition.Unable) ++Wounded;
+                if (p.Condition==Condition.Injured || s.Stats.Human && p.Condition==Condition.Unable) ++Wounded;
                 if (s.Party >= 0 && (p.Position-Destination).sqrMagnitude > (AtPoint-Destination).sqrMagnitude)
                     AtPoint = p.Position;
                 if (p.EnRoute) Moving=true;

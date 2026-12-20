@@ -458,6 +458,7 @@ namespace Siltline
             foreach(var cut in Game.Map.Cuts) ChartStroke(MapPoint(cut.a),MapPoint(cut.b),ExpandedMap?4:1.8f,ink);
             foreach(var line in Game.Map.Defences)
                 ChartStroke(MapPoint(line.a),MapPoint(line.b),ExpandedMap?3:1.4f,line.type==Works.Wire?Fade(paper,.8f):line.type==Works.TankTraps?quiet:amber);
+            HudPhone();
             foreach(var b in Buildings)
             {
                 // The survey already shows the district's roofs. Mark new
@@ -626,6 +627,7 @@ namespace Siltline
             // At inset scale the home badge can cover the entire view.
             if (!ExpandedMap) Viewport();
             SupportOverlay(true);
+            if (DistrictOpen) HudCapture();
             if (play.Mode==Tool.Select) OrderedTarget(true);
             if (Game.Towns.Count>0) TownMarkers(inside,true);
             if (!ExpandedMap)
@@ -2475,7 +2477,26 @@ namespace Siltline
                 bool hit=onMap || !ExpandedMap && !play.OverHud;
                 var tint=amber;
                 string reach="Pick on the field or map  /  Esc cancels";
-                if (play.Mode==Tool.DroneStrike && hit)
+                if (play.Mode==Tool.FieldPoint && hit)
+                {
+                    var point=play.MissionPoint;
+                    var op=play.FieldChoice;
+                    var error=Game.FieldOrder(play.First,op,point,false);
+                    bool risk=op==FieldOp.Trigger && Game.MineDanger(play.First,point);
+                    tint=error!=null || risk ? accent : ice;
+                    reach=Join(FieldLabel(op),"  /  ",error ?? (risk ? "Friendlies nearby  /  Click to trigger" : "Click to confirm  /  Esc cancels"));
+                    TargetMark(SupportScreen(point,onMap),tint,18);
+                    float radius=op switch
+                    {
+                        FieldOp.Jam=>Skirmish.JamRadius,
+                        FieldOp.Illuminate=>Skirmish.LightRadius,
+                        FieldOp.AP or FieldOp.AT or FieldOp.IED or FieldOp.Alarm or FieldOp.Decoy=>Skirmish.MineRadius,
+                        _=>0
+                    };
+                    if (radius>0 && (!onMap || ExpandedMap))
+                        SupportRing(onMap ? chart : new Rect(0,0,w-Side,h),onMap,point,radius,tint,true);
+                }
+                else if (play.Mode==Tool.DroneStrike && hit)
                 {
                     int key=DiveTarget(out var aim);
                     var error=Game.DiveError(play.First,key,out bool danger);

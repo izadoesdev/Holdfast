@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 
 namespace Siltline
 {
-    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation, ForceTarget, Patrol, DroneStrike }
+    public enum Tool { Select, Build, Rally, Occupy, AimMission, AirStation, ForceTarget, Patrol, DroneStrike, FieldPoint }
     public enum Panel { Field, Main, Setup, Options, Pause, Guide, Confirm, Leave, Report, Loading, Lan, Updates, WhatsNew }
     public enum Action
     {
@@ -26,7 +26,7 @@ namespace Siltline
         AirCycle, AirTrack, AirScope,
         TrenchShape, Support, RefundOnly,
         Later, LanScan, LanCopy, LanPaste, LanClear, LanPage, LanAddress, ForceTarget, HoldFire, FireAtWill, Muster, Unload, VoteYes, VoteNo, RepeatBuild, FitNearby, WorkSite, SendWorkers, CancelWork, ReportScroll, Delivery, RadioRange,
-        AddSupplyTruck, DroneStrike, MapInset
+        AddSupplyTruck, DroneStrike, MapInset, FieldOrders, FieldPick
     }
 
     public sealed partial class FieldGame : MonoBehaviour
@@ -170,7 +170,7 @@ namespace Siltline
         internal bool TrenchFits => TrenchNeeded>0 && TrenchPlaces.Count==TrenchNeeded;
         internal bool ShowTrench => TrenchNeeded>0 && (Mode==Tool.Occupy || aimTrench || Pulse<=0);
         internal Vector2 MissionPoint => Game.Map.Size.Clamp(hud.OverChart(Pointer) ? hud.ToMap(Pointer) : WorldMouse);
-        internal bool PickingPoint => Mode is Tool.AimMission or Tool.Patrol or Tool.DroneStrike;
+        internal bool PickingPoint => Mode is Tool.AimMission or Tool.Patrol or Tool.DroneStrike or Tool.FieldPoint;
         internal bool ShiftHeld => Keyboard.current?.shiftKey.isPressed==true;
         bool CanPatrol => Selection.Count==1 && SelectedPerson<0 && First.Role==Role.Drone && First.Scouting && Game.CanOrder(First);
         internal bool MissionSmoke => ShiftHeld;
@@ -1628,6 +1628,11 @@ namespace Siltline
                 if (plainTab) Act(Action.All);
                 plainTab=false;
             }
+            if (!hud.SupplyOpen && k.kKey.wasPressedThisFrame && CanFieldOrder)
+            {
+                Act(Action.FieldOrders);
+                return;
+            }
             if (!hud.SupplyOpen && k.pKey.wasPressedThisFrame)
             {
                 Act(k.shiftKey.isPressed ? Action.FireAtWill : Action.ForceTarget);
@@ -1891,7 +1896,8 @@ namespace Siltline
                 }
                 if (PickingPoint && !Modal && (!OverHud || hud.OverChart(Pointer)))
                 {
-                    if (Mode==Tool.DroneStrike)
+                    if (Mode==Tool.FieldPoint) PlaceFieldOrder(MissionPoint);
+                    else if (Mode==Tool.DroneStrike)
                     {
                         int contact=hud.DiveTarget(out var divePoint);
                         if (Game.DiveError(First,contact,out _) is string refusal)
@@ -2270,13 +2276,15 @@ namespace Siltline
 
         void ValidateOrderTool()
         {
-            if (Mode==Tool.Occupy && First==null || Mode==Tool.ForceTarget && !CanAim() ||
+            if (Mode==Tool.FieldPoint && (!CanFieldOrder || First!=fieldUnit) ||
+                Mode==Tool.Occupy && First==null || Mode==Tool.ForceTarget && !CanAim() ||
                 Mode==Tool.AimMission && !CanPickTarget || Mode is Tool.Patrol or Tool.DroneStrike && !CanPatrol)
                 Cancel();
         }
 
         void Cancel()
         {
+            fieldUnit=null;
             targetRequest=null;
             House=null;
             ResetBuild();
@@ -2421,6 +2429,15 @@ namespace Siltline
                         SendAir(Request.RecallAir);
                     break;
                 case Action.ToggleUnit: hud.ToggleUnit(); break;
+                case Action.FieldPick:
+                    if (hud.OpenPanel!=Action.FieldOrders || !CanFieldOrder || !Game.OffersField(First,(FieldOp)id)) break;
+                    BeginTool(Tool.FieldPoint);
+                    FieldChoice=(FieldOp)id;
+                    fieldUnit=First;
+                    break;
+                case Action.FieldOrders:
+                    if (!CanFieldOrder) break;
+                    goto case Action.ToggleRoster;
                 case Action.ToggleRoster:
                 case Action.ToggleScore:
                 case Action.Traffic:

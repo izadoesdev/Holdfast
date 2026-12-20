@@ -77,6 +77,8 @@ namespace Siltline
         internal Vector2 PatrolPoint(Section s,float ahead=0) => s.DroneTask==Patrol.Hover ? s.PatrolCenter :
             DroneLoop(s.DroneTask==Patrol.Orbit ? s.PatrolCenter : s.Position,Seconds*DroneOrbitRate+s.Id*2.4f+ahead);
 
+        internal bool DroneJammed(Section s,Vector2 pad) => Jammed(s.Side,pad) || s.Flight>0 && Jammed(s.Side,s.DronePoint);
+
         bool CanPilot(Group g) => g?.Role==Role.Drone && Orderable(g) && g.Scouting && g.Boarding==null &&
             !Team(g).AwaitingOrder(g) && Team(g).CanScout(Ticks);
 
@@ -144,6 +146,7 @@ namespace Siltline
             s.PreviousDronePoint=s.DronePoint;
             s.PreviousFlight=s.Flight;
             s.DronePoint=Vector2.MoveTowards(s.DronePoint,s.PatrolCenter,DroneNormalSpeed*Step);
+            if (s.DroneTarget>=0 && Jammed(s.Side,s.DronePoint)) s.DroneTarget=-1;
             const float descent=1.5f;
             float remaining=Vector2.Distance(s.DronePoint,s.PatrolCenter);
             s.Flight=Mathf.MoveTowards(s.Flight,Mathf.Clamp01(remaining/(DroneNormalSpeed*descent)),Step/descent);
@@ -168,6 +171,7 @@ namespace Siltline
                 record.FlightState=DroneState.Grounded;
             }
             bool idle=s.CanScout(Ticks,out var pad) && record.Boarding==null && !s.AwaitingOrder(record);
+            if (idle && s.Flight==0 && Jammed(s.Side,pad)) idle=false;
             if (!idle && s.Flight==0 && s.PreviousFlight==0) return;
             var previousVelocity=s.Flight==0 ? Vector2.zero : (s.DronePoint-s.PreviousDronePoint)/Step;
             s.PreviousFlight=s.Flight;
@@ -193,6 +197,13 @@ namespace Siltline
             DroneAttitude(s,previousVelocity);
 
             bool wasScouting=record.Scouting;
+            // Return on the aircraft's own navigation. Lose sight on the entry tick, before the sweep.
+            if (idle && DroneJammed(s,pad))
+            {
+                idle=false;
+                s.DroneTask=Patrol.Returning;
+                if (wasScouting) Desk(s.Side).LogAt(Ticks,s.Call+" / Drone jammed, returning",position:s.DronePoint);
+            }
             record.FlightState=!idle ? (s.Flight>0 ? DroneState.Recalling : DroneState.Grounded) :
                 s.Flight<1 ? DroneState.Launching : DroneState.Scouting;
             if (!record.Scouting) return;
@@ -226,6 +237,7 @@ namespace Siltline
             // a personal sighting or replace a pending order.
             Person found=null;
             var desk=Desk(s.Side);
+            if (!desk.Units[s.Id].Scouting) return;
             int oldest=Ticks;
             var area=Nearby(s.DronePoint,DroneRadius);
             for (int y=area.yMin;y<area.yMax;y++)
@@ -256,7 +268,7 @@ namespace Siltline
             if (Desk(s.Side).Units[s.Id].Scouting)
                 return InDroneView(s.DronePoint,p) && ClearDroneView(s.DronePoint,p);
             // During a dive only the locked contact can stay visible.
-            return s.DroneTarget==p.Key && Ticks<s.DroneUntil && s.CanScout(Ticks) &&
+            return s.DroneTarget==p.Key && Ticks<s.DroneUntil && s.CanScout(Ticks,out var pad) && !DroneJammed(s,pad) &&
                 InDroneView(s.DronePoint,p) && !ProtectedYard(s.Company,p.Position) &&
                 ClearDroneView(s.DronePoint,p,DroneAltitude(s.Flight));
         }
@@ -266,7 +278,7 @@ namespace Siltline
             DistanceSquared(eye,p.Position)<=DroneRadius*DroneRadius;
 
         bool ClearDroneView(Vector2 eye,Person p,float altitude=DroneHeight) =>
-            Map.ClearSight(eye,altitude,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
+            !UnderNet(p) && Map.ClearSight(eye,altitude,p.Position,p.Team.Stats.Eye+p.FloorHeight,null,p.Inside ? p.Building : null);
 
         static float DroneAltitude(float flight) => Mathf.SmoothStep(DroneReleaseHeight,DroneHeight,flight);
 

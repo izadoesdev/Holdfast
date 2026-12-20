@@ -104,6 +104,7 @@ namespace Siltline
             {
                 int before=Stage;
                 if (value>=1 && integrity<1) LastStrike=null;
+                if (value>=1 || value<=0) Fire=null;
                 integrity=value;
                 bool restored=value>=1 && FractureCount>0;
                 if (restored)
@@ -121,6 +122,7 @@ namespace Siltline
             }
         }
         internal float PendingDamage;
+        internal StructureFire Fire;
         internal int LastStage;
         internal int[] PostLostAt;
         public int Stage => Collapsed ? 4 : Integrity<.25f ? 3 : Integrity<.5f ? 2 : Integrity<.75f ? 1 : 0;
@@ -320,6 +322,9 @@ namespace Siltline
         // window must never restore a station lost in the original collapse.
         int openPosts, mappedStage=-1;
         Vector2 mappedOrigin;
+        // Heat denies a firing position without changing public masonry or shot paths.
+        internal bool Burning(int i) => Fire!=null && (Fire.Closed & (1<<i))!=0;
+        internal bool SafePost(int i) => !Burning(i) && Available(i);
         internal bool Available(int i) => Available(i,false);
         bool Available(int i,bool readOnly) =>
             !WindowLost(i) && (Stage==0 || !Collapsed && (StandingPosts(readOnly) & (1<<i))!=0);
@@ -858,7 +863,7 @@ namespace Siltline
             int free=-1, best=int.MinValue;
             for (int i=0;i<Holders.Length;i++)
             {
-                if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
+                if (Holders[i]!=null || (changing & (1<<i))!=0 || !SafePost(i)) continue;
                 if (!CanAdapt) { free=i; break; }
                 int level=Level(i);
                 int score=-32*walls[sides[i]]-4*Mathf.Min(3,levels[level]);
@@ -1045,7 +1050,7 @@ namespace Siltline
             float shortest=float.MaxValue;
             for (int i=0;i<Holders.Length;i++)
             {
-                if (Holders[i]!=null || (taken & (1<<i))!=0 || !Available(i) ||
+                if (Holders[i]!=null || (taken & (1<<i))!=0 || !SafePost(i) ||
                     !HasSill(i) || Storey(i)!=Storey(from)) continue;
                 float distance=BetweenPosts(from,i);
                 if (distance<shortest) { best=i; shortest=distance; }
@@ -1101,7 +1106,7 @@ namespace Siltline
             bool reposition=displace || p.Inside && !directed && stats!=null && p.Ammo>0 && p.DirectWeapon(stats);
             bool watching=Covers(p,p.Post,matches);
             if (!displace && watching && (!(needsLauncher || reserveShot || reposition) || InRange(p,p.Post))) return -1;
-            if (directed && p.Relief>=0 && Holders[p.Relief]==null && Covers(p,p.Relief,matches)) return p.Relief;
+            if (directed && p.Relief>=0 && Holders[p.Relief]==null && SafePost(p.Relief) && Covers(p,p.Relief,matches)) return p.Relief;
             int changing=0, covering=0, sameSide=0;
             for (int i=0;i<Holders.Length;i++)
             {
@@ -1133,7 +1138,7 @@ namespace Siltline
             float score=float.MinValue, shortest=float.MaxValue;
             for (int i=0;i<Holders.Length;i++)
             {
-                if (Holders[i]!=null || (changing & (1<<i))!=0 || !Available(i)) continue;
+                if (Holders[i]!=null || (changing & (1<<i))!=0 || !SafePost(i)) continue;
                 // Step away from the struck opening, staying low on this floor.
                 if (displace && (!HasSill(i) || Storey(i)!=Storey(p.Post) ||
                     (Window(i)-Window(p.Post)).sqrMagnitude<Battlefield.SlotGapSquared)) continue;
@@ -1165,7 +1170,7 @@ namespace Siltline
                 {
                     int i=mate.Post;
                     if (mate==p || mate.Inside || mate.Building!=this || i<0 || mate.PostedAt!=null ||
-                        !mate.Mobile || Holders[i]!=mate || !Available(i) || !InRange(p,i)) continue;
+                        !mate.Mobile || Holders[i]!=mate || !SafePost(i) || !InRange(p,i)) continue;
                     if (!p.Launcher && mate.Ammo>0 && InRange(mate,i)) continue;
                     if (Covers(p,i,matches)) return i;
                 }
@@ -1190,7 +1195,7 @@ namespace Siltline
             for (int i=0;i<Holders.Length;i++)
             {
                 int side=sides[i], count=watching[side];
-                if (Holders[i]!=null || side==current || !Available(i)) continue;
+                if (Holders[i]!=null || side==current || !SafePost(i)) continue;
                 bool blind=(clearPosts & (1<<p.Post))==0;
                 if (count!=0 || (clearPosts & (1<<i))==0 || !blind && watching[current]<=1) continue;
                 if (best>=0 && (Level(best)==Level(p.Post) || Level(i)!=Level(p.Post))) continue;
@@ -1241,10 +1246,13 @@ namespace Siltline
             if (b != null && !b.Collapsed)
             {
                 if (b.Integrity==1 && b.PendingDamage==0) b.BreakOrigin=impact.Ground();
-                b.StrikeWall(impact,amount*(1-.3f*b.Fortification),Ticks);
+                float exposure=1-.3f*b.Fortification;
+                float load=amount*exposure;
+                b.StrikeWall(impact,load,Ticks);
+                if (b.CanAdapt && load>=.09f) (b.Fire??=new()).Kindle(b,Ticks,impact);
                 // A breach removes a smaller fraction of a longer perimeter. Small houses count as 6 m square.
                 if (b.CanAdapt) amount*=4f/Mathf.Max(6f,b.Half.x+b.Half.y);
-                b.PendingDamage=Mathf.Min(b.Integrity,b.PendingDamage+amount*(1-.3f*b.Fortification));
+                b.PendingDamage=Mathf.Min(b.Integrity,b.PendingDamage+amount*exposure);
             }
         }
 
@@ -1260,6 +1268,7 @@ namespace Siltline
                             if (job.Building==b) job.ResumeAt=Ticks+4*Production.TicksPerSecond;
                 b.PendingDamage-=change;
                 b.Integrity=Mathf.Max(0,b.Integrity-change);
+                bool spread=b.Fire!=null && Burn(b,b.Fire);
                 if (b.Integrity<.00001f) b.Integrity=0;
                 bool damaged=b.Stage>b.LastStage;
                 if (damaged) TownDamage(b);
@@ -1267,10 +1276,10 @@ namespace Siltline
                 else
                 {
                     if (damaged) CancelInvalidWork(b);
-                    if (damaged || change>0 && b.LostWindows)
+                    if (damaged || spread || change>0 && b.LostWindows)
                     {
                         for (int i=0;i<b.Holders.Length;i++)
-                            if (b.Holders[i] is Person holder && !b.Available(i)) holder.LosePost(Map,Ticks);
+                            if (b.Holders[i] is Person holder && !b.SafePost(i)) holder.LosePost(Map,Ticks);
                         if (damaged && b.Side!=0) Desk(b.Side).LogAt(Ticks,$"{b.Name} damaged / {b.Capacity} spaces left",true,b.Center);
                     }
                     b.LastStage=b.Stage;
@@ -1550,9 +1559,9 @@ namespace Siltline
         {
             // Losing a sill does not condemn the whole floor. Retreat through
             // the hall before using the street, even on Hold Fire.
-            if (Inside && Mobile && !exiting && Building.WindowLost(Post))
+            if (Inside && Mobile && !exiting && (Building.WindowLost(Post) || Building.Burning(Post)))
             {
-                if (relief>=0 && Building.Available(relief) && Building.Holders[relief]==null) return;
+                if (relief>=0 && Building.SafePost(relief) && Building.Holders[relief]==null) return;
                 if (AtPost && !Building.Contested)
                 {
                     int safe=Building.Refuge(Post);
@@ -1650,13 +1659,13 @@ namespace Siltline
         // encounter. Structural damage can still invalidate the room.
         void StayInside()
         {
-            if (!Meeting || !Building.Available(Post)) Return();
+            if (!Meeting || !Building.SafePost(Post)) Return();
         }
 
         internal void Return()
         {
             after = null;
-            if (!Building.Available(Post))
+            if (!Building.SafePost(Post))
             {
                 // A halt or a repeated hold cannot put someone back into
                 // the room that forced them out.
@@ -1689,7 +1698,8 @@ namespace Siltline
         Vector2 Outside(Battlefield map, int tick)
         {
             var b = Building;
-            var threat = tick < alarmUntil ? danger : Position+map.Outward(Team.Side,Position);
+            var threat = tick < alarmUntil ? danger : b.Fire!=null ? b.Window(b.Fire.Vents[^1].post) :
+                Position+map.Outward(Team.Side,Position);
             var away = (b.Center-threat).sqrMagnitude > .01f ? (b.Center-threat).normalized : -b.Facing(0);
             float Score(Vector2 at) => 3*Vector2.Dot((at-b.Center).normalized,away)
                 -.12f*(at-b.Door).magnitude+(map.Sheltered(at) ? 1.5f : 0);
@@ -1887,7 +1897,7 @@ namespace Siltline
         void Indoors(Battlefield map,int tick)
         {
             if (relief>=0 && reliefOrder>=0 && (Pinned || !FreeToShift || Team.LastOrder!=reliefOrder ||
-                Building.Holders[relief]!=null || !Building.Available(relief))) Return();
+                Building.Holders[relief]!=null || !Building.SafePost(relief))) Return();
             if (hall.Count > 0)
             {
                 var next = hall[0];
@@ -1912,7 +1922,7 @@ namespace Siltline
                 reached = exiting ? hall.Count-1 : relief>=0 || Meeting ? reached-1 : reached+1;
                 // Reconsider a directed shot at a junction or landing, never halfway up a flight.
                 bool turning=hall.Count==0 ? relief>=0 : vertical!=0;
-                if (turning && Duty==Duty.Holding && !Meeting && !exiting && Building.Available(Post) && CanChangeWatch(tick) &&
+                if (turning && Duty==Duty.Holding && !Meeting && !exiting && Building.SafePost(Post) && CanChangeWatch(tick) &&
                     DirectedTarget is Sighting order)
                 {
                     int other=Building.Response(this,map,(order.Position,order.Stats,order.Facing,order.Post));
@@ -1927,7 +1937,7 @@ namespace Siltline
                 if (relief>=0)
                 {
                     // Turn at a real junction if a different approach becomes threatened.
-                    if (Building.Available(Post) && reliefOrder>=0 && WatchReport(tick) is { } report)
+                    if (Building.SafePost(Post) && reliefOrder>=0 && WatchReport(tick) is { } report)
                     {
                         int best=Building.Response(this,map,report,displace:changingSill);
                         if (best>=0 && best!=relief && Building.Junction(Post,best,reached)<reached)
@@ -1938,9 +1948,10 @@ namespace Siltline
                         }
                         relief=best;
                     }
-                    if (relief>=0 && Building.Holders[relief]==null && Building.Available(relief) && !Building.Contested && !Pinned)
+                    if (relief>=0 && Building.Holders[relief]==null && Building.SafePost(relief) && !Building.Contested && !Pinned)
                         ChangePost(relief);
                     relief=-1;
+                    if (!Building.SafePost(Post)) { Exit(forced:true); return; }
                     Way(reached+1);
                     return;
                 }

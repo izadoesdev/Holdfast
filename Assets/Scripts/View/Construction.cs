@@ -170,7 +170,7 @@ namespace Siltline
             // Art/machines.py: VehicleWorks, eight swatches across.
             enum Tile
             {
-                Team=3, Canvas=4, Panel=5, Glass=8, Alloy=13, Steel=14,
+                Team=3, Canvas=4, Panel=5, Flag=7, Glass=8, Alloy=13, Steel=14,
                 Plank=16, Wood=17, Log=18, Bag=19, Web=20, Rope=21, Crate=22, Cargo=23,
                 Lamp=24, Red=25, Hazard=27,
                 Concrete=32, Gravel=33, Earth=34, Sod=35, Roof=36, Cream=37,
@@ -178,7 +178,7 @@ namespace Siltline
             }
 
             // One set of scratch buffers for the field, sized for the command
-            // site. Each piece has six independent hard-edged quads.
+            // site. Each piece has six quads, a block or three double-sided cloth panels.
             const int Pieces=240, Vertices=6*4;
             readonly List<Vector3> points=new(Pieces*Vertices), normals=new(Pieces*Vertices);
             readonly List<Vector4> tangents=new(Pieces*Vertices);
@@ -408,24 +408,26 @@ namespace Siltline
                 var x=right*(size.x*.5f);
                 var y=up*(size.y*.5f);
                 var z=forward*(size.z*.5f);
-                var corner=new Vector2((tile%columns+.068f)/columns,1-(tile/columns+.932f)/rows);
-                float u=.864f/columns,v=.864f/rows;
-                Face(center+z,x,y,forward,right);
-                Face(center-z,-x,y,-forward,-right);
-                Face(center+x,-z,y,right,-forward);
-                Face(center-x,z,y,-right,forward);
-                Face(center+y,x,-z,up,right);
-                Face(center-y,x,z,-up,right);
+                var cell=Swatch(tile,columns,rows);
+                Face(center+z,x,y,forward,right,cell);
+                Face(center-z,-x,y,-forward,-right,cell);
+                Face(center+x,-z,y,right,-forward,cell);
+                Face(center-x,z,y,-right,forward,cell);
+                Face(center+y,x,-z,up,right,cell);
+                Face(center-y,x,z,-up,right,cell);
+            }
 
-                void Face(Vector3 p,Vector3 across,Vector3 rise,Vector3 normal,Vector3 tangent)
-                {
-                    points.Add(p-across-rise); points.Add(p+across-rise);
-                    points.Add(p+across+rise); points.Add(p-across+rise);
-                    var t=new Vector4(tangent.x,tangent.y,tangent.z,1);
-                    for (int i=0;i<4;i++) { normals.Add(normal); tangents.Add(t); }
-                    uv.Add(corner); uv.Add(corner+new Vector2(u,0));
-                    uv.Add(corner+new Vector2(u,v)); uv.Add(corner+new Vector2(0,v));
-                }
+            static Rect Swatch(int tile,int columns,int rows) =>
+                new((tile%columns+.068f)/columns,1-(tile/columns+.932f)/rows,.864f/columns,.864f/rows);
+
+            void Face(Vector3 p,Vector3 across,Vector3 rise,Vector3 normal,Vector3 tangent,Rect cell)
+            {
+                points.Add(p-across-rise); points.Add(p+across-rise);
+                points.Add(p+across+rise); points.Add(p-across+rise);
+                var t=new Vector4(tangent.x,tangent.y,tangent.z,Mathf.Sign(cell.width));
+                for (int i=0;i<4;i++) { normals.Add(normal); tangents.Add(t); }
+                uv.Add(cell.min); uv.Add(new(cell.xMax,cell.y));
+                uv.Add(cell.max); uv.Add(new(cell.x,cell.yMax));
             }
         }
     }

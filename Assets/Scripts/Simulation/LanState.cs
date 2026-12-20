@@ -78,6 +78,8 @@ namespace Siltline
         {
             var h=Skirmish.LanHash.Start;
             h.Add(pinned);
+            if (SlowedUntil>tick) h.Add(SlowedUntil);
+            if (Team.RiskField!=0 && Slot==0) { h.Add(Team.RiskOrder); h.Add(Team.RiskField); }
             // A passenger door stays closed through a pivot, even at zero speed.
             if (Team.Stats.Seats>0) h.Add(face);
             h.Add(Outlook); h.Add((int)Vigil);
@@ -163,6 +165,7 @@ namespace Siltline
                 h.Add(ai.DecisionState); h.Add((int)ai.Chosen); h.Add(ai.Phase); h.Add(ai.Secured); h.Add(ai.Mark);
             }
             ObjectiveState(ref h);
+            MineState(ref h);
 
             foreach (var f in sides)
             {
@@ -260,7 +263,7 @@ namespace Siltline
             foreach (var flight in inbound)
             {
                 var round=shells[flight.index];
-                h.Add(round.Side); h.Add(round.Explosion); h.Add(round.Landing); h.Add(round.Adjusting);
+                h.Add(round.Side); h.Add(round.Tick); h.Add(round.Explosion); h.Add(round.Landing); h.Add(round.Adjusting);
                 h.Add((int)round.Source); h.Add(round.Smoke);
                 h.Add(flight.crew.Id); h.Add(flight.crew.Mission==flight.mission);
             }
@@ -269,6 +272,22 @@ namespace Siltline
 
         void ObjectiveState(ref LanHash h)
         {
+            HashTow(ref h);
+            HashBridge(ref h);
+            HashTemporary(ref h);
+            HashPhone(ref h);
+            HashEw(ref h);
+            HashLight(ref h);
+            HashSmoke(ref h);
+            HashEquipment(ref h);
+            HashSalvage(ref h);
+            HashCraters(ref h);
+            HashEngineering(ref h);
+            HashCrew(ref h);
+            HashCapture(ref h);
+            HashRecon(ref h);
+            HashSuppress(ref h);
+            HashFire(ref h);
             h.Add((int)Rules.Mode);
             if (Rules.Mode==BattleMode.Conquest)
             {
@@ -368,7 +387,7 @@ namespace Siltline
                 foreach (var w in f.Works)
                 {
                     Add(w.Ticket); Add((int)w.Type); Exact(w.Start); Exact(w.End); Add(System.BitConverter.SingleToInt32Bits(w.Yaw)); Add(w.Building?.Id ?? -1);
-                    Add(w.Paid); Add(w.Staff); Add(w.Dug);
+                    Add(w.Paid); Add(w.Staff); Add(w.Dug); Add(w.LastWorkTick);
                     Add(w.Sappers?.Id ?? -1); Add(w.LeadHand?.Key ?? -1); Add(w.SecondHand?.Key ?? -1); Add(w.Laid); Add(w.Length);
                     long work=System.BitConverter.DoubleToInt64Bits(w.Completed);
                     Add((uint)work); Add((uint)(work>>32));
@@ -419,7 +438,9 @@ namespace Siltline
 
             internal void Status(in PersonReport report)
             {
-                Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Recovered);
+                Add(report.Key); Add(report.At); Add((int)report.Condition); Add(report.Experience);
+                if (report.Crew.Wounds!=0) Add((int)report.Crew.Wounds);
+                Add(report.Recovered);
                 if (report.Aboard) Add(true);
                 Add((int)report.Duty); Add(report.CarePartner!=null); Add(report.Position);
                 Add(report.Aperture); Add(report.WeaponRange);
@@ -553,7 +574,7 @@ namespace Siltline
                 Add(p.StepsLeft); Add(p.FollowingTrench); Add(p.Stalled); Add(p.MarchGoal);
                 Add(p.Building?.Id ?? -1); Add(p.Inside); Add(p.Post);
                 Add((int)p.Health); Add((int)p.Duty); Add((int)p.Stance); Add(p.Injuries); Add(p.Bleeding);
-                Add(p.Strain); Add(p.Fatigue); Add(p.Aid); Add(p.Experience); Add(p.RestUntil); Add(p.Recovered);
+                Add(p.Strain); Add(p.Fatigue); Add(p.Aid); Add(p.Experience); Add(p.NextFieldExperience); Add(p.RestUntil); Add(p.Recovered);
                 Add(p.Helper?.Key ?? -1); Add(p.ReturningPatient); Add(p.Dragging); Add(p.Scrapped); Add(p.DamageTick);
                 Add(p.ReactionFingerprint(tick));
                 Add(p.AidFingerprint(tick));

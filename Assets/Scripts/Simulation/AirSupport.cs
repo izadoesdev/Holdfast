@@ -91,7 +91,7 @@ namespace Siltline
         // The Reaper tracks the whole station circle, independently of the
         // low patrol drone's sight lines. Only the aerial feed gets these tracks.
         bool AirSees(Force f,Person p) => p.Team.Side!=f.Side && p.Mobile && !p.Team.Isolated &&
-            f.Air.Covers(Ticks,p.Position);
+            f.Air.Covers(Ticks,p.Position) && !UnderNet(p);
 
         internal bool AirSeesPoint(Vector3 point) => Own.Air.Covers(Ticks,point.Ground());
 

@@ -747,8 +747,8 @@ namespace Siltline.Editor
                 symbols.Add(icon,plan.Name);
             }
             // Team swaps the colour sheet, keeping one normal map per family.
-            foreach (var name in new[]{"Uniform","Uniform_Rival","Uniform_Free","Village",
-                "VehicleWorks","VehicleWorks_Rival","VehicleWorks_Free","VehicleWorks_Neutral"})
+            foreach (var name in new[]{"Uniform","Uniform_Rival","Uniform_Free","Uniform_China","Village",
+                "VehicleWorks","VehicleWorks_Rival","VehicleWorks_Free","VehicleWorks_China","VehicleWorks_Neutral"})
             {
                 var paint=Resources.Load<Material>("Field/Materials/"+name);
                 var colour=Resources.Load<Texture2D>("Field/Models/"+name);

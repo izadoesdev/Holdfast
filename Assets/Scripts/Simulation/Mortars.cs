@@ -459,7 +459,7 @@ namespace Siltline
         {
             if (s.Safe || s.Isolated || s.Party>=0) return;
             var p=s.Leader;
-            if (!p.Mobile) { s.Mission=null; s.LaidAt=-1; return; }
+            if (!p.Mobile || p.CrewLost) { s.Mission=null; s.LaidAt=-1; return; }
             if (p.TravelPending || Ticks<s.PackUntil || !s.CanFireMortar ||
                 s.MissionOrder>s.LastReceived && s.SendingMission(Desk(s.Side).Units[s.Id])) return;
             var mission=s.Mission;
@@ -540,7 +540,7 @@ namespace Siltline
             bool end=s.VolleySpent==count;
             int delay=rockets ? (s.Role==Role.Branik && s.VolleySpent==2 ? 60 : 12) : s.Role==Role.Sokol ? 90 : badgerInterval;
             s.VolleyReset=Ticks+(s.Role==Role.Katyusha ? 150 : rockets ? 95 : s.Role==Role.Sokol ? 50 : 35)*Production.TicksPerSecond;
-            s.NextMortar=end ? s.VolleyReset : Ticks+delay;
+            s.NextMortar=end ? s.VolleyReset : Ticks+p.Crew.Reload(delay);
             if (--mission.Rounds>0 && !end && p.Ammo>0) return;
             mission.Rounds=0;
             s.Mission=null;

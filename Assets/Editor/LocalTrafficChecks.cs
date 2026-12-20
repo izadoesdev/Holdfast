@@ -16,6 +16,8 @@ namespace Siltline.Editor
             Pairs();
             DepartedDriver();
             HullPileup();
+            HullCorners();
+            FootClearance();
             NarrowGate();
             NarrowLane();
             StreetPriority();
@@ -187,6 +189,68 @@ namespace Siltline.Editor
             game.Tick();
             if (Vector2.Distance(driver.Position,at+Vector2.right*.8f)>.001f)
                 throw new InvalidOperationException($"Skipped or repeated hull correction: {driver.Position-at}");
+        }
+
+        static void HullCorners()
+        {
+            var game=OpenRoad();
+            var at=new Vector2(191.9f,40.5f);
+            var tank=game.StageCheck(1,Role.Tank,at).Leader;
+            var half=Routes.WreckSize(Role.Tank);
+            var axis=new Vector2(.8f,.6f);
+            // The angled wreck's nearest corner protrudes across a grid boundary.
+            var corner=at+Vector2.right*(half.x+half.x*axis.x+half.y*axis.y-.06f);
+            var wreck=game.StageCheck(1,Role.Tank,corner).Leader;
+            tank.Position=at;
+            wreck.Position=corner;
+            wreck.Facing=axis;
+            wreck.Wound(false,game.Ticks,Profile.Durability(Role.Tank));
+            game.Tick();
+            if (wreck.Position!=corner || (tank.Position-at+Vector2.right*.06f).sqrMagnitude>1e-6f)
+                throw new InvalidOperationException($"Missed the tank corner or pushed sideways: {tank.Position-at}");
+
+            // Narrow chassis can park abreast without being pushed into the next lane.
+            var first=Center-Vector2.right*10;
+            var second=first+Vector2.up*(2*Routes.WreckSize(Role.Ambulance).y+.03f);
+            var a=game.StageCheck(1,Role.Ambulance,first).Leader;
+            var b=game.StageCheck(1,Role.Ambulance,second).Leader;
+            a.Position=first;
+            b.Position=second;
+            game.Tick();
+            if (a.Position!=first || b.Position!=second)
+                throw new InvalidOperationException("Clear ambulance flanks pushed one another");
+            b.Position-=Vector2.up*.09f;
+            game.Tick();
+            if ((a.Position-first+Vector2.up*.03f).sqrMagnitude>1e-6f ||
+                (b.Position-second+Vector2.up*.06f).sqrMagnitude>1e-6f)
+                throw new InvalidOperationException("A shallow flank contact failed to clear evenly in one tick");
+        }
+
+        static void FootClearance()
+        {
+            var game=OpenRoad();
+            var pair=game.StageCheck(1,Role.Sniper,Center).People;
+            var walker=pair[0];
+            var body=pair[1];
+            body.Position=Center;
+            body.Health=Condition.Dead;
+            var legs=Center-Vector2.right*.74f;
+            var clear=legs+Vector2.up*(Skirmish.BodyGap+.03f);
+            walker.Position=clear;
+            game.Tick();
+            if (walker.Position!=clear) throw new InvalidOperationException("A near miss beside a casualty displaced a walker");
+            walker.Position=legs+Vector2.up*(Skirmish.BodyGap-.04f);
+            game.Tick();
+            if (body.Position!=Center || (walker.Position-legs-Vector2.up*Skirmish.BodyGap).sqrMagnitude>1e-6f)
+                throw new InvalidOperationException($"Foot contact slid along the casualty: {walker.Position-legs}");
+
+            walker.Team.OrderedStance=Stance.Prone;
+            walker.Facing=Vector2.left;
+            walker.Position=Center-new Vector2(1.5f,Skirmish.BodyGap-.04f);
+            game.Tick();
+            if (walker.Stance!=Stance.Prone || Mathf.Abs(walker.Position.x-walker.Previous.x)>.001f ||
+                Mathf.Abs(body.Position.y-walker.Position.y-Skirmish.BodyGap)>.001f)
+                throw new InvalidOperationException("Overlapping legs displaced an ordered crawl along its length");
         }
 
         // The gap straddles two rows. Neither cell centre fits between the
@@ -500,7 +564,7 @@ namespace Siltline.Editor
                 throw new InvalidOperationException("Clear stop beside the cab was lost");
             // Both points are outside and the stop is farther from the
             // centre, but the short diagonal still passes through the cab.
-            parked=Center-new Vector2(driver.HalfLength,RoadUser.HalfWidth);
+            parked=Center-driver.Half;
             driver.Begin(parked,Vector2.right,false,parked,1);
             var flank=Center+new Vector2(-.15f,.07f);
             var front=Center+new Vector2(.07f,-.15f);
@@ -516,7 +580,7 @@ namespace Siltline.Editor
                 {
                     var outwards=axis*end;
                     var along=Vector2.Perpendicular(axis)*side;
-                    var corner=Center+outwards*driver.HalfLength+along*RoadUser.HalfWidth;
+                    var corner=Center+outwards*driver.HalfLength+along*driver.Half.y;
                     var start=corner+outwards*.07f-along*.15f;
                     var goal=corner-outwards*.15f+along*.07f;
                     walker.Position=walker.Previous=start;
@@ -660,7 +724,7 @@ namespace Siltline.Editor
             walker.Position=walker.Previous=Center;
             var a=new SupplyRun(Center).Driver;
             var b=new SupplyRun(Center).Driver;
-            float gap=RoadUser.HalfWidth-.09f;
+            float gap=a.Half.y-.09f;
             var first=Center-Vector2.up*gap;
             var second=Center+Vector2.right*gap;
             a.Begin(first,Vector2.right,true,first+Vector2.right,1);
@@ -758,6 +822,17 @@ namespace Siltline.Editor
             person.ShareRoad(game.Map,game.Ticks+1,false);
             person.Step(game.Map,game.Ticks+1);
             if (person.Position!=at) throw new InvalidOperationException("A passing truck moved a held pedestrian");
+
+            // The truck centre is nearer, but only the long tank nose touches.
+            var tank=new RoadUser(game.StageCheck(1,Role.Tank,at-Vector2.right*12).Leader,null);
+            driver.Begin(at+Vector2.right*(driver.Half.y+.7f),Vector2.up,false,at,0);
+            tank.Begin(at-Vector2.right*(tank.Half.x-.06f),Vector2.right,false,at,0);
+            nav.Traffic.Add(tank);
+            nav.Walkers.Build(nav.Traffic);
+            person.ShareRoad(game.Map,game.Ticks+2,false);
+            person.Step(game.Map,game.Ticks+2);
+            if (tank.Contains(person.Position) || driver.Contains(person.Position) || (person.Position-at).magnitude>.081f)
+                throw new InvalidOperationException("The nearer parked truck hid a tank contact");
         }
 
         // Hold the snapshot fixed while stepping the call clock. One partner
@@ -850,7 +925,7 @@ namespace Siltline.Editor
                     throw new InvalidOperationException($"Blind corner: caller={withCaller}, step {step}, wait={walker.WaitingForTraffic}, "+
                         $"tick {game.Ticks}, sent={team.CallAt(game.Ticks).Sent}, car={car.Position} {car.Velocity}, caller={team.Leader.Position}, walker={walker.Position} {walker.Leg}");
                 var delta=walker.Position-car.Position;
-                if (Mathf.Abs(delta.x)<car.Driver.HalfLength && Mathf.Abs(delta.y)<1.45f)
+                if (Mathf.Abs(delta.x)<car.Driver.HalfLength && Mathf.Abs(delta.y)<car.Driver.Half.y)
                     throw new InvalidOperationException("Blind corner overlap");
             }
             if ((car.Position-end).sqrMagnitude>.25f || (walker.Position-goal).sqrMagnitude>.25f)
@@ -1223,7 +1298,7 @@ namespace Siltline.Editor
                     game.Tick();
                     var move=walker.Position-walker.Previous;
                     var d=walker.Position-car.Position;
-                    float gap=Mathf.Max(Mathf.Abs(d.y)-1.45f,Mathf.Abs(d.x)-car.Driver.HalfLength);
+                    float gap=Mathf.Max(Mathf.Abs(d.y)-car.Driver.Half.y,Mathf.Abs(d.x)-car.Driver.HalfLength);
                     margin=Mathf.Min(margin,gap);
                     if (gap<.25f || move.y*sign<-.001f || move.sqrMagnitude>.36f ||
                         !game.Map.Routes.OpenSegment(walker.Previous,walker.Position,Travel.Foot))

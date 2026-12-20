@@ -1157,6 +1157,7 @@ namespace Siltline
 
         void Add(FieldCamera rig,int key,Profile profile,in Motion pose,float duck)
         {
+            if (pose.Health==Condition.Unable) return;
             var role=profile.Family;
             var machine=VehicleLibrary.For(profile,key<0 ? game.Of(game.ContactSide(-key-1)).Faction : game.Own.Faction);
             var (gain,pan,distance,ground)=Place(rig,pose.Position);

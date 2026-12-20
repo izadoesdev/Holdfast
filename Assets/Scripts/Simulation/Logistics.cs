@@ -772,10 +772,12 @@ namespace Siltline
         void DamageFreight(Vector2 at)
         {
             Map.Routes.MarkImpact(at);
+            int resumeAt=Ticks+4*Production.TicksPerSecond;
+            PauseBridgeWork(at,resumeAt);
             foreach (var f in sides)
             {
                 foreach (var job in f.Works)
-                    if (job.Away(at,job.Dug)<6) job.ResumeAt=Ticks+4*Production.TicksPerSecond;
+                    if (job.Away(at,job.Dug)<6) job.ResumeAt=resumeAt;
                 foreach (var post in f.Sites)
                     if (post.Type==Works.Outpost && !post.Lost && DistanceSquared(at,post.Position)<10*10) Jam(post,45);
             }

@@ -124,12 +124,23 @@ namespace Siltline
 
             void Pennant(float x,float y,float z,float scale,int step,int off)
             {
-                Vector3 Fold(int i) => new(x+i*.23f*scale,y,z+.14f*scale*Mathf.Sin(i*1.1f));
+                const int folds=12;
+                Vector3 Fold(int i) => new(x+i*.108f*scale,y,z+.14f*scale*Mathf.Sin(i*.55f));
+                var rise=Vector3.up*.432f;
+                var cloth=Swatch((int)Tile.Flag,8,8);
+                float u=cloth.width/folds;
                 var start=Fold(0);
-                for (int i=0;i<6;i++)
+                for (int i=0;i<folds;i++)
                 {
+                    // One six-quad course per three folds. Keep the hoist on the pole on both sides.
+                    if (i%3==0) courses.Add((step,off));
                     var end=Fold(i+1);
-                    Beam(step,i==1 ? Tile.Cream : Tile.Team,start,end,(.68f-.095f*i)*Mathf.Abs(scale),.035f,off);
+                    var center=(start+end)*.5f;
+                    var across=(end-start)*.5f;
+                    var tangent=across.normalized;
+                    var normal=Vector3.Cross(tangent,Vector3.up);
+                    Face(center,across,rise,normal,tangent,new(cloth.x+i*u,cloth.y,u,cloth.height));
+                    Face(center,-across,rise,-normal,tangent,new(cloth.x+(i+1)*u,cloth.y,-u,cloth.height));
                     start=end;
                 }
             }

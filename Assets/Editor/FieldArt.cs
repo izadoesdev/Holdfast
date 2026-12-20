@@ -278,7 +278,7 @@ namespace Siltline.Editor
                 "Village" => "_VILLAGE", "VehicleWorks" => "_VEHICLES", "Uniform" => "_UNIFORM", _ => null
             };
             var normal = PrepareTexture(source + "_Normal", atlas: true, optional: variant == null);
-            var paints = Array.ConvertAll(new[] { "", "_Rival", "_Neutral", "_Free" }, side =>
+            var paints = Array.ConvertAll(new[] { "", "_Rival", "_Neutral", "_Free", "_China" }, side =>
             {
                 bool required = side == "" || name == "VehicleWorks" || (name == "Uniform" && side != "_Neutral");
                 return (side, PrepareTexture(source + side, atlas: true, optional: !required));

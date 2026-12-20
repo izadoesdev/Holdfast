@@ -723,7 +723,7 @@ namespace Siltline
                     if (courses[i].on>step || courses[i].off<=step) continue;
                     int start=i*Vertices;
                     var box=new Bounds(points[start],Vector3.zero);
-                    for (int j=1;j<8;j++) box.Encapsulate(points[start+j]);
+                    for (int j=1;j<Vertices;j++) box.Encapsulate(points[start+j]);
                     boxes.Add(box);
                 }
                 surfaces.Add(key,boxes.ToArray());
@@ -811,6 +811,7 @@ namespace Siltline
                 {
                     Faction.FreeTowns => "_Free",
                     Faction.Frontier => "_Rival",
+                    Faction.China => "_China",
                     _ => null
                 };
                 result = suffix==null ? paint : Resources.Load<Material>("Field/Materials/"+paint.name+suffix);
@@ -1407,6 +1408,7 @@ namespace Siltline
                 if (b.Station!=null)
                 {
                     var (progress,paint)=ConstructionKit.StationState(s.Service,game.Viewer,RevealEnemies,game.OwnDesk);
+                    if (paint<0) paint=PaintSide(s.Service.Side);
                     if (b.Shown!=paint)
                     {
                         b.Station.Panels.sharedMaterial=Team(kit.Paint,paint);
@@ -1650,6 +1652,10 @@ namespace Siltline
             Buildings(camera,AirFeed ? 1 : Time.deltaTime,open,survey,levels.Detail);
             SyncGroups(displaying:true);
             Sites(camera,fraction,dt,phase);
+            DrawEquipment();
+            DrawBridge();
+            DrawTemporary();
+            DrawPhone();
             if (lampsChanged || stovesChanged) RefreshFixtures();
             t=Timings.Lap(Timings.Part.Buildings,t);
             Mortars(fraction);
@@ -1743,6 +1749,8 @@ namespace Siltline
             }
             t=Timings.Lap(Timings.Part.Figures,t);
             Contacts(frame,fraction,phase,dt,picture);
+            DrawTow();
+            DrawEw();
             MoveDoors(game.Ticks+fraction);
             footing.End();
             MatchRescues();
@@ -1816,10 +1824,10 @@ namespace Siltline
         Vector3 Sample(Figure f,Vector2 point)
         {
             var map=game.Map;
-            if (f.SampleCuts!=map.Cuts.Count || !f.SamplePoint.Equals(point))
+            if (f.SampleCuts!=map.SurfaceRevision || !f.SamplePoint.Equals(point))
             {
                 f.SamplePoint=point;
-                f.SampleCuts=map.Cuts.Count;
+                f.SampleCuts=map.SurfaceRevision;
                 f.SampleWeight=map.CutWeight(point);
                 f.SampleNatural=map.Natural(point);
             }
@@ -4971,6 +4979,11 @@ namespace Siltline
             construction.Clear();
             if (postPreview) Object.Destroy(postPreview);
             kit.ClearArmaments();
+            if (towCable) Object.Destroy(towCable);
+            ClearEw();
+            ClearTemporary();
+            ClearPhone();
+            ClearEquipment();
             foreach (var roof in commandRoofs.Values) Object.Destroy(roof);
             foreach (var mesh in foundations.Values) Object.Destroy(mesh);
             footing.Dispose();

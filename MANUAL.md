@@ -2,12 +2,12 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers the current development build. Mobile artillery, smoke orders and outer street orders are new since [Holdfast 1.4.0 for Mac, Windows and Web](README.md#play). All four modes take place on [Red Salt](#finding-your-way-across-red-salt).
+This manual covers the current development build. The [1.4.0 downloads](README.md#play) predate [Foundry](#finding-your-way-across-foundry), the four-faction roster and [field orders](#field-orders).
 
 | I want to… | Start here |
 | --- | --- |
 | Win a battle | [Objectives](#objectives-and-modes) · [Town scoring](#town-control) · [Capture a base](#base-capture) |
-| Give an order | [Select and move](#selecting-and-moving) · [Fire](#fire-orders) · [Mortars](#mortars) · [Mobile artillery](#mobile-artillery) · [Reaper Drone](#reaper-drone) |
+| Give an order | [Select and move](#selecting-and-moving) · [Field orders](#field-orders) · [Fire](#fire-orders) · [Mortars](#mortars) · [Mobile artillery](#mobile-artillery) · [Reaper Drone](#reaper-drone) |
 | Find someone | [Camera](#camera) · [Squad reports](#watching-the-units) · [Transport](#carrying-infantry) |
 | Spend a delivery | [Factions](#factions) · [Recruit](#recruiting) · [Prices](#unit-prices) · [Order a supply truck](#supply) · [Send a truck](#truck-routes) |
 | Hold ground | [Trenches](#building-and-digging) · [Outposts](#outposts) · [Building entrances](#contested-entrances) · [Medbays](#medbays-and-replacements) |
@@ -48,27 +48,25 @@ from. The notes ship with the game and are available offline.
 
 ## Factions
 
-Choose **Union**, **Frontier** or **Free Towns** in **New battle**.
-In solo play, Union faces Frontier. Both Frontier and Free Towns face Union.
-In LAN, the host chooses each army’s faction independently.
-On the map and scoreboard, two upright bars mark Union, chevrons mark
-Frontier and three horizontal bars mark Free Towns.
+Choose your flag in **Change battle**. In solo play the U.S. faces Russia.
+The other three factions face the U.S. In LAN the host can give each army
+its own faction, even when the AI runs it. Flags identify factions on the
+scoreboard. Use the army names to tell two sides with the same flag apart.
 
-- **Union** builds 35% faster within 20 m of a stocked, uncontested base,
-  depot or outpost. Trenches take the same time for everyone. Adapting a
-  building into a supply depot gives Union an extra unit slot.
-- **Frontier** trucks provide first aid and radio coverage while parked off road
-  with supplies and no delivery assignment. Detach a truck from its route to set up.
-  Moving it or running out of supplies ends both services. An ambulance treats
-  patients faster.
-- **Free Towns (Rebels)** use the same opening, deliveries and town capture rules.
-  Their infantry are called Volunteers. A command bus can carry three full
-  squads. Tanks, mortars and air support use the usual orders.
+- **U.S.** crews build 35% faster within 20 m of a stocked, uncontested base,
+  depot or outpost. Trenches take the same time for everyone. Converting a
+  building to a supply depot gives the U.S. an extra unit slot.
+- **Russia** can use a loaded supply truck as a radio and first aid station.
+  Detach it from deliveries and park off road. Moving or running out of
+  supplies ends both services. An ambulance treats patients faster.
+- **Rebels** can carry three full squads on a command bus. They pay 20% less
+  for mines, IEDs, alarms and decoys. Their roadblocks and camouflage nets
+  also cost less.
+- **China** can recruit both the Badger M81 for short-range fire and smoke
+  and the Sokol 122 for heavier bombardment. China and the Rebels pay 65
+  supplies for an observation post, down from 75.
 
-### Free Towns
-
-Choose **Change battle → Free Towns** in any mode. Solo play remembers your
-choice. In LAN the host can give any army the Free Towns rebels, including AI armies.
+### Rebels
 
 In Town Control you start with two squads of Volunteers, a loaded Branik flatbed and an excavator.
 Send both squads to West Wells on Red Salt or South Works on Foundry. They take separate streets.
@@ -90,7 +88,7 @@ The upper-right strip shows the unit roster, build tools, recruiting, support,
 map and radio from left to right. Hover over an icon for its name and shortcut.
 
 **Learn to play** starts Town Control on Easy. You have two six-person squads,
-a loaded supply truck and an excavator. Free Towns calls its squads **Volunteers**.
+a loaded supply truck and an excavator. The Rebels call their squads **Volunteers**.
 On Foundry, use South Works wherever the steps below name West Wells.
 
 1. **Look around.** Pan with **WASD** and zoom with the wheel or **+ / −**. **Home** returns to base.
@@ -140,8 +138,9 @@ next town order stops using its capture status.
 
 A squad holds one block with at least two fit members on foot. A house or
 trench counts. Infantry, gunners, AT teams and marksmen can take blocks.
-Medics, mortar crews and drone crews can contest a street or relieve your
-guards. They need a combat squad to take it. Hold a neutral block for **20 seconds**. Enemy blocks take
+Medics, mortar crews, drone crews, engineers and recon teams can contest a
+street or relieve your guards. They need a combat squad to take it.
+Hold a neutral block for **20 seconds**. Enemy blocks take
 20 seconds to neutralize first. A contested block stops paying. Defenders
 who come back and fight erase one second of attack progress each second.
 If the attackers leave, their progress fades even when two other armies fight there.
@@ -344,7 +343,7 @@ Sending the driver away cancels all pending pickups.
 
 | Vehicle | Passenger seats |
 |---|---:|
-| Free Towns command bus | 18 |
+| Rebel command bus | 18 |
 | Supply truck | 12 |
 | Infantry support vehicle | 8 |
 | MRAP or Dorna pickup | 6 |
@@ -360,6 +359,80 @@ Drive to cover and choose **Unload** or press **Shift+U**. The driver
 stops first. Each squad needs space at the rear or sides. If a squad
 stays aboard, move to open ground and try again. Survivors of a wreck
 try to get out under suppression.
+
+## Field orders
+
+Select **one unit**, press **K** or click **Orders**, choose an action and
+left-click its target. The panel lists what that unit can do. Check the
+pointer for range or a reason the order can't start. **Esc** or right-click
+cancels targeting. All four factions have access to these orders.
+
+### Defend a road
+
+Stop Infantry, Volunteers or Combat engineers within 18 m of open ground.
+Keep your own units clear while setting a field. It takes four seconds.
+Moving away before it finishes returns the supplies.
+
+| Field | Supplies | Effect |
+|---|---:|---|
+| AP | 45 | Threatens troops on foot. |
+| AT | 90 | Damages a vehicle and slows it for eight seconds. |
+| IED | 65 | Select **Trigger** and click your marker with a command link. Everyone nearby gets two seconds to move clear. |
+| Alarm | 20 | Reports a crossing by an enemy, then expires. |
+| Decoy | 15 | Looks like an AP field to an opponent. Does no damage. |
+
+The Rebels pay 20% less. A field neither holds a block nor captures ground.
+Units try to avoid known hazards. **Ordering a move directly onto a mine
+marker can trigger it**, even if your own team laid it. Keep the exit clear
+before sending another squad through.
+
+Engineers can spot a field within 24 m. Ordinary infantry need to stop or
+lower their stance within 12 m. Both need a clear view. Once someone spots
+a field, the whole army sees its marker. Choose clearance and click that
+marker. Engineers take three seconds and ordinary infantry ten.
+
+The same teams can deploy equipment within 8 m. A **roadblock** stops
+vehicles but lets troops through. Leave a fit soldier resting within 4 m of
+an **observation post** to staff it. **Camouflage netting** hides friendly
+units within 4 m from aerial observation. Ground observers can still see them.
+
+### Open a route
+
+- Stop Infantry, Volunteers, engineers or an excavator within 7.5 m to cut
+  wire (5 supplies), remove tank traps or a roadblock (15), or clear rubble
+  (25). Ordinary infantry take twice as long. U.S. crews take 20% less time.
+  A green mark shows where a passage opened.
+- To demolish a bridge, stop a fit infantry soldier or engineer within 6 m
+  and click the deck. It costs 60 supplies. Move clear within five seconds.
+- To open a marked gap or replace a ruined bridge, select an excavator or
+  engineers and click the crossing. Allow 100 supplies and 18 seconds for
+  the excavator or 24 seconds for engineers, plus time to reach the bank.
+  Once open, any army can cross.
+
+### Recover vehicles
+
+| What you see | Who to select | What to do |
+|---|---|---|
+| Damaged friendly vehicle | Supply truck or excavator | Park both within 30 m, unload passengers and clear the path. Pull the vehicle up to 10 m. A new move releases the cable. |
+| Damaged hull or injured crew | Engineers or excavator | Park beside it out of combat. Each [paid repair](#supply) restores hull strength and treats one injured crew member. |
+| Abandoned vehicle | Infantry, gunners or engineers | Click a visible hull your faction can recruit. Two fit soldiers need eight seconds beside it. Reserve a slot, the usual crew and a quarter of its supply cost. You pay on success. |
+| Wreck | Engineers or excavator | Stop beside the wreck and salvage it for eight seconds to recover 30 supplies once. The wreck can still block traffic. |
+
+### Scout and stay in contact
+
+- Stop a **Recon team** and choose a direction to watch a 50° sector up
+  to 240 m away. Smoke, terrain and buildings still block sight.
+- Between 18:00 and 06:00, infantry can launch a **flare** up to 120 m
+  for 20 supplies. The light lasts 20 seconds and helps **both sides**
+  see exposed troops. Your army can launch one every 45 seconds.
+- Park an MRAP or Dorna pickup and choose a point within 45 m to jam enemy
+  radio support and scouting drones in a 100 m radius. Deployment costs
+  60 supplies and takes two seconds. Moving ends the 30-second effect early.
+- For a **field telephone**, stop engineers or a [capture squad](#base-capture)
+  within 5 m of a friendly base, relay, outpost or held fortification.
+  Click another within 150 m.
+  A line costs 30 supplies and keeps its endpoints connected under jamming.
+  A blast can cut the cable. Replace it after securing both ends.
 
 ## Building and digging
 
@@ -532,21 +605,24 @@ Click a card or press its number on the open tab. Hover to check the cost.
 |---|---|---|---|
 | 1 | Infantry / Volunteers | Tank | Supply truck |
 | 2 | Medics / Rescue crew | Infantry support | Ambulance |
-| 3 | Gunners / Town guard | MRAP / Dorna pickup | Command bus (Free Towns) |
+| 3 | Gunners / Town guard | MRAP / Dorna pickup | Command bus (Rebels) |
 | 4 | AT team | Excavator | |
 | 5 | Mortars | [Mobile artillery](#mobile-artillery) | |
-| 6 | Marksmen | Katyusha (Frontier) | |
+| 6 | Marksmen | Katyusha (Russia) / Sokol 122 (China) | |
 | 7 | Drones / Survey crew | | |
+| 8 | Combat engineers | | |
+| 9 | Recon team | | |
 
 Field units reserve supplies, people and a unit slot immediately. Convoy
 trucks use supplies and people but leave unit slots free.
 
 A squad costs 180 supplies and six people. Training takes 16 seconds
-plus travel time. Free Towns uses the second name where two are listed.
-See the [Free Towns roster](#free-towns).
+plus travel time. The Rebels use the second name in the Infantry column
+where two are listed.
+See the [Rebel roster](#rebels).
 
-Union fields the **Swift MRAP**, Frontier the **Sova MRAP** and Free Towns
-the **Dorna pickup**. Each carries six passengers and 120 stores.
+The U.S. and China field the **Swift MRAP**. Russia uses the **Sova MRAP**
+and the Rebels use the **Dorna pickup**. Each carries six passengers and 120 stores.
 Park one or an IFV within 15 m of a squad to share supplies.
 The crew keeps its own ammunition separate. The MRAP’s raised floor protects
 against low blasts directly underneath. Explosions beside the wheels or at
@@ -586,30 +662,31 @@ your total. Build housing to reopen regular recruitment.
 ## Unit prices
 
 **Infantry**, **Vehicles** and **Support** show the full roster for your faction from the start.
-Shared units cost the same for everyone. Each faction has its own artillery.
-Only Free Towns can order the command bus.
+Shared units cost the same for everyone. Only the Rebels can order the command bus.
 
 | Unit | Supplies | People |
 |---|---:|---:|
 | Outpost runner | 40 | 1 |
 | Medics / Rescue crew | 105 | 3 |
-| Supply truck or Free Towns command bus | 150 | 2 |
+| Recon team | 135 | 3 |
+| Supply truck or Rebel command bus | 150 | 2 |
 | Excavator | 150 | 1 |
+| Combat engineers | 160 | 3 |
 | Infantry / Volunteers | 180 | 6 |
 | Drones / Survey crew | 180 | 2 |
 | Ambulance | 180 | 3 |
 | AT team | 195 | 3 |
 | Gunners / Town guard | 200 | 5 |
-| Free Towns Dorna pickup | 240 | 2 |
+| Dorna pickup (Rebels) | 240 | 2 |
 | Mortars | 270 | 3 |
 | Marksmen | 280 | 2 |
-| Union or Frontier MRAP | 280 | 2 |
+| U.S., Russian or Chinese MRAP | 280 | 2 |
 | Infantry support vehicle | 390 | 3 |
-| Union Badger M81 | 425 | 4 |
-| Free Towns Branik Four | 490 | 3 |
-| Frontier Sokol 122 | 545 | 5 |
+| Badger M81 (U.S., China) | 425 | 4 |
+| Branik Four (Rebels) | 490 | 3 |
+| Sokol 122 (Russia, China) | 545 | 5 |
 | Tank | 580 | 4 |
-| Frontier Katyusha | 760 | 6 |
+| Katyusha (Russia) | 760 | 6 |
 
 With 100 starting supplies, an open road and no spending, you have 340 at
 1:00, 460 at 1:45 and 610 at 2:30. A tank takes another 48 seconds to
@@ -761,7 +838,7 @@ vehicles or shared reserves. Parked trucks leave one eighth of a forward
 site's target stock for the troops. When local demand drains the shelf
 to a quarter or empties it, the site requests supplies over the radio.
 An outpost reports stock within 150 m of a friendly base or radio station.
-A Frontier field station can also carry the signal within 15 m. Check
+A Russian field station can also carry the signal within 15 m. Check
 **Stock radio** for the link and **Stores** for the age of the last report.
 After a cut, the link can return before the next count arrives. A hired
 runner can carry the report while the radio is down.
@@ -857,7 +934,7 @@ nearby relays and the leader’s condition.
 Toggle **Radio range** on the squad card or in **Map**. Solid blue rings
 mark faster messages. Broken rings show planned or inactive coverage.
 Headquarters reaches 40 m, a linked forward base 52 m, a radio station
-65 m, a parked command bus 50 m and a Frontier field
+65 m, a parked command bus 50 m and a Russian field
 station 15 m. [Outpost stock reports](#supply) use a separate network.
 
 **Settings → Audio → Radio chatter** defaults to **Reduced**. Choose
@@ -874,6 +951,12 @@ See [what the rival knows](#reports-and-decisions).
 ## Sight and fire
 
 ### Fire orders
+
+To cover a crossing, select Infantry or Gunners and use **K → Suppress area**.
+Click ground the squad can see. They fire bursts for up to eight seconds,
+using their own ammunition. **Hold fire** stops the bursts. Troops check
+their line of fire before shooting, but someone crossing after a shot
+leaves the muzzle can still get hit.
 
 Riflemen carry 30-round magazines, marksmen use 10 rounds and machine
 guns use 60-round belts. Reloads take 2.4, 3 and 5 seconds respectively.
@@ -944,7 +1027,7 @@ Select a team and open the district map with **M** to see its reach.
 - [Mortars](#mortars) can fire at positions 70–750 m away.
 - **Marksmen** and **AT teams** have dashed rings at 200 m and 125 m respectively.
   A report can appear beyond the ring or behind cover.
-- **Drones** (**Survey crew** for Free Towns) survey a 144 m radius around
+- **Drones** (**Survey crew** for the Rebels) survey a 144 m radius around
   the aircraft. White dashes show the patrol route. **Find drone** centers
   the view on the moving circle.
   Once airborne, press **U** or choose **Set patrol**. Click the field or map
@@ -965,8 +1048,8 @@ Select a team and open the district map with **M** to see its reach.
   In a garrison, wait for the team to reach its posts. One operator needs
   an open rooftop or a friendly outpost ring.
 
-Choose **Infantry** and order a **Survey crew** for Free Towns
-or **Drones** for Union and Frontier. The two-person team costs 180 supplies.
+Choose **Infantry** and order a **Survey crew** for the Rebels
+or **Drones** for any other faction. The two-person team costs 180 supplies.
 
 ### Weapons and ammunition
 
@@ -1028,7 +1111,7 @@ shows where the team last saw a target.
 
 ### Mortars
 
-All three factions can recruit mortars. Select the team to see its range,
+All four factions can recruit mortars. Select the team to see its range,
 activity and remaining rounds. **Show range** opens the district map.
 The red dashes mark the 70 m area that's
 too close. The gold arc marks the 750 m outer limit. When that limit
@@ -1053,8 +1136,8 @@ Pick a position you expect them to hold. The card shows how many rounds
 the crew has ready, up to 18. The team draws from its shared reserve
 between shots and can restock at a depot or supply truck.
 
-- The crew fires one ranging round. Any friendly soldier who sees the
-  burst can correct the aim. A spotted hit within 20 m starts the volley.
+- The crew fires one ranging round. A friendly soldier, scouting drone or Reaper
+  watching the burst can correct the aim. A spotted hit within 20 m starts the volley.
   A wider miss can require another ranging round.
 - If nobody sees the burst, the crew proceeds with your order after the
   first round. Six more shots follow about 2.5 to 3 seconds apart. They
@@ -1076,16 +1159,16 @@ with a low ring of dust.
 ### Mobile artillery
 
 Open **Vehicles** and press **5** for your faction’s gun or
-**6** for Frontier’s Katyusha. Select the vehicle and
+**6** for Russia’s Katyusha or China’s Sokol 122. Select the vehicle and
 use **Pick target** or **Alt+right-click** to fire at a point. You can
 order a shot through a friendly-fire warning. The rounds can hit your own troops.
 
 | Vehicle | Range | Set up / pack | Rounds carried | Salvo | Stores to replace a salvo | Wait after salvo |
 |---|---:|---:|---:|---:|---:|---:|
-| Union Badger M81 | 90–440 m | 12 / 7 s | 24 | 4 | 40 | 35 s |
-| Frontier Sokol 122 | 230–450 m | 16 / 8 s | 12 | 3 | 60 | 50 s |
-| Frontier Katyusha | 240–410 m | 18 / 10 s | 16 | 16 | 320 | 150 s |
-| Free Towns Branik Four | 215–435 m | 7 / 4 s | 4 | 4 | 120 | 95 s |
+| Badger M81 (U.S., China) | 90–440 m | 12 / 7 s | 24 | 4 | 40 | 35 s |
+| Sokol 122 (Russia, China) | 230–450 m | 16 / 8 s | 12 | 3 | 60 | 50 s |
+| Katyusha (Russia) | 240–410 m | 18 / 10 s | 16 | 16 | 320 | 150 s |
+| Branik Four (Rebels) | 215–435 m | 7 / 4 s | 4 | 4 | 120 | 95 s |
 
 Shots spread farther from their aim points on longer missions. A spotter
 can correct the Badger or Sokol. Rockets still cover the marked area, with
@@ -1166,10 +1249,12 @@ armour. Anti-tank teams fire rockets
 with a backblast, a motor glow and a smoke trail. Armour that is hit sparks,
 flashes and glows where it was struck. Its own damage smoke and a burning
 wreck follow. Heavy rounds into a building blow out brick and plaster.
+On open ground, heavy impacts can dig shell holes. Move infantry into
+a crater for cover, or let them seek shelter there under fire.
 
 Where a round lands it kicks up soil, clods and drifting dust, chips plaster off walls, sparks off armour, and
 sometimes glances off as a ricochet. It leaves a pock in the ground or a hole
-in the wall, which stays until the building falls. Grenades and tank rounds
+in the wall, which stays until a full repair or collapse. Grenades and tank rounds
 push a ring of dust along the ground, throw soil and burning fragments, light
 the ground, leave a scorch and hanging smoke, and jolt a close view. Loose
 earth, masonry and vehicle fragments can hit a bank on the way up or drop
@@ -1198,6 +1283,11 @@ before leaving. **Hold Fire** still applies during the move. Crews can
 restore damaged masonry with a full repair before the building falls.
 A breach lets shots through, but soldiers still use the door. A collapsed
 building cannot take another squad.
+
+Heavy hits can start a fire that spreads between windows. Guards move
+away from burning positions. Smoke drifting out of the building blocks
+sight for both sides. Start repairs, reinforcement or conversion while the
+building is standing. Crews must actually reach it and work to cool it.
 
 ### Contested entrances
 
@@ -1240,10 +1330,14 @@ inspection card shows their face, even after you zoom away and come back.
 Hover a name or press **I** to see the kit in their last report. Most
 people wear the full set. Some leave the rucksack, belt or vest behind.
 Medics and other specialists keep the bags their work requires.
-Replacements bring their own gear.
+Replacements bring their own gear and start with no experience. Soldiers
+gain experience from useful contact reports and field work. Nearby
+squadmates can share the credit for a report. Look for rank chevrons
+on the unit and hover for details.
 
-Each new foot unit has one smoke grenade. Soldiers use it on their own
-initiative when moving under heavy strain or helping someone under pressure.
+Each new foot unit has one smoke grenade. Use **K → Smoke** to throw it
+within 24 m of its carrier, or save it for an automatic withdrawal or rescue.
+A throw interrupted before release leaves the grenade with the soldier.
 Smoke drifts for 14 seconds and obscures both sides' view as it thickens.
 It causes no damage. A field dressing gives a helper
 a one-time head start on care. A thermos helps a tired soldier recover
@@ -1256,7 +1350,7 @@ Those approaching the road wait for passing traffic or take an open shoulder.
 Walkers slide along vehicle sides when a diagonal step would cut through a
 corner. Both groups keep their move orders.
 
-Free Towns fields a light Dorna pickup and can also use a command bus
+The Rebels field a light Dorna pickup and can also use a command bus
 for transport, supplies and radio coverage.
 Both six-wheel MRAPs have flexible bumper guides. The Swift
 has a rear engine and the Sova carries its engine up front.
@@ -1267,6 +1361,12 @@ Your IFV lowers a rear ramp to share supplies. The rival IFV lowers a
 step and opens two doors. Your supply truck rolls back its canvas. The
 rival truck retracts a cargo net. Both ambulances carry a pulse mark and
 lower a step for loading.
+
+Open **Details** to check the last crew report. A wounded driver slows the
+vehicle. A hurt gunner turns the weapon more slowly and loses accuracy.
+Losing hands can also slow reloading. Each paid point of hull repair treats
+one injured crew member, starting with the driver. If everyone goes down
+while the hull survives, [another squad can take it over](#recover-vehicles).
 
 The unit card shows the last **reported** hull condition. Destroyed units
 release their slots immediately. Wrecks can block roads and delivery bays
@@ -1282,7 +1382,7 @@ shows **BLOCKED**. The countdown resumes when the road clears.
 
 ## Reaper Drone
 
-All three factions can choose **Reaper Drone** in **Support** or press **Y**.
+All four factions can choose **Reaper Drone** in **Support** or press **Y**.
 The dashed circle previews the observation area. The red boundary protects the enemy’s
 starting FOB. You cannot place a station or order a strike inside it.
 **Esc** cancels placement for free. Clicking valid ground spends
@@ -1299,9 +1399,10 @@ The clock runs in game time, including time on the field. Pausing stops it.
 **Recall** cancels the flight and any pending strike without a refund.
 After departure or recall the company must wait **two minutes** for refit.
 
-The Reaper tracks every active enemy within 240 m of the station, including
-troops in buildings, behind cover or in smoke. These tracks stay in the
-Reaper view. Your squads still need their own sight or radio reports.
+The Reaper can track enemies within 240 m of the station, including troops
+in buildings, behind cover or in smoke. Camouflage nets hide units beneath
+them from the feed. These tracks stay in the Reaper view. Your squads
+still need their own sight or radio reports.
 Wrecks appear on the feed but cannot be selected.
 The feed opens in **infrared** each time. Press **I** to switch to optical or back.
 
@@ -1406,7 +1507,7 @@ For **1v1v1v1**, connect four computers, choose **Free-for-all** and check that 
 2. The host opens **Local multiplayer → Set up game**, chooses the rules and AI difficulty, then selects **Host game**.
 3. Guests open **Local multiplayer** and select the game. **Scan again** (F5) refreshes the list. For a direct connection, the host can **Copy address** for guests to paste or type before choosing **Join**.
 4. Pick **Co-op** to command one army together, **Split teams** to alternate players between two armies, or **Free-for-all** for a separate army per player. For a custom match choose **2**, **3** or **4** under **Armies**. Click your team name to switch. The host can move any player.
-5. The host clicks each faction to cycle through **Union**, **Frontier** and **Free Towns (Rebels)**. Multiple armies can play the same faction. Follow the army names on the score bar and map to tell them apart.
+5. The host clicks each faction to cycle through **U.S.**, **Russia**, **Rebels** and **China**. Multiple armies can play the same faction. Follow the army names on the score bar and map to tell them apart.
 6. Check the **Control** column. AI runs every army with no players. For two friends against two independent AI opponents, choose three armies and put both players on Alder. For 2v1vAI, move one of three players to Thorn and leave Birch empty.
 7. Guests press **Ready**. Changes to the roster or settings can clear readiness. Once everyone is ready, the host selects **Start battle**.
 
@@ -1475,6 +1576,7 @@ cards. **Num** means the numeric keypad.
 | Tab | Field | Select mobile units without posted or reserved duties. |
 | F / I | Selection | Return to the squad or follow the inspected soldier. Repeat I to cycle. |
 | J / C | Selection | Locate a separated member or regroup infantry. |
+| K | One unit selected | Open [field orders](#field-orders). Choose an action and click its target. |
 | X | Selection | Hold position. |
 | Right-click | Ground or house | Move or enter cover. |
 | Right-click | Visible enemy | Force selected units to target that soldier or vehicle. |

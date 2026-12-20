@@ -2,6 +2,7 @@
 from math import sin
 
 from machines import SIDES
+from marks import PENNANT
 from mesh import rotation
 from works import drum, flysheet, generator, mast, site, skeleton, stores
 
@@ -16,17 +17,18 @@ def pennant(m,x,y,z,w):
     m.pipe((x,0,z),(x,y+.08,z),.049,"steel",.029,n=7)
     first=len(m.faces)
     # Cut the three stripes into the cloth so both faces follow the same folds.
+    n=len(PENNANT)
     for s in SIDES:
         for i in range(11):
             t=i/10
             a=len(m.verts)
-            for v in (0,.18,.30,.44,.56,.70,.82,1):
+            for v in PENNANT:
                 m.verts.append((x+w*t,y-w*(.09*t+.57*(.5+(v-.5)*(1-.77*t))),
                                 z+w*.09*t*sin(9*t+v)+s*.005))
             if i:
-                for j in range(7):
+                for j in range(n-1):
                     k=a+j
-                    m.face((k-8,k,k+1,k-7)[::s],"white" if j%2 else "amber")
+                    m.face((k-n,k,k+1,k-n+1)[::s],"white" if j%2 else "amber")
     m.banner=range(first,len(m.faces))
 
 

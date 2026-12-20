@@ -640,6 +640,8 @@ namespace Siltline
             if (!ExpandedMap && (play.PickingPoint || play.Mode is Tool.Select or Tool.ForceTarget))
             {
                 ReserveFieldPanels(convert);
+                HudSalvage();
+                HudCapture();
                 RadioRings(false);
                 if (play.Mode==Tool.Select) FieldLabels();
                 else SupportOverlay(false);
@@ -659,6 +661,7 @@ namespace Siltline
                     Dot(at,size*.26f,white);
                 }
             }
+            if (!ExpandedMap) HudEquipment();
             fieldHits=hits.Count;
             if (ExpandedMap)
             {
@@ -684,6 +687,7 @@ namespace Siltline
             if (!companyHidden) Sidebar();
             else if (chart.width>0) InsetControls();
             if (chart.width>0) Map();
+            HudTemporary();
             const string missionWarning="Friendlies nearby  /  Alt + right-click to fire";
             bool warnMission=play.Prefs.Hints.Enabled && play.WarnMission(hover,fieldLabel);
             if (warnMission) hint=missionWarning;

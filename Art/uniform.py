@@ -1,7 +1,8 @@
-"""Infantry textiles. Three dye lots, one set of UVs and one physical relief map."""
+"""Infantry textiles. Faction dyes, one set of UVs and one physical relief map."""
 import numpy as np
 from PIL import Image, ImageDraw
 
+from marks import FACTIONS
 from mesh import Atlas, MODELS
 from paint import TILE, image, noise, rgb
 
@@ -91,9 +92,16 @@ FREE = {
     "leather":"583e2b", "boot":"604730", "tape":"da9627", "binding":"985c17", "scarf":"514637", "roll":"343531",
     **{role:"aa6c1b" for role in ROLES if role!="Medic"},
 }
+CHINA = {
+    "cloth":"476568", "sleeve":"4a696d", "smock":"456164", "leaf":"466355",
+    "canvas":"475957", "lid":"526f70", "bag":"394f4f", "pad":"323f41",
+    "web":"2c4144", "molle":"3c504f", "pocket":"425855", "flap":"5b7069",
+    "tape":"58afa2", "binding":"166561", "strap":"3e514e", "roll":"405653",
+    **{role:"166561" for role in ROLES if role!="Medic"},
+}
 
 
-def swatch(key, team, seed):
+def swatch(key, suffix, seed):
     """The paint and the heights use the same seams, never the same shadows."""
     rng = np.random.default_rng(seed)
     def grain(cells, rows=None):
@@ -106,10 +114,12 @@ def swatch(key, team, seed):
     hem_distance = np.minimum(y,TILE-1-y)-inset
     edge = np.minimum(hem_distance,hem_distance.T)
     cut = edge >= -1
-    free = team==2
-    if free:
-        team = 0
-    dye = FREE.get(key, PALETTE[key][0]) if free else PALETTE[key][team]
+    free = suffix=="_Free"
+    china = suffix=="_China"
+    team = int(suffix=="_Rival" or china)
+    dye = PALETTE[key][team]
+    if free or china:
+        dye = (FREE if free else CHINA).get(key,dye)
     pixels = np.broadcast_to(rgb(dye),(TILE,TILE,3)).copy()
     variation = rng.normal(0,2.1,x.shape).astype("f")
     value = variation+4*grain(6)
@@ -120,6 +130,8 @@ def swatch(key, team, seed):
         # and right sleeve panels don't share a print with the trousers.
         colors = (("746947","74604a","bbae84","443f34","dbcca9"),
                   ("304432","594930","849159","1e2920","a2aa75"))[team]
+        if china:
+            colors = ("334c55","666f5e","6d8c86","202e37","a5b3a1")
         strength = {"cloth":.83,"sleeve":.9,"lid":.81,"smock":.68,"leaf":.52}.get(key,.34)
         if team:
             # Coarse woodland islands with a broken, stepped overprint. Keep
@@ -256,12 +268,12 @@ def swatch(key, team, seed):
 def paint_uniform():
     size = (UNIFORM.columns*TILE, UNIFORM.rows*TILE)
     bump = Image.new("RGB",size,(128,128,255))
-    for team,suffix in enumerate(("", "_Rival", "_Free")):
+    for suffix in FACTIONS:
         sheet = Image.new("RGB",size)
         for i,(key,(col,row)) in enumerate(UNIFORM.tiles.items()):
-            pigment,normal = swatch(key,team,743+i)
+            pigment,normal = swatch(key,suffix,743+i)
             sheet.paste(pigment,(col*TILE,row*TILE))
-            if not team:
+            if not suffix:
                 bump.paste(normal,(col*TILE,row*TILE))
         sheet.save(MODELS/f"Uniform{suffix}.png")
     bump.save(MODELS/"Uniform_Normal.png")

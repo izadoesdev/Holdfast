@@ -453,13 +453,60 @@ namespace Siltline
             }
         }
 
+        void MineMarkers(bool map,Rect bounds)
+        {
+            bool mini=map && !ExpandedMap;
+            bool hover=play.Mode==Tool.Select && (map ? chart.Contains(mouse) : !play.OverHud);
+            for (int i=0;i<Game.Minefields.Count;i++)
+            {
+                var field=Game.Minefields[i];
+                if (!field.SeenBy(Game.Viewer)) continue;
+                var spot=SupportScreen(field.Point,map);
+                if (!bounds.Contains(spot) || !map && !OnField(spot)) continue;
+                bool own=field.Side==Game.Viewer, warning=field.Burst!=0;
+                var tint=warning || !own ? accent : field.Armed ? amber : ice;
+                bool danger=false;
+                if (hover && field.Contains(play.Aiming ? play.AimPoint : play.MissionPoint))
+                    foreach (var unit in play.Selection)
+                        if (field.Threatens(unit.Stats.Human,unit.Side)) { danger=true; break; }
+                if (mini || map && !ZoomedDistrict)
+                {
+                    Dot(spot,mini ? 8 : 12,ink);
+                    Dot(spot,mini ? 6 : 10,tint,true);
+                    if (danger) hint="Danger / Moving onto this marker can trigger mines";
+                    if (mini || !warning) continue;
+                }
+                else SupportRing(bounds,map,field.Point,Skirmish.MineRadius,tint,!field.Armed);
+                string label=field.Kind switch
+                {
+                    MineOrder.AT=>"AT", MineOrder.IED=>"IED", MineOrder.Alarm=>"Alarm",
+                    MineOrder.Decoy when own=>"Decoy", _=>"AP"
+                };
+                if (field.Worker?.Side==Game.Viewer)
+                    label=Join(field.Armed ? "Clearing " : "Setting ",label);
+                int due=warning ? field.Burst : field.Worker?.Side==Game.Viewer ? field.Finish : 0;
+                if (due>0) label=Join(warning ? "IED! Move clear" : label,
+                    Phrase("  {0}s",Mathf.CeilToInt((due-Game.Ticks)*Skirmish.Step)));
+                if (danger) label="Danger / Direct move can trigger mines";
+                var box=TagBox(label,spot,14,bounds);
+                if (danger || warning || Clear(box))
+                {
+                    Tag(label,spot,danger ? accent : tint,14,bounds:bounds);
+                    reserved.Add(box);
+                }
+            }
+        }
+
         void SupportOverlay(bool map)
         {
+            HudRecon(map);
+            if (map==ExpandedMap) HudEw();
+            var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
+            if (Game.Minefields.Count!=0) MineMarkers(map,bounds);
             var g=play.First;
             if (g==null || !ShowSupport(g) || !play.PickingPoint && play.Mode is not (Tool.Select or Tool.ForceTarget)) return;
             var team=Game.Sections(Game.Viewer)[g.Id];
             bool mission=Profile.Indirect(g.Role);
-            var bounds=map ? chart : new Rect(6,6,w-Side-14,h-12);
             var origin=SupportScreen(g.Position,map);
             // Keep the unit label and both targeting lines clear of the laid tube and its crew.
             Rect crew=default;

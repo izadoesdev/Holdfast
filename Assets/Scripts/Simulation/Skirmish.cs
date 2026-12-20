@@ -21,6 +21,7 @@ namespace Siltline
             HoldFire=hold;
             ForcedTarget=target;
             SuppressionOrdered=false;
+            SuppressArea=null;
             foreach (var member in People)
             {
                 if (hold || target.HasValue && member.Target?.Key!=target.Value.Key) member.DropContact(tick);
@@ -204,7 +205,8 @@ namespace Siltline
         Section Add(int side,Role role,string call,Vector2 at,int party=-1) =>
             Add(side,Profile.Roster[(int)role],call,at,party);
 
-        Section Add(int side, Profile stats, string call, Vector2 at, int party = -1, Production order=null, Vector2 leg=default)
+        Section Add(int side, Profile stats, string call, Vector2 at, int party = -1, Production order=null,
+            Vector2 leg=default,Person captured=null)
         {
             var f = Of(side);
             var teams = Teams(side);
@@ -227,6 +229,7 @@ namespace Siltline
                 foreach (var person in team.People)
                     person.Accept(Map,person.Position+leg,person.LastOrder);
             }
+            if (captured!=null) TransferHull(team,captured);
             desk.Register(team,PlayerSide(side) && stats!=Profile.Runner ? f.Enlisted : 0);
             desk.Units[team.Id].Radio = team.Radio;
             desk.Receive(new RollCall(team,Ticks,FieldStation(team)),Ticks);
@@ -703,7 +706,8 @@ namespace Siltline
         {
             s.Wiped=!s.Surrendered;
             if (s.Stats!=Profile.Runner) --Of(s.Side).Count;
-            s.Respond(s.Surrendered ? "Surrendered" : s.Stats.Human ? "No survivors" : "Destroyed");
+            s.Respond(s.Surrendered ? "Surrendered" : s.Stats.Human ? "No survivors" :
+                s.Leader.Health==Condition.Unable ? "Abandoned" : "Destroyed");
             radio.Report(s,Supported(s));
         }
 
@@ -782,7 +786,8 @@ namespace Siltline
             foreach (var team in Teams(side))
             {
                 team.OrderedStance=null;
-                if (team.HoldFire || team.ForcedTarget.HasValue || team.SuppressionOrdered) team.DirectFire(Ticks);
+                if (team.HoldFire || team.ForcedTarget.HasValue || team.SuppressionOrdered || team.SuppressArea.HasValue)
+                    team.DirectFire(Ticks);
             }
         }
 
@@ -973,6 +978,7 @@ namespace Siltline
             Mix(Ticks); Mix(Winner); Mix((int)seed); Mix(Map.Routes.ImpactHash);
             var objectives=LanHash.Start;
             ObjectiveState(ref objectives);
+            MineState(ref objectives);
             Mix(unchecked((int)objectives.Value));
             foreach (var f in sides)
             {
@@ -991,7 +997,7 @@ namespace Siltline
                 }
                 foreach (var w in f.Works)
                 {
-                    Mix(w.Ticket); Mix((int)w.Type); Real(w.Done); Mix(w.Dug);
+                    Mix(w.Ticket); Mix((int)w.Type); Real(w.Done); Mix(w.Dug); Mix(w.LastWorkTick);
                     Mix(w.Sappers?.Id ?? -1); Mix(w.LeadHand?.Key ?? -1); Mix(w.SecondHand?.Key ?? -1);
                     Mix(w.StalledSince); Mix(w.ResumeAt); Mix(w.Contested ? 1 : 0);
                     foreach (var p in w.Path) { Real(p.x); Real(p.y); }
@@ -1065,7 +1071,7 @@ namespace Siltline
             foreach (var flight in inbound)
             {
                 var round=shells[flight.index];
-                Mix(round.Side); Mix(round.Explosion); Mix((int)round.Source); Mix(round.Smoke ? 1 : 0);
+                Mix(round.Side); Mix(round.Tick); Mix(round.Explosion); Mix((int)round.Source); Mix(round.Smoke ? 1 : 0);
                 Real(round.Landing.x); Real(round.Landing.z);
             }
             foreach (var b in Structures)
@@ -1096,6 +1102,7 @@ namespace Siltline
                 Real(p.Position.x); Real(p.Position.y); Real(p.Facing.x); Real(p.Facing.y);
                 Mix((int)p.Health); Mix((int)p.Duty); Real(p.Strain); Mix(p.Grenades); Mix(p.LastOrder);
                 Mix((int)p.Kit.Load); Mix((int)p.Kit.Issued); Mix(p.Kit.Spent ? 1 : 0);
+                Mix(p.Experience); Mix(p.NextFieldExperience);
                 Mix(p.Ammo); Mix(p.BlastAmmo); Mix(p.Injuries); Mix(p.Bleeding); Mix(p.Helper?.Key??-1); Mix(p.Recovered?1:0);
                 var fire=LanHash.Start;
                 fire.FireControl(p);
@@ -1233,11 +1240,27 @@ namespace Siltline
             ResolveBodies();
             ResolveHulls();
             MovePassengers();
+            StepTow();
+            StepBridge();
+            StepTemporary();
+            StepPhone();
+            StepEw();
+            StepLight();
+            StepSmoke();
+            StepEquipment();
+            StepSalvage();
+            StepCraters();
+            StepVeterans();
             t = Timings.Lap(Timings.Part.Bodies,t);
+            if (minefields.Count!=0) AdvanceMinefields();
             CombatStep();
+            StepDanger();
+            StepCrew();
+            StepCapture();
             KeepFieldWatch();
             t = Timings.Lap(Timings.Part.Combat,t);
             Siege();
+            StepEngineering();
             t = Timings.Lap(Timings.Part.Siege,t);
             foreach (var force in sides) AdvanceWork(force);
             t = Timings.Lap(Timings.Part.Dispatch,t);

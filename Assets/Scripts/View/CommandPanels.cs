@@ -602,6 +602,7 @@ namespace Siltline
                 LayerPanel(body);
                 return;
             }
+            if (page==Action.FieldOrders) { FieldDrawer(body); return; }
             if (page==Action.ToggleRoster)
             {
                 DrawerHeading(new Rect(body.x,body.y,body.width,46),"Units");
@@ -1143,6 +1144,7 @@ namespace Siltline
             foreach (var g in Units) if (g.Party<0 && !g.Archived(Game.Ticks)) rosterUnits.Add(g);
             int count = rosterUnits.Count;
             var first = play.First;
+            if (page==Action.FieldOrders && !play.CanFieldOrder) Fold();
             if (first!=detailGroup) detailGroup=null;
             roster=new Rect(0,0,w,BarHeight);
             fieldControls=new Rect(w-DockWidth,BarHeight,DockWidth,
@@ -2067,16 +2069,42 @@ namespace Siltline
                     Game.CanHaul(g) && !g.ActiveOrder ? "Right-click a group or outpost to keep it supplied." :
                     waiting || g.Feedback==activity ? null : g.Feedback;
                 Text(info,left,r.y+70,14,quiet,max:area.width);
-                var crew = g.Reports[0];
-                Code(Upper(crew.Grade),left,r.y+92,quiet,10);
-                Code(Upper(crew.Name),left+36,r.y+92,white,10);
-                Code(g.Dead>0?"LOST":Upper(Status(crew)),left+184,r.y+92,StatusTint(crew),10);
+                CrewLine(new Rect(left,r.y+81,area.width,22),g);
                 if (!Profile.Battery(g.Role) && AmmoReadout(g) is string ammo)
                 {
                     if (g.Role==Role.Tank) ammo=Join(ammo,"   /   Auto");
                     Text(ammo,left,r.y+115,15,g.EmptyAmmo || g.LowAmmo?focusGold:ice,Type.Heavy,max:area.width);
                     if (Hitbox(new Rect(left,r.y+104,area.width,22),Action.Block))
                         hint=g.Role==Role.Tank ? TankPolicy : UnitStores(g);
+                }
+            }
+        }
+
+        void CrewLine(Rect row,Group g)
+        {
+            if (g.Side!=Game.Viewer || !g.HasReports) return;
+            ref readonly var report=ref g.Reports[0];
+            var crew=report.Crew;
+            int size=g.Stats.Personnel, fit=report.CanReport ? size-crew.Wounded : 0;
+            float y=row.center.y;
+            Code(Upper(report.Grade),row.x,y,quiet,10);
+            Code(Join("CREW ",Pair(fit,size)),row.x+36,y,fit<size ? accent : white,10);
+            Code(report.CanReport ? Upper(Status(report)) : "LOST",row.xMax,y,StatusTint(report),10,Align.Right);
+            if (!report.CanReport) return;
+            float pitch=Mathf.Min(70,(row.width-160)/size);
+            for (int i=0;i<size;i++)
+            {
+                float x=row.x+104+i*pitch;
+                string station=VehicleCrew.Station(g.Role,i);
+                bool hurt=crew.Hurt(i);
+                Text(hurt ? Join(station," hurt") : station,x,y,13,hurt ? accent : ice,
+                    hurt ? Type.Heavy : Type.Book,max:pitch-5);
+                if (Hitbox(new Rect(x,row.y,pitch,row.height),Action.Block))
+                {
+                    string effect=i==0 ? "Slower driving" : i==1 && g.Stats.DirectArmor ?
+                        "Slower aim and reload, lower accuracy" : "Slower reload";
+                    hint=hurt ? Join(station," hurt  /  ",effect,"  /  Park for repairs to treat the crew") :
+                        Join(station," fit  /  ",ReportLabel(report.At));
                 }
             }
         }
@@ -2371,6 +2399,12 @@ namespace Siltline
                 else StationButton(care,"Build medbay   H",Action.Blueprint,(int)Works.Clinic,focusGold,
                     "No available medbay. Choose a site for construction.");
             }
+            if (play.CanFieldOrder)
+            {
+                right-=106;
+                StationButton(new Rect(right,row.y+1,102,row.height-2),"Orders   K",Action.FieldOrders,0,focusGold,
+                    "Field orders for the selected unit   K");
+            }
             var signal=new Rect(row.x,row.y,right-row.x,row.height);
             bool hot=Hitbox(signal,Action.Block);
             if (hot && play.Prefs.Hints.Enabled)
@@ -2386,8 +2420,9 @@ namespace Siltline
                     CoveredByRadio(g.Position)?" · In range · ":" · Outside range · ",leader);
             }
             NetworkLabel(g.Radio,row.x+10,row.center.y,radioBlue);
-            Text(MessageTime(g),row.x+117,row.center.y,14,g.Pending?focusGold:paper,Type.Mono,max:signal.width-209);
-            Text(ReportLabel(g.ReportedAt),right-6,row.center.y,12,quiet,Type.Mono,Align.Right,max:84);
+            bool showAge=signal.width>=330;
+            if (signal.width>145) Text(MessageTime(g),row.x+117,row.center.y,14,g.Pending?focusGold:paper,Type.Mono,max:signal.width-(showAge?209:124));
+            if (showAge) Text(ReportLabel(g.ReportedAt),right-6,row.center.y,12,quiet,Type.Mono,Align.Right,max:84);
         }
 
         void SelectionSummary(Rect r,Group g)

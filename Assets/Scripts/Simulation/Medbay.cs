@@ -149,6 +149,7 @@ namespace Siltline
             hull.Aid=0;
             f.Supplies-=price;
             --hull.Injuries;
+            hull.Crew.Treat();
             unit.NextReport=Ticks+1;
         }
 

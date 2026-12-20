@@ -936,17 +936,28 @@ namespace Siltline
 
         // Signed separation along the best of the four hull axes. A
         // negative gap also tells an already trapped driver which way is out.
-        internal static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta)
+        internal static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta) =>
+            Gap(a,along,b,axis,delta,out _);
+
+        internal static float Gap(Vector2 a,Vector2 along,Vector2 b,Vector2 axis,Vector2 delta,out Vector2 normal)
         {
             float c=Mathf.Abs(Vector2.Dot(along,axis)), s=Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(along),axis));
-            float Axes(Vector2 forward,Vector2 size,Vector2 other) => Mathf.Max(
-                Mathf.Abs(Vector2.Dot(delta,forward))-size.x-other.x*c-other.y*s,
-                Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(forward)))-size.y-other.x*s-other.y*c);
-            return Mathf.Max(Axes(along,a,b),Axes(axis,b,a));
+            float Axes(Vector2 forward,Vector2 size,Vector2 other,out Vector2 best)
+            {
+                var side=Vector2.Perpendicular(forward);
+                float x=Mathf.Abs(Vector2.Dot(delta,forward))-size.x-other.x*c-other.y*s;
+                float y=Mathf.Abs(Vector2.Dot(delta,side))-size.y-other.x*s-other.y*c;
+                best=x>y ? forward : side;
+                return Mathf.Max(x,y);
+            }
+            float first=Axes(along,a,b,out var one), second=Axes(axis,b,a,out var two);
+            normal=first>=second ? one : two;
+            return Mathf.Max(first,second);
         }
 
+        internal const int HullRange=10; // Two chassis half-diagonals, rounded out to whole metres.
         internal static bool Overlap(Role a,Vector2 at,Vector2 heading,Role b,Vector2 center,Vector2 direction) =>
-            (at-center).sqrMagnitude<=100 && Gap(WreckSize(a),heading,WreckSize(b),direction,at-center)<=0;
+            (at-center).sqrMagnitude<=HullRange*HullRange && Gap(WreckSize(a),heading,WreckSize(b),direction,at-center)<=0;
 
         internal readonly List<DeliverySchedule> Deliveries=new(4);
         internal readonly List<RoadUser> Streets=new(16);
@@ -1035,7 +1046,7 @@ namespace Siltline
         // drop its bend. Check the entire shortcut, including projected turns.
         internal bool ParkedClear(Vector2 from,Vector2 to,Travel mode,RoadUser driver=null,Vector2? via=null)
         {
-            float margin=mode==Travel.Wheel ? RoadUser.HalfWidth : 0;
+            float margin=mode==Travel.Wheel ? (driver?.Half.y ?? RoadUser.HalfWidth) : 0;
             if (mode==Travel.Wheel)
                 foreach (var cab in Deliveries)
                 {
@@ -1153,8 +1164,7 @@ namespace Siltline
                 bool wreck=body is { Wreck:true };
                 float flank=wreck && mode==Travel.Wheel && driver!=null
                     ? WreckSize(driver.Chassis).y+1 : margin;
-                var half=delivery ? WreckSize(Role.Hauler) :
-                    wreck ? WreckSize(body.Chassis) : new Vector2(Mathf.Max(3,body?.HalfLength??0),1.5f);
+                var half=delivery ? WreckSize(Role.Hauler) : body?.Half ?? new Vector2(3,1.5f);
                 var away=start-at;
                 var side=Vector2.Perpendicular(axis);
                 float gap=away.sqrMagnitude;

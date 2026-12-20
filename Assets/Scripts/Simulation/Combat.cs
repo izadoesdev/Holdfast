@@ -345,6 +345,7 @@ namespace Siltline
     {
         public readonly Vector2 Eye;
         public readonly float Radius;
+        internal readonly Vector2 Recon;
         internal const float ReleaseMargin=.06f, Close=12, CloseSquared=Close*Close;
         readonly Person observer;
         readonly Structure window;
@@ -358,8 +359,13 @@ namespace Siltline
             this.overall=overall;
             window=p.Inside ? p.Building : null;
             Eye=p.Aperture;
-            Radius=Reach(p,window,p.Lift);
+            Recon=p.MemberRole==Role.Scout ? p.ReconDirection(tick) : default;
+            Radius=Reach(p,window,p.Lift)+(Recon.sqrMagnitude>0 ? Person.ReconBonus : 0);
         }
+
+        // Radius bounds the search. Only rays down the optic get its extra reach.
+        float ReachToward(Vector2 delta) => Recon.sqrMagnitude==0 ||
+            Vector2.Dot(Recon,delta)>=Person.ReconCos*delta.magnitude ? Radius : Radius-Person.ReconBonus;
 
         internal static float Reach(Person p,Structure window,float lift)
         {
@@ -376,8 +382,9 @@ namespace Siltline
         {
             if (observer==sight.LiveWitness) return false;
             // FindWitness already tested the only observer with a release margin.
-            float distanceSquared=(point-Eye).sqrMagnitude;
-            if (!InReach(distanceSquared,Radius)) return false;
+            var delta=point-Eye;
+            float distanceSquared=delta.sqrMagnitude,reach=ReachToward(delta);
+            if (!InReach(distanceSquared,reach)) return false;
             if (!exposure.HasValue)
             {
                 exposure=Conspicuous(enemy);
@@ -385,7 +392,7 @@ namespace Siltline
             }
             if (window==null && !enemy.Inside)
             {
-                if (exposure.Value!=1 && observer.Target!=enemy && !InReach(distanceSquared,Radius*exposure.Value)) return false;
+                if (exposure.Value!=1 && observer.Target!=enemy && !InReach(distanceSquared,reach*exposure.Value)) return false;
                 if (!GroundSight(map,enemy,point)) return false;
             }
             else if (!Spot(map,enemy,point,exposure,false,out _)) return false;
@@ -449,6 +456,7 @@ namespace Siltline
         {
             if (!p.Team.Stats.Human || p.Inside) return 1;
             float share=p.Stance==Stance.Prone ? .55f : p.Stance==Stance.Crouch ? .8f : 1;
+            if (p.FlareLight>0) share=Mathf.Lerp(share,1,p.FlareLight);
             if (p.Sheltered) share*=.72f;
             if (p.Velocity.sqrMagnitude>.25f) share=Mathf.Min(1,share*1.25f);
             // The flash and the report give a firer away.
@@ -466,7 +474,7 @@ namespace Siltline
             if (window!=null && !observer.WatchingPost) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
             var delta=point-Eye;
-            float d=delta.sqrMagnitude, reach=Radius*share;
+            float d=delta.sqrMagnitude, reach=ReachToward(delta)*share;
             if (!InReach(d,reach,into,post)) return false;
             // Foot travel and attention can diverge while sidestepping or backing
             // away. Only a known contact can use the last observed bearing.
@@ -572,7 +580,7 @@ namespace Siltline
         {
             if (TurretFacing==Vector2.zero) TurretFacing=Facing;
             PreviousTurret=TurretFacing;
-            if (!Mobile) return false;
+            if (!Mobile || CrewLost) return false;
             var role=Team.Role;
             bool tracking=Target!=null && tick<LookUntil;
             float angle;
@@ -588,6 +596,7 @@ namespace Siltline
                 angle=Vector2.SignedAngle(TurretFacing,Rotate(Facing,scan));
             }
             float step=Team.Vehicle.Gun.Traverse*Skirmish.Step;
+            if (Crew.GunnerHurt) step*=.5f;
             TurretFacing=Rotate(TurretFacing,Mathf.Clamp(angle,-step,step));
             return tracking && Mathf.Abs(angle)<=step;
         }
@@ -770,10 +779,10 @@ namespace Siltline
         // Ground elevations change only with excavation. Smoke and obstructions stay live per ray.
         internal float SightGround(Battlefield map,Vector2 point)
         {
-            if (sightMap!=map || sightCuts!=map.Cuts.Count || !sightPoint.Equals(point))
+            if (sightMap!=map || sightCuts!=map.SurfaceRevision || !sightPoint.Equals(point))
             {
                 sightMap=map;
-                sightCuts=map.Cuts.Count;
+                sightCuts=map.SurfaceRevision;
                 sightPoint=point;
                 sightGround=map.Elevation(point);
             }
@@ -814,7 +823,10 @@ namespace Siltline
         }
         internal bool WatchingPost => AtPost && Building.HasPort(Post) && Duty is Duty.Holding or Duty.Working;
         internal bool Launcher => MemberRole==Role.AntiArmor;
-        public bool CanShoot => Target!=null && Mobile && !Team.Isolated && patient==null &&
+        bool HasAim => Target!=null || Team.SuppressArea is { } area && Ammo>0 && !Pinned &&
+            (area.at-Aperture).sqrMagnitude<=RangeSquared && (!Inside || AtPost && Building.Faces(Post,area.at,readOnly:true));
+        public bool CanShoot => HasAim && WeaponAvailable;
+        internal bool WeaponAvailable => Mobile && !Team.Isolated && patient==null &&
             !(Serving && Team.Mission!=null && Team.CanFireMortar || Team.Flight>0 && Team.Leader==this) &&
             Duty is not (Duty.Working or Duty.SeekingShelter or Duty.Returning or Duty.Carrying) &&
             (!Inside || WatchingPost && Duty==Duty.Holding) && Helper==null;
@@ -854,7 +866,7 @@ namespace Siltline
 
         bool CanAim(int tick)
         {
-            if (!CanShoot || Ducked || Target.Ducked ||
+            if (!CanShoot || Ducked || Target?.Ducked==true ||
                 Inside && (Building.CanAdapt || Building.Model=="Bunker") &&
                 (tick>=LookUntil || Vector2.Dot(Facing,LookFacing)<.95f)) return false;
             return !Team.Stats.Human || tick>=DiveUntil && tick>=ThrowUntil && !MovingAway(tick) &&
@@ -960,7 +972,7 @@ namespace Siltline
             foreach (var other in Team.People)
             {
                 if (other==this || other.ActiveBurst>0 || !other.Ready(tick) || other.Ammo==0 ||
-                    !other.CanAim(tick) || !other.Target.Mobile || !other.Target.Team.Stats.Human ||
+                    !other.CanAim(tick) || other.Target?.Mobile!=true || !other.Target.Team.Stats.Human ||
                     !other.CanVolunteer(pressured)) continue;
                 float alternative=other.Willingness(tick);
                 if (alternative>score || alternative==score && other.LastSuppression<LastSuppression) return false;
@@ -1011,7 +1023,7 @@ namespace Siltline
                 return;
             }
             bool aiming=reload && Ammo>0 && !Team.HoldFire ||
-                Target!=null && Mathf.Max(RoundAt,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
+                HasAim && Mathf.Max(RoundAt,readyAt)-tick<=(pressed ? 3 : Launcher ? KneelTicks : 8);
             bool look=(tick+Key*13)%(pressed ? 24 : alert ? 16 : 100)<(pressed ? 8 : alert ? 9 : 32);
             if (!alert && seen.HasValue && tick-seen.Value.At<ContactMemory) look=true;
             Exposed=!Pinned && tick>=DiveUntil && (firing || aiming || look);
@@ -1062,7 +1074,8 @@ namespace Siltline
 
         bool CanEngage(Person enemy,float distanceSquared,int tick,float rangeSquared)
         {
-            if (rangeSquared==0 || distanceSquared>rangeSquared || Team.HoldFire || enemy.Team.Side==Team.Side ||
+            if (rangeSquared==0 || distanceSquared>rangeSquared || Team.HoldFire || Team.SuppressArea.HasValue ||
+                enemy.Team.Side==Team.Side ||
                 Team.ForcedTarget is Sighting target && target.Key!=enemy.Key) return false;
             if (Team.SuppressionOrdered) return enemy.Team.Stats.Human;
             if (!DirectWeapon(enemy.Team.Stats)) return CanThrow(tick,distanceSquared);
@@ -1238,11 +1251,17 @@ namespace Siltline
                 face=(danger-Position).normalized;
         }
 
-        public void Wound(bool severe,int tick=-1,int damage=1)
+        public void Wound(bool severe,int tick=-1,int damage=1,int crewSeat=-1)
         {
             if (!Mobile) return;
-            if (!Team.Stats.Human)
+            int strength=Profile.Durability(Team.Role);
+            if (Team.Stats.Human)
             {
+                if (++Injuries<strength) return;
+            }
+            else
+            {
+                if (damage<=0) return;
                 DamageTick=tick;
                 ImpactWeapon=default;
                 ImpactDirection=default;
@@ -1252,11 +1271,15 @@ namespace Siltline
                     Team.NextReport=Mathf.Min(Team.NextReport,tick+1);
                     NextCheck=Mathf.Min(NextCheck,tick+1);
                 }
+                Injuries+=Mathf.Min(damage,strength-Injuries);
+                if (Injuries<strength)
+                {
+                    Crew.Hit(Team.Stats.Personnel,damage,crewSeat,
+                        PersonalKit.MixKey(unchecked((uint)(Key*31+tick*997+Injuries))));
+                    return;
+                }
+                Team.Reserve=0;
             }
-            if (Team.Stats.Human) ++Injuries;
-            else Injuries=Mathf.Min(Profile.Durability(Team.Role),Injuries+damage);
-            if (Injuries<Profile.Durability(Team.Role)) return;
-            if (!Team.Stats.Human) Team.Reserve=0;
             SetInjuryCue();
             Health=!Team.Stats.Human ? Condition.Dead : severe || Health==Condition.Injured ? Condition.Unable : Condition.Injured;
             needsInjuryRest=Team.Stats.Human;
@@ -1353,6 +1376,8 @@ namespace Siltline
             if (DirectedTarget is Sighting priority && !Walking && CanSetPosture &&
                 Target?.Key!=priority.Key && tick>=DiveUntil && tick>=FireUntil)
                 face=(priority.Position-Position).normalized;
+            else if (MemberRole==Role.Scout && ReconWatch(tick))
+                FaceWatch(ScanBearing(tick));
             else if (!alert && Target==null && Duty==Duty.Waiting && !Walking && CanSetPosture &&
                 !Serving && Team.Work==null && Team.ArrivalOrder!=LastOrder && tick>=DiveUntil &&
                 RecentReport(tick) is Sighting report)
@@ -1985,6 +2010,7 @@ namespace Siltline
                 if (p.Team.Stats==Profile.Runner || Profile.Battery(p.Team.Role)) continue;
                 if (p.Team.Stats.Human || p.Team.Stats.MountedGun) p.AdvanceReload(Ticks);
                 p.Cover(Ticks);
+                if (p.Team.SuppressArea is { } area && SuppressPosition(p,area)) continue;
                 p.Track(Map,Ticks,this);
                 if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;
                 // Cover already governs the time spent below the sill.
@@ -2134,6 +2160,7 @@ namespace Siltline
             bool launcher=p.Launcher;
             var gun=p.Team.Vehicle?.Gun;
             float accuracy=launcher ? .84f : gun.Accuracy;
+            if (p.Crew.GunnerHurt) accuracy*=.65f;
             float size=enemy.Team.Vehicle?.TargetSize ?? .55f;
             float range=distance/(launcher ? Person.AntiArmorEffective : gun.Range);
             float motion=launcher ? p.MovementAccuracy() :
@@ -2251,7 +2278,11 @@ namespace Siltline
                     Person.BurstPause(33,distance,pauseRoll));
             }
             if (launcher) p.Launched(Ticks,enemy.Aperture);
-            else if (heavy) p.FireUntil=Ticks+Person.FireGestureTicks;
+            else if (heavy)
+            {
+                p.FireUntil=Ticks+Person.FireGestureTicks;
+                if (p.Burst==0) p.NextRound=Ticks+p.Crew.Reload(p.NextRound-Ticks);
+            }
             p.SuppressiveBurst=suppressing;
             if (suppressing) p.LastSuppression=Ticks;
             float chance;
@@ -2344,7 +2375,6 @@ namespace Siltline
             if (!fixedGun || !obstructed)
                 path=ShotPath.Remaining(Map,muzzle,impact,launcher,0,0,this,p,enemy,checkTarget,stance);
             bool pass=path.Outside || (checkTarget || atWindow && !hit) && path.Passed;
-            impact=path.Point;
             if (path.Blocked || pass) hit=false;
             if (path.Hull && path.Contact!=enemy) hit=heavy || launcher;
             var recipient=path.Contact ?? enemy;
@@ -2354,16 +2384,7 @@ namespace Siltline
                 guard ? Weapon.Machinegun : sniper ? Weapon.Marksman : Weapon.Rifle;
             var strike=path.Hull ? Strike.Armor : hit ? intended :
                 path.Wall!=null ? Strike.Wall : pass ? Strike.Pass : Strike.Ground;
-            bool vehicle=strike==Strike.Armor && (heavy || launcher);
-            Shot ForSide(int side) => new Shot(muzzle,impact,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p,side),
-                weapon,strike,p.Team.Side==side ? p.Team.Id : p.Key,sniper,
-                path.Wall?.Id ?? -1,tank && p.LastBlast,
-                vehicle ? (recipient.Team.Side==side ? recipient.Team.Id : recipient.Key) : -1,heavy ? -1 : p.Slot,
-                path,hit ? recipient.Team.Side : 0);
-            var shot=ForSide(1);
-            AllShots?.Add(shot);
-            foreach (var (side,picture) in pictures)
-                picture.Shots.Add(ShotReport(side==1 ? shot : ForSide(side),recipient,side,destination));
+            var shot=PublishShot(p,muzzle,destination,path,weapon,strike,hit,recipient);
             var wall=path.Wall ?? (strike==Strike.Person && atWindow ? enemy.Building : null);
             if (heavy || launcher)
             {
@@ -2380,10 +2401,28 @@ namespace Siltline
             return shot;
         }
 
+        Shot PublishShot(Person p,Vector3 muzzle,Vector3 destination,ShotPath path,Weapon weapon,Strike strike,
+            bool hit,Person recipient)
+        {
+            bool heavy=Profile.Armored(p.Team.Role);
+            bool vehicle=strike==Strike.Armor && (heavy || p.Launcher);
+            Shot ForSide(int side) => new Shot(muzzle,path.Point,p.Team.Side,Ticks,hit,p.Team.Side==side || Visible(p,side),
+                weapon,strike,p.Team.Side==side ? p.Team.Id : p.Key,weapon==Weapon.Marksman,
+                path.Wall?.Id ?? -1,weapon==Weapon.Cannon && p.LastBlast,
+                vehicle ? (recipient.Team.Side==side ? recipient.Team.Id : recipient.Key) : -1,heavy ? -1 : p.Slot,
+                path,hit ? recipient.Team.Side : 0);
+            var shot=ForSide(1);
+            AllShots?.Add(shot);
+            foreach (var (side,picture) in pictures)
+                picture.Shots.Add(ShotReport(side==1 ? shot : ForSide(side),recipient,side,destination));
+            return shot;
+        }
+
         Shot ShotReport(in Shot shot,Person recipient,int side,Vector3 aim)
         {
             bool bystander=sides.Length>2 && shot.Side!=side;
-            bool seen=recipient.Team.Side==side || !bystander && shot.Strike!=Strike.Armor || (shot.Strike switch
+            bool seen=recipient==null ? shot.Side==side || SeenBlast(shot.Impact,side) :
+                recipient.Team.Side==side || !bystander && shot.Strike!=Strike.Armor || (shot.Strike switch
             {
                 Strike.Armor or Strike.Person => !recipient.Team.Isolated && !recipient.Team.Safe &&
                     Visible(recipient,side,record:false),
@@ -2483,7 +2522,7 @@ namespace Siltline
                 {
                     // Spend the reserved damage even on a soft launcher target.
                     // Wound caps it at durability and ignores a second hit on a wreck.
-                    enemy.Wound(false,Ticks,shot.ArmorDamage);
+                    enemy.Wound(false,Ticks,shot.ArmorDamage,enemy.StruckSeat(Map,impact));
                 }
                 else if (charge==BlastCharge.Tank && enemy.Team.Stats.Human)
                 {
@@ -2506,7 +2545,7 @@ namespace Siltline
                 return;
             }
             float pressure=suppressing ? .29f : heavy ? .47f : guard ? .21f : mode==FireMode.Dump ? .19f : .116f;
-            const float reach=4;
+            const float reach=SuppressionRadius;
             // A near miss still affects the contact. Count it only once, even
             // when the contact also falls inside the impact area.
             // A round aimed at masonry can suppress bystanders without a designated victim.
@@ -2536,6 +2575,11 @@ namespace Siltline
                 // not pin the people upstairs or on their way through the hall.
                 if (q.Inside && !q.AtPost || wall!=null && q.Inside && q.Building!=wall ||
                     (wall!=null || q.Inside) && Mathf.Abs(DirectPoint(q).y-impact.y)>FloorTolerance) continue;
+                if (suppressing && enemy==null)
+                {
+                    var body=DirectPoint(q);
+                    if (!Map.ClearViewAt(at,impact.y,body.Ground(),body.y)) continue;
+                }
                 q.Suppress(from,pressure*(1-d/(reach*reach)),Ticks);
                 felt|=q==enemy;
             }
@@ -2727,6 +2771,11 @@ namespace Siltline
             Vector3? muzzle=null,Person screen=null,int? warningUntil=null)
         {
             var at=impact.Ground();
+            if (!warningUntil.HasValue)
+            {
+                CutPhone(impact,charge);
+                BlastEquipment(charge,impact);
+            }
             var origin=impact;
             if (building!=null && struck!=null && muzzle.HasValue)
                 origin=Vector3.MoveTowards(impact,muzzle.Value,.1f);
@@ -2793,6 +2842,13 @@ namespace Siltline
                     continue;
                 }
                 BlastPerson(charge,at,p,d,away,OpenToBlast(p,room,body));
+            }
+
+            // Resolve the blast against the surface that existed when the round landed.
+            if (!warningUntil.HasValue)
+            {
+                DamageBridges(charge,impact);
+                if (building==null && struck==null) Crater(impact,charge);
             }
 
             bool CrossesHull(Vector3 end,Person receiver=null)

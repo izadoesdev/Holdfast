@@ -87,7 +87,8 @@ namespace Siltline
             }
 
             internal bool Same(in Eye other) => At.Equals(other.At) && Radius==other.Radius &&
-                room==other.room && stage==other.stage && post==other.post && height==other.height;
+                room==other.room && stage==other.stage && post==other.post && height==other.height &&
+                look.Recon.Equals(other.look.Recon);
 
             internal bool Sees(Battlefield map,Vector2 point,Battlefield.SurveyMask hidden) => height==0
                 ? map.ClearSight(At,VehicleLibrary.DroneHeight,point,Standing,survey:hidden)

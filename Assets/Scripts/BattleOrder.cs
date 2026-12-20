@@ -12,7 +12,7 @@ namespace Siltline
         Commission, Convert, Fortify, Help, CancelWork, Watch, PostTeam,
         Medic, Care, Base, NextBase, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike,
-        ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol, DroneStrike
+        ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol, DroneStrike, Field
     }
 
     internal struct Receipt
@@ -116,7 +116,8 @@ namespace Siltline
                 case Request.Strike: result.Error=game.OrderStrike(force,Ticket,Value); break;
                 case Request.Patrol: result.Error=Unit?.Issued==Ticket ? game.SetPatrol(Unit,Point,Flag) : Stale; break;
                 case Request.DroneStrike: result.Error=Unit?.DroneLaunch==Ticket ? game.OrderDive(Unit,Value) : Stale; break;
-                case Request.Move: accepted=game.Move(Unit,Point,Flag,Heading); break;
+                case Request.Field: result.Error=game.FieldOrder(Unit,(FieldOp)Value,Point,true,Ticket); break;
+                case Request.Move: accepted=game.DirectedMove(Unit,Point,Flag,Heading); break;
                 case Request.Hold: game.Stop(Unit); break;
                 case Request.ForceTarget: case Request.HoldFire: case Request.FireAtWill:
                     // Resolve a toggle in command order, including two presses before a guest gets a reply.
@@ -320,6 +321,9 @@ namespace Siltline
             switch (Kind)
             {
                 case Request.Mission: return Unit!=null && Profile.Indirect(Unit.Role) && (!Flag || Unit.Stats.CanScreen);
+                case Request.Field: return Unit!=null && (uint)Value<=(uint)FieldOp.Camouflage && Ticket>=0 &&
+                    game.Map.Size.Inside(Point) && Target==null && Site==null && Source==null && House==null &&
+                    !Flag && !Connect && MemberCount==0 && Heading==Vector2.zero && Yaw==0;
                 case Request.Patrol: return Unit?.Role==Role.Drone && Ticket>=0;
                 case Request.DroneStrike: return Unit?.Role==Role.Drone && Ticket>=0 && Value>=0;
                 case Request.Move: case Request.Hold:

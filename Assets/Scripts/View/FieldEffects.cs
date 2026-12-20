@@ -87,9 +87,10 @@ namespace Siltline
         readonly Vector4[] flashes=new Vector4[3];
         bool litLastFrame;
 
-        void Illuminate(Camera camera,Vector3 point,float energy)
+        void Illuminate(Camera camera,Vector3 point,float energy,bool wide=false)
         {
-            if (energy<=.015f || energy<=flashes[^1].w || !InView(camera,point)) return;
+            if (energy<=.015f || energy<=flashes[^1].w ||
+                (wide ? !smokeView.Contains(point,Mathf.Sqrt(energy)) : !InView(camera,point))) return;
             int index=flashes.Length-1;
             while (index>0 && flashes[index-1].w<energy)
             {
@@ -99,7 +100,7 @@ namespace Siltline
             flashes[index]=new Vector4(point.x,point.y,point.z,energy);
         }
 
-        // Wrecks burning now, for the crackle of their fires (FleetEffects.Wreck).
+        // One crackle per visible burning wreck or building.
         public readonly List<Vector3> Burning = new List<Vector3>(6);
 
         enum Kind : byte { Puff, Dust, Chip, Spark, Drop, Ignition, Flame, Clump, Splinter, Column, Settled }
@@ -300,6 +301,7 @@ namespace Siltline
             // Birds, washing, seeds, clearing dust and the vehicles' wakes,
             // damage smoke and burning wrecks (FleetEffects).
             Burning.Clear();
+            DrawFire(camera,field,tick,pixel,right,up);
             bool clearing=map.Cleared.Count>0 && game.Ticks-map.Cleared[^1].tick<42;
             float wildlife=1-Mathf.InverseLerp(14,32,air.Height);
             if (wildlife>0)
@@ -311,6 +313,7 @@ namespace Siltline
             if (clearing) Clearing(camera,tick,time,right,up,game.Viewer);
             if (collapses.Count!=0) Rubble(camera,tick);
             if (fleet.Count!=0) Fleet(camera,time,right,up,field.Thermal);
+            field.DrawSalvage();
             if (waves.Count>0) DrawWaves(tick,pixel);
             if (moteCount>0) Motes(tick,toward,right,up,pixel,dug);
             // Landings in Spawn and Motes can write the last marks before pause.
@@ -326,9 +329,11 @@ namespace Siltline
                 lastUpload=time;
             }
             if (map.Smoke.Count!=0) GroundSmoke(camera,game,tick,pixel,field);
+            if (game.SmokeThrows.Count!=0) DrawSmokeThrows(camera,game,tick,right,up,pixel,field);
             if (pixel<.045f) field.SmokeBreaks(this,toward,pixel);
             if (game.Shots.Count!=0 || field.GrenadePoses.Count!=0 || game.Shells.Count!=0) Gunfire(camera,game,tick,toward,right,up,pixel,field);
             if (field.AirFeed) AirEffects(field,game,tick,right,up,toward,pixel);
+            if (game.Flares.Count!=0) DrawLight(camera,game,tick,right,up,pixel,field);
             bool lit=flashes[0].w>0;
             if (lit || litLastFrame) Shader.SetGlobalVectorArray(Flashes,flashes);
             litLastFrame=lit;
@@ -414,6 +419,78 @@ namespace Siltline
                     color.a=opacity*(1-t)*Mathf.Clamp01(t*(chimney ? 62 : 18));
                     Volume(point,size,color,color,i+seed*7,age);
                 }
+            }
+        }
+
+        void DrawLight(Camera camera,Skirmish game,float tick,Vector3 right,Vector3 up,float pixel,FieldView field)
+        {
+            foreach (var flare in game.Flares)
+            {
+                float age=flare.Age(tick);
+                var star=flare.At(age,map.Size);
+                bool own=flare.Side==game.Viewer && !field.AirFeed;
+                // Seeing the burning star must never draw a line back to a hidden launcher.
+                if (age<0)
+                {
+                    if (!own && !field.RevealEnemies) continue;
+                    var tail=flare.At(Mathf.Max(-ParachuteFlare.Loft,age-.085f),map.Size);
+                    Streak(tail,star,smokeForward,Mathf.Max(.036f,pixel),Color.clear,Spark);
+                    FlashPuff(star,right*.31f,up*.31f,new Color(5,2,.5f,.8f));
+                    continue;
+                }
+                if (!smokeView.Contains(star,80) || !own && !field.ShowsBlast(star)) continue;
+                float light=ParachuteFlare.Strength(age);
+                float phase=age*4+flare.Open.x+flare.Open.z;
+                float flicker=light*(1+.035f*Mathf.Sin(phase*5)+.018f*Mathf.Sin(phase*9));
+                float height=star.y-map.Natural(star.Ground());
+                // FlashLight uses squared distance. Keep the pool broad as the star descends.
+                Illuminate(camera,star,(2*Skirmish.LightRadius*Skirmish.LightRadius+3.6f*height*height)*flicker,wide:true);
+                if (!smokeView.Contains(star,8)) continue;
+                float size=Mathf.Clamp(pixel*2.4f,.21f,.62f)*(1+.7f*Mathf.Exp(-age*4));
+                FlashPuff(star,right*size*9,up*size*9,new Color(3.8f,1.65f,.41f,.19f*flicker));
+                Incandescent(star,right*size*2,up*size*2,1.18f,flicker);
+                FlashPuff(star,right*size,up*size,new Color(9,8,5,light));
+
+                // Smoke rises from past positions while burning grains fall away under gravity.
+                for (int i=0;i<Particles;i++)
+                {
+                    float t=Mathf.Repeat(age*.36f+i/(float)Particles,1), drift=t/.36f;
+                    if (drift<=age)
+                    {
+                        var puff=flare.At(age-drift,map.Size)+(Wind+Vector3.up*1.43f)*drift;
+                        puff.z+=.44f*t*Mathf.Sin(phase-9*t);
+                        float alpha=.36f*(1-t)*ParachuteFlare.Strength(age-drift);
+                        Volume(puff,.21f+1.17f*t,new Color(.53f,.41f,.27f,alpha),
+                            new Color(.48f,.49f,.53f,alpha*.67f),i,drift);
+                    }
+                    float life=Mathf.Repeat(age*1.4f+Variation(flare.Open.z,i),1);
+                    if (age<life*.7f || pixel>.12f) continue;
+                    var velocity=Turn(i*2.4f).World(-.35f)+Wind*.5f;
+                    var end=star+velocity*life-Vector3.up*(2.4f*life*life);
+                    var trail=(velocity-Vector3.up*(4.8f*life))*.065f;
+                    Streak(end-trail,end,smokeForward,Mathf.Max(.009f,pixel*.55f),Color.clear,
+                        new Color(6,3-2*life,.4f,(1-life)*light));
+                }
+                if (pixel<.16f) FlareCanopy(star,age,light);
+            }
+        }
+
+        void FlareCanopy(Vector3 star,float age,float light)
+        {
+            float spread=Mathf.SmoothStep(0,.82f,age/.48f);
+            var rim=star+Vector3.up*2.35f+Wind*.41f+Vector3.forward*(.19f*Mathf.Sin(age*2.2f));
+            var cap=rim+Vector3.up*(spread*.55f);
+            var line=new Color(.64f,.47f,.31f,light*.74f);
+            var edge=new Color(.39f,.25f,.13f,light);
+            var cloth=new Color(.96f,.74f,.42f,light);
+            var a=Vector3.right*spread;
+            for (int i=1;i<=8;i++)
+            {
+                var b=Turn(i*Mathf.PI/4).World(0)*spread;
+                Streak(star,rim+a,smokeForward,.009f,line,line);
+                Quad(rim+a,rim+b,cap+b*.36f,cap+a*.36f,edge,cloth);
+                Quad(cap+a*.36f,cap+b*.36f,cap,cap,cloth,cloth);
+                a=b;
             }
         }
 

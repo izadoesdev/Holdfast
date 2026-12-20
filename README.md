@@ -28,9 +28,12 @@ Choose **Learn to play** for a guided Town Control battle. For a custom battle, 
 
 ## Choose an army
 
-- **Union** builds faster near stocked bases, depots and outposts.
-- **Frontier** can use parked supply trucks for first aid and radio coverage.
-- **Free Towns** fields Volunteers and a command bus with room for three squads.
+The development build adds a fourth faction and [field orders](MANUAL.md#field-orders). Select one unit and press **K** to see its options. Use the same build on every computer in a LAN match.
+
+- **U.S.** crews build faster near stocked bases, depots and outposts.
+- **Russia** can turn a parked supply truck into an aid and radio station.
+- **Rebels** pay less for field defences and can carry three squads in one command bus.
+- **China** can field both the Badger mortar carrier and the Sokol howitzer.
 
 [Compare factions](MANUAL.md#factions) and [check the roster](MANUAL.md#recruiting).
 

@@ -94,6 +94,112 @@ namespace Siltline.Editor
             Require(auto.Apply(a).Ok && squad.ForcedTarget==null,"fire at will retained the vehicle priority");
         }
 
+        static void Minefields()
+        {
+            var flat=Vale.Load();
+            flat.props=Array.Empty<Vale.Prop>();
+            Array.Clear(flat.levels,0,flat.levels.Length);
+            var rules=new MatchRules(BattleMode.Conquest,supplies:500,versus:true);
+            var a=new Skirmish(flat,rules,17);
+            var b=new Skirmish(flat,rules,17) { Viewer=-1 };
+            var point=new Vector2(100.5f,256.5f);
+            foreach (var game in new[]{a,b})
+            {
+                game.StageCheck(1,Role.Engineer,point-Vector2.right*13);
+                game.StageCheck(1,Role.Line,point+Vector2.up*14);
+                game.StageCheck(1,Role.Line,flat.home+Vector2.up*30);
+                game.StageCheck(1,Role.Tank,point+Vector2.right*16);
+            }
+            var engineer=a.Groups[^4];
+            var infantry=a.Groups[^3];
+            var command=a.Groups[^2];
+            var tank=a.Groups[^1];
+            bool Sync() => a.LanFingerprint()==b.LanFingerprint() && a.StateHash()==b.StateHash();
+            void Advance(int ticks)
+            {
+                for (int i=0;i<ticks;i++) { a.Tick(); b.Tick(); }
+                Require(Sync(),"field work depended on the viewer");
+            }
+            void Order(Group g,MineOrder kind,bool ok=true,int? stale=null)
+            {
+                int ticket=stale ?? a.MineTicket(g,kind,point);
+                string preview=a.FieldOrder(g,(FieldOp)kind,point,false);
+                if (stale.HasValue) preview=BattleOrder.Stale;
+                Require(Sync(),"field preview changed the world");
+                var order=new BattleOrder(Request.Field,g,(int)kind){Point=point,Ticket=ticket};
+                var received=Transfer(a,b,order);
+                string result=order.Apply(a).Error;
+                Require((result==null)==ok && result==preview &&
+                    received.Apply(b).Error==result && Sync(),
+                    $"{kind} field order differed / {result}");
+            }
+            const int second=Production.TicksPerSecond;
+            Order(tank,MineOrder.AP,false);
+            float opening=a.Company.Supplies;
+            Order(engineer,MineOrder.IED);
+            Order(engineer,MineOrder.Trigger,false);
+            Require(a.Company.Supplies==opening-65 && !a.Minefields[0].SeenBy(-1),"hidden IED cost or visibility");
+            Advance(4*second);
+            var ied=a.Minefields[0];
+            Require(ied.Armed && ied.SeenBy(1) && !ied.SeenBy(-1) &&
+                a.MineTicket(a.ResidentDesk.Units[0],MineOrder.Clear,point)==0,"unreported marker leaked");
+            Order(engineer,MineOrder.Trigger,false);
+            Order(command,MineOrder.Trigger);
+            Order(command,MineOrder.Trigger,false);
+            Advance(2*second-1);
+            Require(a.Minefields.Count==1 && a.AllGrenades.Count==0,"IED skipped warning");
+            Advance(1);
+            Require(a.Minefields.Count==0 && a.AllGrenades.Count==1 && a.Map.Routes.BadLanding(point),
+                "manual burst did not resolve once");
+
+            float before=a.Company.Supplies;
+            Order(infantry,MineOrder.Decoy);
+            foreach (var game in new[]{a,b}) game.Stop(game.Groups[infantry.Id]);
+            Advance(1);
+            Require(a.Minefields.Count==0 && a.Company.Supplies==before,"cancelled decoy kept its charge");
+
+            Order(engineer,MineOrder.AP);
+            // Let the distant Hold and its acknowledgement cross the radio.
+            Advance(7*second);
+            Order(infantry,MineOrder.Clear,false,ied.Id);
+            Order(infantry,MineOrder.Clear);
+            Advance(3*second);
+            Require(a.WorkingMine(infantry),"infantry matched specialist clearance speed");
+            foreach (var game in new[]{a,b}) game.Stop(game.Groups[infantry.Id]);
+            Advance(1);
+            Require(!a.WorkingMine(infantry) && a.Minefields[0].Armed,"interrupted clearance removed field");
+            Order(engineer,MineOrder.Clear);
+            Advance(3*second);
+            Require(a.Minefields.Count==0 && a.AllGrenades.Count==0,"engineer clearance caused a blast");
+
+            Order(engineer,MineOrder.AT);
+            Advance(4*second);
+            foreach (var game in new[]{a,b})
+                Require(game.DirectedMove(game.Groups[tank.Id],point),"tank refused marked destination");
+            for (int i=0;i<20*second && a.Minefields.Count!=0;i++) { a.Tick(); b.Tick(); }
+            var driver=a.Sections(1)[tank.Id].Leader;
+            Require(Sync() && a.Minefields.Count==0 && driver.Mobile && driver.Injuries==5 &&
+                driver.SlowedUntil>a.Ticks,"explicit friendly move did not take a single AT hit");
+
+            point=engineer.Position-Vector2.up*13;
+            Order(engineer,MineOrder.Alarm);
+            Advance(4*second);
+            foreach (var game in new[]{a,b})
+            {
+                var scout=game.StageCheck(-1,Role.Engineer,point+Vector2.left*16);
+                foreach (var team in game.Sections(1)) team.HoldFire=true;
+                scout.HoldFire=true;
+                Require(!game.Minefields[0].SeenBy(-1),"alarm known before observation");
+            }
+            Advance(6);
+            Require(a.Minefields[0].SeenBy(-1),"engineers failed to mark an exposed alarm");
+            foreach (var game in new[]{a,b})
+                Require(game.Move(game.ResidentDesk.Units[^1],point),"opposing advance refused");
+            for (int i=0;i<20*second && a.Minefields.Count!=0;i++) { a.Tick(); b.Tick(); }
+            Require(Sync() && a.Minefields.Count==0 && a.AllGrenades.Count==0 &&
+                a.Headquarters.Log.Any(d=>d.Urgent && d.Position==point),"alarm failed to report without harm");
+        }
+
         static void Transport()
         {
             var flat=Vale.Load();
@@ -1238,6 +1344,7 @@ namespace Siltline.Editor
             Debug.Log($"LAN fingerprint: {sampling}");
             ForcedTarget();
             IndependentArmies(vale);
+            Minefields();
             Transport();
             string air=AirSupport();
             DelayedMuster(vale);

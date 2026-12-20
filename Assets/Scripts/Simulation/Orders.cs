@@ -101,8 +101,10 @@ namespace Siltline
         internal bool CanDirectFire(Group g) => CanControlFire(g) && !Profile.Battery(g.Role);
 
         // Fire controls and stance take effect locally, route orders on receipt.
-        static void CancelWatch(Section team)
+        static void CancelWatch(Section team,bool received=false)
         {
+            // Delivery of an older route must not cancel a newer local fire order.
+            if (!received) team.SuppressArea=null;
             foreach (var member in team.People) member.CancelWatch();
         }
 
@@ -144,7 +146,7 @@ namespace Siltline
             return accepted>0 ? null : target.HasValue ? "No suitable weapon selected" : "Select an armed unit";
         }
 
-        bool CanSuppress(Group g) => Orderable(g) && Team(g).CanSuppress;
+        internal bool CanSuppress(Group g) => Orderable(g) && Team(g).CanSuppress;
 
         // No eligible squads means no control. A mixed selection switches on together.
         internal bool? SuppressionOrdered(List<Group> selection)
@@ -210,6 +212,7 @@ namespace Siltline
         {
             var desk=Desk(s.Side);
             var record=desk.Units[s.Id];
+            s.SuppressArea=null;
             record.Boarding=null;
             if (record.PendingWork?.Sappers==s) record.PendingWork.Sappers=null;
             record.PendingWork=null;
@@ -254,7 +257,7 @@ namespace Siltline
                 return false;
             }
             StopWork(s);
-            CancelWatch(s);
+            CancelWatch(s,received:true);
             s.LastOrder=serial;
             s.Accepted=record.Details;
             if (Profile.Battery(s.Role) && record.Order!=Intent.Mission && s.LaidAt>=0)
@@ -339,7 +342,7 @@ namespace Siltline
                     bool halt=intent is Intent.Hold or Intent.SupplyWait;
                     bool move=intent is Intent.Move or Intent.Supply;
                     var guide=s.Leader;
-                    if (move && posts==null && purpose!=MovePurpose.Board) at = Alongside(s,at);
+                    if (move && posts==null && purpose!=MovePurpose.Board && !s.Bridging) at = Alongside(s,at);
                     s.Destination = halt ? guide.BrakePoint(Map.Routes) : at;
                     s.Garrison=null;
                     if (halt)
@@ -347,7 +350,7 @@ namespace Siltline
                         // Halt wherever the order arrives. Only a real, usable
                         // post keeps the section assigned to a building.
                         foreach (var member in s.People)
-                            if (member.Mobile && member.Inside && member.Building.Available(member.Post))
+                            if (member.Mobile && member.Inside && member.Building.SafePost(member.Post))
                             { s.Garrison=member.Building; break; }
                     }
                     else Evacuate(s);
@@ -854,6 +857,7 @@ namespace Siltline
         // Why a point of ground can't take work: a building or scenery.
         string Blocker(Force f,Vector2 p)
         {
+            if (Map.Routes.Crossing(p)!=null) return "Leave the bridge crossing clear";
             foreach (var b in Map.Structures)
                 if (!b.Collapsed && b.Contains(p,.3f)) return "Blocked by "+(KnownSiteName(b.Service,f.Side) ?? b.Name);
             return "Blocked by rocks or fences";
@@ -1476,10 +1480,10 @@ namespace Siltline
             var units=Desk(job.Side).Units;
             foreach (var team in Teams(job.Side))
             {
-                if (team.Role!=Role.Mole || team.Safe || team.Wiped || team.Isolated || !team.Leader.Mobile) continue;
+                if (team.Role!=Role.Mole || !CanSupportWork(team) || selected==null && team.Bridging) continue;
                 var g=units[team.Id];
                 if (g.PendingWork==job || team.Work==job) return false;
-                if (selected!=null || team.Work!=null || team.InboundOrder || !g.AllowsDispatch ||
+                if (selected!=null || team.Work!=null || team.Leader.Duty==Duty.Working || team.InboundOrder || !g.AllowsDispatch ||
                     team.Leader.TravelPending || g.PendingWork!=null) continue;
                 float d=DistanceSquared(team.Position,job.Start);
                 if (d<distance) { best=team; distance=d; }
@@ -1623,6 +1627,11 @@ namespace Siltline
             }
         }
 
+        bool ReadyForWork(Person p) =>
+            p.Mobile && !p.TravelPending && p.HasTeamOrder && !p.Inside &&
+            p.Duty is Duty.Waiting or Duty.Working && !p.UnderFire(Ticks) && !p.Pinned &&
+            p.DiveUntil<=Ticks && p.Helper==null;
+
         void Assist(Section team,Assignment w)
         {
             float reach=w.Line ? w.Plan.Width*.5f+2.2f : 3+(w.Hardening ? 0 : w.Building?.Radius ?? 0);
@@ -1638,9 +1647,7 @@ namespace Siltline
             }
             foreach (var p in team.People)
             {
-                if (!w.Excavating || !p.Mobile || p.TravelPending || !p.HasTeamOrder || p.Inside ||
-                    p.Duty is not (Duty.Waiting or Duty.Working) || p.UnderFire(Ticks) || p.Pinned ||
-                    p.DiveUntil>Ticks || p.Helper!=null || !InReach(p.Position,out var look))
+                if (!w.Excavating || !ReadyForWork(p) || !InReach(p.Position,out var look))
                 {
                     if (p.Duty==Duty.Working) p.Duty=Duty.Waiting;
                     continue;

@@ -1,0 +1,285 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Siltline
+{
+    internal enum MineOrder { AP, AT, IED, Alarm, Decoy, Clear, Trigger }
+
+    internal sealed partial class Section
+    {
+        internal int RiskOrder, RiskField;
+    }
+
+    internal sealed partial class Person
+    {
+        internal int SlowedUntil;
+    }
+
+    public sealed partial class Skirmish
+    {
+        internal const float MineReach=18, MineRadius=4;
+
+        internal sealed class Minefield
+        {
+            internal int Id, Side, Known, Finish, Serial, Burst;
+            internal MineOrder Kind;
+            internal Vector2 Point;
+            internal Group Worker;
+            internal bool Armed;
+            internal bool SeenBy(int side) => (Known&SideBit(side))!=0;
+            internal bool Contains(Vector2 at) => DistanceSquared(at,Point)<=MineRadius*MineRadius;
+            internal bool Threatens(bool foot,int side) => foot ?
+                Kind==MineOrder.AP || Kind==MineOrder.Decoy && side!=Side : Kind==MineOrder.AT;
+        }
+
+        readonly List<Minefield> minefields=new();
+        internal IReadOnlyList<Minefield> Minefields => minefields;
+        int nextField;
+
+        internal static int MineCost(Faction faction,MineOrder order)
+        {
+            int cost=order switch
+            {
+                MineOrder.AP=>45, MineOrder.AT=>90, MineOrder.IED=>65,
+                MineOrder.Alarm=>20, MineOrder.Decoy=>15, _=>0
+            };
+            return faction==Faction.FreeTowns ? cost*4/5 : cost;
+        }
+
+        Minefield KnownMine(int side,Vector2 at)
+        {
+            foreach (var field in minefields)
+                if (field.SeenBy(side) && field.Contains(at)) return field;
+            return null;
+        }
+
+        internal int MineTicket(Group unit,MineOrder order,Vector2 at) =>
+            unit==null ? 0 : order is MineOrder.Clear or MineOrder.Trigger ? KnownMine(unit.Side,at)?.Id ?? 0 : unit.Issued;
+
+        internal bool MineDanger(Group unit,Vector2 at) =>
+            unit!=null && KnownMine(unit.Side,at) is { Kind:MineOrder.IED } field &&
+            field.Side==unit.Side && Near(field.Point,unit.Side,BlastCharge.Grenade.PressureRadius);
+
+        // Only an explicit destination inside a marked field overrides avoidance.
+        internal bool DirectedMove(Group unit,Vector2 point,bool run=false,Vector2 heading=default)
+        {
+            if (!Move(unit,point,run,heading)) return false;
+            var field=KnownMine(unit.Side,point);
+            if (field!=null && field.Threatens(unit.Stats.Human,unit.Side))
+            {
+                var team=Team(unit);
+                team.RiskOrder=unit.Issued;
+                team.RiskField=field.Id;
+            }
+            return true;
+        }
+
+        internal bool WorkingMine(Group g)
+        {
+            if (g==null) return false;
+            foreach (var field in minefields)
+                if (field.Worker==g) return true;
+            return false;
+        }
+
+        bool CanWorkField(Group g,Vector2 at)
+        {
+            if (!Orderable(g) || g.Pending || g.Boarding!=null) return false;
+            var team=Team(g);
+            var lead=team.Leader;
+            return !team.Isolated && !team.Wiped && team.Garrison==null && team.Work==null &&
+                lead.CanSetPosture && !lead.TravelPending &&
+                DistanceSquared(lead.Position,at)<=MineReach*MineReach;
+        }
+
+        internal string MineOrderAt(Group unit,MineOrder order,Vector2 at,bool apply,int? ticket=null)
+        {
+            if ((uint)order>(uint)MineOrder.Trigger || unit?.Role is not (Role.Engineer or Role.Line) ||
+                !Orderable(unit) || !Map.Size.Inside(at)) return "Select available infantry or engineers";
+            if (ticket.HasValue && ticket!=MineTicket(unit,order,at)) return "Field order expired";
+            var team=Team(unit);
+            var force=team.Company;
+            var field=KnownMine(unit.Side,at);
+            if (order is MineOrder.Clear or MineOrder.Trigger)
+            {
+                if (field==null || !field.Armed) return "Choose a marked field";
+                if (field.Burst!=0) return "IED already triggered";
+                at=field.Point;
+                if (order==MineOrder.Trigger)
+                {
+                    if (field.Side!=unit.Side || field.Kind!=MineOrder.IED) return "Choose one of your IEDs";
+                    if (team.Isolated || !team.Leader.Mobile || !Supported(team)) return "Command link required";
+                    if (!apply) return null;
+                    field.Burst=Ticks+2*Production.TicksPerSecond;
+                    field.Worker=null;
+                    foreach (var army in sides)
+                        if (field.SeenBy(army.Side) || Near(at,army.Side,12))
+                            ReportMine(field,army.Side,"IED warning / Move clear");
+                    return null;
+                }
+                if (field.Worker!=null) return "Clearance already underway";
+            }
+            if (!CanWorkField(unit,at)) return "Stop an unpinned squad within 18 m";
+            if (!Map.Routes.OpenSegment(team.Position,at,Travel.Foot)) return "Choose open ground in reach";
+            if (unit.Busy || WorkingMine(unit)) return "Squad already at work";
+            bool clear=order==MineOrder.Clear;
+            int cost=MineCost(force.Faction,order);
+            if (!clear)
+            {
+                if (ProtectedYard(force,at)) return YardNotice;
+                if (!Map.Size.Inside(at,MineRadius) || !Map.Routes.Free(at,Travel.Foot)) return "Choose open ground";
+                if (Near(at,unit.Side,MineRadius)) return "Keep the field clear of your units";
+                foreach (var other in minefields)
+                    if (other.SeenBy(unit.Side) && DistanceSquared(other.Point,at)<=4*MineRadius*MineRadius)
+                        return "Too close to another marked field";
+                if (OrderCheck.Cost(force,cost).Error is string error) return error;
+            }
+            if (!apply) return null;
+            if (!clear)
+            {
+                force.Supplies-=cost;
+                field=new Minefield { Id=++nextField, Side=unit.Side, Point=at, Kind=order, Known=SideBit(unit.Side) };
+                minefields.Add(field);
+            }
+            field.Worker=unit;
+            field.Serial=unit.Issued;
+            int seconds=!clear ? 4 : unit.Role==Role.Engineer ? 3 : 10;
+            field.Finish=Ticks+seconds*Production.TicksPerSecond;
+            return null;
+        }
+
+        void ReportMine(Minefield field,int side,string message)
+        {
+            field.Known|=SideBit(side);
+            Desk(side).LogAt(Ticks,message,true,field.Point);
+        }
+
+        // Work is local. Moving away or losing the team cancels it without consuming supplies.
+        bool FinishField(Minefield field)
+        {
+            var worker=field.Worker;
+            bool stop=worker.Issued!=field.Serial || !CanWorkField(worker,field.Point);
+            if (!stop && Ticks<field.Finish) return false;
+            field.Worker=null;
+            if (stop || !Map.Routes.OpenSegment(Team(worker).Position,field.Point,Travel.Foot))
+            {
+                if (!field.Armed)
+                {
+                    var force=Of(field.Side);
+                    force.Supplies+=MineCost(force.Faction,field.Kind);
+                }
+                Desk(worker.Side).LogAt(Ticks,"Field work interrupted",true,field.Point);
+                return !field.Armed;
+            }
+            Desk(worker.Side).LogAt(Ticks,field.Armed ? "Field cleared" : "Field ready",position:field.Point);
+            if (field.Armed)
+            {
+                MarkPassage(worker.Side,field.Point,(field.Point-Team(worker).Position).normalized);
+                return true;
+            }
+            field.Armed=true;
+            return false;
+        }
+
+        void AdvanceMinefields()
+        {
+            for (int i=minefields.Count-1;i>=0;--i)
+            {
+                var field=minefields[i];
+                if (field.Worker!=null && FinishField(field) || field.Armed && CheckField(field))
+                    minefields.RemoveAt(i);
+            }
+        }
+
+        bool CheckField(Minefield field)
+        {
+            var at=field.Point;
+            if (field.Burst!=0 && Ticks>=field.Burst)
+            {
+                MineBurst(at,null);
+                return true;
+            }
+            var (first,stop,width)=SectorRows(at,24);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=sectors[cell];p!=null;p=p.NextInSector)
+            {
+                if (!p.Mobile || p.Inside || p.Team.Isolated) continue;
+                var team=p.Team;
+                float d=DistanceSquared(p.Position,at);
+                if (d>24*24) continue;
+                bool known=field.SeenBy(team.Side);
+                if (!known && field.Burst!=0 && d<=12*12)
+                    ReportMine(field,team.Side,"IED warning / Move clear");
+                else if (!known && (Ticks+p.Key)%5==0 && !p.Pinned &&
+                    (team.Role==Role.Engineer || team.Role==Role.Line && team.Stats!=Profile.Runner && d<=12*12 &&
+                     (!p.Walking || p.Stance!=Stance.Stand)) && new Look(p,Ticks,true).Sees(Map,at,.35f))
+                {
+                    ReportMine(field,team.Side,"Hazard spotted / Marked on map");
+                    known=true;
+                }
+                if (field.Kind==MineOrder.IED) continue;
+                bool entering=d<=MineRadius*MineRadius && !field.Contains(p.Previous);
+                if (field.Kind==MineOrder.Alarm)
+                {
+                    if (!entering || team.Side==field.Side) continue;
+                    ReportMine(field,field.Side,"Alarm / Movement detected");
+                    return true;
+                }
+                if (!field.Threatens(team.Stats.Human,team.Side)) continue;
+                if (known && (team.RiskField!=field.Id || team.RiskOrder!=team.LastOrder))
+                {
+                    // Use the local bypass without turning a private report into a global obstacle.
+                    if (p.Walking && d>MineRadius*MineRadius && (Ticks+p.Key)%5==0 &&
+                        Battlefield.DistanceToLine(at,p.Position,p.RoadTarget)<=MineRadius)
+                        p.PassVehicle(Map.Routes,at,p.Facing,Ticks,pedestrian:true);
+                    continue;
+                }
+                if (!entering) continue;
+                if (field.Kind!=MineOrder.Decoy) MineBurst(p.Position,p);
+                return true;
+            }
+            return false;
+        }
+
+        void MineBurst(Vector2 at,Person contact)
+        {
+            var vehicle=contact?.Team.Stats.Human==false ? contact : null;
+            if (contact==null)
+            {
+                float closest=MineRadius*MineRadius;
+                foreach (var candidate in vehicles)
+                {
+                    float d=DistanceSquared(candidate.Position,at);
+                    if (!candidate.Mobile || candidate.Team.Isolated || d>closest ||
+                        !Map.ClearView(at,.1f,candidate.Position,1.5f)) continue;
+                    vehicle=candidate;
+                    closest=d;
+                }
+            }
+            var point=at.World(Map.ImpactFloor(at)+.1f);
+            var burst=new Grenade(point,point,0,Ticks-Grenade.Fuse);
+            AllGrenades.Add(burst);
+            foreach (var (side,picture) in pictures)
+                if (SeenBlast(point+Vector3.up,side)) picture.Grenades.Add(burst);
+                else ++picture.UnseenBursts;
+            DamageFreight(at);
+            Explode(BlastCharge.Grenade,point,null,vehicle);
+            if (vehicle==null) return;
+            vehicle.Wound(false,Ticks,contact==null ? 3 : 5);
+            if (contact!=null) vehicle.SlowedUntil=Ticks+8*Production.TicksPerSecond;
+        }
+
+        void MineState(ref LanHash h)
+        {
+            if (nextField==0) return;
+            h.Add(nextField); h.Add(minefields.Count);
+            foreach (var m in minefields)
+            {
+                h.Add(m.Id); h.Add(m.Side); h.Add((int)m.Kind); h.Exact(m.Point); h.Add(m.Known);
+                h.Add(m.Armed); h.Add(m.Burst); h.Add(m.Worker?.Side ?? 0); h.Add(m.Worker?.Id ?? -1);
+                h.Add(m.Serial); h.Add(m.Finish);
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ from mathutils import Vector
 from mathutils.geometry import normal
 from PIL import Image, ImageDraw
 
+import marks
 from mesh import ROOT, blender, KIT, Atlas, Model, Part, MODELS, UV_INSET, UV_SPAN, authored, circle, paint, rotation
 
 SIDES = (-1, 1)
@@ -17,6 +18,7 @@ LIVERIES = {
     "": ("bca481", "8e7c60", "78644c", "286eb1", "938364"),
     "_Rival": ("57664b", "404d3d", "554f3e", "cd502e", "566047"),
     "_Free": ("69776c", "48554d", "876e52", "ce8e32", "8f8469"),
+    "_China": ("527576", "354d53", "656457", "519c90", "536660"),
     "_Neutral": ("898b85", "616360", "696356", "b2afa0", "71746d"),
 }
 COLORS = {
@@ -195,8 +197,10 @@ def relief(key, x, y, edge, wrap_u):
     return 0.
 
 
-def surface(key, livery, vehicle, coords, texture, damage):
-    rival = livery==LIVERIES["_Rival"]
+def surface(key, suffix, vehicle, coords, texture, damage):
+    livery = LIVERIES[suffix]
+    rival = suffix=="_Rival"
+    china = suffix=="_China"
     canopy = vehicle and key=="canvas"
     field_finish = vehicle or key in ("fleck","canvasroll","hub")
     tint = COLORS[key]
@@ -284,11 +288,17 @@ def surface(key, livery, vehicle, coords, texture, damage):
             draw.rectangle((a+16,65,a+20,191),tuple(base.astype(int)))
         draw.rectangle((185,118,207,137),ink)
         wear -= 54*(noise(106)+.49*noise(20)>.99)
-    if key in ("flag", "band"):
+    if key=="flag" and suffix!="_Neutral":
+        # Both faces of an authored flag use the full UV island, inside the mirrored gutter.
+        span = 256-2*GUTTER
+        tile.paste(marks.flag(suffix,(span,span)),(GUTTER,GUTTER))
+    elif key in ("flag", "band"):
         if rival:
             for a in (56,122):
                 draw.polygon([(a,181),(a+29,181),(a+80,75),(a+51,75)],"#ebe9d4")
-        elif livery==LIVERIES["_Free"]:
+        elif china:
+            marks.star(draw,128,128,85,"#f3d572")
+        elif suffix=="_Free":
             for y in (72,116,160):
                 draw.rectangle((46,y,210,y+23),"#eee9d6")
         else:
@@ -313,14 +323,17 @@ def surface(key, livery, vehicle, coords, texture, damage):
         for i in range(57,81,6):
             draw.line((47,i,93,i), "#514632", 3)
     color = np.asarray(tile) + wear[:,:,None]
-    if rival and (key=="fleck" or vehicle and key in ("hull","armor","canvas")):
-        # Keep the broad spruce and lichen patches crisp through the mip chain.
+    if (rival or china) and (key=="fleck" or vehicle and key in ("hull","armor","canvas")):
+        # Keep broad patches crisp through the mip chain. China's overprint is stepped.
         field = noise(5,4)+.4*noise(13,9)+.16*noise(32)
+        if china:
+            field = field[y//8*8,x//8*8]
         opacity = {"fleck":.96, "hull":.55, "armor":.42, "canvas":.35}[key]
         light = np.clip((field-.36)*11+.5,0,1)
         pale = np.clip((field-.76)*11+.5,0,1)
         dark = np.clip((-.38-field)*11+.5,0,1)
-        for match, pigment in ((dark,"293629"),(light-pale,"88896b"),(pale,"aba985")):
+        pigments = ("243c44","778d83","abb5a4") if china else ("293629","88896b","aba985")
+        for match, pigment in zip((dark,light-pale,pale),pigments):
             color += (paint.rgb(pigment)-base)*(opacity*match[:,:,None])
     elif key == "fleck":
         # Broad patches remain distinct when several plates share a handful of pixels.
@@ -454,8 +467,8 @@ def paint_fleet():
         at = column*256, row*256
         height = finish_height(key,coords,texture,damage)
         normals.paste(swatch_image(height,wrap_u,wrap_v),at)
-        for suffix,livery in LIVERIES.items():
-            color = surface(key,livery,vehicle,coords,texture,damage)
+        for suffix in LIVERIES:
+            color = surface(key,suffix,vehicle,coords,texture,damage)
             sheets[suffix].paste(swatch_image(color,wrap_u,wrap_v),at)
     normals.save(MODELS / f"{ATLAS.name}_Normal.png")
     for suffix, sheet in sheets.items():

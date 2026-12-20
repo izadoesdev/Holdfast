@@ -377,6 +377,7 @@ namespace Siltline
         public readonly Stance Stance;
         public readonly int Grenades, Ammo, BlastAmmo, Reserve;
         internal readonly PersonalKit Kit;
+        internal readonly VehicleCrew Crew;
         public readonly Disposition Temper;
         public readonly int Experience, Injuries, Building;
         internal readonly int Post;
@@ -444,6 +445,7 @@ namespace Siltline
             Stance = p.Stance;
             Grenades = p.Grenades;
             Kit=p.Kit;
+            Crew=p.Crew;
             Ammo = p.Ammo;
             BlastAmmo = p.BlastAmmo;
             Reserve = p.Team.Reserve;
@@ -790,6 +792,7 @@ namespace Siltline
             if (Surrendered) return "Surrendered";
             if (Safe) return "Home";
             if (ReportedAt<0 || people==null) return "Awaiting report";
+            if (!Stats.Human && people[0].Condition==Condition.Unable) return "Abandoned";
             if (Dead==people.Length) return Stats.Human?"No survivors":"Destroyed";
             if (!Ready)
             {
@@ -815,6 +818,7 @@ namespace Siltline
             {
                 ref readonly var p=ref people[i];
                 if (p.Condition is Condition.Dead or Condition.Unable) continue;
+                if (p.Duty==Duty.Working && Skirmish.CanSalvage(Role)) return "Salvaging";
                 if (p.Duty==Duty.Carrying) return p.Dragging ? "Dragging casualty" : "Carrying casualty";
                 if (p.Duty==Duty.Assisting)
                 {

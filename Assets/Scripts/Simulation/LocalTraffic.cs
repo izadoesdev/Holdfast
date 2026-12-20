@@ -135,7 +135,7 @@ namespace Siltline
                 var b=vehicles[i];
                 if (b.Team.Safe || b.Recovered || b.Team.Stats.Travel!=Travel.Wheel || b.WreckExpired(tick)) continue;
                 if (dense) { links[used+1]=(i,used); ++used; }
-                else Insert(i,b.Position,7);
+                else Insert(i,b.Position,Routes.HullRange+1); // Up to half a metre of correction per vehicle.
             }
             // One shared list for an exceptional pile-up. Further pushes
             // can't invalidate it, so at most one refresh is needed per tick.
@@ -149,15 +149,15 @@ namespace Siltline
 
     internal readonly struct RoadSample
     {
-        internal readonly Vector2 At, Axis;
-        internal readonly float Speed, HalfLength;
+        internal readonly Vector2 At, Axis, Half;
+        internal readonly float Speed;
 
         internal RoadSample(RoadUser driver)
         {
             At=driver.At;
             Axis=driver.TravelAxis;
             Speed=driver.Speed;
-            HalfLength=driver.HalfLength;
+            Half=driver.Half;
         }
     }
 

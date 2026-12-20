@@ -59,7 +59,9 @@ namespace Siltline
         }
         internal bool Gunner => MemberRole!=Role.AntiArmor &&
             (Posting==PostDuty.Gunner && AtPost && PostedAt!=null && !PostedAt.Lost || OnGun);
-        internal bool Spotter => Posting==PostDuty.Observer && AtPost && PostedAt!=null && !PostedAt.Lost;
+        internal bool FieldObserver;
+        internal bool Spotter => FieldObserver && !UnderPressure && !TravelPending && Mobile && !Inside ||
+            Posting==PostDuty.Observer && AtPost && PostedAt!=null && !PostedAt.Lost;
     }
 
     // Each supply road draws from a parent closer to the surviving root FOB.

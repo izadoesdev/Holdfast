@@ -206,7 +206,8 @@ namespace Siltline
             bool tracksOffset;
             const float deployRate=1.3f, coverRate=1.72f;
             public float Stopped, Work, Yaw, LastYaw, Sunk, Cover, CargoBlend;
-            enum ArmPose { Stowed, Pad, Trench }
+            enum ArmPose { Stowed, Pad, Trench, Salvage }
+            internal Vector3? SalvagePoint;
             ArmPose armPose;
             float stroke;
             bool freightAboard;
@@ -422,7 +423,8 @@ namespace Siltline
 
             // Each excavator carries its beacon on the side opposite the boom.
             public Vector3 CabLight => Cab.TransformPoint(new Vector3(-Mathf.Sign(boomPivot.x)*1.19f,2.34f,.016f));
-            public Vector3 BucketEdge => Bucket.TransformPoint(new Vector3(0,-.94f,.82f));
+            static Vector3 Teeth => new(0,-.94f,.82f);
+            public Vector3 BucketEdge => Bucket.TransformPoint(Teeth);
 
             // A cylinder spans two adjacent links. Each half stays pinned to
             // its own link while both point down the same sliding axis.
@@ -502,6 +504,16 @@ namespace Siltline
                 float lift=Ramp(.24f,.53f)-Ramp(.8f,1);
                 float swing=Ramp(.42f,.65f)-Ramp(.72f,.96f);
                 float curl=Ramp(.09f,.32f)-Ramp(.61f,.76f);
+                if (SalvagePoint is Vector3 plate)
+                {
+                    // Pry the plate toward the cab, then set the teeth back on the seam.
+                    var back=(pose.Position-plate.Ground()).normalized.World(0);
+                    float pitch=18-39*curl;
+                    var tip=Quaternion.AngleAxis(pitch,Vector3.right)*Teeth;
+                    var wrist=plate+back*(.65f*lift-tip.z)+Vector3.up*(1.12f*lift-tip.y);
+                    Work=Mathf.Lerp(Work,1,MoveBucket(wrist,pitch,travel,dt));
+                    return;
+                }
                 Vector2 cut;
                 if (pose.BucketOffset is Vector2 offset)
                     cut=pose.Position+offset+Vector2.Perpendicular(offset.normalized)*(1.86f*swing);
@@ -521,7 +533,8 @@ namespace Siltline
             void Excavator(in Motion pose,float dt,Battlefield map,bool placed,bool service,float step)
             {
                 if (placed && dt<=0) return;
-                var target=!service ? ArmPose.Stowed : pose.BucketOffset.HasValue ? ArmPose.Trench : ArmPose.Pad;
+                var target=!service ? ArmPose.Stowed : SalvagePoint.HasValue ? ArmPose.Salvage :
+                    pose.BucketOffset.HasValue ? ArmPose.Trench : ArmPose.Pad;
                 if (target!=armPose)
                 {
                     armPose=target;
@@ -765,6 +778,7 @@ namespace Siltline
             if (rig.Battery!=null) rig.Battery.Pose(gunner,game.Ticks+tickFraction,gunner?.Team.Side==game.Viewer,impact);
             else if (rig.Turret && rig.Spec.Gun!=null) Traverse(f,mounted,pose,rotation,phase,dt,impact);
             float cargo=rig.CargoBlend;
+            if (role==Role.Mole) rig.SalvagePoint=pose.Pose==Duty.Working ? SalvagePoint(f) : null;
             rig.Deploy(role,pose,dt,impact,f.Placed,game.Map);
             if (pose.Dead)
             {
