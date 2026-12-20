@@ -298,7 +298,16 @@ namespace Siltline.Editor
                             ++switched;
                             if (side>0) ++positive;
                         }
-                        else throw new InvalidOperationException("Unattributed rifle response");
+                        else
+                        {
+                            var trace=new StringBuilder($"Unattributed rifle response at {gap} m, side {side}, trial {trial}, "+
+                                $"tick {game.Ticks}, incoming {incoming}, continued {continuing}, reverse {reverse}, "+
+                                $"{shot.Weapon} from {shot.Muzzle} to {shot.Impact}, {shot.Strike}, hit {shot.Hit}, "+
+                                $"struck side {shot.StruckSide}, wall {shot.WallId}, aim {observer.ShotFacing}, "+
+                                $"target {observer.Target?.Key}, first {first.Position}, second {second.Position}");
+                            foreach (var p in team.People) trace.Append($" | own {p.Key} {p.Position} {p.Stance} {p.Health} injury {p.InjuryTick}");
+                            throw new InvalidOperationException(trace.ToString());
+                        }
                         fired=true;
                     }
                 }
