@@ -1642,6 +1642,13 @@ namespace Siltline
                     aBase=SightBase(a,from);
                     bBase=SightBase(b,into);
                 }
+                // In a moving smoke screen a new ray can end before any terrain
+                // work. A known solid blocker is cheaper to retry first.
+                if (smoke && blocker.Cell==0)
+                {
+                    if (!ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight))) return false;
+                    smoke=false;
+                }
                 ++SightTraces;
                 sightLines[ProbeSlot].Blocker=blocker;
                 bool clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,ProbeSlot);

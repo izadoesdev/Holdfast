@@ -403,6 +403,10 @@ namespace Siltline.Editor
                 ShotPath.Remaining(game.Map,low,lowAim,false,0,0,game,gun,near).Contact==null,
                 "a low rifle ignored a prone ally beside the lane or hit an enlarged body");
             mate.Position-=Vector2.up*.45f;
+            // From behind, the boots are separated and extend past the torso.
+            Person Behind(float offset) => ShotPath.Remaining(game.Map,(at+Vector2.up*offset).World(.14f),
+                (mate.Position-Vector2.right*.6f+Vector2.up*offset).World(.14f),false,0,0,game,gun,near).Contact;
+            Check(Behind(.17f)==mate && Behind(0)==null,"a prone leg was missed or the gap between the boots was solid");
             var from=at.World(1.38f);
             var aim=near.Position.World(1.38f);
             mate.Stance=Stance.Stand;

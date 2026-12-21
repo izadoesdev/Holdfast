@@ -400,20 +400,23 @@ namespace Siltline
             float margin=safety ? Mathf.Min(.75f,.05f*(p.Position-from.Ground()).magnitude) : 0;
             // A straight ray missing the safety box also misses the enclosed torso, arms and head.
             // Legs extend outside it. Curved shots still solve each part independently.
-            bool straightSafety=safety && Bend.Equals(Vector3.zero);
+            bool straight=Bend.Equals(Vector3.zero);
             if (stance==Stance.Prone)
             {
+                // Nearby sleeves can shift a handspan between release and impact.
+                float room=margin>0 ? Mathf.Clamp(margin,.16f,.24f) : 0;
+                // A passing shot above the whole body needs no limb tests.
+                if (straight && !StraightBox(-Skirmish.ProneRear,.01f,-.31f-room,
+                    Skirmish.ProneFront+room,.55f,.31f+room)) return;
                 // A low muzzle can skim a sleeve. Leave room beside the upper body
                 // without denying a standing rifle a clean shot over it.
-                if (margin>0)
+                if (room>0)
                 {
-                    // Nearby sleeves can shift a handspan between release and impact.
-                    float room=Mathf.Clamp(margin,.16f,.24f);
                     Part(p,travel,p.Facing,new(-.34f-room,.02f,-.31f-room),
                         new(Skirmish.ProneFront+room,.55f,.31f+room));
                     if (Contact!=null) return;
                 }
-                if (!straightSafety || margin<=0)
+                if (!straight || room==0)
                 {
                     Part(p,travel,p.Facing,new(-.34f,.08f,-.21f),new(.25f,.41f,.21f));
                     Part(p,travel,p.Facing,new(.04f,.02f,-.31f),new(.28f,.36f,.31f));
@@ -441,7 +444,7 @@ namespace Siltline
                 Part(p,travel,p.Facing,new(-width,.05f,-width),new(width,top,width));
                 if (Contact!=null) return;
             }
-            if (!straightSafety)
+            if (!safety || !straight)
             {
                 Part(p,travel,p.Facing,new(-.16f,hips-.08f,-.22f),new(.19f,chest+.08f,.22f));
                 Part(p,travel,p.Facing,new(-.09f,chest-.25f,-.31f),new(.21f,chest+.1f,.31f));

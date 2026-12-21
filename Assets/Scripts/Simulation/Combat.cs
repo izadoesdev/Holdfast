@@ -434,12 +434,15 @@ namespace Siltline
             float reach=ReachToward(delta), limit=doorway ? 1 : 1+ReleaseMargin;
             if (!InReach(d,reach*limit,into,p.Post)) return false;
             float share=Exposure(p,delta,d,exposure);
-            bool following=overall ? retainWitness && observer==p.SightFor(observer.Team.Side).Witness : tracking ||
-                observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
-                (last.Position-p.Position).sqrMagnitude<64;
-            if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
-            Debug.Assert(share<=1+ReleaseMargin);
-            if (share<limit && !InReach(d,reach*share,into,p.Post)) return false;
+            Debug.Assert(share<=1);
+            // Memory only extends recognition beyond the unaided range.
+            if (share<limit && !InReach(d,reach*share,into,p.Post))
+            {
+                bool following=overall ? retainWitness && observer==p.SightFor(observer.Team.Side).Witness : tracking ||
+                    observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
+                    (last.Position-p.Position).sqrMagnitude<64;
+                if (!following || !InReach(d,reach*(Mathf.Lerp(share,1,.75f)+ReleaseMargin),into,p.Post)) return false;
+            }
             if (doorway) return TracePoint(map,point,p.Team.Stats.Eye,null,-1,null,out _);
             if (window==null && into==null) return GroundSight(map,p,point);
             var launch=!overall && window!=null ? LaunchAt(observer,p.Team.Stats,p.Facing) : null;
@@ -586,7 +589,8 @@ namespace Siltline
     {
         public Person NextInSector, Target;
         internal Person NextHull;
-        internal float ShotReach => Team.Stats.Human ? Skirmish.ProneRear+Skirmish.BodyGap*.5f :
+        internal const float BodyReach=Skirmish.ProneRear+Skirmish.BodyGap*.5f;
+        internal float ShotReach => Team.Stats.Human ? BodyReach :
             Team.Vehicle.Plates?.Reach ?? Routes.WreckSize(Team.Role).magnitude;
         internal int DamageTick = -1;
         internal int PendingArmorDamage;
@@ -1776,6 +1780,8 @@ namespace Siltline
             var pad=Vector2.one*(SectorPad+ProneRear+BodyGap);
             var (x0,x1,y0,y1)=ShotCells(Vector2.Min(a,b)-pad,Vector2.Max(a,b)+pad);
             int mask=friendlyOnly ? SideBit(side) : NeedsAid-1;
+            float reach=friendlyOnly ? ProneRear+BodyGap : Person.BodyReach;
+            float reachSquared=reach*reach;
             // Match NearestOnLine's division even at a grazing shoulder.
             float lengthSquared=Mathf.Max(.0001f,delta.sqrMagnitude);
             for (int y=y0;y<=y1;y++)
@@ -1784,11 +1790,10 @@ namespace Siltline
                 for (int cell=first;cell<=last;cell++)
                 for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
                 {
-                    if (p==shooter || p==target || friendlyOnly && p.Team.Side!=side ||
-                        !p.Team.Stats.Human || !p.Mobile || p.Team.Isolated) continue;
-                    float reach=friendlyOnly ? ProneRear+BodyGap : p.ShotReach;
+                    if (p==shooter || p==target || friendlyOnly && p.Team.Side!=side) continue;
                     float t=Mathf.Clamp01(Vector2.Dot(p.Position-a,delta)/lengthSquared);
-                    if ((p.Position-(a+delta*t)).sqrMagnitude>reach*reach) continue;
+                    if ((p.Position-(a+delta*t)).sqrMagnitude>reachSquared ||
+                        !p.Team.Stats.Human || !p.Mobile || p.Team.Isolated) continue;
                     if (path.CheckInterceptor(this,p,from,aim,look)) return;
                 }
             }

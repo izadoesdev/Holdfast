@@ -382,6 +382,9 @@ namespace Siltline.Editor
             map.AdvanceSmoke(48);
             if (map.ClearSight(west,3,east,1) || !map.ClearView(east,1,west,3) || map.ClearView(west,2.99f,east,1))
                 throw new InvalidOperationException("A reused terrain trace hid the smoke or changed the solid edge");
+            var moving=west+Vector2.right*.25f;
+            if (map.ClearGroundSight(moving,3,0,east,3,0) || map.SightTraces!=traces)
+                throw new InvalidOperationException("A fresh sight line through dense smoke traced the ground");
             map.AdvanceSmoke(SmokeCloud.Lifetime);
             if (!map.ClearSight(east,1,west,3) || map.SightTraces!=traces)
                 throw new InvalidOperationException("Distant work retraced the ridge or the smoke never cleared");
@@ -390,6 +393,8 @@ namespace Siltline.Editor
             if (map.ClearView(east,1,west,3)) throw new InvalidOperationException("Stale height at the tile edge");
             if (map.ClearView(west,2.99f,east,1) || map.SightTraces!=traces+2)
                 throw new InvalidOperationException("Changing the tile left a cached view intact");
+            if (!map.ClearGroundSight(east,3,0,moving,3,0) || map.SightTraces!=traces+3)
+                throw new InvalidOperationException("Expired smoke left a solid blocker on a moving sight line");
 
             // Only the sample at x=128 raises this line on the previous block's side of the seam.
             a=new Vector2(127.875f,188.5f);

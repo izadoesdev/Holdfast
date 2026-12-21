@@ -68,7 +68,8 @@ namespace Siltline
                 var c=vertices[faces[i*3+2]];
                 Triangles[i]=(a,b,c,Vector3.Cross(b-a,c-a).normalized);
                 SightFaces[i]=i;
-                centers[i]=(a+b+c)/3;
+                // Both triangles of a rectangular panel share a bounds center.
+                centers[i]=(Vector3.Min(a,Vector3.Min(b,c))+Vector3.Max(a,Vector3.Max(b,c)))*.5f;
             }
             // Shots need authored order for equal hits. Sight can group nearby
             // faces so a ray through a window skips the rest of the stall.
@@ -83,6 +84,7 @@ namespace Siltline
                     high=Vector3.Max(high,center);
                 }
                 var span=high-low;
+                span.y*=3; // Prefer height bands for near-horizontal ground sight lines.
                 int axis=span.x>span.y ? 0 : 1;
                 if (span.z>span[axis]) axis=2;
                 float plane=(low[axis]+high[axis])*.5f;

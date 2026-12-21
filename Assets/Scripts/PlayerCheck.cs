@@ -5124,6 +5124,12 @@ namespace Siltline
             var frames=new System.Collections.Generic.List<double>(4000);
             var peak=new double[(int)Timings.Part.Counters+1];
             int over=0;
+            // Align the slowest gameplay interval with the host sample, even when
+            // the normal slow-frame logger is throttled. Format only after the run.
+            (int frame,int from,int to,double start,double wall,double cpu,int collections) slow=default;
+            int tick=game.Ticks, gc=GC.CollectionCount(0);
+            long cpu=Timings.Cpu;
+            var origin=DateTime.UtcNow;
             var clock=System.Diagnostics.Stopwatch.StartNew();
             double last=0, captureMs=0;
             const int captureFrame=1800;
@@ -5140,7 +5146,15 @@ namespace Siltline
                     }
                 yield return null;
                 double now=clock.Elapsed.TotalMilliseconds;
-                frames.Add(now-last);
+                long cpuNow=Timings.Cpu;
+                int collected=GC.CollectionCount(0);
+                double wall=now-last;
+                frames.Add(wall);
+                if (frame!=captureFrame+1 && wall>slow.wall)
+                    slow=(frame,tick,game.Ticks,last,wall,(cpuNow-cpu)*Timings.ToMs,collected-gc);
+                tick=game.Ticks;
+                gc=collected;
+                cpu=cpuNow;
                 last=now;
                 // The per-system maxima usually belong to different frames.
                 double drawn=Timings.Last(Timings.Part.View);
@@ -5157,13 +5171,18 @@ namespace Siltline
                     captureMs=clock.Elapsed.TotalMilliseconds-before;
                 }
             }
-            Require(frames.Count>0 && Timings.Max(Timings.Part.Tick)>0 && Timings.Max(Timings.Part.View)>0
+            Require(slow.wall>0 && slow.wall==frames[slow.frame] && slow.to>=slow.from &&
+                Timings.Max(Timings.Part.Tick)>0 && Timings.Max(Timings.Part.View)>0
                 ? null : "Load scenario ended without frame, simulation or view samples");
             if (frames.Count>captureFrame+1)
                 Debug.Log($"LOAD screenshot took {captureMs:F2} ms of the {frames[captureFrame+1]:F2} ms interval including capture");
             frames.Sort();
             int n=frames.Count;
             Debug.Log($"LOAD {n} frames to {game.Seconds:F0} s, {game.People.Count} people: frame p50 {frames[n/2]:F2} p99 {frames[n*99/100]:F2} max {frames[n-1]:F1} ms");
+            Debug.Log($"LOAD slowest outside capture frame={slow.frame} start={origin.AddMilliseconds(slow.start):O} "+
+                $"ticks={slow.from}..{slow.to} wall={slow.wall:F3} ms "+
+                (Timings.MeasuresCpu ? $"main CPU={slow.cpu:F3} ms " : "")+
+                $"collections={slow.collections} final hash={game.StateHash():X16}");
             var end=game.RollCallCounts;
             Debug.Log($"LOAD radio buffers with live view: {end.fresh-start.fresh} fresh arrays for {end.sent-start.sent} roll calls");
             Debug.Log("LOAD simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
