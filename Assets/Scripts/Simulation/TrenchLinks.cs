@@ -1472,7 +1472,11 @@ namespace Siltline
                 foreach (ref readonly var person in g.Reports)
                 {
                     if (assigned && !g.Trench.pending && person.Condition!=Condition.Dead && person.TrenchPost!=default)
+                    {
                         reservedLine.Add(person.TrenchPost);
+                        // A drop beside the post still blocks a second patch of floor.
+                        if (person.Position.Equals(person.TrenchPost)) continue;
+                    }
                     if ((!moving || person.Condition is Condition.Unable or Condition.Dead) && person.Building<0 &&
                         !person.Recovered && person.Duty!=Duty.Evacuated && Map.CutWeight(person.Position)>1.09f)
                         reservedLine.Add(person.Position);

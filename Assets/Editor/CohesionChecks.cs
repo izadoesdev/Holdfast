@@ -318,6 +318,24 @@ namespace Siltline.Editor
             Check(game.PlanOccupation(selected,farPost,posts)==2 && posts.Count==2 && posts[0]==farPost,
                 "the rejected post stayed excluded after the link reopened");
 
+            // A failed pickup on the assigned post and a drop elsewhere block different ground.
+            wounded.Accept(map,wounded.MarchGoal,pair.TrenchOrder);
+            int reportAt=game.Ticks;
+            void CheckDrop(Vector2 point,Duty duty,bool free)
+            {
+                wounded.Position=point;
+                wounded.Duty=duty;
+                pair.LocalReports[wounded.Slot]=new PersonReport(wounded,++reportAt);
+                game.Headquarters.Receive(new RollCall(pair,reportAt),reportAt);
+                Check(!game.Groups[pair.Id].Trench.pending && game.PlanOccupation(selected,point,posts)==2 &&
+                    posts.Contains(point)==free,"trench preview missed a casualty report at "+point+" / "+duty);
+            }
+            CheckDrop(wounded.MarchGoal,Duty.Recovering,false);
+            CheckDrop(wounded.MarchGoal,Duty.Evacuated,false);
+            CheckDrop(farPost,Duty.Evacuated,true);
+            CheckDrop(farPost,Duty.Recovering,false);
+            CheckDrop(farPost,Duty.Evacuated,true);
+
             // The helper starts with a direct walk over the bank. A newly
             // completed link must take over before that stale first stride.
             var from=bend+rise+Vector2.right*3;
