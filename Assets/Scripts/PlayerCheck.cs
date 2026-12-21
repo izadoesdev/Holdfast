@@ -5142,6 +5142,10 @@ namespace Siltline
             var end=game.RollCallCounts;
             Debug.Log($"LOAD radio buffers with live view: {end.fresh-start.fresh} fresh arrays for {end.sent-start.sent} roll calls");
             Debug.Log("LOAD simulation per tick "+Timings.Report(Timings.Part.Tick,Timings.Part.Routes));
+            Require(Timings.AtPeakTick(Timings.Part.Tick)==Timings.Max(Timings.Part.Tick) ? null : "Lost peak tick measurements");
+            Debug.Log($"LOAD peak tick {Timings.MaxAt(Timings.Part.Tick)} ms including nested costs: "+
+                string.Join(", ",Enum.GetValues(typeof(Timings.Part)).Cast<Timings.Part>()
+                    .Where(p=>p<Timings.FirstView && Timings.AtPeakTick(p)>0).Select(p=>$"{p} {Timings.AtPeakTick(p):F3}")));
             Debug.Log($"LOAD sounds {field.Sounds.Requested} requested, {field.Sounds.Scheduled} scheduled, " +
                 $"{field.Sounds.Rendered} rendered, {field.Sounds.PeakOverlap} peak overlap, {field.Sounds.ActivePaths} live paths");
             Debug.Log("LOAD view per frame "+Timings.Report(Timings.FirstView,Timings.Part.Counters));

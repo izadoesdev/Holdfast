@@ -37,6 +37,7 @@ namespace Siltline
         public static bool On = System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-siltline-timings") >= 0;
 
         static readonly long[] pending = new long[Parts], latest = new long[Parts];
+        static readonly long[] peakTick = new long[(int)FirstView];
         static readonly Distribution[] parts = new Distribution[Parts];
         internal const double ToMs = 1e-6;
 
@@ -135,6 +136,9 @@ namespace Siltline
             {
                 double wall = (Wall-tickWall)*ToMs, cpu = latest[(int)Part.Tick]*ToMs;
                 tickWall = 0;
+                // A frame can run several ticks. Keep the matching costs before the next tick replaces them.
+                if (latest[(int)Part.Tick]>peakTick[(int)Part.Tick])
+                    System.Array.Copy(latest,peakTick,peakTick.Length);
                 if (wall-cpu > StallMs)
                 {
                     ++stalls;
@@ -202,6 +206,7 @@ namespace Siltline
         {
             System.Array.Clear(pending,0,Parts);
             System.Array.Clear(latest,0,Parts);
+            System.Array.Clear(peakTick,0,peakTick.Length);
             foreach (var part in parts) part.Reset();
             tickWall = 0;
             stalls = worstStallAt = 0;
@@ -211,6 +216,7 @@ namespace Siltline
         // The part's cost in the tick or frame closed last.
         internal static long LastNanoseconds(Part part) => latest[(int)part];
         public static double Last(Part part) => LastNanoseconds(part)*ToMs;
+        internal static double AtPeakTick(Part part) => peakTick[(int)part]*ToMs;
         public static int Samples(Part part) => parts[(int)part].Count;
         public static double Max(Part part) => parts[(int)part].Max;
         public static int MaxAt(Part part) => parts[(int)part].MaxAt;
