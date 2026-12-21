@@ -292,7 +292,8 @@ namespace Siltline
             if (!cached)
             {
                 entry.tested|=bit;
-                if (!eye.InSurvey(at) || !map.Size.Inside(eye.At) || !map.Size.Inside(at)) return false;
+                // EyeZ is only sampled inside the map and is cleared on movement.
+                if (!eye.InSurvey(at) || (!slot.EyeZ.HasValue && !map.Size.Inside(eye.At))) return false;
             }
             if (!cached || slot.Smoky && seen)
             {
@@ -352,7 +353,8 @@ namespace Siltline
                     source=cell=0;
                 }
                 int left=x*Span, bottom=row*Span, right=left+Span, top=bottom+Span;
-                int n=0;
+                Debug.Assert(left>=0 && bottom>=0 && right<=map.Width && top<=map.Height);
+                int n=0, fullRadius=-1;
                 visits-=cached;
                 bool outside=count==cached && source==0;
                 for (int i=0;i<cached;i++)
@@ -366,6 +368,11 @@ namespace Siltline
                     var nearest=new Vector2(Mathf.Clamp(eye.At.x,left+Cell/2,right-Cell/2),
                         Mathf.Clamp(eye.At.y,bottom+Cell/2,top-Cell/2));
                     outside=!Look.InReach((nearest-eye.At).sqrMagnitude,eye.Radius);
+                    if (outside) continue;
+                    // Test the first reachable observer once at its farthest sample.
+                    float dx=Mathf.Max(Mathf.Abs(left+Cell/2-eye.At.x),Mathf.Abs(right-Cell/2-eye.At.x));
+                    float dz=Mathf.Max(Mathf.Abs(bottom+Cell/2-eye.At.y),Mathf.Abs(top-Cell/2-eye.At.y));
+                    if (Look.InReach(dx*dx+dz*dz,eye.Radius)) fullRadius=i;
                 }
                 int limit=n+count-cached;
                 ulong mask=coverage[active];
@@ -388,7 +395,8 @@ namespace Siltline
                         int i=source++;
                         int observer=i<n ? nearby[i] : cached+i-n;
                         ref readonly var eye=ref observers[observer].Eye;
-                        if (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius)) continue;
+                        if (observer!=fullRadius && (eye.Radius<=0 || !Look.InReach((at-eye.At).sqrMagnitude,eye.Radius))) continue;
+                        Debug.Assert(Verified<0 || Look.InReach((at-eye.At).sqrMagnitude,eye.Radius));
                         if (!aerial) --traces;
                         if (aerial || Visible(observer,in eye,at,ref target)) { seen=true; break; }
                     }

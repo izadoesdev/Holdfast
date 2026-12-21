@@ -636,12 +636,18 @@ namespace Siltline.Editor
             crew.People[2].Duty=Duty.Assisting;
             crew.People[3].Duty=Duty.Carrying;
             Report(1);
+            if (group.SpareReports.Count!=1)
+                throw new InvalidOperationException("The private arrival report was not recycled");
             crew.Leader.Duty=Duty.Waiting;
             int nominal=game.DirectBuildSeconds(Works.Bunker);
             if (Estimate()!=nominal) throw new InvalidOperationException("A casualty changed the work estimate");
             Report(2);
-            if (game.BuildSeconds(Works.Bunker,0,null,group.Position)!=Estimate() || group.SpareReports.Count!=1)
+            if (game.BuildSeconds(Works.Bunker,0,null,group.Position)!=Estimate() || group.SpareReports.Count!=2)
                 throw new InvalidOperationException("Preview required a selection or retained a radio packet");
+            var snapshot=group.People;
+            Report(3);
+            if (group.SpareReports.Contains(snapshot) || snapshot[group.LeaderSlot].At!=2)
+                throw new InvalidOperationException("A published roll call was reused");
         }
     }
 }

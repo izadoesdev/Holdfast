@@ -288,6 +288,7 @@ namespace Siltline
             foreach (var force in sides)
             {
                 var marks=force.MarkedFields;
+                if (marks.Count==0) continue;
                 int observer=MatchRules.IndexOf(force.Side);
                 for (int i=marks.Count-1;i>=0;i--)
                 {
@@ -328,9 +329,11 @@ namespace Siltline
                 return true;
             }
             var (first,stop,width)=SectorRows(at,24);
+            // AP and AT mines can also catch friendly units.
+            int mask=field.Kind is MineOrder.AP or MineOrder.AT ? NeedsAid-1 : Opponents(field.Side);
             for (int row=first;row<stop;row+=Columns)
             for (int cell=row;cell<row+width;cell++)
-            for (var p=sectors[cell];p!=null;p=p.NextInSector)
+            for (var p=(occupants[cell]&mask)!=0 ? sectors[cell] : null;p!=null;p=p.NextInSector)
             {
                 if (!p.Mobile || p.Inside || p.Team.Isolated) continue;
                 var team=p.Team;
@@ -341,7 +344,8 @@ namespace Siltline
                 bool known=field.SeenBy(team.Side);
                 if (!known && field.Burst!=0 && d<=12*12)
                     ReportMine(field,team.Side,"IED warning / Move clear");
-                else if (team.Side!=field.Side && survey && CanSurvey(p,at,d))
+                else if (team.Side!=field.Side && survey &&
+                    (!known || field.Observed[MatchRules.IndexOf(team.Side)]!=Ticks) && CanSurvey(p,at,d))
                 {
                     if (!known) ReportMine(field,team.Side,"Hazard spotted / Marked on map");
                     else field.Observed[MatchRules.IndexOf(team.Side)]=Ticks;

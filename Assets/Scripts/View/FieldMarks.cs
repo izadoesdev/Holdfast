@@ -86,12 +86,18 @@ namespace Siltline
             writing=true;
         }
 
+        void Corners(Vector3 a,Vector3 b,Vector3 c,Vector3 d)
+        {
+            int i=vertexCount;
+            points[i]=a; points[i+1]=b; points[i+2]=c; points[i+3]=d;
+            vertexCount=i+4;
+        }
+
         void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color color)
         {
             int i=vertexCount;
             if (!writing || i+4>points.Length) Reserve(i+4);
-            points[i]=a; points[i+1]=b; points[i+2]=c; points[i+3]=d;
-            vertexCount=i+4;
+            Corners(a,b,c,d);
             color.a*=fade;
             // All four corners always share a tint, even when the mark moves.
             if (!recolored && colors[i].Equals(color)) return;
@@ -243,13 +249,17 @@ namespace Siltline
                 Reserve(vertexCount+count);
                 System.Array.Copy(previous,start,points,vertexCount,count);
             }
-            color.a*=fade;
-            if (start!=vertexCount || !colors[start].Equals(color))
-            {
-                System.Array.Fill(colors,color,vertexCount,count);
-                recolored=true;
-            }
+            Tint(count,color,start==vertexCount);
             vertexCount+=count;
+        }
+
+        // A single colour sample is conclusive only for the same uniform span.
+        void Tint(int count,Color color,bool sameSpan)
+        {
+            color.a*=fade;
+            if (sameSpan && colors[vertexCount].Equals(color)) return;
+            System.Array.Fill(colors,color,vertexCount,count);
+            recolored=true;
         }
 
         // Height cannot move a point sideways in this orthographic view.
@@ -404,6 +414,13 @@ namespace Siltline
                 int last=directions.Length-1;
                 // Nothing consumes the final pair of heights if the ring ends in a gap.
                 if (gap>0 && last%gap==0) --last;
+                // Uncut segments always emit one quad. Reserve and tint the whole band once.
+                int count=4*(gap==0 ? last : last-last/gap);
+                if (!cut && count>0)
+                {
+                    Reserve(start+count);
+                    Tint(count,color,saved.start==start && saved.end==start+count);
+                }
                 for (int i=1;i<=last;i++)
                 {
                     var c=center+directions[i]*outer;
@@ -419,11 +436,12 @@ namespace Siltline
                     {
                         var nextLeft=Drape(c,uncut:true);
                         var nextRight=Drape(d,uncut:true);
-                        if (draw) Quad(left,right,nextRight,nextLeft,color);
+                        if (draw) Corners(left,right,nextRight,nextLeft);
                         left=nextLeft;
                         right=nextRight;
                     }
                 }
+                Debug.Assert(cut || vertexCount==start+count);
             }
             if (ringCount==rings.Count) rings.Add(default);
             rings[ringCount++]=(shape,start,vertexCount,cut);

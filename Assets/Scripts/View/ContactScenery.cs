@@ -52,6 +52,7 @@ namespace Siltline
             int[] first;
             readonly List<(int next,int prop,float threshold,ContactShape shape)> pieces=new(2048);
             int cleared,finished,removed;
+            bool hasRail;
 
             int Cell(Vector2 p) => (int)p.x/Size+Columns*((int)p.y/Size);
 
@@ -59,6 +60,7 @@ namespace Siltline
             {
                 if (!bounds.Inside(at)) return;
                 int cell=Cell(at);
+                hasRail|=shape.Half>0;
                 float threshold=shape.Half>0 ? 0 : Mathf.Repeat(shape.At.x*7+shape.At.y*13,1);
                 pieces.Add((first[cell],source,threshold,shape));
                 first[cell]=pieces.Count;
@@ -116,13 +118,14 @@ namespace Siltline
 
             public ContactShape Near(Vector2 at,bool rail,float foliage)
             {
+                if (rail ? !hasRail : foliage<=0) return default;
                 ContactShape found=default;
                 int cx=(int)at.x/Size,cz=(int)at.y/Size;
                 float best=rail ? 1.65f*1.65f : 1;
                 int left=Mathf.Max(0,cx-1), right=Mathf.Min(Columns-1,cx+1), top=Mathf.Min(Rows-1,cz+1);
                 for (int z=Mathf.Max(0,cz-1);z<=top;z++)
-                for (int x=left;x<=right;x++)
-                for (int n=first[x+Columns*z];n>0;)
+                for (int cell=left+Columns*z,end=right+Columns*z;cell<=end;cell++)
+                for (int n=first[cell];n>0;)
                 {
                     var item=pieces[n-1];
                     n=item.next;

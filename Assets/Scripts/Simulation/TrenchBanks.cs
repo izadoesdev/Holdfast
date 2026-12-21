@@ -236,19 +236,22 @@ namespace Siltline
                 Batches.Add(new Batch { Low=low,High=high });
             Batches[^1].Cuts.Add(added);
             Batches[^1].Include(added);
+            bool single=pending.Count==0 && !run.Closed;
             Refresh(a,b,added);
             foreach (var hub in map.TrenchHubs) Connect(hub,added);
             RefreshSteps(before);
-            if (!deferBanks) Flush();
+            if (!deferBanks) Flush(single && steps.Count==before && run.Openings.Count==0 ? added : null);
         }
 
         // Rings and entrances are dug synchronously. Survey each affected bank once after the last cut.
-        internal void Flush()
+        internal void Flush() => Flush(null);
+
+        void Flush(Cut extension)
         {
             foreach (var (batch,cut) in pending)
             {
                 cut.Pending=false;
-                Survey(cut);
+                Survey(cut,extension);
                 batch.Include(cut);
             }
             pending.Clear();
@@ -283,7 +286,7 @@ namespace Siltline
             }
         }
 
-        void Survey(Cut cut)
+        void Survey(Cut cut,Cut extension)
         {
             var run=cut.Run;
             int i=cut.Index;
@@ -297,6 +300,22 @@ namespace Siltline
             var end=run.Joint(i+1).bank;
             if (start==default) start=left;
             if (end==default) end=left;
+            float ReadBank(int side)
+            {
+                float span=length+Vector2.Dot(end-start,dir)*side*LipHalf;
+                if (span>0) FindRibs(a,b,start*side,end*side,span,nearby,null,ribs,exposed);
+                return span;
+            }
+
+            // Only the old tip gained a mitre. Farther back on an open run, a single
+            // extension can change the bags only by cutting one of the sampled ribs.
+            if (extension!=null && run==extension.Run && i+1<extension.Index)
+            {
+                nearby.Clear();
+                nearby.Add((extension.A,extension.B,CrestOuter));
+                bool Intact(int side) => ReadBank(side)<=0 || exposed.Count==1 && exposed[0]==(0,ribs.Count-1);
+                if (Intact(-1) && Intact(1)) return;
+            }
             run.Mid=cut.Mid;
             run.Reach=BankReach(length,start,end);
             var pad=Vector2.one*run.Reach;
@@ -318,9 +337,8 @@ namespace Siltline
             next.Clear();
             for (int side=-1;side<=1;side+=2)
             {
-                float span=length+Vector2.Dot(end-start,dir)*side*LipHalf;
+                float span=ReadBank(side);
                 if (span<=0) continue;
-                FindRibs(a,b,start*side,end*side,span,nearby,null,ribs,exposed);
                 foreach (var (first,last) in exposed)
                 {
                     float from=(float)first/(ribs.Count-1), to=(float)last/(ribs.Count-1);

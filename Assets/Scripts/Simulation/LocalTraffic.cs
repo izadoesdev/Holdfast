@@ -248,7 +248,7 @@ namespace Siltline
             var from=At;
             float distance=0, clear=0;
             bool found=false;
-            do
+            while (true)
             {
                 var to=index<path.Count ? path[index] : Target;
                 var waypoint=to;
@@ -288,11 +288,11 @@ namespace Siltline
                         to+=axis*(clear-distance-length);
                     street.Add(new Routes.Strip(start,to,LaneWidth,.55f));
                 }
+                if (++index>=path.Count) break;
                 distance+=found && !to.Equals(waypoint) ? Vector2.Distance(from,to) : length;
                 from=to;
                 if (found && distance>=clear) break;
             }
-            while (++index<path.Count);
             return found;
         }
 
@@ -503,8 +503,8 @@ namespace Siltline
             bool Taken(Vector2 point)
             {
                 foreach (var p in people)
-                    if (p.Team.Stats.Human && !p.Aboard && !p.Inside && !p.Team.Safe && !p.Recovered &&
-                        (p.Position-point).sqrMagnitude<Battlefield.SlotGapSquared) return true;
+                    if ((p.Position-point).sqrMagnitude<Battlefield.SlotGapSquared &&
+                        p.Team.Stats.Human && !p.Aboard && !p.Inside && !p.Team.Safe && !p.Recovered) return true;
                 return false;
             }
 
@@ -520,11 +520,10 @@ namespace Siltline
                 var point=TransportPoint(vehicle,face,file,band*3+row);
                 // A wreck's last resort may cross a forecast lane or broken
                 // ground. Never put survivors in a current hull or on each other.
-                if (!TransportClear(vehicle,point,escape:pass!=0) || Taken(point)) continue;
                 bool occupied=false;
                 for (int i=0;i<placed;++i)
                     if ((free[i]-point).sqrMagnitude<Battlefield.SlotGapSquared) { occupied=true; break; }
-                if (occupied) continue;
+                if (occupied || !TransportClear(vehicle,point,escape:pass!=0) || Taken(point)) continue;
                 free[placed++]=point;
                 if (placed<count) continue;
                 int next=0;

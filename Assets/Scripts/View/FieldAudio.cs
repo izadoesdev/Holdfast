@@ -1336,7 +1336,8 @@ namespace Siltline
 
                 // Unrelated wall edits and turns beyond the stereo edge can leave
                 // the entire group unchanged. Sweeps and unfinished fades still tick.
-                if (path.Settled && !aim && !retune && !volumeChanged && pan==path.Pan)
+                bool panHeld=path.Settled && pan==path.Pan;
+                if (panHeld && !aim && !retune && !volumeChanged)
                 {
                     var first=path.First;
                     Debug.Assert(first.Duration==0 && first.Level==first.Target && first.Voice.Pan==pan && first.Voice.Cutoff==path.Cutoff);
@@ -1349,7 +1350,9 @@ namespace Siltline
                     var voice=p.Voice.Source;
                     if (retune) voice.Cutoff=path.Cutoff;
                     if (aim) p.Aim(path.Gain,pan,path.Acoustic.Gain);
-                    else if (retrace || turned) p.Pan=pan;
+                    else if (!panHeld && (retrace || turned)) p.Pan=pan;
+                    // A wall or glide can change the tone without moving a settled layer.
+                    if (panHeld && !volumeChanged && p.Level==p.Target) continue;
                     if (p.Duration>0)
                     {
                         path.Settled=false;

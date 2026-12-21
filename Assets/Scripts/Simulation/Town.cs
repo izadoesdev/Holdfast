@@ -154,6 +154,9 @@ namespace Siltline
             int elapsed=0;
             while (true)
             {
+                int winner=Winner(points,goal,out int high);
+                // Only the opening rates are returned, even if the game has already ended.
+                if (elapsed>0 && winner!=0) return (winner,elapsed);
                 int span=int.MaxValue;
                 rates.Clear();
                 bool paying=false;
@@ -165,9 +168,11 @@ namespace Siltline
                     ++rates[MatchRules.IndexOf(side)];
                     paying=true;
                 }
-                if (elapsed==0) rates.CopyTo(income);
-                int winner=Winner(points,goal,out int high);
-                if (winner!=0) return (winner,elapsed);
+                if (elapsed==0)
+                {
+                    rates.CopyTo(income);
+                    if (winner!=0) return (winner,0);
+                }
                 if (!paying && span==int.MaxValue) return (0,0);
 
                 // Jump to the first goal or flag expiry. In overtime, a lead
@@ -240,18 +245,21 @@ namespace Siltline
 
         internal void Sample(List<Person> people)
         {
+            Section last=null;
+            int[] row=null;
             foreach (var p in people)
             {
                 int index=BlockAt(p.Position);
                 if (index<0 || !CanHold(p)) continue;
                 var team=p.Team;
-                if (!groups.TryGetValue(team,out var counts))
+                if (team!=last && !groups.TryGetValue(team,out row))
                 {
                     if (groups.Count==rows.Count) rows.Add(new int[BlockCount]);
-                    counts=rows[groups.Count];
-                    groups.Add(team,counts);
+                    row=rows[groups.Count];
+                    groups.Add(team,row);
                 }
-                ++counts[index];
+                last=team;
+                ++row[index];
             }
 
             Span<Presence> votes=stackalloc Presence[BlockCount];

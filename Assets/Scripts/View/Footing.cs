@@ -58,16 +58,6 @@ namespace Siltline
         internal static float Surface(Battlefield map, Vector2 at,Vector2 halfTread=default) =>
             WheelBed.Surface(map,at,true,halfTread);
 
-        // Visiting district vehicles have hull bounds but no field wheel rig.
-        internal void Add(Battlefield map, Transform body, Vector2 half, float centre=0, float opacity=1)
-        {
-            body.GetPositionAndRotation(out var origin,out var rotation);
-            Hull(map,origin,rotation*Vector3.right,rotation*Vector3.forward,half,centre,opacity*Contrast);
-        }
-
-        void Hull(Battlefield map,Vector3 origin,Vector3 across,Vector3 along,Vector2 half,float centre,float strength) =>
-            Patch(map,origin+along*centre,across,along,new Vector2(half.x*.52f,half.y*.76f),half.x*.48f+.28f,.45f*strength);
-
         public void Add(Battlefield map, FieldView.VehicleRig rig, float opacity)
         {
             if (opacity <= .01f) return;
@@ -78,7 +68,8 @@ namespace Siltline
             // Only the fixed chassis blocks the sky between the two runs.
             // Its penumbra is already fading where the tyres meet the road.
             float width = rig.Track > 0 ? rig.Track : rig.Hull.extents.x;
-            Hull(map,origin,across,along,new Vector2(width,rig.Hull.extents.z),rig.Hull.center.z,strength);
+            Patch(map,origin+along*rig.Hull.center.z,across,along,
+                new Vector2(width*.52f,rig.Hull.extents.z*.76f),width*.48f+.28f,.45f*strength);
 
             if (rig.Hubs.Length > 0)
             {
@@ -140,10 +131,14 @@ namespace Siltline
             // Camera cuts can put a different axle or even a hull in this slot.
             int start = count*Vertices;
             ref var last = ref patches[count++];
-            bool project = !at.Equals(last.at) || !across.Equals(last.across) || !along.Equals(last.along) ||
-                !core.Equals(last.core) || feather != last.feather || map.GroundVersion != last.revision;
-            if (!project && strength == last.strength) return;
-            last = (at,across,along,core,feather,map.GroundVersion,strength);
+            // Suspension travel changes the gap but only horizontal motion changes the ground samples.
+            int revision=map.GroundVersion;
+            bool project = !at.Ground().Equals(last.at.Ground()) || !across.Ground().Equals(last.across.Ground()) ||
+                !along.Ground().Equals(last.along.Ground()) || !core.Equals(last.core) ||
+                feather != last.feather || revision != last.revision;
+            if (!project && strength==last.strength && at.y==last.at.y &&
+                across.y==last.across.y && along.y==last.along.y) return;
+            last = (at,across,along,core,feather,revision,strength);
             moved |= project;
 
             // Independent heights along each side keep the far end of a

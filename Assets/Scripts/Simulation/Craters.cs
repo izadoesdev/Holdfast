@@ -135,7 +135,7 @@ namespace Siltline
             if (charge.Scale<=BlastCharge.Grenade.Scale) return;
             var at=impact.Ground();
             float radius=Mathf.Min(4.5f,1.85f*charge.Scale);
-            if (!Map.Size.Inside(at,radius+.5f) || Map.Bridge(at) || Map.Shore(at)<=0 ||
+            if (!Map.Size.Inside(at,radius+.5f) || Map.Bridge(at) ||
                 Mathf.Abs(impact.y-Map.CollisionFloor(at))>.08f || Map.CutWeight(at)>.13f ||
                 !Map.Routes.Free(at,Travel.Foot)) return;
             var hole=new CraterBed.Hole(at,radius);

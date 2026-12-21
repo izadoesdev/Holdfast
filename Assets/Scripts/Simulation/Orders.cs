@@ -983,11 +983,12 @@ namespace Siltline
                 return DistanceSquared(at,center)<=reach*reach &&
                     Footprint.Overlap(at,yaw,plan.Width,plan.Depth,center,angle,other.Width,other.Depth,gap);
             }
-            // Explain the overlapping site before its blocked terrain cells.
+            // Only interactive placement needs a blocker name. Search and completion just test eligibility.
+            bool explain=clearGrowth && !finishing;
             foreach (var side in sides)
                 foreach (var site in side.Sites)
                     if (!site.Lost && Overlaps(site.Position,site.Yaw,site.Plan))
-                        return "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building");
+                        return explain ? "Blocked by "+(KnownSiteName(site,f.Side) ?? "another building") : "Obstructed";
             bool gun=type is Works.MGNest or Works.Bunker;
             if (gun && Map.CutWeight(at)>.45f) return "A trench is in the way";
             bool linked=nest is { LinkedEntrance:true };
@@ -1002,20 +1003,20 @@ namespace Siltline
                 var p = at+(right*x+forward*z);
                 bool inner = Mathf.Abs(x) <= hw-.4f && Mathf.Abs(z) <= hd-.4f;
                 if (inner && Map.OnRoad(p)) return "On a road";
-                // Automatic searches only test eligibility. Avoid scanning every
-                // structure for a name at each rejected footprint.
                 if (clearGrowth ? !Map.Routes.Buildable(p) : !Map.Routes.Free(p,Travel.Foot))
                 {
                     // Only the cells already reserved by this gun may be reused.
-                    if (nest==null || !nest.OwnsCell(p)) return clearGrowth ? Blocker(f,p) : "Obstructed";
+                    if (nest==null || !nest.OwnsCell(p)) return explain ? Blocker(f,p) : "Obstructed";
                 }
                 // Only the exterior padding at the rear doorway may overlap an existing apron.
                 bool entrance=gun && z<-plan.Depth*.5f && Mathf.Abs(x)<=TrenchBanks.StepWidth;
                 // The dug passage has sloping banks wider than the doorway. Reuse
                 // its full brush, but reject any deeper cut from another trench.
-                float cut=Map.CutWeight(p);
-                if (!entrance && cut>.45f && (!linked || cut>Battlefield.CutDepth(p,nest.Door,lip)+.001f))
-                    return "A trench is in the way";
+                if (!entrance)
+                {
+                    float cut=Map.CutWeight(p);
+                    if (cut>.45f && (!linked || cut>Battlefield.CutDepth(p,nest.Door,lip)+.001f)) return "A trench is in the way";
+                }
                 if (DeliveryLane(p,.2f)) return "Leave the delivery road open";
                 float h = Map.Natural(p);
                 if (h < low) low = h;
@@ -1037,12 +1038,12 @@ namespace Siltline
                 // fraction of a metre. Don't walk the whole path for each sample.
                 Vector2 Local(Vector2 p) => new(Vector2.Dot(p-at,right),Vector2.Dot(p-at,forward));
                 var a=Local(job.Start);
+                float dx=plan.Width*.5f+pad, dz=plan.Depth*.5f+pad;
                 for (int i=1;i<job.Path.Count;i++)
                 {
                     var b=Local(job.Path[i]);
                     var mid=(a+b)*.5f;
                     var half=(b-a)*.5f;
-                    float dx=plan.Width*.5f+pad, dz=plan.Depth*.5f+pad;
                     if (Mathf.Abs(mid.x)<=dx+Mathf.Abs(half.x) && Mathf.Abs(mid.y)<=dz+Mathf.Abs(half.y) &&
                         Mathf.Abs(mid.x*half.y-mid.y*half.x)<=dx*Mathf.Abs(half.y)+dz*Mathf.Abs(half.x))
                         return PlannedBlock(job.Plan);
@@ -1345,15 +1346,17 @@ namespace Siltline
         void Clear(Force f, Assignment job)
         {
             float margin = job.Line ? job.Plan.Width*.5f+.4f : .9f;
+            float reach=(job.Line ? job.Length : job.Plan.Radius)+2*margin;
             foreach (var team in Teams(f.Side))
             {
                 if (team.Safe || team.Isolated) continue;
+                var leader=team.Leader;
                 // Everyone takes their own shortest way off, so the leader moves
                 // last: before it walks, nobody follows its path across the site.
                 for (int i = team.People.Length-1; i >= -1; --i)
                 {
-                    var p = i >= 0 ? team.People[i] : team.Leader;
-                    if ((i >= 0 && p == team.Leader) || !p.CanStepAside(Ticks) ||
+                    var p = i >= 0 ? team.People[i] : leader;
+                    if (i>=0 && p==leader || DistanceSquared(p.Position,job.Start)>reach*reach || !p.CanStepAside(Ticks) ||
                         WorkDistance(job,p.Position,out var nearest)>margin) continue;
                     p.Accept(Map,Aside(job,p.Position,nearest,team.Stats.Travel),p.LastOrder);
                 }
@@ -1758,6 +1761,7 @@ namespace Siltline
         {
             if (!Of(job.Side).Works.Remove(job)) return false;
             var units=Desk(job.Side).Units;
+            string reply=null;
             foreach (var team in Teams(job.Side))
             {
                 var group=units[team.Id];
@@ -1765,7 +1769,7 @@ namespace Siltline
                 if (team.Work!=job) continue;
                 if (job.Sappers==team) StandDownSappers(job);
                 else EndApproach(team);
-                team.Respond(completed ? job.Label+" complete" : "Job cancelled");
+                team.Respond(reply??=completed ? job.Label+" complete" : "Job cancelled");
                 team.NextReport=Ticks;
             }
             if (!completed && job.Laid>0) LayWall(job,job.Laid,true);

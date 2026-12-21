@@ -572,27 +572,34 @@ namespace Siltline
             bool exact=ExactFootStop(point,next);
             if (!nav.Free(Position,Travel.Foot) || exact && !nav.Free(point,Travel.Foot)) return false;
             bool marching=OnMarch;
-            if (BorrowFrom(nav,point,guide,exact,marching)) return true;
+            Vector2? blockedEnd=null;
+            if (BorrowFrom(nav,point,guide,exact,marching,ref blockedEnd)) return true;
             if (marching)
                 foreach (var peer in Team.People)
-                    if (peer!=guide && peer!=this && peer.OnMarch && BorrowFrom(nav,point,peer,exact,marching)) return true;
+                    if (peer!=guide && peer!=this && peer.OnMarch &&
+                        BorrowFrom(nav,point,peer,exact,true,ref blockedEnd)) return true;
             return false;
         }
 
-        bool BorrowFrom(Routes nav,Vector2 point,Person guide,bool exact,bool marching)
+        bool BorrowFrom(Routes nav,Vector2 point,Person guide,bool exact,bool marching,ref Vector2? blockedEnd)
         {
             if (guide == this || guide.LastOrder != LastOrder || guide.pendingFoot || !guide.Walking ||
                 guide.plannedAt!=nav.RevisionOf(Travel.Foot) ||
                 (point-guide.destination).sqrMagnitude > 15*15) return false;
             var end=point;
             if (!exact && !nav.Nearest(point,Travel.Foot,out end,point==guide.destination ? 12 : 3)) return false;
-            var path = guide.steps;
-            if (marching && nav.Cruise(Position,end,Travel.Foot))
+            // Different guides can resolve the same stop. Test that straight lane only once.
+            if (marching && (!blockedEnd.HasValue || !blockedEnd.Value.Equals(end)))
             {
-                steps.Clear();
-                steps.Add(end);
-                return true;
+                if (nav.Cruise(Position,end,Travel.Foot))
+                {
+                    steps.Clear();
+                    steps.Add(end);
+                    return true;
+                }
+                blockedEnd=end;
             }
+            var path = guide.steps;
             int entry = -1, exit = -1;
             for (int i = Mathf.Min(path.Count-1,guide.cursor+3); i >= guide.cursor && entry < 0; --i)
                 if (nav.OpenSegment(Position,path[i],Travel.Foot)) entry = i;

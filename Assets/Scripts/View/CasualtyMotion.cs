@@ -198,20 +198,19 @@ namespace Siltline
             return p+Wall*(Mathf.Clamp(d,-width,width)-d);
         }
 
-        public float Floor(Vector3 p) => Floor(p,out _);
+        float GridX(float x) => Mathf.Clamp((x-start.x)*density,0,cells-1.001f);
+        float GridZ(float z) => Mathf.Clamp((z-start.y)*density,0,cells-1.001f);
 
-        // The unnormalised triangle normal also gives the vertical offset
-        // needed to keep a sphere of a given radius above a sloping face.
-        float Floor(Vector3 p,out Vector3 normal)
+        public float Floor(Vector3 p) => indoors ? deck : Height(GridX(p.x),GridZ(p.z));
+        float Height(float u,float v) => Height(u,v,out _,out _,out _);
+
+        float Height(float u,float v,out float dx,out float dz,out int sign)
         {
-            if (indoors) { normal=Vector3.up; return deck; }
-            float u=Mathf.Clamp((p.x-start.x)*density,0,cells-1.001f);
-            float v=Mathf.Clamp((p.z-start.y)*density,0,cells-1.001f);
             int i=(int)u+(int)v*Side;
             u-=(int)u;
             v-=(int)v;
             // Landscape.Grid splits each cell from top left to bottom right.
-            int sign=1;
+            sign=1;
             if (u+v>1)
             {
                 i+=Side+1;
@@ -219,14 +218,18 @@ namespace Siltline
                 v=1-v;
                 sign=-1;
             }
-            float y=heights[i], dx=heights[i+sign]-y, dz=heights[i+sign*Side]-y;
-            normal=new Vector3(-sign*dx*density,1,-sign*dz*density);
+            float y=heights[i];
+            dx=heights[i+sign]-y;
+            dz=heights[i+sign*Side]-y;
             return y+u*dx+v*dz;
         }
 
+        // Only a supported sphere needs the triangle normal as well as its height.
         public float Support(Vector3 p,float radius,out Vector3 normal)
         {
-            float floor=Floor(p,out normal);
+            if (indoors) { normal=Vector3.up; return deck+radius; }
+            float floor=Height(GridX(p.x),GridZ(p.z),out float dx,out float dz,out int sign);
+            normal=new Vector3(-sign*dx*density,1,-sign*dz*density);
             float slope=normal.magnitude;
             normal/=slope;
             // At a trench lip the wall constraint takes over. The infinite
@@ -236,9 +239,10 @@ namespace Siltline
 
         public Vector3 Normal(Vector3 p,float radius)
         {
-            var x=Vector3.right*radius;
-            var z=Vector3.forward*radius;
-            return new Vector3(Floor(p-x)-Floor(p+x),2*radius,Floor(p-z)-Floor(p+z)).normalized;
+            if (indoors) return new Vector3(0,2*radius,0).normalized;
+            float u=GridX(p.x), v=GridZ(p.z);
+            return new Vector3(Height(GridX(p.x-radius),v)-Height(GridX(p.x+radius),v),2*radius,
+                Height(u,GridZ(p.z-radius))-Height(u,GridZ(p.z+radius))).normalized;
         }
 
         public float Sole(Transform joint,Quaternion angle,Vector3 ankle,float scale)
@@ -265,7 +269,11 @@ namespace Siltline
     public sealed partial class FieldView
     {
         const float SkullRadius=.153f, SkullOffset=.145f;
-        static Vector3 SkullCenter(Transform head,float scale) => head.position+head.up*(SkullOffset*scale);
+        static Vector3 SkullCenter(Transform head,float scale)
+        {
+            head.GetPositionAndRotation(out var at,out var turn);
+            return at+(turn*Vector3.up)*(SkullOffset*scale);
+        }
         static float ChestDepth(FieldLoad load) => load==FieldLoad.NoVest ? .145f : .204f;
 
 #if UNITY_EDITOR
@@ -858,28 +866,32 @@ namespace Siltline
             {
                 if (weight<=0) return;
                 var bones=f.Upper.Bones;
-                var head=bones[3].position;
+                bones[3].GetPositionAndRotation(out var head,out var headTurn);
                 var chest=bones[1].position;
                 var hips=links[0].position;
                 Shadow(hips,chest,.39f,.275f,.72f);
                 Shadow(chest,bones[2].position,.314f,f.Hit.FaceDown ? (f.Person.Load==FieldLoad.NoVest ? .145f : .215f) : pack,.55f);
-                Shadow(head,head+bones[3].up*(.185f*scale),.226f,.156f,.61f);
+                Shadow(head,head+(headTurn*Vector3.up)*(.185f*scale),.226f,.156f,.61f);
                 Side(5,f.Left,Left);
                 Side(9,f.Right,Right);
                 if (looseRoot>=0 && !retrieved) Shadow(Position(looseRoot),Position(looseTip),lowerLeg ? .164f : .125f,.083f,.54f);
-                var item=bones[12];
-                Shadow(item.position+item.forward*.17f,item.position-item.forward*.31f,.095f,kitWidth,.42f);
+                bones[12].GetPositionAndRotation(out var item,out var turn);
+                var forward=turn*Vector3.forward;
+                Shadow(item+forward*.17f,item-forward*.31f,.095f,kitWidth,.42f);
 
                 void Side(int arm,Leg leg,int index)
                 {
                     var elbow=bones[arm+1].position;
                     var knee=leg.knee.position;
-                    var boot=leg.boot.position;
                     Shadow(bones[arm].position,elbow,.158f,.1f,.48f);
-                    var wrist=bones[arm+2];
-                    if (looseRoot!=index+Wrist) Shadow(elbow,wrist.position+wrist.up*(.072f*scale),.124f,.075f,.58f);
+                    if (looseRoot!=index+Wrist)
+                    {
+                        bones[arm+2].GetPositionAndRotation(out var wrist,out var rotation);
+                        Shadow(elbow,wrist+(rotation*Vector3.up)*(.072f*scale),.124f,.075f,.58f);
+                    }
                     Shadow(leg.hip.position,knee,.192f,.112f,.5f);
                     if (looseRoot==index+Ankle) return;
+                    var boot=leg.boot.position;
                     Shadow(knee,boot,.157f,.102f,.52f);
                     Shadow(boot,leg.toe ? leg.toe.position : boot,.132f,.099f,.53f);
                 }
@@ -1178,7 +1190,8 @@ namespace Siltline
                     // keeping both the hip and the planted heel in place.
                     const float alongThigh=.23f;
                     float offset=index==Right && f.Person.Item!=Special.None ? .147f : .083f;
-                    var pocket=a+(root.up*alongThigh+root.right*(side*offset))*scale;
+                    var turn=root.rotation;
+                    var pocket=a+((turn*Vector3.up)*alongThigh+(turn*Vector3.right)*(side*offset))*scale;
                     float lift=ground.Support(pocket,.046f*scale,out _)-pocket.y;
                     if (lift<=0) return;
                     float support=Vector3.Dot(normal,middle.position)+lift*normal.y*(.43f/alongThigh);

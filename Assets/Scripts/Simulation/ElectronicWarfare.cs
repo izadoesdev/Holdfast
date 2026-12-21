@@ -31,7 +31,7 @@ namespace Siltline
 
         // Only cooldown is independent of a carrier's live movement and damage.
         int coolingCount, coolingUntil;
-        bool AllCooling => Ticks<coolingUntil && Jammers.Count==coolingCount;
+        bool JammersIdle => Jammers.Count==0 || Ticks<coolingUntil && Jammers.Count==coolingCount;
 
         internal Jammer JammerOf(Section carrier)
         {
@@ -62,7 +62,7 @@ namespace Siltline
         // Interference is measured at a receiver, never at a possible contact.
         internal bool Jammed(int side,Vector2 at)
         {
-            if (Jammers.Count==0 || AllCooling || !Rules.HasSide(side)) return false;
+            if (JammersIdle || !Rules.HasSide(side)) return false;
             foreach (var jam in Jammers)
                 if (jam.Carrier.Side!=side && Ticks>=jam.Online && Ticks<jam.End &&
                     DistanceSquared(jam.Center,at)<=JamRadius*JamRadius && jam.Parked) return true;
@@ -71,7 +71,7 @@ namespace Siltline
 
         internal void StepEw()
         {
-            if (Jammers.Count==0 || AllCooling) return;
+            if (JammersIdle) return;
             int next=int.MaxValue;
             for (int i=Jammers.Count-1;i>=0;i--)
             {

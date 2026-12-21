@@ -137,11 +137,11 @@ namespace Siltline
         {
             if (!transporting) return;
             transporting=false;
-            foreach (var force in sides)
-            foreach (var squad in Teams(force.Side))
+            for (int i=0;i<rosters.Length;i++)
+            foreach (var squad in rosters[i])
             {
                 if (!squad.Stats.Human) continue;
-                var group=Desk(squad.Side).Units[squad.Id];
+                var group=desks[i].Units[squad.Id];
                 if (squad.Riding is Section carrier)
                 {
                     if (!squad.Leader.Aboard)
@@ -160,7 +160,7 @@ namespace Siltline
                         foreach (var p in squad.People)
                             if (p.Aboard) p.TravelWith(driver.Position,driver.Facing);
                         squad.Destination=driver.Position;
-                        if (Ticks>=squad.NextReport) RadioFor(squad.Side).Report(squad,Supported(squad));
+                        if (Ticks>=squad.NextReport) radios[i].Report(squad,Supported(squad));
                     }
                 }
                 else if (group.Boarding is Group target)

@@ -47,7 +47,7 @@ namespace Siltline
         {
             get
             {
-                if (!Moving || cursor >= route.Count) return 0;
+                if (!Moving) return 0;
                 float left = (route[cursor]-Position).magnitude;
                 for (int i = cursor+1; i < route.Count; ++i) left += (route[i]-route[i-1]).magnitude;
                 return left;
@@ -934,18 +934,22 @@ namespace Siltline
 
         public bool CanHaul(Group truck) => SupplyDriverReady(truck) && !AwaitingPassengers(truck);
 
+        bool DispatchableTruck(Group truck,bool selected)
+        {
+            if (!SupplyDriverReady(truck) || truck.ActiveOrder || truck.Supply!=null) return false;
+            // A dismount can still be on the radio after the last reservation clears.
+            return selected ? !AwaitingPassengers(truck) : truck.AllowsDispatch && SeatsTaken(truck,reserved:transporting)==0;
+        }
+
         // Only an explicit assignment may divert a held truck or its passengers.
         internal bool AvailableTruck(Group truck,bool selected=false)
         {
-            if (!CanHaul(truck) || truck.ActiveOrder || truck.Supply!=null) return false;
-            if (selected) return true;
-            if (!truck.AllowsDispatch || SeatsUsed(truck)>0) return false;
-            if (Rules.Mode!=BattleMode.Holdout || truck.Side!=1 || EvacuationTruck>=0 ||
+            if (!DispatchableTruck(truck,selected)) return false;
+            if (selected || Rules.Mode!=BattleMode.Holdout || truck.Side!=1 || EvacuationTruck>=0 ||
                 truck.Stats!=Profile.Roster[(int)Role.Hauler]) return true;
             // Keep a truck for the next pickup even when the depot requests supplies.
             foreach (var other in Headquarters.Units)
-                if (other!=truck && other.Stats==truck.Stats && other.AllowsDispatch && !other.ActiveOrder &&
-                    other.Supply==null && CanHaul(other) && SeatsUsed(other)==0)
+                if (other!=truck && other.Stats==truck.Stats && DispatchableTruck(other,false))
                     return true;
             return false;
         }

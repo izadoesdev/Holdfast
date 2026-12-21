@@ -232,7 +232,7 @@ namespace Siltline
             if (captured!=null) TransferHull(team,captured);
             desk.Register(team,PlayerSide(side) && stats!=Profile.Runner ? f.Enlisted : 0);
             desk.Units[team.Id].Radio = team.Radio;
-            desk.Receive(new RollCall(team,Ticks,FieldStation(team)),Ticks);
+            desk.Receive(new RollCall(team,Ticks,FieldStation(team)),Ticks,fromRadio:true);
             team.NextReport=Ticks+4+team.Id%13;
             return team;
         }
