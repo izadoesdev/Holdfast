@@ -296,7 +296,7 @@ namespace Siltline
                 Net?.Answer(g, now, report);
             }
             Chatter(g,report,now,!first && !answer);
-            Net?.Observe(this, g, report, now, first);
+            Net?.Observe(this, g, report, now, first, contact);
             // Once when a unit starts taking casualties; after that its card
             // and counter keep the count while medics and mates see to them.
             if (report.Wounded > 0 && g.Wounded == 0 && !first)
@@ -324,7 +324,7 @@ namespace Siltline
                         ReviewPending = member.Post!=prior.Post || member.Building!=prior.Building ||
                             (member.Key,member.Condition,member.Duty,member.Recovered,member.Ammo,member.Reserve)
                             != (prior.Key,prior.Condition,prior.Duty,prior.Recovered,prior.Ammo,prior.Reserve) ||
-                            member.CanReport && (member.SawAt>prior.SawAt && NewArmour(member.Direct,prior.Direct,now) ||
+                            contact && member.CanReport && (member.SawAt>prior.SawAt && NewArmour(member.Direct,prior.Direct,now) ||
                                 member.HeardAt>prior.HeardAt && NewArmour(member.Shared,prior.Shared,now));
                     if (!g.Stats.Human && member.CanReport &&
                         (member.Injuries>prior.Injuries || member.Crew.Wounds!=prior.Crew.Wounds))
@@ -521,19 +521,10 @@ namespace Siltline
             public Person Observer;
             public bool Spotter, Supported;
 
-            public void Deliver(Radio radio)
+            public void DeliverReport(Radio radio)
             {
                 var desk=radio.desk;
-                if (Callback != null)
-                {
-                    // A new order or the end of the trip can overtake a local instruction.
-                    var (p,serial)=Local;
-                    if (p==null || p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped && !p.Team.Safe)
-                        Callback();
-                    Local=default;
-                    Callback = null;
-                }
-                else if (Contact!=null)
+                if (Contact!=null)
                 {
                     if (Observer!=null) radio.Relay(Observer,Contact,Spotter,Supported);
                     else radio.DeliverContact(Contact.Value,Team);
@@ -552,11 +543,7 @@ namespace Siltline
                 else
                 {
                     desk.Receive(Packet,radio.now,fromRadio:true);
-                    // Keep one local spare. Delayed batches can release more than one.
-                    var group=desk.Units[Packet.Id];
-                    var buffers=group.SpareReports;
-                    int keep=group.Safe || group.LostAt>=0 ? 0 : 1;
-                    if (buffers.Count>keep) radio.Recycle(buffers.Pop());
+                    radio.Recycle(desk.Units[Packet.Id]);
                     Packet = default;
                 }
             }
@@ -564,7 +551,7 @@ namespace Siltline
 
         readonly List<Message> messages = new(256);
         readonly Stack<Message> arrived = new(64), spare = new();
-        readonly Dictionary<int,Stack<PersonReport[]>> overflow=new();
+        readonly Dictionary<int,Stack<PersonReport[]>> reportBuffers=new();
         readonly CommandPost desk;
         readonly Skirmish game;
         readonly Vector2 camp;
@@ -629,11 +616,22 @@ namespace Siltline
             while (arrived.Count > 0)
             {
                 var entry = arrived.Pop();
-                // Deliver clears the payload, so identify the work before dispatch.
-                var part=entry.Callback!=null ? Timings.Part.RadioOrders :
-                    entry.Contact!=null ? Timings.Part.RadioContacts : Timings.Part.RadioReports;
+                if (entry.Callback is { } deliver)
+                {
+                    long order=Timings.Now;
+                    // The order can reuse this envelope for local instructions or a reply.
+                    var (p,serial)=entry.Local;
+                    entry.Local=default;
+                    entry.Callback=null;
+                    spare.Push(entry);
+                    if (p==null || p.Team.LastOrder==serial && p.LastOrder<serial && !p.Team.Wiped && !p.Team.Safe)
+                        deliver();
+                    Timings.Lap(Timings.Part.RadioOrders,order);
+                    continue;
+                }
+                var part=entry.Contact!=null ? Timings.Part.RadioContacts : Timings.Part.RadioReports;
                 long start=Timings.Now;
-                entry.Deliver(this);
+                entry.DeliverReport(this);
                 Timings.Lap(part,start);
                 spare.Push(entry);
             }
@@ -686,9 +684,13 @@ namespace Siltline
             entry.Status=new PersonReport(passenger,now);
         }
 
-        void Recycle(PersonReport[] buffer)
+        // Only rejected or superseded private packets can be reused by another unit.
+        void Recycle(Group group)
         {
-            if (!overflow.TryGetValue(buffer.Length,out var pool)) overflow.Add(buffer.Length,pool=new());
+            if (group.SpareReports.Count==0) return;
+            var buffer=group.SpareReports.Pop();
+            Debug.Assert(group.Reports!=buffer);
+            if (!reportBuffers.TryGetValue(buffer.Length,out var pool)) reportBuffers.Add(buffer.Length,pool=new());
             pool.Push(buffer);
         }
 
@@ -709,7 +711,7 @@ namespace Siltline
             }
             var group=desk.Units[s.Id];
             var buffers=group.SpareReports;
-            if (buffers.Count==0 && overflow.TryGetValue(s.People.Length,out var pool)) buffers=pool;
+            if (buffers.Count==0 && reportBuffers.TryGetValue(s.People.Length,out var pool)) buffers=pool;
             ++ReportsSent;
             if (buffers.Count==0) { ++FreshArrays; FreshSlots+=s.People.Length; }
             var packet = new RollCall(s,now,game!=null && game.FieldStation(s),buffers.Count>0 ? buffers.Pop() : null,

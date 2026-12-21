@@ -314,8 +314,11 @@ namespace Siltline
 
         void MortarStep()
         {
-            foreach (var (_,picture) in pictures) picture.Emplacements.Clear();
-            AllEmplacements.Clear();
+            if (AllEmplacements.Count!=0)
+            {
+                foreach (var (_,picture) in pictures) picture.Emplacements.Clear();
+                AllEmplacements.Clear();
+            }
             for (int i=shells.Count-1;i>=0;--i)
             {
                 if (Ticks-shells[i].Explosion<=80) continue;
@@ -349,10 +352,10 @@ namespace Siltline
                 }
                 inbound.RemoveAt(i);
             }
-            foreach (var f in sides)
+            foreach (var roster in rosters)
             {
                 bool reportsReady=false;
-                foreach (var s in Teams(f.Side))
+                foreach (var s in roster)
                     if (s.Role==Role.Mortar) Mortar(s,ref reportsReady);
                     else if (Profile.Battery(s.Role)) Battery(s,ref reportsReady);
                     else if (s.Role==Role.Drone) Dive(s);
@@ -443,8 +446,7 @@ namespace Siltline
         {
             if (mission.Ordered) return true;
             float radius=WarningRadius(s.Role);
-            if (!Near(mission.Target,s.Side,radius) && (aim.Equals(mission.Target) || !Near(aim,s.Side,radius)) &&
-                !Near(landing,s.Side,DangerClose)) return true;
+            if (!Near(mission.Target,s.Side,radius,aim.Equals(mission.Target) ? null : aim,landing)) return true;
             Radio(s,"Cancelled, friendlies nearby",false);
             s.Mission=null;
             s.NextMortar=Ticks+200;
@@ -790,14 +792,20 @@ namespace Siltline
             return false;
         }
 
-        bool Near(Vector2 at,int side,float radius)
+        // Check a correction and the scattered impact against the same set of friendlies.
+        bool Near(Vector2 at,int side,float radius,Vector2? correction=null,Vector2? landing=null)
         {
             float radiusSquared=radius*radius;
             foreach (var team in Teams(side))
             {
                 if (team.Isolated || team.Safe) continue;
                 foreach (var p in team.People)
-                    if (p.Mobile && DistanceSquared(p.Position,at)<radiusSquared) return true;
+                {
+                    if (!p.Mobile) continue;
+                    if (DistanceSquared(p.Position,at)<radiusSquared ||
+                        correction is Vector2 aim && DistanceSquared(p.Position,aim)<radiusSquared ||
+                        landing is Vector2 hit && DistanceSquared(p.Position,hit)<DangerClose*DangerClose) return true;
+                }
             }
             return false;
         }

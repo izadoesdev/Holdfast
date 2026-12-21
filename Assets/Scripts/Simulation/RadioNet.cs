@@ -25,7 +25,7 @@ namespace Siltline
         {
             Key=seen.Key;
             Toward=toward;
-            Armour=!Profile.Roster[(int)seen.Shape].Human;
+            Armour=!seen.Stats.Human;
         }
     }
 
@@ -163,7 +163,7 @@ namespace Siltline
 
         // Read a roll call the moment the command post receives it. `g` still
         // holds the previous report.
-        internal void Observe(CommandPost desk,Group g,in RollCall report,int now,bool first)
+        internal void Observe(CommandPost desk,Group g,in RollCall report,int now,bool first,bool contact)
         {
             var t=Of(g.Id);
             int members=report.People?.Length ?? 0;
@@ -179,13 +179,13 @@ namespace Siltline
                 injuries=0;
                 for (int i=0;i<members;i++) injuries+=report.People[i].Injuries;
             }
-            else Consider(desk,g,t,report,now,out injuries);
+            else Consider(desk,g,t,report,now,contact,out injuries);
             t.Wounded=report.Wounded;
             t.Dead=report.Dead;
             t.Injuries=injuries;
         }
 
-        void Consider(CommandPost desk,Group g,Track t,in RollCall report,int now,out int injuries)
+        void Consider(CommandPost desk,Group g,Track t,in RollCall report,int now,bool contact,out int injuries)
         {
             var point=report.AtPoint;
             int reportedAt=report.At, members=report.People.Length;
@@ -210,6 +210,7 @@ namespace Siltline
                 fatigue+=p.Fatigue;
                 if (p.Pinned) ++pinned;
                 if (p.Duty==Duty.SeekingShelter) ++shelter;
+                if (!contact) continue;
                 Threat(p.Direct);
                 Threat(p.Shared);
             }

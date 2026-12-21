@@ -16,7 +16,6 @@ namespace Siltline
             internal Vector2 At;
             internal Structure Rubble;
             internal (Works type,Vector2 a,Vector2 b,int side) Fence;
-            internal bool Barrier => Fence.type is Works.Wire or Works.TankTraps;
             internal float Progress;
         }
 
@@ -106,6 +105,8 @@ namespace Siltline
             return null;
         }
 
+        static bool ClearableBarrier(Works type) => type is Works.Wire or Works.TankTraps;
+
         internal string ClearWorksOrder(Group unit,Vector2 at,bool apply)
         {
             if (EngineerError(unit,at,true) is string error) return error;
@@ -114,7 +115,7 @@ namespace Siltline
             float best=2.5f*2.5f;
             foreach (var line in Map.Defences)
             {
-                if (line.type is not (Works.Wire or Works.TankTraps)) continue;
+                if (!ClearableBarrier(line.type)) continue;
                 var point=Battlefield.NearestOnLine(at,line.a,line.b);
                 float d=DistanceSquared(at,point);
                 if (d>=best) continue;
@@ -122,7 +123,7 @@ namespace Siltline
                 nearest=point;
                 fence=line;
             }
-            bool barrier=fence.type is Works.Wire or Works.TankTraps;
+            bool barrier=ClearableBarrier(fence.type);
             var rubble=barrier ? null : Map.StructureAt(at,1);
             if (barrier) at=nearest;
             else if (rubble is { Rubble:true, Cleared:false }) at=rubble.Center;
@@ -165,7 +166,7 @@ namespace Siltline
         {
             var along=work.At-crew.Position;
             Travel mode=Travel.Wheel;
-            if (work.Barrier)
+            if (ClearableBarrier(work.Fence.type))
             {
                 int index=Map.Defences.IndexOf(work.Fence);
                 if (index<0) return "Obstacle already cleared";
