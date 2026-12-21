@@ -1692,9 +1692,7 @@ namespace Siltline
         readonly List<Person> shotHulls=new();
 
         // A blast asks for the whole rectangle. A grenade can also drop beside its first contact.
-        internal List<Person> ShotHulls(Vector2 a,Vector2 b) => ShotHulls(a,b,0);
-
-        List<Person> ShotHulls(Vector2 a,Vector2 b,double slope)
+        internal List<Person> ShotHulls(Vector2 a,Vector2 b,bool alongShot=false)
         {
             if (hullTick!=Ticks || hullCount!=vehicles.Count)
             {
@@ -1719,13 +1717,23 @@ namespace Siltline
             var low=Vector2.Min(a,b)-margin;
             var high=Vector2.Max(a,b)+margin;
             var (x0,x1,y0,y1)=ShotCells(low,high);
+            double slope=alongShot ? ShotSlope(b-a) : 0;
             for (int y=y0;y<=y1;y++)
             {
                 var (first,last)=ShotRow(y,x0,x1,a,slope,margin.x+SectorPad);
                 for (int cell=first;cell<=last;cell++)
                 for (var p=hullCells[cell];p!=null;p=p.NextHull)
-                    if (p.Position.x>=low.x && p.Position.x<=high.x &&
-                        p.Position.y>=low.y && p.Position.y<=high.y && p.HullPresent(Ticks)) shotHulls.Add(p);
+                {
+                    if (p.Position.x<low.x || p.Position.x>high.x || p.Position.y<low.y || p.Position.y>high.y ||
+                        !p.HullPresent(Ticks)) continue;
+                    if (alongShot)
+                    {
+                        // Rockets curve vertically. Their ground track still follows the unflown segment.
+                        float radius=p.ShotReach+.01f;
+                        if ((p.Position-Battlefield.NearestOnLine(p.Position,a,b)).sqrMagnitude>radius*radius) continue;
+                    }
+                    shotHulls.Add(p);
+                }
             }
             return shotHulls;
         }
@@ -1760,7 +1768,7 @@ namespace Siltline
             int side=friendlyOnly ? shooter.Team.Side : 0;
             var delta=b-a;
             double slope=ShotSlope(delta);
-            foreach (var hull in ShotHulls(a,b,slope))
+            foreach (var hull in ShotHulls(a,b,alongShot:true))
                 if (hull!=target && hull!=shooter && (!friendlyOnly || hull.Team.Side==side) &&
                     path.CheckInterceptor(this,hull,from,aim,look)) return;
 
@@ -2424,7 +2432,7 @@ namespace Siltline
                 Person first=null;
                 float time=1;
                 Vector2 a=from.Ground(), b=to.Ground();
-                foreach (var hull in ShotHulls(a,b,ShotSlope(b-a)))
+                foreach (var hull in ShotHulls(a,b,alongShot:true))
                 {
                     if (!ShotPath.Crosses(Map,hull,from,to,out float t,rocket) || t>time) continue;
                     if (hull!=target && !new Look(p,Ticks,true).Sees(Map,hull,retainWitness:false)) continue;

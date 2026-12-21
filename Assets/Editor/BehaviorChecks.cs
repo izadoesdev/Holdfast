@@ -2317,6 +2317,11 @@ namespace Siltline.Editor
             var corner=edge.Position-Vector2.right*(axis.magnitude-.02f);
             var candidates=game.ShotHulls(at,corner);
             Check(candidates.Contains(edge) && !candidates.Contains(far),"missed a rotated chassis corner or included a remote tank");
+            var diagonal=at+new Vector2(30,30);
+            Check(game.ShotHulls(at,diagonal).Contains(edge) && !game.ShotHulls(at,diagonal,alongShot:true).Contains(edge) &&
+                game.ShotHulls(corner,at,alongShot:true).Contains(edge) &&
+                game.ShotHulls(edge.Position,edge.Position,alongShot:true).Contains(edge),
+                "shot corridor lost a rotated or vertical contact or clipped a blast");
             edge.Wound(false,game.Ticks);
             Check(game.ShotHulls(corner,at).Contains(edge),"fresh wreck vanished from the reverse query");
             var start=edge.Position.World(4);

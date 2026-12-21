@@ -1573,28 +1573,9 @@ namespace Siltline
             return ClearGroundSight(a,aHeight,aBase,b,bHeight,bBase,ref blocker);
         }
 
-        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref SightHint blocker)
-        {
-            // A moving pair rarely repeats the exact cache key. Check its previous
-            // wall against the new segment before evicting a stationary pair.
-            int cell=blocker.Cell-1;
-            if (blocker.Panel>0 && (uint)cell<(uint)ceilings.Length)
-            {
-                int z=cell/Width,x=cell-z*Width;
-                var cells=sight[Tile(x,z)];
-                if (cells!=null && cells[LocalCell(x,z)].Walls is {Length:1} walls &&
-                    walls[0].building is {} room && Size.Inside(a) && Size.Inside(b) &&
-                    BlockedByRoom(a,aBase+aHeight,b,bBase+bHeight,x,z,room,walls[0].top,ref blocker.Panel)) return false;
-            }
-            return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0);
-        }
-
-        bool BlockedByRoom(Vector2 a,float start,Vector2 b,float end,int x,int z,Structure room,float top,ref int panel)
-        {
-            if (ReverseSight(a,start,b,end)) { (a,b)=(b,a); (start,end)=(end,start); }
-            return !a.Equals(b) && ClipCell(a,(double)b.x-a.x,(double)b.y-a.y,x,z,out double enter,out _) &&
-                top>start+((double)end-start)*enter && ShotPath.Crosses(this,room,a.World(start),b.World(end),ref panel);
-        }
+        // Check the exact cache first. StillBlocked re-tests the last panel on a miss.
+        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref SightHint blocker) =>
+            CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0);
 
         static bool ClipCell(Vector2 a,double dx,double dz,int x,int z,out double enter,out double leave)
         {
