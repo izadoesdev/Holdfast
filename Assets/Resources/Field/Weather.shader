@@ -43,13 +43,13 @@ Shader "Siltline/Wind"
             Varying Vert(float3 position:POSITION,float4 uv:TEXCOORD0,half4 tint:COLOR)
             {
                 Varying o;
-                // Draw the front of the parcel's bounds, not the centre plane.
-                // A wall through its middle must leave the near half visible.
                 float3 view=TransformWorldToView(position);
                 o.eye=-view.z;
                 o.detail=uv.z>0 ? abs(uv.x-saturate(uv.x)) : 0;
                 if (uv.z>0) uv.x=saturate(uv.x);
-                view.z+=max(0,uv.z)*o.detail;
+                // Test the nearest extent at every LOD. The fragment clips
+                // to the actual chord, including soot and low-detail curls.
+                if (uv.z>0 && _VolumeSteps>0) view.z+=uv.z;
                 o.clip=mul(UNITY_MATRIX_P,float4(view,1));
                 if (uv.z<0) o.clip.z=UNITY_NEAR_CLIP_VALUE*o.clip.w;
                 o.uv=uv;
@@ -99,6 +99,14 @@ Shader "Siltline/Wind"
                 float chord=1-dot(q,q);
                 if (chord<=0 || i.tint.a==0) return 0;
                 float reach=sqrt(chord);
+                float end=reach;
+                if (_VolumeSteps>0)
+                {
+                    float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
+                    end=min(reach,(scene-i.eye)/i.uv.z);
+                    if (end<=-reach) return 0;
+                }
+                float contact=smoothstep(-reach,0,end);
                 bool impact=i.uv.w<0;
                 float3 phase=float3(.081,-.27,.12)*(impact ? -1-i.uv.w : i.uv.w);
                 float3 frequency=impact ? float3(.52,.44,.52) : float3(.46,.42,.46);
@@ -109,8 +117,7 @@ Shader "Siltline/Wind"
                 half4 shell=0;
                 UNITY_BRANCH if (i.detail<1)
                 {
-                    // One lit envelope for small or distant parcels. Low quality
-                    // never fetches scene depth, even when the puff fills the view.
+                    // A single lit envelope still has thickness against a wall.
                     float3 dome=mul((float3x3)UNITY_MATRIX_I_V,float3(q,reach));
                     half4 field=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,
                         Billow(dome)*frequency*.76+phase,0);
@@ -118,15 +125,12 @@ Shader "Siltline/Wind"
                     half beam=sun*sun*daylight;
                     half density=chord+(field.r-.5h)*(impact ? 1.64h : 1.14h);
                     if (!impact) density=max(density,2*chord-1);
-                    half opacity=smoothstep(.08h,.73h,density)*saturate(chord*5)*i.tint.a;
+                    half opacity=smoothstep(.08h,.73h,density)*smoothstep(0,.32,chord)*i.tint.a;
                     half3 scatter=ambient*(.64h-.34h*daylight)+sunlight*(beam*1.53h);
-                    shell=half4(i.tint.rgb*(scatter+i.flash*2),opacity);
+                    shell=half4(i.tint.rgb*(scatter+i.flash*2),opacity*(1-i.detail)*contact);
                     if (i.detail<=0) return shell;
                 }
-                float scene=LinearDepthToEyeDepth(SampleSceneDepth(GetNormalizedScreenSpaceUV(i.clip)));
-                float end=min(reach,(scene-i.eye)/i.uv.z);
-                if (end<=-reach) return 0;
-                float stepLength=(reach+end)/_VolumeSteps;
+                float stepLength=(reach+end)/max(1.0,_VolumeSteps);
                 float z=reach-(.5+.10*(InterleavedGradientNoise(i.clip.xy,0)-.5))*stepLength;
                 float3 p=mul((float3x3)UNITY_MATRIX_I_V,float3(q,z));
                 float3 advance=mul((float3x3)UNITY_MATRIX_I_V,float3(0,0,-1))*stepLength;
@@ -172,11 +176,12 @@ Shader "Siltline/Wind"
                     sun+=sunStep;
                 }
                 float alpha=1-through;
-                shell.a*=(1-i.detail)*smoothstep(-reach,0,end);
                 if (alpha<=0) return shell;
-                // Positive z is towards the eye. Sample at the light-weighted
-                // depth of the visible chord, never on the wall behind it.
-                float3 world=i.planeWS-GetViewForwardDir()*(i.uv.z*lightDepth/max(light,1e-7));
+                // Positive z is towards the eye. As the visible chord shrinks,
+                // keep its lighting on the near fold, even in deep shadow.
+                float litZ=lightDepth/max(light,1e-7);
+                litZ=lerp(reach,clamp(litZ,-end,reach),contact);
+                float3 world=i.planeWS-GetViewForwardDir()*(i.uv.z*litZ);
                 if (MainLightShadowsAvailable() && GetMainLightShadowParams().x>0)
                 {
                     float4 coord=TransformWorldToShadowCoord(world,true);
@@ -190,7 +195,7 @@ Shader "Siltline/Wind"
                 half3 rim=sunlight*relief*beam*(1-alpha)*(.044+.35*forward);
                 half3 flash=FlashLight(world,half3(0,0,0));
                 half3 lit=i.tint.rgb*(ambient*fill+sunlight*beam+flash*3)+rim;
-                float thick=alpha*i.detail;
+                float thick=alpha*i.detail*contact;
                 return half4(lerp(shell.rgb,lit,thick/max(shell.a+thick,.00001)),shell.a+thick);
             }
 
@@ -223,9 +228,9 @@ Shader "Siltline/Wind"
                 float phase=-4-i.uv.w;
                 float3 at=float3(.42*i.uv.x,.69*y-phase,.35*y+phase);
                 half3 curl=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,at,0).rgb-.5h;
-                half side=abs(2*i.uv.x-1);
-                half flame=.74h-.63h*y+curl.r*.61h-abs(2*i.uv.x-1+curl.b*(.68h+1.55h*y));
-                half edge=saturate((1-side)*9)*saturate((1-y)*6)*saturate(y*9);
+                half side=2*i.uv.x-1;
+                half flame=.76h-.73h*y+curl.r*.67h-abs(side+curl.b*(.45h+1.75h*y));
+                half edge=smoothstep(0,.22,1-abs(side))*smoothstep(0,.24,1-y)*smoothstep(0,.11,y);
                 half a=i.tint.a*edge*smoothstep(-.13h,.17h,flame);
                 if (a<=0) return 0;
                 half heat=saturate(i.tint.r-.36h*y+.66h*curl.r+.32h*curl.g-.28h*(1-saturate(2*flame)));
@@ -233,8 +238,8 @@ Shader "Siltline/Wind"
             }
 
             // Phase -6..-7 is a blast lobe's age. Carry a coarse fold up
-            // through a finer skin. The cool outside edge stays opaque as
-            // the last incandescent pockets break apart inside it.
+            // through a finer skin. Break up the edges as hot gas mixes
+            // with the smoke behind it, without a dark rim per pocket.
             half4 Fireball(Varying i)
             {
                 float2 q=2*i.uv.xy-1;
@@ -248,14 +253,14 @@ Shader "Siltline/Wind"
                 float3 skin=at*2.83+fold.gba*.26;
                 skin.y+=.28*age;
                 half4 fleck=SAMPLE_TEXTURE3D_LOD(_Turbulence,sampler_Turbulence,skin,0)-.5h;
-                half depth=.76h-r2+.91h*fold.r+.46h*fleck.r-.09h*age;
-                half a=i.tint.a*smoothstep(-.09h,.21h,depth)*saturate((1-r2)*9);
+                half depth=.73h-r2+1.04h*fold.r+.42h*fleck.r-.18h*age;
+                half a=i.tint.a*smoothstep(-.08h,.36h,depth)*smoothstep(0,.34,1-r2);
                 if (a<=0) return 0;
                 // Cooler folds separate the pockets of burning gas. Let the
                 // lit underside of each fold show through the thinning skin.
                 half ridge=dot(fleck.gba,half3(.6h,-1.15h,.35h));
-                half hot=saturate(i.tint.r*(.92h+.94h*fold.r+.73h*fleck.r+ridge)-.21h*r2-.13h*age);
-                hot*=smoothstep(-.04h,.45h,depth);
+                half hot=saturate(i.tint.r*(.84h+.82h*fold.r+.58h*fleck.r+ridge)-.16h*r2-.16h*age);
+                hot*=smoothstep(-.12h,.32h,depth);
                 half sun=saturate(.5h+.5h*dot(dome+fold.gba*3,_MainLightPosition.xyz));
                 half soot=.28h+sun*sun*saturate(_MainLightColor.r*.43h)*1.78h;
                 return half4(Blackbody(hot)*lerp(soot,1,saturate(hot*3)),a*ContactFade(i,i.tint.b));

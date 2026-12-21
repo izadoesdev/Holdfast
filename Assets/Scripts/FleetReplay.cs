@@ -40,7 +40,8 @@ namespace Siltline
             team.DirectFire(game.Ticks,hold:true);
             var enemy=game.StageCheck(-1,Role.Line,open+lane*36);
             enemy.DirectFire(game.Ticks,hold:true);
-            var name=team.Stats.SkinFor(faction);
+            // China shares the U.S. vehicle rig. Keep both live-fire recordings.
+            var name=(faction==Faction.China ? "China" : "")+team.Stats.SkinFor(faction);
             int prior=game.Ticks,frames=0,rounds=0,tracers=0,moving=0;
             void Frame()
             {

@@ -43,6 +43,7 @@ namespace Siltline
                     const float life=4;
                     float wallHeight=b.WallHeight;
                     int count=Particles+2;
+                    float rimDetail=Mathf.InverseLerp(.08f,.05f,pixel);
                     float clock=age*count/life;
                     int newest=Mathf.FloorToInt(clock);
                     for (int j=0;j<count;j++)
@@ -55,20 +56,20 @@ namespace Siltline
                         if (!seen && y<5) continue;
                         float curl=Mathf.Sin(6*n+t*8);
                         var drift=Vector3.Lerp(draft,wind,mouth.y+y-b.Foundation-wallHeight);
-                        var at=mouth+Vector3.up*y+outward*Mathf.Min(.62f,y*.48f)+
+                        var at=mouth+Vector3.up*y+outward*Mathf.Min(.76f,y*.55f)+
                             drift*(t*t*life)+across*(curl*t*(1.1f+.71f*t));
                         float radius=.54f+t*(2.4f+1.05f*n);
                         float alpha=fuel*(1-t*t)*Mathf.SmoothStep(0,1,(y-.8f)/2.12f)*
                             Mathf.SmoothStep(0,1,(age-life*t+.2f)/.72f);
                         if (alpha<=0) continue;
-                        float glow=heat*Mathf.Max(0,1-2.71f*t);
-                        var low=new Color(.032f+.91f*glow,.026f+.16f*glow,.023f+.014f*glow,alpha);
+                        float glow=heat*Mathf.Max(0,1-3.1f*t);
+                        var low=new Color(.032f+.62f*glow,.026f+.13f*glow,.023f+.014f*glow,alpha);
                         var high=new Color(.094f+.14f*t,.086f+.14f*t,.081f+.14f*t,alpha*.84f);
                         Volume(at,radius,low,high,id+post,life*t,impact:true);
-                        if (Particles<8 || (id&1)!=0 || pixel>.07f) continue;
+                        if (Particles<8 || (id&1)!=0 || rimDetail<=0) continue;
                         // Roll a smaller fold off the lit edge of the column.
                         var rim=at+(across*curl+Vector3.up*.42f+outward*.25f)*(.91f*radius);
-                        high.a*=.72f;
+                        high.a*=.57f*rimDetail;
                         Volume(rim,radius*(.42f+.21f*n),high,high,id+post+7,life*t,impact:true);
                     }
                 }
@@ -94,11 +95,11 @@ namespace Siltline
                 float clock=age*(.86f+.52f*n)+seed+j*.37f;
                 float fold=Mathf.Sin(phase*(.45f+.21f*n)+j*2.4f);
                 float lane=j==0 ? 0 : (j%2==0 ? 1 : -1)*(.22f+.4f*n);
-                var foot=mouth+across*(width*lane)-outward*.1f+Vector3.up*(.44f*n-.4f);
+                var foot=mouth+across*(width*lane)-outward*.1f-Vector3.up*(.31f+.09f*n);
                 float height=(j==0 ? 3.1f : 1.55f+1.23f*n)+.42f*fold;
                 var rise=Vector3.up*height+across*(.37f*fold+.23f*lane)+draft*(.19f*height);
                 var tip=foot+reach*(rise+outward*(j==0 ? .73f : .25f+.45f*n));
-                float size=width*(j==0 ? .98f : .46f+.31f*n);
+                float size=width*Mathf.Min(1-Mathf.Abs(lane),j==0 ? .98f : .46f+.31f*n);
                 // Keep the core against the sash. Turn the edges across the
                 // rising flow so the whole fire never goes edge-on at once.
                 var edge=j==0 ? across*size : SprayEdge(tip-foot,smokeForward,size);

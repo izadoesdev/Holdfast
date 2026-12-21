@@ -343,12 +343,11 @@ namespace Siltline
 
         void Excavate(Vector3 floor,Vector2 along,int tick,int metre)
         {
-            if (along==Vector2.zero || InRiver(floor)) return;
+            if (along==Vector2.zero) return;
             var outward=Vector2.Perpendicular(along)*((metre&1)==0 ? 1 : -1);
             var bank=floor.Ground()+outward*(Blueprint.Of(Works.Trench).Radius*.88f);
             if (!map.Size.Inside(bank)) return;
             var rim=GroundPoint(map,bank);
-            if (InRiver(rim)) return;
             uint previous=SiteSeed(floor,tick);
             var start=floor+Vector3.up*.86f;
             var dust=SurfaceDust(bank,tick,Soil(.57f));
@@ -369,7 +368,7 @@ namespace Siltline
 
         internal void CraftDust(Vector3 at,Color tint,float tick,float strength)
         {
-            if (Particles<=0 || strength<=0 || !map.Size.Inside(at.Ground()) || InRiver(at)) return;
+            if (Particles<=0 || strength<=0 || !map.Size.Inside(at.Ground())) return;
             tint.a=.36f*strength;
             tint=SurfaceDust(at.Ground(),tick,tint);
             if (tint.a<=HalfAlphaStep) return;
@@ -390,12 +389,13 @@ namespace Siltline
                 var spot=at.Ground()+dir*(radius*(.68f+.19f*Noise()));
                 if (!map.Size.Inside(spot)) continue;
                 var foot=GroundPoint(map,spot);
-                if (InRiver(foot)) continue;
                 tint.a=complete ? .43f : .29f;
                 var dust=SurfaceDust(spot,tick,tint);
                 if (dust.a<=HalfAlphaStep) continue;
-                float size=Mathf.Clamp(radius*.13f,.14f,.54f);
-                ref var puff=ref Add(Kind.Dust,foot,dir.World(.32f)*(1.1f+Noise()),tick,
+                // Let the settling front reach individual feet at different times.
+                float grain=Variation(turn,i);
+                float size=Mathf.Clamp(radius*(.1f+.05f*grain),.14f,.54f);
+                ref var puff=ref Add(Kind.Dust,foot,dir.World(.32f)*(1.1f+Noise()),tick+2*grain,
                     complete ? .9f : .54f,size,dust);
                 puff.Grow=size*1.65f;
                 puff.Drag=3;
@@ -416,8 +416,8 @@ namespace Siltline
         {
             if (Particles<=0) return;
             if (surface==FoleyTone.Grit)
-                Cloud(at+Vector3.up*.035f,-course*.31f+Vector3.up*.26f,tick,.47f,.051f,.37f,2,
-                    new Color(.67f,.57f,.42f,force*.68f));
+                Cloud(at+Vector3.up*.035f,-course*.31f+Vector3.up*.21f,tick,.4f,.051f,.33f,2,
+                    new Color(.67f,.57f,.42f,force*.54f));
             else if (surface==FoleyTone.Bank || force>.19f)
                 Clod(at+Vector3.up*.024f,-course*.53f+Vector3.up*(.43f+force)+Scatter()*.18f,tick,at.y,.014f,
                     new Color(.28f,.21f,.125f,.62f),.18f);

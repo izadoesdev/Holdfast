@@ -43,7 +43,7 @@ namespace Siltline
                 bool first=v.PreviousAge<0 && v.Age<.25f;
                 bool second=material==Scrap.Plate && v.PreviousAge<delay &&
                     (tick-v.Rig.WreckTick)*Skirmish.Step>=delay;
-                if ((first || second) && !InRiver(v.Point))
+                if (first || second)
                     view.Startle(v.Rig.Breach.position,first ? scale : scale*.65f,first ? v.Age : v.Age-delay);
             }
         }

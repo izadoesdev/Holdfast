@@ -29,6 +29,7 @@ namespace Siltline
         void DrawSmokeThrows(Camera camera,Skirmish game,float tick,Vector3 right,Vector3 up,float pixel,FieldView field)
         {
             float size=Mathf.Clamp(pixel*32,1,6);
+            float marker=Mathf.InverseLerp(.018f,.06f,pixel);
             foreach (var (_,round) in game.SmokeThrows)
             {
                 bool tracked=field.RevealEnemies || !field.AirFeed && round.Side==game.Viewer;
@@ -42,19 +43,24 @@ namespace Siltline
                 var band=new Color(.91f,.96f,1);
                 if (tracked && tick>round.Release && tick<round.Tick+Grenade.Flight)
                 {
-                    var tail=SmokePoint(round,tick-Mathf.Min(2,.55f*size),hand);
-                    Streak(tail,point,smokeForward,.024f*size,Color.clear,band);
+                    var tail=SmokePoint(round,tick-Mathf.Min(1.45f,.42f*size),hand);
+                    var glint=band;
+                    glint.a=.56f;
+                    Streak(tail,point,smokeForward,.017f*size,Color.clear,glint);
                 }
                 Quad(point-u-v,point+u-v,point+u+v,point-u+v,new Color(.04f,.05f,.04f),new Color(.24f,.28f,.22f));
-                v*=.42f;
-                Quad(point-u-v,point+u-v,point+u+v,point-u+v,band,band);
+                v*=Mathf.Lerp(.21f,.42f,marker);
+                var shade=Color.Lerp(new Color(.35f,.39f,.39f),band,marker);
+                Quad(point-u-v,point+u-v,point+u+v,point-u+v,shade,band);
 
                 // The first jet bends into the wind as the canister settles.
                 float age=(tick-round.Tick-Grenade.Flight)*Skirmish.Step;
                 if (age<=0) continue;
-                var rise=(Vector3.up+Wind*.35f)*age;
-                Vapour(point,right*.04f,point+rise,right*(.04f+age*.45f),
-                    new Color(.7f,.71f,.68f,.8f),new Color(.76f,.76f,.74f,0));
+                float jet=1-Mathf.SmoothStep(0,1,age/(Skirmish.Step*(Grenade.Fuse-Grenade.Flight)));
+                var rise=(Vector3.up+Wind*(.7f*age))*age;
+                Vapour(point,right*.04f,point+rise,right*(.04f+age*.37f),
+                    new Color(.7f,.71f,.68f,.8f*jet),new Color(.76f,.76f,.74f,0),
+                    phase:-FlashDepth(right*.04f,rise,minRadius)*.35f);
             }
         }
     }

@@ -332,15 +332,14 @@ namespace Siltline
                     {
                         // Let the sensor bloom expand with the hot core before the rising dust masks it.
                         float flash=ImpactHeat(age);
-                        float size=ShellSize(shell)*Mathf.SmoothStep(1.55f,2.6f,age/.12f);
+                        float size=ShellSize(shell)*Mathf.SmoothStep(1.14f,1.96f,age/.12f);
                         var hot=center+Vector3.up*(size*.32f);
-                        FlashPuff(hot,right*size,up*size,new Color(8,5,2,.95f*flash));
-                        FlashPuff(hot,right*(size*2.1f),up*(size*.19f),new Color(6,5,4,.45f*flash));
+                        FlashPuff(hot,right*size,up*size,new Color(6,4,2,.76f*flash));
                     }
                     if (!view.Thermal) continue;
                     float heat=1-age*.25f;
                     Puff(center,right*2.1f,up*1.7f,new Color(4,3,2,.76f*heat*heat));
-                    if (!own || InRiver(center)) continue;
+                    if (!own) continue;
                     // Warm eddies rise with the dust. Sample the recorded
                     // event, so pausing or switching looks never replays it.
                     for (int k=0;k<Mathf.Min(Particles,7);k++)
@@ -363,19 +362,18 @@ namespace Siltline
             var rise=Vector3.ProjectOnPlane(Vector3.up,forward).normalized;
             var sweep=rise*32-Vector3.Cross(rise,forward)*24-forward*18;
             var head=point+sweep*(left*(1.4f-.4f*left));
-            float width=Mathf.Max(pixel*1.35f,.052f);
-            var tail=head+sweep*.38f;
+            float width=Mathf.Max(pixel*1.12f,.048f);
+            var tail=head+sweep*.27f;
             for (int k=0;k<Mathf.Min(Particles,9);k++)
             {
                 float u=(k+1)*.047f;
-                float widthAtTail=width*2+u*.91f;
+                float widthAtTail=width*1.65f+u*.81f;
                 var curl=head+sweep*u+Wind*(u*u)+right*(.12f*Mathf.Sin(k*4+left*13)*u);
                 Puff(curl,puffRight[k]*widthAtTail,puffUp[k]*widthAtTail,
-                    new Color(.83f,.8f,.75f,.46f*(1-u*2)));
+                    new Color(.83f,.8f,.75f,.33f*(1-u*2)));
             }
-            Streak(tail,head,forward,width*3,Color.clear,new Color(5,2,.7f,.27f));
-            Streak(tail,head,forward,width,Color.clear,new Color(10,8,6,1));
-            Puff(head,right*width*4,up*width*4,new Color(7,5,3,.9f));
+            Round(tail,head,-sweep,forward,width,new Color(5,3,.95f));
+            FlashPuff(head,right*width*3,up*width*3,new Color(6,4,2,.82f));
         }
     }
 
