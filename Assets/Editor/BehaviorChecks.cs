@@ -43,6 +43,7 @@ namespace Siltline.Editor
             TrenchParapets(flat,start);
             ObstructedFire(flat,start);
             FlightTiming(flat,start);
+            Ricochets(flat,start);
             ShellImpacts(flat,start);
             ShellSurfaces(flat);
             ShellCover(flat,start);
@@ -1441,7 +1442,7 @@ namespace Siltline.Editor
             Sight(P(0,-8),P(0,-2.5f),false);
             ShotPath Front(float y) => SameShot(map,P(1,-4,y),P(1,-2.75f,y));
             var timber=Front(3.175f);
-            Check(timber.Wall==house && (timber.Point-P(1,-2.93f,3.175f)).magnitude<.001f &&
+            Check(timber.Wall==house && timber.Material==CoverMaterial.Timber && (timber.Point-P(1,-2.93f,3.175f)).magnitude<.001f &&
                 Vector3.Dot(timber.Normal,(P(1,-4,3.175f)-timber.Point).normalized)>.999f &&
                 (Front(3.07f).Point-P(1,-2.85f,3.07f)).magnitude<.001f &&
                 (Front(3.26f).Point-P(1,-2.85f,3.26f)).magnitude<.001f,
@@ -1484,13 +1485,17 @@ namespace Siltline.Editor
                 return clear;
             }
             float standing=Skirmish.BodyHeight(null,street,true,Stance.Stand);
+            CoverMaterial Surface(float y) => ShotPath.First(map,street.World(y),P(1.947f,-2.25f,y)).Material;
+            Check(Surface(.99f)==CoverMaterial.Stone,"sill lost masonry contact");
             Check(Through(standing) &&
                 !Through(Skirmish.BodyHeight(map,street,true,Stance.Crouch)) &&
                 Through(Skirmish.BodyHeight(map,street,false,Stance.Crouch)),"reported heights missed the bare sill");
             house.Fortification=1;
-            Check(!Through(standing) && Through(1.8f),"sandbags missed the sill or sealed the window");
+            Check(!Through(standing) && Through(1.8f) && Surface(standing)==CoverMaterial.None,
+                "sandbags missed the sill, sealed the window or reflected like masonry");
             house.Fortification=Structure.Fortified;
-            Check(!Through(1.8f) && Through(1.64f),"window boards missed the firing slit");
+            Check(!Through(1.8f) && Through(1.64f) && Surface(1.8f)==CoverMaterial.None,
+                "window boards missed the firing slit or reflected like masonry");
             house.Fortification=0;
             Check(Through(standing),"removed boards still screened the window");
             Check(!Stops(P(1.6f,-10,4.7f),P(1.6f,-2.5f,4.7f)) && Stops(P(0,-10,4.7f),P(0,-2.5f,4.7f)) &&
@@ -1642,7 +1647,7 @@ namespace Siltline.Editor
                     Check(!ShotPath.Crosses(map,room,above,below) && !ShotPath.Crosses(map,room,below,above) &&
                         ShotPath.Crosses(map,room,P(.26f,1),P(.26f,-.55f)),"stairwell sealed or mirrored on "+model);
                     var stairs=ShotPath.Toss(map,above,P(-.26f,-2),Vector3.up*14,new(){room});
-                    Check(stairs.Wall==room && stairs.Normal==Vector3.up && stairs.Point.y<below.y,
+                    Check(stairs.Wall==room && stairs.Material==CoverMaterial.Stone && stairs.Normal==Vector3.up && stairs.Point.y<below.y,
                         "throw stopped on an empty hatch or passed the stairs on "+model);
                 }
             }
@@ -1760,7 +1765,7 @@ namespace Siltline.Editor
             var high=P(-2.78f,4,3.04f);
             var inside=P(-2.78f,1,3.04f);
             var seat=SameShot(map,high,inside);
-            Check(seat.Wall==ruin && Mathf.Abs(ruin.ToLocal(seat.Point.Ground()).y-2.6305f)<.001f &&
+            Check(seat.Wall==ruin && seat.Material==CoverMaterial.Stone && Mathf.Abs(ruin.ToLocal(seat.Point.Ground()).y-2.6305f)<.001f &&
                 !map.ClearSight(inside.Ground(),inside.y,high.Ground(),high.y),"lost the top brick of a rotated ruin");
             var a=P(-4,-3.65f,.22f);
             var b=P(-2,-3.65f,.22f);
@@ -1771,7 +1776,7 @@ namespace Siltline.Editor
             Check(SameShot(map,open,rear).Passed && map.ClearSight(rear.Ground(),rear.y,open.Ground(),open.y),
                 "ruin filled the missing side");
             var timber=ShotPath.Toss(map,P(-.08f,.38f,5),P(-.08f,.38f,1),Vector3.up*14);
-            Check(timber.Wall==ruin && timber.Point.y is >1.62f and <1.9f && timber.Normal.y>0,
+            Check(timber.Wall==ruin && timber.Material==CoverMaterial.Timber && timber.Point.y is >1.62f and <1.9f && timber.Normal.y>0,
                 "descending arc missed the middle of the leaning rafter");
             ruin.Integrity=0;
             Check(SameShot(map,high,inside).Passed && SameShot(map,P(0,-4,1),P(0,0,1)).Wall==ruin,
@@ -2472,6 +2477,70 @@ namespace Siltline.Editor
                     new FieldEffects.FrameEvents(game.Ticks-1,game.Ticks-1,game.Ticks,game.Ticks).Impact(incoming),
                     role+" dropped the defending player's impact");
             }
+        }
+
+        static void Ricochets(Vale flat,Vector2 at)
+        {
+            var game=new Skirmish(flat);
+            game.StageEncounter(0);
+            var tank=game.StageCheck(1,Role.Tank,at).Leader;
+            tank.NextRound=int.MaxValue;
+            foreach (var weapon in new[]{Weapon.MountedGun,Weapon.Cannon,Weapon.Launcher,Weapon.Autocannon})
+            {
+                int index=game.Shots.Count;
+                game.StageGraze(tank,weapon,1);
+                do game.Tick(); while (game.Ticks<game.Shots[index].LandingTick);
+                var hit=game.Shots[index];
+                bool burst=weapon==Weapon.Autocannon;
+                Check(hit.Strike==Strike.Armor && hit.Deflected!=burst && hit.Hit==burst &&
+                    tank.PendingArmorDamage==0 && tank.Injuries==(burst ? 1 : 0),
+                    $"{weapon} graze, {hit.Strike} normal {hit.ImpactNormal:F2} leg {hit.Deflection:F2}, injuries {tank.Injuries}");
+                if (burst) continue;
+                Check(Vector3.Dot(hit.Deflection,hit.ImpactNormal)>0 && Vector3.Dot(hit.Deflection,hit.ImpactTangent)>0 &&
+                    new Shot(hit).Deflection==default,"reflected through the plate, backwards or exposed an unseen trajectory");
+            }
+
+            var point=(at+Vector2.right*10).World(.57f);
+            Shot Skip(Weapon weapon,CoverMaterial material,float angle=.04f)
+            {
+                var from=point-new Vector3(angle,0,1)*12;
+                var path=new ShotPath { Normal=Vector3.left,Material=material };
+                return game.Impact(new Shot(from,point,1,game.Ticks,false,true,weapon,Strike.Ground,path:path),tank,null,false);
+            }
+            foreach (var weapon in new[]{Weapon.Rifle,Weapon.Marksman,Weapon.Machinegun,Weapon.MountedGun})
+            {
+                var steel=Skip(weapon,CoverMaterial.Metal);
+                var stone=Skip(weapon,CoverMaterial.Stone);
+                Check(steel.Deflection.z>stone.Deflection.z && stone.Deflection.z>0 &&
+                    !Skip(weapon,CoverMaterial.Metal,1).Deflected && !Skip(weapon,CoverMaterial.Timber).Deflected &&
+                    !Skip(weapon,CoverMaterial.Fabric).Deflected && !Skip(weapon,CoverMaterial.None).Deflected,
+                    weapon+" failed to distinguish a hard graze from a square hit or soft cover");
+            }
+            var bags=point.Ground()+Vector2.up*2;
+            game.Map.Fence(Works.Sandbags,bags-Vector2.right*2,bags+Vector2.right*2);
+            var stopped=Skip(Weapon.Rifle,CoverMaterial.Metal);
+            Check(stopped.DeflectionStopped && Mathf.Abs(stopped.Deflection.z-2+Battlefield.BagHalfWidth)<.01f,
+                "the spent round passed through the next cover");
+
+            // A friendly soldier crosses the outgoing path. A second soldier
+            // immediately behind must be safe, even from a solid tank round.
+            var cross=new Skirmish(flat);
+            var target=cross.StageCheck(1,Role.Tank,at).Leader;
+            cross.StageGraze(target,Weapon.Cannon,1);
+            var shot=cross.Shots[0];
+            var contact=ShotPath.Remaining(cross.Map,shot.Muzzle,shot.Impact,false,0,0,cross);
+            var line=cross.StageCheck(-1,Role.Line,at+Vector2.up*12);
+            for (int i=0;i<2;i++)
+            {
+                var p=line.People[i];
+                p.Facing=Vector2.up;
+                p.Position=contact.Point.Ground()+Vector2.right*(2+i)+Vector2.up*.12f;
+                p.Stance=Stance.Stand;
+            }
+            var skip=cross.Impact(new Shot(shot.Muzzle,contact.Point,-1,1,true,true,Weapon.Cannon,
+                Strike.Armor,path:contact),target,null,false);
+            Check(skip.DeflectionStopped && line.People[0].Injuries==1 && line.People[1].Injuries==0 &&
+                target.Injuries==0,$"friendly crossing did not stop the deflection at the first body {contact.Point:F2} {skip.Deflection:F2}");
         }
 
         static void LauncherImpacts(Vale flat,Vector2 at)

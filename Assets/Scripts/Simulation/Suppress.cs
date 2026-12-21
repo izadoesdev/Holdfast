@@ -114,7 +114,7 @@ namespace Siltline
             var weapon=p.Gunner || p.MemberRole==Role.Guard ? Weapon.Machinegun : Weapon.Rifle;
             bool hit=path.Contact!=null && !path.Hull;
             var shot=PublishShot(p,muzzle,end,path,weapon,path.Hull ? Strike.Armor : hit ? Strike.Person : Strike.Ground,hit,path.Contact);
-            Impact(shot,hit ? path.Contact : null,path.ImpactWall(shot.Strike,path.Contact),false,mode);
+            Impact(shot,path.Contact,path.ImpactWall(shot.Strike,path.Contact),false,mode,shots.Count-1);
             return true;
         }
 

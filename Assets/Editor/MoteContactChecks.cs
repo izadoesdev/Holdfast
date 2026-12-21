@@ -626,9 +626,10 @@ namespace Siltline.Editor
             var map=new Battlefield(layout);
             var graze=new Vector3(31,2.5f,144);
             var acrossBank=Vector3.right*60;
-            float blocked=FieldEffects.RicochetFlight(map,graze,acrossBank,.15f);
+            float Across(Vector3 start) => .15f*ShotPath.Remaining(map,start,start+acrossBank*.15f,false,0,0).Time;
+            float blocked=Across(graze);
             Check(Mathf.Abs((graze+acrossBank*blocked).x-37)<.01f &&
-                FieldEffects.RicochetFlight(map,graze+Vector3.up*2,acrossBank,.15f)==.15f,
+                Across(graze+Vector3.up*2)==.15f,
                 "a ricochet passed through the rising bank or stopped over open ground");
             ContactShade(map);
             VehicleContact();
@@ -782,7 +783,7 @@ namespace Siltline.Editor
                 "an empty wall segment became scenery");
             var face=(at-Vector2.right*Battlefield.BagHalfWidth).World(map.Natural(at)+.12f);
             var dust=new FieldEffects.Wave(face,500,1);
-            float Skim() => FieldEffects.RicochetFlight(map,face-Vector3.right,Vector3.right*50,.04f);
+            float Skim() => .04f*ShotPath.Remaining(map,face-Vector3.right,face+Vector3.right,false,0,0).Time;
             Check(Skim()==.04f,"an empty wall shortened a reflected streak");
             Check(dust.DustReaches(map,face+Vector3.right),"empty sandbags stopped the ground wave");
             float floor=map.ImpactFloor(at);

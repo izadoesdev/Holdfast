@@ -201,6 +201,7 @@ namespace Siltline
                         Bank(cut,from,to);
                     }
                 }
+            if (Wall==null) Material=default; // A nearer sandbag replaces the wall behind it.
             map.TraceScenery(ref this,from,to,a,d,inverse);
             // Sandbags and soil both report a ground strike. Record the face
             // before a nearer terrain intersection can replace it.
@@ -599,14 +600,24 @@ namespace Siltline
             if (shell==null || b.Collapsed)
             {
                 TraceEmplacement(b,from,to,ground);
+                if (!anyHit && Wall==b && (b.Collapsed || b.Model!="Ruin"))
+                    Material=b.Collapsed || b.Model=="Bunker" ? CoverMaterial.Stone : default;
                 return;
             }
             bool straight=Bend.Equals(Vector3.zero);
-            if (Blocks(map,b,b.WallBlocks,straight) ||
-                Blocks(map,b,shell.floors,straight) || Blocks(map,b,shell.rooms,straight) ||
+            if (Blocks(map,b,b.WallBlocks,straight)) return;
+            if (!anyHit && Wall==b)
+            {
+                // The projecting floor timber shares the wall's survey.
+                var p=start+delta*(Time*(Bend.x!=0 || Bend.z!=0 ? 1-Acceleration*(1-Time) : 1));
+                Material=Mathf.Abs(p.x)>b.Half.x+.001f || Mathf.Abs(p.z)>b.Half.y+.001f ?
+                    CoverMaterial.Timber : CoverMaterial.Stone;
+            }
+            float masonry=Time;
+            if (Blocks(map,b,shell.floors,straight) || Blocks(map,b,shell.rooms,straight) ||
                 b.Fortification>0 && Blocks(map,b,shell.bags,straight) ||
                 b.Fortification>=Structure.Fortified && Blocks(map,b,shell.boards,straight)) return;
-            DoorAndRoof(b);
+            DoorAndRoof(b,masonry);
         }
 
         void TraceEmplacement(Structure b,Vector3 from,Vector3 to,float ground)
@@ -662,7 +673,7 @@ namespace Siltline
             Box(b,-h.x,-1,-h.y,h.x,b.WallHeight,h.y);
         }
 
-        void DoorAndRoof(Structure b)
+        void DoorAndRoof(Structure b,float masonry)
         {
             var h=b.Half;
             if (b.DoorRemains)
@@ -685,8 +696,11 @@ namespace Siltline
                     }
                 }
             }
+            // Bags, shutters and doors that precede the wall absorb the strike.
+            if (Time<masonry) Material=default;
             // Apartment upper volumes are in the masonry survey above the playable floors.
             if (!b.RoofRemains || b.Tower) return;
+            float beforeRoof=Time;
             float eaves=b.Plan?.top ?? (b.TwoStorey ? 5.75f : b.Model=="Barn" ? 3.4285f : 3.83f);
             if (!b.HasTerrace)
             {
@@ -744,6 +758,7 @@ namespace Siltline
                     case "GoodsHall": Barrel(b,eaves); break;
                     default: Box(b,-h.x,eaves,-h.y,h.x,b.Floor+b.Overhead,h.y); break;
                 }
+                if (Time<beforeRoof) Material=default;
                 return;
             }
 
@@ -776,6 +791,7 @@ namespace Siltline
                 if (Box(b,-h.x,roof,side<0 ? -h.y : h.y-.21f,h.x-loss,roof+.86f,side<0 ? -h.y+.21f : h.y) ||
                     Box(b,side<0 ? h.x-.21f : -h.x,roof,-h.y+loss,side<0 ? h.x : -h.x+.21f,roof+.86f,h.y)) return;
             }
+            if (Time<beforeRoof) Material=CoverMaterial.Stone;
         }
 
         void Gable(Structure b,bool acrossX,float eaves,float ridge,float run,float lip,float span,float torn)
@@ -906,6 +922,7 @@ namespace Siltline
                 if (Box(b,-3.0615f,y-.0975f,2.3595f-k*1.56f,-2.7385f,y+.0975f,2.5205f-k*1.56f)) return;
             }
             if (Box(b,-3.0315f,2.9f,2.2215f,-2.5285f,3.128f,2.6305f)) return;
+            float brick=Time;
             var r=Fixtures.Timber;
             var span=r[4];
             if (Panel(b,r[0],r[1],r[2],r[3])) return;
@@ -916,6 +933,7 @@ namespace Siltline
                 var c=r[(i+1)%4];
                 if (Panel(b,a,c,c+span,a+span)) return;
             }
+            if (!anyHit && Wall==b) Material=Time<brick ? CoverMaterial.Timber : CoverMaterial.Stone;
         }
 
         internal const float PanelMargin=.0001f; // 0.1 mm for world-to-local rounding at distant roofs.

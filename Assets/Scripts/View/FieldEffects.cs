@@ -1633,7 +1633,8 @@ namespace Siltline
                     game.Ticks>shot.Tick && view.ShowsLaunch(shot);
                 if (!fire && !land && !wake) continue;
                 // The air feed can hide a launch that was visible to a ground observer.
-                if (shot.Weapon==Weapon.MountedGun && shot.Seen && !view.ShowsLaunch(shot)) shot=new Shot(shot);
+                if ((shot.Weapon==Weapon.MountedGun || shot.Deflected) && shot.Seen && !view.ShowsLaunch(shot))
+                    shot=new Shot(shot);
                 var rig=view.ShotRig(shot);
                 var from=view.LaunchPoint(shot,rig,out _,sampleTip:false);
                 FieldView.VehicleRig hull=null;
@@ -1812,12 +1813,6 @@ namespace Siltline
             ref var m=ref Add(Kind.Spark,at,velocity,born,life,0,tint);
             m.Fall=fall; m.Trail=trail;
             if (m.Life<=0) return;
-            if (fall==0)
-            {
-                // A reflected streak stops at the next solid. Its tail can still catch up.
-                m.Land=RicochetFlight(map,at,velocity,life);
-                return;
-            }
             Land(ref m,floor,.008f,life);
         }
 
@@ -1950,18 +1945,47 @@ namespace Siltline
             }
         }
 
-        internal static float RicochetFlight(Battlefield field,Vector3 at,Vector3 velocity,float life) =>
-            life*ShotPath.First(field,at,at+velocity*life).Time;
+        static float SpentFlight(in Shot shot) => Mathf.Max(.055f,shot.Deflection.magnitude/
+            (shot.Weapon==Weapon.Launcher ? 14 : shot.Weapon==Weapon.Cannon ? 96 : 76));
 
-        // The glint and its after-ring share the witnessed angle of incidence.
-        internal static bool Glances(in Shot shot) => shot.ImpactNormal!=default &&
-            Mathf.Abs(Vector3.Dot(shot.ImpactTangent.normalized,shot.ImpactNormal))<.5f;
+        internal static bool ShowsDeflection(in Shot shot,FieldView view) => shot.Deflection!=default &&
+            (view==null ? shot.Seen : view.ShowsLaunch(shot) &&
+                (!view.AirFeed || !shot.DeflectionStopped || view.ShowsBlast(shot.Impact+shot.Deflection)));
 
-        // A glancing round goes on as a short bright streak.
-        void Ricochet(Vector3 at,Vector3 along,Vector3 normal,float born,int side)
+        // The spent round is part of the tracer, even at low particle detail.
+        // Never draw past the second contact, even if the obstacle has moved.
+        void Ricochet(in Shot shot,float age,Vector3 toward,float stroke)
         {
-            var off=Outward(Vector3.Reflect(along,normal)+Scatter()*.45f+Vector3.up*.25f,normal).normalized;
-            Ember(at+normal*.01f,off*(45+Noise()*25),born,.12f+Noise()*.06f,0,0,.05f,Tracer(side));
+            var leg=shot.Deflection;
+            float time=SpentFlight(shot);
+            if (age>=time) return;
+            var along=leg.normalized;
+            var head=shot.Impact+leg*(age/time);
+            if (shot.Weapon==Weapon.Launcher)
+            {
+                var spin=Quaternion.AngleAxis(age*1150,shot.ImpactNormal)*along;
+                var half=spin*Mathf.Min(.31f,Mathf.Min(age*5,(time-age)*6));
+                Streak(head-half,head+half,toward,Mathf.Max(.059f,stroke),new Color(.07f,.06f,.05f),new Color(.43f,.36f,.23f));
+                return;
+            }
+            bool slug=shot.Weapon==Weapon.Cannon;
+            var tail=shot.Impact+leg*Mathf.Max(0,(age-(slug ? .05f : .029f))/time);
+            var hot=Color.Lerp(slug ? Fragment : Tracer(shot.Side),new Color(.8f,.24f,.04f),age/time);
+            Round(tail,head,along,toward,stroke*(slug ? 2.3f : 1.2f),hot);
+        }
+
+        void SkipDust(in Shot shot,float born)
+        {
+            var leg=shot.Deflection;
+            bool rocket=shot.Weapon==Weapon.Launcher, slug=shot.Weapon==Weapon.Cannon;
+            float time=SpentFlight(shot);
+            if (rocket || slug)
+                for (int i=1;i<=4;i++)
+                    Cloud(shot.Impact+leg*(i*.2f),Vector3.up*.37f+Spread()*.23f,born+time*i*.2f/Skirmish.Step,
+                        .42f,.07f,.34f,2,Soil(.22f));
+            if (shot.DeflectionStopped)
+                Cloud(shot.Impact+leg,Vector3.up*.45f-leg.normalized*.27f,born+time/Skirmish.Step,
+                    .36f,.065f,rocket || slug ? .51f : .23f,2,Soil(.5f));
         }
 
         void Fired(Camera camera,in Shot shot,FieldView.VehicleRig rig)
@@ -2159,16 +2183,20 @@ namespace Siltline
             var point=shot.Impact;
             var along=shot.ImpactTangent;
             along=along.sqrMagnitude>.01f ? along.normalized : Vector3.forward;
-            if (HeavyRound(shot))
+            if (HeavyRound(shot) && !shot.Deflected)
             {
                 Shell(camera,field,shot,point,along,born,hull,face);
                 return;
             }
             bool shown=InView(camera,point);
-            // A witnessed ricochet cannot identify an unseen gun.
-            int side=field.ShowsLaunch(shot) ? shot.Side : 0;
             bool mounted=shot.Weapon==Weapon.MountedGun;
-            if (mounted && side==0) along=-shot.ImpactNormal;
+            if (shot.Deflected)
+            {
+                if (shot.StruckVehicle>=0 && hull==null) return;
+                if (shown && ShowsDeflection(shot,field)) SkipDust(shot,born);
+                else along=-shot.ImpactNormal;
+            }
+            else if (mounted && !field.ShowsLaunch(shot)) along=-shot.ImpactNormal;
             switch (shot.Strike)
             {
                 case Strike.Person:
@@ -2179,10 +2207,9 @@ namespace Siltline
                 {
                     if (!shown || mounted && shot.StruckVehicle>=0 && hull==null) return;
                     var normal=face!=default ? face : shot.ImpactNormal==default ? -along : shot.ImpactNormal;
-                    if (mounted && hull!=null && hull.ImpactTick==shot.LandingTick && hull.ContactTick!=shot.LandingTick)
+                    if (!shot.Deflected && mounted && hull!=null && hull.ImpactTick==shot.LandingTick && hull.ContactTick!=shot.LandingTick)
                         MarkHull(hull,shot,normal,.075f);
                     MetalSpray(point,along,normal,born);
-                    if (mounted ? side!=0 && Glances(shot) : Noise()<.5f) Ricochet(point,along,normal,born,side);
                     Cloud(point,Vector3.up*.3f,born,mounted ? .38f : .8f,.08f,.4f,2,new Color(.3f,.28f,.26f,mounted ? .26f : .45f));
                     return;
                 }
@@ -2190,7 +2217,7 @@ namespace Siltline
                 {
                     if (!WallMark(field,shot,0,out var at,out var normal))
                     {
-                        Dirt(point,along,born,shown,side,shot.ImpactNormal,CoverMaterial.Stone,mounted);
+                        Dirt(point,along,born,shown,shot.ImpactNormal,CoverMaterial.Stone,mounted);
                         return;
                     }
                     if (!shown) return;
@@ -2206,11 +2233,10 @@ namespace Siltline
                             var exit=Outward(Vector3.Reflect(along,normal)+Scatter()*.6f,normal);
                             Ember(at+normal*.025f,exit.normalized*(3+Noise()*4),born,.15f+Noise()*.12f,9.8f,floor,.03f,Spark);
                         }
-                    if (mounted ? side!=0 && Glances(shot) : Noise()<.2f) Ricochet(at,along,normal,born,side);
                     return;
                 }
                 default:
-                    Dirt(point,along,born,shown,side,shot.ImpactNormal,shot.Material,mounted);
+                    Dirt(point,along,born,shown,shot.ImpactNormal,shot.Material,mounted);
                     return;
             }
         }
@@ -2344,7 +2370,7 @@ namespace Siltline
 
         // A round into the ground: a pock that stays, and where it can be
         // seen a jet of soil, a cloud that hangs and drifts, and clods.
-        void Dirt(Vector3 point,Vector3 along,float born,bool shown,int side,Vector3 face,CoverMaterial material,bool mounted)
+        void Dirt(Vector3 point,Vector3 along,float born,bool shown,Vector3 face,CoverMaterial material,bool mounted)
         {
             var spot=point.Ground();
             float cut=map.CutWeight(spot);
@@ -2385,7 +2411,6 @@ namespace Siltline
                 for (int k=0; k<3; ++k)
                     Ember(point,(Vector3.up*.6f+away*.5f+Scatter()*.6f).normalized*(3+Noise()*4),born,.15f+Noise()*.15f,9.8f,floor,.03f,Spark);
                 Cloud(point,Vector3.up*.6f+away*.3f,born,.8f,.07f,.4f,2.6f,new Color(.66f,.63f,.57f,.45f));
-                if (Noise()<.35f) Ricochet(point,along,Vector3.up,born,side);
                 return;
             }
             impactSurface.SampleImpact(map,spot,cut);
@@ -3415,17 +3440,19 @@ namespace Siltline
                     auto=shot.Weapon==Weapon.Autocannon, rocket=shot.Weapon==Weapon.Launcher;
                 float flash=gun ? .065f : cannon ? .19f : auto ? .115f : rocket ? .091f : .076f;
                 const float hullFlash=.21f;
-                bool impact=HeavyRound(shot) && shot.Strike!=Strike.Pass && game.Ticks>=shot.LandingTick &&
+                bool impact=HeavyRound(shot) && !shot.Deflected && shot.Strike!=Strike.Pass && game.Ticks>=shot.LandingTick &&
                     age<flight+(shot.StruckVehicle>=0 ? hullFlash : FlashLife);
                 bool trace=!shot.DepartureOnly && age<flight && (!mounted || TracerRound(shot));
                 bool lingering=!shot.DepartureOnly && marksman && age<flight+.45f;
                 bool launch=(age<flash || trace || lingering) && view.ShowsLaunch(shot);
-                if (!impact && !launch) continue;
+                bool skim=age>flight && ShowsDeflection(shot,view);
+                if (!impact && !launch && !skim) continue;
                 var rig=view.ShotRig(shot);
                 Vector3 from=view.LaunchPoint(shot,rig,out var liveTip,sampleTip:launch && age<flash),to=shot.Impact;
                 FieldView.VehicleRig hull=null;
                 var normal=Vector3.zero;
                 if (shot.StruckVehicle>=0) hull=view.HullContact(shot,from,out to,out normal);
+                if (skim && (shot.StruckVehicle<0 || hull!=null)) Ricochet(shot,age-flight,toward,stroke);
                 // A visible impact can light its surroundings even when the
                 // source isn't known. Never light the hidden source itself.
                 if (impact)

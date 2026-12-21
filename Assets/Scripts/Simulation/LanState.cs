@@ -251,6 +251,7 @@ namespace Siltline
                 h.Add(flight.aim); h.Add((int)flight.intended); h.Add(flight.time); h.Add(flight.range);
                 h.Add(flight.window?.Id ?? -1);
                 h.Add(shot.Muzzle); h.Add(shot.Impact); h.Add(flight.wall?.Id ?? -1);
+                h.Add(shot.ImpactNormal); h.Add(shot.Bend); h.Add((int)shot.Material);
                 h.Add(flight.shooter?.Key ?? -1); h.Add(flight.target.Key); h.Add(flight.recipient.Key);
             }
             h.Add(live.Count);
