@@ -325,12 +325,13 @@ namespace Siltline
             float rangeSquared=observer.RangeSquared;
             if (observer.Target is Person current && current.Mobile && !current.Team.Isolated)
             {
-                float d=DistanceSquared(look.Eye,current.Aperture);
+                var point=current.Aperture;
+                float d=DistanceSquared(look.Eye,point);
                 if (local && d<=Look.CloseSquared) return;
                 float score=observer.TargetScore(current,d,Ticks,rangeSquared);
                 if (local) bestTarget=score;
                 else if (score<float.MaxValue) tested=current;
-                if (tested!=null && look.Spot(Map,current,out bool blocked,this))
+                if (tested!=null && look.Spot(Map,current,point,out bool blocked,this))
                 {
                     if (blocked || FriendlyBlocks(look,current,ref firingPoint)) { other=current; nearestReport=d; }
                     else
@@ -375,13 +376,17 @@ namespace Siltline
                     continue;
                 }
                 if (p==tested || !p.Mobile) continue;
-                float d=DistanceSquared(look.Eye,p.Aperture);
+                var point=p.Aperture;
+                float d=DistanceSquared(look.Eye,point);
                 if (d>searchSquared) continue;
                 bool nearerArmor=human && d<nearestArmor && Profile.Armored(p.Team.Role);
                 bool nearerReport=!local && target==null && d<nearestReport;
-                float score=d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
-                if (score>=bestTarget && !nearerReport && !nearerArmor) continue;
-                if (!look.Spot(Map,p,out bool blocked,this)) continue;
+                // Reports need sight regardless of rank. Only score those that clear the sill.
+                bool report=nearerReport || nearerArmor;
+                float score=report || d>rangeSquared ? float.MaxValue : observer.TargetScore(p,d,Ticks,rangeSquared);
+                if (!report && score>=bestTarget) continue;
+                if (!look.Spot(Map,p,point,out bool blocked,this)) continue;
+                if (report && !blocked && d<=rangeSquared) score=observer.TargetScore(p,d,Ticks,rangeSquared);
                 if (!blocked && score<bestTarget) blocked=FriendlyBlocks(look,p,ref firingPoint);
                 if (nearerArmor)
                 {
@@ -441,6 +446,7 @@ namespace Siltline
         readonly List<Person> freshCasualties=new(8);
         internal void StepDanger()
         {
+            if (freshCasualties.Count==0) return;
             foreach (var casualty in freshCasualties)
             {
                 casualty.Team.NextReport=Mathf.Min(casualty.Team.NextReport,Ticks+1);
@@ -511,6 +517,7 @@ namespace Siltline
             if (s.Stats.Human) s.PaceEscort(Map.Routes,Ticks);
             bool quiet=s.Stats.Human && s.Party<0 && !s.Overwatch &&
                 s.Garrison==null && !Desk(s.Side).Units[s.Id].Pending;
+            int opponents=Opponents(s.Side);
             foreach (var person in s.People)
             {
                 if (person.Health==Condition.Dead) continue;
@@ -518,7 +525,7 @@ namespace Siltline
                 // observation or running a second aid search.
                 bool due=person.NextCheck<=Ticks;
                 if (due || s.Stats.Human && ((Ticks+person.Key)&1)==0 && person.Mobile &&
-                    (indexed!=Ticks || (nearbySides[SectorAt(person.Position)]&Opponents(s.Side))!=0))
+                    (indexed!=Ticks || (nearbySides[SectorAt(person.Position)]&opponents)!=0))
                 {
                     long sight = Timings.Now;
                     Observe(person,!due);

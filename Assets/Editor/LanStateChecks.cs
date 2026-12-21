@@ -24,9 +24,7 @@ namespace Siltline.Editor
 
         static void ForcedTarget()
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var rules=new MatchRules(BattleMode.Conquest,versus:true);
             var a=new Skirmish(flat,rules,17) { Viewer=-1 };
             var b=new Skirmish(flat,rules,17);
@@ -137,9 +135,7 @@ namespace Siltline.Editor
 
         static void Minefields()
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var rules=new MatchRules(BattleMode.Conquest,supplies:500,versus:true);
             var a=new Skirmish(flat,rules,17);
             var b=new Skirmish(flat,rules,17) { Viewer=-1 };
@@ -274,9 +270,7 @@ namespace Siltline.Editor
 
         static void Transport()
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var rules=new MatchRules(BattleMode.Conquest,versus:true);
             var a=new Skirmish(flat,rules,17);
             var b=new Skirmish(flat,rules,17) { Viewer=-1 };
@@ -447,9 +441,7 @@ namespace Siltline.Editor
 
         static string AirSupport()
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var rules=new MatchRules(BattleMode.Conquest,supplies:Sortie.Price-1,versus:true);
             var a=new Skirmish(flat,rules,17) { Viewer=-1 };
             var b=new Skirmish(flat,rules,17);
@@ -1258,6 +1250,17 @@ namespace Siltline.Editor
         internal static string Run(Vale vale)
         {
             OutpostReports();
+            // A runner looks like infantry and the command bus shares the truck role.
+            static uint Contact(Profile unit)
+            {
+                var hash=Skirmish.LanHash.Start;
+                hash.Contact(new Sighting(7,11,"Observer",Vector2.zero,Vector2.up,unit));
+                return hash.Value;
+            }
+            Require(Contact(Profile.Runner)!=Contact(Profile.Roster[(int)Role.Line]) &&
+                Contact(Profile.FieldBus)!=Contact(Profile.Roster[(int)Role.Hauler]),
+                "contact lost the difference between units with a shared role");
+
             var rules=new MatchRules(BattleMode.TownControl);
             var a=new Skirmish(vale,rules,17);
             var b=new Skirmish(vale,rules,17);

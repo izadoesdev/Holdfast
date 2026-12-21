@@ -69,7 +69,7 @@ namespace Siltline
         Vector2 image;
         FieldVoice reflecting;
         Transform speaker;
-        bool accepting, present, active;
+        bool accepting, present, active, levelChanged;
 
         public FieldFoley(GameObject owner,FieldAcoustics ear)
         {
@@ -137,8 +137,11 @@ namespace Siltline
                 echo.Release();
             }
             active|=mix>0;
-            gain=mix*(fast ? .105f : .18f);
-            breath=fast ? 0 : Mathf.InverseLerp(14,7,ear.Span);
+            float level=mix*(fast ? .105f : .18f);
+            float breathing=fast ? 0 : Mathf.InverseLerp(14,7,ear.Span);
+            levelChanged|=ear.PathsChanged || gain!=level || breath!=breathing;
+            gain=level;
+            breath=breathing;
             interval=fast ? .18f : .055f;
             clock=phase;
             present=false;
@@ -240,7 +243,8 @@ namespace Siltline
                     }
                     else pick=default;
                 }
-                pick.Gain=pick.Load>0 ? Level(pick.Tone,pick.Point,pick.Load) : 0;
+                if (pick.Load<=0) pick.Gain=0;
+                else if (trace || levelChanged) pick.Gain=Level(pick.Tone,pick.Point,pick.Load);
                 if (pick.Gain<.002f)
                 {
                     pick.Gain=0;
@@ -267,9 +271,9 @@ namespace Siltline
                 ref var contact=ref playing[i];
                 if (contact.Pick.Gain<=0) continue;
                 contact.Level*=scale;
-                Mix(contact.Voice,contact.Level,contact.Path,i>=continuing);
+                Mix(contact.Voice,contact.Level,contact.Path,i>=continuing,blend);
             }
-            accepting=false;
+            accepting=levelChanged=false;
         }
 
         float Select(int lane,float volume)
@@ -309,16 +313,16 @@ namespace Siltline
             return contact.Level;
         }
 
-        void Mix(FieldVoice voice,float level,in FieldAcoustics.Path path,bool start)
+        void Mix(FieldVoice voice,float level,in FieldAcoustics.Path path,bool start,float blend)
         {
             if (voice==reflecting)
             {
                 // Share the original level between the direct sound and one
                 // darker, later image. No feedback loop or accumulated tail.
-                echo.Set(level*bounce,ear.Pan(image),Mathf.Min(6400,path.Cutoff*.72f),start,mixed:true);
+                echo.Set(level*bounce,ear.Pan(image),Mathf.Min(6400,path.Cutoff*.72f),start,blend);
                 level*=1-bounce;
             }
-            voice.Set(level,path.Pan,path.Cutoff,start,mixed:true);
+            voice.Set(level,path.Pan,path.Cutoff,start,blend);
             if (!start) return;
             voice.Source.Play();
             if (voice==reflecting) echo.Source.PlayDelayed(path.Delay);

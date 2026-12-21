@@ -25,7 +25,8 @@ namespace Siltline
         internal string Model { get; private set; }
         internal string RivalModel { get; private set; }
         internal string FreeModel { get; private set; }
-        internal string NameFor(bool freeTowns) => !freeTowns || this==Runner ? Name : Family switch
+        internal string NameFor(Faction faction) => faction==Faction.Frontier ? RivalName :
+            faction!=Faction.FreeTowns || this==Runner ? Name : Family switch
         {
             Role.Line => "Volunteers", Role.Medic => "Rescue crew",
             Role.Guard => "Town guard", Role.Drone => "Survey crew",
@@ -52,7 +53,6 @@ namespace Siltline
             _ => Model
         };
         internal bool SwapsUniform(Faction faction) => Human && SkinFor(faction)!=Model;
-        internal string NameFor(Faction faction) => faction==Faction.Frontier ? RivalName : NameFor(faction==Faction.FreeTowns);
         // Orders and calls use the job. The unit details retain the district model.
         internal string OrderName(Faction faction) => Human ? NameFor(faction) : Family switch
         {
@@ -375,7 +375,6 @@ namespace Siltline
         public readonly Condition Condition;
         public readonly Duty Duty;
         public readonly float Fatigue, Strain;
-        public float Suppression => Strain;
         public readonly Stance Stance;
         public readonly int Grenades, Ammo, BlastAmmo, Reserve;
         internal readonly PersonalKit Kit;
@@ -502,8 +501,8 @@ namespace Siltline
         public readonly string Source;
         public readonly Vector2 Position, Facing;
         public Role Shape => Stats.Family;
-        readonly int orderId;
-        internal Profile Stats => Profile.Orders[orderId];
+        internal readonly int OrderId;
+        internal Profile Stats => Profile.Orders[OrderId];
 
         public Sighting(int key, int at, string source, Vector2 position, Vector2 facing, Role shape)
             : this(key,at,source,position,facing,Profile.Roster[(int)shape]) {}
@@ -519,7 +518,7 @@ namespace Siltline
             Source = source;
             Position = position;
             Facing = facing;
-            orderId = stats.OrderId;
+            OrderId = stats.OrderId;
         }
     }
 
@@ -634,22 +633,24 @@ namespace Siltline
         internal (int stock,int capacity) ReportedSupply => SupplyIn(people);
         internal (int stock,int capacity) SupplyIn(PersonReport[] people)
         {
-            int stock=LatestReserve(people);
             if (!Stats.Human)
             {
-                if (Stats.Cargo>0) return (stock,Stats.Cargo);
+                if (Stats.Cargo>0) return (LatestReserve(people),Stats.Cargo);
                 var rounds=AmmoIn(people);
-                return (rounds.stock<0 ? -1 : rounds.stock*Stats.RoundCost,rounds.capacity*Stats.RoundCost);
+                int cost=Stats.RoundCost;
+                return (rounds.stock<0 ? -1 : rounds.stock*cost,rounds.capacity*cost);
             }
             if (people==null) return (-1,0);
+            int stock=LatestReserve(people);
             int capacity=Stats.StockLimit(people.Length);
             for (int i=0;i<people.Length;i++)
             {
                 ref readonly var p=ref people[i];
                 if (stock>=0 && (p.Recovered || p.Condition is Condition.Dead or Condition.Unable)) continue;
                 var member=Stats.Member(i);
-                if (stock>=0) stock+=p.Ammo*member.RoundCost;
-                capacity+=member.PersonalStores*member.RoundCost;
+                int cost=member.RoundCost;
+                if (stock>=0) stock+=p.Ammo*cost;
+                capacity+=member.PersonalStores*cost;
             }
             return (stock,capacity);
         }

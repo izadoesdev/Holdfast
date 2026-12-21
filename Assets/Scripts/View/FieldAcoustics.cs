@@ -489,11 +489,11 @@ namespace Siltline
         internal static float SmoothCutoff(float from,float to,float seconds) =>
             from<=0 || to<=0 || Mathf.Abs(to-from)<1 ? to : to*Mathf.Exp(Mathf.Log(from/to)*Mathf.Exp(-seconds/.035f));
 
-        public Path Trace(Vector3 source,bool reflect=false)
+        public Path Trace(Vector3 source,bool reflect=false,bool directPan=true)
         {
             if (Silent) return default;
             var at=source.Ground();
-            var path=new Path { Pan=Pan(at), Gain=1, Cutoff=22000 };
+            var path=new Path { Pan=directPan ? Pan(at) : 0, Gain=1, Cutoff=22000 };
             if (detail<=0) return path;
             Trace(at,source.y,reflect,ref path);
             return path;
@@ -632,13 +632,13 @@ namespace Siltline
 
         internal static float Blend(float dt) => 1-Mathf.Exp(-dt*38);
 
-        public void Set(float gain,float pan,float cutoff,bool cut,bool mixed=false)
+        public void Set(float gain,float pan,float cutoff,bool cut,float? mixedBlend=null)
         {
             if (!cut)
             {
                 float dt=Time.unscaledDeltaTime;
-                float blend=Blend(dt);
-                if (!mixed) gain=Mathf.Lerp(Source.volume,gain,blend);
+                float blend=mixedBlend ?? Blend(dt);
+                if (!mixedBlend.HasValue) gain=Mathf.Lerp(Source.volume,gain,blend);
                 pan=Mathf.Lerp(Source.panStereo,pan,blend);
                 if (filter) cutoff=FieldAcoustics.SmoothCutoff(filter.cutoffFrequency,cutoff,dt);
             }

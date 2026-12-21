@@ -18,7 +18,7 @@ namespace Siltline
         public Site Service { get; internal set; }
         public bool CanAdapt { get; }
         internal bool CrewWork => Model is "MGNest" or "Bunker" or "Outpost";
-        internal bool FixedDeck => CanAdapt || Model is "Bunker" or "MGNest";
+        internal bool FixedDeck => CanAdapt || HasFixedGun;
         public string Model { get; private set; }
         public string Name { get; private set; }
         public readonly int Variant;
@@ -55,16 +55,24 @@ namespace Siltline
             DoorLift=map.Natural(port)+Battlefield.BoardLevel-map.Natural(Center)-Floor;
         }
         Vector2[] posts, facings;
-        // Per post: the way in from the doorway (world x, floor height, world y; the last
-        // point is the post) and the spot beside the window where its holder keeps low.
+        // From the doorway to each post, in world x, floor height, world y.
         Vector3[][] ways;
-        Vector2[] covers;
+        // Only fitting rooms (including enclosing a gun pit) moves these openings.
+        // Fortification, damage and fire still decide how they can be used.
+        struct PostGeometry
+        {
+            public Vector2 Cover, Window, Port, Origin;
+            public float Storey, HalfWidth;
+            public byte Side;
+            public bool Door;
+        }
+        PostGeometry[] geometry;
+        int portCount;
         // Height of an upper floor above its ground floor.
         public const float Upstairs = 2.79f, RoofLevel = 2*Upstairs, GalleryRise = .9f;
         Vector2 half,gunRest;
         readonly float cos, sin;
         internal Person[] Holders { get; private set; }
-        byte[] sides;
         int nextRound, nextRelief;
         internal int DoorFreeAt;
         internal Battlefield SightMap;
@@ -106,6 +114,7 @@ namespace Siltline
                 if (value>=1 && integrity<1) LastStrike=null;
                 if (value>=1 || value<=0) Fire=null;
                 integrity=value;
+                Stage=Collapsed ? 4 : value<.25f ? 3 : value<.5f ? 2 : value<.75f ? 1 : 0;
                 bool restored=value>=1 && FractureCount>0;
                 if (restored)
                 {
@@ -125,7 +134,7 @@ namespace Siltline
         internal StructureFire Fire;
         internal int LastStage;
         internal int[] PostLostAt;
-        public int Stage => Collapsed ? 4 : Integrity<.25f ? 3 : Integrity<.5f ? 2 : Integrity<.75f ? 1 : 0;
+        public int Stage { get; private set; }
         internal bool Rubble, Cleared;
         public bool Collapsed => Integrity <= 0;
         public bool Damaged => Integrity < .5f;
@@ -361,9 +370,9 @@ namespace Siltline
         }
         public Vector2 Post(int i) => posts[i];
         // Floor height of a post above the building's ground floor (upstairs windows).
-        public float Storey(int i) => ways[i][ways[i].Length-1].y;
+        public float Storey(int i) => geometry[i].Storey;
         public bool IsRoof(int i) => i>=0 && Storey(i)==RoofLevel;
-        public Vector2 Cover(int i) => covers[i];
+        public Vector2 Cover(int i) => geometry[i].Cover;
         public bool TwoStorey { get; }
         internal int Steps(int post) => ways[post].Length;
         internal Vector2 Step(int post, int k) => new Vector2(ways[post][k].x,ways[post][k].z);
@@ -373,21 +382,14 @@ namespace Siltline
         // A lookout leans 20 cm forward from the .55 m post. Window is the
         // outside marker, Port the opening for sight and projectile paths.
         internal const float PortSetback=.35f;
-        internal bool HasPort(int post) => post>=0 && post<posts.Length && (Model!="Bunker" || post<3);
-        internal Vector2 Port(int post)
-        {
-            if (CanAdapt) return posts[post]+facings[post]*.55f;
-            if (Model=="Bunker" && HasPort(post))
-                return posts[post]+facings[post]*(.55f*Blueprint.Of(Works.Bunker).Scale);
-            return Window(post);
-        }
+        internal bool HasPort(int post) => post>=0 && post<portCount;
+        internal Vector2 Port(int post) => geometry[post].Port;
 
         // On open ground start at the guard, behind the bank or surviving brickwork.
-        internal Vector2 PortOrigin(int post) => !FixedDeck ? posts[post] :
-            CanAdapt ? Port(post)-facings[post]*PortSetback : Port(post);
+        internal Vector2 PortOrigin(int post) => geometry[post].Origin;
 
         // The barrel and belt stay with the emplacement through crew relief.
-        internal bool HasFixedGun => Model is "MGNest" or "Bunker";
+        internal bool HasFixedGun { get; private set; }
         internal int GunReadyAt, GunBurst;
         internal Magazine GunBelt;
         internal int GunStock
@@ -403,34 +405,31 @@ namespace Siltline
         internal Vector2 NestMuzzle => ToWorld(new Vector2(0,1.85f*Blueprint.Of(Works.MGNest).Scale));
         Vector2 WatchPoint(int post) => post==0 && Model=="MGNest" ? gunRest : posts[post];
 
-        bool DoorPost(int post) => sides[post]==0 && !HasPorch && Storey(post)==0 &&
-            Mathf.Abs(ToLocal(posts[post]).x)<DoorHalfWidth;
-
         internal bool HasSill(int post) => HasPort(post) &&
-            (Model=="Bunker" || CanAdapt && !IsRoof(post) && !DoorPost(post));
+            (Model=="Bunker" || CanAdapt && !IsRoof(post) && !geometry[post].Door);
 
         // Height above the local deck. Boards leave a .16 m slot starting
         // .30 m above the authored sill. Sliding doors have their own cut.
         internal float PortHeight(int post)
         {
-            if (Model=="Bunker") return .78f-Floor;
-            if (Model=="MGNest") return 1.295f;
+            if (HasFixedGun) return Model=="Bunker" ? .78f-Floor : 1.295f;
             if (!CanAdapt) return Profile.Roster[(int)Role.Line].Eye;
-            if (DoorPost(post)) return 1.33f;
+            if (geometry[post].Door) return 1.33f;
             if (Fortification==0 || IsRoof(post)) return 1.38f;
             float sill=Plan!=null ? .86f : Model=="Barn" ? 1.3f-Floor :
                 Model=="Hangar" ? 2.005f-Floor-GalleryRise : Storey(post)>0 ? .9f :
-                (sides[post]==0 ? 1.26f : 1.203f)-Floor;
+                (geometry[post].Side==0 ? 1.26f : 1.203f)-Floor;
             return Fortification>=Fortified ? sill+.38f : Mathf.Max(1.38f,sill+.38f);
         }
 
         // Sash cuts in Art/district.py, Art/streets.py and EntryDoor.
-        internal float PortHalfWidth(int post)
+        internal float PortHalfWidth(int post) => !HasPort(post) && Model=="Bunker" ? 0 : geometry[post].HalfWidth;
+        float MeasureHalfWidth(int post)
         {
-            if (Model=="Bunker") return HasPort(post) ? .32f*Blueprint.Of(Works.Bunker).Scale : 0;
-            if (IsRoof(post)) return sides[post]<2 ? half.x : half.y;
-            if (DoorPost(post)) return .35f;
-            bool front=sides[post]==0;
+            if (Model=="Bunker") return .32f*Blueprint.Of(Works.Bunker).Scale;
+            if (IsRoof(post)) return geometry[post].Side<2 ? half.x : half.y;
+            if (geometry[post].Door) return .35f;
+            bool front=geometry[post].Side==0;
             if (Plan!=null) return front && Storey(post)==0 && Plan.display>0 ? Plan.display*.5f : .52f;
             if (Model=="Hangar") return .82f;
             if (Model=="Barn" || Storey(post)>0) return .45f;
@@ -447,14 +446,13 @@ namespace Siltline
             if (outwards<0) return false;
             if (IsRoof(post)) return true;
             float across=Mathf.Abs(Vector2.Dot(delta,Vector2.Perpendicular(normal)));
-            return across*PortSetback <= PortHalfWidth(post)*(outwards+PortSetback);
+            return across*PortSetback <= geometry[post].HalfWidth*(outwards+PortSetback);
         }
         public Vector2 Corner(int i) =>
             ToWorld(new Vector2(i == 0 || i == 3 ? -half.x : half.x,i < 2 ? -half.y : half.y));
         // Where someone at a post looks out: just beyond the wall at the window,
         // or over the low rubble of a ruin.
-        public Vector2 Window(int i) => !HasPort(i) ? posts[i] :
-            WatchPoint(i)+facings[i]*(Model == "Ruin" ? 1.6f : Model == "MGNest" ? .6f : 1.05f);
+        public Vector2 Window(int i) => geometry[i].Window;
 
         public static bool Enterable(string model) =>
             model == "Farm" || model == "Mill" || model == "Barn" || model == "Hangar" || model == "Ruin" || Architecture.Find(model)!=null;
@@ -528,13 +526,16 @@ namespace Siltline
             }
             posts = new Vector2[layout.Count];
             facings = new Vector2[layout.Count];
-            sides = new byte[layout.Count];
+            geometry = new PostGeometry[layout.Count];
+            portCount=model=="Bunker" ? Mathf.Min(3,posts.Length) : posts.Length;
+            HasFixedGun=model is "MGNest" or "Bunker";
+            Floor=FloorFor(model);
             for (int i = 0; i < layout.Count; ++i)
             {
                 posts[i] = ToWorld(layout[i].at);
                 facings[i] = (ToWorld(layout[i].at+layout[i].facing)-posts[i]).normalized;
                 var n=layout[i].facing;
-                sides[i]=(byte)(n.y<0 ? 0 : n.y>0 ? 1 : n.x<0 ? 2 : 3);
+                geometry[i].Side=(byte)(n.y<0 ? 0 : n.y>0 ? 1 : n.x<0 ? 2 : 3);
             }
             if (model=="MGNest")
             {
@@ -547,7 +548,7 @@ namespace Siltline
             LinkedEntrance=model=="Outpost";
             Doorway = ToWorld(new Vector2(0,LinkedEntrance ? -Skirmish.PostRadius : -half.y+.45f));
             ways = new Vector3[posts.Length][];
-            covers = new Vector2[posts.Length];
+            float lookout=model=="Ruin" ? 1.6f : model=="MGNest" ? .6f : 1.05f;
             for (int i = 0; i < posts.Length; ++i)
             {
                 var via = i < rooms.Count ? rooms[i].via : System.Array.Empty<Vector3>();
@@ -558,11 +559,18 @@ namespace Siltline
                     var at = ToWorld(new Vector2(via[k].x,via[k].y));
                     way[k+1] = new Vector3(at.x,via[k].z*Upstairs,at.y);
                 }
-                way[via.Length+1] = new Vector3(posts[i].x,i < rooms.Count ? rooms[i].storey*Upstairs : 0,posts[i].y);
-                covers[i] = i < rooms.Count ? ToWorld(rooms[i].cover) : posts[i];
+                ref var g=ref geometry[i];
+                g.Storey=i < rooms.Count ? rooms[i].storey*Upstairs : 0;
+                way[via.Length+1] = new Vector3(posts[i].x,g.Storey,posts[i].y);
+                g.Cover=i < rooms.Count ? ToWorld(rooms[i].cover) : posts[i];
+                g.Door=g.Side==0 && !HasPorch && g.Storey==0 && Mathf.Abs(ToLocal(posts[i]).x)<DoorHalfWidth;
+                g.HalfWidth=MeasureHalfWidth(i);
+                g.Window=HasPort(i) ? WatchPoint(i)+facings[i]*lookout : posts[i];
+                g.Port=CanAdapt ? posts[i]+facings[i]*.55f :
+                    model=="Bunker" && HasPort(i) ? posts[i]+facings[i]*(.55f*Blueprint.Of(Works.Bunker).Scale) : g.Window;
+                g.Origin=!FixedDeck ? posts[i] : CanAdapt ? g.Port-facings[i]*PortSetback : g.Port;
             }
             BlockFootprint(routes,false);
-            Floor=FloorFor(model);
             Fortification = model is "Bunker" or "Outpost" ? Fortified : model == "MGNest" ? 1 : 0;
         }
 
@@ -863,7 +871,7 @@ namespace Siltline
                 if (other==p) return i;
                 if (other.Team.Side!=p.Team.Side) return -1;
                 if (other.Mobile && other.Relief>=0) changing|=1<<other.Relief;
-                ++walls[sides[i]];
+                ++walls[geometry[i].Side];
                 ++levels[Level(i)];
             }
             if (CanAdapt) Survey(map);
@@ -873,7 +881,7 @@ namespace Siltline
                 if (Holders[i]!=null || (changing & (1<<i))!=0 || !SafePost(i)) continue;
                 if (!CanAdapt) { free=i; break; }
                 int level=Level(i);
-                int score=-32*walls[sides[i]]-4*Mathf.Min(3,levels[level]);
+                int score=-32*walls[geometry[i].Side]-4*Mathf.Min(3,levels[level]);
                 if ((clearPosts & (1<<i))!=0) score+=6;
                 if (level==2 && p.Team.Role is Role.Scout or Role.Sniper) score+=3;
                 if (score>best || score==best && Crowded(free) && !Crowded(i)) { best=score; free=i; }
@@ -887,7 +895,7 @@ namespace Siltline
             {
                 for (int j=0;j<Holders.Length;j++)
                     if ((Holders[j]!=null || (changing & (1<<j))!=0) &&
-                        (covers[j]-covers[post]).sqrMagnitude<Battlefield.SlotGapSquared &&
+                        (Cover(j)-Cover(post)).sqrMagnitude<Battlefield.SlotGapSquared &&
                         Storey(j)==Storey(post)) return true;
                 return false;
             }
@@ -1134,7 +1142,7 @@ namespace Siltline
                 }
                 // A teammate's view cannot satisfy an order to take this shot.
                 if (directed || other.Pinned || other.Meeting || other.Relief>=0) continue;
-                if (sides[i]==sides[p.Post]) ++sameSide;
+                if (geometry[i].Side==geometry[p.Post].Side) ++sameSide;
                 if (!Covers(other,i,matches)) continue;
                 if (needsLauncher && other.Launcher && other.Ammo>0 && InRange(other,i)) needsLauncher=false;
                 ++covering;
@@ -1152,7 +1160,7 @@ namespace Siltline
                 bool canFire=(needsLauncher || reserveShot || reposition) && InRange(p,i);
                 if (!canFire && (displace || watching || covering>=2)) continue;
                 // Keep the sole watch on a different approach unless the squad needs this weapon.
-                if (covering>0 && sameSide==0 && sides[i]!=sides[p.Post] &&
+                if (covering>0 && sameSide==0 && geometry[i].Side!=geometry[p.Post].Side &&
                     !(canFire && (needsLauncher || reserveShot))) continue;
                 // A shot on this floor takes priority. Compare the actual paths around
                 // furniture and stairs, keeping the first post on a tie.
@@ -1195,13 +1203,13 @@ namespace Siltline
                 var other=Holders[i];
                 if (other==null || !other.Mobile || !other.Inside) continue;
                 if (!other.AtPost || other.Target!=null || other.UnderFire(tick) || other.HasNews(tick)) return -1;
-                if (!other.Pinned && other.Duty==Duty.Holding) ++watching[sides[i]];
+                if (!other.Pinned && other.Duty==Duty.Holding) ++watching[geometry[i].Side];
             }
             Survey(map);
-            int current=sides[p.Post], best=-1;
+            int current=geometry[p.Post].Side, best=-1;
             for (int i=0;i<Holders.Length;i++)
             {
-                int side=sides[i], count=watching[side];
+                int side=geometry[i].Side, count=watching[side];
                 if (Holders[i]!=null || side==current || !SafePost(i)) continue;
                 bool blind=(clearPosts & (1<<p.Post))==0;
                 if (count!=0 || (clearPosts & (1<<i))==0 || !blind && watching[current]<=1) continue;
@@ -1738,8 +1746,9 @@ namespace Siltline
         // is free, otherwise wait in cover nearby and try again.
         void Approach(Battlefield map, int tick)
         {
+            if (tick<retry && Post<0) return;
             bool atDoor=AtDoor(map);
-            if (tick<retry && (Post<0 || !atDoor)) return;
+            if (tick<retry && !atDoor) return;
             retry = tick+20+Key%7;
             if (Post<0 && Building.Opposed(this))
             {

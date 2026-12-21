@@ -504,15 +504,16 @@ namespace Siltline
             // The queue drains before AidStep can notice a newly blocked entrance.
             if (Passenger is { } carried && InAidReach(map,Position,carried.Position) && RedirectCare(map,tick)) return true;
             // The leader may have finished while this follower was queued.
-            if (plannedAt==nav.RevisionOf(Travel.Foot) && Borrow(nav,destination,Duty)) return true;
-            bool resume=plannedAt==nav.RevisionOf(Travel.Foot) &&
+            int revision=nav.RevisionOf(Travel.Foot);
+            if (plannedAt==revision && Borrow(nav,destination,Duty)) return true;
+            bool resume=plannedAt==revision &&
                 (Position==footStart || nav.OpenSegment(Position,footStart,Travel.Foot));
             if (!resume)
             {
                 footStart=Position;
                 footEnd=destination;
                 yardTail=false;
-                plannedAt=nav.RevisionOf(Travel.Foot);
+                plannedAt=revision;
             }
             bool? found=nav.PlanFoot(footStart,footEnd,steps,true,resume);
             if (!found.HasValue)
@@ -569,23 +570,23 @@ namespace Siltline
             if (next==Duty.SeekingShelter || Team.Stats.Travel!=Travel.Foot || (Team.People[0]==this && Mobile)) return false;
             var guide = Team.Leader;
             bool exact=ExactFootStop(point,next);
-            if (BorrowFrom(nav,point,guide,exact)) return true;
-            if (OnMarch)
+            if (!nav.Free(Position,Travel.Foot) || exact && !nav.Free(point,Travel.Foot)) return false;
+            bool marching=OnMarch;
+            if (BorrowFrom(nav,point,guide,exact,marching)) return true;
+            if (marching)
                 foreach (var peer in Team.People)
-                    if (peer!=guide && peer!=this && peer.Mobile && peer.OnMarch && BorrowFrom(nav,point,peer,exact)) return true;
+                    if (peer!=guide && peer!=this && peer.OnMarch && BorrowFrom(nav,point,peer,exact,marching)) return true;
             return false;
         }
 
-        bool BorrowFrom(Routes nav,Vector2 point,Person guide,bool exact)
+        bool BorrowFrom(Routes nav,Vector2 point,Person guide,bool exact,bool marching)
         {
             if (guide == this || guide.LastOrder != LastOrder || guide.pendingFoot || !guide.Walking ||
                 guide.plannedAt!=nav.RevisionOf(Travel.Foot) ||
-                (point-guide.destination).sqrMagnitude > 15*15 || !nav.Free(Position,Travel.Foot)) return false;
+                (point-guide.destination).sqrMagnitude > 15*15) return false;
             var end=point;
-            if (exact ? !nav.Free(point,Travel.Foot) :
-                !nav.Nearest(point,Travel.Foot,out end,point==guide.destination ? 12 : 3)) return false;
+            if (!exact && !nav.Nearest(point,Travel.Foot,out end,point==guide.destination ? 12 : 3)) return false;
             var path = guide.steps;
-            bool marching=OnMarch;
             if (marching && nav.Cruise(Position,end,Travel.Foot))
             {
                 steps.Clear();
@@ -1124,11 +1125,11 @@ namespace Siltline
 
         void ConditionStep(Battlefield map, int tick)
         {
-            bool resting = Duty == Duty.Resting;
+            bool resting=Duty==Duty.Resting, walking=Walking;
             if (Strain>0) Strain=Mathf.Max(0,Strain-.18f*Skirmish.Step);
             if (Duty==Duty.Working && Sapping) Fatigue=Mathf.Min(1,Fatigue+.014f*Skirmish.Step);
             // A reserved route can include long pauses for traffic or handovers.
-            else if (!Walking || Velocity.sqrMagnitude<.01f)
+            else if (!walking || Velocity.sqrMagnitude<.01f)
             {
                 if (Fatigue>0) Fatigue=Mathf.Max(0,Fatigue-Skirmish.Step*.029f);
             }
@@ -1139,7 +1140,7 @@ namespace Siltline
             }
             if (Health == Condition.Fit && Fatigue > .91f) Health = Condition.Exhausted;
             if (Health == Condition.Exhausted && Fatigue < .5f) Health = Condition.Fit;
-            if (resting && !Kit.Spent && Kit.Carried==Special.Thermos && Fatigue>.7f && !UnderFire(tick) && !Walking)
+            if (resting && !Kit.Spent && Kit.Carried==Special.Thermos && Fatigue>.7f && !UnderFire(tick) && !walking)
             {
                 Spend(tick);
                 Fatigue-=.15f;
@@ -1175,7 +1176,7 @@ namespace Siltline
                 bool valid=review && ready
                     ? map.RefugeGround(destination,out _,out bool onFloor,Team.Side) && CoveredHere(map,destination,tick,onFloor)
                     : map.Routes.Free(destination,Travel.Foot);
-                if (!valid || review && Walking && !map.RoomFor(this,destination,reserved:true))
+                if (!valid || review && walking && !map.RoomFor(this,destination,reserved:true))
                 {
                     if (SeekRefuge(map,tick)) return;
                     steps.Clear();
@@ -1207,11 +1208,11 @@ namespace Siltline
             bool underFire=UnderFire(tick);
             if (underFire && Withdrawing(tick)) return;
             if (!underFire && nextBreakRange>0 && tick-alarmUntil>=ContactMemory &&
-                Duty==Duty.Moving && Walking) lastClearAdvance=tick;
+                Duty==Duty.Moving && walking) lastClearAdvance=tick;
             // A fit runner commits to the crossing. Pressure can still break their nerve.
             if (alert && (CommittedRun ||
                 tick>=pressureUntil && (HoldingStation || Serving || Covering) && !Shaken)) return;
-            if (review && ready && ArmorAlert(tick) && Duty==Duty.Moving && Walking && Team.Work==null &&
+            if (review && ready && Duty==Duty.Moving && walking && Team.Work==null && ArmorAlert(tick) &&
                 !HoldingStation && !InPassage && !pendingFoot && interruptedOrder!=LastOrder && tick>=committedUntil &&
                 (Goal-Position).sqrMagnitude>9 && Vector2.Dot(Goal-Position,armorAt-Position)>0)
             {
@@ -1226,7 +1227,7 @@ namespace Siltline
             // Take a quiet break before exhaustion on long open legs.
             // Never search for a refuge just because the walk was long.
             bool quiet=!alert && !underFire && (spent || Fatigue>(Temper==Disposition.Careful ? .81f : .87f) &&
-                Walking && Duty==Duty.Moving && !InPassage && !Short && tick>=committedUntil &&
+                walking && Duty==Duty.Moving && !InPassage && !Short && tick>=committedUntil &&
                 OnMarch && (Goal-Position).sqrMagnitude>225) && !HasNews(tick);
             if (quiet) spent=true;
             if (!spent)
@@ -1238,11 +1239,11 @@ namespace Siltline
                 else if (Duty != Duty.Moving && Duty != Duty.Waiting) return;
                 // Pinning and injury still override a commitment to move.
                 if (!hurt && !Pinned && (tick < committedUntil || Strain < RestThreshold ||
-                    (Walking && interruptedOrder == LastOrder)))
+                    (walking && interruptedOrder == LastOrder)))
                 {
                     if (exposedSince>=0 && Team.Work==null && CanSearch())
                     {
-                        if (!Walking)
+                        if (!walking)
                         {
                             if (MoveNow()) SeekRefuge(map,tick);
                         }
@@ -1255,7 +1256,7 @@ namespace Siltline
                     return;
                 }
             }
-            if (Walking && !quiet) RecordBreak(tick);
+            if (walking && !quiet) RecordBreak(tick);
             needsInjuryRest=false;
             RestUntil = tick + Mathf.RoundToInt(105-100*Composure) + Key%19 + (hurt ? 42 : 0);
             if (!AtTrench && !Sheltered && (!spent || hurt || !quiet) && SeekRefuge(map,tick)) return;

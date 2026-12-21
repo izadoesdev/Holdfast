@@ -22,11 +22,11 @@ namespace Siltline
         readonly Dictionary<int,byte[]> tiles=new();
         int lastTile=-1;
         byte[] lastBlock;
-        const int Side=16;
+        const int Shift=4, Side=1<<Shift, Mask=Side-1;
         internal const float Precision=180;
 
-        static int Tile(int x,int z) => (z/Side<<16) | x/Side;
-        static int Index(int x,int z) => z%Side*Side+x%Side;
+        static int Tile(int x,int z) => ((z>>Shift)<<16) | (x>>Shift);
+        static int Index(int x,int z) => ((z&Mask)<<Shift) | (x&Mask);
 
         // Consecutive brush and ray samples usually share a tile. Each side
         // caches its own misses and fills them on discovery.
@@ -110,7 +110,7 @@ namespace Siltline
             float x=p.x*2,z=p.y*2;
             int i=(int)x,j=(int)z;
             var block=Block(Tile(i,j));
-            bool interior=i%Side!=Side-1 && j%Side!=Side-1;
+            bool interior=(i&Mask)!=Mask && (j&Mask)!=Mask;
             if (block==null && interior) return 0;
             int k=Index(i,j);
             float a=block==null ? 0 : block[k];

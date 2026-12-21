@@ -445,7 +445,7 @@ namespace Siltline
         int SightBlock(int x,int z) => z/GrowthCell*GrowthColumns+x/GrowthCell;
         ref SightCell EditSight(int cell)
         {
-            int x=cell%Width,z=cell/Width;
+            int z=cell/Width,x=cell-z*Width;
             int block=SightBlock(x,z);
             sightEdits[block]=NextSightRevision();
             int tile=Tile(x,z);
@@ -1533,12 +1533,13 @@ namespace Siltline
             public SightHint Blocker;
             public Vector2 A, B;
             public float HeightA, HeightB, BaseA, BaseB;
-            public bool Sampled;
+            public bool Sampled, Clear;
             public Structure From, Into;
-            public bool Clear;
         }
-        const int SightBuckets=512;
-        readonly SightLine[] sightLines=new SightLine[SightBuckets*2];
+        // The last slot is outside the two ways. A moving pair can retest its
+        // obstruction without overwriting either stationary view.
+        const int SightBits=12, SightBuckets=1<<SightBits, ProbeSlot=SightBuckets*2;
+        readonly SightLine[] sightLines=new SightLine[ProbeSlot+1];
         readonly byte[] recentSight=new byte[SightBuckets];
         internal int SightTraces { get; private set; }
 
@@ -1570,16 +1571,20 @@ namespace Siltline
             // A moving pair rarely repeats the exact cache key. Check its previous
             // wall against the new segment before evicting a stationary pair.
             int cell=blocker.Cell-1;
-            if ((uint)cell<(uint)ceilings.Length && blocker.Panel>0 && ReadSight(cell%Width,cell/Width).Walls is {Length:1} walls &&
-                walls[0].building is {} room && Size.Inside(a) && Size.Inside(b) &&
-                BlockedByRoom(a,aBase+aHeight,b,bBase+bHeight,cell,room,walls[0].top,ref blocker.Panel)) return false;
+            if (blocker.Panel>0 && (uint)cell<(uint)ceilings.Length)
+            {
+                int z=cell/Width,x=cell-z*Width;
+                var cells=sight[Tile(x,z)];
+                if (cells!=null && cells[LocalCell(x,z)].Walls is {Length:1} walls &&
+                    walls[0].building is {} room && Size.Inside(a) && Size.Inside(b) &&
+                    BlockedByRoom(a,aBase+aHeight,b,bBase+bHeight,x,z,room,walls[0].top,ref blocker.Panel)) return false;
+            }
             return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0);
         }
 
-        bool BlockedByRoom(Vector2 a,float start,Vector2 b,float end,int cell,Structure room,float top,ref int panel)
+        bool BlockedByRoom(Vector2 a,float start,Vector2 b,float end,int x,int z,Structure room,float top,ref int panel)
         {
             if (ReverseSight(a,start,b,end)) { (a,b)=(b,a); (start,end)=(end,start); }
-            int z=cell/Width, x=cell-z*Width;
             return !a.Equals(b) && ClipCell(a,(double)b.x-a.x,(double)b.y-a.y,x,z,out double enter,out _) &&
                 top>start+((double)end-start)*enter && ShotPath.Crosses(this,room,a.World(start),b.World(end),ref panel);
         }
@@ -1627,18 +1632,17 @@ namespace Siltline
                 (aBase,bBase)=(bBase,aBase);
             }
             int first=(int)a.y*Width+(int)a.x, second=(int)b.y*Width+(int)b.x;
-            // The map width is a multiple of 128. Fold the high bits back in
-            // so parallel streets do not all alias the same few cache entries.
+            // For a fixed first cell, each aligned page of 4096 target cells
+            // permutes all buckets, including on streets parallel to the grid.
             int hash=(first*397)^second;
-            int bucket=(hash^(hash>>9))&(SightBuckets-1);
+            int bucket=(hash^(hash>>SightBits))&(SightBuckets-1);
             bool Matches(in SightLine entry) => entry.A.Equals(a) && entry.B.Equals(b) &&
                 entry.HeightA==aHeight && entry.HeightB==bHeight && entry.From==from && entry.Into==into &&
                 entry.Sampled==sampled && (!sampled || entry.BaseA==aBase && entry.BaseB==bBase);
             int recent=bucket*2+recentSight[bucket];
-            bool match=Matches(in sightLines[recent]);
+            bool firstHit=Matches(in sightLines[recent]), match=firstHit;
             if (!match)
             {
-                recentSight[bucket]^=1;
                 recent^=1;
                 match=Matches(in sightLines[recent]);
             }
@@ -1651,10 +1655,20 @@ namespace Siltline
                     bBase=SightBase(b,into);
                 }
                 ++SightTraces;
+                sightLines[ProbeSlot].Blocker=blocker;
+                bool clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,ProbeSlot);
+                var hit=sightLines[ProbeSlot].Blocker;
+                // A moving pair still behind cover can keep its own hint.
+                // Fill unused ways and refresh invalidated matches as usual.
+                if (!match && !clear && hit.Cell!=0 && hit.Cell==blocker.Cell && line.Revision>=shellRevision)
+                {
+                    blocker=hit;
+                    return false;
+                }
                 line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
-                    From=from, Into=into, Blocker=blocker, Sampled=sampled, BaseA=aBase, BaseB=bBase };
-                line.Clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,recent);
+                    From=from, Into=into, Blocker=hit, Sampled=sampled, BaseA=aBase, BaseB=bBase, Clear=clear };
             }
+            if (!firstHit) recentSight[bucket]^=1;
             blocker=line.Blocker;
             return line.Clear && (!smoke || ClearSmoke(a.World(line.BaseA+aHeight),b.World(line.BaseB+bHeight)));
         }
@@ -1753,11 +1767,17 @@ namespace Siltline
             bool StillBlocked(int index)
             {
                 int z=index/width, x=index-z*width;
-                var cell=ReadSight(x,z);
-                if (cell.Top<=start) return false;
                 if (!ClipCell(a,dx,dz,x,z,out double enter,out double leave)) return false;
                 double low=HeightAt(enter);
-                return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave,dugTiles[Tile(x,z)]!=0);
+                int tile=Tile(x,z);
+                var entries=sight[tile];
+                if (entries==null)
+                {
+                    float ceiling=ceilings[index];
+                    return ceiling>low && !ClearCell(new SightCell(ceiling),x,z,low,enter,leave,dugTiles[tile]!=0);
+                }
+                ref readonly var cell=ref entries[LocalCell(x,z)];
+                return cell.Top>low && !ClearCell(in cell,x,z,low,enter,leave,dugTiles[tile]!=0);
             }
 
             bool Walk(int x,int z,int size,double enter,double stop,SightCell[] entries=null,bool dug=false)
@@ -1788,9 +1808,9 @@ namespace Siltline
                             {
                                 ref readonly var cell=ref entries[LocalCell(x,z)];
                                 // An unobstructed shell was checked against the whole ray.
-                                clear=cell.Top<=low || cell.Ceiling<=low && cell.Obstacle<=low &&
+                                clear=cell.Top<=low || cell.Ceiling<=low &&
                                     (layer==SightLayer.Terrain || tested.room!=null &&
-                                     cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room) ||
+                                     cell.Walls is { Length:1 } && cell.Walls[0].building==tested.room && cell.Obstacle<=low) ||
                                     ClearCell(in cell,x,z,low,enter,leave,dug);
                             }
                             if (!clear)
@@ -1842,7 +1862,11 @@ namespace Siltline
                 if (layer!=SightLayer.Terrain && cell.Walls!=null &&
                     cell.Blocks(this,low,a.World(start),b.World(end),from,into,ref tested,survey,slot)) return false;
                 if (layer==SightLayer.Walls) return true;
-                if (!dug && top<=low) return cell.Ceiling<=low || ClearGround(enter,stop,false);
+                if (top<=low)
+                {
+                    if (cell.Ceiling<=low) return true;
+                    if (!dug) return ClearGround(enter,stop,false);
+                }
                 // Check walls and openings up to the cell exit even when the ground is split.
                 Vector2 Below(float height) => Point(HeightAt(stop)<=height ? stop : (height-(double)start)/rise);
                 bool cut=dug && cell.Ceiling>low;

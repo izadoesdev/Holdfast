@@ -71,9 +71,8 @@ namespace Siltline
         internal Vector2 Front => MainApproach ??
             Footprint.ToWorld(Vector2.down,Vector2.zero,Source.Yaw+90*Gate);
 
-        internal Vector2 Door(int member)
+        Vector2 Door(int member,Vector2 front)
         {
-            var front=Front;
             Vector2 door;
             if (!Main) door=Source.Position+front*((Gate%2==0 ? Source.Plan.Depth : Source.Plan.Width)*.5f);
             else if (front.y==0) door=new Vector2(Source.Side>0 ? 0 : Size.Width,Source.Position.y+8+Spread(Gate)*7);
@@ -82,11 +81,13 @@ namespace Siltline
         }
 
         // One or two ranks of up to three, with the leader at the front.
-        internal Vector2 Start(int member)
+        internal Vector2 Start(int member) => Start(member,Front);
+
+        internal Vector2 Start(int member,Vector2 front)
         {
             var stats=Stats;
             float offset=stats.Human ? 1.5f+((stats.Members-1)/3-member/3)*1.5f : 3.65f;
-            return Door(member)+Front*offset;
+            return Door(member,front)+front*offset;
         }
 
         internal static int Spread(int i) => (i+1)/2*(i%2==0 ? -1 : 1);
@@ -380,13 +381,14 @@ namespace Siltline
         internal bool TryExit(Force f,Production item,out Vector2 leg)
         {
             var stats=item.Stats;
+            System.Span<Vector2> starts=stackalloc Vector2[stats.Members];
             float radius=stats.Human ? .49f : Production.VehicleRadius;
-            bool Clear(Vector2 a,Vector2 b,bool gate=false)
+            bool Clear(Vector2 a,Vector2 b,Vector2 front,bool gate=false)
             {
                 if (f.Inbound.Reserved(b,radius) || Underfoot(f,b,radius)) return false;
-                var end=gate ? a+item.Front*3 : b;
-                if (stats.Human ? WreckInWay(item.Role,a,end,item.Front,radius) :
-                    HullBlocked(item.Role,a,end,item.Front)) return false;
+                var end=gate ? a+front*3 : b;
+                if (stats.Human ? WreckInWay(item.Role,a,end,front,radius) :
+                    HullBlocked(item.Role,a,end,front)) return false;
                 if (f.Inbound.Visible && Battlefield.DistanceToLine(f.Inbound.Position,a,b)<radius+3) return false;
                 // Freight advances after the road snapshot. Use the current pose
                 // for the lane and check the overhangs at the spawn point.
@@ -399,13 +401,14 @@ namespace Siltline
                     if (!gate) continue;
                     if (stats.Human ? InRect(a,run.Position,Vector2.SignedAngle(run.Facing,Vector2.right),
                             2*run.Driver.HalfLength,2*RoadUser.HalfWidth,radius) :
-                        Routes.Overlap(item.Role,a,item.Front,Role.Hauler,run.Position,run.Facing)) return false;
+                        Routes.Overlap(item.Role,a,front,Role.Hauler,run.Position,run.Facing)) return false;
                 }
+                bool point=a.Equals(b);
                 foreach (var p in people)
                 {
                     if (!p.Mobile || p.Inside) continue;
                     float gap=radius+(p.Team.Stats.Human ? .46f : Production.VehicleRadius);
-                    if (Battlefield.DistanceToLine(p.Position,a,b)<gap) return false;
+                    if ((point ? Vector2.Distance(p.Position,a) : Battlefield.DistanceToLine(p.Position,a,b))<gap) return false;
                     if (p.Team.Side==f.Side && p.TravelPending && DistanceSquared(p.Goal,b)<gap*gap) return false;
                 }
                 return true;
@@ -419,8 +422,8 @@ namespace Siltline
                 bool open=true;
                 for (int j=0;j<stats.Members && open;j++)
                 {
-                    var a=item.Start(j);
-                    open=Map.Routes.OpenSegment(a,a+front*3,stats.Travel) && Clear(a,a,true);
+                    var a=starts[j]=item.Start(j,front);
+                    open=Map.Routes.OpenSegment(a,a+front*3,stats.Travel) && Clear(a,a,front,true);
                 }
                 if (!open) continue;
                 // At home, navigate around scenery to a free gathering point
@@ -433,17 +436,17 @@ namespace Siltline
                     {
                         float angle=i*2.39996f;
                         var offset=new Vector2(Mathf.Sin(angle),Mathf.Cos(angle))*(12+i*.35f);
-                        leg=f.Yard+offset-item.Start(0);
+                        leg=f.Yard+offset-starts[0];
                         if (Vector2.Dot(front,leg)<6) continue;
                     }
                     else leg=front*(stats.Human ? 6 : 10)+Vector2.Perpendicular(front)*Production.Spread(i)*(stats.Human ? 2 : 3.5f);
                     open=true;
                     for (int j=0;j<stats.Members && open;j++)
                     {
-                        var a=item.Start(j);
+                        var a=starts[j];
                         var b=a+leg;
-                        open=item.Main ? Map.Routes.Reachable(a,b,stats.Travel) && Clear(b,b) :
-                            Map.Routes.OpenSegment(a,b,stats.Travel) && Clear(a,b);
+                        open=item.Main ? Map.Routes.Reachable(a,b,stats.Travel) && Clear(b,b,front) :
+                            Map.Routes.OpenSegment(a,b,stats.Travel) && Clear(a,b,front);
                     }
                     if (open) return true;
                 }
@@ -471,8 +474,8 @@ namespace Siltline
             return false;
         }
 
-        static bool StockInReach(Site site,Vector2 at,int reach) =>
-            site.Node && site.Ammo>0 && DistanceSquared(site.Position,at)<=reach*reach;
+        static bool LocalStock(Force f,Site site,Vector2 at,int reach) =>
+            site.Side==f.Side && site.Ammo>0 && site.Node && DistanceSquared(site.Position,at)<=reach*reach && ServiceOpen(site);
 
         internal static bool ServiceOpen(Site site) => !site.Lost && site.Capture<=0 && site.Host?.Collapsed!=true;
 
@@ -480,7 +483,7 @@ namespace Siltline
         {
             if (plan.Type!=Works.Trench && f.Faction==Faction.Union)
                 foreach (var site in f.Sites)
-                    if (site.Side==f.Side && StockInReach(site,at,f.ResupplyReach) && ServiceOpen(site))
+                    if (LocalStock(f,site,at,f.ResupplyReach))
                         return plan.DirectRate*(1+f.WorkshopPercent/100f);
             return plan.DirectRate;
         }
@@ -542,31 +545,34 @@ namespace Siltline
             return true;
         }
 
-        static bool LocalStock(Force f,Site site,Vector2 at,int reach) =>
-            site.Side==f.Side && StockInReach(site,at,reach) && ServiceOpen(site);
-
-        static bool IssueLocalAmmo(Section s,int turn,ref int issued,bool dry)
+        static bool IssueLocalAmmo(Section s,int turn,ref (int issued,int nextDry) draw,bool dry)
         {
             if (!s.Stats.Human || s.Wiped || s.Safe || s.Isolated) return false;
-            for (int i=0;i<s.People.Length;i++)
+            // Stocks only decrease during the dry rounds. A skipped weapon cannot qualify later.
+            for (int i=dry ? draw.nextDry : 0;i<s.People.Length;i++)
             {
                 var p=s.People[(i+turn)%s.People.Length];
                 if (!p.Mobile || dry && p.Ammo!=0) continue;
                 var member=s.Stats.Member(p.Slot);
                 if (p.Ammo>=member.PersonalStores) continue;
                 int slot=1<<p.Slot;
-                int paid=(issued & slot)!=0 ? member.RoundCost : 0;
+                int paid=(draw.issued & slot)!=0 ? member.RoundCost : 0;
                 int budget=dry ? member.RoundCost : Person.Refill-paid;
                 if (budget<member.RoundCost) continue;
                 foreach (var site in s.Company.Sites)
                 {
                     if (!LocalStock(s.Company,site,p.Position,InfantryReach) ||
                         !ReloadInfantry(p,member,ref site.Ammo,budget)) continue;
-                    issued|=slot;
-                    if (dry) return true;
+                    draw.issued|=slot;
+                    if (dry)
+                    {
+                        draw.nextDry=i+1;
+                        return draw.nextDry<s.People.Length;
+                    }
                     break;
                 }
             }
+            if (dry) draw.nextDry=s.People.Length;
             return false;
         }
 
@@ -586,8 +592,8 @@ namespace Siltline
             // Share even the last delivery one dry weapon per squad at a time.
             // Track paid slots through top-ups and reserve draws this tick only.
             int turn=Ticks/10;
-            System.Span<int> issued=stackalloc int[teams.Count];
-            issued.Clear();
+            System.Span<(int issued,int nextDry)> draws=stackalloc (int,int)[teams.Count];
+            draws.Clear();
             bool again;
             do
             {
@@ -595,24 +601,26 @@ namespace Siltline
                 for (int i=0;i<teams.Count;i++)
                 {
                     var s=teams[(i+turn)%teams.Count];
-                    again|=IssueLocalAmmo(s,turn,ref issued[s.Id],dry:true);
+                    again|=IssueLocalAmmo(s,turn,ref draws[s.Id],dry:true);
                 }
             } while (again);
             for (int i=0;i<teams.Count;i++)
             {
                 var s=teams[(i+turn)%teams.Count];
-                IssueLocalAmmo(s,turn,ref issued[s.Id],dry:false);
+                IssueLocalAmmo(s,turn,ref draws[s.Id],dry:false);
             }
 
             foreach (var s in teams)
             {
-                if (s.Supply!=null || s.Wiped || s.Safe || s.Isolated || !s.Leader.Mobile) continue;
+                if (s.Supply!=null || s.Wiped || s.Safe || s.Isolated) continue;
+                var leader=s.Leader;
+                if (!leader.Mobile) continue;
                 bool freight=s.Stats.Cargo>0;
                 bool vehicle=!s.Stats.Human;
-                if (vehicle && s.Leader.TravelPending) continue;
-                if (s.Reserve<s.Capacity || vehicle && s.Leader.NeedsVehicleAmmo)
+                if (vehicle && leader.TravelPending) continue;
+                var at=leader.Position;
+                if (s.Reserve<s.Capacity || vehicle && leader.NeedsVehicleAmmo)
                 {
-                    var at=s.Position;
                     foreach (var depot in f.Sites)
                     {
                         if (!LocalStock(f,depot,at,f.ResupplyReach)) continue;
@@ -620,7 +628,7 @@ namespace Siltline
                         if (vehicle) s.BeginTransfer(Ticks);
                         break;
                     }
-                    if (vehicle ? s.Leader.NeedsVehicleAmmo : s.Reserve<s.Capacity)
+                    if (vehicle ? leader.NeedsVehicleAmmo : s.Reserve<s.Capacity)
                         foreach (var truck in vehicles)
                         {
                             if (truck.Team==s || truck.Team.Side!=f.Side || truck.Team.Stats.Cargo==0 || truck.Team.Supply!=null || truck.TravelPending ||
@@ -637,7 +645,7 @@ namespace Siltline
                 for (int i=0;i<s.People.Length && s.Reserve>0;i++)
                 {
                     var p=s.People[(i+turn)%s.People.Length];
-                    if (!p.Mobile || (issued[s.Id] & (1<<p.Slot))!=0 || DistanceSquared(p.Position,s.Position)>=225) continue;
+                    if (!p.Mobile || (draws[s.Id].issued & (1<<p.Slot))!=0 || DistanceSquared(p.Position,at)>=225) continue;
                     ReloadInfantry(p,s.Stats.Member(p.Slot),ref s.Reserve,Person.Refill);
                 }
             }

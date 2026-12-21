@@ -423,7 +423,7 @@ namespace Siltline
             {
                 Add(value.HasValue);
                 if (value is not Sighting report) return;
-                Add(report.Key); Add(report.At); Add(report.Position); Add(report.Facing); Add(report.Stats.OrderId); Add(report.Post);
+                Add(report.Key); Add(report.At); Add(report.Position); Add(report.Facing); Add(report.OrderId); Add(report.Post);
             }
 
             // The commander acts on the last delivered roll call even when

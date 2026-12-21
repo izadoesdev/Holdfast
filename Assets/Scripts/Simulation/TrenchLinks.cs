@@ -610,11 +610,12 @@ namespace Siltline
         internal bool ShiftOver(int tick) => tick>=watchUntil;
         internal bool HandedOver(int tick) => Vigil==Vigil.Watching && Watched && tick>=watchUntil+Handover;
 
-        internal bool QuietGuard(int tick) => Team.Stats.Human && Team.Stats!=Profile.Runner &&
+        internal bool QuietGuard(int tick) => (!InTrench || Vigil==Vigil.Watching && CanWatch(tick)) &&
+            Team.Stats.Human && Team.Stats!=Profile.Runner &&
             Team.Party<0 && !Team.Isolated && Team.Garrison==null && HasTeamOrder && Mobile &&
             Health==Condition.Fit && Stance!=Stance.Prone && !Serving && Team.Smoker!=this &&
             !Ducked && !DirectedTarget.HasValue && !(Team.Flight>0 && Team.Leader==this) &&
-            (!InTrench || Vigil==Vigil.Watching && CanWatch(tick)) && QuietAt(tick);
+            QuietAt(tick);
 
         internal void FaceWatch(Vector2 direction)
         {
@@ -1161,12 +1162,14 @@ namespace Siltline
             }
 
             var away=(p.Position-Home(Map.Layout,team.Side)).normalized;
-            bool advance=p.OnMarch && team.Heading!=Vector2.zero && Vector2.Dot(team.Heading,away)>=0;
+            bool marching=p.OnMarch;
+            bool advance=marching && team.Heading!=Vector2.zero && Vector2.Dot(team.Heading,away)>=0;
             var front=advance ? team.Heading : (away+.6f*(Map.Front(team.Side)-p.Position).normalized).normalized;
             var across=Vector2.Perpendicular(front);
             float wing=Vector2.Dot(p.Position-team.Position,across);
             bool rear=team.RearWatch==p && team.People.Length>=4;
             var compass=Person.Compass;
+            int half=compass.Length/2;
             System.Span<float> scores=stackalloc float[compass.Length];
             scores.Clear();
             // Leaders choose first across squads, then their wings. Dependencies
@@ -1178,8 +1181,10 @@ namespace Siltline
             for (int cell=row;cell<row+width;cell++)
             for (var q=(occupants[cell]&friendly)!=0 ? sectors[cell] : null;q!=null;q=q.NextInSector)
             {
-                if (q==p || q.Team.Side!=team.Side || q.Outlook==Vector2.zero) continue;
+                if (q==p || q.Team.Side!=team.Side) continue;
                 if (q.Team.ArrivalOrder!=q.LastOrder && (q.Slot>p.Slot || q.Slot==p.Slot && q.Key>p.Key)) continue;
+                var outlook=q.Outlook;
+                if (outlook==Vector2.zero) continue;
                 var offset=p.Position-q.Position;
                 float gap=offset.sqrMagnitude;
                 if (gap>reach*reach || !q.QuietGuard(Ticks)) continue;
@@ -1188,8 +1193,14 @@ namespace Siltline
                     if (q.Team.Id<team.Id) rear=false;
                     if (q==q.Team.Leader) wing+=Vector2.Dot(offset,across)*.1f;
                 }
-                for (int i=0;i<compass.Length;i++)
-                    if (Vector2.Dot(compass[i],q.Outlook)>.85f) scores[i]-=q.Team==team ? 2f : 1.25f-.6f*gap/(reach*reach);
+                float penalty=q.Team==team ? 2f : 1.25f-.6f*gap/(reach*reach);
+                // The second half of the compass is the exact reverse of the first.
+                for (int i=0;i<half;i++)
+                {
+                    float dot=Vector2.Dot(compass[i],outlook);
+                    if (dot>.85f) scores[i]-=penalty;
+                    else if (dot<-.85f) scores[i+half]-=penalty;
+                }
             }
 
             var preferred=front+across*Mathf.Clamp(.18f*wing,-.65f,.65f);
@@ -1198,7 +1209,7 @@ namespace Siltline
                 var direction=compass[i];
                 float outward=Vector2.Dot(direction,away);
                 // An exposed tail takes the rear quarter, never the line to HQ.
-                if (outward<(rear ? -.85f : -.4f) || !rear && p.OnMarch && Vector2.Dot(direction,team.Heading)<-.4f)
+                if (outward<(rear ? -.85f : -.4f) || !rear && marching && Vector2.Dot(direction,team.Heading)<-.4f)
                     scores[i]=float.NegativeInfinity;
                 else if (rear) scores[i]=.25f*(scores[i]+outward)-2*Mathf.Abs(Vector2.Dot(team.Heading,direction)+.75f);
                 else scores[i]+=Vector2.Dot(preferred,direction);
@@ -1234,7 +1245,7 @@ namespace Siltline
             foreach (var team in Map.Residents)
             foreach (var p in team.People)
             {
-                if (!p.Mobile || !p.InTrench || team.Party>=0)
+                if (!p.InTrench || team.Party>=0 || !p.Mobile)
                 {
                     p.LeaveTrench(Ticks);
                     continue;
@@ -1257,9 +1268,8 @@ namespace Siltline
                 }
                 p.WatchSection=Run(p.TrenchRun)*4+(MatchRules.IndexOf(team.Side)^1);
                 int at=watchRoll.Count;
-                watchRoll.Add(p);
-                for (;at>0 && watchRoll[at-1].WatchSection>p.WatchSection;--at) watchRoll[at]=watchRoll[at-1];
-                watchRoll[at]=p;
+                while (at>0 && watchRoll[at-1].WatchSection>p.WatchSection) --at;
+                watchRoll.Insert(at,p);
             }
             for (int from=0;from<watchRoll.Count;)
             {
@@ -1283,17 +1293,19 @@ namespace Siltline
                 until=roused;
                 source=p;
             }
+            int uncovered=to-from;
             for (int i=from;i<to;i++)
             {
                 var p=watchRoll[i];
                 if (p.Heed(source,until,Ticks)) p.SetVigil(Vigil.Alert,Ticks);
                 else if (p.Vigil!=Vigil.Watching || !p.CanWatch(Ticks)) p.SetVigil(Vigil.Resting,Ticks);
                 // Anyone roused or still on their shift looks after those nearby.
-                if (p.Vigil==Vigil.Alert || p.Vigil==Vigil.Watching && !p.ShiftOver(Ticks)) Cover(from,to,p);
+                if (uncovered>0 && (p.Vigil==Vigil.Alert || p.Vigil==Vigil.Watching && !p.ShiftOver(Ticks)))
+                    uncovered-=Cover(from,to,p);
             }
             // Open ground needs more eyes. Enclosed stretches share one. A
             // finished shift carries on only when nobody else can take it.
-            for (;;)
+            while (uncovered>0)
             {
                 Person next=null;
                 float best=float.NegativeInfinity;
@@ -1308,19 +1320,31 @@ namespace Siltline
                 }
                 if (next==null) break;
                 next.TakeWatch(Ticks);
-                Cover(from,to,next);
+                uncovered-=Cover(from,to,next);
             }
             // The relief is up before the old watch gets down.
             for (int i=from;i<to;i++)
-                if (watchRoll[i].HandedOver(Ticks)) watchRoll[i].SetVigil(Vigil.Resting,Ticks);
+            {
+                var p=watchRoll[i];
+                Debug.Assert(uncovered>0 || p.Watched);
+                if (p.HandedOver(Ticks)) p.SetVigil(Vigil.Resting,Ticks);
+            }
         }
 
-        void Cover(int from,int to,Person watcher)
+        int Cover(int from,int to,Person watcher)
         {
             float reach=watcher.WatchReach;
+            int covered=0;
             for (int i=from;i<to;i++)
-                if ((watchRoll[i].Position-watcher.Position).sqrMagnitude<=reach*reach &&
-                    watcher.SharesOutlook(watchRoll[i])) watchRoll[i].Watched=true;
+            {
+                var p=watchRoll[i];
+                if (!p.Watched && (p.Position-watcher.Position).sqrMagnitude<=reach*reach && watcher.SharesOutlook(p))
+                {
+                    p.Watched=true;
+                    ++covered;
+                }
+            }
+            return covered;
         }
 
         bool NearestPost(Vector2 at,out Vector2Int start,List<Group> selection=null,Vector2Int rejected=default)

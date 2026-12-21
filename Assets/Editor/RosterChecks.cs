@@ -138,9 +138,7 @@ namespace Siltline.Editor
 
         static Skirmish FlatFixture(bool versus=false)
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var game=new Skirmish(flat,new MatchRules(BattleMode.Conquest,versus:versus));
             game.Company.Supplies=1000;
             game.Company.Personnel=50;
@@ -444,9 +442,7 @@ namespace Siltline.Editor
 
         static Sighting CheckDroneRange()
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var game=new Skirmish(flat);
             var team=game.StageCheck(1,Role.Drone,(game.Company.Yard+game.Rival.Yard)*.5f);
             for (int i=0;i<80;i++) game.Tick();

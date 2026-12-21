@@ -847,20 +847,22 @@ namespace Siltline
             foreach (var site in f.Sites)
             {
                 float r = BaseReach(site);
-                if (r>0 && ServiceOpen(site) && DistanceSquared(site.Position,p)<r*r) return true;
+                if (r>0 && DistanceSquared(site.Position,p)<r*r && ServiceOpen(site)) return true;
             }
             return false;
         }
 
-        static bool CanSupportWork(Section team) =>
-            team.Stats!=Profile.Runner && !team.Isolated && !team.Wiped && team.Leader.Mobile;
+        static Person WorkLeader(Section team) =>
+            team.Stats!=Profile.Runner && !team.Isolated && !team.Wiped && team.Leader is { Mobile:true } leader ? leader : null;
+
+        static bool CanSupportWork(Section team) => WorkLeader(team)!=null;
 
         // Where our people are: a base area, or within reach of any unit on the ground.
         internal bool Present(Force f, Vector2 p)
         {
             if (InBaseArea(f,p)) return true;
             foreach (var team in Teams(f.Side))
-                if (CanSupportWork(team) && DistanceSquared(team.Leader.Position,p)<PresenceReach*PresenceReach) return true;
+                if (WorkLeader(team) is Person leader && DistanceSquared(leader.Position,p)<PresenceReach*PresenceReach) return true;
             return false;
         }
 
@@ -907,10 +909,13 @@ namespace Siltline
                 name=label;
             }
             foreach (var site in Own.Sites)
-                if (ServiceOpen(site) && BaseReach(site)>0) Consider(site.Position,BaseReach(site),site.Name);
+            {
+                float radius=BaseReach(site);
+                if (radius>0 && ServiceOpen(site)) Consider(site.Position,radius,site.Name);
+            }
             if (!plan.NeedsBase)
                 foreach (var team in Teams(Viewer))
-                    if (CanSupportWork(team)) Consider(team.Leader.Position,PresenceReach,OwnGroups[team.Id].Call);
+                    if (WorkLeader(team) is Person leader) Consider(leader.Position,PresenceReach,OwnGroups[team.Id].Call);
             return (center,reach,name,name==null ? 0 : Mathf.Max(0,Mathf.FloorToInt(best)+1));
         }
 
@@ -1570,11 +1575,11 @@ namespace Siltline
                 var g=units[team.Id];
                 bool assigned=g.PendingWork==job || team.Work==job;
                 if (autoFortify && assigned && g.Ready) return false;
-                if (team.Role!=Role.Mole || !CanSupportWork(team) || selected==null && team.Bridging) continue;
+                if (team.Role!=Role.Mole || WorkLeader(team) is not Person leader || selected==null && team.Bridging) continue;
                 if (assigned) return false;
-                if (selected!=null || team.Work!=null || team.Leader.Duty==Duty.Working || team.InboundOrder || !g.AllowsDispatch || WorkingEngineer(g) ||
-                    team.Leader.TravelPending || g.PendingWork!=null) continue;
-                float d=DistanceSquared(team.Position,job.Start);
+                if (selected!=null || team.Work!=null || leader.Duty==Duty.Working || team.InboundOrder || !g.AllowsDispatch || WorkingEngineer(g) ||
+                    leader.TravelPending || g.PendingWork!=null) continue;
+                float d=DistanceSquared(leader.Position,job.Start);
                 if (d<distance) { best=team; distance=d; }
             }
             if (best==null) return false;
@@ -1793,15 +1798,15 @@ namespace Siltline
             if (Ticks<w.ResumeAt || w.Building is { Contested:true } or { PendingDamage:>0 }) return true;
             var at=WorkFace(w);
             float radius=w.Plan.Defence || w.Conversion ? DefenceStandoff : BuildingStandoff;
-            var area=Nearby(at,radius);
-            for (int y=area.yMin;y<area.yMax;y++)
-            for (int x=area.xMin;x<area.xMax;x++)
-            for (var p=sectors[y*Columns+x];p!=null;p=p.NextInSector)
+            var (first,stop,width)=SectorRows(at,radius);
+            for (int row=first;row<stop;row+=Columns)
+            for (int cell=row;cell<row+width;cell++)
+            for (var p=sectors[cell];p!=null;p=p.NextInSector)
             {
-                if (!p.Mobile || p.Team.Isolated) continue;
+                bool friendly=p.Team.Side==w.Side;
                 float d=DistanceSquared(p.Position,at);
-                if (p.Team.Side!=w.Side ? d<radius*radius : d<DefenceStandoff*DefenceStandoff && p.UnderFire(Ticks))
-                    return true;
+                if (d<(friendly ? DefenceStandoff*DefenceStandoff : radius*radius) &&
+                    p.Mobile && !p.Team.Isolated && (!friendly || p.UnderFire(Ticks))) return true;
             }
             return false;
         }
@@ -1832,32 +1837,42 @@ namespace Siltline
 
             if (f.Works.Count==0) return;
             var teams=Teams(f.Side);
-            bool hasHelpers=false;
-            foreach (var team in teams)
+            int firstHelper=teams.Count,lastHelper=-1;
+            bool dispatch=Ticks%Production.TicksPerSecond==0;
+            bool working=false;
+            for (int i=0;i<teams.Count;i++)
             {
+                var team=teams[i];
                 if (team.Work is not Assignment job) continue;
-                if (team.Stats.Human) hasHelpers=true;
+                if (team.Stats.Human)
+                {
+                    if (lastHelper<0) firstHelper=i;
+                    lastHelper=i;
+                }
                 if (team.Role==Role.Mole)
                 {
                     long start=Timings.Now;
                     job.Excavating=Operate(team,job);
                     Timings.Lap(Timings.Part.WorkOperate,start);
+                    working|=job.Excavating;
                     if (job.Excavating && job.Sappers!=null) StandDownSappers(job);
                 }
             }
             // A machine can take over a sap detail. Check its current job after all machines have operated.
-            if (hasHelpers)
-            foreach (var team in teams)
-                if (team.Work is Assignment job && team.Stats.Human)
-                {
-                    if (job.Sappers==team) Sap(team,job);
-                    else if (job.Sappers==null) Assist(team,job);
-                }
+            for (int i=firstHelper;i<=lastHelper;i++)
+            {
+                var team=teams[i];
+                if (team.Work is not Assignment job || !team.Stats.Human) continue;
+                if (job.Sappers==team) Sap(team,job);
+                else if (job.Sappers==null) Assist(team,job);
+                working|=job.Excavating;
+            }
+            if (!working && !dispatch) return;
             for (int i=0;i<f.Works.Count;)
             {
                 var w=f.Works[i];
                 if (w.Excavating) AdvanceWork(f,w);
-                else if (!w.Stalled && w.RetryAt<=Ticks && Ticks%Production.TicksPerSecond==0)
+                else if (dispatch && !w.Stalled && w.RetryAt<=Ticks)
                     DispatchExcavator(w);
                 if (i<f.Works.Count && f.Works[i]==w) i++;
             }

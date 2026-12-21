@@ -65,8 +65,9 @@ namespace Siltline
                 driver.TrafficIndex=i;
                 // Each row sees only later drivers. Driver zero still needs
                 // its row, but no earlier row can look it up.
-                driver.PairHead=First(driver.At);
-                if (i>0) Insert(i,driver.At,RoadUser.MeetingRange);
+                var at=driver.At;
+                driver.PairHead=First(at);
+                if (i>0) Insert(i,at,RoadUser.MeetingRange);
             }
         }
 
@@ -212,6 +213,7 @@ namespace Siltline
 
         internal bool RequestStreet(Routes roads,int tick)
         {
+            if (!Moving && !OwnsStreet && requested<0 && street.Count==0) return false;
             int revision=roads.RevisionOf(Travel.Wheel);
             bool disabled=Wreck || WaitingForBank;
             if (OwnsStreet && !disabled && !(parkedInStreet && Moving))
@@ -249,6 +251,7 @@ namespace Siltline
             do
             {
                 var to=index<path.Count ? path[index] : Target;
+                var waypoint=to;
                 float length=Vector2.Distance(from,to);
                 var axis=length>.001f ? (to-from)/length : Forward;
                 var start=from;
@@ -285,7 +288,7 @@ namespace Siltline
                         to+=axis*(clear-distance-length);
                     street.Add(new Routes.Strip(start,to,LaneWidth,.55f));
                 }
-                distance+=found ? Vector2.Distance(from,to) : length;
+                distance+=found && !to.Equals(waypoint) ? Vector2.Distance(from,to) : length;
                 from=to;
                 if (found && distance>=clear) break;
             }

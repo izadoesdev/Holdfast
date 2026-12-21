@@ -245,11 +245,14 @@ namespace Siltline
             start=shape.Local(a);
             delta=shape.Local(b)-start;
             var curve=Bend;
-            Bend=shape.Direction(curve);
             // Bound the curve about its chord in all three local axes. A
             // pitched obstacle sees some of the vertical lift along its length.
             var margin=Vector3.one*.0002f;
-            if (!Bend.Equals(Vector3.zero)) margin+=Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
+            if (!curve.Equals(Vector3.zero))
+            {
+                Bend=shape.Direction(curve);
+                margin+=Vector3.Max(Bend,-Bend)*Mathf.Max(.25f,Time*(Time-1));
+            }
             // A command canopy shares the shell below it. Keep the nearer face across both.
             var mesh=shape.Mesh;
             bool hit=mesh.Shell!=null && Faces(mesh.Shell,margin);
@@ -395,6 +398,9 @@ namespace Siltline
             // Art/people.py puts the sleeves outside the 44 cm chest.
             bool safety=lookout!=null && !p.Inside;
             float margin=safety ? Mathf.Min(.75f,.05f*(p.Position-from.Ground()).magnitude) : 0;
+            // A straight ray missing the safety box also misses the enclosed torso, arms and head.
+            // Legs extend outside it. Curved shots still solve each part independently.
+            bool straightSafety=safety && Bend.Equals(Vector3.zero);
             if (stance==Stance.Prone)
             {
                 // A low muzzle can skim a sleeve. Leave room beside the upper body
@@ -407,9 +413,12 @@ namespace Siltline
                         new(Skirmish.ProneFront+room,.55f,.31f+room));
                     if (Contact!=null) return;
                 }
-                Part(p,travel,p.Facing,new(-.34f,.08f,-.21f),new(.25f,.41f,.21f));
-                Part(p,travel,p.Facing,new(.04f,.02f,-.31f),new(.28f,.36f,.31f));
-                Part(p,travel,p.Facing,new(.24f,.27f,-.14f),new(Skirmish.ProneFront,.55f,.14f));
+                if (!straightSafety || margin<=0)
+                {
+                    Part(p,travel,p.Facing,new(-.34f,.08f,-.21f),new(.25f,.41f,.21f));
+                    Part(p,travel,p.Facing,new(.04f,.02f,-.31f),new(.28f,.36f,.31f));
+                    Part(p,travel,p.Facing,new(.24f,.27f,-.14f),new(Skirmish.ProneFront,.55f,.14f));
+                }
                 for (int side=-1;side<=1;side+=2)
                     Part(p,travel,p.Facing,new(-Skirmish.ProneRear,.01f,.17f*side-.1f),new(-.22f,.29f,.17f*side+.1f));
                 return;
@@ -432,9 +441,12 @@ namespace Siltline
                 Part(p,travel,p.Facing,new(-width,.05f,-width),new(width,top,width));
                 if (Contact!=null) return;
             }
-            Part(p,travel,p.Facing,new(-.16f,hips-.08f,-.22f),new(.19f,chest+.08f,.22f));
-            Part(p,travel,p.Facing,new(-.09f,chest-.25f,-.31f),new(.21f,chest+.1f,.31f));
-            Part(p,travel,p.Facing,new(-.09f,chest+.08f,-.14f),new(.21f,chest+.39f,.14f));
+            if (!straightSafety)
+            {
+                Part(p,travel,p.Facing,new(-.16f,hips-.08f,-.22f),new(.19f,chest+.08f,.22f));
+                Part(p,travel,p.Facing,new(-.09f,chest-.25f,-.31f),new(.21f,chest+.1f,.31f));
+                Part(p,travel,p.Facing,new(-.09f,chest+.08f,-.14f),new(.21f,chest+.39f,.14f));
+            }
             if (stance==Stance.Crouch)
             {
                 Part(p,travel,p.Facing,new(-.18f,.07f,-.26f),new(.09f,hips,-.03f));

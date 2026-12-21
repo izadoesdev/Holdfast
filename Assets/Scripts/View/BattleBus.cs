@@ -174,6 +174,8 @@ namespace Siltline
                 Playing=RenderBlock(data,channels,rate,room,Smoothing(rate));
 
             internal float FilterHz;
+            float coefficient;
+            int filterRate;
 
             internal bool RenderBlock(float[] data,int channels,int rate,Reverb room,float smooth,float combatGain=1)
             {
@@ -192,8 +194,14 @@ namespace Siltline
                 float pan=Pan, gain=Duck ? Gain*combatGain : Gain, pitch=Pitch;
                 float left=gain*Mathf.Sqrt(1-pan),right=gain*Mathf.Sqrt(1+pan);
                 float target=Cutoff;
-                FilterHz=first ? target : FieldAcoustics.SmoothCutoff(FilterHz,target,frames/(float)rate);
-                float filter=1f-Mathf.Exp(-6.283185f*FilterHz/rate);
+                // Cuts zero FilterHz and pooled voices always begin a new attack.
+                if (first || FilterHz<=0 || FilterHz!=target || filterRate!=rate)
+                {
+                    FilterHz=first ? target : FieldAcoustics.SmoothCutoff(FilterHz,target,frames/(float)rate);
+                    coefficient=1f-Mathf.Exp(-6.283185f*FilterHz/rate);
+                    filterRate=rate;
+                }
+                float filter=coefficient;
                 bool live=Render(ref direct,Sound,Loop ? 1 : Sound.Trim*Mathf.Sqrt(1-Perspective));
                 if (Far!=null) live|=Render(ref distant,Far,Far.Trim*Mathf.Sqrt(Perspective));
                 return live;
@@ -424,6 +432,7 @@ namespace Siltline
         void Drain()
         {
             int end=Volatile.Read(ref written);
+            if (consumed==end) return;
             var ring=Volatile.Read(ref commands);
             for (int i=consumed;i!=end;i=unchecked(i+1))
             {

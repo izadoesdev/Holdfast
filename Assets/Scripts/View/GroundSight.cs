@@ -335,7 +335,10 @@ namespace Siltline
                     if ((remaining&1)==0)
                     {
                         // Charge skipped tiles exactly as before so scan slices end at the same cell.
-                        int skip=remaining==0 ? Math.Min(columns-x,visits-reserve) : 1;
+                        int maxSkip=Math.Min(columns-x,visits-reserve);
+                        int skip=remaining==0 ? maxSkip : 1;
+                        while (skip<maxSkip && (remaining&(1UL<<skip))==0) ++skip;
+                        Debug.Assert(skip>0 && (remaining==0 || (remaining&((1UL<<skip)-1))==0));
                         visits-=skip;
                         cursor+=skip;
                         if (cursor==coverage.Length) cursor=0;
@@ -348,20 +351,20 @@ namespace Siltline
                     --pending;
                     source=cell=0;
                 }
-                int left=x*Span, bottom=row*Span;
+                int left=x*Span, bottom=row*Span, right=left+Span, top=bottom+Span;
                 int n=0;
                 visits-=cached;
                 bool outside=count==cached && source==0;
                 for (int i=0;i<cached;i++)
                 {
                     ref readonly var eye=ref observers[i].Eye;
-                    if (eye.Radius<=0 || eye.At.x+eye.Radius<left || eye.At.x-eye.Radius>=left+Span ||
-                        eye.At.y+eye.Radius<bottom || eye.At.y-eye.Radius>=bottom+Span) continue;
+                    if (eye.Radius<=0 || eye.At.x+eye.Radius<left || eye.At.x-eye.Radius>=right ||
+                        eye.At.y+eye.Radius<bottom || eye.At.y-eye.Radius>=top) continue;
                     nearby[n++]=i;
                     if (!outside) continue;
                     // A circle's bounding box can cover entire tiles beyond the last visible sample.
-                    var nearest=new Vector2(Mathf.Clamp(eye.At.x,left+Cell/2,left+Span-Cell/2),
-                        Mathf.Clamp(eye.At.y,bottom+Cell/2,bottom+Span-Cell/2));
+                    var nearest=new Vector2(Mathf.Clamp(eye.At.x,left+Cell/2,right-Cell/2),
+                        Mathf.Clamp(eye.At.y,bottom+Cell/2,top-Cell/2));
                     outside=!Look.InReach((nearest-eye.At).sqrMagnitude,eye.Radius);
                 }
                 int limit=n+count-cached;
@@ -376,7 +379,7 @@ namespace Siltline
                 while (cell<Tile*Tile && traces>0 && visits>0)
                 {
                     --visits;
-                    var at=new Vector2(left+cell%Tile*Cell+Cell/2,bottom+cell/Tile*Cell+Cell/2);
+                    var at=new Vector2(left+(cell&(Tile-1))*Cell+Cell/2,bottom+cell/Tile*Cell+Cell/2);
                     float? target=null;
                     bool seen=false;
                     while (source<limit && traces>0 && visits>0)

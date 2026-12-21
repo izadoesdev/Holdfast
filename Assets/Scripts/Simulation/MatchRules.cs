@@ -47,7 +47,7 @@ namespace Siltline
         {
             var current=this;
             Faction Next(int side) => side==change ? (Faction)(((int)current.FactionFor(side)+1)%FactionCount) : current.FactionFor(side);
-            return new MatchRules(Mode,Minutes,Supplies,Rival,TownTarget,count>2 || ai!=2,
+            return new MatchRules(Mode,Minutes,Supplies,Rival,TownTarget,ai!=2,
                 Next(1),count,ai,Next(-1),Next(2),Next(-2));
         }
 
@@ -65,8 +65,7 @@ namespace Siltline
         internal static bool Supports(BattleMode mode,int armies) => armies==2 || !Timed(mode);
         public int Deadline => Timed(Mode) ? Minutes*1200 : 0;
         public static string Title(BattleMode mode) => mode==BattleMode.TownControl ? "Town Control" : mode.ToString();
-        public string Objective => ObjectiveFor(1);
-        internal string ObjectiveFor(int side,Vale layout=null) => Mode switch
+        internal string ObjectiveFor(int side,Vale layout) => Mode switch
         {
             BattleMode.TownControl => townObjective,
             BattleMode.Holdout => side==1 ? $"Bring two groups from {Town.District(layout)[0].name} to Alder by truck." :
@@ -83,7 +82,6 @@ namespace Siltline
             Faction flintFaction=Faction.China)
         {
             TownTarget=townTarget is Town.Short or Town.Medium or Town.Long ? townTarget : Town.Standard;
-            townObjective=$"Lead in blocks to score. First to {TownTarget} wins.";
             if (teamCount is <2 or >4) throw new System.ArgumentOutOfRangeException(nameof(teamCount));
             extraTeams=teamCount-2;
             Versus = versus || teamCount>2;
@@ -94,6 +92,7 @@ namespace Siltline
             AlderFaction = alderFaction;
             Rival = rival;
             Mode = Supports(mode,teamCount) ? mode : BattleMode.TownControl;
+            townObjective=Mode==BattleMode.TownControl ? $"Lead in blocks to score. First to {TownTarget} wins." : null;
             Minutes = minutes;
             Supplies = supplies;
         }

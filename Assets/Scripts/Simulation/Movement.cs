@@ -413,7 +413,8 @@ namespace Siltline
         {
             map=battlefield;
             if (WaitingForBank) moving=false;
-            if (Wreck)
+            bool wreck=Wreck;
+            if (wreck)
             {
                 moving=false;
                 next=at;
@@ -429,7 +430,7 @@ namespace Siltline
             // more ticks. Only actual progress or ending the job clears its age.
             bool pending=moving || (vehicle!=null ? vehicle.Stalled : truck.State is Freight.Blocked or Freight.Outbound or Freight.Homebound);
             if (!pending && OwnsStreet) parkedInStreet=true;
-            if (!pending || Wreck || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
+            if (!pending || wreck || (at-anchor).sqrMagnitude>1) { anchor=at; Still=0; failedYield=null; }
             else if (moving) ++Still;
             At=at;
             eyeAt=float.NaN;
@@ -447,11 +448,10 @@ namespace Siltline
             Behind=null;
             // Replanning can erase a blocked pull-over before its timeout.
             // Give the other driver a chance instead of renewing it in place.
-            if (YieldingTo!=null && Still>=QueuedTicks && next!=turn && next!=shoulder)
-                failedYield=YieldingTo;
-            if (!moving || (next!=turn && next!=shoulder) ||
-                (YieldingTo!=null && (YieldingTo.vehicle!=null ? !YieldingTo.vehicle.Mobile : YieldingTo.truck.Wrecked)))
-                YieldingTo=null;
+            if (YieldingTo==null) return;
+            bool offRoute=next!=turn && next!=shoulder;
+            if (Still>=QueuedTicks && offRoute) failedYield=YieldingTo;
+            if (!moving || offRoute || YieldingTo.Wreck) YieldingTo=null;
         }
 
         internal void Apply()
@@ -1168,11 +1168,16 @@ namespace Siltline
                     !p.Short && !p.Pinned && tick>=p.DiveUntil && !p.Delayed;
                 if (!p.Marching) continue;
                 p.MarchSide=Vector2.zero;
-                float left=p.RouteLeft;
-                if (guide==null) { guide=p; guideLeft=left; }
-                p.Lag=left-guideLeft;
+                if (guide==null)
+                {
+                    guide=p;
+                    guideLeft=p.RouteLeft;
+                    p.Lag=0;
+                    continue;
+                }
                 var delta=guide.Position-p.Position;
-                if (TrenchOrder!=LastOrder && p!=guide && !p.InPassage && !guide.InPassage && delta.sqrMagnitude<576 &&
+                bool projected=false;
+                if (TrenchOrder!=LastOrder && !p.InPassage && !guide.InPassage && delta.sqrMagnitude<576 &&
                     Vector2.Dot(guide.Leg,p.Leg)>.72f)
                 {
                     var offset=p.MarchOffset-guide.MarchOffset;
@@ -1186,8 +1191,10 @@ namespace Siltline
                     {
                         p.Lag=Vector2.Dot(delta,guide.Leg)-offset.y;
                         p.MarchSide=across*Mathf.Clamp(error*.66f,-1.35f,1.35f);
+                        projected=true;
                     }
                 }
+                if (!projected) p.Lag=p.RouteLeft-guideLeft;
                 rear=Mathf.Max(rear,p.Lag);
             }
             if (guide==null) return;
@@ -2582,9 +2589,9 @@ namespace Siltline
             {
                 candidate = next;
             }
-            else if (!KeepsTrench(map,candidate) || !nav.OpenSegment(Position,candidate,mode) ||
-                     (InPassage && !nav.OpenSegment(candidate,Vector2.MoveTowards(Position,next,2),mode)) ||
-                     (candidate-next).sqrMagnitude >= distance*distance-.0001f)
+            else if ((candidate-next).sqrMagnitude >= distance*distance-.0001f ||
+                     !KeepsTrench(map,candidate) || !nav.OpenSegment(Position,candidate,mode) ||
+                     (InPassage && !nav.OpenSegment(candidate,Vector2.MoveTowards(Position,next,2),mode)))
             {
                 // Take the known clear segment if local steering would leave it.
                 // Brake through a reversal before stepping onto the clear leg.
@@ -2869,7 +2876,8 @@ namespace Siltline
             // They can still turn or change gear without checking every bend.
             float pace=Headway==0 ? 1 : map.CrossingSpeed(Position,Backing ? -Facing : Facing,1,tracked);
             speed*=pace;
-            float limit=Headway<=0 ? 0 : nav.RoadSpeed(steps,cursor,Position,speed,braking,tracked?1.9f:2.7f,docking && cursor+2==steps.Count);
+            float limit=Headway<=0 ? 0 : nav.RoadSpeed(steps,cursor,Position,speed,braking,tracked?1.9f:2.7f,
+                docking && cursor+2==steps.Count,distance);
             if (!tracked)
             {
                 var from=Position;

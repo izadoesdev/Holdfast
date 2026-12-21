@@ -124,8 +124,21 @@ namespace Siltline.Editor
             readonly bool was;
             readonly ulong slice;
             readonly Timings.Distribution ticks = new();
-            const int SpikeDetails = 12;
-            readonly List<(double ms,string what)> spikes = new(SpikeDetails);
+            // Snapshot values only. Formatting here would add strings to the heap window.
+            sealed class Peak
+            {
+                internal readonly double[] Times = new double[(int)Part.Routes+1];
+                internal double Ms => Times[(int)Part.Tick];
+                internal int Tick, Battle, Searches;
+                internal long Cells;
+                internal (int cells, Vector2 from, Vector2 to, Travel mode, bool found, bool around, int cost, int estimate) Largest;
+#if UNITY_EDITOR
+                internal Skirmish.StepSample Walk;
+#endif
+            }
+            const int Slowest = 3;
+            readonly Peak[] peaks = new Peak[12];
+            string slowTicks;
             int spikeCount;
             readonly Progress vehicles;
             long growth, worstGrowth;
@@ -145,6 +158,7 @@ namespace Siltline.Editor
                 FieldWarmup.Compile();
                 this.name = name;
                 vehicles = new Progress(name);
+                for (int i=0;i<peaks.Length;i++) peaks[i]=new Peak();
                 // The incremental collector works in 3 ms slices whenever
                 // allocation calls for one, which would land in whatever system
                 // allocated. Keep slices short and report heap growth separately.
@@ -184,23 +198,26 @@ namespace Siltline.Editor
                 if (walking>peakWalk.total) peakWalk=(vehicles.Battle,game.Ticks,walking,game.WalkingSample);
 #endif
                 double cpu = ns*Timings.ToMs;
-                if (cpu <= SpikeMs) return;
-                ++spikeCount;
-                // Keep only the details we print, so slow machines don't inflate the heap sample.
-                if (spikes.Count==SpikeDetails)
+                // Even when there are no spikes, keep the three slowest eligible ticks.
+                int at=Slowest-1;
+                if (cpu>SpikeMs) { ++spikeCount; at=peaks.Length-1; }
+                var peak=peaks[at];
+                if (cpu<=peak.Ms) return;
+                while (at>0 && peaks[at-1].Ms<cpu)
                 {
-                    if (cpu<=spikes[^1].ms) return;
-                    spikes.RemoveAt(spikes.Count-1);
+                    peaks[at]=peaks[at-1];
+                    --at;
                 }
-                string what = $"tick {game.Ticks} {cpu:F2} ms: {Heaviest()}; {routes.Searches-searches} route searches over {routes.Expanded-cells} cells, largest {routes.Largest}, battle {vehicles.Battle}";
+                peaks[at]=peak;
+                peak.Tick=game.Ticks;
+                peak.Battle=vehicles.Battle;
+                peak.Searches=routes.Searches-searches;
+                peak.Cells=routes.Expanded-cells;
+                peak.Largest=routes.Largest;
+                for (var p=Part.Tick;p<=Part.Routes;p++) peak.Times[(int)p]=Timings.Last(p);
 #if UNITY_EDITOR
-                // Format only after the measured tick and only for spikes.
-                // Walking includes drivers, medics and other non-travel duties.
-                if (walking>0) what += ", "+game.WalkingSample;
+                peak.Walk=game.WalkingSample;
 #endif
-                int at=spikes.Count;
-                while (at>0 && spikes[at-1].ms<cpu) --at;
-                spikes.Insert(at,(cpu,what));
             }
 
             void RecordFrame(int tick,long ns)
@@ -229,9 +246,23 @@ namespace Siltline.Editor
                 }
 #endif
                 LoadChecks.Require(ticks.Max>0,$"{name}: no timed collection-free ticks after warm-up");
+                LoadChecks.Require(peaks[0].Ms==ticks.Max && peaks[0].Tick==ticks.MaxAt,"lost the slowest tick breakdown");
                 LoadChecks.Require(frameEnd > 0,$"{name}: no window of {frame.Length} consecutive measured ticks");
                 vehicles.Require();
-                foreach (var spike in spikes) Debug.Log($"LOAD {name} spike {spike.what}");
+                slowTicks="slowest ticks (ms, includes nested parts)";
+                for (int i=0;i<peaks.Length;i++)
+                {
+                    var peak=peaks[i];
+                    if (peak.Ms==0 || i>=Slowest && peak.Ms<=SpikeMs) break;
+                    string parts=Heaviest(peak.Times);
+                    if (i<Slowest) slowTicks+=$" battle {peak.Battle} @{peak.Tick} {peak.Ms:F3} [{parts}]";
+                    if (peak.Ms<=SpikeMs) continue;
+                    string what=$"tick {peak.Tick} {peak.Ms:F2} ms: {parts}; {peak.Searches} route searches over {peak.Cells} cells, largest {peak.Largest}, battle {peak.Battle}";
+#if UNITY_EDITOR
+                    if (peak.Times[(int)Part.Walking]>0) what+=", "+peak.Walk;
+#endif
+                    Debug.Log($"LOAD {name} spike {what}");
+                }
                 Debug.Log($"LOAD {name}: {game.People.Count} people, {ticks.Count} ticks measured ({collected} with a collection left out), "+
                     $"{spikeCount} over {SpikeMs:F1} ms; {Summary}; longest vehicle stall {vehicles.Longest*Skirmish.Step:F2} s ({vehicles.Worst}); "+
                     vehicles.FreightDetail+
@@ -244,7 +275,7 @@ namespace Siltline.Editor
             internal string Summary =>
                 $"worst tick {ticks.Max:F2} ms, tick p99 {ticks.Percentile(.99):F2} ms, worst {frame.Length}x frame {WorstFrame:F2} ms ({FrameWindow}), "+
                 $"{growth/ticks.Count} bytes of managed heap growth per tick (most {worstGrowth}), "+
-                $"vehicle stall {vehicles.Longest*Skirmish.Step:F2} s, {vehicles.FreightSummary}";
+                $"vehicle stall {vehicles.Longest*Skirmish.Step:F2} s, {vehicles.FreightSummary}, {slowTicks}";
         }
 
         // Every vehicle under orders keeps getting nearer along its route. A new,
@@ -422,14 +453,15 @@ namespace Siltline.Editor
             }
         }
 
-        // The systems that took most of the last tick.
-        static string Heaviest()
+        static string Heaviest(double[] times)
         {
             var parts = new List<(double ms,Part part)>();
             for (var p = Part.Motion; p <= Part.Routes; ++p)
-                if (Timings.Last(p) > .2) parts.Add((Timings.Last(p),p));
+                if (times[(int)p]>0) parts.Add((times[(int)p],p));
             parts.Sort((a,b) => b.ms.CompareTo(a.ms));
-            return string.Join(", ",parts.ConvertAll(x => $"{x.part} {x.ms:F2}"));
+            // Include the three busiest systems on fast ticks and every part over 0.2 ms.
+            while (parts.Count>3 && parts[^1].ms<=.2) parts.RemoveAt(parts.Count-1);
+            return string.Join(", ",parts.ConvertAll(x => $"{x.part} {x.ms:F3}"));
         }
 
         internal static void Require(bool ok,string detail)

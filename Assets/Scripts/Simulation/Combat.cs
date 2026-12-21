@@ -393,7 +393,7 @@ namespace Siltline
             }
             if (window==null && !enemy.Inside)
             {
-                float share=Exposure(enemy,point,exposure);
+                float share=Exposure(enemy,delta,distanceSquared,exposure);
                 if (share!=1 && !InReach(distanceSquared,reach*share)) return false;
                 if (!GroundSight(map,enemy,point)) return false;
             }
@@ -412,8 +412,8 @@ namespace Siltline
 
         // A visible contact can warrant a report even when the weapon
         // cannot clear the sill. Keep both results from the same look.
-        internal bool Spot(Battlefield map,Person p,out bool blocked) =>
-            Spot(map,p,p.Aperture,null,true,out blocked);
+        internal bool Spot(Battlefield map,Person p,out bool blocked,Skirmish game=null) =>
+            Spot(map,p,p.Aperture,out blocked,game);
 
         // No sight into the hallway. A brief duck can preserve a lock on
         // the same opening, but cannot expose anyone new to the camera.
@@ -423,16 +423,24 @@ namespace Siltline
         bool Spot(Battlefield map,Person p,Vector2 point,float? exposure,bool retainWitness,out bool blocked)
         {
             blocked=false;
-            bool engaged=p==observer.Target, tracking=engaged && tick<observer.LookUntil;
+            bool tracking=p==observer.Target && tick<observer.LookUntil;
             if (!exposure.HasValue && Hidden(p,!overall && tracking)) return false;
-            float share=Exposure(p,point,exposure);
+            // A doorway crossing uses ordinary point sight, even for a tracked contact.
+            bool doorway=p.Inside && !p.AtPost;
+            var delta=point-Eye;
+            float d=delta.sqrMagnitude;
+            if (!InArc(delta,d,tracking && !doorway)) return false;
+            var into=p.Inside && !doorway ? p.Building : null;
+            float reach=ReachToward(delta), limit=doorway ? 1 : 1+ReleaseMargin;
+            if (!InReach(d,reach*limit,into,p.Post)) return false;
+            float share=Exposure(p,delta,d,exposure);
             bool following=overall ? retainWitness && observer==p.SightFor(observer.Team.Side).Witness : tracking ||
                 observer.Seen is Sighting last && last.Key==p.Key && tick-last.At<Person.ContactMemory &&
                 (last.Position-p.Position).sqrMagnitude<64;
             if (following) share=Mathf.Lerp(share,1,.75f)+ReleaseMargin;
-            if (p.Inside && !p.AtPost) return Sees(map,point,p.Team.Stats.Eye,share:Mathf.Min(1,share));
-            var into=p.Inside ? p.Building : null;
-            if (!InView(point,into,share,tracking,p.Post)) return false;
+            Debug.Assert(share<=1+ReleaseMargin);
+            if (share<limit && !InReach(d,reach*share,into,p.Post)) return false;
+            if (doorway) return TracePoint(map,point,p.Team.Stats.Eye,null,-1,null,out _);
             if (window==null && into==null) return GroundSight(map,p,point);
             var launch=!overall && window!=null ? LaunchAt(observer,p.Team.Stats,p.Facing) : null;
             float height=window!=null && !p.Inside ?
@@ -444,9 +452,9 @@ namespace Siltline
             watcher.Launcher && stats is { Human:false } ? (stats.Family,facing) : null;
 
         // Only live fire control checks moving plates. Sight and reports remain independent.
-        internal bool Spot(Battlefield map,Person p,out bool blocked,Skirmish game)
+        internal bool Spot(Battlefield map,Person p,Vector2 point,out bool blocked,Skirmish game)
         {
-            if (!Spot(map,p,out blocked)) return false;
+            if (!Spot(map,p,point,null,true,out blocked)) return false;
             if (!blocked && game!=null && !observer.Ducked && !p.Ducked &&
                 window?.Model is "MGNest" or "Bunker" && (observer.Gunner || observer.Launcher && !p.Team.Stats.Human))
                 blocked=game.MountBlocked(observer,p);
@@ -454,14 +462,12 @@ namespace Siltline
         }
 
         // Only posture is shared between witnesses. A flank for one can be in plain view of another.
-        float Exposure(Person p,Vector2 point,float? posture)
+        float Exposure(Person p,Vector2 delta,float d,float? posture)
         {
             if (observer.Target==p) return 1;
             float share=posture ?? Conspicuous(p);
-            if (!p.Team.Stealth || p.Stance==Stance.Stand || p.Exposed || !p.Sneaking(tick) ||
+            if (d<=CloseSquared || !p.Team.Stealth || p.Stance==Stance.Stand || p.Exposed || !p.Sneaking(tick) ||
                 p.AtPost && p.Building.IsRoof(p.Post) || p.Team.Side==observer.Team.Side) return share;
-            var delta=point-Eye;
-            if (delta.sqrMagnitude<=CloseSquared) return share;
             bool cover=p.Sheltered || p.CrossingDoor || p.Building!=null && (p.Position-p.Building.Door).sqrMagnitude<=4;
             var facing=observer.TurretFacing!=Vector2.zero ? observer.TurretFacing : observer.Facing;
             float advantage=cover ? 1 : Mathf.InverseLerp(.7f,0,Vector2.Dot(facing,delta)/delta.magnitude);
@@ -490,11 +496,16 @@ namespace Siltline
 
         bool InView(Vector2 point,Structure into,float share,bool tracking,int post)
         {
+            var delta=point-Eye;
+            float d=delta.sqrMagnitude;
+            if (!InReach(d,ReachToward(delta)*share,into,post) || !InArc(delta,d,tracking)) return false;
+            return into==null || post>=0 || Vector2.Dot(point-into.Center,delta)<0;
+        }
+
+        bool InArc(Vector2 delta,float d,bool tracking)
+        {
             if (window!=null && !observer.WatchingPost) return false;
             if (observer.Ducked && (overall || !tracking || observer.Pinned)) return false;
-            var delta=point-Eye;
-            float d=delta.sqrMagnitude, reach=ReachToward(delta)*share;
-            if (!InReach(d,reach,into,post)) return false;
             // Foot travel and attention can diverge while sidestepping or backing
             // away. Only a known contact can use the last observed bearing.
             if (!overall && window==null && d>CloseSquared && !Profile.Armored(observer.Team.Role))
@@ -503,7 +514,6 @@ namespace Siltline
                 if (forward<0 && forward<-.18f*Mathf.Sqrt(d) &&
                     (!tracking || Vector2.Dot(observer.LookFacing,delta)<=0)) return false;
             }
-            if (into!=null && post<0 && Vector2.Dot(point-into.Center,delta)>=0) return false;
             return true;
         }
 
@@ -1221,12 +1231,18 @@ namespace Siltline
         internal void See(Person other,int tick) =>
             See(new Sighting(other,tick,ReportName));
 
-        internal void Track(Battlefield map,int tick,Skirmish game=null)
+        internal (Look look,float distanceSquared) Track(Battlefield map,int tick,Skirmish game=null)
         {
-            if (Target==null || !Mobile) return;
-            if (!Target.Mobile || Target.Team.Isolated ||
-                !CanEngage(Target,(Target.Aperture-Aperture).sqrMagnitude,tick,RangeSquared) ||
-                !new Look(this,tick).Spot(map,Target,out bool blocked,game))
+            if (Target==null || !Mobile) return default;
+            if (!Target.Mobile || Target.Team.Isolated)
+            {
+                DropContact(tick);
+                return default;
+            }
+            var look=new Look(this,tick);
+            var point=Target.Aperture;
+            float d=(point-look.Eye).sqrMagnitude;
+            if (!CanEngage(Target,d,tick,RangeSquared) || !look.Spot(map,Target,point,out bool blocked,game))
                 DropContact(tick);
             else if (blocked)
             {
@@ -1239,6 +1255,7 @@ namespace Siltline
                 if (Team.Stats.MountedGun && !Target.Ducked && game!=null)
                     GunSlope=game.MountSlope(this,Target);
             }
+            return (look,d);
         }
 
         internal float MovementAccuracy()
@@ -2144,7 +2161,7 @@ namespace Siltline
                 if (p.Team.Stats.Human || p.Team.Stats.MountedGun) p.AdvanceReload(Ticks);
                 p.Cover(Ticks);
                 if (p.Team.SuppressArea is { } area && SuppressPosition(p,area)) continue;
-                p.Track(Map,Ticks,this);
+                var (look,d)=p.Track(Map,Ticks,this);
                 if (Profile.Armored(p.Team.Role) && !p.Traverse(Ticks)) continue;
                 // Cover already governs the time spent below the sill.
                 if (!p.ReadyToFire(Ticks)) continue;
@@ -2152,7 +2169,8 @@ namespace Siltline
                 // Keep tracking until impact, but save the next round if the
                 // hits already on their way will finish this vehicle.
                 if (enemy.LethalHitPending) continue;
-                float d=(p.Aperture-enemy.Aperture).sqrMagnitude;
+                // Traverse changes the live bearing, not either aperture.
+                Debug.Assert(look.Observer==p && d==(p.Aperture-enemy.Aperture).sqrMagnitude);
                 if (p.Pinned && Roll()>.12f) { p.NextRound=Ticks+16; continue; }
                 bool suppressing=p.ShouldSuppress(enemy,Ticks);
                 if (!suppressing && p.SettlingOnMarch(d)) continue;
@@ -2161,11 +2179,11 @@ namespace Siltline
                     p.BreakBurst(Ticks);
                     if (!p.Ready(Ticks)) continue;
                 }
-                if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(p,enemy)) continue;
+                if (!suppressing && p.CanThrow(Ticks,d) && TryThrow(look,enemy)) continue;
                 if (p.NeedsGrenade(enemy.Team.Stats))
                 { p.DropContact(Ticks); continue; }
                 Vector3? firingPoint=null;
-                if (FriendlyBlocks(new Look(p,Ticks),enemy,ref firingPoint,commit:true)) continue;
+                if (FriendlyBlocks(look,enemy,ref firingPoint,commit:true)) continue;
                 if (!p.SpendRound()) { p.NextRound=Ticks+10; continue; }
                 Shoot(p,enemy,Mathf.Sqrt(d),suppressing);
             }
@@ -2797,13 +2815,15 @@ namespace Siltline
             if (!felt && !hit && reached) enemy.Suppress(from,pressure*.5f,Ticks);
         }
 
-        internal bool TryThrow(Person p,Person enemy)
+        internal bool TryThrow(Person p,Person enemy) => TryThrow(new Look(p,Ticks),enemy);
+
+        bool TryThrow(in Look look,Person enemy)
         {
+            var p=look.Observer;
             var at=enemy.Aperture;
             p.NextThrow=Ticks+80+KeyDelay(p);
             if (!enemy.Sheltered && !Profile.Armored(enemy.Team.Role))
             {
-                var look=new Look(p,Ticks);
                 bool cluster=false;
                 foreach (var q in enemy.Team.People)
                     if (q!=enemy && q.Mobile && DistanceSquared(q.Aperture,at)<16 && look.Sees(Map,q))

@@ -279,10 +279,11 @@ namespace Siltline
             {
                 var shape=(a,b,size,dashes,field.SurfaceRevision,floor);
                 int start=vertexCount;
-                if (!changed && lineCount<previousLines && lines[lineCount].shape.Equals(shape))
+                var saved=lineCount<previousLines ? lines[lineCount] : default;
+                if (!changed && lineCount<previousLines && saved.shape.Equals(shape))
                 {
-                    var saved=lines[lineCount];
                     Replay(saved.start,saved.end,tint);
+                    if (saved.start==start) { ++lineCount; return; }
                 }
                 else
                 {
@@ -383,11 +384,12 @@ namespace Siltline
         {
             var shape=(center,radius,width,gap,directions.Length);
             int start=vertexCount;
-            if (!changed && ringCount<previousRings && rings[ringCount].shape.Equals(shape) &&
-                RingGroundUnchanged(field,previousCuts,center,radius,width))
+            var saved=ringCount<previousRings ? rings[ringCount] : default;
+            if (!changed && ringCount<previousRings && saved.shape.Equals(shape) &&
+                (previousCuts==ringCuts || RingGroundUnchanged(field,previousCuts,center,radius,width)))
             {
-                var saved=rings[ringCount];
                 Replay(saved.start,saved.end,color);
+                if (saved.start==start && saved.cut==cut) { ++ringCount; return; }
             }
             else
             {
@@ -836,12 +838,13 @@ namespace Siltline
             var s=b+end*right;
             var shape=(p,q,r,s,across,field.Cuts.Count,trench);
             int offset=vertexCount;
-            if (stripCount<previousStrips && strips[stripCount].shape.Equals(shape) &&
+            var saved=stripCount<previousStrips ? strips[stripCount] : default;
+            if (stripCount<previousStrips && saved.shape.Equals(shape) &&
                 (previousHoles==holes || !NewCraterNear((a+b)*.5f,Vector2.Distance(a,b)*.5f+
                     2*Mathf.Max(start.magnitude,end.magnitude)*Mathf.Max(Mathf.Abs(left),Mathf.Abs(right)),previousHoles)))
             {
-                var saved=strips[stripCount];
                 Replay(saved.start,saved.end,tint);
+                if (saved.start==offset) { ++stripCount; return; }
             }
             else
             {
@@ -894,7 +897,7 @@ namespace Siltline
             float half=plan.Radius;
             bool distant=half<pixel*4;
             float rail=Mathf.Clamp(pen*1.45f,.16f,half*.42f)/half;
-            if (!distant) Banks(path,half,distances,banks);
+            bool banksReady=false;
             for (int i=1;i<path.Count;i++)
             {
                 var a=path[i-1];
@@ -917,6 +920,11 @@ namespace Siltline
                 {
                     advancing-=left;
                     continue;
+                }
+                if (!banksReady)
+                {
+                    Banks(path,half,distances,banks);
+                    banksReady=true;
                 }
                 var edge=banks[i];
                 var start=Vector2.Lerp(banks[i-1],edge,clip);
@@ -1174,6 +1182,7 @@ namespace Siltline
             pixel=play.Rig.Span/Mathf.Max(1,lens.pixelHeight);
             // The orthographic field has no roll. Only cull sideways, with room for late camera shake.
             fieldRight=play.Rig.Right;
+            var fieldNorth=Vector2.Perpendicular(fieldRight);
             sideLimit=play.AtTitle ? float.PositiveInfinity : play.Rig.Span*(lens.aspect*.5f+.02f)+2*pixel;
             // A ground-space pixel along the view direction is foreshortened by the camera pitch.
             groundPixel=pixel/Mathf.Max(.5f,Mathf.Abs(lens.transform.forward.y));
@@ -1191,7 +1200,7 @@ namespace Siltline
             {
                 if (work.Unit.Side!=play.Game.Viewer) continue;
                 float remaining=work.Progress*6;
-                var at=work.At-play.Rig.North*3;
+                var at=work.At-fieldNorth*3;
                 WorkEdge(at-fieldRight*3,at+fieldRight*3,work.Unit.Pending ? amber : clear,ref remaining);
                 Ring(work.At,2.4f,pen,planned,4);
             }
@@ -1242,12 +1251,12 @@ namespace Siltline
                 else Ribbon(job.Path,job.Plan,tint,job);
                 if (job.Stalled)
                 {
-                    var at=job.Line ? job.Focus : (job.Building?.Center ?? job.Start)-play.Rig.North*((job.Building?.Radius ?? job.Plan.Radius)+1);
+                    var at=job.Line ? job.Focus : (job.Building?.Center ?? job.Start)-fieldNorth*((job.Building?.Radius ?? job.Plan.Radius)+1);
                     float r=Mathf.Max(.6f,pen*3);
                     for (int s=-1;s<=1;s+=2)
                     {
-                        var x=at+play.Rig.Right*(s*r*.48f);
-                        Trace(x-play.Rig.North*r,x+play.Rig.North*r,tint,r*.45f);
+                        var x=at+fieldRight*(s*r*.48f);
+                        Trace(x-fieldNorth*r,x+fieldNorth*r,tint,r*.45f);
                     }
                 }
             }

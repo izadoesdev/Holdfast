@@ -1205,20 +1205,20 @@ namespace Siltline.Editor
             var b=a+new Vector2(8,0);
             Require(game.Commission(Works.Sandbags,a,b)==null,"sandbag order");
             int Ours() { int n=0; foreach (var line in game.Map.Defences) if (line.side>0) ++n; return n; }
-            bool partial=false;
+            bool sawPartialWall=false;
             for (int t=0;t<20*90 && Ours()==0;t++)
             {
                 game.Tick();
-                if (partial) continue;
+                if (sawPartialWall) continue;
                 foreach (var work in game.WorksInProgress)
                     if (work.Type==Works.Sandbags && work.VisibleMetres>=2 && work.VisibleMetres<5)
                     {
-                        partial=true;
+                        sawPartialWall=true;
                         Require(!game.Map.Routes.Free(a+Vector2.right,Travel.Foot) &&
                             game.Map.Routes.Free(b-Vector2.right,Travel.Foot),"unfinished wall blocked the wrong span");
                     }
             }
-            Require(partial,"no partial wall observed");
+            Require(sawPartialWall,"no partial wall observed");
             Require(Ours()>=1,"sandbag wall built");
             var middle=(a+b)*.5f;
             var beside=middle+Vector2.up*.9f;
@@ -1449,8 +1449,7 @@ namespace Siltline.Editor
             }
             Require(returning && alone.Recovered && alone.Health==Condition.Dead &&
                 (alone.Position-map.Opposite).sqrMagnitude<25,$"resident recovery did not bring the fallen home: carrying {returning}, {escort.Position} {escort.Duty} walking {escort.Walking}, patient {alone.Position}, goal {map.Opposite}, searches {map.Routes.Searches}");
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
+            var flat=CheckTerrain.Open();
             var isolated=new Battlefield(flat);
             var place=new Vector2(20,160);
             var casualty2=new Section(0,1,Role.Line,"Patient",place,-1,isolated,20).Leader;
@@ -1478,9 +1477,7 @@ namespace Siltline.Editor
         {
             // A flat strip at the west edge isolates the comparison from terrain,
             // buildings, base healing and unrelated operation forces.
-            var vale=Vale.Load();
-            vale.props=Array.Empty<Vale.Prop>();
-            Array.Clear(vale.levels,0,vale.levels.Length);
+            var vale=CheckTerrain.Flat();
             var at=new Vector2(25,213);
             Skirmish Encounter(float gap,out Section open,out Section dug,bool excavate=true)
             {
@@ -2038,11 +2035,16 @@ namespace Siltline.Editor
             }
         }
 
+        static Vale FarmLayout(int x=210,int z=211)
+        {
+            var flat=CheckTerrain.Flat();
+            flat.props=new[]{new Vale.Prop {model="Farm",x=x,z=z,size=1,radius=3.6f}};
+            return flat;
+        }
+
         static void CloseWatch()
         {
-            var flat=Vale.Load();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            flat.props=new[]{new Vale.Prop {model="Farm",x=210,z=211,size=1,radius=3.6f}};
+            var flat=FarmLayout();
             var game=new Skirmish(flat);
             var house=game.Map.Structures.Find(b=>b.Model=="Farm");
             var team=game.StageCheck(1,Role.Line,house.Door);
@@ -2090,9 +2092,7 @@ namespace Siltline.Editor
 
         static void Surrender()
         {
-            var flat=Vale.Load();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            flat.props=new[]{new Vale.Prop {model="Farm",x=210,z=211,size=1,radius=3.6f}};
+            var flat=FarmLayout();
             var game=new Skirmish(flat);
             var town=new Town(game.Map,0);
             Section Place(int side,Vector2 at)
@@ -2182,9 +2182,7 @@ namespace Siltline.Editor
 
         static void DoorContest()
         {
-            var flat=Vale.Load();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            flat.props=new[]{new Vale.Prop {model="Farm",x=210,z=211,size=1,radius=3.6f}};
+            var flat=FarmLayout();
             var map=new Battlefield(flat);
             var house=map.Structures.Find(b=>b.Model=="Farm");
             Section Team(int side,int key)
@@ -2332,9 +2330,7 @@ namespace Siltline.Editor
 
         static void TerraceWatch()
         {
-            var flat=Vale.Load();
-            Array.Clear(flat.levels,0,flat.levels.Length);
-            flat.props=new[]{ new Vale.Prop { model="Farm",x=312,z=313,size=1,radius=3.6f } };
+            var flat=FarmLayout(312,313);
             var map=new Battlefield(flat);
             var house=map.Structures.Find(b=>b.HasTerrace);
             Require(house!=null && house.RoofAccess,"no accessible terrace");
@@ -3276,10 +3272,10 @@ namespace Siltline.Editor
             Require(f.Works.Count==0 && f.Supplies==stock,"cancel site left an orphan spur");
             game.PlaceConnected(type,spot,yaw,null,false,route,out linked);
             Require(linked,"partial refund fixture");
-            var partial=f.Works[1];
-            partial.Done=partial.Total*.5f;
+            var partialLink=f.Works[1];
+            partialLink.Done=partialLink.Total*.5f;
             f.Works[0].Done=f.Works[0].Total*.5f;
-            Require(partial.Paid==0 && partial.CancellationRefund==0,"partial trench created a refund");
+            Require(partialLink.Paid==0 && partialLink.CancellationRefund==0,"partial trench created a refund");
             game.Cancel(f.Works[0]);
             Require(f.Works.Count==0 && f.Supplies==stock-total+total/2,"partial site refund included the free trench");
             f.Supplies=stock;
@@ -4067,8 +4063,7 @@ namespace Siltline.Editor
         // Constrain opposing traffic to a single lane.
         static string SharedCorridor(Vale vale)
         {
-            var layout=Vale.Load();
-            layout.props=Array.Empty<Vale.Prop>();
+            var layout=CheckTerrain.Open();
             var game=new Skirmish(layout);
             var center=vale.home+Vector2.up*52;
             for (int x=-14;x<=14;x++)
@@ -4173,9 +4168,7 @@ namespace Siltline.Editor
         // swing onto the target.
         static string TankGun(Vale vale)
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var game=new Skirmish(flat);
             var at=new Vector2(60.5f,120.5f);
             var tank=game.StageCheck(1,Role.Tank,at);
@@ -4427,9 +4420,7 @@ namespace Siltline.Editor
             Require(Skirmish.Ballistics(750,out _,out float angleAtLimit,out float flightAtLimit) &&
                 flightAtLimit>15 && flightAtLimit<18 && angleAtLimit<85.2f*Mathf.Deg2Rad,
                 $"750 m: {angleAtLimit*Mathf.Rad2Deg:F0} degrees, {flightAtLimit:F1} s");
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             RocketOpening(vale);
             MobileFire(flat,Faction.Union,Role.Badger,true);
             MobileFire(flat,Faction.Union,Role.Badger,false);
@@ -4602,9 +4593,7 @@ namespace Siltline.Editor
         // left standing inside a parked hull.
         static string HullsApart(Vale vale)
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var game=new Skirmish(flat);
             var at=new Vector2(60.5f,160.5f);
             var ours=game.StageCheck(1,Role.Tank,at);
@@ -4637,9 +4626,7 @@ namespace Siltline.Editor
         static string RadioCaptions(Vale vale)
         {
             // Open, level ground, so the two squads see each other.
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var game=new Skirmish(flat);
             Vector2 Open(Vector2 near)
             {
@@ -5390,9 +5377,7 @@ namespace Siltline.Editor
         // stops and covers the enemy while the other moves, then they swap.
         static string Bounding(Vale vale)
         {
-            var flat=Vale.Load();
-            flat.props=Array.Empty<Vale.Prop>();
-            Array.Clear(flat.levels,0,flat.levels.Length);
+            var flat=CheckTerrain.Flat();
             var game=new Skirmish(flat);
             var at=new Vector2(25,150);
             var enemy=game.StageCheck(-1,Role.Line,at+Vector2.up*58);

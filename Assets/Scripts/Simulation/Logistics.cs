@@ -12,13 +12,13 @@ namespace Siltline
         public static int Reserve => 2*FirstRecruits;
         // Pack supplies into spare seats. Spending or refunds cannot change a truck already on the road.
         internal int TripRecruits { get; private set; }
-        internal int RecruitsDue(int personnel) => Visible && Loaded ? TripRecruits :
-            Deliveries==0 ? FirstRecruits : Mathf.Clamp(Reserve-personnel,0,Recruits);
+        internal int RecruitsDue(Force force) => Visible && Loaded ? TripRecruits :
+            Deliveries==0 ? FirstRecruits : Mathf.Clamp(Reserve-(force?.ReserveUsed ?? 0),0,Recruits);
         internal static int SuppliesFor(int recruits) => Stores+Mathf.Max(0,Recruits-recruits)*StoresPerSeat;
         // Allow four more seconds on either leg for the road beyond the
         // boundary. Even the shortest fleet cycle leaves the lane empty.
         internal const int TravelTicks = VehicleLibrary.DeliveryTravelTicks, UnloadTicks = VehicleLibrary.DeliveryUnloadTicks;
-        readonly Vector2 gate, bay, approach, terminus;
+        readonly Vector2 gate, bay, approach, terminus, laneCenter, laneHalf;
         internal Vector2 Approach => approach;
         int tick, due=First*20, last=-10000;
         internal const int FleetLimit=8;
@@ -77,6 +77,8 @@ namespace Siltline
                 gate=new Vector2(bay.x,end);
             }
             approach=(bay-gate).normalized;
+            laneCenter=(gate+bay)*.5f;
+            laneHalf=Routes.Sweep(Role.Hauler,approach,bay-gate);
             // The whole vehicle, including its rear overhang, starts and
             // finishes behind the mist. Reservation stays on the playable road.
             terminus=gate-approach*(Battlefield.Border+8);
@@ -87,7 +89,7 @@ namespace Siltline
             Battlefield.DistanceToLine(p,gate,bay)<pad+2.25f;
 
         internal bool Reserved(Vector2 center,Vector2 axis,Vector2 half) =>
-            Routes.Gap(Routes.Sweep(Role.Hauler,approach,bay-gate),approach,half,axis,(gate+bay)*.5f-center)<=0;
+            Routes.Gap(laneHalf,approach,half,axis,laneCenter-center)<=0;
 
         // Integrate smoothstep on the two ramps. Each still covers half
         // the cruise distance in that time, preserving the delivery schedule.
@@ -108,6 +110,7 @@ namespace Siltline
         internal bool Advance(Skirmish game,bool offline=false,Force force=null)
         {
             Previous=Position;
+            if (offline) { Blocked=true; return false; }
             int left=Due-(tick+1), since=tick+1-last;
             bool unload=left==0;
             bool leaving=unload || Deliveries>0 && since<=TravelTicks;
@@ -118,9 +121,13 @@ namespace Siltline
             // and no jump ahead to catch up when the spur opens again.
             // Brake clear of a pivoting bumper. After a stop let a full
             // vehicle swing across the lane before resuming the fixed trip.
-            var clearTo=Vector2.MoveTowards(next,leaving ? terminus : bay,Blocked ? 2*Routes.WreckSize(Role.Hauler).x : .6f);
-            Blocked=offline || visible && game!=null && game.HullBlocked(Role.Hauler,Position,clearTo,approach,delivery:this);
-            if (Blocked) return false;
+            if (visible && game!=null)
+            {
+                var clearTo=Vector2.MoveTowards(next,leaving ? terminus : bay,Blocked ? 2*Routes.WreckSize(Role.Hauler).x : .6f);
+                Blocked=game.HullBlocked(Role.Hauler,Position,clearTo,approach,delivery:this);
+                if (Blocked) return false;
+            }
+            else Blocked=false;
 
             ++tick;
             if (unload)
@@ -134,7 +141,7 @@ namespace Siltline
             {
                 tripTruck=Truck;
                 // Count outstanding reservations only when the truck actually leaves.
-                TripRecruits=RecruitsDue(force?.ReserveUsed ?? 0);
+                TripRecruits=RecruitsDue(force);
             }
             Visible=visible;
             Loaded=!leaving && left>0;
@@ -212,8 +219,6 @@ namespace Siltline
             }
         }
 
-        // Open districts start with the bunkhouse capacity at their main base.
-        internal static int OpenSlots => Blueprint.Of(Siltline.Works.Bunkhouse).Slots;
         public int SiteSlots(Works type) => Blueprint.Of(type).Slots+
             (type==Siltline.Works.Depot && Faction==Faction.Union ? 1 : 0);
 
@@ -229,7 +234,7 @@ namespace Siltline
                 return held;
             }
         }
-        public int NextRecruits => Inbound.RecruitsDue(ReserveUsed);
+        public int NextRecruits => Inbound.RecruitsDue(this);
         public int NextSupplies => DeliverySchedule.SuppliesFor(NextRecruits);
 
         internal int ResupplyReach => 20;
@@ -253,11 +258,11 @@ namespace Siltline
             get
             {
                 int slots=8;
-                if (OpenCountry && !Sites[0].Lost) slots+=OpenSlots;
-                foreach (var s in Sites)
+                for (int i=0;i<Sites.Count;i++)
                 {
+                    var s=Sites[i];
                     if (s.Lost) continue;
-                    slots+=s==Sites[0] ? s.Plan.Slots : SiteSlots(s.Type);
+                    slots+=i==0 ? s.Plan.Slots : SiteSlots(s.Type);
                 }
                 return slots;
             }
@@ -812,17 +817,17 @@ namespace Siltline
 
         void ReceiveDeliveries(Force f)
         {
-            var desk = Desk(f.Side);
-            if (f.Inbound.Advance(this,offline:f.Sites[0].Lost,force:f))
+            var yard=f.Sites[0];
+            if (f.Inbound.Advance(this,offline:yard.Lost,force:f))
             {
                 int recruits=f.Inbound.TripRecruits;
                 int supplies=DeliverySchedule.SuppliesFor(recruits);
                 f.Supplies+=supplies;
                 f.Personnel+=recruits;
-                f.Sites[0].Ammo=Mathf.Min(2400,f.Sites[0].Ammo+360);
+                yard.Ammo=Mathf.Min(2400,yard.Ammo+360);
                 string people=recruits>0 ? $"  +{recruits} personnel" : "";
-                desk.LogAt(Ticks,$"{f.Sites[0].Name}  +{supplies} supplies{people}  /  ammo stocked",
-                    position:f.Sites[0].Position);
+                Desk(f.Side).LogAt(Ticks,$"{yard.Name}  +{supplies} supplies{people}  /  ammo stocked",
+                    position:yard.Position);
             }
             SupplyTrucks(f);
             Produce(f);

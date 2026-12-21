@@ -47,10 +47,15 @@ namespace Siltline
             public Playing First;
             public FieldAcoustics.Path Acoustic;
             public float Elevation;
+            public float Gain, Pan, Cutoff;
+            public bool Settled;
 
             public void Add(Playing p)
             {
                 Debug.Assert(p.Path==null && p.Previous==null && p.Next==null);
+                // A fresh layer still has its own launch mix until the next retrace.
+                Settled=false;
+                Cutoff=0;
                 p.Path=this;
                 p.Next=First;
                 if (First!=null) First.Previous=p;
@@ -383,7 +388,7 @@ namespace Siltline
 
         // Place already supplies pan. At wide zoom the ear adds no filtering or reflections.
         FieldAcoustics.Path Trace(Vector2 at,float? elevation=null,bool reflect=false,float height=1) =>
-            Ear is { Detailed:true } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+height),reflect)
+            Ear is { Detailed:true } ? Ear.Trace(at.World(elevation ?? game.Map.Natural(at)+height),reflect,directPan:false)
                 : new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
 
         Heard Locate(FieldCamera rig,Vector2 at,int lane,float? elevation)
@@ -1294,44 +1299,63 @@ namespace Siltline
         void Fade(Playing p)
         {
             Debug.Assert(p.Path!=null && p.Path!=anonymous && p!=fading);
+            p.Path.Settled=false;
             p.NextFade=fading;
             fading=p;
         }
 
         void FollowPaths(FieldCamera rig,float time,float dt,bool retrace,bool turned,bool cut,bool zoomOnly,bool volumeChanged)
         {
+            float span=rig.SoundSpan;
+            bool detailed=Ear is { Detailed:true };
             foreach (var entry in direct)
             {
                 var path=entry.Value;
                 var at=entry.Key.at;
-                float gain=0,pan=0,cutoff=0;
+                float pan=path.Pan;
+                bool aim=false,retune=false;
                 if (retrace)
                 {
                     var place=Place(rig,at);
+                    float through=path.Acoustic.Gain;
                     // Zoom changes the mix, but the ray still crosses the same banks and walls.
                     if (!entry.Key.incoming)
                     {
                         if (zoomOnly) Ear.ApplyZoom(ref path.Acoustic);
-                        else if (Ear is { Detailed:true }) Ear.Retrace(at,path.Elevation,ref path.Acoustic);
+                        else if (detailed) Ear.Retrace(at,path.Elevation,ref path.Acoustic);
                         else path.Acoustic=new FieldAcoustics.Path { Gain=1, Cutoff=22000 };
                     }
-                    gain=place.gain;
+                    float cutoff=Tone(place.distance,Perspective(place.ground,span),path.Acoustic.Cutoff);
+                    aim=path.Cutoff==0 || path.Gain!=place.gain || through!=path.Acoustic.Gain;
+                    retune=path.Cutoff!=cutoff;
+                    path.Gain=place.gain;
+                    path.Cutoff=cutoff;
                     pan=place.pan;
-                    cutoff=Tone(place.distance,Perspective(place.ground,rig.SoundSpan),path.Acoustic.Cutoff);
                 }
                 else if (turned) pan=Pan(at-rig.SoundFocus);
 
+                // Unrelated wall edits and turns beyond the stereo edge can leave
+                // the entire group unchanged. Sweeps and unfinished fades still tick.
+                if (path.Settled && !aim && !retune && !volumeChanged && pan==path.Pan)
+                {
+                    var first=path.First;
+                    Debug.Assert(first.Duration==0 && first.Level==first.Target && first.Voice.Pan==pan && first.Voice.Cutoff==path.Cutoff);
+                    continue;
+                }
+                path.Settled=path.Cutoff>0;
+                path.Pan=pan;
                 for (var p=path.First;p!=null;p=p.Next)
                 {
                     var voice=p.Voice.Source;
-                    if (retrace)
+                    if (retune) voice.Cutoff=path.Cutoff;
+                    if (aim) p.Aim(path.Gain,pan,path.Acoustic.Gain);
+                    else if (retrace || turned) p.Pan=pan;
+                    if (p.Duration>0)
                     {
-                        voice.Cutoff=cutoff;
-                        p.Aim(gain,pan,path.Acoustic.Gain);
+                        path.Settled=false;
+                        if ((retrace || turned) && (p.Cue.Lane==Pass || p.Cue.Segment!=default))
+                            p.Cue.Sweep(listenerRight,span,p.Pan);
                     }
-                    else if (turned) p.Pan=pan;
-                    if ((retrace || turned) && p.Duration>0 && (p.Cue.Lane==Pass || p.Cue.Segment!=default))
-                        p.Cue.Sweep(listenerRight,rig.SoundSpan,p.Pan);
                     FollowListener(p,voice,time,dt,cut,volumeChanged,voice.Started);
                 }
             }

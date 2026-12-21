@@ -187,8 +187,10 @@ namespace Siltline
         bool UnmarkedPassage(int x,int y,int ex,int ey)
         {
             // Around reserves cells without marking the permanent passage grid.
+            if (temporary.Count!=0) return false;
             int span=Math.Max(Math.Abs(ex-x),Math.Abs(ey-y));
-            if (span<Side || temporary.Count!=0) return false;
+            // MarkPassage includes every cell within a stride, even across a block edge.
+            if (span<Side) return span<=PassageReach && !checkPassage[BlockOf(x,y)];
             int left=Math.Min(x,ex)/Side, right=Math.Max(x,ex)/Side;
             int bottom=Math.Min(y,ey)/Side, top=Math.Max(y,ey)/Side;
             // The box includes both sides of every corner. Walk long diagonals directly.
@@ -833,12 +835,13 @@ namespace Siltline
         {
             result = Size.Clamp(to);
             if (!Nearest(from, mode, out var start, 8)) return false;
-            if (Reachable(start,result,mode)) return true;
             var layer = Layer(mode);
+            bool free=Free(result,mode);
+            if (free && Free(start,mode) && Connect(start,result,mode,layer,out _,out _)!=Connection.Closed) return true;
             Span<int> homes=stackalloc int[9];
             int count=Anchors(start,mode,homes);
             // With no grid anchor the only way out is an exact passage.
-            if (count==0) return !Free(result,mode) && Nearest(to,mode,out result,radius) && Reachable(start,result,mode);
+            if (count==0) return !free && Nearest(to,mode,out result,radius) && Reachable(start,result,mode);
             for (int i=0;i<count;i++) homes[i]=layer.Area(homes[i]);
             return NearestCenter(to,mode,Cell(result),radius,ref result,layer,homes.Slice(0,count));
         }
@@ -1504,7 +1507,6 @@ namespace Siltline
                     // Turn and wall penalties can only raise this lower bound.
                     bool known=cells.TryGet(next,out var node);
                     if (known && (node.Slot<0 || g>=node.Cost)) continue;
-                    int nx = x + dx, ny = y + dy;
                     if (mode==Travel.Wheel)
                     {
                         int ground=blocked[next];
@@ -1529,6 +1531,7 @@ namespace Siltline
                     }
                     // Favour progress on long open stretches instead of expanding an entire
                     // equal-cost front. Smoothing subsequently removes grid-shaped stairs.
+                    int nx = x + dx, ny = y + dy;
                     int estimate = guided ? work.Estimate(next,nx,ny,tx,ty) : Octile(Mathf.Abs(tx-nx),Mathf.Abs(ty-ny));
                     cells.Push(next, here, g, 8*g+lean*estimate/2);
                 }
@@ -1597,13 +1600,15 @@ namespace Siltline
 
         // Brake for the most restrictive upcoming corner, including a stop
         // at the destination. The route is in metres; speeds are metres/sec.
-        internal float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral,bool stopHere=false)
+        internal float RoadSpeed(List<Vector2> path,int cursor,Vector2 at,float cruise,float brake,float lateral,
+            bool stopHere=false,float? firstLength=null)
         {
             float limit2=cruise*cruise, distance=0, horizon=StoppingDistance(cruise,brake)+2;
             // Look ahead one vehicle length. Apply the same braking curve
             // as for corners, so the front axle reaches rough ground slowly.
             var leg=path[cursor]-at;
-            float length=leg.magnitude;
+            Debug.Assert(!firstLength.HasValue || firstLength.Value==leg.magnitude);
+            float length=firstLength ?? leg.magnitude;
             float spacing=Mathf.Min(6,length)/3;
             var step=length>6 ? leg*(2/length) : leg/3;
             for (int i=0;i<=3;i++)
@@ -1737,7 +1742,7 @@ namespace Siltline
                 part=new byte[blocked.Length];
                 parts=new byte[grid.Blocks];
                 Reserve(4);
-                corners=new uint[grid.Blocks*4];
+                corners=new uint[(grid.Blocks+1)*4];
                 cornersReady=new bool[grid.Blocks];
                 visited=new uint[grid.Blocks];
                 marked=new bool[grid.Blocks];
@@ -1981,18 +1986,19 @@ namespace Siltline
                 return reach;
             }
 
-            internal uint Diagonal(int node,int h,int v)
+            internal ReadOnlySpan<uint> Diagonals(int node)
             {
-                if (node>=grid.Blocks) return Through(node,h,v)|Through(node,v,h);
-                int block=node;
-                if (!cornersReady[block])
+                // Secondary pieces share one scratch row, consumed before the next guide pop.
+                int block=Math.Min(node,grid.Blocks);
+                var row=corners.AsSpan(block*4,4);
+                if (block==grid.Blocks || !cornersReady[block])
                 {
                     for (int x=0;x<=2;x+=2)
                     for (int y=1;y<=3;y+=2)
-                        corners[block*4+x+y/2]=Through(node,x,y)|Through(node,y,x);
-                    cornersReady[block]=true;
+                        row[x+y/2]=Through(node,x,y)|Through(node,y,x);
+                    if (block<grid.Blocks) cornersReady[block]=true;
                 }
-                return corners[block*4+h+v/2];
+                return row;
             }
 
             // Number the connected areas, piece by piece.
@@ -2274,10 +2280,11 @@ namespace Siltline
                             if ((bits & 1) != 0) GuideReach(grid.Piece(other,j), node, cost, Side*10);
                     }
                     // Diagonal neighbours, through either block beside both.
+                    var diagonals=layer.Diagonals(node);
                     for (int h = 0; h <= 2; h += 2)
                         for (int v = 1; v <= 3; v += 2)
                         {
-                            uint reach=layer.Diagonal(node,h,v);
+                            uint reach=diagonals[h+v/2];
                             if (reach==0) continue;
                             int corner=first+grid.neighbour[h]+grid.neighbour[v];
                             if (reach==1) { GuideReach(corner,node,cost,Side*14); continue; }
