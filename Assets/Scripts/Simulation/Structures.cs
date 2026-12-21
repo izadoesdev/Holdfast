@@ -63,7 +63,7 @@ namespace Siltline
         {
             public Vector2 Cover, Window, Port, Origin;
             public float Storey, HalfWidth;
-            public byte Side;
+            public byte Side, Level;
             public bool Door;
         }
         PostGeometry[] geometry;
@@ -382,7 +382,7 @@ namespace Siltline
         // A lookout leans 20 cm forward from the .55 m post. Window is the
         // outside marker, Port the opening for sight and projectile paths.
         internal const float PortSetback=.35f;
-        internal bool HasPort(int post) => post>=0 && post<portCount;
+        internal bool HasPort(int post) => (uint)post<(uint)portCount;
         internal Vector2 Port(int post) => geometry[post].Port;
 
         // On open ground start at the guard, behind the bank or surviving brickwork.
@@ -561,6 +561,7 @@ namespace Siltline
                 }
                 ref var g=ref geometry[i];
                 g.Storey=i < rooms.Count ? rooms[i].storey*Upstairs : 0;
+                g.Level=(byte)(g.Storey<Upstairs ? 0 : IsRoof(i) ? 2 : 1);
                 way[via.Length+1] = new Vector3(posts[i].x,g.Storey,posts[i].y);
                 g.Cover=i < rooms.Count ? ToWorld(rooms[i].cover) : posts[i];
                 g.Door=g.Side==0 && !HasPorch && g.Storey==0 && Mathf.Abs(ToLocal(posts[i]).x)<DoorHalfWidth;
@@ -895,13 +896,13 @@ namespace Siltline
             {
                 for (int j=0;j<Holders.Length;j++)
                     if ((Holders[j]!=null || (changing & (1<<j))!=0) &&
-                        (Cover(j)-Cover(post)).sqrMagnitude<Battlefield.SlotGapSquared &&
-                        Storey(j)==Storey(post)) return true;
+                        Storey(j)==Storey(post) &&
+                        (Cover(j)-Cover(post)).sqrMagnitude<Battlefield.SlotGapSquared) return true;
                 return false;
             }
         }
 
-        internal int Level(int post) => Storey(post)<Upstairs ? 0 : IsRoof(post) ? 2 : 1;
+        internal int Level(int post) => geometry[post].Level;
 
         internal int FreeSlit()
         {
@@ -1093,9 +1094,9 @@ namespace Siltline
                 matches=matches.Slice(0,count);
             }
             bool directed=p.DirectedTarget.HasValue;
-            // Reports carry a profile but no posture. Only a fresh look can
-            // replace this estimate with the person's current stance.
-            float height=stats==null ? 1.6f : Skirmish.BodyHeight(map,point,stats.Human,Stance.Stand);
+            // A window trace uses its own sill height. Only ground reports need terrain height.
+            bool ground=post<0 && (into==null || into.Collapsed);
+            float height=ground && stats!=null ? Skirmish.BodyHeight(map,point,stats.Human,Stance.Stand) : 1.6f;
             bool Covers(Person watcher,int i,System.ReadOnlySpan<int> openings)
             {
                 float reach=Look.Reach(watcher,this,Storey(i));
@@ -1105,7 +1106,7 @@ namespace Siltline
                 bool Through(int j) => InReach((into.Window(j)-at).sqrMagnitude,into,j) &&
                     Look.Through(map,this,i,point,height,into,j);
                 if (post>=0) return Through(post);
-                if (into==null || into.Collapsed)
+                if (ground)
                     return InReach((point-at).sqrMagnitude) &&
                         Look.Through(map,this,i,point,height,launch:Look.LaunchAt(watcher,stats,facing));
                 foreach (int j in openings)
@@ -1957,9 +1958,10 @@ namespace Siltline
                     if (Building.SafePost(Post) && reliefOrder>=0 && WatchReport(tick) is { } report)
                     {
                         int best=Building.Response(this,map,report,displace:changingSill);
-                        if (best>=0 && best!=relief && Building.Junction(Post,best,reached)<reached)
+                        int junction=best>=0 && best!=relief ? Building.Junction(Post,best,reached) : reached;
+                        if (junction<reached)
                         {
-                            Retrace(Building.Junction(Post,best,reached));
+                            Retrace(junction);
                             relief=best;
                             return;
                         }

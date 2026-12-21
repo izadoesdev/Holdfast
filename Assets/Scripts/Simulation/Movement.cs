@@ -882,13 +882,12 @@ namespace Siltline
                 for (int x=-1;x<=1;x++)
                 for (var b=cells[key+row+x];b!=null;b=b.Neighbor)
                 {
-                    if (a.Helper == b || b.Helper == a) continue;
                     Vector2 d = a.Position-b.Position;
                     float near = d.sqrMagnitude;
                     // People standing still only shuffle apart when they stand
                     // on top of each other; anyone walking keeps their distance.
                     const float range=2.3f;
-                    if (near >= range*range) continue;
+                    if (near >= range*range || a.Helper==b || b.Helper==a) continue;
                     bool otherWalking=b.Walking;
                     if (!walking && !otherWalking && near >= .64f) continue;
                     float dist = Mathf.Sqrt(near);
@@ -968,12 +967,13 @@ namespace Siltline
                     float side=Vector2.Dot(delta,normal);
                     if (side==0 && delta!=Vector2.zero) normal=delta.normalized;
                     else if (side<0 || side==0 && a.Key<b.Key) normal=-normal;
-                    if (!b.Mobile) a.WreckContact=b;
+                    bool mobile=b.Mobile;
+                    if (!mobile) a.WreckContact=b;
                     // The second visit sees only the remaining overlap.
-                    float share=b.Mobile && j>i ? .5f : 1;
+                    float share=mobile && j>i ? .5f : 1;
                     // A wreck cannot yield on a second pass. Leave half a
                     // millimetre so rounding a flush contact cannot trap a slide.
-                    float clearance=b.Mobile ? 0 : .0005f;
+                    float clearance=mobile ? 0 : .0005f;
                     var next=a.Position+normal*Mathf.Min(.1f,(clearance-gap)*share);
                     if (Map.Routes.OpenSegment(a.Position,next,Travel.Wheel) &&
                         (a.Position.Equals(a.Previous) || Map.Routes.OpenSegment(a.Previous,next,Travel.Wheel)) &&
@@ -1035,10 +1035,11 @@ namespace Siltline
                 for (int x=-1;x<=1;x++)
                 for (var b=cells[key+row+x];b!=null;b=b.Neighbor)
                 {
-                    if (a==b || b.Inside || b.Aboard || b.Helper==a || b.Duty==Duty.Evacuated) continue;
+                    if (a==b) continue;
                     Vector2 delta=a.Position-b.Position;
                     float d2=delta.sqrMagnitude;
                     if (d2>4*ProneRear*ProneRear+BodyGap*BodyGap) continue;
+                    if (b.Inside || b.Aboard || b.Helper==a || b.Duty==Duty.Evacuated) continue;
                     bool mobile=b.Mobile;
                     bool low=a.Stance==Stance.Prone;
                     bool extended=b.Stance==Stance.Prone || !mobile;
@@ -1628,16 +1629,19 @@ namespace Siltline
             stopShort=float.PositiveInfinity;
             HullGap=36;
             severalHulls=false;
+            int first=grid.First(Position);
+            bool onRoute=walking && !pendingFoot;
+            // A walker can still hear a warning after the driver has left the grid cell.
+            if (first==0 && !onRoute) return;
             float closest=float.PositiveInfinity;
             float eyeAt=float.NaN;
             ref readonly var call=ref Team.CallAt(tick);
-            bool onRoute=walking && !pendingFoot;
             // A stationary person only reacts to a parked hull in contact.
             const float contactRange2=25;
             float parkedRange2=walking ? RoadGrid.Approach*RoadGrid.Approach : contactRange2;
             bool heard=onRoute && call.Sent>dismissedCall && call.HeardBy(this,tick);
             RoadUser warn=null;
-            for (int link=grid.First(Position);link!=0;link=grid.Next(link))
+            for (int link=first;link!=0;link=grid.Next(link))
             {
                 var driver=nav.Traffic[grid.Index(link)];
                 var offset=Position-driver.At;
@@ -1657,8 +1661,8 @@ namespace Siltline
                 if (parked && driver.Moving && !walking && driver.Side==Team.Side && near<36 && Team.Work==null &&
                     (Duty is Duty.Waiting or Duty.Holding || Duty==Duty.Resting && !InCare)) parked=false;
                 bool update=heard && call.Driver==driver;
-                bool inRange=!parked || near<parkedRange2;
-                if (!inRange && !update) continue;
+                bool relevant=!parked || near<parkedRange2 && near<closest && (!walking || onRoute && tick>=detourAt);
+                if (!relevant && !update) continue;
                 var axis=driver.TravelAxis;
                 var across=Vector2.Perpendicular(axis);
                 float along=Vector2.Dot(offset,axis), side=Vector2.Dot(offset,across);
@@ -1666,12 +1670,10 @@ namespace Siltline
                 float lateral=onRoute ? Vector2.Dot(Leg,across) : 0;
                 bool crossing=Mathf.Abs(lateral)>.55f;
                 bool contact=near<contactRange2 && driver.Contains(along,side);
-                bool relevant;
                 bool continuing=driver==previous && Vector2.Dot(previousAxis,Leg)>.65f;
                 float closing=driver.Speed-Vector2.Dot(Velocity,axis);
                 if (parked)
-                    relevant=inRange && near<closest && (walking ? onRoute && tick>=detourAt &&
-                        (continuing || driver.BlocksStep(Position,steps[cursor],.55f)) : contact);
+                    relevant=relevant && (walking ? continuing || driver.BlocksStep(Position,steps[cursor],.55f) : contact);
                 else if (crossing)
                     relevant=along>=-4.8f && width<=8;
                 else
@@ -2618,15 +2620,18 @@ namespace Siltline
                 }
             }
             jammed = 0;
-            var clear = OutsideHull(candidate,nav);
-            if (clear!=candidate && !KeepsTrench(map,clear)) clear=Position;
-            // Pressed against a parked vehicle in the way: walk round it.
-            if (!FollowingTrench && clear != candidate && (clear-Position).sqrMagnitude < .0004f && tick >= detourAt)
+            if (HullGap<36)
             {
-                detourAt = tick+40;
-                RoundHull(nav,hull);
+                var clear=OutsideHull(candidate,nav);
+                if (clear!=candidate && !KeepsTrench(map,clear)) clear=Position;
+                // Pressed against a parked vehicle in the way: walk round it.
+                if (!FollowingTrench && clear!=candidate && (clear-Position).sqrMagnitude<.0004f && tick>=detourAt)
+                {
+                    detourAt=tick+40;
+                    RoundHull(nav,hull);
+                }
+                candidate=clear;
             }
-            candidate = clear;
             if (reached && candidate==next)
             {
                 ++cursor;
