@@ -61,6 +61,8 @@ namespace Siltline
         const int Rate = 22050;
         const float Longest = 14;
         static readonly string[] Phrases=System.Enum.GetNames(typeof(Say));
+        static readonly (string order,string ack)[] TaskKeys=System.Array.ConvertAll(
+            System.Enum.GetNames(typeof(Tasking)),task=>("Order"+task,"Ack"+task));
         static readonly string[] DigitKeys={"Number0","Number1","Number2","Number3","Number4","Number5","Number6","Number7","Number8","Number9"};
         static readonly string[] Bearings = { "East","NorthEast","North","NorthWest","West","SouthWest","South","SouthEast" };
 
@@ -73,7 +75,8 @@ namespace Siltline
         float[] mix => buffer.Samples;
         internal bool Filtering => buffer.Busy;
         readonly RadioCatalog catalog;
-        readonly Dictionary<(int slot,string line,int variant),(AudioClip clip,int samples)> clips = new(64);
+        readonly bool asyncClips;
+        readonly Dictionary<(int slot,string line,int variant),(AudioClip clip,int samples,ResourceRequest request)> clips = new(64);
         readonly Dictionary<string,((string key,int slot,string text) sign,string digits)> extendedSigns = new();
         readonly List<Part> sequence = new(8);
         readonly Dictionary<string,int> lastVariant = new();
@@ -158,6 +161,8 @@ namespace Siltline
         internal SquadVoices(Skirmish game,Transform parent,bool threaded)
             : this(game,Resources.Load<TextAsset>("Field/Voices/Lines")?.text)
         {
+            // Offline rendering can advance the handset without a Unity player loop.
+            asyncClips = Application.isPlaying;
             performances = Performances.Load();
             var holder = new GameObject("Company net");
             holder.transform.SetParent(parent,false);
@@ -294,6 +299,7 @@ namespace Siltline
             if (speak && (prepared.Line != line || PreparingClips))
             {
                 long started = Timings.Now;
+                bool resuming = asyncClips && prepared.Line == line;
                 if (prepared.Line != line)
                 {
                     // A superseded take may still be filtering in the other slot.
@@ -306,7 +312,8 @@ namespace Siltline
                 }
                 if (PreparingClips) prepared.End = Stitch();
                 Timings.Lap(Timings.Part.VoiceClips,started);
-                return;
+                // Starting the last request already spent this take's preparation frame.
+                if (!resuming || PreparingClips) return;
             }
             if (speak && !FilterBlock()) return;
             if (next==0) queue.Remove(current);
@@ -501,11 +508,11 @@ namespace Siltline
             bool full=discipline.Mode==Chatter.Full;
             switch (call.Say)
             {
-                case Say.Order:
-                    Command("Order"+call.Task,address:true);
+                case Say.Order when (int)call.Task<TaskKeys.Length:
+                    Command(TaskKeys[(int)call.Task].order,address:true);
                     break;
-                case Say.Ack:
-                    Word(Unit(0),"Ack"+call.Task);
+                case Say.Ack when (int)call.Task<TaskKeys.Length:
+                    Word(Unit(0),TaskKeys[(int)call.Task].ack);
                     break;
                 case Say.Unable:
                     Word(Unit(0),"Unable");
@@ -966,24 +973,48 @@ namespace Siltline
         {
             int slot = prepared.Slot, at = prepared.End;
             bool loaded = false;
-            for (;prepared.NextPart<sequence.Count;prepared.NextPart++)
+            for (int i=prepared.NextPart;i<sequence.Count;i++)
             {
-                var part = sequence[prepared.NextPart];
+                var part = sequence[i];
                 var key = (slot,part.Line,part.Variant);
+                bool ahead = i!=prepared.NextPart;
                 if (!clips.TryGetValue(key,out var take) || take.clip == null)
                 {
-                    // Unity decompresses on load. Allow one cold clip per frame.
-                    if (loaded) return at;
-                    words.Clear().Append("Field/Voices/");
-                    if (slot<0) words.Append("Command");
-                    else words.Append("Field").Append(slot);
-                    var clip = Resources.Load<AudioClip>(words.Append('/').Append(part.Line).Append(part.Variant).ToString());
-                    if (clip == null || clip.channels != 1) return 0;
-                    take = (clip,clip.samples);
-                    if (take.samples <= 0) return 0;
-                    clips[key] = take;
-                    loaded = true;
+                    AudioClip clip;
+                    if (take.request!=null)
+                    {
+                        // Keep issuing one cold request per frame even on slow storage.
+                        // Never copy a later word before the preceding one has arrived.
+                        if (ahead || !take.request.isDone) continue;
+                        clip = take.request.asset as AudioClip;
+                        if (clip!=null && clip.loadState==AudioDataLoadState.Loading) continue;
+                    }
+                    else
+                    {
+                        if (loaded) return at;
+                        words.Clear().Append("Field/Voices/");
+                        if (slot<0) words.Append("Command");
+                        else words.Append("Field").Append(slot);
+                        string path = words.Append('/').Append(part.Line).Append(part.Variant).ToString();
+                        // Key the request by take, not transmission. A cut-in can reuse
+                        // the name without ever writing into the interrupted PCM buffer.
+                        if (asyncClips)
+                        {
+                            clips[key] = (null,0,Resources.LoadAsync<AudioClip>(path));
+                            return at;
+                        }
+                        clip = Resources.Load<AudioClip>(path);
+                        loaded = true;
+                    }
+                    int samples = clip!=null && clip.channels==1 ? clip.samples : 0;
+                    if (samples<=0)
+                    {
+                        clips.Remove(key);
+                        return 0;
+                    }
+                    clips[key] = take = (clip,samples,null);
                 }
+                if (ahead) continue;
                 // The source takes already include a short fade at either
                 // end. Don't put a phrase break inside a long serial number.
                 bool digit = part.Line.StartsWith("Number",System.StringComparison.Ordinal);
@@ -1002,7 +1033,9 @@ namespace Siltline
                 float pause=call ? (prepared.Line.Urgency>0 ? .075f : .12f) :
                     part.Line==prepared.Line.Direction ? .025f : .065f;
                 prepared.Gap = (int)(Rate*pause);
+                ++prepared.NextPart;
             }
+            if (prepared.NextPart<sequence.Count) return at;
             Debug.Assert(at<=buffer.Used && buffer.Used<=mix.Length);
             if (buffer.Used>at) System.Array.Clear(mix,at,buffer.Used-at);
             buffer.Used=at;
@@ -1276,6 +1309,7 @@ namespace Siltline
         {
             game.OwnDesk.Net.Sent -= pending.Add;
             worker?.Dispose();
+            clips.Clear();
             EndLine();
             if (!output) return;
             if (Application.isPlaying) Object.Destroy(output);

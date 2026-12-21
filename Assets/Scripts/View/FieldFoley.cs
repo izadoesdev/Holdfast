@@ -69,7 +69,7 @@ namespace Siltline
         Vector2 image;
         FieldVoice reflecting;
         Transform speaker;
-        bool accepting, present, active, levelChanged;
+        bool accepting, present, active, levelChanged, offered;
 
         public FieldFoley(GameObject owner,FieldAcoustics ear)
         {
@@ -107,6 +107,7 @@ namespace Siltline
         {
             reflecting=null;
             speaker=null;
+            offered=false;
             System.Array.Clear(next,0,next.Length);
             System.Array.Clear(picks,0,picks.Length);
             for (int i=0;i<count;i++) playing[i].Pick=default;
@@ -145,7 +146,11 @@ namespace Siltline
             interval=fast ? .18f : .055f;
             clock=phase;
             present=false;
-            if (accepting) System.Array.Clear(picks,0,picks.Length);
+            if (accepting && offered)
+            {
+                System.Array.Clear(picks,0,picks.Length);
+                offered=false;
+            }
         }
 
         internal static FoleyTone Completion(Works type) => type switch
@@ -205,6 +210,7 @@ namespace Siltline
             float amount=Level(tone,point,load);
             int i=lane*2;
             if (amount<.004f || amount<=picks[i+1].Gain) return;
+            offered=true;
             if (amount>picks[i].Gain) picks[i+1]=picks[i];
             else ++i;
             picks[i]=new Pick
@@ -260,9 +266,12 @@ namespace Siltline
             }
             if (reflecting==null) fading+=echo.Release();
             int continuing=count;
-            total+=Select(Work,volume);
-            total+=Select(Step,volume);
-            total+=Select(Breath,volume);
+            if (offered)
+            {
+                total+=Select(Work,volume);
+                total+=Select(Step,volume);
+                total+=Select(Breath,volume);
+            }
             // Limit after smoothing so new attacks share the previous mix's headroom with fading tails.
             float available=Mathf.Max(0,4*.18f*volume-fading);
             float scale=total>available ? available/total : 1;

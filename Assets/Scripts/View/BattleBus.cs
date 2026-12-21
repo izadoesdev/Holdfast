@@ -232,13 +232,17 @@ namespace Siltline
                     {
                         double cursor=track.Cursor;
                         float low=track.LowL, l=track.Left, r=track.Right;
+                        bool ramp=l!=toLeft || r!=toRight;
                         for (int i=start;i<data.Length;i+=2)
                         {
                             int a=(int)cursor;
                             float blend=(float)(cursor-a);
                             low+=filter*(pcm[a]+(pcm[a+1]-pcm[a])*blend-low);
-                            l+=(toLeft-l)*smooth;
-                            r+=(toRight-r)*smooth;
+                            if (ramp)
+                            {
+                                l+=(toLeft-l)*smooth;
+                                r+=(toRight-r)*smooth;
+                            }
                             data[i]+=l*low;
                             data[i+1]+=r*low;
                             cursor+=step;
