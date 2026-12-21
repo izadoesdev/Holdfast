@@ -59,6 +59,11 @@ namespace Siltline
                     var tip=lens.WorldToViewportPoint(shot.Muzzle);
                     Require(shot.Weapon==Weapon.MountedGun && shot.Charge==null && tip.z>0 &&
                         tip.x>.02f && tip.x<.98f && tip.y>.02f && tip.y<.98f ? null : name+" missing roof gun at "+tip);
+                    var mount=field.View.ShotRig(shot);
+                    Require(mount!=null ? null : name+" missing visible firing rig");
+                    var origin=field.View.LaunchPoint(shot,mount,out var flash);
+                    Require(flash==mount.Muzzle && origin==field.View.LaunchPoint(shot) ?
+                        null : $"{name} at {shot.Tick}: flash {flash}, barrel {mount.Muzzle}, origin {origin}");
                     if (++rounds==1) Save(lens,target,name+"Burst");
                     if (FieldEffects.TracerRound(shot)) ++tracers;
                     if (gunner.Velocity.sqrMagnitude>1 && ++moving==1) Save(lens,target,name+"Rolling");
@@ -258,9 +263,10 @@ namespace Siltline
                         Vector2.Angle(rig.Bore.Ground(),p.ShotFacing)<2 &&
                         (frame==150 ? Vector3.Distance(sample,emitter.position)<.002f : sample==muzzle)
                         ? null : $"{role}: barrel or launch sample misaligned at {frame}");
-                    // Only the flash follows recoil. Anchored rounds also project both points onto the verified lane.
+                    // The open lane leaves the roof gun free to recoil without bending its tracer.
                     var tip=emitter.position;
                     var expected=FieldView.Departure(round,frame==150 ? emitter.position : muzzle,ref tip);
+                    if (round.Weapon==Weapon.MountedGun) tip=emitter.position;
                     var from=field.View.LaunchPoint(round,rig,out var flash);
                     Require(Vector3.Distance(from,expected)<.002f && Vector3.Distance(flash,tip)<.002f
                         ? null : $"{role}: tracer or flash left its firing path at {frame}");

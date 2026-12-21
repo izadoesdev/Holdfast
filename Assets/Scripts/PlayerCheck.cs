@@ -460,6 +460,16 @@ namespace Siltline
                     yield return FoundryStreets(field,lens,target);
                     yield return FoundryAftermath(field,lens,target);
                     yield return CraterCrossing(field,lens,target);
+                    var deck=field.Game.Bridges.First(b=>b.Open && !b.Temporary);
+                    var pair=field.Game.StageCheck(field.Game.Viewer,Role.Sniper,deck.Center);
+                    if (field.Minimal) yield return PressKey(UnityEngine.InputSystem.Key.F2);
+                    field.Act(Action.Group,pair.Id);
+                    field.Rig.Frame(deck.Center,18);
+                    yield return SettleSurvey(field);
+                    Require(!field.Minimal && field.First?.Id==pair.Id && deck.Contains(pair.Position,deck.HalfWidth)
+                        ? null : "No selected team on the bridge deck");
+                    pendingStill=()=>Save(lens,target,"BridgeSelection");
+                    yield return posed;
                     Passed("Headless check passed: Foundry setup, restart, demolition, structural fire, bridge and crater crossings");
                     Application.Quit();
                     yield break;

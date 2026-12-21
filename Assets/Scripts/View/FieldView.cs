@@ -2213,7 +2213,10 @@ namespace Siltline
             if (rig!=null)
             {
                 tip=rig.Muzzle;
-                return Departure(shot,rig.LaunchAt(shot.Tick),ref tip);
+                var muzzle=tip;
+                var origin=Departure(shot,rig.LaunchAt(shot.Tick),ref tip);
+                if (sampleTip && shot.Weapon==Weapon.MountedGun) FollowRecoil(shot,muzzle,ref tip);
+                return origin;
             }
             int id=shot.Shooter,slot=shot.Slot;
             if (id<0 || shot.Tick<0 || !ShowsLaunch(shot)) return tip;
@@ -2230,12 +2233,15 @@ namespace Siltline
             if (!recorded) saved=(shot.Tick+1,tip);
             var barrel=tip;
             var launch=Departure(shot,saved.Point,ref tip);
-            // Cover near the target can anchor the tracer even with a clear rifle.
-            // The flash may follow recoil on this side of cover, never through it.
-            if (sampleTip && posed && shot.Anchored && !shot.Travelling && f.Shown && f.LastRoom<0 &&
-                barrel!=tip && Vector3.Dot(shot.Impact-barrel,shot.Impact-shot.Muzzle)>0 &&
-                ShotPath.First(game.Map,tip,barrel).Passed) tip=barrel;
+            if (sampleTip && posed && !shot.Travelling && f.Shown && f.LastRoom<0) FollowRecoil(shot,barrel,ref tip);
             return launch;
+        }
+
+        // Distant cover can anchor a tracer. Only move the flash if the barrel is still on this side.
+        void FollowRecoil(in Shot shot,Vector3 barrel,ref Vector3 tip)
+        {
+            if (shot.Anchored && barrel!=tip && Vector3.Dot(shot.Impact-barrel,shot.Impact-shot.Muzzle)>0 &&
+                ShotPath.First(game.Map,tip,barrel).Passed) tip=barrel;
         }
 
         // A witnessed launch survives loss of sight. Never sample the hidden pose.
