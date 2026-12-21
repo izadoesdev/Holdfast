@@ -2537,6 +2537,8 @@ namespace Siltline.Editor
                 p.Position=contact.Point.Ground()+Vector2.right*(2+i)+Vector2.up*.12f;
                 p.Stance=Stance.Stand;
             }
+            // The incoming trace indexed this tick before the crossing squad was placed.
+            cross.IndexPeople();
             var skip=cross.Impact(new Shot(shot.Muzzle,contact.Point,-1,1,true,true,Weapon.Cannon,
                 Strike.Armor,path:contact),target,null,false);
             Check(skip.DeflectionStopped && line.People[0].Injuries==1 && line.People[1].Injuries==0 &&
