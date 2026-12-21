@@ -2519,8 +2519,10 @@ namespace Siltline
                     if (hud.ExpandedMap) field.Act(Action.Chart);
                     Point(mouse,lens.pixelRect.center+Vector2.right*240);
                     var selected=victim.People.First(p=>p.Key==chosen);
+                    var aim=selected.Position;
                     for (int i=0;i<100 && pilots.FlightState==DroneState.Diving;i++)
                     {
+                        aim=selected.Position;
                         game.Tick();
                         yield return null;
                         Require(pilots.FlightState!=DroneState.Diving || operators.DroneTarget==chosen ?
@@ -2528,11 +2530,18 @@ namespace Siltline
                         if (i==24 && truck) Save(lens,target,"DroneDive");
                         if (i==25) field.Rig.Frame(site,truck ? 36 : 26);
                     }
+                    // This target is stationary until impact. Knockdown can move a soldier even if fragments miss.
+                    bool landed=game.Shells.Any(s=>s.Source==Role.Drone && s.Side==operators.Side &&
+                        s.Burst && s.Tick==game.Ticks && s.Landing.Ground()==aim);
+                    bool hit=truck ? selected.Injuries>0 : selected.Blast.Tick==game.Ticks && selected.Blast.Push>0;
+                    string result=$"Dive on {role} at {game.Ticks}: aim {aim}, burst {operators.DronePoint}, " +
+                        $"contact {landed}, damage {selected.Injuries}, impulse {selected.Blast.Push} at {selected.Blast.Tick}";
+                    Debug.Log(result);
+                    Require(landed && hit ? null : result);
                     for (int i=0;i<4;i++) { game.Tick(); yield return null; }
                     Save(lens,target,truck ? "DroneDiveImpact" : "DroneDiveInfantry");
                     Require(pilots.FlightState==DroneState.Refitting && !game.DronePose(pilots,1,out _) ?
                         null : $"After diving on {role}, drone was {pilots.FlightState} at {operators.DronePoint}");
-                    Require(selected.Injuries>0 ? null : $"Missed {role} at {selected.Position}, burst at {operators.DronePoint}");
                     Require(operators.Position==start && pilots.Issued==order ?
                         null : $"Diving on {role} displaced pilots from {start} to {operators.Position}, order {order}/{pilots.Issued}");
                 }
@@ -3280,6 +3289,12 @@ namespace Siltline
         // with the normal observer rules, including the smoke obscuring its own source.
         static IEnumerator FoundryAftermath(FieldGame field,Camera lens,RenderTexture target)
         {
+            if (Flag("-low-detail"))
+            {
+                field.Act(Action.Preset,0);
+                Require(field.Prefs.CurrentPreset==0 && lens.GetUniversalAdditionalCameraData().requiresDepthTexture
+                    ? null : "Low smoke lost scene depth");
+            }
             var game=field.Game;
             var north=field.Rig.North;
             var (house,post,street)=(from b in game.Structures

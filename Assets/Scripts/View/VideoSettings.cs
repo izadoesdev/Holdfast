@@ -219,8 +219,7 @@ namespace Siltline
             pipeline.mainLightShadowmapResolution=prefs.ShadowMap.Value;
             pipeline.shadowDistance=prefs.Distance.Value;
             UpdatePost();
-            // Ray integration ends at the opaque scene, including roofs and
-            // the excavated ground. Low particles keep the original pipeline.
+            // Even Low uses scene depth to soften smoke against roofs and excavated ground.
             camera.requiresDepthOption=FieldEffects.SmokeSteps(prefs.Particles.Value)>0 ?
                 CameraOverrideOption.On : originalDepth;
             bloom.intensity.Override(prefs.Bloom.Value*.001f);

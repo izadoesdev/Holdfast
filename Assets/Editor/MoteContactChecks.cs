@@ -231,8 +231,9 @@ namespace Siltline.Editor
         {
             float Detail(int quality,float zoom,float pixels,float used=0) =>
                 FieldEffects.SmokeDetail(pixels,8,FieldEffects.SmokeFade(quality,zoom),ref used,10000);
-            Check(Detail(4,10,20)==0 && Detail(12,65,20)==0 && Detail(12,20,7)==0,
-                "low quality or unresolved smoke requested depth");
+            Check(FieldEffects.SmokeSteps(4)>0 && Detail(4,10,20)==0,
+                "low smoke lost contact depth or requested volume integration");
+            Check(Detail(12,65,20)==0 && Detail(12,20,7)==0,"unresolved smoke requested volume integration");
             Check(Detail(12,42,16)>Detail(12,45,16) && Detail(12,45,16)>Detail(12,60,16) &&
                 Detail(12,60,16)>0 && Detail(12,30,10)>0 && Detail(12,30,10)<Detail(12,30,16),
                 "smoke lost the zoom or projected-size blend");
