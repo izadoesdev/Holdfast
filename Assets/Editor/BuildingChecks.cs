@@ -456,11 +456,12 @@ namespace Siltline.Editor
         {
             var index=new Dictionary<float[],ShotPath.Course[]>(map.Courses);
             Require(index[house.Shell.intact][0].Skip>0,"missing masonry tree");
-            Battlefield.SightHint last=default;
+            Battlefield.SightHint last=default,moving=default;
             void Compare(Vector3 a,Vector3 b)
             {
-                Require(map.ClearGroundSight(a.Ground(),a.y,0,b.Ground(),b.y,0,ref last)==
-                    map.ClearViewAt(a.Ground(),a.y,b.Ground(),b.y),
+                bool clear=map.ClearViewAt(a.Ground(),a.y,b.Ground(),b.y);
+                Require(map.ClearGroundSight(a.Ground(),a.y,0,b.Ground(),b.y,0,ref last)==clear &&
+                    map.ClearGroundSight(b.Ground(),b.y,0,a.Ground(),a.y,0,ref moving,moving:true)==clear,
                     $"previous wall changed sight from {a} to {b} at stage {house.Stage}");
                 int panel=0,flatPanel=0;
                 bool blocked=ShotPath.Crosses(map,house,a,b,ref panel);

@@ -1573,9 +1573,26 @@ namespace Siltline
             return ClearGroundSight(a,aHeight,aBase,b,bHeight,bBase,ref blocker);
         }
 
-        // Check the exact cache first. StillBlocked re-tests the last panel on a miss.
-        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,ref SightHint blocker) =>
-            CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0);
+        internal bool ClearGroundSight(Vector2 a,float aHeight,float aBase,Vector2 b,float bHeight,float bBase,
+            ref SightHint blocker,bool moving=false)
+        {
+            // A moving pair behind cover rarely repeats the exact endpoints. Retest
+            // its last obstruction without displacing either stationary cache entry.
+            if (!moving || blocker.Cell==0)
+                return CachedView(a,aHeight,b,bHeight,null,null,true,aBase,bBase,ref blocker,Smoke.Count!=0);
+            float start=aBase+aHeight,end=bBase+bHeight;
+            return TraceSight(a,start,b,end,null,null,ref blocker) &&
+                (Smoke.Count==0 || ClearSmoke(a.World(start),b.World(end)));
+        }
+
+        bool TraceSight(Vector2 a,float start,Vector2 b,float end,Structure from,Structure into,ref SightHint blocker)
+        {
+            ++SightTraces;
+            sightLines[ProbeSlot].Blocker=blocker;
+            bool clear=ClearViewAt(a,start,b,end,SightDensity,from,into,ProbeSlot);
+            blocker=sightLines[ProbeSlot].Blocker;
+            return clear;
+        }
 
         static bool ClipCell(Vector2 a,double dx,double dz,int x,int z,out double enter,out double leave)
         {
@@ -1649,19 +1666,9 @@ namespace Siltline
                     if (!ClearSmoke(a.World(aBase+aHeight),b.World(bBase+bHeight))) return false;
                     smoke=false;
                 }
-                ++SightTraces;
-                sightLines[ProbeSlot].Blocker=blocker;
-                bool clear=ClearViewAt(a,aBase+aHeight,b,bBase+bHeight,SightDensity,from,into,ProbeSlot);
-                var hit=sightLines[ProbeSlot].Blocker;
-                // A moving pair still behind cover can keep its own hint.
-                // Fill unused ways and refresh invalidated matches as usual.
-                if (!match && !clear && hit.Cell!=0 && hit.Cell==blocker.Cell && line.Revision>=shellRevision)
-                {
-                    blocker=hit;
-                    return false;
-                }
+                bool clear=TraceSight(a,aBase+aHeight,b,bBase+bHeight,from,into,ref blocker);
                 line=new SightLine { Revision=sightRevision, A=a, B=b, HeightA=aHeight, HeightB=bHeight,
-                    From=from, Into=into, Blocker=hit, Sampled=sampled, BaseA=aBase, BaseB=bBase, Clear=clear };
+                    From=from, Into=into, Blocker=blocker, Sampled=sampled, BaseA=aBase, BaseB=bBase, Clear=clear };
             }
             if (!firstHit) recentSight[bucket]^=1;
             blocker=line.Blocker;

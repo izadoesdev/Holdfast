@@ -405,7 +405,7 @@ namespace Siltline
         bool GroundSight(Battlefield map,Person subject,Vector2 point) =>
             map.ClearGroundSight(Eye,observer.Team.Stats.Eye,observer.SightGround(map,Eye),
                 point,subject.Team.Stats.Eye+subject.Lift,subject.SightGround(map,point),
-                ref Person.SightBlocker(observer,subject));
+                ref Person.SightBlocker(observer,subject),!Eye.Equals(observer.Previous) || !point.Equals(subject.Previous));
 
         public bool Sees(Battlefield map,Person p,bool retainWitness=true) =>
             Spot(map,p,p.Aperture,null,retainWitness,out bool blocked) && !blocked;
