@@ -115,6 +115,22 @@ LANES = [
 ]
 ROADS = ROUTES + LANES
 
+# Worn foot shortcuts between streets. Cell centres are relative to each flag.
+# Keep them out of ROADS, which also defines truck lanes and no-build strips.
+FOOTPATHS = [
+    (WELLS,[(6,0),(21,18),(30,27),(32,27),(36,23),(40,23),(41,19),(47,9),(47,2)]),
+    (WELLS,[(-50,-2),(-31,-5),(-15,-5),(-6,-15),(0,-19)]),
+    (QUARRY,[(-48,-12),(-35,-11),(-24,-4),(-17,-4),(-11,-5),(-10,-9),(2,-13)]),
+    (QUARRY,[(15,0),(21,5),(22,11),(23,19),(16,23),(17,30),(14,36),(14,48),(2,46),(0,45),(-7,50)]),
+    (MARKET,[(-41,3),(-38,9),(-45,14),(-49,18),(-49,21),(-49,25),(-45,28),(-36,28),(-24,28),(-14,25),(-5,29)]),
+    (MARKET,[(6,24),(13,23),(17,20),(22,20),(26,22),(36,18)]),
+    (MARKET,[(-54,-30),(-43,-34),(-32,-47),(-23,-44),(-15,-38),(-4,-36),(1,-36),(5,-33)]),
+    (KILNS,[(-43,0),(-42,13),(-33,9),(-32,5),(-18,3),(-9,4),(-5,9),(-12,20),(-11,25),(-14,30)]),
+    (KILNS,[(0,17),(15,17),(22,16),(25,14),(31,13),(38,6),(42,7),(47,11)]),
+    (GATE,[(-47,-1),(-41,2),(-41,10),(-47,16),(-35,37),(-25,33),(-18,27),(-12,20),(-4,21),(1,24)]),
+    (GATE,[(-48,-2),(-52,-15),(-49,-24),(-44,-23),(-42,-19),(-31,-24),(-20,-18),(-6,-19),(-3,-16)]),
+]
+
 
 def ease(t):
     t=saturate(t)
@@ -164,7 +180,7 @@ def streets(walk,plans):
         ("MerchantHouse",7,14,-90),("MerchantHouse",29,13,0),("SaltBench",34,9,90),
         ("SaltBench",5,8,90),("SaltBench",11,6,0),("RugStall",15,7,0),("SpiceStall",20,7,0),
         ("RugStall",25,7,0),("SpiceStall",17,11,-90),("RugStall",21,12,-90),
-        ("SpiceStall",23,16,-90),("RugStall",12,20,0),("SpiceStall",16,19,0),
+        ("SpiceStall",23,16,-90),("RugStall",11,21,135),("SpiceStall",14,18,-45),
         ("Caravanserai",25,-10,180),("SaltArcade",10,-16,185),("SaltBench",18,-5,180),
         ("RugStall",34,-4,90),("SpiceStall",16,-10,180),("RugStall",14,-6,180),
         ("SaltBench",7,-10,-90),("RugStall",16,-18,90),
@@ -303,7 +319,7 @@ def streets(walk,plans):
     # Keep the centre open. Give the four trading courts a second approach.
     place(MARKET,[
         ("CourtWall",-18,30,141),("SpiceStall",-25,26,-41),("YardWall",7,39,-135),
-        ("SaltBench",19,23,168),("CourtWall",22,35,5),("RugStall",13,46,35),
+        ("KilnStack",20,23,-6),("CourtWall",22,35,5),("RugStall",13,46,35),
         ("KilnStack",32,33,-74),("YardWall",24,-28,-46),("KilnStack",30,-33,39),
         ("SpiceStall",40,-14,-69),("CourtWall",42,-29,-36),("YardWall",-1,-31,-5),
         ("SaltBench",-5,-38,18),("CourtWall",-24,-28,135),("SpiceStall",-34,-38,35),
@@ -315,7 +331,7 @@ def streets(walk,plans):
         ("CourtWall",-9,22,85),("KilnStack",-19,9,90),("KilnStack",-31,14,0),
         ("YardWall",-45,17,85),("KilnStack",11,22,1),("KilnStack",17,20,92),
         ("CourtWall",9,7,179),("KilnStack",29,11,3),("KilnStack",28,21,90),
-        ("KilnStack",34,22,4),("YardWall",16,27,175),("CourtWall",23,-16,90),
+        ("KilnStack",34,22,4),("YardWall",16,27,175),("CourtWall",25,-16,-65),
         ("KilnStack",18,-11,89),("KilnStack",39,-22,-82),("KilnStack",37,-34,9),
         ("KilnStack",-15,-17,2),("YardWall",-22,-10,177),("KilnStack",-9,-16,92),
         ("KilnStack",-19,-24,92)])
@@ -347,6 +363,38 @@ def streets(walk,plans):
     place((915,684),[
         ("Barn",-10,8,-33),("Bakery",5,-10,152),("YardWall",-4,15,-33),
         ("SaltBench",-18,1,55),("YardWall",15,-4,155),("SaltBench",-4,-12,-110)])
+    # An inn covers the north approach. Leave a way around the well on either side.
+    place(WELLS,[
+        ("Inn",-24,48,2),("CourtWall",-9,28,173),("CourtWall",-6,44,-139),
+        ("CourtWall",-36,12,90),("SaltBench",-38,20,0),("CourtWall",-26,-9,-96),
+        ("SaltBench",-51,-21,5),("SaltBench",37,26,-52),
+        ("CourtWall",19,11,-84),("CourtWall",23,14,-90)])
+    # Break up the open haul yard and give the west path a ruined flank.
+    place(QUARRY,[
+        ("SaltBench",-22,8,10),("CourtWall",-9,17,-92),("KilnStack",12,46,-15),
+        ("YardWall",-2,59,5),("KilnStack",24,-20,4),("CourtWall",15,-48,-94),
+        ("YardWall",-46,-29,92),("Ruin",-50,-6,-145),("KilnStack",-48,-20,38),
+        ("CourtWall",-4,-28,-92),("KilnStack",44,-9,120)])
+    # Keep the main crossroads open. Turn the stalls into the side streets.
+    place(MARKET,[
+        ("Drapers",-32,61,37),("SpiceStall",-43,10,91),("CourtWall",-47,24,-93),
+        ("SaltBench",-45,35,-12),("SpiceStall",27,19,180),("CourtWall",44,13,158),
+        ("RugStall",45,-12,-90),("SaltBench",-48,-38,3)])
+    # Offset the kiln stacks so neither end of the works sees straight through.
+    place(KILNS,[
+        ("Barn",-40,-37,-145),("KilnStack",28,6,2),("CourtWall",-39,19,225),
+        ("KilnStack",-53,16,90),("CourtWall",-26,36,178),("YardWall",4,29,90),
+        ("KilnStack",27,17,92),("CourtWall",34,7,2),("KilnStack",9,43,2),
+        ("CourtWall",24,46,-175),("CourtWall",-9,-42,179),("KilnStack",-8,-49,90),
+        ("KilnStack",-28,-10,-179),("CourtWall",15,-20,177),("KilnStack",29,-18,90),
+        ("CourtWall",46,-18,35)])
+    # Split the freight court into a covered bypass and an open truck lane.
+    place(GATE,[
+        ("Lodge",18,41,2),("CourtWall",-26,-10,1),("YardWall",-34,32,64),
+        ("Stores",-40,30,-38),("SaltBench",-46,33,-40),("CourtWall",-30,7,90),
+        ("Stores",-4,41,3),("SpiceStall",30,29,179),("SaltBench",14,11,108),
+        ("CourtWall",40,24,-36),("Stores",29,-9,179),("CourtWall",38,-8,3),
+        ("KilnStack",28,-30,92),("SaltBench",-36,-17,179)])
     lots=[]
     for p in props:
         lot=p.copy()
@@ -361,13 +409,13 @@ def streets(walk,plans):
 def blocks_alley(x,z,r):
     u,v=x-MARKET[0],z-MARKET[1]
     if hypot(u,v)>MARKET_RADIUS+r: return False
-    for a,b in FLANKS:
+    for a,b in BASES+FLANKS:
         dx,dz=a-MARKET[0],b-MARKET[1]
         if dx*u+dz*v>0 and abs(dx*v-dz*u)/hypot(dx,dz)<=r+1: return True
     return False
 
 
-def survey(lots,walk):
+def survey(lots,walk,walls,footpaths):
     lanes=[(width/2,cKDTree(path(nodes))) for width,nodes in ROADS]
     for i,(_,nodes) in enumerate(ROADS):
         for x,z in (nodes[0],nodes[-1]):
@@ -377,8 +425,21 @@ def survey(lots,walk):
     margin=np.minimum.reduce([line.query(points)[0]-w for w,line in lanes])
     for i,(x,z) in enumerate(SITES,len(lots)):
         assert margin[i]>6 and walk[z,x]>6, (x,z)
+    clearance=list(footpaths)
+    for route in footpaths:
+        for end in (route[0],route[-1]):
+            assert any(line.query(end)[0]<w for w,line in lanes), ("Footpath misses street",end)
+        # A diagonal step also needs both adjacent cells clear at the corner.
+        x,z=np.floor(route).T+.5
+        clearance.extend((np.c_[x,z],np.c_[x[:-1],z[1:]],np.c_[x[1:],z[:-1]]))
+    trail=cKDTree(np.concatenate(clearance))
     for i,p in enumerate(lots):
         x,z,r=p["x"],p["z"],p["radius"]
+        if wall:=walls.get((x,z)):
+            for a,b in zip(wall,wall[1:]):
+                assert trail.query(np.linspace(a,b,40))[0].min()>.7, ("Footpath crosses wall",p)
+        else:
+            assert trail.query((x,z))[0]>r+.55, ("Footpath crosses lot",p)
         assert margin[i]>r+.5 and walk[z,x]>r+1, ("Obstructed approach",p)
         if "half" in p:
             assert margin[i]>hypot(*p["half"])+1, ("Hall corner too close to road",p)
@@ -536,7 +597,25 @@ def paving(tint,x,z,lane,grain,wash):
     tint[rows]+=(stone-tint[rows])*wear[:,:,None]
 
 
-def surface(lots,props,h,salt,dune,rng):
+def wall_lines(lots):
+    # Mirror model x before turning the two arms, just as Battlefield does.
+    models=json.loads((OUT/"Masonry.json").read_text())["models"]
+    paths={p["name"]:p["wallPath"] for p in models if "wallPath" in p}
+    assert all(len(paths[name])>=2 for name in ("CourtWall","YardWall"))
+    walls={}
+    for p in lots:
+        if line:=paths.get(p.get("variety")):
+            x,z,yaw=p["x"],p["z"],radians(p["yaw"])
+            c,s=cos(yaw)*p["size"],sin(yaw)*p["size"]
+            walls[x,z]=[(x-c*v["x"]+s*v["y"],z+s*v["x"]+c*v["y"]) for v in line]
+    return walls
+
+
+def pixels(line,scale,west=0,north=H):
+    return [((x-west)*scale,(north-z)*scale) for x,z in line]
+
+
+def surface(lots,props,h,salt,dune,rng,walls,footpaths):
     n=4096
     unit=n/SPAN
     def patch(k):
@@ -571,7 +650,26 @@ def surface(lots,props,h,salt,dune,rng):
     # The wheel paths, yards, and tracks to doorways come from the same
     # splines and wall bearings as the packed lanes and garrison survey.
     lanes,ruts=ground.roadmask(n,ROADS,verge=True)
-    yards,access=ground.farmyards(lots,n,BASES[0],ROADS)
+    frontages=[p for p in lots if (p["x"],p["z"]) not in walls]
+    yards,access=ground.farmyards(frontages,n,BASES[0],ROADS)
+    pad=ImageDraw.Draw(yards)
+    wear=ImageDraw.Draw(access)
+    for route in footpaths:
+        line=pixels(route,unit,-32,NORTH)
+        pad.line(line,145,round(unit*1.8),joint="curve")
+        wear.line(line,148,round(unit*.95),joint="curve")
+    contact=Image.new("L",(n,n))
+    stamp=ImageDraw.Draw(contact)
+    for p in props:
+        if p["model"]=="Tuft": continue
+        if wall:=walls.get((p["x"],p["z"])):
+            line=pixels(wall,unit,-32,NORTH)
+            pad.line(line,215,round(unit*2.2),joint="curve")
+            stamp.line(line,255,round(unit*1.2),joint="curve")
+            continue
+        a,b=(p["x"]+32)*unit,(NORTH-p["z"])*unit
+        r=unit*max(p["radius"],p["size"]*(1.76 if p["model"].startswith("Aspen") else .91))
+        stamp.ellipse((a-r,b-r,a+r,b+r),255)
     lane=saturate(mask(lanes,.31)*(1.18+.13*grain))
     rut=np.maximum(mask(ruts,.16),mask(access,.18))*saturate(.79+.36*chips+.25*grain)
     verge=saturate(mask(lanes,1.33)-lane)
@@ -584,13 +682,6 @@ def surface(lots,props,h,salt,dune,rng):
     exposure*=1-.24*rut+.052*lane*wash+.047*apron
     gravel=saturate(rock*.94+salt*.27+grain*.18)*(1-earth)
     gravel+=earth*saturate(.44+.3*chips+.18*wash-.25*rut)+.63*verge
-    contact=Image.new("L",(n,n))
-    stamp=ImageDraw.Draw(contact)
-    for p in props:
-        if p["model"]=="Tuft": continue
-        a,b=(p["x"]+32)*unit,(NORTH-p["z"])*unit
-        r=unit*max(p["radius"],p["size"]*(1.76 if p["model"].startswith("Aspen") else .91))
-        stamp.ellipse((a-r,b-r,a+r,b+r),255)
     exposure*=1-.23*mask(contact,.74)-.11*mask(contact,2)
     atlas=image(tint*exposure[:,:,None])
     plan=atlas.resize((SPAN,SPAN),Image.Resampling.BOX).crop((32,NORTH-H,32+W,NORTH))
@@ -602,7 +693,7 @@ def surface(lots,props,h,salt,dune,rng):
     return plan
 
 
-def district(h,buildings,growth,plans):
+def district(h,buildings,growth,plans,walls,footpaths):
     # Two texels per metre. Sample cell centres north up, just like the HUD.
     from scipy.ndimage import map_coordinates
     z,x=np.ogrid[0:2*H,0:2*W]
@@ -639,6 +730,8 @@ def district(h,buildings,growth,plans):
         d.ellipse((a-r*.6,b-r*.5,a+r*1.5,b+r*1.6),"#233234")
         d.ellipse((a-r,b-r,a+r,b+r),"#676761" if stone else "#466453")
         d.ellipse((a-r*.9,b-r*.9,a+r*.34,b+r*.34),"#868278" if stone else "#768764")
+    for route in footpaths:
+        d.line(pixels(route,k),"#938369",width=k,joint="curve")
     roads=[]
     for width,nodes in sorted(ROADS):
         points=path(nodes)*[k,-k]+[0,H*k]
@@ -667,8 +760,10 @@ def district(h,buildings,growth,plans):
         model=p["model"]
         if model not in half:
             r=p["radius"]*.68
-            if p.get("variety") in ("CourtWall","YardWall"):
-                d.line([at(-r,0),at(r,0)],"#84867a",width=5)
+            if wall:=walls.get((p["x"],p["z"])):
+                line=pixels(wall,k)
+                d.line(line,"#19292a",width=11,joint="curve")
+                d.line(line,"#c6b998",width=6,joint="curve")
             else:
                 rectangle=[at(-r,-r/2),at(r,-r/2),at(r,r/2),at(-r,r/2)]
                 d.polygon(rectangle,"#867c62",outline="#253637",width=3)
@@ -714,7 +809,7 @@ def district(h,buildings,growth,plans):
     save(paper,OUT/"RedSaltDistrict.png")
 
 
-def chart(plan,h,lots,props):
+def chart(plan,h,lots,props,walls):
     dz,dx=np.gradient(h)
     # Sun in the northwest. Ink a hairline at each three metres of ascent.
     shade=np.clip((dz-dx)*62,-63,43)+.75*h-22*(h%3<.16)-8
@@ -733,6 +828,11 @@ def chart(plan,h,lots,props):
     for width,line in sorted(roads):
         d.line(line,"#fff1bd" if width>4 else "#e8c490",round(width*2.4),joint="curve")
     for p in lots+[dict(x=a,z=b,radius=4,yaw=0,model="Relay") for a,b in SITES]:
+        if wall:=walls.get((p["x"],p["z"])):
+            line=pixels(wall,3)
+            d.line(line,"#332a29",width=6,joint="curve")
+            d.line(line,"#efd4a4",width=3,joint="curve")
+            continue
         a,b=3*p["x"],3*(H-p["z"])
         yaw=radians(p["yaw"])
         c,s=cos(yaw),sin(yaw)
@@ -751,7 +851,9 @@ def bake():
     walk=approaches()
     plans={p["name"]:p for p in json.loads((OUT/"Architecture.json").read_text())["buildings"]}
     lots,props,old_town=streets(walk,plans)
-    survey(lots,walk)
+    walls=wall_lines(lots)
+    footpaths=[path(nodes)+town+.5 for town,nodes in FOOTPATHS]
+    survey(lots,walk,walls,footpaths)
     rng=np.random.default_rng(8802)
     terrain,salt,dune=relief(rng)
     # Clear the new streets and camps after scattering so the same random
@@ -766,9 +868,9 @@ def bake():
         clear &= d>APRON
     props.extend(p for p in growth if clear[p["z"],p["x"]] and not blocks_alley(p["x"],p["z"],3))
     ground.export("RedSalt",BASES[0],props,SITES,ROADS,h,folder=OUT)
-    plan=surface(lots,props,h,salt,dune,rng)
-    district(np.rint(h*100).astype("f")/100,props[:len(lots)],props[len(lots):],plans)
-    chart(plan,h,lots,props)
+    plan=surface(lots,props,h,salt,dune,rng,walls,footpaths)
+    district(np.rint(h*100).astype("f")/100,props[:len(lots)],props[len(lots):],plans,walls,footpaths)
+    chart(plan,h,lots,props,walls)
 
 
 if __name__=="__main__":
