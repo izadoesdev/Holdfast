@@ -1632,11 +1632,13 @@ namespace Siltline
 
             public bool Contains(Vector3 at,Role role)
             {
-                var p=eye.MultiplyPoint3x4(at);
                 var limits=Profile.Roster[(int)role].Human ? infantry : Limits(width,height,
                     role==Role.Katyusha ? 8.6f : role==Role.Sokol ? 8 :
                     role is Role.Mole or Role.Branik ? 7.4f : 5.5f);
-                return Mathf.Abs(p.x)<limits.x && p.y>limits.y && p.y<limits.z;
+                float x=eye.m00*at.x+eye.m01*at.y+eye.m02*at.z+eye.m03;
+                if (Mathf.Abs(x)>=limits.x) return false;
+                float y=eye.m10*at.x+eye.m11*at.y+eye.m12*at.z+eye.m13;
+                return y>limits.y && y<limits.z;
             }
         }
 
@@ -1663,6 +1665,7 @@ namespace Siltline
                 Mathf.Clamp(Mathf.Round(8/Mathf.Max(.4f,RenderSettings.sun.intensity)),2,18) : 0;
             footing.Begin();
             assistance.Clear();
+            contactPatients.Clear();
             ++wearPass;
             wearWeather=(effects,phase);
             foreach (var f in gesturing) f.Upper.Restore();
@@ -2084,13 +2087,14 @@ namespace Siltline
                 else if (f.Carry!=null && !f.Carry.enabled) f.Carry=null;
                 if (fallen) f.Flat=f.Hit.Contact;
                 float contact=Mathf.Max(f.Hit.Contact,f.Flat);
-                if (LevelTake(f.ClipName))
+                bool changingLevel=LevelTake(f.ClipName);
+                if (changingLevel)
                     contact=Mathf.Max(contact,f.Clip.weight*Mathf.SmoothStep(0,1,(f.Depth-.15f)/.41f));
                 if (contact>0) FitGround(f,point,building==null,contact);
                 // Fading hip shift or torso lean with zoom moves the passenger anchor on the chest.
                 f.Feet.Balance(f,carrying ? 1 : groundBlend,dt);
                 // Once both hands have the rifle, finish changing stance without dropping it mid-burst.
-                bool lowering=LevelTake(f.ClipName) && !rifle;
+                bool lowering=changingLevel && !rifle;
                 bool reach=!fallen && pose.Aiming && !pose.Ducked && f.ActionFacing.sqrMagnitude>.5f &&
                     pose.Pose is not (Duty.Carrying or Duty.Assisting) && !TaskPose(f.ClipName) && !lowering;
                 float release=fallen ? 8 : 5;
@@ -2874,18 +2878,23 @@ namespace Siltline
             visible.Clear();
             revealedHelpers.Clear();
             fraction=Mathf.Clamp01(fraction);
-            foreach (var force in game.Armies)
-            foreach (var team in game.Teams(force.Side))
+            var armies=game.Armies;
+            for (int i=0;i<armies.Count;i++)
             {
-                if (force==game.Own || team.Isolated || team.Safe) continue;
-                foreach (var p in team.People)
+                var force=armies[i];
+                if (force==game.Own) continue;
+                foreach (var team in game.Teams(force.Side))
                 {
-                    if (p.Aboard || p.Recovered || p.WreckExpired(game.Ticks)) continue;
-                    var enemy=new VisibleEnemy(p,fraction,game.Ticks);
-                    visible.Add(enemy);
-                    if (p.Helper is { } helper) revealedHelpers.Add(p.Key,helper.Key);
-                    if (p.Mobile)
-                        picture[p.Key]=new Sighting(p.Key,game.Ticks,"Live view",enemy.Motion.Position,enemy.Motion.Facing,team.Stats,enemy.Motion.Post);
+                    if (team.Isolated || team.Safe) continue;
+                    foreach (var p in team.People)
+                    {
+                        if (p.Aboard || p.Recovered || p.WreckExpired(game.Ticks)) continue;
+                        var enemy=new VisibleEnemy(p,fraction,game.Ticks);
+                        visible.Add(enemy);
+                        if (p.Helper is { } helper) revealedHelpers.Add(p.Key,helper.Key);
+                        if (p.Mobile)
+                            picture[p.Key]=new Sighting(p.Key,game.Ticks,"Live view",enemy.Motion.Position,enemy.Motion.Facing,team.Stats,enemy.Motion.Post);
+                    }
                 }
             }
         }
@@ -2919,8 +2928,9 @@ namespace Siltline
             // in view always gets their rig immediately.
             bool prepared=false;
             int frameNumber=Time.frameCount;
-            foreach (var enemy in visible)
+            for (int i=0;i<visible.Count;i++)
             {
+                var enemy=visible[i];
                 bool human=enemy.Stats.Human;
                 bool dead=human && enemy.Motion.Dead;
                 float body=dead ? BodyAlpha(enemy.Key,enemy.Motion.InjuryTick,now) : 1;
@@ -2952,7 +2962,8 @@ namespace Siltline
                     prepared=true;
                 }
                 ContactWear(f,enemy);
-                if (f!=null && f.Vehicle==null) ObserveWound(f,enemy.Motion,draw);
+                if (f!=null && f.Vehicle==null && (enemy.Motion.InjuryTick>=0 || f.Wound.Active))
+                    ObserveWound(f,enemy.Motion,draw);
                 if (!draw)
                 {
                     if (f!=null) HideContact(f);
@@ -2988,6 +2999,7 @@ namespace Siltline
                 f.SeenAt=frameNumber;
                 f.SeenPass=wearPass;
                 Animate(f,enemy.Motion,coordinate.y,phase,dt,false,enemy.Key);
+                if (NeedsHelp(f,enemy.Motion)) contactPatients.Add((f,i));
             }
             for (int i=activeContacts.Count-1;i>=0;--i)
             {
@@ -3045,8 +3057,8 @@ namespace Siltline
             SettleSites(step);
             int active=Projects(game.Own,step);
             if (RevealEnemies)
-                foreach (var enemy in game.Armies)
-                    if (enemy!=game.Own) active+=Projects(enemy,step);
+                for (int i=0;i<game.Armies.Count;i++)
+                    if (game.Armies[i]!=game.Own) active+=Projects(game.Armies[i],step);
             // New jobs are already in the dictionary, even on a same-tick replacement.
             if (active==construction.Count) return;
             foreach (var (work,project) in construction)
@@ -4207,7 +4219,7 @@ namespace Siltline
                         f.Fall.Shade(f,effects,groundBlend*f.Opacity*(f.Hit.Fallen ? 1 : f.Hit.Contact)*(1-f.Transfer/.28f));
                     continue;
                 }
-                if (f.Contact.Detail>0 && f.Upper.Valid) f.Contact.Fit(f,this);
+                if (f.Contact.Detail>0 && f.Contact.Arms && f.Upper.Valid) f.Contact.Fit(f,this);
                 Leg.FitPair(f,game.Map,groundBlend,held,frame);
                 if (f.Contact.Detail>0)
                 {
@@ -4242,8 +4254,7 @@ namespace Siltline
 
         sealed class Leg
         {
-            public readonly Transform hip,knee,boot,toe;
-            readonly Transform pelvis;
+            public readonly Transform pelvis,hip,knee,boot,toe;
             readonly bool right;
             Quaternion thighPose,shinPose,bootPose,toePose;
             Vector2 plant;
@@ -4370,6 +4381,8 @@ namespace Siltline
             public float Descent(Figure f,float bodyY)
             {
                 var at=boot.position;
+                float air=at.y-bodyY-.095f*f.Stature;
+                if (air>=.105f) return 0;
                 float floor=f.Fall.Surface.WalkFloor(at,out _);
                 float drop=bodyY-floor;
                 if (drop<=0) return 0;
@@ -4377,7 +4390,6 @@ namespace Siltline
                 var delta=thigh+f.Feet.Shift-at;
                 float length=ReachLimit(thigh,at);
                 float vertical=Mathf.Sqrt(Mathf.Max(0,length*length-delta.Ground().sqrMagnitude));
-                float air=at.y-bodyY-.095f*f.Stature;
                 return Mathf.Clamp(delta.y+drop-vertical,0,.16f*f.Stature)*
                     Mathf.SmoothStep(1,0,Mathf.InverseLerp(.018f,.105f,air));
             }
@@ -4465,6 +4477,27 @@ namespace Siltline
             float swingFloor;
             Vector3 landing;
             bool tread;
+
+            // A planted boot at squad zoom keeps the same three terrain samples.
+            // Cache only the slope and floor. Its load and rotation still change.
+            int slopeRevision=-1;
+            Vector2 slopePoint;
+            float slopeFloor;
+            Quaternion slopeTurn;
+
+            float StrideFloor(Battlefield map,Vector2 at,bool detailed)
+            {
+                if (detailed) return map.Natural(at);
+                int revision=map.GroundVersion;
+                if (slopeRevision==revision && slopePoint.Equals(at)) return slopeFloor;
+                slopeRevision=revision;
+                slopePoint=at;
+                slopeFloor=map.Natural(at);
+                float dx=slopeFloor-map.Natural(at+Vector2.right*.18f);
+                float dz=slopeFloor-map.Natural(at+Vector2.up*.18f);
+                slopeTurn=Quaternion.FromToRotation(Vector3.up,new Vector3(dx,.18f,dz).normalized);
+                return slopeFloor;
+            }
 
             void Fit(Figure f,Battlefield map,in StrideSample stride,float blend,bool held,int frame)
             {
@@ -4586,9 +4619,10 @@ namespace Siltline
                     strideEnd=sample.World(goal.y);
                     strideTurn=rotation;
                 }
-                float floor=stride.Terrain ? map.Natural(sample) : origin.y;
+                bool detailed=f.Contact.Detail>0;
+                float floor=stride.Terrain ? StrideFloor(map,sample,detailed) : origin.y;
                 var target=sample.World(floor+sole+Mathf.Max(0,clearance));
-                if (f.Contact.Detail>0)
+                if (detailed)
                 {
                     if (!held)
                     {
@@ -4610,18 +4644,13 @@ namespace Siltline
                 if (bank) reach=Mathf.Max(reach,.32f*f.Contact.Detail);
                 target=goal+Vector3.ClampMagnitude(target-goal,Mathf.Max(.125f,reach))*contact;
 
-                if (f.Contact.Detail>0)
+                if (detailed)
                 {
                     var slope=tread ? Quaternion.identity : Quaternion.FromToRotation(Vector3.up,ground.Normal(target,.14f));
                     rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
                 }
                 else if (stride.Terrain)
-                {
-                    float dx=floor-map.Natural(sample+Vector2.right*.18f);
-                    float dz=floor-map.Natural(sample+Vector2.up*.18f);
-                    var slope=Quaternion.FromToRotation(Vector3.up,new Vector3(dx,.18f,dz).normalized);
-                    rotation=Quaternion.RotateTowards(Quaternion.identity,slope,14*contact)*rotation;
-                }
+                    rotation=Quaternion.RotateTowards(Quaternion.identity,slopeTurn,14*contact)*rotation;
                 Solve(ankle,target,rotation,Vector3.up,floor+.105f*f.Stature,contact);
             }
 

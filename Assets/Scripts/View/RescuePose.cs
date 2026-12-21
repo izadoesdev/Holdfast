@@ -8,10 +8,11 @@ namespace Siltline
         // Resolve only after both rosters have been drawn. A helper may be in
         // an earlier or later section. Proximity alone never pairs two people.
         readonly List<(Figure patient,Figure helper)> assistance=new(12);
+        readonly List<(Figure patient,int sample)> contactPatients=new(12);
 
-        static bool NeedsHelp(Figure f,in Motion pose) => f.Animation &&
+        static bool NeedsHelp(Figure f,in Motion pose) =>
             (pose.Health is Condition.Unable or Condition.Injured || pose.Pose==Duty.Evacuated ||
-             f.CarryHidden || f.InTransfer);
+             f.CarryHidden || f.InTransfer) && f.Animation;
 
         void QueueRescue(Figure patient,Figure helper)
         {
@@ -24,23 +25,21 @@ namespace Siltline
         {
             // Both rosters and their vehicles have now been sampled.
             if (gestureBlend>0 && gesturing.Count>0) effects.StartleInfantry(this,game,tickFraction);
-            for (int i=0;i<visible.Count;i++)
+            foreach (var (patient,sample) in contactPatients)
             {
-                var sample=visible[i];
-                if (!sightings.TryGetValue(sample.Key,out var f) || !f.Shown || !NeedsHelp(f,sample.Motion)) continue;
                 Figure other=null;
                 if (RevealEnemies)
                 {
                     // Reveal has its own roster. A remembered rig alone cannot establish a pair.
-                    if (revealedHelpers.TryGetValue(sample.Key,out int key) && InSight.Contains(key))
+                    if (revealedHelpers.TryGetValue(visible[sample].Key,out int key) && InSight.Contains(key))
                         sightings.TryGetValue(key,out other);
                 }
                 else if (!AirFeed)
                 {
-                    int index=game.VisibleHelper(i);
+                    int index=game.VisibleHelper(sample);
                     if (index>=0) sightings.TryGetValue(visible[index].Key,out other);
                 }
-                QueueRescue(f,other);
+                QueueRescue(patient,other);
             }
             for (int i=0;i<assistance.Count;i++)
             {

@@ -157,8 +157,11 @@ namespace Siltline
                 if (steps.Along==Vector2.zero) return;
                 // Indoor motion starts out in the yard. Don't climb the full
                 // deck at the navigation point several metres before the door.
-                f.DisplayPoint.y=steps.Height;
-                f.Body.position=f.DisplayPoint;
+                if (f.DisplayPoint.y!=steps.Height)
+                {
+                    f.DisplayPoint.y=steps.Height;
+                    f.Body.position=f.DisplayPoint;
+                }
                 if (!Walking(f)) return;
                 stepWeight=steps.Weight*Detail;
                 if (stepWeight<=0) return;
@@ -186,7 +189,7 @@ namespace Siltline
             {
                 var axis=steps.Along.World(0);
                 var origin=f.Body.position;
-                var pelvis=f.Left.hip.parent.position;
+                var pelvis=f.Left.pelvis.position;
                 Step(f,f.Left,false,axis,origin,pelvis);
                 Step(f,f.Right,true,axis,origin,pelvis);
                 // Both gloves are occupied on CrouchWalk. Fold just the
