@@ -180,15 +180,7 @@ namespace Siltline
 
         internal static float Surface(Battlefield map,Vector2 at,bool viewed,Vector2 halfTread=default)
         {
-            if (map.Routes.Crossing(at) is { Open:true } span && span.Contains(at,span.HalfWidth))
-            {
-                // The middle of a tank track can miss the board even though
-                // its inner half runs on it. Project width across the span.
-                float width=Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(span.Axis),halfTread));
-                float offset=Mathf.Abs(span.Across(at));
-                bool board=Mathf.Abs(offset-BridgeSpan.TrackOffset)<=BridgeSpan.TrackWidth*.5f+width;
-                return span.Height(at)+(board ? BridgeSpan.TrackLift : 0);
-            }
+            if (map.DeckAt(at) is {} span) return span.BoardHeight(at,halfTread);
             return viewed ? map.GroundHeight(at) : map.PhysicalHeight(at);
         }
 

@@ -250,6 +250,13 @@ namespace Siltline
         internal float Along(Vector2 p) => Vector2.Dot(p-Center,Axis);
         internal float Across(Vector2 p) => Vector2.Dot(p-Center,Vector2.Perpendicular(Axis));
         internal float Height(Vector2 p) => level+Along(p)*grade;
+        internal float BoardHeight(Vector2 p,Vector2 halfTread=default)
+        {
+            // A wide track can rest on a raised strip even when its centre misses.
+            float width=Mathf.Abs(Vector2.Dot(Vector2.Perpendicular(Axis),halfTread));
+            bool board=Mathf.Abs(Mathf.Abs(Across(p))-TrackOffset)<=TrackWidth*.5f+width;
+            return Height(p)+(board ? TrackLift : 0);
+        }
         internal bool Contains(Vector2 p,float width) => Mathf.Abs(Along(p))<=HalfLength && Mathf.Abs(Across(p))<=width;
 
         // A cell straddling a deck edge has a discontinuity. Clip the ray to the
@@ -286,8 +293,8 @@ namespace Siltline
         internal readonly (string model,Vector2 at,float yaw,int side)[] FixedWorks;
         public readonly Routes Routes;
         internal readonly List<BridgeSpan> Bridges=new(4);
-        int bridgeRevision;
-        internal int SurfaceRevision => Cuts.Count+bridgeRevision;
+        internal int BridgeRevision { get; private set; }
+        internal int SurfaceRevision => Cuts.Count+BridgeRevision;
         public readonly List<(Vector2 a, Vector2 b,int front)> Cuts = new();
         internal readonly CraterBed Craters=new();
         readonly CraterBed[] craterReports={new(0),new(1),new(2),new(3)};
@@ -2010,13 +2017,14 @@ namespace Siltline
         internal void ChangeBridge(BridgeSpan span)
         {
             foreach (var (point,mode) in span.Lanes) Routes.Scenery(point,0,mode,span.Open);
-            ++bridgeRevision;
+            ++BridgeRevision;
             ShellChanged();
         }
 
         public float Shore(Vector2 p) => float.PositiveInfinity;
-        public bool Bridge(Vector2 p,float width=BridgeSpan.Width*.5f) =>
-            Routes.Crossing(p) is { Open:true } span && span.Contains(p,width);
+        internal BridgeSpan DeckAt(Vector2 p,float width=BridgeSpan.Width*.5f) =>
+            Routes.Crossing(p) is { Open:true } span && span.Contains(p,width) ? span : null;
+        public bool Bridge(Vector2 p,float width=BridgeSpan.Width*.5f) => DeckAt(p,width)!=null;
         public bool PassableGoal(Vector2 p, Travel mode) => Size.Inside(p) &&
             (Routes.Crossing(p)==null || Routes.FreeInside(p,mode));
 
@@ -2161,8 +2169,7 @@ namespace Siltline
             return depth;
         }
 
-        public float Natural(Vector2 p) =>
-            Routes.Crossing(p) is { Open:true } span && span.Contains(p,span.HalfWidth) ? span.Height(p) : Bed(p);
+        public float Natural(Vector2 p) => DeckAt(p) is {} span ? span.Height(p) : Bed(p);
 
         public float Bed(Vector2 p)
         {

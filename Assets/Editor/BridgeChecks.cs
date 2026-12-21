@@ -34,6 +34,14 @@ namespace Siltline.Editor
             Check(span.Open && !bypass.Open && !bypass.Ruined && other.Open &&
                 map.Size.Mirror(span.Center)==other.Center,"asymmetric opening");
             var top=span.Height(span.Center);
+            var ear=new FieldAcoustics();
+            bool Listen()
+            {
+                ear.Listen(map,span.Center,Vector2.right,7,false);
+                return ear.PathsChanged;
+            }
+            float Mark() => FieldMarks.MarkHeight(map,span.Center,false);
+            Check(Mark()-top>BridgeSpan.TrackLift-.001f && Listen() && !Listen(),"unstable deck marker or sound path");
             Check(map.Elevation(span.Center)==top && top-map.Bed(span.Center)>1 &&
                 !map.AboveGround(span.Center.World(top+1),span.Center.World(top-.4f)),"missing deck collision");
             Check(game.DemolishOrder(game.Groups[0],span.Center,true)!=null,"remote charge");
@@ -56,6 +64,7 @@ namespace Siltline.Editor
             game.Tick();
             Check(span.Ruined && !map.Bridge(span.Center) &&
                 map.AboveGround(span.Center.World(top+1),span.Center.World(top-.4f)),"charge left a solid deck");
+            Check(Mark()<top-1 && Listen() && !Listen(),"marker or sound retained the fallen deck");
             foreach (var mode in new[]{Travel.Foot,Travel.Wheel})
             {
                 var path=new List<Vector2>();
@@ -74,6 +83,7 @@ namespace Siltline.Editor
             roads.Scenery(span.Center,1,Travel.Wheel,false);
             Check(game.OpenBridge(span) && span.Temporary && !span.Ruined &&
                 !roads.Free(span.Center,Travel.Wheel) && roads.Free(span.Center,Travel.Foot),"repair erased another obstacle");
+            Check(Mark()-top>BridgeSpan.TrackLift-.001f && Listen() && !Listen(),"marker or sound missed the replacement deck");
             roads.Scenery(span.Center,1,Travel.Wheel,true);
             Check(roads.OpenSegment(span.A,span.B,Travel.Wheel),"restored crossing still closed");
 

@@ -18,7 +18,7 @@ namespace Siltline
 
     public sealed partial class FieldView
     {
-        readonly List<(Skirmish.PhoneLine line,Mesh mesh,MeshRenderer body,int cuts)> phoneWires=new();
+        readonly List<(Skirmish.PhoneLine line,Mesh mesh,MeshRenderer body,int cuts,int bridges)> phoneWires=new();
 
         void ClearPhone(int keep=0)
         {
@@ -44,11 +44,12 @@ namespace Siltline
             {
                 if (!line.Live(game.Viewer)) continue;
                 if (i==phoneWires.Count) phoneWires.Add(default);
-                var (old,mesh,body,cuts)=phoneWires[i];
-                if (line==old && cuts==map.Cuts.Count) { ++i; continue; }
+                var (old,mesh,body,cuts,bridges)=phoneWires[i];
+                bool unchanged=line==old && bridges==map.BridgeRevision;
+                if (unchanged && cuts==map.Cuts.Count) { ++i; continue; }
                 var a=line.Start;
                 var b=line.End;
-                if (line!=old || !FieldMarks.RingGroundUnchanged(map,cuts,(a+b)*.5f,Vector2.Distance(a,b)*.5f,1))
+                if (!unchanged || !FieldMarks.RingGroundUnchanged(map,cuts,(a+b)*.5f,Vector2.Distance(a,b)*.5f,1))
                 {
                     mesh=kit.Telephone(map,a,b,mesh);
                     if (!body)
@@ -58,7 +59,7 @@ namespace Siltline
                     }
                     else body.sharedMaterial=Team(kit.Paint,1);
                 }
-                phoneWires[i++]=(line,mesh,body,map.Cuts.Count);
+                phoneWires[i++]=(line,mesh,body,map.Cuts.Count,map.BridgeRevision);
             }
             ClearPhone(i);
         }
@@ -86,7 +87,8 @@ namespace Siltline
                 }
                 return EndDistrict("Field telephone",mesh);
 
-                Vector3 Ground(Vector2 p) => p.World(map.DugHeight(p)+map.BoardLift(p)+.022f);
+                Vector3 Ground(Vector2 p) => p.World((map.DeckAt(p) is {} deck ? deck.BoardHeight(p) :
+                    map.DugHeight(p)+map.BoardLift(p))+.022f);
 
                 // The line rises off the boards to a handset strapped to a timber stake.
                 void Terminal(Vector2 at,Vector2 direction)

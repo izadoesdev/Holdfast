@@ -20,7 +20,7 @@ namespace Siltline
         readonly List<((Vector2 center,float radius,float width,int gap,int steps) shape,int start,int end,bool cut)> rings=new(128);
         readonly List<((Vector2,Vector2,float,int,int,bool) shape,int start,int end)> lines=new(128);
         readonly List<float> splits=new(32);
-        int treadRevision;
+        int treadRevision, bridgeRevision;
         CraterBed survey;
         int holes,previousHoles;
         bool excavated;
@@ -119,12 +119,15 @@ namespace Siltline
             return false;
         }
 
-        // Match the triangles the camera sees, including the half-metre cut grid.
-        Vector3 Drape(Vector2 point,bool uncut=false)
+        internal static float MarkHeight(Battlefield map,Vector2 point,bool excavated)
         {
-            float y=!uncut && excavated && field.NearExcavation(point,1) ? CutSurface(field,point) : field.RootHeight(point);
-            return point.World(y+.065f);
+            // A band can cross both raised wheel strips between vertex samples.
+            if (map.DeckAt(point) is {} span) return span.Height(point)+BridgeSpan.TrackLift;
+            return excavated && map.NearExcavation(point,1) ? CutSurface(map,point) : map.RootHeight(point);
         }
+
+        Vector3 Drape(Vector2 point,bool uncut=false) =>
+            point.World(MarkHeight(field,point,!uncut && excavated)+.065f);
 
         // As in TrenchWalk.OnFloor, the brush along a line is quadratic within
         // each half-metre cell. Both ends can be clear with a wall in between.
@@ -1155,9 +1158,10 @@ namespace Siltline
             holes=field.ViewedCraters?.Holes.Count ?? 0;
             excavated=ringCuts!=0 || holes!=0;
             // Only the viewer's survey can move marks. A different survey has no shared prefix.
-            bool reset=survey!=field.ViewedCraters || holes<previousHoles;
+            bool reset=survey!=field.ViewedCraters || holes<previousHoles || bridgeRevision!=field.BridgeRevision;
             if (reset)
             {
+                bridgeRevision=field.BridgeRevision;
                 survey=field.ViewedCraters;
                 previousHoles=gunHoles=holes;
                 gunPlot=default;

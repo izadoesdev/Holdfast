@@ -58,7 +58,7 @@ namespace Siltline
             // A LAN viewer change can immediately repeat the survey. Keep only the empty lists.
             foreach (var cell in portals) cell.Value.Clear();
             nearby.Clear();
-            indexed=count=cuts=raySteps=0;
+            indexed=count=surfaceRevision=raySteps=0;
             Silent=true;
         }
 
@@ -163,7 +163,7 @@ namespace Siltline
             return hits;
         }
 
-        int count, cuts;
+        int count, surfaceRevision;
         Battlefield map;
         (FieldEffects source,float phase,int tick) weather;
         Structure house;
@@ -200,8 +200,8 @@ namespace Siltline
             house=null;
             if (!Detailed) { PathsChanged|=previous>0; return; }
             // Trace samples the ground between source and listener as well as the walls.
-            PathsChanged|=!detailed || cuts!=field.Cuts.Count;
-            cuts=field.Cuts.Count;
+            PathsChanged|=!detailed || surfaceRevision!=field.SurfaceRevision;
+            surfaceRevision=field.SurfaceRevision;
             height=map.Elevation(focus)+1.38f;
 
             // Only public shells and completed friendly works contribute. Never
