@@ -85,8 +85,12 @@ namespace Siltline
             Previous=Position=terminus;
         }
 
-        public bool Reserved(Vector2 p,float pad) =>
-            Battlefield.DistanceToLine(p,gate,bay)<pad+2.25f;
+        public bool Reserved(Vector2 p,float pad)
+        {
+            // The delivery spur always runs along one map axis.
+            float across=gate.x==bay.x ? p.x-gate.x : p.y-gate.y;
+            return Mathf.Abs(across)<=pad+2.25f && Battlefield.DistanceToLine(p,gate,bay)<pad+2.25f;
+        }
 
         internal bool Reserved(Vector2 center,Vector2 axis,Vector2 half) =>
             Routes.Gap(laneHalf,approach,half,axis,laneCenter-center)<=0;
@@ -479,16 +483,21 @@ namespace Siltline
             SupplyRun replacing=null,DeliverySchedule delivery=null,bool wrecksOnly=false,float radius=0)
         {
             var center=(from+to)*.5f;
-            var half=Routes.Sweep(role,facing,to-from);
+            var leg=to-from;
+            var half=Routes.Sweep(role,facing,leg);
             if (radius>0) half+=Vector2.one*radius-Routes.WreckSize(role);
+            // Bound Gap's first two projections, even for an unset or turning heading.
+            // |a+b|² <= 2|a|² + 2|b|² and HullRange covers two chassis half-diagonals.
+            float scale=facing.sqrMagnitude, sweepSquared=2*half.sqrMagnitude;
+            float hullSquared=Routes.HullRange*Routes.HullRange*scale;
             bool Blocks(Role other,Vector2 point,Vector2 axis)
             {
                 var delta=center-point;
+                if (delta.sqrMagnitude*scale>sweepSquared+hullSquared*axis.sqrMagnitude) return false;
                 var target=Routes.WreckSize(other);
                 if (Routes.Gap(half,facing,target,axis,delta)>0) return false;
                 // A diagonal factory exit also separates along the edge of
                 // the sweep and the other hull's axes.
-                var leg=to-from;
                 if (radius>0 || Vector2.Dot(leg,Vector2.Perpendicular(facing))==0) return true;
                 var own=Routes.WreckSize(role);
                 if (Routes.Gap(own,facing,Routes.Sweep(other,axis,leg),axis,delta)>0) return false;
@@ -552,6 +561,9 @@ namespace Siltline
             return false;
         }
 
+        // TryExit checks every gate afresh. This probe never enters a production queue.
+        Production exitProbe;
+
         // Open ground for a building near a point, the way a player would pick it:
         // the nearest spot, facing the given yaw, where it fits and nothing is planned.
         internal Vector2? FindSite(Force f,Works type,Vector2 near,float yaw,float from = 10,Town defend=null,Vector2? avoid=null)
@@ -562,9 +574,6 @@ namespace Siltline
             // their approaches. Placement still requires actual friendly presence.
             float radius=type==Works.MGNest ? Town.SearchRadius-edge : Town.SearchRadius;
             float limit=defend==null ? float.PositiveInfinity : radius+Vector2.Distance(near,defend.Center);
-            // Automatic siting leaves a usable vehicle exit at a new FOB.
-            var probe=type==Works.ForwardBase ?
-                new Production { Role=Role.Hauler, Source=new Site { Type=type, Yaw=yaw, Side=f.Side } } : null;
             // Check the same real rear landing as player placement before the ordinary spiral.
             Vector2? linked=null;
             if (type is Works.Bunker or Works.MGNest)
@@ -589,7 +598,7 @@ namespace Siltline
                     type is Works.Outpost or Works.MGNest && !defend.Contains(p))) continue;
                 // Most points of a crowded spiral fail on the ground at their
                 // middle: test that first, not a whole footprint at each.
-                if (!Map.Size.Inside(p,edge) || !Map.Routes.Free(p,Travel.Foot) || Map.Shore(p) < 1.48f) continue;
+                if (!Map.Size.Inside(p,edge) || !Map.Routes.FreeInside(p,Travel.Foot)) continue;
                 // Automatic siting favors open plots. A player's explicit plan
                 // can clear a wooded footprint when work starts.
                 if (Placement(f,type,p,yaw,clearGrowth:false)!=null) continue;
@@ -598,23 +607,25 @@ namespace Siltline
                     var rear=i<0 ? new TrenchHub(blueprint,p,yaw,f.Side).Port(0) : Structure.RearDoor(p,yaw,blueprint.Radius);
                     if (!defend.Contains(rear) || !Map.Routes.Reachable(rear,Map.Apron(f.Side),Travel.Foot)) continue;
                 }
-                if (probe!=null)
+                if (type==Works.ForwardBase)
                 {
                     // Don't push a unit onto the exit when the building
                     // becomes solid. BlockRect measures from cell centres.
-                    var plan=probe.Source.Plan;
                     bool obstructs=false;
                     foreach (var member in people)
                     {
-                        if (member.Team.Side!=f.Side || !member.Mobile || member.Inside || member.Team.Safe) continue;
+                        if (member.Team.Side!=f.Side || !member.Mobile || member.Inside) continue;
                         var cell=new Vector2((int)member.Position.x+.5f,(int)member.Position.y+.5f);
-                        if (!InRect(cell,p,yaw,plan.Width,plan.Depth,member.Team.Stats.Human ? .75f : 1.9f)) continue;
+                        if (!InRect(cell,p,yaw,blueprint.Width,blueprint.Depth,member.Team.Stats.Human ? .75f : 1.9f)) continue;
                         obstructs=true;
                         break;
                     }
                     if (obstructs) continue;
-                    probe.Source.Position=p;
-                    if (!TryExit(f,probe,out _)) continue;
+                    exitProbe??=new Production { Role=Role.Hauler, Source=new Site { Type=Works.ForwardBase } };
+                    exitProbe.Source.Position=p;
+                    exitProbe.Source.Side=f.Side;
+                    exitProbe.Source.Yaw=yaw;
+                    if (!TryExit(f,exitProbe,out _)) continue;
                 }
                 return p;
             }
@@ -725,15 +736,18 @@ namespace Siltline
                 Map.BlockRect(w.Start,w.Yaw,plan.Width,plan.Depth,footprint:true);
                 StepOff(w);
             }
-            int same = 0;
-            foreach (var other in f.Sites) if (other.Type == w.Type) ++same;
-            var site = new Site { Type = w.Type, Side = w.Side, Position = w.Start, Yaw = w.Yaw,
-                Name = same == 0 ? plan.Name : plan.Name+" "+(same+1) };
+            var site = new Site { Type = w.Type, Side = w.Side, Position = w.Start, Yaw = w.Yaw };
             if (w.Conversion)
             {
                 site.Name=plan.Service+" "+Map.Size.Grid(w.Start);
                 site.Host=w.Building;
                 w.Building.Service=site;
+            }
+            else
+            {
+                int same=0;
+                foreach (var other in f.Sites) if (other.Type==w.Type) ++same;
+                site.Name=same==0 ? plan.Name : plan.Name+" "+(same+1);
             }
             if (w.Type==Works.Depot) DispatchTruck(f,site);
             if (site.Node) { site.Reported=0; site.ReportedAt=Ticks; }
@@ -757,28 +771,33 @@ namespace Siltline
             float margin = (w.Line ? w.Plan.Width*.5f : 0)+2.5f;
             foreach (var p in people)
             {
-                if (p.Inside || p.Aboard || p.Team.Safe || (!p.Team.Stats.Human && !p.Mobile) || w.Away(p.Position) > margin) continue;
+                if (p.Inside || p.Aboard || p.Team.Safe || !p.Team.Stats.Human && !p.Mobile) continue;
                 var travel = p.Team.Stats.Travel;
-                if (Map.Routes.Free(p.Position,travel)) continue;
+                if (Map.Routes.Free(p.Position,travel) || w.Away(p.Position)>margin) continue;
                 if (!Map.Routes.Nearest(p.Position,travel,out var free,8)) continue;
                 p.Position = p.Previous = free;
                 p.Velocity=Vector2.zero;
             }
         }
 
+        static readonly string[] companyBases={"Birch","Cedar","Drift","Elm","Fern"};
+        static readonly string[] rivalBases={"Briar","Gorse","Heath","Ivy","Juniper"};
+
         void Establish(Force f,Site site)
         {
             ++f.Built;
-            string[] names = f.Side > 0 ? new[]{ "Birch","Cedar","Drift","Elm","Fern" } : new[]{ "Briar","Gorse","Heath","Ivy","Juniper" };
+            var names=f.Side>0 ? companyBases : rivalBases;
             site.Name = "FOB "+(sides.Length>2 ? MatchRules.TeamName(f.Side)+" "+(f.Built+1)
                 : names[Mathf.Min(f.Built-1,names.Length-1)]);
             DispatchTruck(f,site);
+            var desk=Desk(f.Side);
+            int tier=f.NetworkTier;
             foreach (var member in Teams(f.Side))
             {
-                member.Radio = f.NetworkTier;
-                Desk(f.Side).Units[member.Id].Radio = f.NetworkTier;
+                member.Radio=tier;
+                desk.Units[member.Id].Radio=tier;
             }
-            Desk(f.Side).LogAt(Ticks,site.Name+" online. Radios: "+RadioName(f.NetworkTier),position:site.Position);
+            desk.LogAt(Ticks,site.Name+" online. Radios: "+RadioName(tier),position:site.Position);
         }
 
         // Forward routes participate in world events. The edge delivery clock
@@ -944,15 +963,17 @@ namespace Siltline
                     var site=f.Sites[id];
                     if (site.Host!=null && site.Host.Collapsed) continue;
                     float reach=site.CaptureReach,guard=reach+5;
+                    float attackRange=reach*reach,guardRange=guard*guard;
                     int defenders=0, attackers=0, attacker=0;
                     bool canCapture=false;
                     foreach (var p in people)
                     {
-                        if (!p.Mobile || p.Team.Isolated || !p.Team.Stats.Human || p.Team.Stats==Profile.Runner || p.Duty==Duty.Evacuated || p.Recovered) continue;
                         float d = (p.Position-site.Position).sqrMagnitude;
+                        if (d>=guardRange || !p.Mobile || p.Team.Isolated || !p.Team.Stats.Human ||
+                            p.Team.Stats==Profile.Runner || p.Duty==Duty.Evacuated || p.Recovered) continue;
                         // A lost site's original army is now attacking. Support still counts in the odds.
                         bool friendly=p.Team.Side==f.Side, taking=friendly==site.Lost;
-                        if (d>=(taking ? reach*reach : guard*guard)) continue;
+                        if (taking && d>=attackRange) continue;
                         if (taking && p.Team.Stats.CanCapture) canCapture=true;
                         if (friendly) ++defenders;
                         else
@@ -1058,7 +1079,7 @@ namespace Siltline
                 bool intercept=!defend && g.Id%2==1;
                 if (intercept ? (g.Position-road).sqrMagnitude<=16*16 : wells.Contains(g.Position)) continue;
                 var goal=intercept ? road : wells.Center+Vector2.right*(g.Id%2==0 ? 9 : -9);
-                string task=intercept ? "Cut the road to Alder" : (defend ? "Guard " : "Take ")+wells.Name;
+                string task=intercept ? "Cut the road to Alder" : NamedTask(defend ? "Guard " : "Take ",wells.Name);
                 Task(g,new Direction(g.Id,goal,task),tick,200);
             }
             if (current<0 && assault.Count>0) current=Open(Approach.Contest,wells.Center,home);
@@ -1078,7 +1099,7 @@ namespace Siltline
                 if (tick-trip.tick<100) return;
                 if (SameGoal(trip.point,center+offset)) offset=Vector2.Perpendicular(offset);
             }
-            QueueTask(driver,new Direction(driver.Id,center+offset,returning ? "Evacuate to Alder" : "Collect at "+wells.Name),tick);
+            QueueTask(driver,new Direction(driver.Id,center+offset,returning ? "Evacuate to Alder" : NamedTask("Collect at ",wells.Name)),tick);
         }
     }
 }

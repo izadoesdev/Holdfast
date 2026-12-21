@@ -496,7 +496,7 @@ namespace Siltline
             townBuildings=new List<Structure>[this.towns.Count];
             for (int i=0;i<townBuildings.Length;i++) townBuildings[i]=new List<Structure>();
             townBlocks=new int[this.towns.Count];
-            streets=new Town.Observation[this.towns.Count];
+            streets=new (Town.Observation,int,bool)[this.towns.Count];
             awaitingRelief=new int[this.towns.Count];
             townReports=new (Vector2?,Structure,int,bool)[this.towns.Count];
             fortifyAfter=new int[this.towns.Count];
@@ -1731,12 +1731,11 @@ namespace Siltline
                     Battlefield.DistanceToLine(target,firePost,wide)<clear) continue;
                 float rest=-(Danger(wide)+Danger(close))*25-
                     (Recent(reports,wide,now)+Recent(reports,close,now))*15-Mathf.Abs(angle-90)*.12f;
-                // Four samples score at most 3 hidden each: skip the sight lines
-                // for a way round that can't beat the best even fully hidden.
-                if (120+rest<=best) continue;
+                // Each remaining sight line can add at most three points of cover.
                 float hidden=0;
                 for (int k=1;k<=4;++k)
                 {
+                    if ((hidden+(5-k)*3)*10+rest<=best) break;
                     var q=Vector2.Lerp(close,wide,k/4f);
                     hidden+=FlankCover(target+dir*6,q);
                 }
@@ -1983,29 +1982,30 @@ namespace Siltline
                 foreach (var g in reports.Units)
                 {
                     if (!assault.Contains(g.Id)) continue;
-                    void Consider(Vector2 point,int building)
+                    var forward=(objective-g.Position).normalized;
+                    void Consider(Vector2 point,Structure building=null)
                     {
                         float d=(point-g.Position).sqrMagnitude;
                         if (d>=nearest || (point-objective).sqrMagnitude<14*14 ||
                             main && (point-headquarters).sqrMagnitude<30*30 ||
-                            Vector2.Dot(point-g.Position,(objective-g.Position).normalized)<-10 ||
+                            Vector2.Dot(point-g.Position,forward)<-10 ||
                             !armoured && ArmourCovers(point)) return;
+                        if (building!=null && map!=null && !map.ClearView(g.Position,g.Stats.Eye,building.Center,3.5f,null,building)) return;
                         nearest=d;
-                        visiting=building;
+                        visiting=building?.Id ?? -1;
                         diversion=point;
                     }
                     foreach (var c in reports.Contacts.Values)
                         if (now-c.At<300 && (armoured || !Profile.Armored(c.Shape)))
-                            Consider(c.Position,-1);
+                            Consider(c.Position);
                     foreach (var site in reports.KnownBases)
-                        if (site.Key!=0 && !Cooling(site.Key+1)) Consider(site.Value,-1);
+                        if (site.Key!=0 && !Cooling(site.Key+1)) Consider(site.Value);
                     for (int i=0;i<buildings.Count;i++)
                     {
                         var b=buildings[i];
                         if (b.Collapsed || (g.Position-b.Center).sqrMagnitude>=reach*reach || visitedStructures.Contains(b.Id) ||
                             (b.BuiltBy==0 || b.BuiltBy==own.Side || b.Model=="Outpost") && reports.OccupiedAt(b.Center)<0) continue;
-                        if (map==null || map.ClearView(g.Position,g.Stats.Eye,b.Center,3.5f,null,b))
-                            Consider(b.Door,b.Id);
+                        Consider(b.Door,b);
                     }
                 }
                 if (diversion.HasValue)
@@ -2431,9 +2431,9 @@ namespace Siltline
                 var at=gate.BlockCenter(destination);
                 destination=3-destination;
                 if (gate.BeyondGate(g.EnRoute ? g.Destination : g.Position)) continue;
-                Task(g,new Direction(g.Id,at,(own.Side==1 ? "Cross " : "Hold ")+gate.Name),now,200);
+                Task(g,new Direction(g.Id,at,NamedTask(own.Side==1 ? "Cross " : "Hold ",gate.Name)),now,200);
             }
-            DeployVehicles(now,gate.Center,"Cover "+gate.Name);
+            DeployVehicles(now,gate.Center,NamedTask("Cover ",gate.Name));
         }
 
         void Army(CommandPost reports,int tick,Sighting? threat,IReadOnlyList<Town> crossing)
@@ -2728,8 +2728,8 @@ namespace Siltline
             // Routine staffing can wait for a quiet report. A section briefly
             // stationary in a fight is not idle. Urgent recalls and recovery
             // are handled above and player orders never pass through here.
-            if (defender != null && !Engaged(defender,tick)) Defend(defender,tick,reports);
-            if (holder != null && !Engaged(holder,tick))
+            if (defender!=null && CanTask(defender,tick,600,false) && !Engaged(defender,tick)) Defend(defender,tick,reports);
+            if (holder!=null && CanTask(holder,tick,400,false) && !Engaged(holder,tick))
             {
                 var post = secured>0 ? Frontier : home+ahead*36;
                 if (Strongpoint(holder,post,reports,tick) is Structure hold)
@@ -3176,13 +3176,16 @@ namespace Siltline
         void Defend(Group g, int tick,CommandPost reports)
         {
             Structure best=null;
+            int capacity=-1;
             for (int i=0;i<buildings.Count;i++)
             {
                 var b=buildings[i];
-                if (b.BuiltBy!=own.Side || b.Collapsed || Blocked(g,b) || Hostile(b,reports,tick)) continue;
-                if (!b.CrewWork || b.Service?.Lost==true) continue;
-                if (!AtHome(b.Center)) continue;
-                if (best==null || Mathf.Min(b.Capacity,g.Present)>Mathf.Min(best.Capacity,g.Present)) best=b;
+                if (b.BuiltBy!=own.Side || b.Collapsed || !b.CrewWork || b.Service?.Lost==true || !AtHome(b.Center)) continue;
+                int seats=b.Capacity;
+                if (seats<=capacity || Blocked(g,b) || Hostile(b,reports,tick)) continue;
+                best=b;
+                capacity=seats;
+                if (capacity>=g.Present) break;
             }
             if (best!=null)
             {
@@ -3275,10 +3278,10 @@ namespace Siltline
             for (int i=0;i<buildings.Count;i++)
             {
                 var b=buildings[i];
-                if (b.BuiltBy!=0 && b.BuiltBy!=own.Side || b.Collapsed || !Structure.Enterable(b.Model) || Blocked(g,b)) continue;
                 float d = (b.Center-post).sqrMagnitude;
-                if (d >= nearest || secured==0 && (!AtHome(b.Door) || !AtHome(b.Center)) ||
-                    Hostile(b,reports,tick) || ArmourCovers(b.Door)) continue;
+                if (d>=nearest || b.BuiltBy!=0 && b.BuiltBy!=own.Side || b.Collapsed ||
+                    secured==0 && (!AtHome(b.Door) || !AtHome(b.Center)) || !Structure.Enterable(b.Model) ||
+                    Blocked(g,b) || Hostile(b,reports,tick) || ArmourCovers(b.Door)) continue;
                 nearest = d;
                 best = b;
             }
