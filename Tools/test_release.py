@@ -965,6 +965,51 @@ class Release(unittest.TestCase):
             self.assertEqual(self.unity.call_count, 6)
             self.assertEqual(run.call_count, 2)
 
+    def test_rebuilt_capture_shares_only_unchanged_files_and_rechecks_signature(self):
+        runtime = Path("Contents/Frameworks/UnityPlayer.dylib")
+        clones = []
+
+        def build(method, args, *rest):
+            result = self.fake_build(method, args, *rest)
+            path = Path(args[3])/runtime
+            path.parent.mkdir()
+            with path.open("wb") as out:
+                out.write(self.payload)
+                out.truncate(8 * 1024 * 1024)
+            path.chmod(0o755)
+            return result
+
+        def capture(name, player="Holdfast.app"):
+            self.source.write_text(name)  # Force a fresh Unity build in each folder.
+            app = tool.ROOT/"Builds"/name/player
+            self.assertEqual(tool.main(["build", "--out", str(app)]), 0)
+            return app/runtime
+
+        def clone(command, **kwargs):
+            old, copy = command[-2:]
+            shutil.copy2(old, copy)
+            clones.append(copy.stat().st_ino)
+
+        self.unity.side_effect = build
+        first = capture("A", "Siltline.app")
+        with patch("subprocess.run", side_effect=clone) as run:
+            second = capture("B")
+            self.assertEqual(second.stat().st_ino, clones[-1])
+            first.write_bytes(b"edit")
+            self.assertEqual(second.stat().st_size, 8 * 1024 * 1024)
+            self.payload = b"diff"
+            changed = capture("C")
+            self.assertNotEqual(changed.stat().st_ino, clones[-1])
+            changed.chmod(0o644)
+            self.assertEqual(capture("D").stat().st_mode & 0o777, 0o755)
+            self.assertEqual(run.call_count, 2)
+            self.verify_mac.side_effect = [tool.Failure("invalid clone"), None]
+            restored = capture("E")
+            self.assertNotEqual(restored.stat().st_ino, clones[-1])
+            self.verify_mac.side_effect = None
+            run.side_effect = OSError("clone unavailable")
+            self.assertEqual(tool.digest(restored), tool.digest(capture("F")))
+
     def test_checked_copy_refuses_partial_checks_and_an_edit_during_checks(self):
         first = tool.ROOT/"Builds"/"First"/"Siltline.app"
         checked = first.parent.parent/"Checked"/first.name

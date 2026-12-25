@@ -1170,13 +1170,20 @@ def verify_mac_player(app):
     verify_player_version(version.rstrip("\n"), plist)
 
 
-def clone_mac_player(last, app, record, settings, hashes, options, snapshot, note):
-    """Reuse a signed build in a fresh folder without inheriting its check results."""
+def previous_mac_player(last, app):
     try:
         source = Path(last.read_text()).resolve()
-        if (source == app or source.name != app.name or not source.is_relative_to(ROOT/"Builds")
-                or source in app.parents or not source.is_dir()):
-            return None
+        if (source.suffix == ".app" and source.is_relative_to(ROOT/"Builds")
+                and source not in app.parents and source.is_dir()):
+            return source
+    except (OSError, ValueError, RuntimeError):
+        pass  # A missing or stale pointer is a cache miss.
+    return None
+
+
+def clone_mac_player(source, app, record, settings, hashes, options, snapshot, note):
+    """Reuse a signed build in a fresh folder without inheriting its check results."""
+    try:
         previous = (source.parent.parent if options.platform else source.parent)/record.name
         source_args = build_args("mac", source, options.release, options.platform, False)
         before = input_key(snapshot, source_args)
@@ -1206,6 +1213,51 @@ def clone_mac_player(last, app, record, settings, hashes, options, snapshot, not
     return f"cloned verified {backend} player to {app}{checks}"
 
 
+def verify_rebuilt_mac_player(source, pending, files, hashes):
+    """Keep the fresh build available until the copy-on-write replacements pass codesign."""
+    def restore(path, backup):
+        backup.replace(path)
+        hashes.watch(path)
+        hashes.watch(path.parent)
+
+    originals = {}
+    for index, (name, path) in enumerate(files.items()):
+        new = path.lstat()
+        # Avoid a ditto process per small assembly. The large Unity data files dominate disk use.
+        if not stat.S_ISREG(new.st_mode) or new.st_size < 8 * 1024 * 1024:
+            continue
+        old = source/name
+        backup = pending.parent/f"original-{index}"
+        try:
+            prior = old.lstat()
+            if prior.st_mode != new.st_mode or prior.st_size != new.st_size or old.resolve() != old:
+                continue
+            expected = hashes(path)
+            with tempfile.TemporaryDirectory(dir=pending.parent) as tmp:
+                clone = Path(tmp)/"clone"
+                subprocess.run(["ditto", "--clone", "--norsrc", old, clone], check=True, capture_output=True)
+                if clone.lstat().st_mode != new.st_mode:
+                    continue
+                path.rename(backup)
+                clone.replace(path)
+            if hashes(path) == expected:
+                hashes.watch(path.parent)
+                originals[path] = backup
+                continue
+        except (OSError, RuntimeError, subprocess.CalledProcessError):
+            pass  # Sharing is optional, even if the previous build disappeared.
+        if backup.exists():
+            restore(path, backup)
+    try:
+        verify_mac_player(pending)
+    except Failure:
+        if not originals:
+            raise
+        for path, backup in originals.items():
+            restore(path, backup)
+        verify_mac_player(pending)
+
+
 def build_output(options, platform, app):
     local_check = not options.release and (not options.out or app.is_relative_to(ROOT/"Builds"))
     reuse = not options.dev and (options.reuse or options.force or local_check)
@@ -1218,7 +1270,8 @@ def build_output(options, platform, app):
     last = STAGE/("last-universal-player" if options.platform else "last-mono-player")
     share = (local_check or options.platform == "mac") and app.resolve().is_relative_to(ROOT/"Builds")
     recovery = record.with_suffix(".previous-build")
-    clone = share and last.is_file() and not app.exists() and not record.exists()
+    source = previous_mac_player(last, app) if share and reuse else None
+    clone = source and source.name == app.name and source != app and not app.exists() and not record.exists()
     lookup = reuse and not options.force and (clone or record.is_file())
     checked_lookup = lookup and bool(options.check)
     if checked_lookup:
@@ -1230,7 +1283,7 @@ def build_output(options, platform, app):
         note = None
         snapshot = input_snapshot(platform, hashes, before_stage=local_check)
     if lookup and clone:
-        cloned = clone_mac_player(last, app, record, settings, hashes, options, snapshot, note)
+        cloned = clone_mac_player(source, app, record, settings, hashes, options, snapshot, note)
         if cloned:
             return cloned
     elif lookup:
@@ -1275,10 +1328,13 @@ def build_output(options, platform, app):
         dest.parent.mkdir(parents=True, exist_ok=True)
         backend, size, timing = build_player(options, platform, dest, log)
         if reuse:
-            output = output_key(release_files(platform, dest, hashes), hashes)
+            files = release_files(platform, dest, hashes)
+            output = output_key(files, hashes)
             # Cache only verified players. Unchanged hits already match the
             # complete signed bundle, project settings and this runner.
-            if platform == "mac":
+            if local_check and source:
+                verify_rebuilt_mac_player(source, dest, files, hashes)
+            elif platform == "mac":
                 verify_mac_player(dest)
             after = imported_snapshot(platform, hashes, snapshot, building=True)
             publish_player(release_folder(platform, app), release_folder(platform, dest), Path(tmp), hashes, record,
