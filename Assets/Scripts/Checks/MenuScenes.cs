@@ -163,6 +163,7 @@ namespace Siltline
                     yield return Click(Action.WatchFilm);
                     while (field.Seeking || field.Menu==Panel.Loading) yield return null;
                     Require(field.Filming && field.OnCourse ? null : "Watch the film did not start playback");
+                    yield return Laid();
                     yield return Click(Action.Back);
                     Require(!field.Filming && !field.OnCourse && field.Menu==Panel.Report ? null : "The film did not stop");
                     int last=field.Film.Clips.Count-1;
@@ -170,6 +171,7 @@ namespace Siltline
                     yield return Click(Action.FilmClip,last);
                     Require(field.Review is { Playing:false } review && review.Tick==clip.Tick && review.At==clip.At &&
                         review.Battle.Winner!=0 && !field.Seeking ? null : "Clicking a clip after stopping missed its moment");
+                    yield return Laid();
                     yield return Click(Action.Back);
                     while (field.Review!=null) yield return null;
                     field.Act(Action.WatchBattle);
@@ -291,7 +293,7 @@ namespace Siltline
                 Send(role,12);
                 hud.LayersOpen=true;
                 yield return PressKey(Key.F);
-                Require((field.Mode==Tool.ForceTarget)==offered && hud.LayersOpen!=offered ? null : role+" took the key for Attack wrongly");
+                Require((field.Mode==Tool.ForceTarget)==offered && hud.LayersOpen!=offered ? null : $"{role} took the key for Attack wrongly: {field.Mode}, Layers {(hud.LayersOpen ? "open" : "closed")}, said {field.Message}");
             }
 
             var pad=game.Prebuild(Works.Helipad);
@@ -532,21 +534,42 @@ namespace Siltline
             yield return RightClick(stock);
             Require((field.First?.Issued??0)==issued && !field.Aiming ? null : "Delivery sent an order");
             var steady=SteadyField();
+            // In a low window the tiles lie over the minimap while a page is open, and its sign beside the numbers
+            // stands for it. Otherwise it never leaves its place.
+            void CheckMinimap(string step)
+            {
+                bool covered=hud.column.Folds && hud.OrdersOpen;
+                Require(hud.HasPanelControl(Action.Map,0)!=covered && (!covered || hud.HasPanelControl(Action.Back,0)) ?
+                    null : step+(covered ? " left the minimap under the tiles" : " lost the minimap"));
+                Require(covered || hud.ControlCenter(Action.Map)==inset ? null : step+" moved the minimap");
+            }
             yield return Click(Action.Tab,0);
             steady("Build");
             Save("BuildPanel");
-            yield return Click(Action.MapOptions);
-            yield return Escape();
-            Require(!hud.LayersOpen && hud.OrdersOpen ? null : "Dismissing Layers closed Build");
             hud.CheckOrderView();
-            var mapCenter=hud.ControlCenter(Action.Map);
-            Require(mapCenter==inset ? null : "Opening orders moved the minimap");
+            CheckMinimap("Opening orders");
+            // Layers hang on the minimap, so where the tiles cover it Build closes first.
+            bool folds=hud.column.Folds;
+            if (folds)
+            {
+                yield return Click(Action.Back);
+                steady("Back to the minimap");
+                Require(!hud.OrdersOpen ? null : "The minimap's sign left Build open");
+                CheckMinimap("Its sign");
+            }
+            yield return Click(Action.MapOptions);
+            Require(hud.LayersOpen && hud.OrdersOpen!=folds ? null : "Layers did not open, or closed Build");
+            yield return Escape();
+            Require(!hud.LayersOpen && hud.OrdersOpen!=folds && field.Menu==Panel.Field ? null : "Dismissing Layers closed Build or the field");
+            if (folds) yield return Click(Action.Tab,0);
             yield return Click(Action.Tab,1);
             steady("Switch Build tabs");
-            Require(hud.Tab==1 && hud.ControlCenter(Action.Map)==mapCenter ? null : "Build tab moved the minimap");
+            Require(hud.OrdersOpen && hud.Tab==1 ? null : "Build tab did not turn to Defence");
+            CheckMinimap("Build tab");
             yield return Click(Action.Tab,1);
             steady("Close Defence");
-            Require(hud.Inset==0 && hud.ControlCenter(Action.Map)==inset &&
+            CheckMinimap("Closing Defence");
+            Require(hud.Inset==0 &&
                 !hud.Keys && !hud.HasPanelControl(Action.Blueprint,(int)Works.Trench)?null:"Closed panel kept hidden controls");
             yield return PressKey(Key.B);
             steady("Recruit key");
@@ -580,11 +603,11 @@ namespace Siltline
             Canvas.ForceUpdateCanvases();
             steady("Reopen Build");
             hud.CheckOrderView();
-            Require(hud.HasPanelControl(Action.Map,0) &&
-                hud.ControlCenter(Action.Map)==mapCenter &&
-                field.Paused && game.Ticks==0?null:"Drawer round trip moved the map or advanced play");
+            CheckMinimap("Drawer round trip");
+            Require(field.Paused && game.Ticks==0?null:"Drawer round trip advanced play");
             yield return Click(Action.Tab,0);
             Require(!hud.Keys && hud.Inset==0 ? null : "Second Base click left the drawer open");
+            CheckMinimap("Closing Build");
             yield return ActFor(Action.Pause,frames:10);
             var fieldTruck=game.OwnGroups.First(g=>g.Role==Role.Hauler);
             int truckOrders=fieldTruck.Issued;

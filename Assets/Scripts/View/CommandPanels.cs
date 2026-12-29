@@ -2392,7 +2392,7 @@ namespace Siltline
             // Whoever has no further orders finds it here. The picture of a helicopter does it.
             if (!flying && !play.CanOpenFieldOrders && info.Vehicle && !info.Battery && info.Passengers==0 && g.FollowSlot() is >=0 and var follow)
                 Button(Action.Inspect,null,play.Following,follow);
-            if (play.CanDrive) Button(Action.TakeWheel);
+            if (play.CanDrive && !flying) Button(Action.TakeWheel);
             if (play.CanOpenFieldOrders) Button(Action.FieldOrders,active:OpenPanel==Action.FieldOrders);
 
             void Shells(Group g)

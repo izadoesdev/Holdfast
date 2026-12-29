@@ -51,7 +51,7 @@ namespace Siltline
             return count==1;
         }
 
-        internal static float DrawerInset(this FieldHud hud) => hud.DrawerWidth/hud.w;
+        internal static float DrawerInset(this FieldHud hud) => (hud.w-hud.Drawer.x)/hud.w;
 
         // A map sign and its roster tile share an action, as do the stock
         // shortcuts and the orders they open. Exercise the intended surface.

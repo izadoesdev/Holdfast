@@ -1804,6 +1804,8 @@ namespace Siltline
                 // Pause the travel clock only for the scheduled visit.
                 // Repeated desk must not reset the entire leg's progress.
                 attack.ProgressAt+=800;
+                // The visit took them off their way. From here on they get closer, not from where they had been before it.
+                attack.Measured=-1;
                 // With him gone they settle on the stop anew. If he is still there after all, their time on it runs on and
                 // they go round.
                 if (attack.Arrived>=0 && !ReportedApproach(objective).HasValue) attack.Arrived=now;
@@ -3466,17 +3468,14 @@ namespace Siltline
                 if (g.OrderedAt>=attack.Launched && FailedMove(g) is Vector2 failed && InsideStop(failed))
                 {
                     point=Vector2.MoveTowards(objective,attack.Axis[g.Id],CheckpointRadius);
-                    if (failed==point)
-                    {
-                        // A guard can secure a quiet stop alone. Pick a new
-                        // pair rather than carry a blocked partner into the next leg.
-                        if (attack.Arrived>=0 && now-attack.Arrived>=1200) --waiting;
-                        continue;
-                    }
+                    if (failed==point) continue;
                 }
                 else if (g.EnRoute && InsideStop(g.Destination)) continue;
                 if (Task(g,new Direction(g.Id,point,"Consolidate"),400)) ++inside;
             }
+            // A guard can secure a quiet stop alone. After a minute he doesn't wait for a partner who is blocked or still far
+            // behind: the next leg gathers them anyway.
+            if (settled<Mathf.Min(2,attack.Squads.Count) && guard!=null && now-attack.Arrived>=1200) --waiting;
             // Give a quiet checkpoint at least 20 seconds to settle once two are in. One sent straight on tires on the next leg,
             // and everybody waits for it there. Whoever walks in after them doesn't start the wait again.
             int last=Mathf.Max(attack.Arrived,second<int.MaxValue ? second : first<int.MaxValue ? first : attack.Arrived);

@@ -10,16 +10,20 @@ namespace Siltline
         internal Group LocalGun => Lan.Active && Lan.Guest && AtControls && !lastControl.DriveToPoint &&
             (wheelReply?.Pending==true || wheelReply?.Accepted>0 && lastControl.Value<0) ? lastControl.Unit : null;
         int controlTick;
+        // Rounds aboard when the button went down. Less than none: nobody holds it.
+        int heldFrom=-1;
         internal bool AtControls => lastControl.Unit!=null;
         Group wheelWanted;
         // He rode along before he took the wheel, so that is what he goes back to.
         bool rodeAlong;
         internal bool CanDrive => Live && !Modal && !InAir && !Watching && !Reviewing && Mode==Tool.Select && Selection.Count==1 &&
-            Skirmish.HasGroundGun(First) && !First.Disabled && Game.CanOrder(First) && First.FollowSlot()>=0;
+            Skirmish.HasCrewGun(First) && !First.Disabled && Game.CanOrder(First) && First.FollowSlot()>=0 &&
+            (!First.Stats.Helicopter || First.Reports[0].FlightHeight>0 && !First.Reports[0].Crew.GunnerHurt);
         internal bool CanTakeWheel => CanDrive && !Paused && Following && Rig.Arrived && !Rig.InEyes;
         internal Vector2 GunAim => lastControl.Point;
         internal Vector2 Steering => lastControl.Heading;
         internal bool Aimed { get; private set; }
+        internal bool GunOnEnemy => lastControl.Value>=0;
 
         // From the field the camera goes there first, and he has the wheel when it arrives.
         void TakeWheel(Action action)
@@ -52,17 +56,17 @@ namespace Siltline
 
         // Only the button, Back or losing the unit ends control.
         internal static BattleOrder? WheelOrder(BattleOrder last,int elapsed,Group unit,Action action,
-            Vector2 drive,Vector2 point,int? enemy,bool pressed,bool move=false,float height=0)
+            Vector2 drive,Vector2 point,int? enemy,bool pressed,bool move=false,float height=0,bool letGo=false)
         {
             if (last.Unit!=null && (action is Action.TakeWheel or Action.Back || last.Unit!=unit))
-                return new BattleOrder(Request.ControlTank,last.Unit){Connect=true};
+                return new BattleOrder(Request.ControlGun,last.Unit){Connect=true};
             if (unit==null || last.Unit==null && action!=Action.TakeWheel) return null;
             int key=enemy ?? -1;
             if (move && drive==default && last.Unit!=null)
-                return new BattleOrder(Request.ControlTank,unit,-1){Point=point,Ticket=1};
-            if (last.Unit!=null && !last.DriveToPoint && !pressed && last.Heading==drive && last.Value==key &&
+                return new BattleOrder(Request.ControlGun,unit,-1){Point=point,Ticket=1};
+            if (last.Unit!=null && !last.DriveToPoint && !pressed && !letGo && last.Heading==drive && last.Value==key &&
                 (elapsed==0 || point==last.Point && elapsed<Production.TicksPerSecond/2)) return null;
-            return new BattleOrder(Request.ControlTank,unit,key,pressed){Point=point,Heading=drive,Yaw=height};
+            return new BattleOrder(Request.ControlGun,unit,key,pressed){Point=point,Heading=drive,Yaw=height,Ticket=letGo && !pressed ? BattleOrder.LetGo : 0};
         }
 
         void VehicleInput()
@@ -82,7 +86,23 @@ namespace Siltline
             Aimed=aiming;
             if (aiming && AtControls) Rig.Orbit(LookAside()*FilmTime.Step);
             var point=lastControl.Point;
-            bool fire=aiming && Mouse.current?.leftButton.wasPressedThisFrame==true;
+            var trigger=Mouse.current?.leftButton;
+            bool flying=unit?.Stats.Helicopter==true;
+            bool pressed=aiming && trigger?.wasPressedThisFrame==true, letGo=false;
+            // The pilot keeps moving the sight, so a held button goes on firing where it points. Letting go after the
+            // first round takes back the one still asked for. A short click always gets its round.
+            if (flying && AtControls)
+            {
+                int rounds=Game.Sections(unit.Side)[unit.Id].Leader.RoundsLeft;
+                if (pressed) heldFrom=rounds;
+                else if (heldFrom>=0 && trigger?.isPressed!=true)
+                {
+                    letGo=rounds<heldFrom;
+                    heldFrom=-1;
+                }
+            }
+            else heldFrom=-1;
+            bool fire=pressed || aiming && heldFrom>=0 && Game.Ticks!=controlTick;
             bool move=aiming && Mouse.current?.rightButton.wasPressedThisFrame==true;
             float height=0;
             if (aiming)
@@ -100,8 +120,8 @@ namespace Siltline
                 var pose=Game.FriendlyMotion(unit,SelectedPerson,1);
                 point=Game.Map.Size.Clamp(pose.Position+pose.TurretFacing);
             }
-            if (WheelOrder(lastControl,Game.Ticks-controlTick,unit,now.Wheel,now.Drive,point,
-                aiming ? now.Pick.enemy : null,fire,move,height) is not { } order) return;
+            if (WheelOrder(lastControl,Game.Ticks-controlTick,unit,now.Wheel,flying ? default : now.Drive,point,
+                aiming ? now.Pick.enemy : null,fire,move,height,letGo) is not { } order) return;
             if (order.Connect)
             {
                 lastControl=default;
@@ -135,7 +155,7 @@ namespace Siltline
                 return;
             }
             var hull=game.Sections(g.Side)[g.Id].Leader;
-            if (!hull.CanDrive || !hull.ClearsHatches(game.Ticks))
+            if (!hull.CanOperate || !hull.ClearsHatches(game.Ticks))
             {
                 turningGun=null;
                 return;
@@ -179,8 +199,8 @@ namespace Siltline
         // Riding along, the orders make room for the wheel and the way back. At the wheel the row shows all that it does.
         void WheelRow(Group g)
         {
-            bool driving=play.AtControls, smoke=driving && g.Vehicle.SmokeBanks>0;
-            int cells=driving ? smoke ? 5 : 4 : play.CanDrive ? 2 : 1;
+            bool driving=play.AtControls, flying=g.Stats.Helicopter, smoke=driving && !flying && g.Vehicle.SmokeBanks>0;
+            int cells=driving ? flying ? 3 : smoke ? 5 : 4 : play.CanDrive ? 2 : 1;
             float first=panel.xMax+Gap, pitch=OrderPitch(cells,first,w-Edge), wide=pitch*cells;
             orderRow=new Rect(Mathf.Clamp((w-wide)*.5f,first,Mathf.Max(first,w-Edge-wide)),h-Edge-OrderTall,wide,OrderTall);
             Plate(orderRow,FieldHud.smoke,rim);
@@ -197,8 +217,11 @@ namespace Siltline
                 OrderCell(cell,"route","Go there",null,white);
                 MouseButton(cell,right:true);
                 cell.x+=pitch;
-                SteerKeys(cell);
-                cell.x+=pitch;
+                if (!flying)
+                {
+                    SteerKeys(cell);
+                    cell.x+=pitch;
+                }
                 if (smoke)
                 {
                     Block(cell.x,cell.y+Gap,Hairline,cell.height-2*Gap,rim);
@@ -215,7 +238,7 @@ namespace Siltline
                 Block(cell.x,cell.y+Gap,driving ? Hairline : 0,cell.height-2*Gap,rim);
                 bool over=Hitbox(cell,Action.TakeWheel);
                 if (over) Plate(Grow(cell,-2),smokeHot,rim);
-                OrderCell(cell,driving ? "back" : "wheel",driving ? "Give back" : "Drive",driving ? "Esc" : play.Prefs.Keys.Letter(Action.TakeWheel,0),over ? white : plain);
+                OrderCell(cell,driving ? "back" : flying ? "aim" : "wheel",driving ? "Give back" : flying ? "Take gun" : "Drive",driving ? "Esc" : play.Prefs.Keys.Letter(Action.TakeWheel,0),over ? white : plain);
                 cell.x+=pitch;
             }
             if (!driving)
@@ -276,7 +299,11 @@ namespace Siltline
                         Stroke(wings,4,enemyMark);
                     }
             if (!play.Aimed) return;
-            bool far=range>g.Vehicle.Gun.Range, on=shown && (gun-mouse).sqrMagnitude<64;
+            float reach=g.Vehicle.Gun.Range;
+            // Its rockets and missiles go further, but only at somebody.
+            if (g.Stats.Helicopter && play.GunOnEnemy)
+                foreach (var station in g.Vehicle.Secondary) reach=Mathf.Max(reach,station.Gun.Range);
+            bool far=range>reach, on=shown && (gun-mouse).sqrMagnitude<64;
             if (shown && !on) { Dot(gun,11,shadow,true); Dot(gun,9,white,true); }
             var tint=far ? enemyMark : on ? white : Fade(white,.7f);
             for (int i=0;i<4;i++)

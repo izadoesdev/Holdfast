@@ -13,7 +13,7 @@ namespace Siltline
         Medic, Care, Base, Rally, ClearRally, Recruit, Fleet, Refund,
         Priority, Deliver, Assign, Detach, CallAir, RecallAir, Strike,
         ForceTarget, HoldFire, FireAtWill, Board, Unload, HireRunner, Patrol, DroneStrike, Field, Tempo, Withdraw, Assault, DropOff,
-        ToggleWeapon, TakeDown, Fly, ControlTank, Place, TakeAway, Restage, StartArmies, StayLow, DropStop, Fetch
+        ToggleWeapon, TakeDown, Fly, ControlGun, Place, TakeAway, Restage, StartArmies, StayLow, DropStop, Fetch
     }
 
     internal struct Receipt
@@ -95,8 +95,10 @@ namespace Siltline
             set => Ticket=(int)value;
         }
 
-        // ControlTank uses Ticket to distinguish a destination from an aim, and Yaw for height above ground.
-        internal readonly bool DriveToPoint => Kind==Request.ControlTank && Ticket==1;
+        // ControlGun uses Ticket to distinguish a destination and a released trigger from an aim, and Yaw for height above ground.
+        internal readonly bool DriveToPoint => Kind==Request.ControlGun && Ticket==1;
+        internal const int LetGo=2;
+        internal readonly bool TriggerReleased => Kind==Request.ControlGun && Ticket==LetGo && !Flag;
 
         internal BattleOrder(Request kind, Group unit=null, int value=0, bool flag=false) : this()
         {
@@ -181,8 +183,8 @@ namespace Siltline
                     if (group.Side!=side) return new Receipt { Error="Team belongs to another side" };
             if (ForArrival) return new Receipt { Error=ValidArrival ? game.ArrivalOrder(force,this) : Stale };
             if (Kind is Request.Place or Request.TakeAway or Request.Restage or Request.StartArmies && !Valid(game)) return new Receipt { Error=Stale };
-            if (Kind==Request.ControlTank)
-                return new Receipt { Error=Valid(game) ? game.ControlTank(this) : Stale };
+            if (Kind==Request.ControlGun)
+                return new Receipt { Error=Valid(game) ? game.ControlGun(this) : Stale };
             if (TracksTruck && !CurrentTruck) return new Receipt { Error=Stale };
             var result=new Receipt();
             Assignment work=null;
@@ -423,13 +425,15 @@ namespace Siltline
             if (!(Mathf.Abs(Yaw)<100000) || (Kind!=Request.Commission && Kind!=Request.Occupy && Kind!=Request.DropOff && Path!=null)) return false;
             switch (Kind)
             {
-                case Request.ControlTank:
+                case Request.ControlGun:
                     static bool Axis(float x) => x is -1 or 0 or 1;
-                    if (!Skirmish.HasGroundGun(Unit) || MemberCount!=0 || Target!=null || Site!=null || Source!=null || House!=null) return false;
+                    if (!Skirmish.HasCrewGun(Unit) || MemberCount!=0 || Target!=null || Site!=null || Source!=null || House!=null) return false;
                     if (Connect) return Ticket==0 && Yaw==0 && !Flag && Heading==default && Point==default && Value==0;
                     if (!game.Map.Size.Inside(Point)) return false;
+                    // Only the pilot flies it.
+                    if (Unit.Stats.Helicopter && Heading!=default) return false;
                     if (DriveToPoint) return !Flag && Value==-1 && Heading==default && Yaw==0;
-                    return Ticket==0 && Value>=-1 && (Yaw==0 || Flag && Value==-1 && Yaw>0) && Axis(Heading.x) && Axis(Heading.y);
+                    return (Ticket==0 || TriggerReleased && Yaw==0) && Value>=-1 && (Yaw==0 || Flag && Value==-1 && Yaw>0) && Axis(Heading.x) && Axis(Heading.y);
                 case Request.Mission: return Unit!=null && Profile.Indirect(Unit.Role) && (!Flag || Unit.Stats.CanScreen);
                 case Request.Field: return Unit!=null && Skirmish.FieldJob.Of((FieldOp)Value)!=null && Ticket>=0 &&
                     game.Map.Size.Inside(Point) && MemberCount==0 && NoTargetOrFlags;

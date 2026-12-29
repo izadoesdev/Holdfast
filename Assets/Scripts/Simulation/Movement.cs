@@ -1482,9 +1482,9 @@ namespace Siltline
             bool displaced=false;
             foreach (var vehicle in vehicles)
             {
-                if (vehicle.Airborne) continue;
-                if (vehicle.AtGunControls && (Ticks>=vehicle.ControlUntil || !vehicle.CanDrive))
+                if (vehicle.AtGunControls && (Ticks>=vehicle.ControlUntil || !vehicle.CanOperate))
                     vehicle.ReleaseControls(Map);
+                if (vehicle.Airborne) continue;
                 bool mobile=vehicle.Mobile;
                 if (!mobile)
                 {

@@ -2171,7 +2171,7 @@ namespace Siltline
             trenchSelection.Clear();
             var result=Lan.Active ? Lan.Submit(order,batch) : SoloOrder(order);
             Diagnostics.Order(order.Kind,result.Error);
-            if (order.Kind==Request.ControlTank) return result;
+            if (order.Kind==Request.ControlGun) return result;
             if (order.Kind is Request.Recruit or Request.Fleet && !result.Pending) Purchased(result);
             if (result.Pending)
             {
@@ -4011,8 +4011,8 @@ namespace Siltline
 
         void PickEnemy()
         {
-            if (CanAim()) { BeginTool(Tool.ForceTarget); PriorityMessage=false; }
-            else Result("Select an armed unit",null);
+            BeginTool(Tool.ForceTarget);
+            PriorityMessage=false;
         }
 
         void ToggleWeapon(int id)

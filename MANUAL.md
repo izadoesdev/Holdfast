@@ -2,7 +2,7 @@
 
 [First battle](#your-first-battle) · [Controls](#controls) · [LAN setup](#lan-co-op-and-versus) · [Troubleshooting](#troubleshooting)
 
-This manual covers Holdfast 1.5.0. [Download it](README.md#play) for Mac or Windows. The browser version stays at 1.4.0.
+This manual covers Holdfast 1.5.1. [Download it](README.md#play) for Mac or Windows. The browser version stays at 1.4.0.
 
 | I want to… | Start here |
 | --- | --- |
@@ -47,11 +47,11 @@ picture to see which vehicles were destroyed.
 
 ### Desktop updates
 
-**Mac 1.5.0** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.0/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. From 1.4.0, use **Updates** in the game. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy.
+**Mac 1.5.1** — Open [Holdfast-Mac.dmg](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.1/Holdfast-Mac.dmg), drag **Holdfast** to Applications and open it there. From 1.4.0 or 1.5.0, use **Updates** in the game. Mac versions through 1.3.1 need a manual upgrade. Quit the old game and replace it with this copy.
 
-**Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.0/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.0/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. Install 1.5.0 manually if you have 1.2.0 or earlier.
+**Windows x64** — Run [Holdfast-Windows.exe](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.1/Holdfast-Windows.exe), choose an empty folder and open **Holdfast.exe**. For a portable copy, extract the [complete ZIP](https://github.com/izadoesdev/Holdfast/releases/download/v1.5.1/Siltline-windows.zip) and open **Siltline.exe**. Keep the game files together. Install 1.5.1 manually if you have 1.2.0 or earlier.
 
-**LAN** — Everyone needs the same version. 1.5.0 cannot join a 1.4.0 game.
+**LAN** — Everyone needs the same version. 1.5.1 cannot join a 1.5.0 game.
 
 **Web** — The browser version stays at 1.4.0. Extract the [browser build](https://github.com/izadoesdev/Holdfast/releases/download/v1.4.0/Siltline-web.zip) and follow the [web instructions](Tools/Web-README.md). It supports solo play.
 
@@ -398,6 +398,11 @@ fire and right-click to drive to a place while you keep shooting. **W A S D** st
 ends that trip. The view turns when the pointer is near the left or
 right edge. The small ring shows where the gun points now, the arc how
 far the next round is loaded. **Give back** or **Esc** returns the vehicle to its crew.
+
+In a flying attack helicopter you take the gun, and the pilot keeps the order he has. Click its picture to
+fly along, then choose **Take gun** (**U**). Click an enemy or the ground to
+fire, or hold the button to keep firing. Rockets and missiles need an enemy under the pointer, and the pilot has to line them up. Right-click
+sends the helicopter somewhere else.
 
 Right-click the ground or map to move. To choose the direction on arrival,
 hold the right button at the destination on the field, drag in the desired

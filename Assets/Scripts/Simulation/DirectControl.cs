@@ -98,8 +98,18 @@ namespace Siltline
         internal Vector2 Controls, GunPoint;
         internal bool Driving, Trigger;
         internal bool AtGunControls => ControlUntil!=0;
+        internal int RoundsLeft
+        {
+            get
+            {
+                int count=Ammo;
+                foreach (var station in Stations) count+=station.Ammo;
+                return count;
+            }
+        }
         internal bool Triggered(Person target) => !AtGunControls || Trigger && target?.Key==GunContact;
-        internal bool CanDrive => Mobile && !CrewLost && !Crew.Disabled && !Team.Isolated && !Team.Wiped;
+        internal bool CanOperate => Mobile && !CrewLost && !Crew.Disabled && !Team.Isolated && !Team.Wiped &&
+            (Flight==null || Airborne && !Flight.Falling && !Crew.GunnerHurt);
 
         internal void ReleaseControls(Battlefield map)
         {
@@ -110,7 +120,7 @@ namespace Siltline
             if (!Driving) return;
             Driving=false;
             // Only the route from the new position changed. Keep the accepted order and any radio traffic.
-            if (CanDrive && Walking) Replan(map);
+            if (CanOperate && Walking) Replan(map);
         }
 
         bool Shifting(float gear) => Vector2.Dot(Velocity,Facing)*gear<-.1f;
@@ -121,12 +131,12 @@ namespace Siltline
 
     public sealed partial class Skirmish
     {
-        internal static bool HasGroundGun(Group unit) => unit!=null && !unit.Stats.Helicopter && unit.Vehicle?.Gun!=null;
+        internal static bool HasCrewGun(Group unit) => unit?.Vehicle?.Gun!=null && (!unit.Stats.Helicopter || unit.Stats.Gunship);
 
-        internal string ControlTank(in BattleOrder input)
+        internal string ControlGun(in BattleOrder input)
         {
             var unit=input.Unit;
-            if (!Registered(unit) || !HasGroundGun(unit)) return BattleOrder.Stale;
+            if (!Registered(unit) || !HasCrewGun(unit)) return BattleOrder.Stale;
             var team=Team(unit);
             var hull=team.Leader;
             if (input.Connect)
@@ -134,7 +144,7 @@ namespace Siltline
                 hull.ReleaseControls(Map);
                 return null;
             }
-            if (!Orderable(unit) || !hull.CanDrive) return BattleOrder.Stale;
+            if (!Orderable(unit) || !hull.CanOperate) return BattleOrder.Stale;
             if (input.DriveToPoint)
             {
                 bool steering=hull.Driving;
@@ -155,6 +165,7 @@ namespace Siltline
             }
             hull.Controls=input.Heading;
             hull.ControlUntil=Ticks+Production.TicksPerSecond;
+            if (input.TriggerReleased) hull.Trigger=false;
             // Keep a clicked mark fixed in the world through traverse and reload.
             if (input.DriveToPoint || hull.Trigger && hull.GunContact<0 && !input.Flag) return null;
             int contact=input.Value;

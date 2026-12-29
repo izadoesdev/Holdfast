@@ -560,6 +560,7 @@ namespace Siltline
         const float Gate=24, Focal=35, InTime=.65f, OutTime=.45f, Trail=InTime/6;
         const float Horizon=256;
         static readonly float NormalView=2*Mathf.Atan(Gate/(2*Focal))*Mathf.Rad2Deg;
+        static readonly float GunnerRise=.65f*Open(NormalView);
         static float Yaw(Vector2 direction) => Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
         public bool LowView => approach>0;
         internal bool Arrived => approach==1;
@@ -772,7 +773,8 @@ namespace Siltline
                     body.size.x>0 ? body.size.x : 2*Routes.WreckSize(unit).x;
                 float back=Framing(length,Aspect());
                 float height=machine==null ? Skirmish.TorsoHeight(true,motion.Stance) : body.center.y;
-                float up=flying ? 0 : machine==null ? unit.Stats.Eye-Skirmish.TorsoHeight(true,Stance.Stand)+2*near :
+                // At the gun he looks down past the helicopter. The horizon stays in the top of the picture.
+                float up=flying ? play.AtControls ? back*GunnerRise : 0 : machine==null ? unit.Stats.Eye-Skirmish.TorsoHeight(true,Stance.Stand)+2*near :
                     body.max.y+2*near-height;
                 var target=scene.FollowPoint(unit,slot,motion,height);
                 float facing=Yaw(motion.Facing);

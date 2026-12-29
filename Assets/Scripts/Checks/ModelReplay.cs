@@ -117,12 +117,12 @@ namespace Siltline
                 !hud.HasPanelControl(Action.Fleet,(int)Role.Hauler) ? null : "Wrong Free Towns support choices");
             Save("FreeSupport",inspect:pixels=>
             {
-                // The active tab has a blue underline. Sample both ends clear of the lettering.
+                // The active tab has a pale blue underline, six units short of either edge. Sample both ends clear of the lettering.
                 var support=hud.TabUnderline(FieldHud.SupportTab);
                 var vehicles=hud.TabUnderline(3);
                 foreach (float side in new[]{-1f,1f})
                 {
-                    float offset=(support.x-vehicles.x)*.44f*side;
+                    float offset=(support.x-vehicles.x)*.36f*side;
                     var active=pixels.GetPixel((int)(support.x+offset),(int)support.y);
                     var idle=pixels.GetPixel((int)(vehicles.x+offset),(int)vehicles.y);
                     Require(active.b>active.r && active.b>idle.b+.4f ? null : "Support highlight missing from the captured HUD");
@@ -149,8 +149,9 @@ namespace Siltline
                 game.Company.Supplies==supplies+DeliverySchedule.SuppliesFor(0) ? null : "Command bus refund changed the opening load");
             field.Act(Action.Back);
             while (game.Ticks<(Town.Seconds+1)*Production.TicksPerSecond && game.Winner==0) game.Tick();
+            // Every bed is taken since the opening, so the seats of the next truck carry stores.
             Require(town.Held(1)==2 && town.Scoring==1 && game.CompanyScore==1 &&
-                game.Company.NextRecruits==DeliverySchedule.Recruits ? null :
+                game.Company.NextRecruits==0 && game.Company.NextSupplies==DeliverySchedule.SuppliesFor(0) ? null :
                 $"Volunteers held {town.Held(1)} blocks, score {game.CompanyScore}, next recruits {game.Company.NextRecruits}");
             yield return FrameFor(bus.Position,13,1);
             Save("FreeVolunteers");

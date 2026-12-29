@@ -610,7 +610,7 @@ namespace Siltline
             ("Helicopters",Picture(Role.Apache),"Fly in and fly out",
                 "Build a helipad, then buy an attack or a transport helicopter.",
                 "Right-click a squad to pick it up anywhere in the field.",
-                "Squads can rope down onto a roof and clear the house from the top."),
+                "Fly along with an attack helicopter and fire its gun yourself."),
             ("Rebels",Picture(Profile.FieldBus),"Play as the Rebels",
                 "You can choose them in solo and LAN battles.",
                 "Support has a command bus and air support for them.",

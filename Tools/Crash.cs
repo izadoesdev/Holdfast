@@ -262,13 +262,13 @@ class PlayerHunt
                 if(order.Teams.Count==0)return;
                 Preview("StayLow",()=>order.Teams.TrueForAll(game.StaysLow));
                 break;
-            case Request.ControlTank:
-                var tank=Pick(units.Where(Skirmish.HasGroundGun).ToArray());if(tank==null)return;
+            case Request.ControlGun:
+                var tank=Pick(units.Where(Skirmish.HasCrewGun).ToArray());if(tank==null)return;
                 if(n(4)==0){order=new(k,tank){Connect=true};break;}
                 if(n(3)==0){order=new(k,tank,-1){Point=game.Map.Size.Clamp(at),Ticket=1};break;}
-                if(n(4)==0){order=new(k,tank,-1,true){Point=game.Map.Size.Clamp(at),Yaw=n(3)*2,Heading=new Vector2(n(3)-1,n(3)-1)};break;}
+                if(n(4)==0){order=new(k,tank,-1,true){Point=game.Map.Size.Clamp(at),Yaw=n(3)*2,Heading=tank.Stats.Helicopter?default:new Vector2(n(3)-1,n(3)-1)};break;}
                 int aimed=game.OwnDesk.Contacts.Count>0&&coin?key:-1;
-                order=new(k,tank,aimed,aimed>=0&&coin){Point=at,Heading=new Vector2(n(3)-1,n(3)-1)};break;
+                order=new(k,tank,aimed,aimed>=0&&coin){Point=at,Heading=tank.Stats.Helicopter?default:new Vector2(n(3)-1,n(3)-1)};break;
             case Request.StartArmies:return; // Before tick one only.
             case Request.Place:case Request.Restage:case Request.TakeAway:
                 if(game.Rules.Contest.Sandbox) Edit(k,coin?1:-1,(Faction)n(MatchRules.FactionCount));
@@ -830,7 +830,7 @@ class PlayerHunt
                 Edit(edit/2%2==0?Request.Restage:Request.TakeAway,side,army);
                 Selection();
                 Issue(Request.StayLow);
-                Issue(Request.ControlTank);
+                Issue(Request.ControlGun);
             }
             while(pending.Count!=0 && pending.Peek().when<=tick)ReplayPacket(pending.Dequeue().bytes);
             where="observe";

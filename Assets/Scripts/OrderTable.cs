@@ -91,7 +91,8 @@ namespace Siltline
                     Icon="plus", Help="Click what it does after that." },
                 new(Action.Fly,"Circle",(int)FlightStep.Circle) { Group=0,
                     Icon="patrol", Help="Click a place. It circles there and fires at what it finds until you send it elsewhere." },
-                new(Action.ForceTarget,"Attack") { Group=0, Key=Key.F, KeyGives=g=>(g.MainAttack,0), Does=(g,_,_)=>g.PickEnemy(),
+                new(Action.ForceTarget,"Attack") { Group=0, Key=Key.F, KeyGives=g=>(g.MainAttack,0),
+                    Blocked=(g,_)=>g.CanAim() ? null : "Select an armed unit", Does=(g,_,_)=>g.PickEnemy(),
                     Icon="aim", Help="Click an enemy, a house or the ground, and they keep firing at it." },
                 new(Action.HoldFire,"Hold fire") { Group=0, Key=Key.C, KeyWhen=g=>g.Mode!=Tool.Build, Does=(g,_,_)=>g.FireDiscipline(true),
                     Icon="holdfire", Help="Don't fire. Orders to move still count." },
@@ -170,7 +171,7 @@ namespace Siltline
 
                 new(Action.Guide,"Field guide") { Group=3, Key=Key.Slash, Fixed=Key.F1, Traits=Watching, Does=(g,_,_)=>g.ShowGuide() },
                 new(Action.TakeWheel,"Drive") { Group=3, Key=Key.U, KeyWhen=g=>g.CanDrive, When=(g,_)=>g.CanDrive || g.AtControls, Does=(g,a,_)=>g.TakeWheel(a),
-                    Icon="wheel", Help="Drive and shoot yourself." },
+                    Icon="wheel", Help="Drive and shoot yourself. In an attack helicopter you fire and the pilot flies." },
                 new(Action.Recruit,"Recruit") { Group=3, Key=Key.B, Traits=ClosesHouse, Does=(g,_,_)=>g.ShowOrders(2,FieldHud.SupportTab) },
                 new(Action.Build,"Build") { Group=3, Key=Key.Z, Traits=ClosesHouse|AnyTime, Does=(g,_,_)=>g.ShowOrders(0,1) },
                 new(Action.Blueprint,Siltline.Blueprint.Of(Works.ForwardBase).Name,(int)Works.ForwardBase) { Group=3, Traits=AnyTime|LeftOnly, Does=(g,_,id)=>g.BeginBuild((Works)id) },

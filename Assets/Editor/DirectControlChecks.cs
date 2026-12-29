@@ -38,7 +38,7 @@ namespace Siltline.Editor
             else tank.Ammo=0;
             Require(new Look(tank,game.Ticks).Sees(game.Map,enemy)!=hidden,"Initial sight fixture");
             int ammo=tank.Ammo;
-            var order=new BattleOrder(Request.ControlTank,unit,enemy.Key,true) { Point=enemy.Position };
+            var order=new BattleOrder(Request.ControlGun,unit,enemy.Key,true) { Point=enemy.Position };
             for (int i=0;i<2*tank.Hull.Gun.ReloadTicks;i++)
             {
                 if (i%(Production.TicksPerSecond/2)==0) Require(order.Apply(game).Ok,"Rejected control input");
@@ -61,7 +61,7 @@ namespace Siltline.Editor
         {
             var game=Start(out var unit,out var tank,out _);
             int ammo=tank.Ammo;
-            var order=new BattleOrder(Request.ControlTank,unit,-1,true){Point=tank.Position+side*7};
+            var order=new BattleOrder(Request.ControlGun,unit,-1,true){Point=tank.Position+side*7};
             for (int i=0;i<10*Production.TicksPerSecond && tank.Ammo==ammo;i++)
             {
                 if (i%(Production.TicksPerSecond/2)==0) Require(order.Apply(game).Ok,"Rejected a close mark");
@@ -140,7 +140,7 @@ namespace Siltline.Editor
             {
                 if (t%(Production.TicksPerSecond/2)==0)
                 {
-                    var order=new BattleOrder(Request.ControlTank,unit,-1){Heading=drive,Point=center};
+                    var order=new BattleOrder(Request.ControlGun,unit,-1){Heading=drive,Point=center};
                     if (verify)
                     {
                         var wire=LanStateChecks.Transfer(game,peer,order);
@@ -216,7 +216,127 @@ namespace Siltline.Editor
                 "The carrier gun could not fire at the ground without a contact");
             return "Shot/reload/ticks, exact replay + LAN: "+string.Join(", ",
                 Drive(Role.Tank,mouse:true),Drive(Role.Tank),Drive(Role.IFV),Drive(Role.IFV,Faction.Frontier),Drive(Role.IFV,Faction.China),
-                Drive(Role.AFV),Drive(Role.Warden,Faction.FreeTowns),Drive(Role.SPG9,Faction.FreeTowns),Drive(Role.AFT10,Faction.China));
+                Drive(Role.AFV),Drive(Role.Warden,Faction.FreeTowns),Drive(Role.SPG9,Faction.FreeTowns),Drive(Role.AFT10,Faction.China),
+                Fly(Weapon.Autocannon),Fly(Weapon.Cannon),Fly(Weapon.Launcher));
+        }
+
+        // The player fires, the pilot keeps the order he had. Every input goes over the wire and is replayed.
+        static string Fly(Weapon weapon)
+        {
+            Skirmish Scene(out Group craft,out Person pilot,out Person target)
+            {
+                var field=CheckTerrain.Flat().Encounter();
+                var at=field.Company.Yard+new Vector2(80,60);
+                var (team,group)=field.Stage(1,Role.Apache,at);
+                craft=group;
+                pilot=team.Leader;
+                pilot.Flight.SetLevel(Laws.LowHeight,0);
+                pilot.Facing=Vector2.right;
+                pilot.TurretFacing=pilot.PreviousTurret=Vector2.up;
+                if (weapon!=Weapon.Autocannon) pilot.Ammo=0;
+                target=field.StageQuiet(-1,weapon switch { Weapon.Launcher => Role.Tank, Weapon.Cannon => Role.Hauler, _ => Role.Line },at+Vector2.right*165).Leader;
+                return field;
+            }
+            var game=Scene(out var unit,out var pilot,out var enemy);
+            var peer=Scene(out _,out _,out _);
+            peer.Viewer=-1;
+            using var desk=new LanSession();
+            desk.Record(game);
+            void Same(Skirmish other) => Require(game.StateHash()==other.StateHash() &&
+                game.LanFingerprint()==other.LanFingerprint(),$"{weapon} gunner diverged at tick {game.Ticks}");
+            void Send(BattleOrder order)
+            {
+                var wire=LanStateChecks.Transfer(game,peer,order);
+                Require(desk.SoloOrder(order).Ok && wire.Apply(peer).Ok,$"{weapon} gunner's order rejected at {game.Ticks}");
+                Same(peer);
+            }
+            void Step()
+            {
+                var before=pilot.TurretFacing;
+                game.Tick();
+                peer.Tick();
+                Same(peer);
+                Require(Vector2.Angle(before,pilot.TurretFacing)<=pilot.Hull.Gun.Traverse*Skirmish.Step+.01f,"The gun snapped round");
+            }
+            int Rounds() => pilot.RoundsLeft;
+            var start=pilot.Position;
+            var goal=start+Vector2.right*200;
+            Require(!new BattleOrder(Request.ControlGun,unit){Heading=Vector2.up,Point=goal}.Apply(game).Ok,"The pilot took a driving order");
+            Send(new(Request.Move,unit){Point=goal});
+            void Aim(bool fire=false) => Send(new(Request.ControlGun,unit,enemy.Key,fire){Point=enemy.Position});
+            int rounds=Rounds();
+            for (int i=0;i<10*Production.TicksPerSecond;i++)
+            {
+                if (i%(Production.TicksPerSecond/2)==0) Aim();
+                Step();
+                Require(Rounds()==rounds,"The gunship fired before the click");
+                if (pilot.Goal==goal && pilot.Position!=start && pilot.Target==enemy && game.Ticks>=pilot.AcquiredAt+Production.TicksPerSecond) break;
+            }
+            Require(pilot.AtGunControls && !pilot.Driving && pilot.Position.x>start.x && pilot.Goal==goal,
+                $"{weapon} gunner changed the pilot's order {pilot.Goal}/{goal} at {pilot.Position}");
+            int order=pilot.LastOrder, ammo=pilot.Ammo;
+            Aim(true);
+            for (int i=0;i<10*Production.TicksPerSecond && Rounds()==rounds;i++)
+            {
+                Step();
+                if ((i+1)%(Production.TicksPerSecond/2)==0) Aim();
+            }
+            int fired=game.Ticks;
+            bool expected=weapon==Weapon.Autocannon && pilot.Ammo==ammo-1 && pilot.NextRound>fired;
+            for (int i=0;i<pilot.Stations.Length;i++)
+                if (pilot.Stations[i].FiredAt==fired) expected=pilot.Hull.Secondary[i].Weapon==weapon;
+            Require(Rounds()==rounds-1 && !pilot.Trigger && pilot.Target==enemy && expected,
+                $"{weapon} failed at {fired}, contact {pilot.GunContact}/{enemy.Key}, target {pilot.Target?.Key}, rounds {Rounds()}/{rounds}");
+            Step();
+            Require(Rounds()==rounds-1,"One click fired twice");
+            if (weapon==Weapon.Autocannon)
+            {
+                // The ground is a mark as well.
+                for (int i=0;i<10*Production.TicksPerSecond && Rounds()==rounds-1;i++)
+                {
+                    if (i%(Production.TicksPerSecond/2)==0) Send(new(Request.ControlGun,unit,-1,true){Point=enemy.Position+Vector2.up*20});
+                    Step();
+                }
+                Require(Rounds()==rounds-2 && pilot.Target==null && !pilot.Trigger,"No single round at the ground");
+            }
+            Send(new(Request.ControlGun,unit){Connect=true});
+            Require(!pilot.AtGunControls && !pilot.Trigger && pilot.LastOrder==order && pilot.Goal==goal,"The pilot lost his order on release");
+            if (weapon==Weapon.Autocannon)
+            {
+                int left=Rounds();
+                for (int i=0;i<5*Production.TicksPerSecond && Rounds()==left;i++) Step();
+                Require(Rounds()<left,"The gunner did not take over again");
+                Aim();
+                for (int i=0;i<=Production.TicksPerSecond;i++) Step();
+                Require(!pilot.AtGunControls,"Lost input left the gunner idle");
+                // A clicked round waits until the gun has come round. Letting go of a held button takes it back.
+                foreach (bool letGo in new[]{false,true})
+                {
+                    var behind=pilot.Position-pilot.TurretFacing*60;
+                    left=Rounds();
+                    Send(new(Request.ControlGun,unit,-1,true){Point=behind});
+                    if (letGo) Send(new(Request.ControlGun,unit,-1){Point=behind,Ticket=BattleOrder.LetGo});
+                    for (int i=0;i<5*Production.TicksPerSecond;i++)
+                    {
+                        if (i%(Production.TicksPerSecond/2)==0) Send(new(Request.ControlGun,unit,-1){Point=behind});
+                        Step();
+                    }
+                    Require(Rounds()==(letGo ? left : left-1) && !pilot.Trigger,$"{left-Rounds()} rounds, let go {letGo}");
+                }
+            }
+            var save=desk.Capture(start,FieldCamera.Opening,0,0,new List<Group>(),new List<Group>[9]);
+            using var playback=new LanSession();
+            var replay=Scene(out _,out _,out _);
+            playback.Replay(save,replay);
+            playback.Advance(0,double.PositiveInfinity,save.Tick);
+            Require(playback.CaughtUp(save),"The recording did not play to the last frame");
+            Same(replay);
+            var gun=new BattleOrder(Request.ControlGun,unit){Point=enemy.Position};
+            Require(gun.Apply(game).Ok && pilot.AtGunControls,"The gun was not free after the replay");
+            pilot.Crew.Wound(1);
+            game.Tick();
+            Require(!pilot.AtGunControls && !gun.Apply(game).Ok,"A wounded gunner still fires");
+            return $"Apache {weapon} {fired}/{game.Ticks}";
         }
 
         static string Drive(Role role,Faction army=Faction.Union,bool mouse=false)
@@ -273,8 +393,8 @@ namespace Siltline.Editor
                     Step();
                 }
             }
-            var wrong=new BattleOrder(Request.ControlTank,unit){Side=-1};
-            Require(!wrong.Apply(game).Ok && !new BattleOrder(Request.ControlTank,unit){Heading=Vector2.one*2}.Apply(game).Ok,
+            var wrong=new BattleOrder(Request.ControlGun,unit){Side=-1};
+            Require(!wrong.Apply(game).Ok && !new BattleOrder(Request.ControlGun,unit){Heading=Vector2.one*2}.Apply(game).Ok,
                 "Foreign or invalid control accepted");
             Same(peer);
             var start=tank.Position;
@@ -293,7 +413,7 @@ namespace Siltline.Editor
                 var normal=Scene(out var other,out var driver,out _);
                 var destination=start+Vector2.right*170;
                 // Told on the spot like the one at the wheel, or the radio would start it later.
-                Require(new BattleOrder(Request.ControlTank,other,-1){Point=destination}.Apply(normal).Ok &&
+                Require(new BattleOrder(Request.ControlGun,other,-1){Point=destination}.Apply(normal).Ok &&
                     new BattleOrder(Request.Move,other){Point=destination}.Apply(normal).Ok,"Ordinary move rejected");
                 Input(Action.TakeWheel);
                 Input(Action.Ground,at:destination,move:true);
@@ -376,7 +496,7 @@ namespace Siltline.Editor
             }
             RunFor(Production.TicksPerSecond,default,true);
             Require(tank.Position.Equals(still) && tank.Ammo==2 && tank.GunContact==enemy.Key,$"{model} Creep, lost sight or automatic fire");
-            Send(new BattleOrder(Request.ControlTank,unit,int.MaxValue,true){Point=enemy.Position});
+            Send(new BattleOrder(Request.ControlGun,unit,int.MaxValue,true){Point=enemy.Position});
             Require(tank.AtGunControls && tank.Driving && !tank.Trigger && tank.GunContact==-1 && tank.Ammo==2,
                 $"{model} Stale contact fired at the ground or lost control");
             Input(Action.Ground,fire:true);

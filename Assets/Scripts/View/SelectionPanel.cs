@@ -200,7 +200,7 @@ namespace Siltline
         {
             var trouble=tracks[g.Id].Trouble;
             // At the wheel only what the driver cannot see: something is broken or empty.
-            if (play.AtControls && g==play.First && trouble.sign is not ("damage" or "ammo")) return ("You drive",false);
+            if (play.AtControls && g==play.First && trouble.sign is not ("damage" or "ammo")) return (g.Stats.Helicopter ? "Your gun" : "You drive",false);
             string state=trouble.text ?? (g.Pending && g.Riding==null ? MessageTime(g) : tracks[g.Id].Fault.wound ?? StripActivity(g));
             if (g.Role==Role.Mortar && trouble.text==null && !g.Pending)
             {
