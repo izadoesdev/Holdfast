@@ -134,6 +134,7 @@ namespace Siltline
                 if (!gathered[i]) foreach (var step in Gather(i)) yield return step;
                 foreach (var paint in fullSize) paint.SetTexture("_Burst"+reelSheets[i],gathered[i]);
                 large.Paint.SetTexture("_Burst"+reelSheets[i],gathered[i]);
+                shading.Paint.SetTexture("_Burst"+reelSheets[i],gathered[i]);
             }
             gatheredAt=limit;
         }

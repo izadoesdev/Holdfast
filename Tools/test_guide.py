@@ -189,7 +189,8 @@ class GuideTests(unittest.TestCase):
         # The first table has four national prices, the second names the army
         # only for its own vehicles. The bus shares the truck's price.
         roles = {
-            "Infantry / Volunteers": "Line", "Gunners / Town guard": "Guard", "AT team": "AntiArmor",
+            "Infantry / Volunteers": "Line", "Gunners / Town guard": "Guard",
+            "Infantry with two machine guns": "LinePair", "Gunners with one machine gun": "GuardSingle", "AT team": "AntiArmor",
             "Air defence": "AirDefense", "Air strike": "Flight", "Mortars": "Mortar",
             "Marksmen": "Sniper", "Spec ops": "Specialist", "MRAP / Technical": "AFV",
             "Outpost runner": "Runner", "Medics / Rescue crew": "Medic", "Recon team": "Scout",
@@ -230,7 +231,7 @@ class GuideTests(unittest.TestCase):
         text = (ROOT / "docs/ROSTER.md").read_text()
         cards = dict(zip("I1 I2 I3 I4 I5 I6 I7 I8 I9 V1 V2 V3 V4 S1 S2 S3".split(),
                          "Line Medic Guard AntiArmor Mortar Sniper Drone Engineer Scout Tank IFV AFV Mole Hauler Ambulance FieldBus".split()))
-        cards.update({"Air defence": "AirDefense", "Attack helicopter": "Apache",
+        cards.update({"I1b": "LinePair", "I3b": "GuardSingle", "Air defence": "AirDefense", "Attack helicopter": "Apache",
                       "Transport helicopter": "BlackHawk", "Air": "Flight"})
         fleet = {"U.S.": ("Badger", "Himars"), "Russia": ("Sokol", "Katyusha", "TOS1A"),
                  "China": ("Badger", "Sokol", "AFT10"), "Rebels": ("Branik", "SPG9")}

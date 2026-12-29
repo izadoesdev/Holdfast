@@ -279,11 +279,10 @@ closes. Thorn wins as soon as two deliveries are impossible.
 
 ### Breakthrough
 
-At full strength, Alder starts with three rifle squads and 1,400 extra supplies.
+At full strength, Alder starts with three rifle squads.
 Thorn starts with a rifle squad and an AT team on the gate approach.
 The second rifle squad starts with the truck at headquarters.
-With the usual settings that gives Alder 1,500 supplies and Thorn 100.
-Both get the same convoy schedule at full strength. On Red Salt, leave one squad
+Both start with the same supplies and get the same convoy schedule. On Red Salt, leave one squad
 to take a block in Quarry, Salt Market or Kilns and send the other two
 to East Gate. On Foundry, hold a block in North Park, Union Square or
 Rail Yard and send two squads to Heights.
@@ -899,6 +898,8 @@ seats and weapons.
 
 **Spec ops.** Press **0** in Infantry. Eight elite soldiers, trained in 43 seconds, made to go behind the enemy and take something apart: two carry a light anti-tank launcher, one an air missile, one a charge, and there is a marksman and a machine gunner. They fire a launcher by themselves at a vehicle within 125 m or a helicopter within reach of the missile, never at people on foot. Hit tanks from the side. With **Hold fire** they shoulder the launchers and wait, and when you let them they fire together. The charge opens a held door, or use **More → Demolish** beside a stationary enemy vehicle or depot and move clear within five seconds. A parked truck or a depot replaces launchers, missile and charge. They need eight seats: a transport helicopter or a truck takes them all, and ropes put them on a roof.
 
+The small arrow on the cards for infantry and gunners chooses **one or two machine guns**. The card keeps your choice.
+
 Order as many units as you like. What limits you is supplies, people and the time a base
 needs for each. An order you can't pay for yet waits, and shows when the trucks will
 have brought the rest.
@@ -953,7 +954,7 @@ refunds unfinished orders.
 In Town Control, Conquest and Holdout you normally start with 100 supplies and no free people.
 You have two squads, a loaded supply truck and an excavator, and in
 [Town Control](#town-control) an IFV, on Foundry an AT team too. At full strength in Breakthrough, the attacker gets a third
-rifle squad and 1,400 extra supplies. The defender gets an AT team at the gate.
+rifle squad. The defender gets an AT team at the gate.
 
 The first truck arrives at 15 seconds with 120 supplies and six people.
 You can order infantry, gunners or an AT team right away.
@@ -979,7 +980,9 @@ A captured vehicle keeps its own seats and crew requirement. Only the Rebels can
 | Unit | U.S. | Russia | China | Rebels | People |
 |---|---:|---:|---:|---:|---:|
 | Infantry / Volunteers | 200 | 200 | 200 | 170 | 6 |
+| Infantry with two machine guns | 235 | 235 | 245 | 210 | 6 |
 | Gunners / Town guard | 210 | 210 | 220 | 190 | 5 |
+| Gunners with one machine gun | 175 | 175 | 175 | 150 | 5 |
 | AT team | 220 | 215 | 195 | 165 | 3 |
 | Air defence | 220 | 215 | 195 | 165 | 2 |
 | Air strike | 750 | 750 | 750 | 600 | — |

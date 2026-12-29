@@ -278,6 +278,7 @@ Keep its four colours. [The vector crest](../Site/brand/insignia.svg) uses the s
 coordinates in a 1024-unit square. The [wordmark](../Site/brand/wordmark.svg)
 uses outlines from [Barlow Semi Condensed Bold](../Site/media/OFL.txt).
 The [1280 × 640 cover](../Site/brand/cover.jpg) uses the Salt Market gameplay view.
+The README shows [a battle from 1.5.0](../Site/media/battle.jpg).
 Use the cover as the repository preview when a public release is authorized.
 
 After changing an export, rebuild the [kit](../Site/brand/holdfast-brand.zip).

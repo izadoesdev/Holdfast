@@ -6,7 +6,7 @@ OutFile "Holdfast-Windows.exe"
 BrandingText "Holdfast ${VERSION}"
 RequestExecutionLevel user
 ManifestDPIAware true
-SetCompressor /SOLID lzma
+SetCompressor lzma
 SetCompressorDictSize 32
 CRCCheck force
 VIProductVersion "${VERSION}.0"

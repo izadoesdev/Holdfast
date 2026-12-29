@@ -1,8 +1,8 @@
 # Holdfast
 
-![Holdfast troops and a supply truck crossing Salt Market on Red Salt](Site/brand/cover.jpg)
+![A Black Hawk carrying a squad into Kilns under fire in a Holdfast battle on Red Salt](Site/media/battle.jpg)
 
-Take streets, dig trenches and keep squads supplied in solo RTS battles or LAN with up to four players.
+Holdfast is a free strategy game for Mac and Windows where you command troops in real time. Play solo, over LAN or online with an invite code.
 
 [First battle guide](MANUAL.md#your-first-battle) · [Set up LAN](MANUAL.md#lan-co-op-and-versus) · [Controls](MANUAL.md#controls) · [How to win](MANUAL.md#objectives-and-modes)
 
